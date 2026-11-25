@@ -18,6 +18,7 @@
     "check": "tsx src/cli.ts --check"
   },
   "dependencies": {
+    "@coworker/channels": "workspace:*",
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
     "@coworker/i18n": "workspace:*",

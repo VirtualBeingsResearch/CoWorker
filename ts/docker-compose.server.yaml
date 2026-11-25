@@ -1,0 +1,39 @@
+# Server Profile deployment example:
+# - CoWorker TypeScript Hub (multi-desktop WS + OpenAI API + channels)
+# - Dedicated Chroma HTTP vector database sidecar
+# - Optional external Embedding service (Ollama / HuggingFace TEI / Cloud API)
+
+services:
+  coworker:
+    build:
+      context: ..
+      dockerfile: ts/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      COWORKER_PROFILE: server
+      COWORKER_DATA_DIR: /var/lib/coworker
+      MEMORY__STORE: chroma
+      COWORKER_CHROMA_URL: http://chroma:8000
+      # Point to OpenAI, SiliconFlow, Ollama (/v1), or HuggingFace TEI (/v1):
+      # MEMORY__EMBEDDER: openai_compat
+      # MEMORY__EMBED_BASE_URL: http://tei:80/v1
+      # MEMORY__EMBED_MODEL: BAAI/bge-m3
+      # API__COMMUNICATION_TOKEN: cwct_v1_replace_me
+    volumes:
+      - coworker_data:/var/lib/coworker
+    depends_on:
+      - chroma
+    restart: unless-stopped
+
+  chroma:
+    image: chromadb/chroma:latest
+    environment:
+      IS_PERSISTENT: "TRUE"
+    volumes:
+      - chroma_data:/chroma/chroma
+    restart: unless-stopped
+
+volumes:
+  coworker_data:
+  chroma_data:

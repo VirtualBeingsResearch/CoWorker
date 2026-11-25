@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { ChannelRegistry } from '@coworker/channels'
 import {
   renderQrPng,
   type AgentRuntime,
@@ -19,9 +20,10 @@ export function createAdminRouter(options: {
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
+  channels?: ChannelRegistry
   getTunnelUrl?: () => string
 }): Hono {
-  const { config, runtime, tokens, streamHub } = options
+  const { config, runtime, tokens, streamHub, channels } = options
   const app = new Hono()
 
   app.get('/status', (c) => {
@@ -33,7 +35,12 @@ export function createAdminRouter(options: {
       memory_store: runtime.memory.storeName,
       memory_embedder: runtime.memory.embedderName,
       connected_clients: streamHub.connectedParticipants(),
+      channels: channels?.listStatus() ?? [],
     })
+  })
+
+  app.get('/channels', (c) => {
+    return c.json({ channels: channels?.listStatus() ?? [] })
   })
 
   app.get('/migrate/preflight', (c) => {
