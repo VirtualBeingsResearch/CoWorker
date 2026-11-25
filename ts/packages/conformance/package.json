@@ -8,6 +8,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@coworker/contracts": "workspace:*"
+    "@coworker/channels": "workspace:*",
+    "@coworker/contracts": "workspace:*",
+    "@coworker/core": "workspace:*"
   }
 }

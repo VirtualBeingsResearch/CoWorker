@@ -35,9 +35,15 @@ importers:
 
   packages/conformance:
     dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../channels
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/contracts:
     dependencies:
