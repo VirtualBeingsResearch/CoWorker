@@ -44,6 +44,238 @@ function serverTimezone(): string {
   }
 }
 
+function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, unknown>> {
+  const all = runtime.shortTerm.all()
+  const toolResults = new Map<string, string>()
+  const pairedIds = new Set<string>()
+
+  for (const msg of all) {
+    if (msg.role === 'tool' && msg.tool_call_id) {
+      toolResults.set(
+        msg.tool_call_id,
+        typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
+      )
+    }
+    if (msg.tool_calls) {
+      for (const tc of msg.tool_calls) {
+        const id = String(tc['id'] ?? '')
+        if (id) pairedIds.add(id)
+      }
+    }
+  }
+
+  const out: Array<Record<string, unknown>> = []
+  for (let index = 0; index < all.length; index += 1) {
+    const msg = all[index]
+    if (!msg) continue
+    if (msg.role === 'tool' && msg.tool_call_id && pairedIds.has(msg.tool_call_id)) {
+      continue
+    }
+    const formattedCalls = (msg.tool_calls ?? []).map((call) => {
+      const fn =
+        typeof call['function'] === 'object' && call['function'] !== null
+          ? (call['function'] as Record<string, unknown>)
+          : {}
+      const callId = String(call['id'] ?? '')
+      const rawArgs = fn['arguments'] ?? call['arguments'] ?? {}
+      let parsedArgs: unknown = rawArgs
+      if (typeof rawArgs === 'string') {
+        try {
+          parsedArgs = JSON.parse(rawArgs) as unknown
+        } catch {
+          parsedArgs = rawArgs
+        }
+      }
+      const item: Record<string, unknown> = {
+        id: callId,
+        name: String(fn['name'] ?? call['name'] ?? 'unknown'),
+        arguments: parsedArgs,
+      }
+      if (callId && toolResults.has(callId)) {
+        item['result'] = toolResults.get(callId)
+      }
+      return item
+    })
+
+    out.push({
+      index,
+      role: msg.role,
+      content: msg.content,
+      timestamp: msg.timestamp ?? new Date().toISOString(),
+      tool_calls: formattedCalls,
+      recalled_memory_ids: msg.recalled_memory_ids ?? [],
+      source: msg.source ?? null,
+      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+      ...(msg.pin_id ? { pin_id: msg.pin_id } : {}),
+      ...(msg.stop_reason ? { stop_reason: msg.stop_reason } : {}),
+      ...(msg.reasoning_content ? { reasoning_content: msg.reasoning_content } : {}),
+      ...(msg.usage ? { usage: msg.usage } : {}),
+      ...(msg.duration_ms !== undefined && msg.duration_ms !== null
+        ? { duration_ms: Math.max(0, msg.duration_ms) }
+        : {}),
+    })
+  }
+  return out
+}
+
+function buildLiveUsageWindow(runtime: AgentRuntime) {
+  const all = runtime.shortTerm.all()
+  const provider = runtime.state.current_provider || 'unknown'
+  const model = runtime.state.current_model || 'unknown'
+  const providerModelKey = `${provider}/${model}`
+
+  let llmCalls = 0
+  let trackedCalls = 0
+  let inputTokens = 0
+  let outputTokens = 0
+  let cachedTokens = 0
+  let reasoningTokens = 0
+  let toolCalls = 0
+  let toolSuccesses = 0
+  let toolErrors = 0
+  const toolsCount: Record<string, number> = {}
+  const toolOutcomes: Record<
+    string,
+    { calls: number; successes: number; errors: number; incomplete: number; success_rate: number | null }
+  > = {}
+  const byDate = new Map<
+    string,
+    {
+      date: string
+      llm_calls: number
+      input_tokens: number
+      output_tokens: number
+      cached_tokens: number
+      total_tokens: number
+      tool_calls: number
+    }
+  >()
+
+  const toolResultById = new Map<string, string>()
+  for (const m of all) {
+    if (m.role === 'tool' && m.tool_call_id) {
+      toolResultById.set(
+        m.tool_call_id,
+        typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      )
+    }
+  }
+
+  for (const m of all) {
+    const day = (m.timestamp ?? new Date().toISOString()).slice(0, 10)
+    if (m.role === 'assistant') {
+      llmCalls += 1
+      const inp = m.usage?.['input_tokens'] ?? 0
+      const out = m.usage?.['output_tokens'] ?? 0
+      const cached = m.usage?.['cached_tokens'] ?? 0
+      const reasoning = m.usage?.['reasoning_tokens'] ?? 0
+      if (inp > 0 || out > 0) trackedCalls += 1
+      inputTokens += inp
+      outputTokens += out
+      cachedTokens += cached
+      reasoningTokens += reasoning
+
+      const bucket = byDate.get(day) ?? {
+        date: day,
+        llm_calls: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        total_tokens: 0,
+        tool_calls: 0,
+      }
+      bucket.llm_calls += 1
+      bucket.input_tokens += inp
+      bucket.output_tokens += out
+      bucket.cached_tokens += cached
+      bucket.total_tokens += inp + out
+      byDate.set(day, bucket)
+
+      for (const tc of m.tool_calls ?? []) {
+        const fn =
+          typeof tc['function'] === 'object' && tc['function'] !== null
+            ? (tc['function'] as Record<string, unknown>)
+            : {}
+        const name = String(fn['name'] ?? tc['name'] ?? 'unknown')
+        const id = String(tc['id'] ?? '')
+        const res = toolResultById.get(id) ?? ''
+        const isErr = res.startsWith('Error') || res.startsWith('Unknown tool:')
+        toolCalls += 1
+        bucket.tool_calls += 1
+        if (isErr) toolErrors += 1
+        else toolSuccesses += 1
+        toolsCount[name] = (toolsCount[name] ?? 0) + 1
+        const o = toolOutcomes[name] ?? {
+          calls: 0,
+          successes: 0,
+          errors: 0,
+          incomplete: 0,
+          success_rate: null,
+        }
+        o.calls += 1
+        if (isErr) o.errors += 1
+        else o.successes += 1
+        o.success_rate = o.calls > 0 ? o.successes / o.calls : null
+        toolOutcomes[name] = o
+      }
+    }
+  }
+
+  const totalTokens = inputTokens + outputTokens
+  const modelStats = {
+    llm_calls: llmCalls,
+    tracked_calls: trackedCalls,
+    exact_calls: trackedCalls,
+    untracked_calls: Math.max(0, llmCalls - trackedCalls),
+    estimated_calls: 0,
+    tracking_coverage: llmCalls > 0 ? trackedCalls / llmCalls : null,
+    exact_coverage: llmCalls > 0 ? trackedCalls / llmCalls : null,
+    input_tokens: inputTokens,
+    output_tokens: outputTokens,
+    cached_tokens: cachedTokens,
+    reasoning_tokens: reasoningTokens,
+    content_output_tokens: Math.max(0, outputTokens - reasoningTokens),
+    total_tokens: totalTokens,
+    avg_tokens_per_call: llmCalls > 0 ? Math.round(totalTokens / llmCalls) : null,
+    cache_rate: inputTokens > 0 ? cachedTokens / inputTokens : null,
+  }
+
+  const win = {
+    ...modelStats,
+    estimated_costs: {},
+    priced_tokens: 0,
+    unpriced_tokens: totalTokens,
+    pricing_coverage: null,
+    tool_calls: toolCalls,
+    tool_successes: toolSuccesses,
+    tool_errors: toolErrors,
+    tool_incomplete: 0,
+    tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
+    by_model: llmCalls > 0 ? { [model]: modelStats } : {},
+    by_provider_model:
+      llmCalls > 0
+        ? {
+            [providerModelKey]: {
+              ...modelStats,
+              provider,
+              model,
+              currency: null,
+              estimated_cost: null,
+            },
+          }
+        : {},
+    tools: toolsCount,
+    tool_outcomes: toolOutcomes,
+    skills: {},
+    by_scope: llmCalls > 0 ? { main: modelStats } : {},
+  }
+
+  return {
+    window: win,
+    daily: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+  }
+}
+
 export function createAdminRouter(options: {
   config: RuntimeConfig
   runtime: AgentRuntime
@@ -145,8 +377,9 @@ export function createAdminRouter(options: {
   })
 
   app.get('/usage', (c) => {
-    const emptyWindow = {
-      llm_calls: runtime.state.cycle_count,
+    const { window: liveWindow, daily } = buildLiveUsageWindow(runtime)
+    const zeroWindow = {
+      llm_calls: 0,
       tracked_calls: 0,
       exact_calls: 0,
       untracked_calls: 0,
@@ -170,18 +403,19 @@ export function createAdminRouter(options: {
       tools: {},
       tool_outcomes: {},
       skills: {},
+      by_scope: {},
     }
     return c.json({
-      today: emptyWindow,
-      last_7_days: emptyWindow,
-      last_30_days: emptyWindow,
-      lifetime: emptyWindow,
+      today: liveWindow,
+      last_7_days: liveWindow,
+      last_30_days: liveWindow,
+      lifetime: liveWindow,
       previous: {
-        today: emptyWindow,
-        last_7_days: emptyWindow,
-        last_30_days: emptyWindow,
+        today: zeroWindow,
+        last_7_days: zeroWindow,
+        last_30_days: zeroWindow,
       },
-      daily: [],
+      daily,
       today_intraday: [],
       generated_at: new Date().toISOString(),
       tracking_since: startedAt,
@@ -346,25 +580,38 @@ export function createAdminRouter(options: {
   })
 
   app.get('/memory/short-term', (c) => {
-    const msgs = runtime.shortTerm.all()
+    const rawMsgs = runtime.shortTerm.all()
+    const formattedMsgs = formatShortTermMessages(runtime)
     const capacity = 128000
-    const estimatedTokens = msgs.reduce(
+    const estimatedTokens = rawMsgs.reduce(
       (sum, m) => sum + (typeof m.content === 'string' ? Math.ceil(m.content.length / 4) : 16),
       0,
     )
+    let latestInputTokens = 0
+    let latestMeasuredAt: string | null = null
+    for (let i = rawMsgs.length - 1; i >= 0; i -= 1) {
+      const m = rawMsgs[i]
+      const inp = m?.usage?.['input_tokens'] ?? 0
+      if (inp > 0) {
+        latestInputTokens = inp
+        latestMeasuredAt = m?.timestamp ?? null
+        break
+      }
+    }
+    const tokens = latestInputTokens > 0 ? latestInputTokens : estimatedTokens
     return c.json({
       token_watermark: {
-        tokens: estimatedTokens,
+        tokens,
         capacity,
-        ratio: capacity > 0 ? estimatedTokens / capacity : 0,
-        source: 'estimated',
-        measured_at: null,
+        ratio: capacity > 0 ? tokens / capacity : 0,
+        source: latestInputTokens > 0 ? 'provider' : 'estimated',
+        measured_at: latestMeasuredAt,
         provider: runtime.state.current_provider,
         model: runtime.state.current_model,
         estimated_short_term_tokens: estimatedTokens,
       },
       stats: {
-        message_count: msgs.length,
+        message_count: rawMsgs.length,
         tree_node_count: 0,
         tree_tokens: 0,
         pinned_count: 0,
@@ -372,7 +619,7 @@ export function createAdminRouter(options: {
         tree_enabled: false,
         compressing: false,
       },
-      messages: msgs,
+      messages: formattedMsgs,
       tree: { nodes: [] },
       pinned_items: [],
       context_budget: null,
@@ -385,7 +632,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/memory/short-term/messages', (c) => {
-    const msgs = runtime.shortTerm.all()
+    const msgs = formatShortTermMessages(runtime)
     return c.json({ messages: msgs, total: msgs.length })
   })
 
