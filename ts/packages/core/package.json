@@ -16,6 +16,14 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/i18n": "workspace:*",
-    "@coworker/memory": "workspace:*"
+    "@coworker/memory": "workspace:*",
+    "@mozilla/readability": "^0.6.0",
+    "linkedom": "^0.18.9",
+    "qrcode": "^1.5.4",
+    "turndown": "^7.2.0"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "@types/turndown": "^5.0.5"
   }
 }
