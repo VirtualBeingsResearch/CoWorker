@@ -29,18 +29,21 @@ export function writeFileAtomic(filePath: string, content: string): void {
 }
 
 export function loadAdminOverrides(dataDir: string): JsonObject {
-  const filePath = path.join(dataDir, 'admin_overrides.json')
-  if (!existsSync(filePath)) return {}
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
-    return isPlainObject(parsed) ? parsed : {}
-  } catch {
-    return {}
+  for (const name of ['admin_config.json', 'admin_overrides.json']) {
+    const filePath = path.join(dataDir, name)
+    if (!existsSync(filePath)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      if (isPlainObject(parsed)) return parsed
+    } catch {
+      continue
+    }
   }
+  return {}
 }
 
 export function saveAdminOverrides(dataDir: string, overrides: JsonObject): string {
-  const filePath = path.join(dataDir, 'admin_overrides.json')
+  const filePath = path.join(dataDir, 'admin_config.json')
   writeFileAtomic(filePath, JSON.stringify(overrides, null, 2))
   return filePath
 }

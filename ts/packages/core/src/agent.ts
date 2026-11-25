@@ -87,8 +87,14 @@ export class AgentRuntime {
         : ''
 
     let finalContent = ''
+    const toolDefs = this.tools.definitions()
     for (let round = 0; round < this.maxToolRounds; round += 1) {
-      const response = await this.brain.think([...this.shortTerm.all()], context, signal)
+      const response = await this.brain.think(
+        [...this.shortTerm.all()],
+        context,
+        signal,
+        toolDefs.length > 0 ? toolDefs : undefined,
+      )
       this.state.current_provider = response.provider
       this.state.current_model = response.model
       finalContent = response.content

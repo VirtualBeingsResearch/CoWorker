@@ -11,9 +11,16 @@ export interface LLMResponse {
   reasoningContent: string | null
 }
 
+export interface LLMToolSpec {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
 export interface LLMCompleteRequest {
   messages: WireMessage[]
   systemPrompt?: string
+  tools?: LLMToolSpec[]
   model?: string
   maxTokens?: number
   signal?: AbortSignal
@@ -63,6 +70,7 @@ export interface OpenAICompatProviderOptions {
   apiKey: string
   baseUrl: string
   defaultModel: string
+  defaultHeaders?: Record<string, string>
   fetchImpl?: typeof fetch
 }
 
@@ -71,6 +79,7 @@ export class OpenAICompatProvider implements LLMProvider {
   readonly defaultModel: string
   private readonly apiKey: string
   private readonly baseUrl: string
+  private readonly defaultHeaders: Record<string, string>
   private readonly fetchImpl: typeof fetch
 
   constructor(options: OpenAICompatProviderOptions) {
@@ -78,6 +87,7 @@ export class OpenAICompatProvider implements LLMProvider {
     this.defaultModel = options.defaultModel
     this.apiKey = options.apiKey
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
+    this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
   }
 
@@ -86,15 +96,28 @@ export class OpenAICompatProvider implements LLMProvider {
     const messages = request.systemPrompt
       ? [{ role: 'system', content: request.systemPrompt }, ...request.messages]
       : request.messages
+    const tools =
+      request.tools && request.tools.length > 0
+        ? request.tools.map((t) => ({
+            type: 'function',
+            function: {
+              name: t.name,
+              description: t.description,
+              parameters: t.parameters,
+            },
+          }))
+        : undefined
     const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...this.defaultHeaders,
         ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
       },
       body: JSON.stringify({
         model,
         messages,
+        ...(tools ? { tools } : {}),
         ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
       }),
       signal: request.signal,
@@ -261,6 +284,7 @@ export class Brain implements MemoryFactExtractor {
     messages: WireMessage[],
     systemPrompt = '',
     signal?: AbortSignal,
+    tools?: LLMToolSpec[],
   ): Promise<LLMResponse> {
     const candidates: Array<{ provider: string; model: string }> = [
       { provider: this.activeProvider, model: this.activeModel },
@@ -286,6 +310,7 @@ export class Brain implements MemoryFactExtractor {
         return await provider.complete({
           messages,
           systemPrompt,
+          tools,
           model: candidate.model || provider.defaultModel,
           signal: combined,
         })
