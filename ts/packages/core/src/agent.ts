@@ -1,6 +1,7 @@
-import type { WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import type { Brain } from './brain.js'
+import { ShortTermMemory } from './shortTerm.js'
+import { ToolRegistry } from './tools/registry.js'
 
 export interface AgentState {
   is_running: boolean
@@ -20,44 +21,33 @@ export interface QueuedInboundMessage {
   raw?: Record<string, unknown>
 }
 
-export class ShortTermMemory {
-  private readonly messages: WireMessage[] = []
-  private earliestTs: string | null = null
-
-  append(message: WireMessage): void {
-    const ts = message.timestamp ?? new Date().toISOString()
-    if (!this.earliestTs) this.earliestTs = ts
-    this.messages.push({ ...message, timestamp: ts })
-  }
-
-  all(): readonly WireMessage[] {
-    return this.messages
-  }
-
-  get earliestTimestamp(): string | null {
-    return this.earliestTs
-  }
-}
-
 export interface AgentRuntimeOptions {
   brain: Brain
   memory: MemoryEngine
+  tools?: ToolRegistry
+  shortTermDbPath?: string
   identityName?: string
   setupMode?: boolean
+  maxToolRounds?: number
 }
 
 export class AgentRuntime {
   readonly brain: Brain
   readonly memory: MemoryEngine
-  readonly shortTerm = new ShortTermMemory()
+  readonly tools: ToolRegistry
+  readonly shortTerm: ShortTermMemory
   readonly inbox: QueuedInboundMessage[] = []
   readonly identity: { name: string }
   readonly state: AgentState
+  private readonly maxToolRounds: number
 
   constructor(options: AgentRuntimeOptions) {
     this.brain = options.brain
     this.memory = options.memory
+    this.tools = options.tools ?? new ToolRegistry()
+    this.shortTerm = new ShortTermMemory(options.shortTermDbPath)
     this.identity = { name: options.identityName ?? '' }
+    this.maxToolRounds = options.maxToolRounds ?? 8
     this.state = {
       is_running: true,
       is_sleeping: false,
@@ -77,6 +67,10 @@ export class AgentRuntime {
     return entry
   }
 
+  /**
+   * Executes one inbound turn, including multi-round tool calls until the
+   * model finishes (`end_turn`) or `maxToolRounds` is reached.
+   */
   async stepOnce(signal?: AbortSignal): Promise<string | null> {
     const next = this.inbox.shift()
     if (!next) return null
@@ -85,21 +79,55 @@ export class AgentRuntime {
       content: next.content,
       source: next.source,
     })
+
     const recalled = await this.memory.search({ query: next.content, top_k: 5 }, signal)
     const context =
       recalled.length > 0
         ? `Relevant memories:\n${recalled.map((m) => `- ${m.content}`).join('\n')}`
         : ''
-    const response = await this.brain.think([...this.shortTerm.all()], context, signal)
-    this.shortTerm.append({
-      role: 'assistant',
-      content: response.content,
-      usage: response.usage,
-      recalled_memory_ids: recalled.map((m) => m.id),
-    })
-    this.state.current_provider = response.provider
-    this.state.current_model = response.model
+
+    let finalContent = ''
+    for (let round = 0; round < this.maxToolRounds; round += 1) {
+      const response = await this.brain.think([...this.shortTerm.all()], context, signal)
+      this.state.current_provider = response.provider
+      this.state.current_model = response.model
+      finalContent = response.content
+
+      this.shortTerm.append({
+        role: 'assistant',
+        content: response.content,
+        usage: response.usage,
+        recalled_memory_ids: round === 0 ? recalled.map((m) => m.id) : [],
+        ...(response.toolCalls.length > 0
+          ? {
+              tool_calls: response.toolCalls.map((tc) => ({
+                id: tc.id,
+                type: 'function',
+                function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+              })),
+            }
+          : {}),
+      })
+
+      if (response.toolCalls.length === 0 || response.stopReason !== 'tool_use') {
+        break
+      }
+
+      for (const tc of response.toolCalls) {
+        const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+        this.shortTerm.append({
+          role: 'tool',
+          tool_call_id: result.tool_call_id,
+          content: result.content,
+        })
+      }
+    }
+
     this.state.cycle_count += 1
-    return response.content
+    return finalContent
+  }
+
+  close(): void {
+    this.shortTerm.close()
   }
 }

@@ -60,6 +60,18 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/migrate:
+    dependencies:
+      '@coworker/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@coworker/memory':
+        specifier: workspace:*
+        version: link:../memory
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+
   packages/server:
     dependencies:
       '@coworker/contracts':
@@ -74,6 +86,9 @@ importers:
       '@coworker/memory':
         specifier: workspace:*
         version: link:../memory
+      '@coworker/migrate':
+        specifier: workspace:*
+        version: link:../migrate
       '@hono/node-server':
         specifier: ^1.14.2
         version: 1.19.19(hono@4.13.22)

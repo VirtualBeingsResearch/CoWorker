@@ -43,8 +43,33 @@ function flattenToml(prefix: string, node: Record<string, unknown>, out: Catalog
   }
 }
 
-export function loadCatalogs(rootDir = defaultCatalogRoot()): void {
-  const resolved = path.resolve(rootDir)
+function bundledCatalogPath(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  return path.join(here, 'catalogs.json')
+}
+
+export function loadCatalogs(rootDir?: string): void {
+  if (!rootDir && !process.env['COWORKER_I18N_DIR']) {
+    const bundled = bundledCatalogPath()
+    if (existsSync(bundled)) {
+      if (loadedCatalogRoot === bundled && catalogs.size === SUPPORTED_LOCALES.length) {
+        return
+      }
+      const parsed = JSON.parse(readFileSync(bundled, 'utf8')) as Record<
+        string,
+        Record<string, string>
+      >
+      catalogs.clear()
+      for (const locale of SUPPORTED_LOCALES) {
+        const entries = parsed[locale]
+        if (!entries) throw new Error(`Missing locale "${locale}" in bundled catalogs`)
+        catalogs.set(locale, new Map(Object.entries(entries)))
+      }
+      loadedCatalogRoot = bundled
+      return
+    }
+  }
+  const resolved = path.resolve(rootDir ?? defaultCatalogRoot())
   if (loadedCatalogRoot === resolved && catalogs.size === SUPPORTED_LOCALES.length) {
     return
   }

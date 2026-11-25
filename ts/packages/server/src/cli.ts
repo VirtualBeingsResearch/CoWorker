@@ -9,6 +9,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { configureLocale } from '@coworker/i18n'
+import { runMigrationPreflight } from '@coworker/migrate'
 import {
   ChromaHttpMemoryStore,
   MemoryEngine,
@@ -85,6 +86,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
+  const migrateCheckOnly = args.includes('--migrate-check')
   const profileIdx = args.indexOf('--profile')
   if (profileIdx >= 0 && args[profileIdx + 1]) {
     process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
@@ -99,6 +101,13 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig(process.env)
+
+  if (migrateCheckOnly) {
+    const report = runMigrationPreflight({ dataDir: config.dataDir })
+    console.log(JSON.stringify(report, null, 2))
+    return
+  }
+
   const { runtime, tokens, close } = await createRuntimeFromConfig(config)
 
   if (checkOnly) {
@@ -117,14 +126,27 @@ async function main(): Promise<void> {
       port: config.api.port,
     },
     (info) => {
-      console.log(
-        `COWORKER_READY url=http://${info.address === '0.0.0.0' ? '127.0.0.1' : info.address}:${info.port} profile=${config.profile}`,
-      )
+      const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
+      const url = `http://${host}:${info.port}`
+      console.log(`COWORKER_READY url=${url} profile=${config.profile}`)
+      // Electron utilityProcess.fork() handshake: notify parent process with ephemeral port.
+      const parentPort = (
+        process as NodeJS.Process & {
+          parentPort?: { postMessage(message: unknown): void }
+        }
+      ).parentPort
+      parentPort?.postMessage({
+        type: 'coworker:ready',
+        url,
+        port: info.port,
+        profile: config.profile,
+      })
     },
   )
 
   const shutdown = async () => {
     server.close()
+    runtime.close()
     await close()
     process.exit(0)
   }

@@ -13,6 +13,7 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { runMigrationPreflight } from '@coworker/migrate'
 
 const DESKTOP_DEDUP_LIMIT = 4096
 
@@ -86,6 +87,11 @@ export function createApp(options: ServerAppOptions): Hono {
       memory_store: runtime.memory.storeName,
       memory_embedder: runtime.memory.embedderName,
     })
+  })
+
+  app.get('/api/migrate/preflight', (c) => {
+    const report = runMigrationPreflight({ dataDir: config.dataDir })
+    return c.json(report)
   })
 
   app.get('/api/bootstrap/reconnect', (c) => {

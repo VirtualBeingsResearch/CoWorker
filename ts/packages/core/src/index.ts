@@ -1,4 +1,7 @@
 export * from './config.js'
 export * from './auth.js'
 export * from './brain.js'
+export * from './shortTerm.js'
 export * from './agent.js'
+export * from './tools/registry.js'
+export * from './tools/builtin.js'
