@@ -14,6 +14,9 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
+import { createAdminRouter } from './adminRoutes.js'
+import { createOpenAICompatRouter } from './openaiCompat.js'
+import { StreamHub } from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
 
@@ -42,11 +45,14 @@ export interface ServerAppOptions {
   config: RuntimeConfig
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
+  streamHub?: StreamHub
+  getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
 }
 
 export function createApp(options: ServerAppOptions): Hono {
   const { config, runtime, tokens } = options
+  const streamHub = options.streamHub ?? new StreamHub()
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
@@ -273,6 +279,18 @@ export function createApp(options: ServerAppOptions): Hono {
       tasks: [],
     })
   })
+
+  app.route('/v1', createOpenAICompatRouter({ runtime, tokens }))
+  app.route(
+    '/api/admin',
+    createAdminRouter({
+      config,
+      runtime,
+      tokens,
+      streamHub,
+      getTunnelUrl: options.getTunnelUrl,
+    }),
+  )
 
   return app
 }

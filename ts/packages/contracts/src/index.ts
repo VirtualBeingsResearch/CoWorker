@@ -159,3 +159,43 @@ export const MemoryQuerySchema = z.object({
   category: z.string().optional(),
 })
 export type MemoryQuery = z.infer<typeof MemoryQuerySchema>
+
+export const OpenAIModelObjectSchema = z.object({
+  id: z.string(),
+  object: z.literal('model'),
+  created: z.number().int(),
+  owned_by: z.string(),
+})
+
+export const OpenAIModelsListResponseSchema = z.object({
+  object: z.literal('list'),
+  data: z.array(OpenAIModelObjectSchema),
+})
+
+export const OpenAIChatMessageSchema = z.object({
+  role: z.string(),
+  content: z.unknown().optional(),
+  name: z.string().nullable().optional(),
+  tool_call_id: z.string().nullable().optional(),
+  tool_calls: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
+})
+
+export const OpenAIChatCompletionRequestSchema = z.object({
+  model: z.string().default('coworker'),
+  messages: z.array(OpenAIChatMessageSchema).min(1),
+  stream: z.boolean().default(false),
+  tools: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
+  conversation_id: z.string().nullable().optional(),
+  user: z.string().nullable().optional(),
+  temperature: z.number().nullable().optional(),
+  tool_choice: z.unknown().optional(),
+})
+export type OpenAIChatCompletionRequest = z.infer<typeof OpenAIChatCompletionRequestSchema>
+
+export const OpenAIErrorResponseSchema = z.object({
+  error: z.object({
+    message: z.string(),
+    type: z.string(),
+    code: z.string().optional(),
+  }),
+})

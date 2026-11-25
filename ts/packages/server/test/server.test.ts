@@ -1,0 +1,165 @@
+import type { Server } from 'node:http'
+import { serve } from '@hono/node-server'
+import { afterEach, describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
+import {
+  AgentRuntime,
+  Brain,
+  CommunicationTokenRegistry,
+  loadConfig,
+  MockLLMProvider,
+} from '@coworker/core'
+import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { createApp, StreamHub } from '../src/index.js'
+
+describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
+  const cleanups: Array<() => Promise<void>> = []
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      await cleanups.pop()?.()
+    }
+  })
+
+  async function bootTestServer() {
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const brain = new Brain()
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'mock-1', (req) => `echo:${String(req.messages.at(-1)?.content ?? '')}`),
+    )
+    const runtime = new AgentRuntime({ brain, memory })
+    const tokens = new CommunicationTokenRegistry({ primaryToken: 'secret-token-123456' })
+    const streamHub = new StreamHub()
+
+    const app = createApp({
+      config,
+      runtime,
+      tokens,
+      streamHub,
+      getTunnelUrl: () => 'https://demo.trycloudflare.com',
+    })
+
+    const server = await new Promise<Server>((resolve) => {
+      const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
+        resolve(s as unknown as Server)
+      })
+    })
+    streamHub.attach(server, { tokens })
+
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    cleanups.push(async () => {
+      streamHub.closeAll()
+      server.close()
+      runtime.close()
+      await memory.close()
+    })
+
+    return { baseUrl, port, streamHub, tokens }
+  }
+
+  it('serves /v1/chat/completions in both sync JSON and SSE streaming modes', async () => {
+    const { baseUrl } = await bootTestServer()
+    const headers = {
+      'content-type': 'application/json',
+      authorization: 'Bearer secret-token-123456',
+    }
+
+    const syncRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'coworker',
+        messages: [{ role: 'user', content: 'hello sync' }],
+        stream: false,
+      }),
+    })
+    expect(syncRes.status).toBe(200)
+    const syncJson = (await syncRes.json()) as {
+      choices: Array<{ message: { content: string } }>
+    }
+    expect(syncJson.choices[0]?.message.content).toBe('echo:hello sync')
+
+    const sseRes = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'coworker',
+        messages: [{ role: 'user', content: 'hello sse' }],
+        stream: true,
+      }),
+    })
+    expect(sseRes.status).toBe(200)
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream')
+    const sseText = await sseRes.text()
+    expect(sseText).toContain('echo:hello sse')
+    expect(sseText).toContain('data: [DONE]')
+  })
+
+  it('returns a real 256x256 scannable PNG from /api/admin/tunnel/qr and rotates tokens live', async () => {
+    const { baseUrl } = await bootTestServer()
+
+    const qrRes = await fetch(`${baseUrl}/api/admin/tunnel/qr`)
+    expect(qrRes.status).toBe(200)
+    expect(qrRes.headers.get('content-type')).toBe('image/png')
+    const png = Buffer.from(await qrRes.arrayBuffer())
+    expect(png.readUInt32BE(16)).toBe(256)
+    expect(png.readUInt32BE(20)).toBe(256)
+
+    // Rotate primary token via Admin API -> old token immediately rejected, new token accepted
+    const rot = await fetch(`${baseUrl}/api/admin/tokens/primary`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'rotated-secret-token-999' }),
+    })
+    expect(rot.status).toBe(200)
+
+    const oldCheck = await fetch(`${baseUrl}/v1/models`, {
+      headers: { authorization: 'Bearer secret-token-123456' },
+    })
+    expect(oldCheck.status).toBe(401)
+
+    const newCheck = await fetch(`${baseUrl}/v1/models`, {
+      headers: { authorization: 'Bearer rotated-secret-token-999' },
+    })
+    expect(newCheck.status).toBe(200)
+  })
+
+  it('delivers real-time messages over StreamHub WebSocket and replaces duplicate clients', async () => {
+    const { port, streamHub } = await bootTestServer()
+
+    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`)
+    await new Promise<void>((resolve, reject) => {
+      ws1.once('open', () => resolve())
+      ws1.once('error', reject)
+    })
+
+    const received = new Promise<string>((resolve) => {
+      ws1.once('message', (data) => resolve(data.toString('utf8')))
+    })
+    expect(streamHub.send('electron-client-1', { type: 'chat.reply', content: 'hi desktop' })).toBe(
+      true,
+    )
+    const msg = JSON.parse(await received) as { type: string; content: string }
+    expect(msg.type).toBe('chat.reply')
+    expect(msg.content).toBe('hi desktop')
+
+    // Connecting a second client with the same participant_id closes the first with code 1008
+    const ws1Closed = new Promise<number>((resolve) => {
+      ws1.once('close', (code) => resolve(code))
+    })
+    const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`)
+    await new Promise<void>((resolve, reject) => {
+      ws2.once('open', () => resolve())
+      ws2.once('error', reject)
+    })
+    expect(await ws1Closed).toBe(1008)
+    ws2.close()
+  })
+})

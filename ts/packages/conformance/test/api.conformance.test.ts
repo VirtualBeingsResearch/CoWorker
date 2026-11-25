@@ -4,6 +4,8 @@ import {
   DesktopMessageAckResponseSchema,
   FullStatusResponseSchema,
   MessageQueuedResponseSchema,
+  OpenAIErrorResponseSchema,
+  OpenAIModelsListResponseSchema,
   PublicStatusResponseSchema,
 } from '@coworker/contracts'
 import {
@@ -121,6 +123,21 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
   it('GET /profile rejects missing token with 401', async () => {
     const res = await fetch(`${srv.baseUrl}/profile`)
     expect(res.status).toBe(401)
+  })
+
+  it('GET /v1/models enforces Bearer auth and returns coworker model list', async () => {
+    const unauth = await fetch(`${srv.baseUrl}/v1/models`)
+    expect(unauth.status).toBe(401)
+    const errBody = OpenAIErrorResponseSchema.parse(await unauth.json())
+    expect(errBody.error.code).toBe('invalid_api_key')
+
+    const authed = await fetch(`${srv.baseUrl}/v1/models`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    })
+    expect(authed.status).toBe(200)
+    const models = OpenAIModelsListResponseSchema.parse(await authed.json())
+    expect(models.object).toBe('list')
+    expect(models.data[0]?.id).toBe('coworker')
   })
 
   it('POST /messages enforces auth, Desktop v1 validation, and idempotent message_id dedup', async () => {

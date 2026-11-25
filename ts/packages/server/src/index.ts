@@ -1,2 +1,5 @@
 export * from './app.js'
 export * from './cli.js'
+export * from './openaiCompat.js'
+export * from './streamHub.js'
+export * from './adminRoutes.js'

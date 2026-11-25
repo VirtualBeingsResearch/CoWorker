@@ -1,3 +1,4 @@
+import type { Server } from 'node:http'
 import { serve } from '@hono/node-server'
 import {
   AgentRuntime,
@@ -20,6 +21,7 @@ import {
   type MemoryStore,
 } from '@coworker/memory'
 import { createApp } from './app.js'
+import { StreamHub } from './streamHub.js'
 
 export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   runtime: AgentRuntime
@@ -118,7 +120,8 @@ async function main(): Promise<void> {
     return
   }
 
-  const app = createApp({ config, runtime, tokens })
+  const streamHub = new StreamHub()
+  const app = createApp({ config, runtime, tokens, streamHub })
   const server = serve(
     {
       fetch: app.fetch,
@@ -143,8 +146,20 @@ async function main(): Promise<void> {
       })
     },
   )
+  streamHub.attach(server as unknown as Server, {
+    tokens,
+    onInbound(participantId, raw) {
+      runtime.enqueue({
+        sender_id: participantId,
+        content: raw,
+        conversation_id: null,
+        source: 'desktop',
+      })
+    },
+  })
 
   const shutdown = async () => {
+    streamHub.closeAll()
     server.close()
     runtime.close()
     await close()
