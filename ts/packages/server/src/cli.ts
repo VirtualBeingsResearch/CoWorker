@@ -1,16 +1,28 @@
+import { randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
+import { ChannelRegistry, TelegramChannel } from '@coworker/channels'
 import {
   AgentRuntime,
+  AlarmStore,
   Brain,
+  BubbleManager,
+  CodeJobRunner,
   CommunicationTokenRegistry,
+  createAlarmTools,
+  createCodeTools,
+  createFileTools,
+  createMemoryTools,
+  createWebTools,
   Identity,
+  loadAdminOverrides,
   loadConfig,
   MarkdownAssetLoader,
   MockLLMProvider,
   OpenAICompatProvider,
   SystemPromptBuilder,
+  ToolRegistry,
   type RuntimeConfig,
 } from '@coworker/core'
 import { configureLocale } from '@coworker/i18n'
@@ -28,25 +40,102 @@ import {
 import { createApp } from './app.js'
 import { StreamHub } from './streamHub.js'
 
+const DEFAULT_PROVIDER_URLS: Record<string, string> = {
+  openai: 'https://api.openai.com/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  'opencode-go': 'https://opencode.ai/zen/go/v1',
+  zhipu: 'https://open.bigmodel.cn/api/paas/v4',
+  qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+}
+
+interface ManagedProviderEntry {
+  name?: string
+  type?: string
+  api_key?: string
+  base_url?: string
+  default_model?: string
+}
+
+function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
+  adminToken: string
+  commToken: string
+  telegramBotToken: string
+} {
+  const overrides = loadAdminOverrides(dataDir)
+  const llm = (overrides['llm'] ?? {}) as Record<string, unknown>
+  const managed = Array.isArray(llm['managed_providers'])
+    ? (llm['managed_providers'] as ManagedProviderEntry[])
+    : []
+
+  for (const entry of managed) {
+    const name = String(entry.name || entry.type || '').trim()
+    const type = String(entry.type || name).trim()
+    const apiKey = String(entry.api_key || '').trim()
+    const baseUrl = String(entry.base_url || DEFAULT_PROVIDER_URLS[type] || '').trim()
+    const defaultModel = String(entry.default_model || llm['default_model'] || '').trim()
+    if (!name || !apiKey || !baseUrl || !defaultModel) continue
+    const headers: Record<string, string> =
+      type === 'opencode-go'
+        ? {
+            'User-Agent': 'Coworker/0.4.9',
+            'x-opencode-session': `coworker:${randomUUID()}`,
+          }
+        : {}
+    brain.registerProvider(
+      new OpenAICompatProvider({
+        name,
+        apiKey,
+        baseUrl,
+        defaultModel,
+        defaultHeaders: headers,
+      }),
+    )
+  }
+
+  const preferredProvider = String(llm['default_provider'] || '').trim()
+  const preferredModel = String(llm['default_model'] || '').trim()
+  if (preferredProvider && brain.listProviders().includes(preferredProvider)) {
+    brain.switchModel(preferredProvider, preferredModel)
+  }
+
+  const admin = (overrides['admin'] ?? {}) as Record<string, unknown>
+  const api = (overrides['api'] ?? {}) as Record<string, unknown>
+  const telegram = (overrides['telegram'] ?? {}) as Record<string, unknown>
+  return {
+    adminToken: String(admin['token'] || '').trim(),
+    commToken: String(api['communication_token'] || '').trim(),
+    telegramBotToken: String(telegram['bot_token'] || '').trim(),
+  }
+}
+
 export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
+  channels: ChannelRegistry
+  alarms: AlarmStore
+  bubbles: BubbleManager
+  adminToken: string
+  startChannels: (onReply: (channel: string, participantId: string, convId: string | null, reply: string) => Promise<void>) => Promise<void>
   close: () => Promise<void>
 }> {
   configureLocale(config.locale)
 
   const brain = new Brain(config.llm.defaultProvider, config.llm.defaultModel)
-  if (config.llm.apiKey && config.llm.baseUrl && config.llm.defaultProvider) {
-    brain.registerProvider(
-      new OpenAICompatProvider({
-        name: config.llm.defaultProvider,
-        apiKey: config.llm.apiKey,
-        baseUrl: config.llm.baseUrl,
-        defaultModel: config.llm.defaultModel || 'gpt-4o-mini',
-      }),
-    )
-  } else if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
-    brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
+  const fromOverrides = registerManagedProvidersFromOverrides(brain, config.dataDir)
+
+  if (brain.listProviders().length === 0) {
+    if (config.llm.apiKey && config.llm.baseUrl && config.llm.defaultProvider) {
+      brain.registerProvider(
+        new OpenAICompatProvider({
+          name: config.llm.defaultProvider,
+          apiKey: config.llm.apiKey,
+          baseUrl: config.llm.baseUrl,
+          defaultModel: config.llm.defaultModel || 'gpt-4o-mini',
+        }),
+      )
+    } else if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
+      brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
+    }
   }
 
   let store: MemoryStore
@@ -76,12 +165,33 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const memory = new MemoryEngine({ store, embedder, extractor: brain })
   await memory.init()
 
+  const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
+  const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
+  const codeRunner = new CodeJobRunner()
+  const bubbles = new BubbleManager()
+
+  const tools = new ToolRegistry()
+  for (const t of [
+    ...createFileTools(workspaceRoot),
+    ...createMemoryTools(memory),
+    ...createAlarmTools(alarms),
+    ...createCodeTools(codeRunner, workspaceRoot),
+    ...createWebTools({
+      tavilyApiKey: process.env['WEB_SEARCH__TAVILY_API_KEY'],
+      searxngBaseUrl: process.env['WEB_SEARCH__SEARXNG_BASE_URL'],
+      bochaApiKey: process.env['WEB_SEARCH__BOCHA_API_KEY'],
+      zhipuApiKey: process.env['WEB_SEARCH__ZHIPU_API_KEY'],
+    }),
+  ]) {
+    tools.register(t)
+  }
+
   const identity = new Identity(path.join(config.dataDir, 'identity'))
   identity.load()
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
-    skills: new MarkdownAssetLoader(path.join(config.dataDir, 'skills'), 'SKILL.md'),
-    palaces: new MarkdownAssetLoader(path.join(config.dataDir, 'palaces'), 'PALACE.md'),
+    skills: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'skills'), 'SKILL.md'),
+    palaces: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'palaces'), 'PALACE.md'),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     locale: config.locale,
   })
@@ -89,20 +199,61 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const runtime = new AgentRuntime({
     brain,
     memory,
+    tools,
     systemPromptBuilder,
     identityName: identity.name,
+    shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
     setupMode: brain.listProviders().length === 0,
   })
+
+  const primaryToken = config.api.communicationToken || fromOverrides.commToken
   const tokens = new CommunicationTokenRegistry({
-    primaryToken: config.api.communicationToken,
-    explicit: config.api.communicationTokenExplicit,
+    primaryToken,
+    explicit: config.api.communicationTokenExplicit || Boolean(fromOverrides.commToken),
     extraTokens: config.api.extraCommunicationTokens,
   })
+
+  const channels = new ChannelRegistry()
+  const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
+  if (tgToken) {
+    channels.register(new TelegramChannel({ botToken: tgToken }))
+  }
+
+  const adminToken = process.env['ADMIN__TOKEN']?.trim() || fromOverrides.adminToken
 
   return {
     runtime,
     tokens,
+    channels,
+    alarms,
+    bubbles,
+    adminToken,
+    startChannels: async (onReply) => {
+      if (channels.listStatus().length === 0) return
+      await channels.startAll(async (msg) => {
+        console.log(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
+        runtime.enqueue({
+          sender_id: msg.participant_id,
+          content: msg.content,
+          conversation_id: msg.conversation_id,
+          source: 'rest',
+        })
+        try {
+          const reply = (await runtime.stepOnce()) ?? ''
+          if (reply) {
+            await onReply(msg.channel, msg.participant_id, msg.conversation_id, reply)
+          }
+        } catch (err) {
+          console.error(`[channel:${msg.channel}] stepOnce failed:`, err)
+        }
+      })
+    },
     close: async () => {
+      await channels.stopAll()
+      codeRunner.killAll()
+      bubbles.cancelAll()
+      alarms.close()
+      runtime.close()
       await memory.close()
       await managedChroma?.stop()
     },
@@ -134,18 +285,19 @@ async function main(): Promise<void> {
     return
   }
 
-  const { runtime, tokens, close } = await createRuntimeFromConfig(config)
+  const { runtime, tokens, channels, alarms, bubbles, adminToken, startChannels, close } =
+    await createRuntimeFromConfig(config)
 
   if (checkOnly) {
     console.log(
-      `[check] OK profile=${config.profile} store=${runtime.memory.storeName} embedder=${runtime.memory.embedderName}`,
+      `[check] OK profile=${config.profile} store=${runtime.memory.storeName} embedder=${runtime.memory.embedderName} providers=${runtime.brain.listProviders().join(',') || 'none'}`,
     )
     await close()
     return
   }
 
   const streamHub = new StreamHub()
-  const app = createApp({ config, runtime, tokens, streamHub })
+  const app = createApp({ config, runtime, tokens, streamHub, channels, alarms, bubbles, adminToken })
   const server = serve(
     {
       fetch: app.fetch,
@@ -155,8 +307,9 @@ async function main(): Promise<void> {
     (info) => {
       const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
       const url = `http://${host}:${info.port}`
-      console.log(`COWORKER_READY url=${url} profile=${config.profile}`)
-      // Electron utilityProcess.fork() handshake: notify parent process with ephemeral port.
+      console.log(
+        `COWORKER_READY url=${url} profile=${config.profile} provider=${runtime.brain.currentProvider || 'none'}/${runtime.brain.currentModel || 'none'} channels=${channels.listStatus().map((c) => c.name).join(',') || 'none'}`,
+      )
       const parentPort = (
         process as NodeJS.Process & {
           parentPort?: { postMessage(message: unknown): void }
@@ -170,6 +323,7 @@ async function main(): Promise<void> {
       })
     },
   )
+
   streamHub.attach(server as unknown as Server, {
     tokens,
     onInbound(participantId, raw) {
@@ -179,13 +333,24 @@ async function main(): Promise<void> {
         conversation_id: null,
         source: 'desktop',
       })
+      void runtime.stepOnce().then((reply) => {
+        if (reply) streamHub.send(participantId, { type: 'chat.reply', content: reply })
+      })
     },
+  })
+
+  await startChannels(async (channelName, participantId, conversationId, reply) => {
+    await channels.send(channelName, {
+      participant_id: participantId,
+      conversation_id: conversationId,
+      content: reply,
+    })
+    console.log(`[channel:${channelName}] outbound to=${participantId} len=${reply.length}`)
   })
 
   const shutdown = async () => {
     streamHub.closeAll()
     server.close()
-    runtime.close()
     await close()
     process.exit(0)
   }

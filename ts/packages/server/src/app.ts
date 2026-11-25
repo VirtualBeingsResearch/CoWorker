@@ -7,8 +7,11 @@ import {
   ModelConfigPatchPayloadSchema,
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
+import type { ChannelRegistry } from '@coworker/channels'
 import {
   AgentRuntime,
+  type AlarmStore,
+  type BubbleManager,
   CommunicationTokenRegistry,
   type RuntimeConfig,
 } from '@coworker/core'
@@ -47,6 +50,9 @@ export interface ServerAppOptions {
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
+  channels?: ChannelRegistry
+  alarms?: AlarmStore
+  bubbles?: BubbleManager
   adminToken?: string
   webDistDir?: string
   enforceSetupRedirect?: boolean
@@ -353,6 +359,9 @@ export function createApp(options: ServerAppOptions): Hono {
       runtime,
       tokens,
       streamHub,
+      channels: options.channels,
+      alarms: options.alarms,
+      bubbles: options.bubbles,
       adminToken: options.adminToken,
       getTunnelUrl: options.getTunnelUrl,
     }),
