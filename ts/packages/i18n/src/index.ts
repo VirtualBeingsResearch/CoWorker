@@ -1,0 +1,102 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseToml } from 'smol-toml'
+import type { SupportedLocale } from '@coworker/contracts'
+
+export const SUPPORTED_LOCALES: readonly SupportedLocale[] = ['zh-CN', 'en']
+export const DEFAULT_LOCALE: SupportedLocale = 'zh-CN'
+
+type CatalogMap = Map<string, string>
+
+const localeStore = new AsyncLocalStorage<SupportedLocale>()
+const catalogs = new Map<SupportedLocale, CatalogMap>()
+let globalLocale: SupportedLocale = DEFAULT_LOCALE
+let loadedCatalogRoot: string | null = null
+
+function defaultCatalogRoot(): string {
+  const envRoot = process.env['COWORKER_I18N_DIR']?.trim()
+  if (envRoot) return path.resolve(envRoot)
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  // Single source of truth: read directly from src/coworker/i18n/catalogs in the repo.
+  const candidates = [
+    path.resolve(here, '../../../../../src/coworker/i18n/catalogs'),
+    path.resolve(here, '../../../../src/coworker/i18n/catalogs'),
+    path.resolve(process.cwd(), 'src/coworker/i18n/catalogs'),
+    path.resolve(process.cwd(), '../src/coworker/i18n/catalogs'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  throw new Error(`Could not locate i18n catalogs directory. Checked: ${candidates.join(', ')}`)
+}
+
+function flattenToml(prefix: string, node: Record<string, unknown>, out: CatalogMap): void {
+  for (const [key, value] of Object.entries(node)) {
+    const fullKey = prefix ? `${prefix}.${key}` : key
+    if (typeof value === 'string') {
+      out.set(fullKey, value)
+    } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      flattenToml(fullKey, value as Record<string, unknown>, out)
+    }
+  }
+}
+
+export function loadCatalogs(rootDir = defaultCatalogRoot()): void {
+  const resolved = path.resolve(rootDir)
+  if (loadedCatalogRoot === resolved && catalogs.size === SUPPORTED_LOCALES.length) {
+    return
+  }
+  catalogs.clear()
+  for (const locale of SUPPORTED_LOCALES) {
+    const dir = path.join(resolved, locale)
+    if (!existsSync(dir)) {
+      throw new Error(`Missing locale catalog directory: ${dir}`)
+    }
+    const map: CatalogMap = new Map()
+    const files = readdirSync(dir)
+      .filter((f) => f.endsWith('.toml'))
+      .sort()
+    for (const file of files) {
+      const content = readFileSync(path.join(dir, file), 'utf8')
+      const parsed = parseToml(content) as Record<string, unknown>
+      flattenToml('', parsed, map)
+    }
+    catalogs.set(locale, map)
+  }
+  loadedCatalogRoot = resolved
+}
+
+export function configureLocale(locale: SupportedLocale, catalogRoot?: string): void {
+  globalLocale = locale
+  loadCatalogs(catalogRoot)
+}
+
+export function currentLocale(): SupportedLocale {
+  return localeStore.getStore() ?? globalLocale
+}
+
+export function withLocale<T>(locale: SupportedLocale, fn: () => T): T {
+  return localeStore.run(locale, fn)
+}
+
+export function tr(key: string, params: Record<string, unknown> = {}): string {
+  if (catalogs.size === 0) {
+    loadCatalogs()
+  }
+  const locale = currentLocale()
+  const template =
+    catalogs.get(locale)?.get(key) ?? catalogs.get(DEFAULT_LOCALE)?.get(key) ?? key
+  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+    if (Object.prototype.hasOwnProperty.call(params, name)) {
+      return String(params[name] ?? '')
+    }
+    return `{{${name}}}`
+  })
+}
+
+export function catalogKeys(locale: SupportedLocale): string[] {
+  if (catalogs.size === 0) loadCatalogs()
+  return [...(catalogs.get(locale)?.keys() ?? [])].sort()
+}

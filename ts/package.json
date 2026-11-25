@@ -1,0 +1,25 @@
+{
+  "name": "@coworker/workspace",
+  "private": true,
+  "version": "0.4.9",
+  "type": "module",
+  "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "conformance:python": "CONFORMANCE_TARGET=python vitest run --config packages/conformance/vitest.config.ts",
+    "conformance:ts": "CONFORMANCE_TARGET=ts vitest run --config packages/conformance/vitest.config.ts",
+    "check": "pnpm --filter @coworker/server run check"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
