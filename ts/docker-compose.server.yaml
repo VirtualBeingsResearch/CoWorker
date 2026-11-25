@@ -1,39 +1,45 @@
-# Server Profile deployment example:
-# - CoWorker TypeScript Hub (multi-desktop WS + OpenAI API + channels)
-# - Dedicated Chroma HTTP vector database sidecar
-# - Optional external Embedding service (Ollama / HuggingFace TEI / Cloud API)
+# Server Profile deployment example (single-container drop-in upgrade from Python):
+# - Built-in Chroma binary is auto-started and supervised by CoWorker TS when
+#   MEMORY__STORE=chroma and COWORKER_CHROMA_URL is unset.
+# - Existing `/var/lib/coworker` and `/app` volumes mount in-place.
+#
+# To split Chroma into an external container instead, uncomment the `chroma`
+# service below and set `COWORKER_CHROMA_URL: http://chroma:8000`.
 
 services:
   coworker:
     build:
       context: ..
       dockerfile: ts/Dockerfile
+      target: runtime
     ports:
       - "8000:8000"
     environment:
       COWORKER_PROFILE: server
-      COWORKER_DATA_DIR: /var/lib/coworker
+      COWORKER_STATE_PATH: /var/lib/coworker
       MEMORY__STORE: chroma
-      COWORKER_CHROMA_URL: http://chroma:8000
-      # Point to OpenAI, SiliconFlow, Ollama (/v1), or HuggingFace TEI (/v1):
+      # External Chroma override (disables in-container auto-start):
+      # COWORKER_CHROMA_URL: http://chroma:8000
+      # Embedding service (OpenAI / SiliconFlow / Ollama / HuggingFace TEI):
       # MEMORY__EMBEDDER: openai_compat
       # MEMORY__EMBED_BASE_URL: http://tei:80/v1
       # MEMORY__EMBED_MODEL: BAAI/bge-m3
       # API__COMMUNICATION_TOKEN: cwct_v1_replace_me
     volumes:
-      - coworker_data:/var/lib/coworker
-    depends_on:
-      - chroma
+      - coworker_workspace:/app
+      - coworker_state:/var/lib/coworker
+      - coworker_hf_cache:/opt/huggingface
     restart: unless-stopped
 
-  chroma:
-    image: chromadb/chroma:latest
-    environment:
-      IS_PERSISTENT: "TRUE"
-    volumes:
-      - chroma_data:/chroma/chroma
-    restart: unless-stopped
+  # chroma:
+  #   image: chromadb/chroma:latest
+  #   environment:
+  #     IS_PERSISTENT: "TRUE"
+  #   volumes:
+  #     - coworker_state:/chroma/chroma
+  #   restart: unless-stopped
 
 volumes:
-  coworker_data:
-  chroma_data:
+  coworker_workspace:
+  coworker_state:
+  coworker_hf_cache:
