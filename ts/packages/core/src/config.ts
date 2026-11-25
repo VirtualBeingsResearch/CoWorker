@@ -33,6 +33,7 @@ export interface RuntimeConfig {
     store: MemoryStoreKind
     sqlitePath: string
     chromaUrl: string
+    chromaDataPath: string
     embedder: EmbedderKind
     embedBaseUrl: string
     embedApiKey: string
@@ -108,7 +109,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     memory: {
       store,
       sqlitePath: env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
-      chromaUrl: env['COWORKER_CHROMA_URL']?.trim() || 'http://localhost:8001',
+      chromaUrl: env['COWORKER_CHROMA_URL']?.trim() || '',
+      chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
       embedder,
       embedBaseUrl,
       embedApiKey: env['MEMORY__EMBED_API_KEY']?.trim() || env['LLM__API_KEY']?.trim() || '',

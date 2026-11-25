@@ -13,6 +13,7 @@ import { configureLocale } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import {
   ChromaHttpMemoryStore,
+  ManagedChromaProcess,
   MemoryEngine,
   NoopEmbedder,
   OpenAICompatEmbedder,
@@ -45,8 +46,14 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   }
 
   let store: MemoryStore
+  let managedChroma: ManagedChromaProcess | null = null
   if (config.memory.store === 'chroma') {
-    store = new ChromaHttpMemoryStore({ baseUrl: config.memory.chromaUrl })
+    let chromaUrl = config.memory.chromaUrl
+    if (!chromaUrl) {
+      managedChroma = new ManagedChromaProcess({ dataPath: config.memory.chromaDataPath })
+      chromaUrl = await managedChroma.start()
+    }
+    store = new ChromaHttpMemoryStore({ baseUrl: chromaUrl })
   } else {
     store = new SqliteMemoryStore(config.memory.sqlitePath)
   }
@@ -81,6 +88,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     tokens,
     close: async () => {
       await memory.close()
+      await managedChroma?.stop()
     },
   }
 }
