@@ -16,6 +16,7 @@ import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import { createAdminRouter } from './adminRoutes.js'
 import { createOpenAICompatRouter } from './openaiCompat.js'
+import { mountStaticSpa } from './staticSpa.js'
 import { StreamHub } from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
@@ -46,8 +47,28 @@ export interface ServerAppOptions {
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
+  adminToken?: string
+  webDistDir?: string
+  enforceSetupRedirect?: boolean
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
+}
+
+function setupRequestAllowed(method: string, pathname: string): boolean {
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    (pathname === '/admin' ||
+      pathname === '/admin/' ||
+      pathname === '/favicon.png' ||
+      pathname === '/health' ||
+      pathname.startsWith('/assets/'))
+  ) {
+    return true
+  }
+  if (pathname === '/api/admin/session/verify') return method === 'POST'
+  if (pathname === '/api/admin/bootstrap') return method === 'GET' || method === 'POST'
+  if (pathname === '/api/bootstrap/reconnect') return method === 'GET' || method === 'HEAD'
+  return false
 }
 
 export function createApp(options: ServerAppOptions): Hono {
@@ -56,6 +77,33 @@ export function createApp(options: ServerAppOptions): Hono {
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
+
+  if (options.enforceSetupRedirect) {
+    app.use('*', async (c, next) => {
+      if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+        await next()
+        return
+      }
+      if (c.req.path.startsWith('/v1')) {
+        if (c.req.method === 'OPTIONS') {
+          await next()
+          return
+        }
+        return c.json(
+          {
+            error: {
+              message: tr('api.openai.setup_required'),
+              type: 'invalid_request_error',
+              code: 'setup_required',
+            },
+          },
+          503,
+        )
+      }
+      c.header('Cache-Control', 'no-store')
+      return c.redirect('/admin', 303)
+    })
+  }
 
   if (config.api.corsOrigins.length > 0) {
     app.use(
@@ -288,9 +336,11 @@ export function createApp(options: ServerAppOptions): Hono {
       runtime,
       tokens,
       streamHub,
+      adminToken: options.adminToken,
       getTunnelUrl: options.getTunnelUrl,
     }),
   )
+  mountStaticSpa(app, options.webDistDir)
 
   return app
 }

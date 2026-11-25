@@ -1,4 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
@@ -161,5 +164,77 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(await ws1Closed).toBe(1008)
     ws2.close()
+  })
+
+  it('serves built web SPA, enforces admin token, and redirects non-admin routes in setup mode', async () => {
+    const webDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-web-spa-'))
+    mkdirSync(path.join(webDir, 'assets'), { recursive: true })
+    writeFileSync(path.join(webDir, 'index.html'), '<html><body>CoWorker Admin SPA</body></html>')
+    writeFileSync(path.join(webDir, 'assets', 'app.js'), 'console.log("ok")')
+
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const brain = new Brain()
+    const runtime = new AgentRuntime({ brain, memory, setupMode: true })
+    const tokens = new CommunicationTokenRegistry({ primaryToken: 'comm-token-123' })
+
+    const app = createApp({
+      config,
+      runtime,
+      tokens,
+      adminToken: 'admin-secret-xyz',
+      webDistDir: webDir,
+      enforceSetupRedirect: true,
+    })
+
+    const server = await new Promise<Server>((resolve) => {
+      const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
+        resolve(s as unknown as Server)
+      })
+    })
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    cleanups.push(async () => {
+      server.close()
+      runtime.close()
+      await memory.close()
+      rmSync(webDir, { recursive: true, force: true })
+    })
+
+    // Setup mode redirects /status -> 303 /admin, and /v1/* -> 503 setup_required
+    const redir = await fetch(`${baseUrl}/status`, { redirect: 'manual' })
+    expect(redir.status).toBe(303)
+    expect(redir.headers.get('location')).toBe('/admin')
+
+    const v1Setup = await fetch(`${baseUrl}/v1/models`, {
+      headers: { authorization: 'Bearer comm-token-123' },
+    })
+    expect(v1Setup.status).toBe(503)
+
+    // SPA /admin & /assets/app.js are allowed in setup mode
+    const adminHtml = await fetch(`${baseUrl}/admin`)
+    expect(adminHtml.status).toBe(200)
+    expect(await adminHtml.text()).toContain('CoWorker Admin SPA')
+
+    const assetJs = await fetch(`${baseUrl}/assets/app.js`)
+    expect(assetJs.status).toBe(200)
+    expect(assetJs.headers.get('content-type')).toContain('javascript')
+
+    // Admin API enforces adminToken
+    const noAuth = await fetch(`${baseUrl}/api/admin/session/verify`, { method: 'POST' })
+    expect(noAuth.status).toBe(401)
+
+    const okAuth = await fetch(`${baseUrl}/api/admin/bootstrap`, {
+      headers: { authorization: 'Bearer admin-secret-xyz' },
+    })
+    expect(okAuth.status).toBe(200)
+    const boot = (await okAuth.json()) as { setup_required: boolean; profile: string }
+    expect(boot.setup_required).toBe(true)
+    expect(boot.profile).toBe('desktop')
   })
 })

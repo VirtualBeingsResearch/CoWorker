@@ -1,7 +1,9 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { ChannelRegistry } from '@coworker/channels'
 import {
+  extractBearerToken,
   renderQrPng,
   type AgentRuntime,
   type CommunicationTokenRegistry,
@@ -15,16 +17,52 @@ const RotateTokenPayloadSchema = z.object({
   explicit: z.boolean().optional(),
 })
 
+function adminTokenMatches(provided: string | null, expected: string): boolean {
+  if (!expected) return true
+  if (!provided) return false
+  const a = createHash('sha256').update(provided, 'utf8').digest()
+  const b = createHash('sha256').update(expected, 'utf8').digest()
+  return timingSafeEqual(a, b)
+}
+
 export function createAdminRouter(options: {
   config: RuntimeConfig
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
   channels?: ChannelRegistry
+  adminToken?: string
   getTunnelUrl?: () => string
 }): Hono {
   const { config, runtime, tokens, streamHub, channels } = options
+  const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const app = new Hono()
+
+  app.use('*', async (c, next) => {
+    if (!adminToken) {
+      await next()
+      return
+    }
+    const provided = extractBearerToken(c.req.header('authorization'))
+    if (!adminTokenMatches(provided, adminToken)) {
+      return c.json({ detail: 'Admin authentication required' }, 401)
+    }
+    await next()
+  })
+
+  app.post('/session/verify', (c) => {
+    return c.json({ ok: true, setup_required: runtime.state.setup_mode })
+  })
+
+  app.get('/bootstrap', (c) => {
+    return c.json({
+      setup_required: runtime.state.setup_mode,
+      profile: config.profile,
+      memory_store: runtime.memory.storeName,
+      memory_embedder: runtime.memory.embedderName,
+      migration_preflight: runMigrationPreflight({ dataDir: config.dataDir }),
+    })
+  })
 
   app.get('/status', (c) => {
     return c.json({
