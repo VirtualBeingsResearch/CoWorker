@@ -8,6 +8,8 @@ import {
   encryptWeixinMedia,
   renderWeixinLoginQr,
   TelegramChannel,
+  WeComChannel,
+  WeixinChannel,
   type TelegramBotLike,
 } from '../src/index.js'
 
@@ -78,5 +80,59 @@ describe('@coworker/channels', () => {
     const qr = await renderWeixinLoginQr('https://weixin.qq.com/x/demo')
     expect(qr.readUInt32BE(16)).toBe(256)
     expect(qr.readUInt32BE(20)).toBe(256)
+  })
+
+  it('runs WeComChannel and WeixinChannel pollOnce + send cleanly', async () => {
+    const wecomSent: string[] = []
+    let onWeComMsg: ((evt: { senderId: string; text: string }) => void) | null = null
+    const wecom = new WeComChannel({
+      createClient: () => ({
+        connect(cb) {
+          onWeComMsg = cb
+        },
+        disconnect() {},
+        async sendText(target, text) {
+          wecomSent.push(`${target}:${text}`)
+        },
+      }),
+    })
+    const ac = new AbortController()
+    const wecomInbound: string[] = []
+    await wecom.start((m) => {
+      wecomInbound.push(`${m.participant_id}:${m.content}`)
+    }, ac.signal)
+    onWeComMsg!({ senderId: 'u1', text: 'hi wecom' })
+    expect(wecomInbound).toEqual(['wecom:u1:hi wecom'])
+    await wecom.send({ participant_id: 'wecom:u1', content: 'pong' })
+    expect(wecomSent).toEqual(['u1:pong'])
+    await wecom.stop()
+
+    const weixinCalls: string[] = []
+    const weixin = new WeixinChannel({
+      baseUrl: 'https://ilink.local',
+      botToken: 'wx-token',
+      fetchImpl: async (input) => {
+        const url = String(input)
+        weixinCalls.push(url)
+        if (url.endsWith('/getupdates')) {
+          return new Response(
+            JSON.stringify({
+              get_updates_buf: 'cursor-2',
+              msgs: [{ from_user_id: 'wx-u1', content: 'hi weixin' }],
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      },
+    })
+    const wxInbound: string[] = []
+    const count = await weixin.pollOnce((m) => {
+      wxInbound.push(`${m.participant_id}:${m.content}`)
+    })
+    expect(count).toBe(1)
+    expect(wxInbound).toEqual(['weixin:wx-u1:hi weixin'])
+    await weixin.send({ participant_id: 'weixin:wx-u1', content: 'reply wx' })
+    expect(weixinCalls.some((u) => u.endsWith('/sendmessage'))).toBe(true)
   })
 })

@@ -3,10 +3,16 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { ChannelRegistry } from '@coworker/channels'
 import {
+  deepMerge,
   extractBearerToken,
+  loadAdminOverrides,
+  loadIdentityDocument,
   renderQrPng,
+  saveAdminOverrides,
+  saveIdentityDocument,
   type AgentRuntime,
   type CommunicationTokenRegistry,
+  type JsonObject,
   type RuntimeConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -79,6 +85,50 @@ export function createAdminRouter(options: {
 
   app.get('/channels', (c) => {
     return c.json({ channels: channels?.listStatus() ?? [] })
+  })
+
+  app.get('/config', (c) => {
+    return c.json({ overrides: loadAdminOverrides(config.dataDir) })
+  })
+
+  app.patch('/config', async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ detail: 'Invalid JSON body' }, 422)
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: 'Expected JSON object' }, 422)
+    }
+    const changes =
+      'changes' in body &&
+      typeof (body as { changes?: unknown }).changes === 'object' &&
+      (body as { changes?: unknown }).changes !== null
+        ? ((body as { changes: JsonObject }).changes)
+        : (body as JsonObject)
+    const merged = deepMerge(loadAdminOverrides(config.dataDir), changes)
+    saveAdminOverrides(config.dataDir, merged)
+    return c.json({ overrides: merged })
+  })
+
+  app.get('/identity', (c) => {
+    return c.json(loadIdentityDocument(config.dataDir))
+  })
+
+  app.put('/identity', async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ detail: 'Invalid JSON body' }, 422)
+    }
+    const content =
+      body && typeof body === 'object' && 'content' in body
+        ? String((body as { content?: unknown }).content ?? '')
+        : ''
+    saveIdentityDocument(config.dataDir, content)
+    return c.json(loadIdentityDocument(config.dataDir))
   })
 
   app.get('/migrate/preflight', (c) => {
