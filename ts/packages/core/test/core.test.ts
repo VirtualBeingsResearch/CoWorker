@@ -7,12 +7,14 @@ import {
   AgentRuntime,
   Brain,
   CommunicationTokenRegistry,
+  createCommunicateTools,
   createFileTools,
   createMemoryTools,
   loadConfig,
   MockLLMProvider,
   ShortTermMemory,
   ToolRegistry,
+  type CommunicateDispatchRequest,
 } from '../src/index.js'
 
 describe('@coworker/core', () => {
@@ -133,5 +135,100 @@ describe('@coworker/core', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it('enforces the communicate paradigm: plain text stays internal monologue and only communicate() sends externally', async () => {
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const sent: CommunicateDispatchRequest[] = []
+    const tools = new ToolRegistry()
+    for (const t of createCommunicateTools({
+      async send(req) {
+        sent.push(req)
+        return `Message sent to ${req.participant_id}.`
+      },
+      listConnections() {
+        return [{ participant_id: 'telegram:42', channel: 'telegram', active: true }]
+      },
+    })) {
+      tools.register(t)
+    }
+
+    // Missing participant_id must fail cleanly
+    const badCall = await tools.invoke('tc-bad', 'communicate', { message: 'oops' })
+    expect(badCall.is_error).toBe(true)
+
+    // Turn 1: model only outputs plain text -> internal monologue, 0 external messages sent
+    let callIdx = 0
+    const seenUserContents: string[] = []
+    const brain = new Brain()
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'mock-comm', (req) => {
+        callIdx += 1
+        const lastUser = [...req.messages].reverse().find((m) => m.role === 'user')
+        if (lastUser) seenUserContents.push(String(lastUser.content))
+        if (callIdx === 1) {
+          return '内心独白：先观察一下，不主动发消息。'
+        }
+        if (callIdx === 2) {
+          return {
+            content: '我准备通过 communicate 回复对方。',
+            toolCalls: [
+              {
+                id: 'tc-comm-1',
+                name: 'communicate',
+                arguments: {
+                  participant_id: 'telegram:42',
+                  conversation_id: 'chat-42',
+                  message: '你好，这是通过 communicate 发出的正式回复！',
+                },
+              },
+            ],
+            stopReason: 'tool_use',
+            model: 'mock-comm',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 10 },
+            reasoningContent: null,
+          }
+        }
+        return '内心独白：已经通过 communicate 回复完成。'
+      }),
+    )
+
+    const runtime = new AgentRuntime({ brain, memory, tools })
+
+    runtime.enqueue({
+      sender_id: 'telegram:42',
+      content: '在吗？',
+      conversation_id: 'chat-42',
+      source: 'rest',
+    })
+    await runtime.stepOnce()
+    expect(sent).toHaveLength(0)
+    expect(seenUserContents[0]).toContain('[来自 telegram:42 | conversation_id=chat-42]')
+
+    // Turn 2: model calls communicate -> exactly 1 external message sent, monologue not leaked
+    runtime.enqueue({
+      sender_id: 'telegram:42',
+      content: '请回复我',
+      conversation_id: 'chat-42',
+      source: 'rest',
+    })
+    await runtime.stepOnce()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      participant_id: 'telegram:42',
+      conversation_id: 'chat-42',
+      message: '你好，这是通过 communicate 发出的正式回复！',
+    })
+
+    const listRes = await tools.invoke('tc-list', 'list_connections', {})
+    expect(listRes.is_error).toBe(false)
+    expect(listRes.content).toContain('telegram:42')
+
+    runtime.close()
+    await memory.close()
   })
 })

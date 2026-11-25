@@ -78,9 +78,14 @@ export class AgentRuntime {
   async stepOnce(signal?: AbortSignal): Promise<string | null> {
     const next = this.inbox.shift()
     if (!next) return null
+    const hasCommunicateTool = this.tools.definitions().some((d) => d.name === 'communicate')
+    const formattedContent =
+      hasCommunicateTool && next.sender_id && next.source !== 'system'
+        ? `[来自 ${next.sender_id}${next.conversation_id ? ` | conversation_id=${next.conversation_id}` : ''}]\n${next.content}`
+        : next.content
     this.shortTerm.append({
       role: 'user',
-      content: next.content,
+      content: formattedContent,
       source: next.source,
     })
 

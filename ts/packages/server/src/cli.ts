@@ -12,6 +12,7 @@ import {
   CommunicationTokenRegistry,
   createAlarmTools,
   createCodeTools,
+  createCommunicateTools,
   createFileTools,
   createMemoryTools,
   createWebTools,
@@ -112,10 +113,11 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
+  streamHub: StreamHub
   alarms: AlarmStore
   bubbles: BubbleManager
   adminToken: string
-  startChannels: (onReply: (channel: string, participantId: string, convId: string | null, reply: string) => Promise<void>) => Promise<void>
+  startChannels: () => Promise<void>
   close: () => Promise<void>
 }> {
   configureLocale(config.locale)
@@ -169,9 +171,62 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
   const codeRunner = new CodeJobRunner()
   const bubbles = new BubbleManager()
+  const streamHub = new StreamHub()
+  const channels = new ChannelRegistry()
+  const recentParticipants = new Map<string, string>()
+
+  const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
+  if (tgToken) {
+    channels.register(new TelegramChannel({ botToken: tgToken }))
+  }
 
   const tools = new ToolRegistry()
   for (const t of [
+    ...createCommunicateTools({
+      async send(req) {
+        const pid = req.participant_id
+        if (pid.startsWith('telegram:')) {
+          await channels.send('telegram', {
+            participant_id: pid,
+            conversation_id: req.conversation_id,
+            content: req.message,
+          })
+          console.log(`[communicate:telegram] sent to=${pid} len=${req.message.length}`)
+          return `Message sent to ${pid} via telegram.`
+        }
+        if (pid.startsWith('wecom:')) {
+          await channels.send('wecom', {
+            participant_id: pid,
+            conversation_id: req.conversation_id,
+            content: req.message,
+          })
+          return `Message sent to ${pid} via wecom.`
+        }
+        if (pid.startsWith('weixin:')) {
+          await channels.send('weixin', {
+            participant_id: pid,
+            conversation_id: req.conversation_id,
+            content: req.message,
+          })
+          return `Message sent to ${pid} via weixin.`
+        }
+        if (streamHub.send(pid, { type: 'chat.reply', content: req.message })) {
+          return `Message sent to ${pid} via stream.`
+        }
+        throw new Error(`No active channel transport found for participant_id="${pid}"`)
+      },
+      listConnections() {
+        const out = streamHub.connectedParticipants().map((pid) => ({
+          participant_id: pid,
+          channel: 'stream',
+          active: true,
+        }))
+        for (const [pid, ch] of recentParticipants.entries()) {
+          out.push({ participant_id: pid, channel: ch, active: true })
+        }
+        return out
+      },
+    }),
     ...createFileTools(workspaceRoot),
     ...createMemoryTools(memory),
     ...createAlarmTools(alarms),
@@ -192,6 +247,9 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     identity,
     skills: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'skills'), 'SKILL.md'),
     palaces: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'palaces'), 'PALACE.md'),
+    channelInstructions: [
+      '与外界对话必须调用 `communicate(participant_id, message, conversation_id)` 工具。你的普通回复文本仅作为内心思考记录，不会直接发送给用户。',
+    ],
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     locale: config.locale,
   })
@@ -213,24 +271,20 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     extraTokens: config.api.extraCommunicationTokens,
   })
 
-  const channels = new ChannelRegistry()
-  const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
-  if (tgToken) {
-    channels.register(new TelegramChannel({ botToken: tgToken }))
-  }
-
   const adminToken = process.env['ADMIN__TOKEN']?.trim() || fromOverrides.adminToken
 
   return {
     runtime,
     tokens,
     channels,
+    streamHub,
     alarms,
     bubbles,
     adminToken,
-    startChannels: async (onReply) => {
+    startChannels: async () => {
       if (channels.listStatus().length === 0) return
       await channels.startAll(async (msg) => {
+        recentParticipants.set(msg.participant_id, msg.channel)
         console.log(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
         runtime.enqueue({
           sender_id: msg.participant_id,
@@ -239,10 +293,9 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
           source: 'rest',
         })
         try {
-          const reply = (await runtime.stepOnce()) ?? ''
-          if (reply) {
-            await onReply(msg.channel, msg.participant_id, msg.conversation_id, reply)
-          }
+          // CoWorker replies externally ONLY via the `communicate` tool;
+          // plain assistant text stays as internal monologue.
+          await runtime.stepOnce()
         } catch (err) {
           console.error(`[channel:${msg.channel}] stepOnce failed:`, err)
         }
@@ -285,7 +338,7 @@ async function main(): Promise<void> {
     return
   }
 
-  const { runtime, tokens, channels, alarms, bubbles, adminToken, startChannels, close } =
+  const { runtime, tokens, channels, streamHub, alarms, bubbles, adminToken, startChannels, close } =
     await createRuntimeFromConfig(config)
 
   if (checkOnly) {
@@ -296,7 +349,6 @@ async function main(): Promise<void> {
     return
   }
 
-  const streamHub = new StreamHub()
   const app = createApp({ config, runtime, tokens, streamHub, channels, alarms, bubbles, adminToken })
   const server = serve(
     {
@@ -333,20 +385,11 @@ async function main(): Promise<void> {
         conversation_id: null,
         source: 'desktop',
       })
-      void runtime.stepOnce().then((reply) => {
-        if (reply) streamHub.send(participantId, { type: 'chat.reply', content: reply })
-      })
+      void runtime.stepOnce()
     },
   })
 
-  await startChannels(async (channelName, participantId, conversationId, reply) => {
-    await channels.send(channelName, {
-      participant_id: participantId,
-      conversation_id: conversationId,
-      content: reply,
-    })
-    console.log(`[channel:${channelName}] outbound to=${participantId} len=${reply.length}`)
-  })
+  await startChannels()
 
   const shutdown = async () => {
     streamHub.closeAll()
