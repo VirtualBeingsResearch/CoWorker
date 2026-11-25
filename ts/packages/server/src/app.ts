@@ -328,6 +328,23 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
+  app.get('/api/desktop-updates/releases', (c) => {
+    return c.json({ releases: [], latest: null })
+  })
+
+  app.get('/api/desktop-updates/statistics', (c) => {
+    return c.json({
+      latest_version: null,
+      total_registered: 0,
+      online_count: 0,
+      up_to_date_count: 0,
+      outdated_count: 0,
+      unknown_count: 0,
+      versions: [],
+      clients: [],
+    })
+  })
+
   app.route('/v1', createOpenAICompatRouter({ runtime, tokens }))
   app.route(
     '/api/admin',
