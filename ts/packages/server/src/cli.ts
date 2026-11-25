@@ -1,12 +1,16 @@
 import type { Server } from 'node:http'
+import path from 'node:path'
 import { serve } from '@hono/node-server'
 import {
   AgentRuntime,
   Brain,
   CommunicationTokenRegistry,
+  Identity,
   loadConfig,
+  MarkdownAssetLoader,
   MockLLMProvider,
   OpenAICompatProvider,
+  SystemPromptBuilder,
   type RuntimeConfig,
 } from '@coworker/core'
 import { configureLocale } from '@coworker/i18n'
@@ -72,9 +76,21 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const memory = new MemoryEngine({ store, embedder, extractor: brain })
   await memory.init()
 
+  const identity = new Identity(path.join(config.dataDir, 'identity'))
+  identity.load()
+  const systemPromptBuilder = new SystemPromptBuilder({
+    identity,
+    skills: new MarkdownAssetLoader(path.join(config.dataDir, 'skills'), 'SKILL.md'),
+    palaces: new MarkdownAssetLoader(path.join(config.dataDir, 'palaces'), 'PALACE.md'),
+    thinkingPath: path.join(config.dataDir, 'thinking.md'),
+    locale: config.locale,
+  })
+
   const runtime = new AgentRuntime({
     brain,
     memory,
+    systemPromptBuilder,
+    identityName: identity.name,
     setupMode: brain.listProviders().length === 0,
   })
   const tokens = new CommunicationTokenRegistry({

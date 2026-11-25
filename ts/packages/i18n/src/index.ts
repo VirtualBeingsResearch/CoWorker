@@ -84,7 +84,7 @@ export function loadCatalogs(rootDir?: string): void {
       .filter((f) => f.endsWith('.toml'))
       .sort()
     for (const file of files) {
-      const content = readFileSync(path.join(dir, file), 'utf8')
+      const content = readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')
       const parsed = parseToml(content) as Record<string, unknown>
       flattenToml('', parsed, map)
     }

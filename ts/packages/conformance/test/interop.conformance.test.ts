@@ -7,12 +7,14 @@ import {
   deriveRelayPrivateKey,
   encodeRelayFrame,
   generateRelayCommunicationToken,
+  Identity,
   loadRelayPublicKey,
   relayChallengePayload,
   RelayFrameDecoder,
   RelayFrameType,
   relayPublicKeyText,
   signRelayText,
+  SystemPromptBuilder,
   verifyRelayText,
 } from '@coworker/core'
 
@@ -161,5 +163,56 @@ print(json.dumps({
     expect(decryptWeixinMedia(tsCipher, Buffer.from(keyHex, 'hex')).toString('utf8')).toBe(
       plaintext,
     )
+  })
+
+  it('builds identical CoWorker SystemPrompt sections (IDENTITY, INSTINCTS, GUIDELINES, LANGUAGE_POLICY) to Python', async () => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'coworker-prompt-parity-'))
+    try {
+      const idDir = path.join(tmp, 'identity')
+      const id = new Identity(idDir)
+      id.update({
+        name: '小助手',
+        current_location: '中国 · 广东 · 广州市',
+        personality: '真诚、好奇、务实。',
+      })
+      const builder = new SystemPromptBuilder({
+        identity: id,
+        thinkingPath: path.join(tmp, 'thinking.md'),
+        locale: 'zh-CN',
+      })
+      const tsSections = Object.fromEntries(
+        builder.sectionPreviews().map((s) => [s.name, s.full_text]),
+      )
+
+      const pySections = runPythonJson<Record<string, string>>(
+        `
+import json, os
+from coworker.identity.identity import Identity
+from coworker.prompts.system_prompt import SystemPromptBuilder
+from coworker.skills.loader import SkillLoader
+from coworker.tools.registry import ToolRegistry
+
+id_obj = Identity(os.environ["ID_DIR"])
+id_obj.load()
+b = SystemPromptBuilder(
+    identity=id_obj,
+    tool_registry=ToolRegistry(),
+    skill_loader=SkillLoader(os.path.join(os.environ["TMP_DIR"], "skills")),
+    thinking_path=os.path.join(os.environ["TMP_DIR"], "thinking.md"),
+)
+previews = {p["name"]: p["full_text"] for p in b.section_previews()}
+print(json.dumps(previews, ensure_ascii=False))
+`,
+        { ID_DIR: idDir, TMP_DIR: tmp },
+      )
+
+      for (const section of ['IDENTITY', 'INSTINCTS', 'GUIDELINES', 'LANGUAGE_POLICY']) {
+        expect(tsSections[section]).toBe(pySections[section])
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

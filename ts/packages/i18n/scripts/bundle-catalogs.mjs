@@ -28,7 +28,7 @@ for (const locale of ['zh-CN', 'en']) {
   const dir = path.join(catalogsRoot, locale)
   const flat = {}
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.toml')).sort()) {
-    const parsed = parseToml(readFileSync(path.join(dir, file), 'utf8'))
+    const parsed = parseToml(readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n'))
     flatten('', parsed, flat)
   }
   bundle[locale] = flat

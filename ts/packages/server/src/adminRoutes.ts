@@ -450,6 +450,13 @@ export function createAdminRouter(options: {
   })
 
   app.get('/system-prompt', (c) => {
+    if (runtime.systemPromptBuilder) {
+      return c.json({
+        template: '',
+        rendered: runtime.systemPromptBuilder.build(),
+        sections: runtime.systemPromptBuilder.sectionPreviews(),
+      })
+    }
     const doc = loadIdentityDocument(config.dataDir)
     const rendered = buildSystemPrompt({ identity: doc.content, location: doc.location })
     return c.json({ template: '', rendered, sections: [] })

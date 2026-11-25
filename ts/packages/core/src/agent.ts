@@ -1,6 +1,7 @@
 import type { MemoryEngine } from '@coworker/memory'
 import type { Brain } from './brain.js'
 import { ShortTermMemory } from './shortTerm.js'
+import type { SystemPromptBuilder } from './systemPrompt.js'
 import { ToolRegistry } from './tools/registry.js'
 
 export interface AgentState {
@@ -25,6 +26,7 @@ export interface AgentRuntimeOptions {
   brain: Brain
   memory: MemoryEngine
   tools?: ToolRegistry
+  systemPromptBuilder?: SystemPromptBuilder
   shortTermDbPath?: string
   identityName?: string
   setupMode?: boolean
@@ -35,6 +37,7 @@ export class AgentRuntime {
   readonly brain: Brain
   readonly memory: MemoryEngine
   readonly tools: ToolRegistry
+  readonly systemPromptBuilder: SystemPromptBuilder | null
   readonly shortTerm: ShortTermMemory
   readonly inbox: QueuedInboundMessage[] = []
   readonly identity: { name: string }
@@ -45,6 +48,7 @@ export class AgentRuntime {
     this.brain = options.brain
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
+    this.systemPromptBuilder = options.systemPromptBuilder ?? null
     this.shortTerm = new ShortTermMemory(options.shortTermDbPath)
     this.identity = { name: options.identityName ?? '' }
     this.maxToolRounds = options.maxToolRounds ?? 8
@@ -81,10 +85,12 @@ export class AgentRuntime {
     })
 
     const recalled = await this.memory.search({ query: next.content, top_k: 5 }, signal)
-    const context =
+    const basePrompt = this.systemPromptBuilder?.build() ?? ''
+    const recalledBlock =
       recalled.length > 0
         ? `Relevant memories:\n${recalled.map((m) => `- ${m.content}`).join('\n')}`
         : ''
+    const context = [basePrompt, recalledBlock].filter(Boolean).join('\n\n')
 
     let finalContent = ''
     const toolDefs = this.tools.definitions()
