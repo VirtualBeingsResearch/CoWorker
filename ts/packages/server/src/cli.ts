@@ -885,6 +885,7 @@ export async function createRuntimeFromConfig(
       })
     },
     close: async () => {
+      progressCoordinator.stop()
       await relayClient.stop()
       await tunnelManager.stop()
       await browserSessions.stop()
@@ -908,6 +909,87 @@ function isRecObject(v: unknown): v is Record<string, unknown> {
 
 const WORKER_ENV = 'COWORKER_INTERNAL_WORKER'
 const CLI_ENTRY_PATH = fileURLToPath(import.meta.url)
+
+type ProcessWithExecve = NodeJS.Process & {
+  execve?: (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never
+  parentPort?: { postMessage(message: unknown): void }
+}
+
+export interface RestartStrategy {
+  useSupervisor: boolean
+  inPlaceStrategy: 'execve' | 'spawn'
+}
+
+export function resolveRestartStrategy(
+  options: {
+    platform?: NodeJS.Platform
+    hasExecve?: boolean
+    rawArgs?: readonly string[]
+    workerEnv?: string | undefined
+    hasParentPort?: boolean
+  } = {},
+): RestartStrategy {
+  const proc = process as ProcessWithExecve
+  const platform = options.platform ?? proc.platform
+  const hasExecve = options.hasExecve ?? typeof proc.execve === 'function'
+  const rawArgs = options.rawArgs ?? proc.argv.slice(2)
+  const workerEnv = options.workerEnv !== undefined ? options.workerEnv : proc.env[WORKER_ENV]
+  const hasParentPort = options.hasParentPort ?? Boolean(proc.parentPort)
+
+  const canExecve = platform !== 'win32' && hasExecve
+  const skipSupervisor =
+    rawArgs.includes('--check') ||
+    rawArgs.includes('--migrate-check') ||
+    rawArgs.includes('--no-supervisor') ||
+    Boolean(workerEnv) ||
+    hasParentPort ||
+    canExecve
+
+  return {
+    useSupervisor: !skipSupervisor,
+    inPlaceStrategy: canExecve ? 'execve' : 'spawn',
+  }
+}
+
+export function performInPlaceRestart(
+  options: {
+    execPath?: string
+    execArgv?: readonly string[]
+    argv?: readonly string[]
+    env?: NodeJS.ProcessEnv
+    platform?: NodeJS.Platform
+    execveFn?: (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never
+    spawnFn?: typeof spawn
+  } = {},
+): void {
+  const proc = process as ProcessWithExecve
+  const execPath = options.execPath ?? proc.execPath
+  const execArgv = options.execArgv ?? proc.execArgv
+  const argv = options.argv ?? proc.argv
+  const platform = options.platform ?? proc.platform
+  const execveFn = 'execveFn' in options ? options.execveFn : proc.execve
+  const spawnFn = options.spawnFn ?? spawn
+
+  const cleanEnv: NodeJS.ProcessEnv = { ...(options.env ?? proc.env) }
+  delete cleanEnv[WORKER_ENV]
+
+  if (platform !== 'win32' && typeof execveFn === 'function') {
+    console.log('[coworker] Replacing process via process.execve...')
+    try {
+      execveFn(execPath, [execPath, ...execArgv, ...argv.slice(1)], cleanEnv)
+      return
+    } catch (err) {
+      console.warn('[coworker] process.execve failed, falling back to detached spawn:', err)
+    }
+  }
+
+  const replacement = spawnFn(execPath, [...execArgv, ...argv.slice(1)], {
+    stdio: 'inherit',
+    detached: true,
+    env: cleanEnv,
+  })
+  replacement.unref()
+}
 
 export async function runCliValidationCheck(entryPath = CLI_ENTRY_PATH): Promise<RestartCheckResult> {
   return await new Promise<RestartCheckResult>((resolve) => {
@@ -1174,18 +1256,7 @@ async function main(): Promise<void> {
     ])
     await close()
     if (opts.restart && (!isSupervisedWorker || typeof process.send !== 'function')) {
-      const env = { ...process.env }
-      delete env[WORKER_ENV]
-      const replacement = spawn(
-        process.execPath,
-        [...process.execArgv, ...process.argv.slice(1)],
-        {
-          stdio: 'inherit',
-          detached: true,
-          env,
-        },
-      )
-      replacement.unref()
+      performInPlaceRestart()
     }
     process.exit(opts.exitCode)
   }
@@ -1210,20 +1281,8 @@ async function main(): Promise<void> {
 const isEntrypoint =
   process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
 if (isEntrypoint) {
-  const rawArgs = process.argv.slice(2)
-  const workerRole = process.env[WORKER_ENV]
-  const parentPort = (
-    process as NodeJS.Process & {
-      parentPort?: { postMessage(message: unknown): void }
-    }
-  ).parentPort
-  const skipSupervisor =
-    rawArgs.includes('--check') ||
-    rawArgs.includes('--migrate-check') ||
-    rawArgs.includes('--no-supervisor') ||
-    Boolean(workerRole) ||
-    Boolean(parentPort)
-  if (!skipSupervisor) {
+  const { useSupervisor } = resolveRestartStrategy()
+  if (useSupervisor) {
     runSupervisor().catch((err) => {
       console.error(err)
       process.exit(1)

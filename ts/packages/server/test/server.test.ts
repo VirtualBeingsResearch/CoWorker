@@ -36,7 +36,14 @@ import {
   type TunnelProcessHandle,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
-import { createApp, createRuntimeFromConfig, runCliValidationCheck, StreamHub } from '../src/index.js'
+import {
+  createApp,
+  createRuntimeFromConfig,
+  performInPlaceRestart,
+  resolveRestartStrategy,
+  runCliValidationCheck,
+  StreamHub,
+} from '../src/index.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
   const cleanups: Array<() => Promise<void>> = []
@@ -1726,5 +1733,72 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       const checkRes = await runCliValidationCheck(distCli)
       expect(checkRes.ok).toBe(true)
     }
+  })
+
+  it('aligns restart strategy with Python: process.execve on POSIX and IPC supervisor on Windows', () => {
+    expect(
+      resolveRestartStrategy({ platform: 'linux', hasExecve: true, rawArgs: [], workerEnv: '' }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'execve' })
+    expect(
+      resolveRestartStrategy({ platform: 'darwin', hasExecve: true, rawArgs: [], workerEnv: '' }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'execve' })
+    expect(
+      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: [], workerEnv: '' }),
+    ).toEqual({ useSupervisor: true, inPlaceStrategy: 'spawn' })
+    expect(
+      resolveRestartStrategy({ platform: 'linux', hasExecve: false, rawArgs: [], workerEnv: '' }),
+    ).toEqual({ useSupervisor: true, inPlaceStrategy: 'spawn' })
+    expect(
+      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: ['--check'], workerEnv: '' }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
+    expect(
+      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: ['--no-supervisor'], workerEnv: '' }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
+    expect(
+      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: [], workerEnv: '1' }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
+    expect(
+      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: [], workerEnv: '', hasParentPort: true }),
+    ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
+
+    let execveCall: { file: string; args?: readonly string[]; env?: NodeJS.ProcessEnv } | null = null
+    performInPlaceRestart({
+      platform: 'linux',
+      execPath: '/usr/bin/node',
+      execArgv: ['--enable-source-maps'],
+      argv: ['/usr/bin/node', '/app/cli.js', '--port', '8000'],
+      env: { FOO: 'bar', COWORKER_INTERNAL_WORKER: '1' },
+      execveFn: ((file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => {
+        execveCall = { file, args, env }
+      }) as unknown as (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never,
+    })
+    expect(execveCall).toEqual({
+      file: '/usr/bin/node',
+      args: ['/usr/bin/node', '--enable-source-maps', '/app/cli.js', '--port', '8000'],
+      env: { FOO: 'bar' },
+    })
+
+    let unrefCalled = false
+    let spawnedArgs: readonly string[] = []
+    performInPlaceRestart({
+      platform: 'win32',
+      execPath: 'C:\\node.exe',
+      execArgv: [],
+      argv: ['C:\\node.exe', 'C:\\cli.js'],
+      env: { COWORKER_INTERNAL_WORKER: '1' },
+      execveFn: (() => {
+        throw new Error('must not call execve on win32')
+      }) as unknown as (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never,
+      spawnFn: ((_file: string, args: readonly string[]) => {
+        spawnedArgs = args
+        return {
+          unref() {
+            unrefCalled = true
+          },
+        }
+      }) as unknown as typeof import('node:child_process').spawn,
+    })
+    expect(spawnedArgs).toEqual(['C:\\cli.js'])
+    expect(unrefCalled).toBe(true)
   })
 })
