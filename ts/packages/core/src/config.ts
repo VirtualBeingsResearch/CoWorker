@@ -28,6 +28,12 @@ export interface ExternalProviderSpec {
   apiKey: string
   baseUrl: string
   defaultModel: string
+  modelCapabilities?: Array<{
+    model: string
+    tools?: boolean
+    vision?: boolean
+    video?: boolean
+  }>
 }
 
 export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
@@ -407,7 +413,9 @@ export function loadExternalProviders(
       (def.fallbackKeyEnv ? env[def.fallbackKeyEnv]?.trim() : '') ||
       ''
     if (!apiKey) continue
-    const baseUrl = env[def.urlEnv]?.trim() || DEFAULT_PROVIDER_BASE_URLS[def.name] || ''
+    const baseUrl =
+      env[def.urlEnv]?.trim() ||
+      (def.name === 'opencode-go' ? '' : DEFAULT_PROVIDER_BASE_URLS[def.name] || '')
     const defaultModel =
       (env['LLM__DEFAULT_PROVIDER']?.trim() === def.name && env['LLM__DEFAULT_MODEL']?.trim()) ||
       DEFAULT_PROVIDER_MODELS[def.name] ||
@@ -451,12 +459,31 @@ export function loadExternalProviders(
         const name = String(rec['name'] || rec['type'] || '').trim()
         const type = String(rec['type'] || name).trim()
         const apiKey = String(rec['api_key'] || '').trim()
-        const baseUrl = String(rec['base_url'] || DEFAULT_PROVIDER_BASE_URLS[type] || '').trim()
+        const baseUrl = String(
+          rec['base_url'] || (type === 'opencode-go' ? '' : DEFAULT_PROVIDER_BASE_URLS[type] || ''),
+        ).trim()
         const defaultModel = String(
           rec['default_model'] || DEFAULT_PROVIDER_MODELS[type] || env['LLM__DEFAULT_MODEL'] || '',
         ).trim()
-        if (!name || !apiKey || !baseUrl || !defaultModel) continue
-        byName.set(name, { name, type, apiKey, baseUrl, defaultModel })
+        if (!name || !apiKey || (!baseUrl && type !== 'opencode-go') || !defaultModel) continue
+        const rawCaps = Array.isArray(rec['model_capabilities']) ? rec['model_capabilities'] : []
+        const modelCapabilities = rawCaps
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && !Array.isArray(c)))
+          .map((c) => ({
+            model: String(c['model'] ?? '').trim(),
+            ...(typeof c['tools'] === 'boolean' ? { tools: c['tools'] } : {}),
+            ...(typeof c['vision'] === 'boolean' ? { vision: c['vision'] } : {}),
+            ...(typeof c['video'] === 'boolean' ? { video: c['video'] } : {}),
+          }))
+          .filter((c) => Boolean(c.model))
+        byName.set(name, {
+          name,
+          type,
+          apiKey,
+          baseUrl,
+          defaultModel,
+          ...(modelCapabilities.length > 0 ? { modelCapabilities } : {}),
+        })
       }
     } catch {
       // ignore malformed providers.json

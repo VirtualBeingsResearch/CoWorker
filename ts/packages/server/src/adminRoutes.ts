@@ -638,17 +638,18 @@ export function createAdminRouter(options: {
         const staticModels = [
           ...new Set(
             [
+              ...(prov?.listModels?.() ?? []),
               prov?.defaultModel ?? '',
               name === runtime.brain.currentProvider ? runtime.brain.currentModel : '',
             ].filter(Boolean),
           ),
-        ]
+        ].sort()
         const cached = remoteCatalogCache.get(name)
         const remoteModels = cached?.models ?? []
         const merged = [...new Set([...staticModels, ...remoteModels])]
         return {
           provider: name,
-          provider_type: name,
+          provider_type: prov?.type ?? name,
           static_models: staticModels.length > 0 ? staticModels : ['default'],
           remote_models: remoteModels,
           models: merged.length > 0 ? merged : ['default'],
@@ -1162,7 +1163,7 @@ export function createAdminRouter(options: {
       const baseUrl = prov.baseUrl
       try {
         const models = await fetchProviderRemoteModels({
-          providerType: name,
+          providerType: prov.type ?? name,
           apiKey,
           baseUrl,
         })

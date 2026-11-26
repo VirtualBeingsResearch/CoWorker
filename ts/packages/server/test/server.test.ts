@@ -21,6 +21,7 @@ import {
   BubbleManager,
   CommunicationTokenRegistry,
   createCommunicateTools,
+  createLLMProvider,
   generateRelayCommunicationToken,
   Identity,
   loadConfig,
@@ -1446,5 +1447,55 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(att.media_type).toBe('application/pdf')
     expect(att.saved_path.endsWith('_opaque.pdf')).toBe(true)
     expect(readFileSync(att.saved_path)).toEqual(pdfBytes)
+  })
+
+  it('populates /api/admin/model/catalog from PiAIProvider built-in catalogs', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-catalog-pi-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('opencode-go', 'deepseek-v4.1-flash')
+    brain.registerProvider(
+      createLLMProvider({
+        name: 'opencode-go',
+        type: 'opencode-go',
+        apiKey: 'sk-test',
+        defaultModel: 'deepseek-v4.1-flash',
+      }),
+    )
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens: new CommunicationTokenRegistry({ primaryToken: 'tok', explicit: true }),
+      adminToken: 'adm-tok',
+    })
+    const catalogRes = await app.request('/api/admin/model/catalog', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(catalogRes.status).toBe(200)
+    const body = (await catalogRes.json()) as {
+      providers: Array<{ provider: string; provider_type: string; static_models: string[] }>
+    }
+    const oc = body.providers.find((p) => p.provider === 'opencode-go')
+    expect(oc?.provider_type).toBe('opencode-go')
+    expect(oc?.static_models).toContain('deepseek-v4.1-flash')
+    expect(oc?.static_models).toContain('deepseek-v4-pro')
+    expect(oc?.static_models).toContain('gpt-6-luna')
   })
 })

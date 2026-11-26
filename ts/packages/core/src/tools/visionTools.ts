@@ -155,6 +155,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
   const allowBlock = options.allowBlock ?? false
 
   const viewImageTool: Tool = {
+    visionModelOnly: true,
     definition: {
       name: 'view_image',
       description:
@@ -200,6 +201,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
   }
 
   const visualAnalyzeTool: Tool = {
+    textModelOnly: true,
     definition: {
       name: 'visual_analyze',
       description:
@@ -263,6 +265,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
             {
               visionProvider,
               visionModel,
+              requireVideo: isVideo,
               signal: allowBlock ? ctx.signal : undefined,
             },
           )

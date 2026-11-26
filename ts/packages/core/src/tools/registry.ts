@@ -23,6 +23,8 @@ export type ToolExecuteOutput =
 
 export interface Tool {
   readonly definition: ToolDefinition
+  readonly visionModelOnly?: boolean
+  readonly textModelOnly?: boolean
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
 }
 
@@ -46,9 +48,15 @@ export class ToolRegistry {
     return this.tools.get(name)
   }
 
-  definitions(): ToolDefinition[] {
+  definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
+    const modelHasVision = options?.modelHasVision ?? true
     return [...this.tools.values()]
-      .filter((t) => !this.intercepts.has(t.definition.name))
+      .filter((t) => {
+        if (this.intercepts.has(t.definition.name)) return false
+        if (t.textModelOnly && modelHasVision) return false
+        if (t.visionModelOnly && !modelHasVision) return false
+        return true
+      })
       .map((t) => t.definition)
   }
 

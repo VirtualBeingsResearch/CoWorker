@@ -320,7 +320,7 @@ export class BubbleMiniLoop {
         await this.maintainPlaceholdersFn().catch(() => {})
       }
 
-      const toolDefs = scopedTools.definitions()
+      const toolDefs = scopedTools.definitions({ modelHasVision: this.brain.currentModelHasVision })
       const brainSnap = this.brain.modelConfigSnapshot()
       const thinkingEffort = brainSnap.thinking_effort
       ilog.logThinkingStart(cycle, thinkingEffort !== 'none' && thinkingEffort !== null, thinkingEffort)

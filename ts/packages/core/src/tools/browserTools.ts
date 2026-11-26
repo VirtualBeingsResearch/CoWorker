@@ -533,6 +533,7 @@ export function createBrowserTools(store: BrowserSessionStore): Tool[] {
   }
 
   const browserViewTool: Tool = {
+    visionModelOnly: true,
     definition: {
       name: 'browser_view',
       description: '对当前浏览器页面截图，直接返回图片供视觉模型查看',

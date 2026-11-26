@@ -16,6 +16,7 @@ import {
   loadAdminOverrides,
   loadExternalProviders,
   mergeConfigLayers,
+  parseModelCapabilities,
   parseModelPrices,
   parseSearchProviders,
   sparseAdminOverrides,
@@ -1006,13 +1007,20 @@ export async function applyAdminConfigPatch(
       if (deepEqual(prevSpec, spec)) continue
       const type = String(spec['type'] || name).trim()
       const apiKey = String(spec['api_key'] || '').trim()
-      const baseUrl = String(spec['base_url'] || '').trim()
+      const baseUrl = String(spec['base_url'] || '').trim() || undefined
       const defaultModel = String(
         spec['default_model'] || desiredLlm['default_model'] || 'gpt-4o-mini',
       ).trim()
       if (apiKey && defaultModel) {
         runtime.brain.upsertProvider(
-          createLLMProvider({ name, type, apiKey, baseUrl, defaultModel }),
+          createLLMProvider({
+            name,
+            type,
+            apiKey,
+            baseUrl,
+            defaultModel,
+            modelCapabilities: parseModelCapabilities(spec['model_capabilities']),
+          }),
         )
       }
     }

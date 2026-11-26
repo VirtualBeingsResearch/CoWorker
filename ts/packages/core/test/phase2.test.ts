@@ -6,7 +6,9 @@ import { FileMemoryStore, MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '
 import {
   AgentRuntime,
   Brain,
+  BrowserSessionStore,
   ContextBudgetMonitor,
+  createBrowserTools,
   createVisionTools,
   Identity,
   InboxWatcher,
@@ -219,5 +221,86 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
     expect(existsSync(path.join(tmp, 'long_term', `${id2}.json`))).toBe(true)
     const searchHits = await fileEngine.search({ query: 'updated file', top_k: 5, threshold: 0.05 })
     expect(searchHits.some((m) => m.id === id2 && m.tags.includes('t2'))).toBe(true)
+  })
+
+  it('dynamically gates view_image/browser_view vs visual_analyze by currentModelHasVision and enforces queryWithVision capability checks', async () => {
+    const tmp = makeTempDir('vision-gate')
+    const seenToolsPerTurn: string[][] = []
+    const brain = new Brain('vision-p', 'vis-1')
+    brain.registerProvider(
+      new MockLLMProvider(
+        'vision-p',
+        'vis-1',
+        (req) => {
+          seenToolsPerTurn.push((req.tools ?? []).map((t) => t.name))
+          return 'ok'
+        },
+        { supportsVision: (m) => m.startsWith('vis'), supportsVideo: (m) => m === 'vid-1', models: ['vis-1', 'txt-1', 'vid-1'] },
+      ),
+    )
+
+    const tools = new ToolRegistry()
+    const memory = new MemoryEngine({ store: new SqliteMemoryStore(':memory:'), embedder: new NoopEmbedder() })
+    await memory.init()
+    cleanups.push(() => memory.close())
+
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools,
+      autoRecallEnabled: false,
+      enforceToolRequired: false,
+    })
+    cleanups.push(() => runtime.close())
+
+    const browserStore = new BrowserSessionStore({ screenshotsDir: path.join(tmp, 'shots') })
+    for (const t of [
+      ...createVisionTools({ brain, inbox: runtime.inboxWatcher, workspaceRoot: tmp }),
+      ...createBrowserTools(browserStore),
+    ]) {
+      tools.register(t)
+    }
+
+    // 1) Vision model active: view_image + browser_view exposed, visual_analyze hidden
+    expect(brain.currentModelHasVision).toBe(true)
+    const visNames = tools.definitions({ modelHasVision: true }).map((d) => d.name)
+    expect(visNames).toContain('view_image')
+    expect(visNames).toContain('browser_view')
+    expect(visNames).not.toContain('visual_analyze')
+
+    runtime.enqueue({ sender_id: 'u1', content: 'turn 1', conversation_id: null, source: 'rest' })
+    await runtime.stepOnce()
+    expect(seenToolsPerTurn[0]).toContain('view_image')
+    expect(seenToolsPerTurn[0]).toContain('browser_view')
+    expect(seenToolsPerTurn[0]).not.toContain('visual_analyze')
+
+    // 2) Switch to non-vision model: visual_analyze exposed, view_image + browser_view hidden
+    brain.switchModel('vision-p', 'txt-1')
+    expect(brain.currentModelHasVision).toBe(false)
+    runtime.enqueue({ sender_id: 'u1', content: 'turn 2', conversation_id: null, source: 'rest' })
+    await runtime.stepOnce()
+    expect(seenToolsPerTurn[1]).toContain('visual_analyze')
+    expect(seenToolsPerTurn[1]).not.toContain('view_image')
+    expect(seenToolsPerTurn[1]).not.toContain('browser_view')
+
+    // 3) Admin capability declaration flips txt-1 -> vision=true dynamically
+    brain.getProvider('vision-p')!.declareModelCapabilities?.('txt-1', { vision: true })
+    expect(brain.currentModelHasVision).toBe(true)
+
+    // 4) queryWithVision rejects non-vision or non-video models cleanly
+    brain.getProvider('vision-p')!.declareModelCapabilities?.('txt-1', { vision: false })
+    await expect(
+      brain.queryWithVision([{ role: 'user', content: 'hi' }], {
+        visionProvider: 'vision-p',
+        visionModel: 'txt-1',
+      }),
+    ).rejects.toThrow(/txt-1/)
+    await expect(
+      brain.queryWithVision([{ role: 'user', content: 'hi' }], {
+        visionProvider: 'vision-p',
+        visionModel: 'vis-1',
+        requireVideo: true,
+      }),
+    ).rejects.toThrow(/vis-1/)
   })
 })

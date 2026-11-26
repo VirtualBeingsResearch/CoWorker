@@ -571,7 +571,7 @@ export class AgentRuntime {
       this.interactionLog?.logSystemPrompt(systemPrompt)
     }
 
-    const toolDefs = this.tools.definitions()
+    const toolDefs = this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
     const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
     const enforceToolRequired =
       this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)

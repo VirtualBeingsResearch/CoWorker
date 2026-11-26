@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
+import { PiAIProvider } from './piProvider.js'
 
 const WEEKDAY_KEYS = [
   'calendar.sunday',
@@ -41,12 +41,46 @@ export interface LLMCompleteRequest {
   signal?: AbortSignal
 }
 
+export interface ModelCapabilityDeclaration {
+  model: string
+  tools?: boolean
+  vision?: boolean
+  video?: boolean
+}
+
+export function parseModelCapabilities(raw: unknown): ModelCapabilityDeclaration[] {
+  if (!Array.isArray(raw)) return []
+  const out: ModelCapabilityDeclaration[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
+    if (!model) continue
+    out.push({
+      model,
+      ...(typeof rec['tools'] === 'boolean' ? { tools: rec['tools'] } : {}),
+      ...(typeof rec['vision'] === 'boolean' ? { vision: rec['vision'] } : {}),
+      ...(typeof rec['video'] === 'boolean' ? { video: rec['video'] } : {}),
+    })
+  }
+  return out
+}
+
 export interface LLMProvider {
   readonly name: string
+  readonly type?: string
   readonly defaultModel: string
   readonly apiKey?: string
   readonly baseUrl?: string
   complete(request: LLMCompleteRequest): Promise<LLMResponse>
+  listModels?(): string[]
+  canUseVision?(modelId: string): boolean
+  canUseVideo?(modelId: string): boolean
+  canUseTools?(modelId: string): boolean
+  declareModelCapabilities?(
+    modelId: string,
+    caps: { tools?: boolean; vision?: boolean; video?: boolean },
+  ): void
 }
 
 export class ModelCallSuspendedError extends Error {
@@ -95,11 +129,40 @@ export function parseToolArguments(raw: string): Record<string, unknown> {
   }
 }
 
-function adaptOpenAIContent(content: string | ContentBlock[]): string | Array<Record<string, unknown>> {
+function adaptNonVisionBlock(block: ContentBlock): Record<string, unknown> | null {
+  const btype = block['type']
+  if (btype === 'image') {
+    const filename = String(block['_filename'] ?? tr('attachment_fallback.image_name'))
+    const savedPath = String(block['_saved_path'] ?? '')
+    const saved = savedPath ? tr('attachment_fallback.image_saved', { path: savedPath }) : ''
+    return { type: 'text', text: tr('attachment_fallback.image', { filename, saved }) }
+  }
+  if (btype === 'document') {
+    const filename = String(block['_filename'] ?? tr('attachment_fallback.document_name'))
+    const savedPath = String(block['_saved_path'] ?? '')
+    const saved = savedPath ? tr('attachment_fallback.document_saved', { path: savedPath }) : ''
+    return { type: 'text', text: tr('attachment_fallback.document', { filename, saved }) }
+  }
+  if (btype === 'video') {
+    return { type: 'text', text: tr('attachment_fallback.unsupported_video') }
+  }
+  return null
+}
+
+function adaptOpenAIContent(
+  content: string | ContentBlock[],
+  canUseVision = true,
+  canUseVideo = false,
+): string | Array<Record<string, unknown>> {
   if (typeof content === 'string') return content
   const result: Array<Record<string, unknown>> = []
   for (const block of content) {
     const blockType = block['type']
+    if (!canUseVision && (blockType === 'image' || blockType === 'document' || blockType === 'video')) {
+      const fallback = adaptNonVisionBlock(block)
+      if (fallback) result.push(fallback)
+      continue
+    }
     if (blockType === 'image') {
       const source =
         block['source'] && typeof block['source'] === 'object'
@@ -112,6 +175,19 @@ function adaptOpenAIContent(content: string | ContentBlock[]): string | Array<Re
         })
       } else {
         result.push({ type: 'text', text: tr('attachment_fallback.unsupported_image') })
+      }
+    } else if (blockType === 'video') {
+      const source =
+        block['source'] && typeof block['source'] === 'object'
+          ? (block['source'] as Record<string, unknown>)
+          : null
+      if (canUseVideo && source?.['type'] === 'base64' && source['media_type'] && source['data']) {
+        result.push({
+          type: 'video_url',
+          video_url: { url: `data:${String(source['media_type'])};base64,${String(source['data'])}` },
+        })
+      } else {
+        result.push({ type: 'text', text: tr('attachment_fallback.unsupported_video') })
       }
     } else if (blockType === 'document') {
       const filename = String(block['_filename'] ?? tr('attachment_fallback.document_name'))
@@ -139,7 +215,10 @@ function adaptOpenAIContent(content: string | ContentBlock[]): string | Array<Re
 export function sanitizeMessagesForOpenAI(
   messages: WireMessage[],
   systemPrompt?: string,
+  options: { canUseVision?: boolean; canUseVideo?: boolean } = {},
 ): Array<Record<string, unknown>> {
+  const canUseVision = options.canUseVision ?? true
+  const canUseVideo = options.canUseVideo ?? false
   const out: Array<Record<string, unknown>> = []
   if (systemPrompt) {
     out.push({ role: 'system', content: systemPrompt })
@@ -149,7 +228,7 @@ export function sanitizeMessagesForOpenAI(
       role: msg.role === 'system' ? 'user' : msg.role,
       content:
         msg.role === 'user' || msg.role === 'system' || msg.role === 'tool'
-          ? adaptOpenAIContent(msg.content)
+          ? adaptOpenAIContent(msg.content, canUseVision, canUseVideo)
           : msg.content,
     }
     if (msg.tool_calls && msg.tool_calls.length > 0) {
@@ -176,19 +255,82 @@ export function splitProviderModel(entry: string): { provider: string; model: st
   }
 }
 
+export interface MockLLMProviderOptions {
+  type?: string
+  supportsVision?: boolean | ((modelId: string) => boolean)
+  supportsVideo?: boolean | ((modelId: string) => boolean)
+  supportsTools?: boolean | ((modelId: string) => boolean)
+  models?: string[]
+}
+
 export class MockLLMProvider implements LLMProvider {
   readonly name: string
+  readonly type: string
   readonly defaultModel: string
   private readonly responder: (req: LLMCompleteRequest) => string | LLMResponse
+  private readonly supportsVisionFn: (modelId: string) => boolean
+  private readonly supportsVideoFn: (modelId: string) => boolean
+  private readonly supportsToolsFn: (modelId: string) => boolean
+  private readonly staticModels: string[]
+  private readonly declaredCapabilities = new Map<
+    string,
+    { tools?: boolean; vision?: boolean; video?: boolean }
+  >()
 
   constructor(
     name = 'mock',
     defaultModel = 'mock-model',
     responder: (req: LLMCompleteRequest) => string | LLMResponse = () => 'mock response',
+    options: MockLLMProviderOptions = {},
   ) {
     this.name = name
+    this.type = options.type ?? name
     this.defaultModel = defaultModel
     this.responder = responder
+    this.supportsVisionFn =
+      typeof options.supportsVision === 'function'
+        ? options.supportsVision
+        : () => (typeof options.supportsVision === 'boolean' ? options.supportsVision : true)
+    this.supportsVideoFn =
+      typeof options.supportsVideo === 'function'
+        ? options.supportsVideo
+        : () => (typeof options.supportsVideo === 'boolean' ? options.supportsVideo : false)
+    this.supportsToolsFn =
+      typeof options.supportsTools === 'function'
+        ? options.supportsTools
+        : () => (typeof options.supportsTools === 'boolean' ? options.supportsTools : true)
+    this.staticModels = options.models ? [...options.models] : [defaultModel]
+  }
+
+  declareModelCapabilities(
+    modelId: string,
+    caps: { tools?: boolean; vision?: boolean; video?: boolean },
+  ): void {
+    const key = modelId.trim()
+    if (!key) return
+    const prev = this.declaredCapabilities.get(key) ?? {}
+    this.declaredCapabilities.set(key, { ...prev, ...caps })
+  }
+
+  canUseVision(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.vision
+    return declared !== undefined ? declared : this.supportsVisionFn(modelId)
+  }
+
+  canUseVideo(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.video
+    return declared !== undefined ? declared : this.supportsVideoFn(modelId)
+  }
+
+  canUseTools(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.tools
+    return declared !== undefined ? declared : this.supportsToolsFn(modelId)
+  }
+
+  listModels(): string[] {
+    return [...new Set([this.defaultModel, ...this.staticModels, ...this.declaredCapabilities.keys()])].filter(
+      Boolean,
+    )
   }
 
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
@@ -216,6 +358,9 @@ export interface OpenAICompatProviderOptions {
   defaultModel: string
   defaultHeaders?: Record<string, string>
   fetchImpl?: typeof fetch
+  supportsVision?: boolean | ((modelId: string) => boolean)
+  supportsVideo?: boolean | ((modelId: string) => boolean)
+  modelCapabilities?: ModelCapabilityDeclaration[]
 }
 
 export class OpenAICompatProvider implements LLMProvider {
@@ -225,6 +370,12 @@ export class OpenAICompatProvider implements LLMProvider {
   readonly baseUrl: string
   private readonly defaultHeaders: Record<string, string>
   private readonly fetchImpl: typeof fetch
+  private readonly supportsVisionFn: (modelId: string) => boolean
+  private readonly supportsVideoFn: (modelId: string) => boolean
+  private readonly declaredCapabilities = new Map<
+    string,
+    { tools?: boolean; vision?: boolean; video?: boolean }
+  >()
 
   constructor(options: OpenAICompatProviderOptions) {
     this.name = options.name
@@ -233,11 +384,54 @@ export class OpenAICompatProvider implements LLMProvider {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.supportsVisionFn =
+      typeof options.supportsVision === 'function'
+        ? options.supportsVision
+        : () => (typeof options.supportsVision === 'boolean' ? options.supportsVision : false)
+    this.supportsVideoFn =
+      typeof options.supportsVideo === 'function'
+        ? options.supportsVideo
+        : () => (typeof options.supportsVideo === 'boolean' ? options.supportsVideo : false)
+    for (const decl of options.modelCapabilities ?? []) {
+      this.declareModelCapabilities(decl.model, decl)
+    }
+  }
+
+  declareModelCapabilities(
+    modelId: string,
+    caps: { tools?: boolean; vision?: boolean; video?: boolean },
+  ): void {
+    const key = modelId.trim()
+    if (!key) return
+    const prev = this.declaredCapabilities.get(key) ?? {}
+    this.declaredCapabilities.set(key, { ...prev, ...caps })
+  }
+
+  canUseVision(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.vision
+    return declared !== undefined ? declared : this.supportsVisionFn(modelId)
+  }
+
+  canUseVideo(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.video
+    return declared !== undefined ? declared : this.supportsVideoFn(modelId)
+  }
+
+  canUseTools(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.tools
+    return declared !== undefined ? declared : true
+  }
+
+  listModels(): string[] {
+    return [...new Set([this.defaultModel, ...this.declaredCapabilities.keys()])].filter(Boolean)
   }
 
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
     const model = request.model || this.defaultModel
-    const messages = sanitizeMessagesForOpenAI(request.messages, request.systemPrompt)
+    const messages = sanitizeMessagesForOpenAI(request.messages, request.systemPrompt, {
+      canUseVision: this.canUseVision(model),
+      canUseVideo: this.canUseVideo(model),
+    })
     const tools =
       request.tools && request.tools.length > 0
         ? request.tools.map((t) => ({
@@ -357,10 +551,19 @@ const ANTHROPIC_EFFORT_MODELS = new Set([
   'claude-opus-4-5',
 ])
 
-function adaptAnthropicContent(content: string | ContentBlock[]): string | Array<Record<string, unknown>> {
+function adaptAnthropicContent(
+  content: string | ContentBlock[],
+  canUseVision = true,
+): string | Array<Record<string, unknown>> {
   if (typeof content === 'string') return content
   const result: Array<Record<string, unknown>> = []
   for (const block of content) {
+    const btype = block['type']
+    if (!canUseVision && (btype === 'image' || btype === 'document' || btype === 'video')) {
+      const fallback = adaptNonVisionBlock(block)
+      if (fallback) result.push(fallback)
+      continue
+    }
     const cleaned: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(block)) {
       if (!k.startsWith('_')) cleaned[k] = v
@@ -370,7 +573,11 @@ function adaptAnthropicContent(content: string | ContentBlock[]): string | Array
   return result
 }
 
-export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Record<string, unknown>> {
+export function sanitizeMessagesForAnthropic(
+  messages: WireMessage[],
+  options: { canUseVision?: boolean } = {},
+): Array<Record<string, unknown>> {
+  const canUseVision = options.canUseVision ?? true
   const apiMessages: Array<Record<string, unknown>> = []
   let i = 0
   while (i < messages.length) {
@@ -378,7 +585,7 @@ export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Rec
     if (m.role === 'system') {
       apiMessages.push({
         role: 'user',
-        content: adaptAnthropicContent(m.content),
+        content: adaptAnthropicContent(m.content, canUseVision),
       })
       i += 1
       continue
@@ -389,7 +596,7 @@ export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Rec
       if (typeof m.content === 'string' && m.content) {
         content.push({ type: 'text', text: m.content })
       } else if (Array.isArray(m.content) && m.content.length > 0) {
-        const adapted = adaptAnthropicContent(m.content)
+        const adapted = adaptAnthropicContent(m.content, canUseVision)
         if (Array.isArray(adapted)) content.push(...adapted)
       }
       for (const tc of m.tool_calls) {
@@ -427,7 +634,7 @@ export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Rec
           type: 'tool_result',
           tool_use_id: tm.tool_call_id ?? '',
           content: Array.isArray(tm.content)
-            ? adaptAnthropicContent(tm.content)
+            ? adaptAnthropicContent(tm.content, canUseVision)
             : [{ type: 'text', text: String(tm.content ?? '') }],
         })
         i += 1
@@ -438,7 +645,7 @@ export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Rec
 
     apiMessages.push({
       role: m.role,
-      content: m.role === 'user' ? adaptAnthropicContent(m.content) : m.content,
+      content: m.role === 'user' ? adaptAnthropicContent(m.content, canUseVision) : m.content,
     })
     i += 1
   }
@@ -452,6 +659,7 @@ export interface AnthropicProviderOptions {
   defaultModel: string
   defaultHeaders?: Record<string, string>
   fetchImpl?: typeof fetch
+  modelCapabilities?: ModelCapabilityDeclaration[]
 }
 
 /**
@@ -460,11 +668,16 @@ export interface AnthropicProviderOptions {
  */
 export class AnthropicProvider implements LLMProvider {
   readonly name: string
+  readonly type = 'anthropic'
   readonly defaultModel: string
   readonly apiKey: string
   readonly baseUrl: string
   private readonly defaultHeaders: Record<string, string>
   private readonly fetchImpl: typeof fetch
+  private readonly declaredCapabilities = new Map<
+    string,
+    { tools?: boolean; vision?: boolean; video?: boolean }
+  >()
 
   constructor(options: AnthropicProviderOptions) {
     this.name = options.name
@@ -473,11 +686,45 @@ export class AnthropicProvider implements LLMProvider {
     this.baseUrl = (options.baseUrl?.trim() || 'https://api.anthropic.com').replace(/\/+$/, '')
     this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    for (const decl of options.modelCapabilities ?? []) {
+      this.declareModelCapabilities(decl.model, decl)
+    }
+  }
+
+  declareModelCapabilities(
+    modelId: string,
+    caps: { tools?: boolean; vision?: boolean; video?: boolean },
+  ): void {
+    const key = modelId.trim()
+    if (!key) return
+    const prev = this.declaredCapabilities.get(key) ?? {}
+    this.declaredCapabilities.set(key, { ...prev, ...caps })
+  }
+
+  canUseVision(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.vision
+    return declared !== undefined ? declared : true
+  }
+
+  canUseVideo(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.video
+    return declared !== undefined ? declared : false
+  }
+
+  canUseTools(modelId: string): boolean {
+    const declared = this.declaredCapabilities.get(modelId)?.tools
+    return declared !== undefined ? declared : true
+  }
+
+  listModels(): string[] {
+    return [...new Set([this.defaultModel, ...this.declaredCapabilities.keys()])].filter(Boolean)
   }
 
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
     const model = request.model || this.defaultModel
-    const messages = sanitizeMessagesForAnthropic(request.messages)
+    const messages = sanitizeMessagesForAnthropic(request.messages, {
+      canUseVision: this.canUseVision(model),
+    })
     const body: Record<string, unknown> = {
       model,
       max_tokens: request.maxTokens ?? 8192,
@@ -644,32 +891,17 @@ export function createLLMProvider(spec: {
   apiKey: string
   baseUrl?: string
   defaultModel: string
+  modelCapabilities?: ModelCapabilityDeclaration[]
   fetchImpl?: typeof fetch
 }): LLMProvider {
   const type = spec.type.trim() || spec.name.trim()
-  const baseUrl = spec.baseUrl?.trim() || DEFAULT_PROVIDER_BASE_URLS[type] || ''
-  if (type === 'anthropic') {
-    return new AnthropicProvider({
-      name: spec.name,
-      apiKey: spec.apiKey,
-      baseUrl: baseUrl || 'https://api.anthropic.com',
-      defaultModel: spec.defaultModel,
-      fetchImpl: spec.fetchImpl,
-    })
-  }
-  const defaultHeaders: Record<string, string> =
-    type === 'opencode-go'
-      ? {
-          'User-Agent': 'Coworker/0.4.9',
-          'x-opencode-session': `coworker:${randomUUID()}`,
-        }
-      : {}
-  return new OpenAICompatProvider({
+  return new PiAIProvider({
     name: spec.name,
+    type,
     apiKey: spec.apiKey,
-    baseUrl,
+    baseUrl: spec.baseUrl,
     defaultModel: spec.defaultModel,
-    defaultHeaders,
+    modelCapabilities: spec.modelCapabilities,
     fetchImpl: spec.fetchImpl,
   })
 }
@@ -804,6 +1036,27 @@ export class Brain implements MemoryFactExtractor {
 
   get currentModel(): string {
     return this.activeModel
+  }
+
+  get currentModelHasVision(): boolean {
+    const provider = this.providers.get(this.activeProvider)
+    if (!provider) return false
+    const modelId = this.activeModel || provider.defaultModel
+    return provider.canUseVision ? provider.canUseVision(modelId) : true
+  }
+
+  canUseVision(providerName: string, modelId?: string): boolean {
+    const provider = this.providers.get(providerName)
+    if (!provider) return false
+    const resolved = modelId?.trim() || provider.defaultModel
+    return provider.canUseVision ? provider.canUseVision(resolved) : true
+  }
+
+  canUseVideo(providerName: string, modelId?: string): boolean {
+    const provider = this.providers.get(providerName)
+    if (!provider) return false
+    const resolved = modelId?.trim() || provider.defaultModel
+    return provider.canUseVideo ? provider.canUseVideo(resolved) : false
   }
 
   registerProvider(provider: LLMProvider): void {
@@ -945,6 +1198,7 @@ export class Brain implements MemoryFactExtractor {
     options: {
       visionProvider?: string
       visionModel?: string
+      requireVideo?: boolean
       signal?: AbortSignal
       maxTokens?: number
     } = {},
@@ -957,6 +1211,22 @@ export class Brain implements MemoryFactExtractor {
     const provider = this.providers.get(visionProvider)
     if (!provider) {
       throw new Error(tr('brain.validation.vision_provider_missing', { provider: visionProvider }))
+    }
+    if (provider.canUseVision && !provider.canUseVision(visionModel)) {
+      throw new Error(
+        tr('brain.validation.vision_unsupported', {
+          model: visionModel,
+          provider: visionProvider,
+        }),
+      )
+    }
+    if (options.requireVideo && provider.canUseVideo && !provider.canUseVideo(visionModel)) {
+      throw new Error(
+        tr('brain.validation.video_unsupported', {
+          model: visionModel,
+          provider: visionProvider,
+        }),
+      )
     }
     const effort =
       this.visionConfig.thinking === false

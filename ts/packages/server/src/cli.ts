@@ -42,7 +42,6 @@ import {
   createWebTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
-  DEFAULT_PROVIDER_BASE_URLS,
   DEFAULT_PROVIDER_MODELS,
   effectiveAdminToken,
   effectiveCommunicationToken,
@@ -55,6 +54,7 @@ import {
   loadExternalProviders,
   MarkdownAssetLoader,
   MockLLMProvider,
+  parseModelCapabilities,
   parseModelPrices,
   PersonStore,
   RelayClient,
@@ -239,8 +239,9 @@ export async function createRuntimeFromConfig(
         name: ext.name,
         type: ext.type,
         apiKey: ext.apiKey,
-        baseUrl: ext.baseUrl,
+        baseUrl: ext.baseUrl || undefined,
         defaultModel: ext.defaultModel,
+        modelCapabilities: ext.modelCapabilities,
       }),
     )
   }
@@ -257,8 +258,7 @@ export async function createRuntimeFromConfig(
   for (const spec of flatAdminProviders) {
     const apiKey = String(effLlm[spec.keyField] ?? '').trim()
     if (!apiKey) continue
-    const baseUrl =
-      String(effLlm[spec.urlField] ?? '').trim() || DEFAULT_PROVIDER_BASE_URLS[spec.name] || ''
+    const baseUrl = String(effLlm[spec.urlField] ?? '').trim() || undefined
     const defaultModel =
       (String(effLlm['default_provider'] ?? '').trim() === spec.name &&
         String(effLlm['default_model'] ?? '').trim()) ||
@@ -282,10 +282,19 @@ export async function createRuntimeFromConfig(
     const name = String(entry['name'] || entry['type'] || '').trim()
     const type = String(entry['type'] || name).trim()
     const apiKey = String(entry['api_key'] || '').trim()
-    const baseUrl = String(entry['base_url'] || '').trim()
+    const baseUrl = String(entry['base_url'] || '').trim() || undefined
     const defaultModel = String(entry['default_model'] || effLlm['default_model'] || '').trim()
     if (!name || !apiKey || !defaultModel) continue
-    brain.upsertProvider(createLLMProvider({ name, type, apiKey, baseUrl, defaultModel }))
+    brain.upsertProvider(
+      createLLMProvider({
+        name,
+        type,
+        apiKey,
+        baseUrl,
+        defaultModel,
+        modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
+      }),
+    )
   }
 
   const preferredProvider = String(effLlm['default_provider'] || '').trim()
