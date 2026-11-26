@@ -23,7 +23,12 @@ import {
   type UserMessage,
 } from '@earendil-works/pi-ai'
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
+import { azureOpenAIResponsesApi } from '@earendil-works/pi-ai/api/azure-openai-responses.lazy'
+import { bedrockConverseStreamApi } from '@earendil-works/pi-ai/api/bedrock-converse-stream.lazy'
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
+import { googleVertexApi } from '@earendil-works/pi-ai/api/google-vertex.lazy'
+import { mistralConversationsApi } from '@earendil-works/pi-ai/api/mistral-conversations.lazy'
+import { openAICodexResponsesApi } from '@earendil-works/pi-ai/api/openai-codex-responses.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
@@ -123,15 +128,37 @@ function resolveProviderAlias(type: string, explicitBaseUrl?: string): AliasReso
     }
   }
 
+  if (normalized === 'anthropic_compatible') {
+    return {
+      catalogProviderId: null,
+      ...(cleanExplicitUrl ? { forceBaseUrl: cleanExplicitUrl } : {}),
+      defaultBaseUrl: cleanExplicitUrl,
+      fallbackApi: 'anthropic-messages',
+    }
+  }
+
+  if (normalized === 'openai_responses_compatible') {
+    return {
+      catalogProviderId: null,
+      ...(cleanExplicitUrl ? { forceBaseUrl: cleanExplicitUrl } : {}),
+      defaultBaseUrl: cleanExplicitUrl,
+      fallbackApi: 'openai-responses',
+    }
+  }
+
   const direct = BUILTIN_PROVIDERS_BY_ID.get(normalized)
   if (direct) {
-    const firstModelUrl = direct.getModels()[0]?.baseUrl ?? ''
+    const firstModel = direct.getModels()[0]
     return {
       catalogProviderId: normalized,
       ...(cleanExplicitUrl ? { forceBaseUrl: cleanExplicitUrl } : {}),
       defaultBaseUrl:
-        cleanExplicitUrl || direct.baseUrl || firstModelUrl || DEFAULT_PROVIDER_BASE_URLS[normalized] || '',
-      fallbackApi: normalized === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
+        cleanExplicitUrl ||
+        DEFAULT_PROVIDER_BASE_URLS[normalized] ||
+        direct.baseUrl ||
+        firstModel?.baseUrl ||
+        '',
+      fallbackApi: (firstModel?.api as Api | undefined) ?? 'openai-completions',
     }
   }
 
@@ -145,6 +172,146 @@ function resolveProviderAlias(type: string, explicitBaseUrl?: string): AliasReso
       maxTokensField: 'max_tokens',
     },
   }
+}
+
+export function resolveProviderBaseUrl(type: string, explicitBaseUrl?: string): string {
+  const resolution = resolveProviderAlias(type, explicitBaseUrl)
+  return resolution.forceBaseUrl || resolution.defaultBaseUrl || ''
+}
+
+export interface ProviderTypeDescriptor {
+  type: string
+  label: string
+  category: 'featured' | 'builtin' | 'generic'
+  apis: string[]
+  default_base_url: string
+  default_model: string
+  models: string[]
+  model_count: number
+}
+
+const FEATURED_PROVIDER_TYPES = [
+  'openai',
+  'anthropic',
+  'deepseek',
+  'opencode-go',
+  'google',
+  'qwen',
+  'zhipu',
+  'minimax',
+  'openrouter',
+  'xai',
+  'moonshotai-cn',
+  'moonshotai',
+  'groq',
+  'mistral',
+  'opencode',
+] as const
+
+const PROVIDER_TYPE_LABELS: Record<string, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  deepseek: 'DeepSeek',
+  'opencode-go': 'OpenCode Go',
+  opencode: 'OpenCode',
+  google: 'Google Gemini',
+  qwen: '通义千问',
+  zhipu: '智谱 GLM',
+  minimax: 'MiniMax',
+  openrouter: 'OpenRouter',
+  xai: 'xAI',
+  'moonshotai-cn': 'Moonshot CN (Kimi)',
+  moonshotai: 'Moonshot (Kimi)',
+  groq: 'Groq',
+  mistral: 'Mistral',
+  openai_compatible: '通用 OpenAI 兼容',
+  anthropic_compatible: '通用 Anthropic 兼容',
+  openai_responses_compatible: '通用 OpenAI Responses 兼容',
+}
+
+const PROVIDER_CURATED_DEFAULT_MODELS: Record<string, string> = {
+  openai: 'gpt-5.4',
+  anthropic: 'claude-sonnet-4-6',
+  deepseek: 'deepseek-flash',
+  'opencode-go': 'deepseek-v4.1-flash',
+  google: 'gemini-2.5-pro',
+  qwen: 'qwen3.8-max',
+  zhipu: 'glm-5.3',
+  minimax: 'MiniMax-M3',
+}
+
+const EXCLUDED_BUILTIN_PROVIDERS = new Set(['radius', 'typesafe', 'faux'])
+
+const ALIAS_CATALOG_PROVIDER: Record<string, string> = {
+  zhipu: 'zai',
+  qwen: 'qwen-token-plan-cn',
+  minimax: 'minimax-cn',
+}
+
+function describeProviderType(
+  type: string,
+  category: ProviderTypeDescriptor['category'],
+  includeModels: boolean,
+): ProviderTypeDescriptor | null {
+  const catalogId = ALIAS_CATALOG_PROVIDER[type] ?? type
+  const builtin = BUILTIN_PROVIDERS_BY_ID.get(catalogId)
+  const catalogModels = builtin ? [...builtin.getModels()] : []
+  if (category !== 'generic' && catalogModels.length === 0 && !PROVIDER_CURATED_DEFAULT_MODELS[type]) {
+    return null
+  }
+  const modelIds = [...new Set(catalogModels.map((m) => m.id))].sort()
+  const apis = [...new Set(catalogModels.map((m) => String(m.api)))].sort()
+  const resolution = resolveProviderAlias(type)
+  const curated = PROVIDER_CURATED_DEFAULT_MODELS[type] ?? ''
+  const defaultModel =
+    curated && (modelIds.length === 0 || modelIds.includes(curated)) ? curated : (modelIds[0] ?? curated)
+  const genericApi =
+    type === 'anthropic_compatible'
+      ? 'anthropic-messages'
+      : type === 'openai_responses_compatible'
+        ? 'openai-responses'
+        : type === 'openai_compatible'
+          ? 'openai-completions'
+          : ''
+  return {
+    type,
+    label: PROVIDER_TYPE_LABELS[type] ?? builtin?.name ?? type,
+    category,
+    apis: apis.length > 0 ? apis : genericApi ? [genericApi] : [String(resolution.fallbackApi)],
+    default_base_url: category === 'generic' ? '' : resolution.defaultBaseUrl,
+    default_model: category === 'generic' ? '' : defaultModel,
+    models: includeModels ? modelIds : [],
+    model_count: modelIds.length,
+  }
+}
+
+export function listSupportedProviderTypes(
+  options: { includeModels?: boolean } = {},
+): ProviderTypeDescriptor[] {
+  const includeModels = options.includeModels !== false
+  const out: ProviderTypeDescriptor[] = []
+  const seen = new Set<string>()
+  for (const type of FEATURED_PROVIDER_TYPES) {
+    const desc = describeProviderType(type, 'featured', includeModels)
+    if (desc) {
+      out.push(desc)
+      seen.add(type)
+      const aliasTarget = ALIAS_CATALOG_PROVIDER[type]
+      if (aliasTarget) seen.add(aliasTarget)
+    }
+  }
+  const builtinIds = [...BUILTIN_PROVIDERS_BY_ID.keys()]
+    .filter((id) => !seen.has(id) && !EXCLUDED_BUILTIN_PROVIDERS.has(id))
+    .sort()
+  for (const id of builtinIds) {
+    const desc = describeProviderType(id, 'builtin', includeModels)
+    if (desc && desc.model_count > 0) out.push(desc)
+  }
+  for (const type of ['openai_compatible', 'anthropic_compatible', 'openai_responses_compatible']) {
+    const desc = describeProviderType(type, 'generic', includeModels)
+    if (desc) out.push(desc)
+  }
+  return out
 }
 
 function safeParseJsonObject(raw: string): Record<string, unknown> {
@@ -267,6 +434,10 @@ export class PiAIProvider implements LLMProvider {
     string,
     { tools?: boolean; vision?: boolean; video?: boolean }
   >()
+  private readonly remoteCapabilities = new Map<
+    string,
+    { tools?: boolean; vision?: boolean; video?: boolean }
+  >()
   private readonly modelsHub: Models
 
   constructor(options: PiAIProviderOptions) {
@@ -313,6 +484,11 @@ export class PiAIProvider implements LLMProvider {
         'openai-responses': wrapStreams(openAIResponsesApi()),
         'anthropic-messages': wrapStreams(anthropicMessagesApi()),
         'google-generative-ai': wrapStreams(googleGenerativeAIApi()),
+        'google-vertex': wrapStreams(googleVertexApi()),
+        'mistral-conversations': wrapStreams(mistralConversationsApi()),
+        'azure-openai-responses': wrapStreams(azureOpenAIResponsesApi()),
+        'openai-codex-responses': wrapStreams(openAICodexResponsesApi()),
+        'bedrock-converse-stream': wrapStreams(bedrockConverseStreamApi()),
       },
     })
 
@@ -350,6 +526,20 @@ export class PiAIProvider implements LLMProvider {
     })
   }
 
+  mergeRemoteModelCapabilities(caps: ModelCapabilityDeclaration[]): void {
+    for (const cap of caps) {
+      const key = cap.model.trim()
+      if (!key) continue
+      const prev = this.remoteCapabilities.get(key) ?? {}
+      this.remoteCapabilities.set(key, {
+        ...prev,
+        ...(cap.tools !== undefined ? { tools: cap.tools } : {}),
+        ...(cap.vision !== undefined ? { vision: cap.vision } : {}),
+        ...(cap.video !== undefined ? { video: cap.video } : {}),
+      })
+    }
+  }
+
   canUseVision(modelId: string): boolean {
     const declared = this.declaredCapabilities.get(modelId)?.vision
     if (declared !== undefined) return declared
@@ -359,8 +549,11 @@ export class PiAIProvider implements LLMProvider {
       return catalog.input.includes('image')
     }
 
+    const remote = this.remoteCapabilities.get(modelId)?.vision
+    if (remote !== undefined) return remote
+
     const t = this.type.toLowerCase()
-    if (t === 'anthropic') return true
+    if (t === 'anthropic' || t === 'anthropic_compatible') return true
     if (t === 'qwen') return modelId.endsWith('-plus') || /^qwen.*vl/i.test(modelId)
     if (t === 'zhipu' || t === 'zai') return /glm-(4v|5v)/i.test(modelId)
     return false
@@ -369,6 +562,8 @@ export class PiAIProvider implements LLMProvider {
   canUseVideo(modelId: string): boolean {
     const declared = this.declaredCapabilities.get(modelId)?.video
     if (declared !== undefined) return declared
+    const remote = this.remoteCapabilities.get(modelId)?.video
+    if (remote !== undefined) return remote
     const t = this.type.toLowerCase()
     if (t === 'qwen' || t === 'qwen-token-plan-cn') {
       return QWEN_VIDEO_MODELS.has(modelId)
@@ -379,6 +574,8 @@ export class PiAIProvider implements LLMProvider {
   canUseTools(modelId: string): boolean {
     const declared = this.declaredCapabilities.get(modelId)?.tools
     if (declared !== undefined) return declared
+    const remote = this.remoteCapabilities.get(modelId)?.tools
+    if (remote !== undefined) return remote
     return true
   }
 

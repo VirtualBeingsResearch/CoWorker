@@ -465,7 +465,11 @@ export function loadExternalProviders(
         const defaultModel = String(
           rec['default_model'] || DEFAULT_PROVIDER_MODELS[type] || env['LLM__DEFAULT_MODEL'] || '',
         ).trim()
-        if (!name || !apiKey || (!baseUrl && type !== 'opencode-go') || !defaultModel) continue
+        const needsExplicitUrl =
+          type === 'openai_compatible' ||
+          type === 'anthropic_compatible' ||
+          type === 'openai_responses_compatible'
+        if (!name || !apiKey || (!baseUrl && needsExplicitUrl) || !defaultModel) continue
         const rawCaps = Array.isArray(rec['model_capabilities']) ? rec['model_capabilities'] : []
         const modelCapabilities = rawCaps
           .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && !Array.isArray(c)))

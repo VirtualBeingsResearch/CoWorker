@@ -3,7 +3,7 @@ import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworke
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
-import { PiAIProvider } from './piProvider.js'
+import { PiAIProvider, resolveProviderBaseUrl } from './piProvider.js'
 
 const WEEKDAY_KEYS = [
   'calendar.sunday',
@@ -81,6 +81,7 @@ export interface LLMProvider {
     modelId: string,
     caps: { tools?: boolean; vision?: boolean; video?: boolean },
   ): void
+  mergeRemoteModelCapabilities?(caps: ModelCapabilityDeclaration[]): void
 }
 
 export class ModelCallSuspendedError extends Error {
@@ -847,9 +848,18 @@ export async function fetchProviderRemoteModels(options: {
   baseUrl?: string
   fetchImpl?: typeof fetch
 }): Promise<string[]> {
+  return (await fetchProviderRemoteModelsDetailed(options)).models
+}
+
+export async function fetchProviderRemoteModelsDetailed(options: {
+  providerType: string
+  apiKey: string
+  baseUrl?: string
+  fetchImpl?: typeof fetch
+}): Promise<{ models: string[]; capabilities: ModelCapabilityDeclaration[] }> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
   const type = options.providerType.trim().toLowerCase()
-  const rawBase = options.baseUrl?.trim() || DEFAULT_PROVIDER_BASE_URLS[type] || ''
+  const rawBase = resolveProviderBaseUrl(type, options.baseUrl) || DEFAULT_PROVIDER_BASE_URLS[type] || ''
   if (!rawBase) {
     throw new Error(`Missing base URL for provider '${options.providerType}'`)
   }
@@ -860,10 +870,15 @@ export async function fetchProviderRemoteModels(options: {
   try {
     let endpoint: string
     const headers: Record<string, string> = {}
-    if (type === 'anthropic') {
+    const isAnthropic = type === 'anthropic' || type === 'anthropic_compatible'
+    const isGoogle = type === 'google'
+    if (isAnthropic) {
       endpoint = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`
       if (options.apiKey) headers['x-api-key'] = options.apiKey
       headers['anthropic-version'] = '2023-06-01'
+    } else if (isGoogle) {
+      endpoint = `${cleanBase}/models`
+      if (options.apiKey) headers['x-goog-api-key'] = options.apiKey
     } else {
       endpoint = `${cleanBase}/models`
       if (options.apiKey) headers['authorization'] = `Bearer ${options.apiKey}`
@@ -873,13 +888,45 @@ export async function fetchProviderRemoteModels(options: {
       const detail = await res.text().catch(() => res.statusText)
       throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`)
     }
-    const payload = (await res.json()) as { data?: Array<{ id?: unknown }> }
-    const ids = new Set<string>()
-    for (const item of payload.data ?? []) {
-      const id = typeof item?.id === 'string' ? item.id.trim() : ''
-      if (id) ids.add(id)
+    const payload = (await res.json()) as {
+      data?: Array<Record<string, unknown>>
+      models?: Array<Record<string, unknown>>
     }
-    return [...ids].sort()
+    const ids = new Set<string>()
+    const capabilities: ModelCapabilityDeclaration[] = []
+    if (isGoogle) {
+      for (const item of payload.models ?? []) {
+        const rawName = typeof item?.['name'] === 'string' ? item['name'].trim() : ''
+        const id = rawName.replace(/^models\//, '')
+        if (id) ids.add(id)
+      }
+    } else {
+      for (const item of payload.data ?? []) {
+        const id = typeof item?.['id'] === 'string' ? item['id'].trim() : ''
+        if (!id) continue
+        ids.add(id)
+        const arch =
+          item['architecture'] && typeof item['architecture'] === 'object'
+            ? (item['architecture'] as Record<string, unknown>)
+            : null
+        const modalitiesRaw =
+          (Array.isArray(arch?.['input_modalities']) ? arch['input_modalities'] : null) ??
+          (item['modalities'] && typeof item['modalities'] === 'object' &&
+          Array.isArray((item['modalities'] as Record<string, unknown>)['input'])
+            ? ((item['modalities'] as Record<string, unknown>)['input'] as unknown[])
+            : null)
+        if (modalitiesRaw) {
+          const modalities = modalitiesRaw.map((m) => String(m).toLowerCase())
+          capabilities.push({
+            model: id,
+            tools: true,
+            vision: modalities.includes('image'),
+            video: modalities.includes('video'),
+          })
+        }
+      }
+    }
+    return { models: [...ids].sort(), capabilities }
   } finally {
     clearTimeout(timer)
   }

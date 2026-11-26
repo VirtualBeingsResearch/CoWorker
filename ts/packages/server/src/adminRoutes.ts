@@ -37,9 +37,10 @@ import {
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
   extractBearerToken,
-  fetchProviderRemoteModels,
+  fetchProviderRemoteModelsDetailed,
   Identity,
   InteractionLogStore,
+  listSupportedProviderTypes,
   loadAdminOverrides,
   loadIdentityDocument,
   loadMarkdownAsset,
@@ -647,13 +648,26 @@ export function createAdminRouter(options: {
         const cached = remoteCatalogCache.get(name)
         const remoteModels = cached?.models ?? []
         const merged = [...new Set([...staticModels, ...remoteModels])]
+        const capabilities: Record<string, { vision: boolean; video: boolean; tools: boolean }> = {}
+        for (const modelId of merged) {
+          capabilities[modelId] = {
+            vision: prov?.canUseVision ? prov.canUseVision(modelId) : true,
+            video: prov?.canUseVideo ? prov.canUseVideo(modelId) : false,
+            tools: prov?.canUseTools ? prov.canUseTools(modelId) : true,
+          }
+        }
         return {
+          name,
+          type: prov?.type ?? name,
           provider: name,
           provider_type: prov?.type ?? name,
           static_models: staticModels.length > 0 ? staticModels : ['default'],
           remote_models: remoteModels,
           models: merged.length > 0 ? merged : ['default'],
+          capabilities,
+          fetched_at: cached?.fetchedAt ?? null,
           remote_fetched_at: cached?.fetchedAt ?? null,
+          error: cached?.error ?? null,
           remote_error: cached?.error ?? null,
         }
       }),
@@ -862,11 +876,15 @@ export function createAdminRouter(options: {
       profile: config.profile,
       memory_store: runtime.memory.storeName,
       memory_embedder: runtime.memory.embedderName,
-      providers: [
-        { type: 'openai', models: ['gpt-4o', 'gpt-4o-mini'] },
-        { type: 'anthropic', models: ['claude-sonnet-4-6', 'claude-opus-4-7'] },
-        { type: 'deepseek', models: ['deepseek-chat', 'deepseek-reasoner'] },
-      ],
+      providers: listSupportedProviderTypes({ includeModels: true }).map((item) => ({
+        type: item.type,
+        label: item.label,
+        category: item.category,
+        apis: item.apis,
+        default_base_url: item.default_base_url,
+        default_model: item.default_model,
+        models: item.models,
+      })),
       defaults: {
         configuration: overrides,
         secret_status: {},
@@ -1162,11 +1180,13 @@ export function createAdminRouter(options: {
       const apiKey = prov.apiKey ?? ''
       const baseUrl = prov.baseUrl
       try {
-        const models = await fetchProviderRemoteModels({
+        const detailed = await fetchProviderRemoteModelsDetailed({
           providerType: prov.type ?? name,
           apiKey,
           baseUrl,
         })
+        prov.mergeRemoteModelCapabilities?.(detailed.capabilities)
+        const models = detailed.models
         remoteCatalogCache.set(name, {
           models,
           fetchedAt: new Date().toISOString(),
@@ -1198,26 +1218,43 @@ export function createAdminRouter(options: {
     const apiKey = body?.api_key?.trim() ?? ''
     const baseUrl = body?.base_url?.trim() || undefined
     let remoteModels: string[] = []
+    let detectedCapabilities: Array<{ model: string; vision?: boolean; video?: boolean; tools?: boolean }> = []
     let remoteError: string | null = null
     try {
-      remoteModels = await fetchProviderRemoteModels({
+      const detailed = await fetchProviderRemoteModelsDetailed({
         providerType,
         apiKey,
         baseUrl,
       })
+      remoteModels = detailed.models
+      detectedCapabilities = detailed.capabilities
     } catch (err) {
       remoteError = err instanceof Error ? err.message : String(err)
     }
+    const descriptor = listSupportedProviderTypes({ includeModels: true }).find(
+      (item) => item.type === providerType,
+    )
+    const staticModels = descriptor?.models ?? []
+    const fetchedAt = new Date().toISOString()
     return c.json({
       provider: '__model_discovery__',
+      name: '__model_discovery__',
       provider_type: providerType,
-      static_models: [],
+      type: providerType,
+      static_models: staticModels,
       remote_models: remoteModels,
-      models: remoteModels,
-      remote_fetched_at: new Date().toISOString(),
+      models: [...new Set([...remoteModels, ...staticModels])].sort(),
+      detected_capabilities: detectedCapabilities,
+      remote_fetched_at: fetchedAt,
+      fetched_at: fetchedAt,
+      error: remoteError,
       remote_error: remoteError,
     })
   })
+
+  app.get('/model/providers', (c) =>
+    c.json({ provider_types: listSupportedProviderTypes({ includeModels: true }) }),
+  )
 
   app.post('/model/switch', async (c) => {
     const body = (await c.req.json().catch(() => null)) as {

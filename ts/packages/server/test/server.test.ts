@@ -1490,12 +1490,56 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(catalogRes.status).toBe(200)
     const body = (await catalogRes.json()) as {
-      providers: Array<{ provider: string; provider_type: string; static_models: string[] }>
+      providers: Array<{
+        name: string
+        type: string
+        error: string | null
+        provider: string
+        provider_type: string
+        remote_error: string | null
+        static_models: string[]
+        capabilities: Record<string, { vision: boolean }>
+      }>
     }
-    const oc = body.providers.find((p) => p.provider === 'opencode-go')
+    const oc = body.providers.find((p) => p.name === 'opencode-go')
+    // Both the Python/Web UI contract (name/type/error) and legacy TS fields are present
+    expect(oc?.provider).toBe('opencode-go')
+    expect(oc?.type).toBe('opencode-go')
     expect(oc?.provider_type).toBe('opencode-go')
+    expect(oc?.error).toBeNull()
+    expect(oc?.remote_error).toBeNull()
     expect(oc?.static_models).toContain('deepseek-v4.1-flash')
     expect(oc?.static_models).toContain('deepseek-v4-pro')
     expect(oc?.static_models).toContain('gpt-6-luna')
+    expect(oc?.capabilities['deepseek-v4.1-flash']?.vision).toBe(true)
+    expect(oc?.capabilities['deepseek-v4-pro']?.vision).toBe(false)
+
+    const provRes = await app.request('/api/admin/model/providers', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(provRes.status).toBe(200)
+    const provBody = (await provRes.json()) as {
+      provider_types: Array<{ type: string; category: string; models: string[] }>
+    }
+    expect(provBody.provider_types.find((p) => p.type === 'google')?.category).toBe('featured')
+    expect(provBody.provider_types.some((p) => p.type === 'openai_responses_compatible')).toBe(true)
+
+    const bootRes = await app.request('/api/admin/bootstrap', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    const bootBody = (await bootRes.json()) as {
+      providers: Array<{ type: string; default_model: string; models: string[] }>
+    }
+    expect(bootBody.providers.length).toBeGreaterThan(20)
+    const bootOc = bootBody.providers.find((p) => p.type === 'opencode-go')
+    expect(bootOc?.default_model).toBe('deepseek-v4.1-flash')
+    expect(bootOc?.models).toContain('deepseek-v4-pro')
+
+    const cfgRes = await app.request('/api/admin/config', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    const cfgBody = (await cfgRes.json()) as { provider_types: Array<{ type: string; models: string[] }> }
+    expect(cfgBody.provider_types.length).toBeGreaterThan(20)
+    expect(cfgBody.provider_types.every((p) => p.models.length === 0)).toBe(true)
   })
 })

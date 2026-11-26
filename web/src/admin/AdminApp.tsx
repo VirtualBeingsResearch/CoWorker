@@ -421,14 +421,48 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic', openai: 'OpenAI', deepseek: 'DeepSeek',
   qwen: '通义千问', zhipu: '智谱 GLM', minimax: 'MiniMax', 'opencode-go': 'OpenCode Go',
   openai_compatible: '通用 OpenAI 兼容',
+  anthropic_compatible: '通用 Anthropic 兼容',
+  openai_responses_compatible: '通用 OpenAI Responses 兼容',
+  google: 'Google Gemini', openrouter: 'OpenRouter', xai: 'xAI',
+  'moonshotai-cn': 'Moonshot CN (Kimi)', moonshotai: 'Moonshot (Kimi)',
+  groq: 'Groq', mistral: 'Mistral', opencode: 'OpenCode',
 };
+const PROVIDER_CATEGORY_LABELS: Record<string, string> = {
+  featured: '常用供应商', builtin: '更多内置供应商', generic: '通用兼容协议',
+};
+// Older backends do not send provider_types; keep the original flat list for them.
+const FALLBACK_PROVIDER_TYPES: Json[] = ['openai', 'anthropic', 'deepseek', 'qwen', 'zhipu', 'minimax', 'opencode-go', 'openai_compatible'].map(type => ({ type }));
 const THINKING_EFFORT_OPTIONS = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-5-5', openai: 'gpt-6.1-sol', deepseek: 'deepseek-flash',
   qwen: 'qwen3.8-max', zhipu: 'glm-5.3', minimax: 'MiniMax-M3', 'opencode-go': 'deepseek-v4.1-flash',
 };
 
-function preferredModelFor(providerType: string, models: string[]) {
+function providerTypeLabel(item: Json) {
+  const type = String(item.type);
+  return t(PROVIDER_LABELS[type] || item.label || type);
+}
+
+function renderProviderTypeOptions(descriptors: Json[], currentValue: string) {
+  const known = new Set(descriptors.map((item: Json) => String(item.type)));
+  const option = (item: Json) => <option value={item.type} key={item.type}>{providerTypeLabel(item)}</option>;
+  const extra = currentValue && !known.has(currentValue)
+    ? <option value={currentValue} key={`current-${currentValue}`}>{t(PROVIDER_LABELS[currentValue] || currentValue)}</option>
+    : null;
+  const categories = Object.keys(PROVIDER_CATEGORY_LABELS);
+  if (!descriptors.some((item: Json) => categories.includes(item.category))) return <>{descriptors.map(option)}{extra}</>;
+  return <>
+    {categories.map(category => {
+      const items = descriptors.filter((item: Json) => item.category === category);
+      return items.length ? <optgroup key={category} label={t(PROVIDER_CATEGORY_LABELS[category])}>{items.map(option)}</optgroup> : null;
+    })}
+    {descriptors.filter((item: Json) => !categories.includes(item.category)).map(option)}
+    {extra}
+  </>;
+}
+
+function preferredModelFor(providerType: string, models: string[], explicitDefault = '') {
+  if (explicitDefault && (models.length === 0 || models.includes(explicitDefault))) return explicitDefault;
   const preferred = PROVIDER_DEFAULT_MODELS[providerType];
   return preferred && models.includes(preferred) ? preferred : models[0] || '';
 }
@@ -545,7 +579,8 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
   const [remoteModels, setRemoteModels] = useState<Record<string, string[]>>({});
   const staticModels: string[] = catalogs.find((item: Json) => item.type === providerType)?.models || [];
   const models: string[] = remoteModels[providerType] || staticModels;
-  const preferredModel = preferredModelFor(providerType, models);
+  const providerDefaultModel: string = catalogs.find((item: Json) => item.type === providerType)?.default_model || '';
+  const preferredModel = preferredModelFor(providerType, models, providerDefaultModel);
   const [model, setModel] = useState(preferredModel);
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -597,9 +632,10 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
   };
 
   const changeProvider = (nextProvider: string) => {
-    const nextModels: string[] = remoteModels[nextProvider] || catalogs.find((item: Json) => item.type === nextProvider)?.models || [];
+    const nextMeta = catalogs.find((item: Json) => item.type === nextProvider);
+    const nextModels: string[] = remoteModels[nextProvider] || nextMeta?.models || [];
     setProviderType(nextProvider);
-    setModel(preferredModelFor(nextProvider, nextModels));
+    setModel(preferredModelFor(nextProvider, nextModels, nextMeta?.default_model || ''));
     setCustomModelCapabilities({ tools: false, vision: false, video: false });
     setDiscoveryError('');
   };
@@ -619,7 +655,7 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
       });
       const nextModels: string[] = Array.isArray(result.models) ? result.models.map(String) : [];
       setRemoteModels(current => ({ ...current, [providerType]: nextModels }));
-      if (nextModels.length) setModel(preferredModelFor(providerType, nextModels));
+      if (nextModels.length) setModel(preferredModelFor(providerType, nextModels, providerDefaultModel));
       if (result.error) setDiscoveryError(String(result.error));
     } catch (discoverError) {
       setDiscoveryError(discoverError instanceof Error ? discoverError.message : t('模型目录拉取失败'));
@@ -719,7 +755,7 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
               <section className="bootstrap-section">
                 <header className="bootstrap-section-head"><span className="bootstrap-section-index">01</span><div><h3>{t('模型连接')}</h3><p>{t('选择一个 Provider，填写 API Key；模型目录可以实时拉取。')}</p></div></header>
                 <div className="bootstrap-grid">
-                  <label><span>{t('供应商类型')}</span><select value={providerType} onChange={e => changeProvider(e.target.value)}>{catalogs.map((item: Json) => <option value={item.type} key={item.type}>{t(PROVIDER_LABELS[item.type] || item.type)}</option>)}</select></label>
+                  <label><span>{t('供应商类型')}</span><select value={providerType} onChange={e => changeProvider(e.target.value)}>{renderProviderTypeOptions(catalogs, providerType)}</select></label>
                   <div className="bootstrap-model-field">
                     <label id="bootstrap-model-label" htmlFor="bootstrap-model-input">{t('启动模型')}</label>
                     <EditableCombobox id="bootstrap-model-input" value={model} options={models.map((item: string) => ({ value: item }))} onChange={next => { setModel(next); setCustomModelCapabilities({ tools: false, vision: false, video: false }); }} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('没有匹配的推荐模型；仍可直接使用当前模型 ID。')} toggleLabel={t('展开推荐模型')} />
@@ -1635,6 +1671,7 @@ function Settings() {
   }, [data, draft, group]);
   if (!data || !draft) return <Loading error={error} />;
   const effectiveProviders = data.effective_providers || [];
+  const providerTypes: Json[] = Array.isArray(data.provider_types) && data.provider_types.length ? data.provider_types : FALLBACK_PROVIDER_TYPES;
   const externalProviders = effectiveProviders.filter((provider: Json) => !provider.managed);
   const providerNames = Array.from(new Set([
     ...effectiveProviders,
@@ -1680,11 +1717,12 @@ function Settings() {
           {value.length ? value.map((provider: Json, index: number) => {
             const secretPath = `llm.managed_providers.${index}.api_key`;
             const status = data.secret_status[secretPath];
+            const selectedType = providerTypes.find((item: Json) => item.type === (provider.type || 'openai'));
             return <article className="provider-row" key={index}>
               <Field label="连接名称" hint="在模型编排中引用的名称"><input value={provider.name || ''} onChange={e => changeProvider(index, 'name', e.target.value)} placeholder={t('例如 openai-work')} /></Field>
-              <Field label="接口协议"><select value={provider.type || 'openai'} onChange={e => changeProvider(index, 'type', e.target.value)}>{['openai', 'anthropic', 'deepseek', 'qwen', 'zhipu', 'minimax', 'opencode-go', 'openai_compatible'].map(type => <option key={type} value={type}>{t(PROVIDER_LABELS[type] || type)}</option>)}</select></Field>
-              <Field label="服务地址（Base URL）"><input value={provider.base_url || ''} onChange={e => changeProvider(index, 'base_url', e.target.value)} placeholder={t('留空使用协议默认地址')} /></Field>
-              <Field label="默认模型" hint="调用未指定模型时使用"><input value={provider.default_model || ''} onChange={e => changeProvider(index, 'default_model', e.target.value)} placeholder={t('可留空')} /></Field>
+              <Field label="接口协议" hint={selectedType?.apis?.length ? t('支持协议：{{apis}}', { apis: selectedType.apis.join(' / ') }) : undefined}><select value={provider.type || 'openai'} onChange={e => changeProvider(index, 'type', e.target.value)}>{renderProviderTypeOptions(providerTypes, provider.type || 'openai')}</select></Field>
+              <Field label="服务地址（Base URL）"><input value={provider.base_url || ''} onChange={e => changeProvider(index, 'base_url', e.target.value)} placeholder={selectedType?.default_base_url || t('留空使用协议默认地址')} /></Field>
+              <Field label="默认模型" hint="调用未指定模型时使用"><input value={provider.default_model || ''} onChange={e => changeProvider(index, 'default_model', e.target.value)} placeholder={selectedType?.default_model || t('可留空')} /></Field>
               <Field label="API Key" hint={status?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' }) : t('当前未配置')}><input type="password" value={secretInputs[secretPath] || ''} onChange={e => setSecretInputs({ ...secretInputs, [secretPath]: e.target.value })} placeholder={status?.configured ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' }) : t('输入 API Key')} /></Field>
               <ProviderModelCapabilityEditor value={Array.isArray(provider.model_capabilities) ? provider.model_capabilities : []} onChange={next => changeProvider(index, 'model_capabilities', next)} />
               <button className="danger-icon provider-remove" title={t('移除 Provider')} onClick={() => { change('managed_providers', value.filter((_: unknown, i: number) => i !== index)); setSecretInputs(current => Object.fromEntries(Object.entries(current).filter(([path]) => !path.startsWith('llm.managed_providers.')))); }}><Trash2 size={15} /></button>
