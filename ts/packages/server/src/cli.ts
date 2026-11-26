@@ -28,6 +28,8 @@ import {
   Identity,
   loadAdminOverrides,
   loadConfig,
+  loadDotEnvFile,
+  loadExternalProviders,
   MarkdownAssetLoader,
   MockLLMProvider,
   OpenAICompatProvider,
@@ -172,19 +174,35 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   configureLocale(config.locale)
 
   const brain = new Brain(config.llm.defaultProvider, config.llm.defaultModel)
+  if (config.llm.thinkingEffort) {
+    brain.updateModelConfig({ thinking_effort: config.llm.thinkingEffort })
+  }
+
+  // 1) Register external providers from .env flat keys and providers.json
+  for (const ext of loadExternalProviders(process.env, config.llm.providersFile)) {
+    const headers: Record<string, string> =
+      ext.type === 'opencode-go'
+        ? {
+            'User-Agent': 'Coworker/0.4.9',
+            'x-opencode-session': `coworker:${randomUUID()}`,
+          }
+        : {}
+    brain.registerProvider(
+      new OpenAICompatProvider({
+        name: ext.name,
+        apiKey: ext.apiKey,
+        baseUrl: ext.baseUrl,
+        defaultModel: ext.defaultModel,
+        defaultHeaders: headers,
+      }),
+    )
+  }
+
+  // 2) Register/override with managed providers from admin_config.json
   const fromOverrides = registerManagedProvidersFromOverrides(brain, config.dataDir)
 
   if (brain.listProviders().length === 0) {
-    if (config.llm.apiKey && config.llm.baseUrl && config.llm.defaultProvider) {
-      brain.registerProvider(
-        new OpenAICompatProvider({
-          name: config.llm.defaultProvider,
-          apiKey: config.llm.apiKey,
-          baseUrl: config.llm.baseUrl,
-          defaultModel: config.llm.defaultModel || 'gpt-4o-mini',
-        }),
-      )
-    } else if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
+    if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
       brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
     }
   }
@@ -276,6 +294,9 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     systemPromptBuilder,
     identityName: identity.name,
     shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
+    shortTermMaxTokens: config.memory.shortTermMaxTokens,
+    autoRecallEnabled: config.memory.autoRecallEnabled,
+    idleSleepSeconds: config.agent.idleSleepSeconds,
     setupMode: brain.listProviders().length === 0,
     passiveMode: fromOverrides.passiveMode,
     alarms,
@@ -307,7 +328,8 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools({
       tavilyApiKey: process.env['WEB_SEARCH__TAVILY_API_KEY'],
-      searxngBaseUrl: process.env['WEB_SEARCH__SEARXNG_BASE_URL'],
+      searxngBaseUrl:
+        process.env['WEB_SEARCH__SEARXNG_URL'] || process.env['WEB_SEARCH__SEARXNG_BASE_URL'],
       bochaApiKey: process.env['WEB_SEARCH__BOCHA_API_KEY'],
       zhipuApiKey: process.env['WEB_SEARCH__ZHIPU_API_KEY'],
     }),
@@ -363,6 +385,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
 }
 
 async function main(): Promise<void> {
+  loadDotEnvFile()
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
   const migrateCheckOnly = args.includes('--migrate-check')

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -11,7 +11,10 @@ import {
   createFileTools,
   createMemoryTools,
   loadConfig,
+  loadDotEnvFile,
+  loadExternalProviders,
   MockLLMProvider,
+  parseDotEnv,
   ShortTermMemory,
   ToolRegistry,
   type CommunicateDispatchRequest,
@@ -239,5 +242,57 @@ describe('@coworker/core', () => {
 
     runtime.close()
     await memory.close()
+  })
+
+  it('loads .env files, honors COWORKER_IGNORE_DOTENV, I18N__LOCALE, JSON CORS origins, and flat LLM providers', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-env-'))
+    try {
+      const envPath = path.join(tmpDir, '.env')
+      writeFileSync(
+        envPath,
+        [
+          '# comment',
+          'I18N__LOCALE=en',
+          'API__CORS_ORIGINS=["http://localhost:8000","http://127.0.0.1:8000"]',
+          'LLM__DEEPSEEK_API_KEY=sk-ds-1234',
+          'LLM__DEFAULT_PROVIDER=deepseek',
+          'LLM__DEFAULT_MODEL=deepseek-chat',
+          'MEMORY__SHORT_TERM_MAX_TOKENS=64000',
+          'AGENT__IDLE_SLEEP_SECONDS=45',
+        ].join('\n'),
+        'utf8',
+      )
+
+      const parsed = parseDotEnv('export FOO="bar\\nbaz"\nJSON_ARR=["a","b"]\nPLAIN=123 # inline')
+      expect(parsed['FOO']).toBe('bar\nbaz')
+      expect(parsed['JSON_ARR']).toBe('["a","b"]')
+      expect(parsed['PLAIN']).toBe('123')
+
+      const ignoredEnv: NodeJS.ProcessEnv = { COWORKER_IGNORE_DOTENV: '1' }
+      expect(loadDotEnvFile(envPath, ignoredEnv)).toBe(false)
+      expect(ignoredEnv['I18N__LOCALE']).toBeUndefined()
+
+      const loadedEnv: NodeJS.ProcessEnv = { LLM__DEFAULT_MODEL: 'override-model' }
+      expect(loadDotEnvFile(envPath, loadedEnv)).toBe(true)
+      // Process env wins over .env
+      expect(loadedEnv['LLM__DEFAULT_MODEL']).toBe('override-model')
+
+      const cfg = loadConfig(loadedEnv)
+      expect(cfg.locale).toBe('en')
+      expect(cfg.api.corsOrigins).toEqual(['http://localhost:8000', 'http://127.0.0.1:8000'])
+      expect(cfg.memory.shortTermMaxTokens).toBe(64000)
+      expect(cfg.agent.idleSleepSeconds).toBe(45)
+
+      const providers = loadExternalProviders(loadedEnv, path.join(tmpDir, 'missing-providers.json'))
+      expect(providers).toHaveLength(1)
+      expect(providers[0]).toMatchObject({
+        name: 'deepseek',
+        type: 'deepseek',
+        apiKey: 'sk-ds-1234',
+        defaultModel: 'override-model',
+      })
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

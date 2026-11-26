@@ -2,6 +2,7 @@ import path from 'node:path'
 import {
   deepMerge,
   loadAdminOverrides,
+  loadExternalProviders,
   saveAdminOverrides,
   type AgentRuntime,
   type JsonObject,
@@ -228,47 +229,71 @@ function buildDefaultConfig(
       subconscious_max_cycles: 5,
     },
     web_search: {
-      strategy: 'auto',
-      provider: '',
-      provider_order: [...DEFAULT_WEB_SEARCH_ORDER],
-      disabled_providers: [],
-      timeout_seconds: 15,
-      ddgs_backend: 'auto',
-      bocha_api_key: '',
-      zhipu_api_key: '',
-      zhipu_use_llm_key: false,
-      zhipu_api_base: 'https://open.bigmodel.cn/api/paas/v4',
-      zhipu_search_engine: 'search_std',
-      zhipu_content_size: 'medium',
-      zhipu_prime_api_key: '',
-      zhipu_prime_use_llm_key: false,
-      zhipu_prime_api_base: 'https://open.bigmodel.cn/api/coding/paas/v4',
-      zhipu_prime_content_size: 'medium',
-      zhipu_prime_location: 'cn',
-      deepseek_api_key: '',
-      deepseek_use_llm_key: false,
-      deepseek_api_base: 'https://api.deepseek.com/v1',
-      qianfan_api_key: '',
-      qianfan_api_base: 'https://qianfan.baidubce.com/v2/ai_search/web_search',
-      linkai_api_key: '',
-      linkai_api_base: 'https://api.link-ai.tech/v1/search',
-      anysearch_api_key: '',
-      anysearch_anonymous: false,
-      anysearch_zone: 'cn',
-      anysearch_language: 'zh',
-      serply_api_key: '',
-      tavily_api_key: '',
-      tavily_search_depth: 'basic',
-      searxng_url: '',
-      searxng_language: 'auto',
-      searxng_categories: 'general',
-      keenable_api_key: '',
-      keenable_anonymous: false,
+      strategy: process.env['WEB_SEARCH__STRATEGY']?.trim() || 'auto',
+      provider: process.env['WEB_SEARCH__PROVIDER']?.trim() || '',
+      provider_order: process.env['WEB_SEARCH__PROVIDER_ORDER']?.trim()
+        ? process.env['WEB_SEARCH__PROVIDER_ORDER']
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [...DEFAULT_WEB_SEARCH_ORDER],
+      disabled_providers: process.env['WEB_SEARCH__DISABLED_PROVIDERS']?.trim()
+        ? process.env['WEB_SEARCH__DISABLED_PROVIDERS']
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
+      timeout_seconds: Number(process.env['WEB_SEARCH__TIMEOUT_SECONDS'] || '15') || 15,
+      ddgs_backend: process.env['WEB_SEARCH__DDGS_BACKEND']?.trim() || 'auto',
+      bocha_api_key: process.env['WEB_SEARCH__BOCHA_API_KEY']?.trim() || '',
+      zhipu_api_key: process.env['WEB_SEARCH__ZHIPU_API_KEY']?.trim() || '',
+      zhipu_use_llm_key: process.env['WEB_SEARCH__ZHIPU_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
+      zhipu_api_base:
+        process.env['WEB_SEARCH__ZHIPU_API_BASE']?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
+      zhipu_search_engine: process.env['WEB_SEARCH__ZHIPU_SEARCH_ENGINE']?.trim() || 'search_std',
+      zhipu_content_size: process.env['WEB_SEARCH__ZHIPU_CONTENT_SIZE']?.trim() || 'medium',
+      zhipu_prime_api_key: process.env['WEB_SEARCH__ZHIPU_PRIME_API_KEY']?.trim() || '',
+      zhipu_prime_use_llm_key:
+        process.env['WEB_SEARCH__ZHIPU_PRIME_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
+      zhipu_prime_api_base:
+        process.env['WEB_SEARCH__ZHIPU_PRIME_API_BASE']?.trim() ||
+        'https://open.bigmodel.cn/api/coding/paas/v4',
+      zhipu_prime_content_size: process.env['WEB_SEARCH__ZHIPU_PRIME_CONTENT_SIZE']?.trim() || 'medium',
+      zhipu_prime_location: process.env['WEB_SEARCH__ZHIPU_PRIME_LOCATION']?.trim() || 'cn',
+      deepseek_api_key: process.env['WEB_SEARCH__DEEPSEEK_API_KEY']?.trim() || '',
+      deepseek_use_llm_key:
+        process.env['WEB_SEARCH__DEEPSEEK_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
+      deepseek_api_base:
+        process.env['WEB_SEARCH__DEEPSEEK_API_BASE']?.trim() || 'https://api.deepseek.com/v1',
+      qianfan_api_key: process.env['WEB_SEARCH__QIANFAN_API_KEY']?.trim() || '',
+      qianfan_api_base:
+        process.env['WEB_SEARCH__QIANFAN_API_BASE']?.trim() ||
+        'https://qianfan.baidubce.com/v2/ai_search/web_search',
+      linkai_api_key: process.env['WEB_SEARCH__LINKAI_API_KEY']?.trim() || '',
+      linkai_api_base:
+        process.env['WEB_SEARCH__LINKAI_API_BASE']?.trim() || 'https://api.link-ai.tech/v1/search',
+      anysearch_api_key: process.env['WEB_SEARCH__ANYSEARCH_API_KEY']?.trim() || '',
+      anysearch_anonymous:
+        process.env['WEB_SEARCH__ANYSEARCH_ANONYMOUS']?.trim().toLowerCase() === 'true',
+      anysearch_zone: process.env['WEB_SEARCH__ANYSEARCH_ZONE']?.trim() || 'cn',
+      anysearch_language: process.env['WEB_SEARCH__ANYSEARCH_LANGUAGE']?.trim() || 'zh',
+      serply_api_key: process.env['WEB_SEARCH__SERPLY_API_KEY']?.trim() || '',
+      tavily_api_key: process.env['WEB_SEARCH__TAVILY_API_KEY']?.trim() || '',
+      tavily_search_depth: process.env['WEB_SEARCH__TAVILY_SEARCH_DEPTH']?.trim() || 'basic',
+      searxng_url:
+        process.env['WEB_SEARCH__SEARXNG_URL']?.trim() ||
+        process.env['WEB_SEARCH__SEARXNG_BASE_URL']?.trim() ||
+        '',
+      searxng_language: process.env['WEB_SEARCH__SEARXNG_LANGUAGE']?.trim() || 'auto',
+      searxng_categories: process.env['WEB_SEARCH__SEARXNG_CATEGORIES']?.trim() || 'general',
+      keenable_api_key: process.env['WEB_SEARCH__KEENABLE_API_KEY']?.trim() || '',
+      keenable_anonymous:
+        process.env['WEB_SEARCH__KEENABLE_ANONYMOUS']?.trim().toLowerCase() === 'true',
     },
     api: {
       host: config.api.host,
       port: config.api.port,
-      public_url: '',
+      public_url: config.api.publicUrl,
       communication_token: config.api.communicationToken,
       communication_tokens: { ...config.api.extraCommunicationTokens },
       compat_timeout_seconds: 180,
@@ -276,31 +301,46 @@ function buildDefaultConfig(
       cors_origins: [...config.api.corsOrigins],
     },
     telegram: {
-      bots: process.env['TELEGRAM__BOT_TOKEN']?.trim()
-        ? {
-            default: {
-              enabled: true,
-              display_name: 'Telegram Bot (default)',
-              bot_token: process.env['TELEGRAM__BOT_TOKEN'].trim(),
-              api_base_url: 'https://api.telegram.org',
-              local_mode: false,
-              max_download_mb: 20,
-              max_upload_mb: 50,
-              upload_timeout_seconds: 60,
-              poll_timeout_seconds: 30,
-            },
+      bots: (() => {
+        const bots: Record<string, unknown> = {}
+        const rawJson = process.env['TELEGRAM__BOTS']?.trim()
+        if (rawJson) {
+          try {
+            const parsed = JSON.parse(rawJson) as unknown
+            if (isRecord(parsed)) Object.assign(bots, parsed)
+          } catch {
+            // ignore malformed TELEGRAM__BOTS
           }
-        : {},
+        }
+        if (process.env['TELEGRAM__BOT_TOKEN']?.trim() && !bots['default']) {
+          bots['default'] = {
+            enabled: true,
+            display_name: 'Telegram Bot (default)',
+            bot_token: process.env['TELEGRAM__BOT_TOKEN'].trim(),
+            api_base_url: 'https://api.telegram.org',
+            local_mode: false,
+            max_download_mb: 20,
+            max_upload_mb: 50,
+            upload_timeout_seconds: 60,
+            poll_timeout_seconds: 30,
+          }
+        }
+        return bots
+      })(),
     },
     wecom: {
-      enabled: false,
-      bot_id: '',
-      secret: '',
-      ws_url: 'wss://openws.work.weixin.qq.com',
+      enabled:
+        process.env['WECOM__ENABLED']?.trim().toLowerCase() === 'true' ||
+        process.env['WECOM__ENABLED']?.trim() === '1',
+      bot_id: process.env['WECOM__BOT_ID']?.trim() || '',
+      secret: process.env['WECOM__SECRET']?.trim() || '',
+      ws_url: process.env['WECOM__WS_URL']?.trim() || 'wss://openws.work.weixin.qq.com',
       bots: {},
     },
     weixin: {
-      enabled: false,
+      enabled:
+        process.env['WEIXIN__ENABLED']?.trim().toLowerCase() === 'true' ||
+        process.env['WEIXIN__ENABLED']?.trim() === '1',
       max_download_mb: 25,
       max_upload_mb: 25,
       upload_timeout_seconds: 60,
@@ -431,9 +471,28 @@ export function buildAdminConfigSnapshot(
     }
   })
 
-  // Include any non-managed runtime providers registered via env
+  // Include any non-managed external providers from .env / providers.json
+  const externalSpecs = new Map(
+    loadExternalProviders(process.env, config.llm.providersFile).map((s) => [s.name, s]),
+  )
+  const seenEffective = new Set(managedNames)
+  for (const spec of externalSpecs.values()) {
+    if (seenEffective.has(spec.name)) continue
+    seenEffective.add(spec.name)
+    statuses[`effective_providers.${effectiveProviders.length}.api_key`] = secretStatus(spec.apiKey)
+    effectiveProviders.push({
+      name: spec.name,
+      type: spec.type,
+      api_key: '',
+      base_url: spec.baseUrl,
+      default_model: spec.defaultModel,
+      model_capabilities: [],
+      managed: false,
+    })
+  }
   for (const name of runtime.brain.listProviders()) {
-    if (managedNames.has(name)) continue
+    if (seenEffective.has(name)) continue
+    seenEffective.add(name)
     statuses[`effective_providers.${effectiveProviders.length}.api_key`] = secretStatus(
       config.llm.apiKey,
     )
