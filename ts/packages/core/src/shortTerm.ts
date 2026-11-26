@@ -421,6 +421,73 @@ export class ShortTermMemory {
   }
 
   /**
+   * Recovers pending `restart_self` and `sleep` tool calls left open across a
+   * graceful process restart, matching Python `application.py` startup recovery.
+   * Returns `true` if a pending `restart_self` call was recovered.
+   */
+  recoverPendingRestartToolCalls(
+    options: { alarmCount?: number; nowStr?: string; environment?: string } = {},
+  ): boolean {
+    if (this.messages.length === 0) return false
+    const d = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const nowStr =
+      options.nowStr ??
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    const alarmCount = Math.max(0, Math.trunc(options.alarmCount ?? 0))
+
+    let recoveredRestart = false
+    for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+      const msg = this.messages[i]
+      if (!msg) continue
+      if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+        const returnedIds = new Set(
+          this.messages
+            .slice(i + 1)
+            .filter((m) => m.role === 'tool' && m.tool_call_id)
+            .map((m) => m.tool_call_id as string),
+        )
+        for (const tc of msg.tool_calls) {
+          const id = String(tc['id'] ?? '')
+          if (!id || returnedIds.has(id)) continue
+          const fn = tc['function']
+          const fnName =
+            fn && typeof fn === 'object' && !Array.isArray(fn)
+              ? String((fn as Record<string, unknown>)['name'] ?? '')
+              : ''
+          if (fnName === 'restart_self') {
+            this.append({
+              role: 'tool',
+              tool_call_id: id,
+              content: tr('startup.restart_tool_result', {
+                time: nowStr,
+                messages: this.messages.length,
+                alarms: alarmCount > 0 ? tr('startup.alarm_fragment', { count: alarmCount }) : '',
+                environment: options.environment ?? '',
+              }),
+              source: 'tool',
+            })
+            returnedIds.add(id)
+            recoveredRestart = true
+          } else if (fnName === 'sleep') {
+            this.append({
+              role: 'tool',
+              tool_call_id: id,
+              content: tr('startup.sleep_interrupted', { time: nowStr }),
+              source: 'tool',
+            })
+            returnedIds.add(id)
+          }
+        }
+        break
+      } else if (msg.role === 'user' || msg.role === 'system') {
+        break
+      }
+    }
+    return recoveredRestart
+  }
+
+  /**
    * Removes trailing incomplete `tool_calls` chains (e.g. after a crash or
    * mid-tool restart), matching Python `ShortTermMemory.cleanup_incomplete_tool_calls`.
    */

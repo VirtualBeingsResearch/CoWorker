@@ -1,6 +1,8 @@
+import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import type { Server } from 'node:http'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import WebSocket from 'ws'
 import {
@@ -59,6 +61,7 @@ import {
   PersonStore,
   RelayClient,
   type RelayWebSocketLike,
+  type RestartCheckResult,
   RuntimeEventCollector,
   SubconsciousModeLoader,
   SubconsciousScheduler,
@@ -97,7 +100,12 @@ function asRec(val: unknown): Record<string, unknown> {
 
 export async function createRuntimeFromConfig(
   config: RuntimeConfig,
-  cliOverrides: { cliHost?: string; cliPort?: number } = {},
+  cliOverrides: {
+    cliHost?: string
+    cliPort?: number
+    validateBeforeRestart?: () => Promise<RestartCheckResult>
+    onRestartRequested?: () => void
+  } = {},
 ): Promise<{
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
@@ -685,6 +693,8 @@ export async function createRuntimeFromConfig(
       state: runtime.state,
       inbox: runtime.inboxWatcher,
       skills: skillsLoader,
+      validateBeforeRestart: cliOverrides.validateBeforeRestart,
+      onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools(() => liveWebSearchConfig),
@@ -896,7 +906,90 @@ function isRecObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+const WORKER_ENV = 'COWORKER_INTERNAL_WORKER'
+const CLI_ENTRY_PATH = fileURLToPath(import.meta.url)
+
+export async function runCliValidationCheck(entryPath = CLI_ENTRY_PATH): Promise<RestartCheckResult> {
+  return await new Promise<RestartCheckResult>((resolve) => {
+    execFile(
+      process.execPath,
+      [...process.execArgv, entryPath, '--check'],
+      {
+        env: { ...process.env, [WORKER_ENV]: 'descendant' },
+        timeout: 30_000,
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ ok: true })
+          return
+        }
+        const execErr = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string }
+        if (execErr.killed && execErr.signal === 'SIGTERM') {
+          resolve({ ok: false, timedOut: true })
+          return
+        }
+        const detail = (stderr || stdout || err.message || 'check failed').trim()
+        resolve({ ok: false, error: detail })
+      },
+    )
+  })
+}
+
+async function runSupervisor(): Promise<void> {
+  const args = [...process.execArgv, ...process.argv.slice(1)]
+  let stopping = false
+  let activeChild: ReturnType<typeof spawn> | null = null
+
+  const forwardSignal = (sig: NodeJS.Signals) => {
+    stopping = true
+    if (activeChild && !activeChild.killed) {
+      try {
+        activeChild.kill(sig)
+      } catch {
+        // ignore signal forwarding errors
+      }
+    }
+  }
+  process.on('SIGINT', () => forwardSignal('SIGINT'))
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+
+  while (!stopping) {
+    let restartRequested = false
+    const child = spawn(process.execPath, args, {
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      env: { ...process.env, [WORKER_ENV]: '1' },
+    })
+    activeChild = child
+    child.on('message', (msg) => {
+      if (
+        msg &&
+        typeof msg === 'object' &&
+        (msg as Record<string, unknown>)['type'] === 'coworker:restart'
+      ) {
+        restartRequested = true
+      }
+    })
+    const exitCode = await new Promise<number>((resolve) => {
+      child.on('exit', (code) => resolve(code ?? 0))
+      child.on('error', (err) => {
+        console.error('[supervisor] Worker spawn error:', err)
+        resolve(1)
+      })
+    })
+    activeChild = null
+    if (stopping || !restartRequested) {
+      process.exit(exitCode)
+    }
+    console.log('[supervisor] Restarting CoWorker worker...')
+  }
+}
+
 async function main(): Promise<void> {
+  const workerRole = process.env[WORKER_ENV]
+  const isSupervisedWorker = workerRole === '1'
+  if (workerRole) {
+    process.env[WORKER_ENV] = 'descendant'
+  }
   // .env overrides existing OS env (matching Python _EnvSettings), CLI flags override both
   loadDotEnvFile()
   const args = process.argv.slice(2)
@@ -957,7 +1050,11 @@ async function main(): Promise<void> {
     onBubbleThinkingChange,
     startChannels,
     close,
-  } = await createRuntimeFromConfig(config, { cliHost, cliPort })
+  } = await createRuntimeFromConfig(config, {
+    cliHost,
+    cliPort,
+    validateBeforeRestart: () => runCliValidationCheck(),
+  })
 
   if (checkOnly) {
     console.log(
@@ -1047,21 +1144,94 @@ async function main(): Promise<void> {
   void relayClient.start()
   runtime.startLoop()
 
-  const shutdown = async () => {
+  let terminating = false
+  const terminate = async (opts: { restart: boolean; exitCode: number }) => {
+    if (terminating) return
+    terminating = true
+    if (opts.restart) {
+      runtime.state.restart_requested = true
+      if (isSupervisedWorker && typeof process.send === 'function') {
+        await new Promise<void>((resolve) => {
+          try {
+            process.send!({ type: 'coworker:restart' }, () => resolve())
+          } catch {
+            resolve()
+          }
+        })
+      }
+    }
     streamHub.closeAll()
-    server.close()
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        try {
+          server.close(() => resolve())
+          ;(server as Server).closeAllConnections?.()
+        } catch {
+          resolve()
+        }
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ])
     await close()
-    process.exit(0)
+    if (opts.restart && (!isSupervisedWorker || typeof process.send !== 'function')) {
+      const env = { ...process.env }
+      delete env[WORKER_ENV]
+      const replacement = spawn(
+        process.execPath,
+        [...process.execArgv, ...process.argv.slice(1)],
+        {
+          stdio: 'inherit',
+          detached: true,
+          env,
+        },
+      )
+      replacement.unref()
+    }
+    process.exit(opts.exitCode)
   }
-  process.on('SIGINT', () => void shutdown())
-  process.on('SIGTERM', () => void shutdown())
+
+  runtime.setOnRestartRequested(() => {
+    setImmediate(() => {
+      void terminate({ restart: true, exitCode: 0 })
+    })
+  })
+
+  process.on('SIGINT', () => void terminate({ restart: false, exitCode: 0 }))
+  process.on('SIGTERM', () => void terminate({ restart: false, exitCode: 0 }))
+  if (isSupervisedWorker) {
+    process.on('disconnect', () => {
+      if (!terminating) {
+        void terminate({ restart: false, exitCode: 0 })
+      }
+    })
+  }
 }
 
 const isEntrypoint =
   process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
 if (isEntrypoint) {
-  main().catch((err) => {
-    console.error(err)
-    process.exit(1)
-  })
+  const rawArgs = process.argv.slice(2)
+  const workerRole = process.env[WORKER_ENV]
+  const parentPort = (
+    process as NodeJS.Process & {
+      parentPort?: { postMessage(message: unknown): void }
+    }
+  ).parentPort
+  const skipSupervisor =
+    rawArgs.includes('--check') ||
+    rawArgs.includes('--migrate-check') ||
+    rawArgs.includes('--no-supervisor') ||
+    Boolean(workerRole) ||
+    Boolean(parentPort)
+  if (!skipSupervisor) {
+    runSupervisor().catch((err) => {
+      console.error(err)
+      process.exit(1)
+    })
+  } else {
+    main().catch((err) => {
+      console.error(err)
+      process.exit(1)
+    })
+  }
 }

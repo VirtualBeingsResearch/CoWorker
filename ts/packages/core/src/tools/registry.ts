@@ -1,5 +1,17 @@
 import type { ContentBlock } from '@coworker/contracts'
 
+/**
+ * Thrown by `restart_self` to abort the current tool loop cleanly before a premature
+ * tool result is appended, preserving the dangling `assistant[tool_calls]` tail until
+ * the fresh worker process injects the real post-restart result on startup.
+ */
+export class RestartRequestedError extends Error {
+  constructor(message = 'Process restart requested') {
+    super(message)
+    this.name = 'RestartRequestedError'
+  }
+}
+
 export interface ToolDefinition {
   name: string
   description: string
@@ -105,6 +117,9 @@ export class ToolRegistry {
         is_error: false,
       }
     } catch (err) {
+      if (err instanceof RestartRequestedError) {
+        throw err
+      }
       return {
         tool_call_id: toolCallId,
         content: err instanceof Error ? err.message : String(err),

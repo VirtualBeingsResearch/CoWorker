@@ -16,7 +16,7 @@ import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
-import { ToolRegistry } from './tools/registry.js'
+import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const MAX_CONSECUTIVE_ERRORS = 5
@@ -82,6 +82,7 @@ export interface AgentRuntimeOptions {
   backupDir?: string
   subconsciousIntervalCycles?: number
   contextBudgetWarnThreshold?: number
+  onRestartRequested?: () => void
 }
 
 export class AgentRuntime {
@@ -123,6 +124,8 @@ export class AgentRuntime {
   private alarmTimer: NodeJS.Timeout | null = null
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
+  private onRestartRequestedCallback: (() => void) | null = null
+  readonly recoveredFromRestartTool: boolean
 
   constructor(options: AgentRuntimeOptions) {
     this.brain = options.brain
@@ -135,11 +138,14 @@ export class AgentRuntime {
       treeEnabled: options.treeEnabled,
       treeSpineCapFraction: options.treeSpineCapFraction,
     })
-    this.shortTerm.cleanupIncompleteToolCalls()
-    this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.inboxWatcher = new InboxWatcher()
     this.identity = { name: options.identityName ?? '' }
     this.alarms = options.alarms ?? null
+    const alarmCount = this.alarms ? this.alarms.list(false).length : 0
+    this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({ alarmCount })
+    this.shortTerm.cleanupIncompleteToolCalls()
+    this.lastCompressGeneration = this.shortTerm.compressGeneration
+    this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
     this.persons = options.persons ?? null
     this.usageStats = options.usageStats ?? null
@@ -277,6 +283,23 @@ export class AgentRuntime {
     this.inboxWatcher.wake()
   }
 
+  setOnRestartRequested(fn: (() => void) | null): void {
+    this.onRestartRequestedCallback = fn
+  }
+
+  requestRestart(): void {
+    this.state.restart_requested = true
+    this.inboxWatcher.wake()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentLoop restart requested'))
+    }
+    this.onRestartRequestedCallback?.()
+  }
+
   /**
    * Starts the persistent serialized background AgentLoop (matching Python `AgentLoop.run()`),
    * including alarm polling, idle rest / `<heartbeat>` tick, pause/resume, and recovery.
@@ -295,7 +318,7 @@ export class AgentRuntime {
     }
 
     this.loopPromise = (async () => {
-      if (this.state.passive_mode && !ac.signal.aborted) {
+      if (this.state.passive_mode && !this.recoveredFromRestartTool && !ac.signal.aborted) {
         await this.rest(ac.signal)
       }
       while (!ac.signal.aborted && !this.state.restart_requested) {
@@ -314,6 +337,10 @@ export class AgentRuntime {
             await this.rest(ac.signal)
           }
         } catch (err) {
+          if (err instanceof RestartRequestedError) {
+            this.state.restart_requested = true
+            break
+          }
           if (ac.signal.aborted || err instanceof ModelCallSuspendedError) {
             this.consecutiveErrors = 0
             continue

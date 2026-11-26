@@ -6,7 +6,13 @@ import type { InboxWatcher } from '../inboxWatcher.js'
 import type { ShortTermMemory } from '../shortTerm.js'
 import type { MarkdownAssetLoader } from '../assets.js'
 import type { AgentState } from '../agent.js'
-import type { Tool } from './registry.js'
+import { RestartRequestedError, type Tool } from './registry.js'
+
+export interface RestartCheckResult {
+  ok: boolean
+  error?: string
+  timedOut?: boolean
+}
 
 export interface SystemToolsOptions {
   brain: Brain
@@ -15,6 +21,7 @@ export interface SystemToolsOptions {
   inbox: InboxWatcher
   skills?: MarkdownAssetLoader | null
   passiveMode?: boolean
+  validateBeforeRestart?: () => Promise<RestartCheckResult>
   onRestartRequested?: () => void
   onModelSwitched?: (provider: string, model: string) => void
 }
@@ -232,9 +239,22 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       parameters: { type: 'object', properties: {}, required: [] },
     },
     async execute() {
+      if (options.validateBeforeRestart) {
+        const check = await options.validateBeforeRestart()
+        if (check.timedOut) {
+          throw new Error(tr('tool_result.system.restart_check_timeout'))
+        }
+        if (!check.ok) {
+          throw new Error(
+            tr('tool_result.system.restart_check_failed', {
+              error: check.error ?? 'validation failed',
+            }),
+          )
+        }
+      }
       state.restart_requested = true
       options.onRestartRequested?.()
-      return tr('startup.system_restarted', { time: nowFormatted() })
+      throw new RestartRequestedError()
     },
   }
 

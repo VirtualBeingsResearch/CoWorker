@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import os from 'node:os'
@@ -36,7 +36,7 @@ import {
   type TunnelProcessHandle,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
-import { createApp, createRuntimeFromConfig, StreamHub } from '../src/index.js'
+import { createApp, createRuntimeFromConfig, runCliValidationCheck, StreamHub } from '../src/index.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
   const cleanups: Array<() => Promise<void>> = []
@@ -1661,5 +1661,70 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(okRes.status).toBe(202)
     expect(await okRes.json()).toEqual({ started: true })
+  })
+
+  it('supports POST /api/admin/restart confirmation, runtime.requestRestart() hook, and CLI --check validation', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-admin-restart-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      identityName: 'Coworker',
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    let restartHookFired = false
+    runtime.setOnRestartRequested(() => {
+      restartHookFired = true
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens: new CommunicationTokenRegistry({ primaryToken: 'tok', explicit: true }),
+      adminToken: 'adm-tok',
+    })
+
+    const badConfirm = await app.request('/api/admin/restart', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm_name: 'wrong-name' }),
+    })
+    expect(badConfirm.status).toBe(400)
+    expect(restartHookFired).toBe(false)
+
+    const okConfirm = await app.request('/api/admin/restart', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm_name: 'Coworker' }),
+    })
+    expect(okConfirm.status).toBe(202)
+    expect(await okConfirm.json()).toEqual({ accepted: true })
+
+    for (let i = 0; i < 30 && !restartHookFired; i += 1) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    expect(restartHookFired).toBe(true)
+    expect(runtime.state.restart_requested).toBe(true)
+
+    const distCli = path.resolve(process.cwd(), 'packages/server/dist/cli.js')
+    if (existsSync(distCli)) {
+      const checkRes = await runCliValidationCheck(distCli)
+      expect(checkRes.ok).toBe(true)
+    }
   })
 })

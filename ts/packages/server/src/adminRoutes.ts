@@ -1284,6 +1284,18 @@ export function createAdminRouter(options: {
     }
   })
 
+  app.post('/restart', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { confirm_name?: unknown } | null
+    const errDetail = checkConfirmName(body?.confirm_name)
+    if (errDetail) return c.json({ detail: errDetail }, 400)
+    audit(c, 'runtime.restart', 'coworker')
+    const timer = setTimeout(() => {
+      runtime.requestRestart()
+    }, 250)
+    timer.unref?.()
+    return c.json({ accepted: true }, 202)
+  })
+
   app.post('/pause', (c) => {
     const interrupted = runtime.pause()
     audit(c, 'runtime.pause', 'coworker', 'ok', `interrupted=${interrupted}`)
