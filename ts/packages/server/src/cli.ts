@@ -557,6 +557,10 @@ export async function createRuntimeFromConfig(
       typeof effMemory['tree_enabled'] === 'boolean'
         ? effMemory['tree_enabled']
         : config.memory.treeEnabled,
+    treeSpineCapFraction:
+      typeof effMemory['tree_spine_cap_fraction'] === 'number'
+        ? effMemory['tree_spine_cap_fraction']
+        : config.memory.treeSpineCapFraction,
     autoRecallEnabled:
       typeof effMemory['auto_recall_enabled'] === 'boolean'
         ? effMemory['auto_recall_enabled']

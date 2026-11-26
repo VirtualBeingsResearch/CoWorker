@@ -36,6 +36,7 @@ import {
   completedBubbleSummaries,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
+  estimateMessageTokens,
   extractBearerToken,
   fetchProviderRemoteModelsDetailed,
   Identity,
@@ -924,7 +925,7 @@ export function createAdminRouter(options: {
         max_tokens: runtime.shortTerm.maxTokens,
         messages: runtime.shortTerm.all().length,
         tree_nodes: runtime.shortTerm.listTreeNodes().length,
-        backfill: { running: false, done: 0, total: 0 },
+        backfill: { ...runtime.shortTerm.backfillProgress },
       },
       pending_restart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
     })
@@ -1384,14 +1385,41 @@ export function createAdminRouter(options: {
     return c.json({ messages_compressed: compressed, memories_saved: 0 })
   })
 
+  app.post('/memory/backfill', (c) => {
+    const rawMax = Number(
+      c.req.query('max_leaves') ?? config.memory.treeBackfillMaxLeaves ?? 64,
+    )
+    const maxLeaves = Number.isFinite(rawMax)
+      ? Math.max(1, Math.min(512, Math.trunc(rawMax)))
+      : 64
+    if (runtime.shortTerm.backfillProgress.running) {
+      return c.json({ detail: tr('api.admin.backfill_running') }, 409)
+    }
+    runtime.shortTerm.backfillProgress = { running: true, done: 0, total: 0 }
+    void runtime.shortTerm
+      .backfillTreeOnline(
+        runtime.brain,
+        interactionLogStore,
+        maxLeaves,
+        config.memory.treeBackfillConcurrency,
+      )
+      .catch((err) => {
+        console.error('[coworker] memory backfill failed:', err)
+        runtime.shortTerm.backfillProgress.running = false
+      })
+    audit(c, 'memory.backfill', 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)
+    return c.json({ started: true }, 202)
+  })
+
   app.get('/memory/short-term', (c) => {
     const rawMsgs = runtime.shortTerm.all()
     const formattedMsgs = formatShortTermMessages(runtime)
     const capacity = runtime.shortTerm.maxTokens
-    const estimatedTokens = rawMsgs.reduce(
-      (sum, m) => sum + (typeof m.content === 'string' ? Math.ceil(m.content.length / 4) : 16),
-      0,
-    )
+    const primaryTokens = rawMsgs.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
+    const treeNodes = runtime.shortTerm.listTreeNodes()
+    const pinnedItems = runtime.shortTerm.listPinned()
+    const treeTokens = treeNodes.reduce((sum, n) => sum + n.token_estimate, 0)
+    const estimatedTokens = primaryTokens + treeTokens
     let latestInputTokens = 0
     let latestMeasuredAt: string | null = null
     for (let i = rawMsgs.length - 1; i >= 0; i -= 1) {
@@ -1404,9 +1432,6 @@ export function createAdminRouter(options: {
       }
     }
     const tokens = latestInputTokens > 0 ? latestInputTokens : estimatedTokens
-    const treeNodes = runtime.shortTerm.listTreeNodes()
-    const pinnedItems = runtime.shortTerm.listPinned()
-    const treeTokens = treeNodes.reduce((sum, n) => sum + Math.ceil(n.summary.length / 4), 0)
     return c.json({
       token_watermark: {
         tokens,
@@ -1431,7 +1456,7 @@ export function createAdminRouter(options: {
       tree: { nodes: treeNodes },
       pinned_items: pinnedItems,
       context_budget: runtime.shortTerm.contextBudget,
-      backfill: { running: false, done: 0, total: 0 },
+      backfill: { ...runtime.shortTerm.backfillProgress },
       active_model: {
         provider: runtime.state.current_provider,
         model: runtime.state.current_model,

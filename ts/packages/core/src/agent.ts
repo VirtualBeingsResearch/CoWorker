@@ -58,6 +58,7 @@ export interface AgentRuntimeOptions {
   shortTermMaxTokens?: number
   compressRatio?: number
   treeEnabled?: boolean
+  treeSpineCapFraction?: number
   identityName?: string
   setupMode?: boolean
   maxToolRounds?: number
@@ -132,6 +133,7 @@ export class AgentRuntime {
       maxTokens: options.shortTermMaxTokens,
       compressRatio: options.compressRatio,
       treeEnabled: options.treeEnabled,
+      treeSpineCapFraction: options.treeSpineCapFraction,
     })
     this.shortTerm.cleanupIncompleteToolCalls()
     this.lastCompressGeneration = this.shortTerm.compressGeneration

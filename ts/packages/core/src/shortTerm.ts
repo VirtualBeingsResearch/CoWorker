@@ -5,6 +5,18 @@ import { DatabaseSync } from 'node:sqlite'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
+import type { InteractionLogEntry, InteractionLogStore } from './interactionLog.js'
+import {
+  MemoryBlockTree,
+  type MemoryTreeNode,
+  type SummarizeFn,
+  type TokenCountSource,
+  extractContentOutputTokens,
+  normalizeMemoryTreeNode,
+} from './memoryTree.js'
+import { estimateContentTokens, estimateTextTokens } from './tokenUtils.js'
+
+export type { MemoryTreeNode, TokenCountSource }
 
 export interface PinnedItem {
   pin_id: string
@@ -13,16 +25,6 @@ export interface PinnedItem {
   file_path?: string | null
   created_at: string
   system_managed?: boolean
-}
-
-export interface MemoryTreeNode {
-  id: string
-  level: number
-  span_start: string
-  span_end: string
-  msg_count: number
-  summary: string
-  raw_available: boolean
 }
 
 export interface ContextBudgetSnapshotLike {
@@ -36,10 +38,9 @@ export interface ContextBudgetSnapshotLike {
 }
 
 export function estimateMessageTokens(msg: WireMessage): number {
-  const text =
-    typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
-  const toolText = msg.tool_calls ? JSON.stringify(msg.tool_calls) : ''
-  return Math.max(1, Math.ceil((text.length + toolText.length) / 4))
+  const contentTokens = estimateContentTokens(msg.content as string | unknown[])
+  const toolTokens = msg.tool_calls ? estimateTextTokens(JSON.stringify(msg.tool_calls)) : 0
+  return Math.max(1, contentTokens + toolTokens)
 }
 
 /**
@@ -47,7 +48,7 @@ export function estimateMessageTokens(msg: WireMessage): number {
  * when a dbPath is supplied, or pure in-memory when omitted.
  * Supports:
  * - Pinned context items (reinjected across compression)
- * - Memory tree summary spine (`treeNodes`)
+ * - Multi-resolution Fibonacci memory tree summary spine (`tree`)
  * - Startup cleanup of trailing incomplete `tool_calls`
  * - Safe `clear()` preserving an in-flight `assistant[tool_calls]` tail
  * - Emergency backup dump on consecutive error recovery
@@ -55,19 +56,29 @@ export function estimateMessageTokens(msg: WireMessage): number {
 export class ShortTermMemory {
   private messages: WireMessage[] = []
   private pinned: PinnedItem[] = []
-  private treeNodes: MemoryTreeNode[] = []
+  readonly tree: MemoryBlockTree
   private earliestTs: string | null = null
   private db: DatabaseSync | null = null
   private _compressGeneration = 0
   private _compressing = false
   contextBudget: ContextBudgetSnapshotLike | null = null
+  backfillProgress: { running: boolean; done: number; total: number } = {
+    running: false,
+    done: 0,
+    total: 0,
+  }
   readonly maxTokens: number
   readonly compressRatio: number
   readonly treeEnabled: boolean
 
   constructor(
     dbPath?: string,
-    options: { maxTokens?: number; compressRatio?: number; treeEnabled?: boolean } = {},
+    options: {
+      maxTokens?: number
+      compressRatio?: number
+      treeEnabled?: boolean
+      treeSpineCapFraction?: number
+    } = {},
   ) {
     this.maxTokens = options.maxTokens ?? 128_000
     this.compressRatio =
@@ -77,6 +88,15 @@ export class ShortTermMemory {
         ? options.compressRatio
         : 0.3
     this.treeEnabled = options.treeEnabled ?? true
+    const spineCapFraction =
+      typeof options.treeSpineCapFraction === 'number' &&
+      options.treeSpineCapFraction > 0 &&
+      options.treeSpineCapFraction < 1
+        ? options.treeSpineCapFraction
+        : 0.3
+    this.tree = new MemoryBlockTree({
+      spineCapTokens: Math.max(1024, Math.floor(this.maxTokens * spineCapFraction)),
+    })
     if (dbPath) {
       if (dbPath !== ':memory:') {
         mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
@@ -105,9 +125,35 @@ export class ShortTermMemory {
           span_end TEXT NOT NULL,
           msg_count INTEGER NOT NULL DEFAULT 0,
           summary TEXT NOT NULL,
-          raw_available INTEGER NOT NULL DEFAULT 1
+          raw_available INTEGER NOT NULL DEFAULT 1,
+          token_estimate INTEGER NOT NULL DEFAULT 0,
+          token_count_source TEXT NOT NULL DEFAULT 'estimated',
+          children_json TEXT NOT NULL DEFAULT '[]'
         );
       `)
+      const treeCols = new Set(
+        (
+          this.db.prepare('PRAGMA table_info(short_term_tree_nodes)').all() as Array<{
+            name: string
+          }>
+        ).map((col) => col.name),
+      )
+      if (!treeCols.has('token_estimate')) {
+        this.db.exec(
+          'ALTER TABLE short_term_tree_nodes ADD COLUMN token_estimate INTEGER NOT NULL DEFAULT 0',
+        )
+      }
+      if (!treeCols.has('token_count_source')) {
+        this.db.exec(
+          "ALTER TABLE short_term_tree_nodes ADD COLUMN token_count_source TEXT NOT NULL DEFAULT 'estimated'",
+        )
+      }
+      if (!treeCols.has('children_json')) {
+        this.db.exec(
+          "ALTER TABLE short_term_tree_nodes ADD COLUMN children_json TEXT NOT NULL DEFAULT '[]'",
+        )
+      }
+
       const rows = this.db
         .prepare('SELECT timestamp, payload_json FROM short_term_messages ORDER BY seq ASC')
         .all() as Array<{ timestamp: string; payload_json: string }>
@@ -139,7 +185,7 @@ export class ShortTermMemory {
       }
       const nodeRows = this.db
         .prepare(
-          'SELECT id, level, span_start, span_end, msg_count, summary, raw_available FROM short_term_tree_nodes ORDER BY seq ASC',
+          'SELECT id, level, span_start, span_end, msg_count, summary, raw_available, token_estimate, token_count_source, children_json FROM short_term_tree_nodes ORDER BY seq ASC',
         )
         .all() as Array<{
         id: string
@@ -149,17 +195,34 @@ export class ShortTermMemory {
         msg_count: number
         summary: string
         raw_available: number
+        token_estimate: number
+        token_count_source: string
+        children_json: string
       }>
       for (const n of nodeRows) {
-        this.treeNodes.push({
-          id: n.id,
-          level: n.level,
-          span_start: n.span_start,
-          span_end: n.span_end,
-          msg_count: n.msg_count,
-          summary: n.summary,
-          raw_available: n.raw_available !== 0,
-        })
+        let parsedChildren: unknown[] = []
+        if (typeof n.children_json === 'string' && n.children_json.trim()) {
+          try {
+            const parsed = JSON.parse(n.children_json) as unknown
+            if (Array.isArray(parsed)) parsedChildren = parsed
+          } catch {
+            parsedChildren = []
+          }
+        }
+        this.tree.nodes.push(
+          normalizeMemoryTreeNode({
+            id: n.id,
+            level: n.level,
+            t_start: n.span_start,
+            t_end: n.span_end,
+            msg_count: n.msg_count,
+            summary: n.summary,
+            raw_available: n.raw_available !== 0,
+            token_estimate: n.token_estimate,
+            token_count_source: n.token_count_source,
+            children: parsedChildren,
+          }),
+        )
       }
     }
   }
@@ -204,7 +267,7 @@ export class ShortTermMemory {
   }
 
   listTreeNodes(): readonly MemoryTreeNode[] {
-    return this.treeNodes
+    return this.tree.nodes
   }
 
   setMessages(messages: WireMessage[]): void {
@@ -213,7 +276,10 @@ export class ShortTermMemory {
   }
 
   setTreeNodes(nodes: MemoryTreeNode[]): void {
-    this.treeNodes = [...nodes]
+    this.tree.nodes = nodes.map((n) =>
+      normalizeMemoryTreeNode(n as unknown as Record<string, unknown>),
+    )
+    this.persistAllTreeNodes()
   }
 
   setPinnedItems(items: PinnedItem[]): void {
@@ -271,10 +337,7 @@ export class ShortTermMemory {
   }
 
   estimateTokens(): number {
-    let total = 0
-    for (const n of this.treeNodes) {
-      total += Math.ceil(n.summary.length / 4)
-    }
+    let total = this.tree.spineTokens()
     for (const m of this.messages) {
       total += estimateMessageTokens(m)
     }
@@ -351,19 +414,10 @@ export class ShortTermMemory {
    * messages to avoid user timestamp re-prefixing) followed by primary messages.
    */
   buildContext(): WireMessage[] {
-    if (this.treeNodes.length === 0) {
+    if (this.tree.nodes.length === 0) {
       return [...this.messages]
     }
-    const spine: WireMessage[] = this.treeNodes.map((n) => {
-      const span = tr('memory.tree.span', { start: n.span_start, end: n.span_end })
-      const flag = n.raw_available ? '' : tr('memory.tree.summary_only')
-      const header = tr('memory.tree.header', { span, count: n.msg_count, flag })
-      return {
-        role: 'system',
-        content: `${header}\n${n.summary}`,
-      }
-    })
-    return [...spine, ...this.messages]
+    return [...this.tree.render(), ...this.messages]
   }
 
   /**
@@ -454,37 +508,85 @@ export class ShortTermMemory {
         })
         .join('\n')
 
-      let summary = ''
-      try {
+      const summarize: SummarizeFn = async (text, hint) => {
         const res = await brain.think(
-          [{ role: 'user', content: transcript }],
-          tr('brain.summary.objective_prompt'),
+          [{ role: 'user', content: text }],
+          hint,
           undefined,
           undefined,
           'summary',
         )
-        summary = res.content.trim()
-      } catch {
-        summary = transcript.slice(0, 800)
-      }
-      if (!summary) {
-        summary = tr('memory.empty_messages')
+        return {
+          content: res.content.trim(),
+          contentOutputTokens: extractContentOutputTokens(res.usage),
+        }
       }
 
       if (this.treeEnabled) {
-        const spanStart = slice[0]?.timestamp ?? new Date().toISOString()
-        const spanEnd = slice.at(-1)?.timestamp ?? spanStart
-        const node: MemoryTreeNode = {
+        const timestamps = slice
+          .map((m) => m.timestamp)
+          .filter((ts): ts is string => typeof ts === 'string' && Number.isFinite(Date.parse(ts)))
+        let tStart = timestamps[0] ?? slice[0]?.timestamp ?? new Date().toISOString()
+        let tEnd = tStart
+        for (const ts of timestamps) {
+          if (Date.parse(ts) < Date.parse(tStart)) tStart = ts
+          if (Date.parse(ts) > Date.parse(tEnd)) tEnd = ts
+        }
+        const budget = this.tree.nodeBudget()
+        const target = MemoryBlockTree.summaryTargetTokens(budget)
+        const context =
+          options.trigger === 'admin'
+            ? tr('memory.manual_context')
+            : tr('memory.autonomous_context')
+        const hint = tr('memory.leaf_hint', { context, target, budget })
+        let summaryResult: {
+          summary: string
+          tokenEstimate: number
+          tokenCountSource: TokenCountSource
+        }
+        try {
+          summaryResult = await this.tree.summarizeWithBudget(transcript, hint, budget, summarize)
+        } catch {
+          const fallback = transcript.slice(0, 800).trim() || tr('memory.empty_messages')
+          summaryResult = {
+            summary: fallback,
+            tokenEstimate: estimateTextTokens(fallback),
+            tokenCountSource: 'estimated',
+          }
+        }
+        const leaf: MemoryTreeNode = {
           id: `node_${randomBytes(4).toString('hex')}`,
           level: 0,
-          span_start: spanStart,
-          span_end: spanEnd,
+          t_start: tStart,
+          t_end: tEnd,
           msg_count: slice.length,
-          summary,
+          summary: summaryResult.summary,
+          token_estimate: summaryResult.tokenEstimate,
+          token_count_source: summaryResult.tokenCountSource,
           raw_available: true,
+          children: [],
         }
-        this.treeNodes.push(node)
-        this.persistTreeNode(node)
+        const safeMergeSummarize: SummarizeFn = async (text, mergeHint) => {
+          try {
+            return await summarize(text, mergeHint)
+          } catch {
+            return MemoryBlockTree.clampSummaryToEstimate(text, this.tree.nodeBudget())
+          }
+        }
+        await this.tree.promoteLeaf(leaf, safeMergeSummarize)
+        this.persistAllTreeNodes()
+      } else {
+        try {
+          await brain.think(
+            [{ role: 'user', content: transcript }],
+            tr('brain.summary.objective_prompt'),
+            undefined,
+            undefined,
+            'summary',
+          )
+        } catch {
+          // Best-effort legacy compression
+        }
       }
       this.messages = this.messages.slice(cutoff)
       this.persistAllMessages()
@@ -492,6 +594,145 @@ export class ShortTermMemory {
       return slice.length
     } finally {
       this._compressing = false
+    }
+  }
+
+  /**
+   * Rebuilds the memory block tree online from persistent interaction logs
+   * up to `before = earliest primary message timestamp`, preserving any newer
+   * spine nodes added while backfill runs.
+   */
+  async backfillTreeOnline(
+    brain: Brain,
+    logStore: InteractionLogStore,
+    maxLeaves = 64,
+    concurrency = 5,
+  ): Promise<number> {
+    if (!this.treeEnabled) return 0
+    this.backfillProgress = { running: true, done: 0, total: 0 }
+    try {
+      const before = this.messages[0]?.timestamp ?? null
+      const chunks = logStore.backfillChunks({ before, maxChunks: maxLeaves })
+      if (chunks.length === 0) return 0
+      this.backfillProgress.total = chunks.length
+
+      const temp = this.tree.cloneEmpty()
+      const budget = temp.nodeBudget()
+      const target = MemoryBlockTree.summaryTargetTokens(budget)
+      const hint = tr('memory.backfill_hint', { target, budget })
+      const limit = Math.max(1, Math.trunc(concurrency))
+
+      const summarize: SummarizeFn = async (text, promptHint) => {
+        const res = await brain.think(
+          [{ role: 'user', content: text }],
+          promptHint,
+          undefined,
+          undefined,
+          'summary',
+        )
+        return {
+          content: res.content.trim(),
+          contentOutputTokens: extractContentOutputTokens(res.usage),
+        }
+      }
+
+      const chunkSpan = (chunk: InteractionLogEntry[]): { tStart: string; tEnd: string } => {
+        let minIso = chunk[0]?.ts ?? new Date().toISOString()
+        let minMs = Date.parse(minIso)
+        let maxIso = minIso
+        let maxMs = minMs
+        for (const e of chunk) {
+          const ms = Date.parse(e.ts)
+          if (!Number.isFinite(ms)) continue
+          if (!Number.isFinite(minMs) || ms < minMs) {
+            minMs = ms
+            minIso = e.ts
+          }
+          if (!Number.isFinite(maxMs) || ms > maxMs) {
+            maxMs = ms
+            maxIso = e.ts
+          }
+        }
+        return { tStart: minIso, tEnd: maxIso }
+      }
+
+      const leaves = new Array<MemoryTreeNode | null>(chunks.length).fill(null)
+      let cursor = 0
+      const worker = async (): Promise<void> => {
+        while (true) {
+          const idx = cursor
+          cursor += 1
+          if (idx >= chunks.length) return
+          const chunk = chunks[idx]!
+          const digest = logStore.digestEntries(chunk)
+          if (digest) {
+            let summaryResult: {
+              summary: string
+              tokenEstimate: number
+              tokenCountSource: TokenCountSource
+            }
+            try {
+              summaryResult = await temp.summarizeWithBudget(digest, hint, budget, summarize)
+            } catch {
+              const fallback = digest.slice(0, 800).trim() || tr('memory.empty_logs')
+              summaryResult = {
+                summary: fallback,
+                tokenEstimate: estimateTextTokens(fallback),
+                tokenCountSource: 'estimated',
+              }
+            }
+            const { tStart, tEnd } = chunkSpan(chunk)
+            leaves[idx] = {
+              id: `node_${randomBytes(4).toString('hex')}`,
+              level: 0,
+              t_start: tStart,
+              t_end: tEnd,
+              msg_count: chunk.length,
+              summary: summaryResult.summary,
+              token_estimate: summaryResult.tokenEstimate,
+              token_count_source: summaryResult.tokenCountSource,
+              raw_available: true,
+              children: [],
+            }
+          }
+          this.backfillProgress.done += 1
+        }
+      }
+
+      const workers = Array.from({ length: Math.min(limit, chunks.length) }, () => worker())
+      await Promise.all(workers)
+
+      const builtLeaves = leaves.filter((n): n is MemoryTreeNode => n !== null)
+      if (builtLeaves.length === 0) return 0
+
+      const safeMergeSummarize: SummarizeFn = async (text, mergeHint) => {
+        try {
+          return await summarize(text, mergeHint)
+        } catch {
+          return MemoryBlockTree.clampSummaryToEstimate(text, temp.nodeBudget())
+        }
+      }
+      await temp.buildBalanced(builtLeaves, safeMergeSummarize, limit)
+
+      if (before !== null) {
+        const beforeMs = Date.parse(before)
+        for (const existing of this.tree.nodes) {
+          const endMs = Date.parse(existing.t_end)
+          const isPostCutoff =
+            Number.isFinite(beforeMs) && Number.isFinite(endMs)
+              ? endMs >= beforeMs
+              : existing.t_end >= before
+          if (isPostCutoff) {
+            temp.nodes.push(existing)
+          }
+        }
+      }
+      this.tree.nodes = temp.nodes
+      this.persistAllTreeNodes()
+      this._compressGeneration += 1
+      return builtLeaves.length
+    } finally {
+      this.backfillProgress.running = false
     }
   }
 
@@ -503,7 +744,8 @@ export class ShortTermMemory {
         {
           primary: this.messages,
           pinned_items: this.pinned,
-          tree_nodes: this.treeNodes,
+          tree: this.tree.serialize(),
+          tree_nodes: this.tree.nodes,
         },
         null,
         2,
@@ -535,23 +777,37 @@ export class ShortTermMemory {
       )
   }
 
-  private persistTreeNode(node: MemoryTreeNode): void {
+  private persistAllTreeNodes(): void {
     if (!this.db) return
-    this.db
-      .prepare(
+    this.db.exec('BEGIN')
+    try {
+      this.db.exec('DELETE FROM short_term_tree_nodes')
+      const stmt = this.db.prepare(
         `INSERT INTO short_term_tree_nodes
-         (id, level, span_start, span_end, msg_count, summary, raw_available)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         (id, level, span_start, span_end, msg_count, summary, raw_available, token_estimate, token_count_source, children_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(
-        node.id,
-        node.level,
-        node.span_start,
-        node.span_end,
-        node.msg_count,
-        node.summary,
-        node.raw_available ? 1 : 0,
-      )
+      for (const node of this.tree.nodes) {
+        const nodeId = node.id ?? `node_${randomBytes(4).toString('hex')}`
+        node.id = nodeId
+        stmt.run(
+          nodeId,
+          node.level,
+          node.t_start,
+          node.t_end,
+          node.msg_count,
+          node.summary,
+          node.raw_available ? 1 : 0,
+          node.token_estimate,
+          node.token_count_source,
+          JSON.stringify(node.children),
+        )
+      }
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
   }
 
   private persistAllMessages(): void {

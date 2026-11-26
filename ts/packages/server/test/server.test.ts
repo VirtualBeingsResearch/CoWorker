@@ -24,6 +24,8 @@ import {
   createLLMProvider,
   generateRelayCommunicationToken,
   Identity,
+  InteractionLogger,
+  InteractionLogStore,
   loadConfig,
   MockLLMProvider,
   RelayClient,
@@ -1541,5 +1543,123 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const cfgBody = (await cfgRes.json()) as { provider_types: Array<{ type: string; models: string[] }> }
     expect(cfgBody.provider_types.length).toBeGreaterThan(20)
     expect(cfgBody.provider_types.every((p) => p.models.length === 0)).toBe(true)
+  })
+
+  it('exposes Python-compatible tree.nodes fields on /api/admin/memory/short-term and supports POST /api/admin/memory/backfill', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-spine-admin-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const logsDir = path.join(tmp, 'logs')
+    const logPath = path.join(logsDir, 'interactions.jsonl')
+    const logger = new InteractionLogger(logPath)
+    logger.logMessageIn({ participant_id: 'u1', content: 'early message', source: 'rest' })
+    const logStore = new InteractionLogStore(logsDir)
+
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => ({
+        content: 'Compressed spine node digest',
+        toolCalls: [],
+        stopReason: 'end_turn',
+        model: 'm1',
+        provider: 'mock',
+        usage: { input_tokens: 40, output_tokens: 18 },
+        reasoningContent: null,
+      })),
+    )
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      idleSleepSeconds: 0,
+      setupMode: false,
+      shortTermMaxTokens: 12000,
+      treeSpineCapFraction: 0.3,
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+
+    runtime.shortTerm.setTreeNodes([
+      {
+        id: 'node_1',
+        level: 0,
+        t_start: '2026-11-25T13:33:08.000Z',
+        t_end: '2026-11-26T12:52:25.036Z',
+        msg_count: 12,
+        summary: '记忆脊柱摘要内容',
+        token_estimate: 0,
+        token_count_source: 'estimated',
+        raw_available: true,
+        children: [],
+      },
+    ])
+
+    const app = createApp({
+      config: cfg,
+      runtime,
+      interactionLogStore: logStore,
+      tokens: new CommunicationTokenRegistry({ primaryToken: 'tok', explicit: true }),
+      adminToken: 'adm-tok',
+    })
+
+    const snapRes = await app.request('/api/admin/memory/short-term', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(snapRes.status).toBe(200)
+    const snap = (await snapRes.json()) as {
+      token_watermark: { estimated_short_term_tokens: number }
+      stats: { tree_tokens: number; tree_node_count: number }
+      tree: {
+        nodes: Array<{
+          t_start: string
+          t_end: string
+          msg_count: number
+          token_estimate: number
+          token_count_source: string
+          raw_available: boolean
+          children: unknown[]
+        }>
+      }
+      backfill: { running: boolean; done: number; total: number }
+    }
+    expect(snap.stats.tree_node_count).toBe(1)
+    expect(snap.tree.nodes[0]).toMatchObject({
+      t_start: '2026-11-25T13:33:08.000Z',
+      t_end: '2026-11-26T12:52:25.036Z',
+      msg_count: 12,
+      token_count_source: 'estimated',
+      raw_available: true,
+      children: [],
+    })
+    expect(snap.tree.nodes[0]!.token_estimate).toBeGreaterThan(0)
+    expect(snap.stats.tree_tokens).toBe(snap.tree.nodes[0]!.token_estimate)
+    expect(snap.token_watermark.estimated_short_term_tokens).toBeGreaterThanOrEqual(
+      snap.stats.tree_tokens,
+    )
+
+    // 409 when backfill is already marked running
+    runtime.shortTerm.backfillProgress = { running: true, done: 0, total: 1 }
+    const busyRes = await app.request('/api/admin/memory/backfill', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(busyRes.status).toBe(409)
+    runtime.shortTerm.backfillProgress = { running: false, done: 0, total: 0 }
+
+    // 202 starts background backfill
+    const okRes = await app.request('/api/admin/memory/backfill?max_leaves=8', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(okRes.status).toBe(202)
+    expect(await okRes.json()).toEqual({ started: true })
   })
 })

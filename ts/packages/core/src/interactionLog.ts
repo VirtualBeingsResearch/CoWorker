@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import type { ToolCall } from '@coworker/contracts'
+import { tr } from '@coworker/i18n'
 import type { IncomingAttachment } from './incomingContent.js'
 
 export interface InteractionLogEntry extends Record<string, unknown> {
@@ -719,6 +720,138 @@ export class InteractionLogStore {
 
     return { entries, nextCursor: null, hasMore: false, scannedBytes, sequence }
   }
+
+  readAll(): InteractionLogEntry[] {
+    const shards = this.manifest()
+    const entries: InteractionLogEntry[] = []
+    for (const shard of shards) {
+      try {
+        const text = readFileSync(shard.filePath, 'utf8')
+        for (const line of text.split('\n')) {
+          const entry = parseLogLine(line)
+          if (entry) entries.push(entry)
+        }
+      } catch {
+        // Ignore unreadable shard
+      }
+    }
+    entries.sort((a, b) => {
+      if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1
+      return a.seq - b.seq
+    })
+    return entries
+  }
+
+  digestEntries(entries: InteractionLogEntry[]): string | null {
+    const lines = entries
+      .filter((e) => DIGEST_TYPES.has(e.type))
+      .map((e) => formatDigestEntry(e))
+      .filter((line) => line.length > 0)
+    if (lines.length === 0) return null
+    return lines.join('\n')
+  }
+
+  backfillChunks(options: {
+    before?: string | null
+    targetChars?: number
+    maxChunks?: number
+  } = {}): InteractionLogEntry[][] {
+    const targetChars = Math.max(1, Math.trunc(options.targetChars ?? 4000))
+    const maxChunks = Math.max(1, Math.trunc(options.maxChunks ?? 64))
+    const cutoff = options.before ?? null
+    const conv = this.readAll().filter(
+      (e) => DIGEST_TYPES.has(e.type) && (cutoff === null || e.ts < cutoff),
+    )
+    if (conv.length === 0) return []
+    const sizes = conv.map((e) => formatDigestEntry(e).length || 1)
+    const totalSize = sizes.reduce((acc, s) => acc + s, 0)
+    const target = Math.max(targetChars, Math.floor(totalSize / maxChunks) + 1)
+    const chunks: InteractionLogEntry[][] = []
+    let cur: InteractionLogEntry[] = []
+    let acc = 0
+    for (let i = 0; i < conv.length; i += 1) {
+      cur.push(conv[i]!)
+      acc += sizes[i]!
+      if (acc >= target) {
+        chunks.push(cur)
+        cur = []
+        acc = 0
+      }
+    }
+    if (cur.length > 0) chunks.push(cur)
+    return chunks
+  }
+}
+
+export const DIGEST_TYPES = new Set([
+  'message_in',
+  'message_tick',
+  'llm_response',
+  'tool_call',
+  'tool_result',
+  'task_reminder',
+  'subconscious_done',
+])
+
+export const MAX_DIGEST_ENTRY_CHARS = 800
+
+function truncateDigestText(value: unknown): string {
+  const s = typeof value === 'string' ? value : value == null ? '' : String(value)
+  return s.length <= MAX_DIGEST_ENTRY_CHARS
+    ? s
+    : s.slice(0, MAX_DIGEST_ENTRY_CHARS) + tr('log_digest.truncated')
+}
+
+function formatDigestEntry(e: InteractionLogEntry): string {
+  const t = e.type
+  if (t === 'message_in') {
+    return `[${String(e['participant_id'] ?? '?')}] ${truncateDigestText(e['content'] ?? '')}`
+  }
+  if (t === 'message_tick') {
+    return `[tick] ${truncateDigestText(e['content'] ?? '')}`
+  }
+  if (t === 'llm_response') {
+    const parts: string[] = []
+    const content = typeof e['content'] === 'string' ? e['content'] : ''
+    if (content) {
+      parts.push(tr('log_digest.assistant', { content: truncateDigestText(content) }))
+    }
+    const calls = Array.isArray(e['tool_calls']) ? e['tool_calls'] : []
+    for (const rawTc of calls) {
+      if (!rawTc || typeof rawTc !== 'object') continue
+      const tc = rawTc as Record<string, unknown>
+      const argsJson = JSON.stringify(tc['arguments'] ?? {})
+      parts.push(
+        tr('log_digest.tool_call', {
+          name: String(tc['name'] ?? '?'),
+          arguments: truncateDigestText(argsJson),
+        }),
+      )
+    }
+    return parts.join('\n')
+  }
+  if (t === 'tool_call') {
+    return tr('log_digest.tool_call_bare', { name: String(e['name'] ?? '?') })
+  }
+  if (t === 'tool_result') {
+    const status = tr(e['is_error'] ? 'log_digest.error' : 'log_digest.result')
+    return tr('log_digest.tool_result', {
+      name: String(e['name'] ?? '?'),
+      status,
+      content: truncateDigestText(e['content'] ?? ''),
+    })
+  }
+  if (t === 'task_reminder') {
+    const count = Array.isArray(e['tasks']) ? e['tasks'].length : 0
+    return tr('log_digest.task_reminder', { count })
+  }
+  if (t === 'subconscious_done') {
+    return tr('log_digest.subconscious', {
+      mode: String(e['mode'] ?? '?'),
+      result: truncateDigestText(e['result'] ?? ''),
+    })
+  }
+  return ''
 }
 
 function readShardReverse(
