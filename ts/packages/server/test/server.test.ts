@@ -1006,5 +1006,226 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       })
       expect(histRes.status).toBe(200)
     }
+
+    // 7) Phase 2 admin write endpoints: pins, memories patch, compress, backups, tasks, alarms, content CRUD, model patch/refresh/discover
+    const pinCreate = await app.request('/api/admin/memory/pinned', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ label: 'Ops Note', content: 'always check disk space' }),
+    })
+    expect(pinCreate.status).toBe(201)
+    const pinJson = (await pinCreate.json()) as { pinned: boolean; pin_id: string }
+    expect(pinJson.pinned).toBe(true)
+
+    const stSnap = (await (
+      await app.request('/api/admin/memory/short-term', { headers: authHeaders })
+    ).json()) as { pinned_items: Array<{ pin_id: string }> }
+    expect(stSnap.pinned_items.some((p) => p.pin_id === pinJson.pin_id)).toBe(true)
+
+    const pinDel = await app.request(`/api/admin/memory/pinned/${pinJson.pin_id}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(pinDel.status).toBe(200)
+
+    const memWritten = await booted.runtime.memory.write('old memory text', {
+      category: 'fact',
+      tags: ['old_tag'],
+    })
+    const memId = memWritten.ids[0]!
+    const memPatch = await app.request(`/api/admin/memories/${memId}`, {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'new memory text', tags: ['new_tag'] }),
+    })
+    expect(memPatch.status).toBe(200)
+    const memSearch = (await (
+      await app.request('/api/admin/memories?q=new+memory', { headers: authHeaders })
+    ).json()) as { memories: Array<{ id: string; content: string; tags: string[] }> }
+    expect(
+      memSearch.memories.some(
+        (m) => m.id === memId && m.content === 'new memory text' && m.tags.includes('new_tag'),
+      ),
+    ).toBe(true)
+
+    const backupDir = path.join(tmp, 'data', 'backups')
+    mkdirSync(backupDir, { recursive: true })
+    const backupName = 'emergency_backup_20261126_120000.json'
+    writeFileSync(
+      path.join(backupDir, backupName),
+      JSON.stringify({ primary: [{ role: 'user', content: 'restored message' }] }),
+      'utf8',
+    )
+    const backupsList = (await (
+      await app.request('/api/admin/backups', { headers: authHeaders })
+    ).json()) as { backups: Array<{ filename: string; message_count: number }> }
+    expect(backupsList.backups.some((b) => b.filename === backupName && b.message_count === 1)).toBe(
+      true,
+    )
+
+    const identName = booted.runtime.identity.name || 'Coworker'
+    const compressBad = await app.request('/api/admin/memory/compress', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm_name: 'WRONG' }),
+    })
+    expect(compressBad.status).toBe(400)
+
+    const compressOk = await app.request('/api/admin/memory/compress', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm_name: identName }),
+    })
+    expect(compressOk.status).toBe(200)
+
+    const restoreRes = await app.request('/api/admin/backups/restore', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ filename: backupName, mode: 'full', confirm_name: identName }),
+    })
+    expect(restoreRes.status).toBe(200)
+    expect(booted.runtime.shortTerm.all().some((m) => m.content === 'restored message')).toBe(true)
+
+    const delBackup = await app.request(`/api/admin/backups/${backupName}`, {
+      method: 'DELETE',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ confirm_name: identName }),
+    })
+    expect(delBackup.status).toBe(200)
+
+    const taskCreate = (await (
+      await app.request('/api/admin/tasks', {
+        method: 'POST',
+        headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ description: 'Check telemetry', details: 'daily check' }),
+      })
+    ).json()) as { id: string; status: string }
+    const taskPatch = await app.request(`/api/admin/tasks/${taskCreate.id}`, {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'completed' }),
+    })
+    expect(taskPatch.status).toBe(200)
+    const taskDel = await app.request(`/api/admin/tasks/${taskCreate.id}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(taskDel.status).toBe(200)
+
+    const alarmCreate = (await (
+      await app.request('/api/admin/alarms', {
+        method: 'POST',
+        headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          trigger_at: new Date(Date.now() + 60_000).toISOString(),
+          message: 'standup',
+        }),
+      })
+    ).json()) as { id: string }
+    expect(alarmCreate.id).toContain('alarm_')
+
+    // Content & sub-files CRUD + protected mode 409
+    const putSkill = await app.request('/api/admin/content/skills/custom_skill', {
+      method: 'PUT',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        raw: `---\nname: custom_skill\ndescription: Custom skill\n---\nRunbook steps.`,
+      }),
+    })
+    expect(putSkill.status).toBe(200)
+
+    const putSubFile = await app.request('/api/admin/content/skills/custom_skill/files/notes/ref.txt', {
+      method: 'PUT',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'helper ref' }),
+    })
+    expect(putSubFile.status).toBe(200)
+
+    const readSubFile = (await (
+      await app.request('/api/admin/content/skills/custom_skill/files/notes/ref.txt', {
+        headers: authHeaders,
+      })
+    ).json()) as { path: string; content: string }
+    expect(readSubFile.content).toBe('helper ref')
+
+    const delPrimaryFile = await app.request(
+      '/api/admin/content/skills/custom_skill/files/SKILL.md',
+      { method: 'DELETE', headers: authHeaders },
+    )
+    expect(delPrimaryFile.status).toBe(409)
+
+    const delSubFile = await app.request(
+      '/api/admin/content/skills/custom_skill/files/notes/ref.txt',
+      { method: 'DELETE', headers: authHeaders },
+    )
+    expect(delSubFile.status).toBe(200)
+
+    const delSkill = await app.request('/api/admin/content/skills/custom_skill', {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(delSkill.status).toBe(200)
+
+    const putProtected = await app.request('/api/admin/content/subconscious/guard', {
+      method: 'PUT',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        raw: `---\nname: guard\nprotected: true\ntrigger: manual\n---\nProtected mode.`,
+      }),
+    })
+    expect(putProtected.status).toBe(200)
+    const delProtected = await app.request('/api/admin/content/subconscious/guard', {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(delProtected.status).toBe(409)
+
+    // Model PATCH + discover + switch response shape
+    const patchModel = (await (
+      await app.request('/api/admin/model', {
+        method: 'PATCH',
+        headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          thinking_effort: 'high',
+          vision: { provider: 'mock', model: 'm1', thinking: false },
+          fallbacks: ['mock/m1'],
+        }),
+      })
+    ).json()) as { thinking_effort: string; vision: { enabled: boolean; provider: string } }
+    expect(patchModel.thinking_effort).toBe('high')
+    expect(patchModel.vision.enabled).toBe(true)
+
+    const switchRes = (await (
+      await app.request('/api/admin/model/switch', {
+        method: 'POST',
+        headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: 'mock', model_id: 'm1' }),
+      })
+    ).json()) as { active: { provider: string }; status: string }
+    expect(switchRes.status).toBe('switched')
+    expect(switchRes.active.provider).toBe('mock')
+
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-b' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch
+    try {
+      const discoverRes = (await (
+        await app.request('/api/admin/model/discover', {
+          method: 'POST',
+          headers: { ...authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            provider_type: 'openai',
+            api_key: 'sk-test',
+            base_url: 'https://example.invalid/v1',
+          }),
+        })
+      ).json()) as { remote_models: string[] }
+      expect(discoverRes.remote_models).toEqual(['model-a', 'model-b'])
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

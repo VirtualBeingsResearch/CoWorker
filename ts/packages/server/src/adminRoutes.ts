@@ -1,8 +1,20 @@
-import { existsSync } from 'node:fs'
-import { createHash, timingSafeEqual } from 'node:crypto'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import type { WireMessage } from '@coworker/contracts'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -25,17 +37,21 @@ import {
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
   extractBearerToken,
+  fetchProviderRemoteModels,
   Identity,
   InteractionLogStore,
   loadAdminOverrides,
   loadIdentityDocument,
+  loadMarkdownAsset,
   MarkdownAssetLoader,
   readBubbleLog,
   renderQrPng,
   resolveSystemPromptTemplate,
   saveAdminOverrides,
+  SubconsciousModeLoader,
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
+  tr,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type InteractionLogEntry,
@@ -66,6 +82,37 @@ const INTERACTION_DETAIL_STRING_CHARS = 12_000
 const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
 const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
 const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
+const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+const BACKUP_PREFIX = 'emergency_backup_'
+const MAX_CONTENT_FILE_BYTES = 512 * 1024
+const EDITABLE_CONTENT_SUFFIXES = new Set([
+  '.md',
+  '.txt',
+  '.py',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.jsx',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.sh',
+  '.css',
+  '.html',
+  '.xml',
+  '.csv',
+  '.ini',
+  '.cfg',
+  '.env',
+])
+const CONTENT_FILENAME: Record<'skills' | 'palaces' | 'subconscious', 'SKILL.md' | 'PALACE.md' | 'MODE.md'> = {
+  skills: 'SKILL.md',
+  palaces: 'PALACE.md',
+  subconscious: 'MODE.md',
+}
 
 function requestSourceIp(c: { req: { header: (name: string) => string | undefined } }): string {
   const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
@@ -238,15 +285,12 @@ function serverTimezone(): string {
 
 function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, unknown>> {
   const all = runtime.shortTerm.all()
-  const toolResults = new Map<string, string>()
+  const toolResults = new Map<string, unknown>()
   const pairedIds = new Set<string>()
 
   for (const msg of all) {
     if (msg.role === 'tool' && msg.tool_call_id) {
-      toolResults.set(
-        msg.tool_call_id,
-        typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
-      )
+      toolResults.set(msg.tool_call_id, msg.content)
     }
     if (msg.tool_calls) {
       for (const tc of msg.tool_calls) {
@@ -525,6 +569,237 @@ export function createAdminRouter(options: {
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
   const pendingRestartReasons = new Set<string>()
+  const backupDir = path.join(config.dataDir, 'backups')
+  const remoteCatalogCache = new Map<
+    string,
+    { models: string[]; fetchedAt: string | null; error: string | null }
+  >()
+
+  const expectedConfirmationName = (): string => {
+    const ident = new Identity(identityDir)
+    ident.load()
+    return (ident.name || runtime.identity.name || 'Coworker').trim() || 'Coworker'
+  }
+
+  const checkConfirmName = (rawConfirm: unknown): string | null => {
+    const expected = expectedConfirmationName()
+    const got = typeof rawConfirm === 'string' ? rawConfirm.trim() : ''
+    if (!got || got.toLowerCase() !== expected.toLowerCase()) {
+      return tr('api.admin.confirm_mismatch', { name: expected }) || `Confirmation name must match '${expected}'`
+    }
+    return null
+  }
+
+  const buildModelResponse = (): Record<string, unknown> => {
+    const snap = runtime.brain.modelConfigSnapshot()
+    const memExtract = runtime.brain.getMemoryExtractConfig()
+    const { effective } = buildEffectiveConfig(config, adminToken)
+    const effMem =
+      effective['memory'] && typeof effective['memory'] === 'object' && !Array.isArray(effective['memory'])
+        ? (effective['memory'] as Record<string, unknown>)
+        : {}
+    const effBackend = effMem['backend'] === 'file' ? 'file' : config.memory.backend
+    return {
+      providers: runtime.brain.listProviders(),
+      active: {
+        provider: snap.provider,
+        model: snap.model,
+        thinking: snap.thinking_effort !== null && snap.thinking_effort !== 'none',
+        thinking_effort: snap.thinking_effort,
+      },
+      thinking_effort: snap.thinking_effort,
+      summary: snap.summary,
+      fallbacks: snap.fallbacks,
+      vision: {
+        ...snap.vision,
+        enabled: Boolean(snap.vision.provider && snap.vision.model),
+      },
+      mem0: {
+        backend: effBackend,
+        provider: memExtract.provider || snap.provider || null,
+        model: memExtract.model || snap.model || null,
+        thinking: memExtract.thinking,
+      },
+    }
+  }
+
+  const buildCatalogPayload = () => {
+    return {
+      providers: runtime.brain.listProviders().map((name) => {
+        const prov = runtime.brain.getProvider(name)
+        const staticModels = [
+          ...new Set(
+            [
+              prov?.defaultModel ?? '',
+              name === runtime.brain.currentProvider ? runtime.brain.currentModel : '',
+            ].filter(Boolean),
+          ),
+        ]
+        const cached = remoteCatalogCache.get(name)
+        const remoteModels = cached?.models ?? []
+        const merged = [...new Set([...staticModels, ...remoteModels])]
+        return {
+          provider: name,
+          provider_type: name,
+          static_models: staticModels.length > 0 ? staticModels : ['default'],
+          remote_models: remoteModels,
+          models: merged.length > 0 ? merged : ['default'],
+          remote_fetched_at: cached?.fetchedAt ?? null,
+          remote_error: cached?.error ?? null,
+        }
+      }),
+    }
+  }
+
+  const resolveBackupFile = (
+    name: string,
+  ): { ok: true; filePath: string } | { ok: false; status: 400 | 404; detail: string } => {
+    if (
+      !name ||
+      name.includes('/') ||
+      name.includes('\\') ||
+      name.includes('..') ||
+      !name.startsWith(BACKUP_PREFIX) ||
+      !name.endsWith('.json')
+    ) {
+      return { ok: false, status: 400, detail: 'Invalid backup filename' }
+    }
+    const baseResolved = path.resolve(backupDir)
+    const filePath = path.resolve(baseResolved, name)
+    if (path.dirname(filePath) !== baseResolved || !existsSync(filePath)) {
+      return { ok: false, status: 404, detail: 'Backup file not found' }
+    }
+    return { ok: true, filePath }
+  }
+
+  const parseContentKind = (
+    kind: string,
+  ): 'skills' | 'palaces' | 'subconscious' | null => {
+    if (kind === 'skills' || kind === 'palaces' || kind === 'subconscious') return kind
+    return null
+  }
+
+  const resolveContentRoot = (kind: 'skills' | 'palaces' | 'subconscious'): string => {
+    const configured =
+      kind === 'skills'
+        ? options.resolvedDirs?.skillsDir
+        : kind === 'palaces'
+          ? options.resolvedDirs?.palacesDir
+          : options.resolvedDirs?.subconsciousDir
+    if (configured) return path.resolve(configured)
+    const wsDir = path.join(workspaceRoot, '.coworker', kind)
+    if (existsSync(wsDir)) return path.resolve(wsDir)
+    const dataKindDir = path.join(config.dataDir, kind)
+    return existsSync(dataKindDir) ? path.resolve(dataKindDir) : path.resolve(wsDir)
+  }
+
+  const resolveContentSlugDir = (
+    kind: 'skills' | 'palaces' | 'subconscious',
+    slug: string,
+  ): string | null => {
+    if (!SAFE_SLUG.test(slug) || slug === '.' || slug === '..' || slug === 'archived') {
+      return null
+    }
+    const root = resolveContentRoot(kind)
+    const dir = path.resolve(root, slug)
+    if (!dir.startsWith(root + path.sep)) return null
+    return dir
+  }
+
+  const resolveContentSubFile = (
+    slugDir: string,
+    relRaw: string,
+  ): { ok: true; filePath: string; relative: string } | { ok: false; status: 400 | 415; detail: string } => {
+    const normalized = relRaw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const parts = normalized ? normalized.split('/') : []
+    if (parts.length === 0 || parts.some((p) => !p || p === '.' || p === '..')) {
+      return { ok: false, status: 400, detail: 'Invalid file path' }
+    }
+    const resolvedRoot = path.resolve(slugDir)
+    const target = path.resolve(resolvedRoot, normalized)
+    if (!target.startsWith(resolvedRoot + path.sep)) {
+      return { ok: false, status: 400, detail: 'Path escapes content directory' }
+    }
+    const ext = path.extname(target).toLowerCase()
+    if (!EDITABLE_CONTENT_SUFFIXES.has(ext)) {
+      return { ok: false, status: 415, detail: `Unsupported file suffix: ${ext || '(none)'}` }
+    }
+    return { ok: true, filePath: target, relative: parts.join('/') }
+  }
+
+  const collectContentFiles = (
+    kind: 'skills' | 'palaces' | 'subconscious',
+    slugDir: string,
+  ): Array<Record<string, unknown>> => {
+    if (!existsSync(slugDir)) return []
+    const primaryName = CONTENT_FILENAME[kind]
+    const resolvedRoot = path.resolve(slugDir)
+    const out: Array<Record<string, unknown>> = []
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '__pycache__' || entry.isSymbolicLink()) continue
+        const full = path.join(dir, entry.name)
+        let lst: ReturnType<typeof lstatSync>
+        try {
+          lst = lstatSync(full)
+        } catch {
+          continue
+        }
+        if (lst.isSymbolicLink()) continue
+        if (entry.isDirectory()) {
+          walk(full)
+          continue
+        }
+        if (!entry.isFile()) continue
+        const relative = path.relative(resolvedRoot, full).replace(/\\/g, '/')
+        const ext = path.extname(entry.name).toLowerCase()
+        out.push({
+          path: relative,
+          name: entry.name,
+          size_bytes: lst.size,
+          updated_at: new Date(lst.mtimeMs).toISOString(),
+          editable: EDITABLE_CONTENT_SUFFIXES.has(ext) && lst.size <= MAX_CONTENT_FILE_BYTES,
+          primary: relative === primaryName,
+        })
+      }
+    }
+    walk(resolvedRoot)
+    out.sort((a, b) => String(a['path']).localeCompare(String(b['path'])))
+    return out
+  }
+
+  const validatePrimaryContentFile = (
+    kind: 'skills' | 'palaces' | 'subconscious',
+    filePath: string,
+  ): { valid: boolean; name: string; warning: string; protectedMode?: boolean } => {
+    if (kind === 'subconscious') {
+      const tmpDir = path.dirname(path.dirname(filePath))
+      const slug = path.basename(path.dirname(filePath))
+      const loader = new SubconsciousModeLoader(tmpDir, config.locale)
+      const asset = loadMarkdownAsset(filePath, config.locale)
+      if (!asset) {
+        return { valid: false, name: slug, warning: 'Invalid MODE.md frontmatter or missing name' }
+      }
+      loader.loadAll()
+      const mode = loader.get(asset.name)
+      return {
+        valid: true,
+        name: asset.name,
+        warning: '',
+        protectedMode: mode?.protected ?? Boolean(asset.frontMatter['protected']),
+      }
+    }
+    const asset = loadMarkdownAsset(filePath, config.locale)
+    if (!asset) {
+      return {
+        valid: false,
+        name: path.basename(path.dirname(filePath)),
+        warning: `Invalid ${CONTENT_FILENAME[kind]} frontmatter or missing name`,
+      }
+    }
+    return { valid: true, name: asset.name, warning: '' }
+  }
+
   const app = new Hono()
 
   const audit = (
@@ -768,50 +1043,170 @@ export function createAdminRouter(options: {
     }
   })
 
-  app.get('/model', (c) => {
-    const snap = runtime.brain.modelConfigSnapshot()
-    const memExtract = runtime.brain.getMemoryExtractConfig()
-    const { effective } = buildEffectiveConfig(config, adminToken)
-    const effMem =
-      effective['memory'] && typeof effective['memory'] === 'object' && !Array.isArray(effective['memory'])
-        ? (effective['memory'] as Record<string, unknown>)
-        : {}
-    const effBackend = effMem['backend'] === 'file' ? 'file' : config.memory.backend
-    return c.json({
-      providers: runtime.brain.listProviders(),
-      active: {
-        provider: snap.provider,
-        model: snap.model,
-        thinking: snap.thinking_effort !== null,
-        thinking_effort: snap.thinking_effort,
-      },
-      thinking_effort: snap.thinking_effort,
-      summary: snap.summary,
-      fallbacks: snap.fallbacks,
-      vision: {
-        ...snap.vision,
-        enabled: Boolean(snap.vision.provider && snap.vision.model),
-      },
-      mem0: {
-        backend: effBackend,
-        provider: memExtract.provider || snap.provider || null,
-        model: memExtract.model || snap.model || null,
-        thinking: memExtract.thinking,
-      },
-    })
+  app.get('/model', (c) => c.json(buildModelResponse()))
+
+  app.patch('/model', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: 'Expected JSON object' }, 422)
+    }
+    const patch: Parameters<typeof runtime.brain.updateModelConfig>[0] = {}
+    if ('thinking_effort' in body) {
+      patch.thinking_effort =
+        body['thinking_effort'] === null || body['thinking_effort'] === ''
+          ? null
+          : String(body['thinking_effort'])
+    }
+    if (Array.isArray(body['fallbacks'])) {
+      patch.fallbacks = body['fallbacks'].map((f) => String(f)).filter(Boolean)
+    }
+    const pickSub = (raw: unknown) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+      const rec = raw as Record<string, unknown>
+      return {
+        ...(rec['provider'] !== undefined
+          ? { provider: rec['provider'] ? String(rec['provider']).trim() || null : null }
+          : {}),
+        ...(rec['model'] !== undefined
+          ? { model: rec['model'] ? String(rec['model']).trim() || null : null }
+          : {}),
+        ...(typeof rec['thinking'] === 'boolean' || rec['thinking'] === null
+          ? { thinking: rec['thinking'] }
+          : {}),
+        ...(rec['thinking_effort'] !== undefined
+          ? {
+              thinking_effort:
+                rec['thinking_effort'] === null || rec['thinking_effort'] === ''
+                  ? null
+                  : String(rec['thinking_effort']),
+            }
+          : {}),
+      }
+    }
+    const summaryPatch = pickSub(body['summary'])
+    if (summaryPatch) patch.summary = summaryPatch
+    const visionPatch = pickSub(body['vision'])
+    if (visionPatch) patch.vision = visionPatch
+
+    try {
+      const snapshot = runtime.brain.updateModelConfig(patch)
+      mkdirSync(path.dirname(path.resolve(config.llm.runtimeConfigFile)), { recursive: true })
+      writeFileSync(
+        config.llm.runtimeConfigFile,
+        JSON.stringify(
+          {
+            provider: snapshot.provider,
+            model: snapshot.model,
+            thinking_effort: snapshot.thinking_effort,
+            fallbacks: snapshot.fallbacks,
+            summary: snapshot.summary,
+            vision: snapshot.vision,
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      )
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+
+    const rawMem0 = body['mem0']
+    if (rawMem0 && typeof rawMem0 === 'object' && !Array.isArray(rawMem0)) {
+      const mRec = rawMem0 as Record<string, unknown>
+      const memChanges: Record<string, unknown> = {}
+      if (mRec['provider'] !== undefined) {
+        memChanges['mem0_llm_provider'] = mRec['provider'] ? String(mRec['provider']) : ''
+      }
+      if (mRec['model'] !== undefined) {
+        memChanges['mem0_llm_model'] = mRec['model'] ? String(mRec['model']) : ''
+      }
+      if (typeof mRec['thinking'] === 'boolean') {
+        memChanges['mem0_llm_thinking'] = mRec['thinking']
+      }
+      if (Object.keys(memChanges).length > 0) {
+        await applyAdminConfigPatch(
+          config,
+          runtime,
+          { changes: { memory: memChanges } },
+          { adminToken, tokens, channels, bubbles },
+        )
+      }
+    }
+
+    audit(c, 'model.runtime.update', 'model_config')
+    return c.json(buildModelResponse())
   })
 
-  app.get('/model/catalog', (c) => {
+  app.get('/model/catalog', (c) => c.json(buildCatalogPayload()))
+
+  app.post('/model/catalog/refresh', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { provider?: string } | null
+    const filterProvider = body?.provider?.trim() || null
+    const targets = filterProvider
+      ? [filterProvider].filter((p) => runtime.brain.getProvider(p))
+      : runtime.brain.listProviders()
+
+    for (const name of targets) {
+      const prov = runtime.brain.getProvider(name)
+      if (!prov) continue
+      const apiKey = prov.apiKey ?? ''
+      const baseUrl = prov.baseUrl
+      try {
+        const models = await fetchProviderRemoteModels({
+          providerType: name,
+          apiKey,
+          baseUrl,
+        })
+        remoteCatalogCache.set(name, {
+          models,
+          fetchedAt: new Date().toISOString(),
+          error: null,
+        })
+      } catch (err) {
+        const prev = remoteCatalogCache.get(name)
+        remoteCatalogCache.set(name, {
+          models: prev?.models ?? [],
+          fetchedAt: new Date().toISOString(),
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    audit(c, 'model.catalog.refresh', filterProvider ?? '*')
+    return c.json(buildCatalogPayload(), 202)
+  })
+
+  app.post('/model/discover', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      provider_type?: string
+      api_key?: string
+      base_url?: string
+    } | null
+    const providerType = body?.provider_type?.trim() ?? ''
+    if (!providerType) {
+      return c.json({ detail: 'provider_type is required' }, 422)
+    }
+    const apiKey = body?.api_key?.trim() ?? ''
+    const baseUrl = body?.base_url?.trim() || undefined
+    let remoteModels: string[] = []
+    let remoteError: string | null = null
+    try {
+      remoteModels = await fetchProviderRemoteModels({
+        providerType,
+        apiKey,
+        baseUrl,
+      })
+    } catch (err) {
+      remoteError = err instanceof Error ? err.message : String(err)
+    }
     return c.json({
-      providers: runtime.brain.listProviders().map((name) => ({
-        provider: name,
-        provider_type: name,
-        static_models: [runtime.brain.currentModel || 'default'],
-        remote_models: [],
-        models: [runtime.brain.currentModel || 'default'],
-        remote_fetched_at: null,
-        remote_error: null,
-      })),
+      provider: '__model_discovery__',
+      provider_type: providerType,
+      static_models: [],
+      remote_models: remoteModels,
+      models: remoteModels,
+      remote_fetched_at: new Date().toISOString(),
+      remote_error: remoteError,
     })
   })
 
@@ -821,16 +1216,16 @@ export function createAdminRouter(options: {
       model_id?: string
     } | null
     if (!body?.provider) return c.json({ detail: 'provider is required' }, 422)
+    const prev = `${runtime.brain.currentProvider}/${runtime.brain.currentModel}`
     try {
       runtime.brain.switchModel(body.provider, body.model_id ?? '')
       runtime.state.current_provider = runtime.brain.currentProvider
       runtime.state.current_model = runtime.brain.currentModel
-      audit(
-        c,
-        'model.switch',
-        `${runtime.brain.currentProvider}/${runtime.brain.currentModel}`,
-      )
+      const next = `${runtime.brain.currentProvider}/${runtime.brain.currentModel}`
+      audit(c, 'model.switch', next)
       return c.json({
+        ...buildModelResponse(),
+        active_changed: prev !== next,
         status: 'switched',
         provider: runtime.brain.currentProvider,
         model_id: runtime.brain.currentModel,
@@ -856,10 +1251,34 @@ export function createAdminRouter(options: {
 
   app.get('/memories', async (c) => {
     const q = c.req.query('q')?.trim() ?? ''
+    const category = c.req.query('category')?.trim() || undefined
+    const rawLimit = Number(c.req.query('limit') ?? (q ? '20' : '100'))
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
     const items = q
-      ? await runtime.memory.search({ query: q, top_k: 50, threshold: 0.05 })
-      : await runtime.memory.list('coworker', 100)
-    return c.json({ items, total: items.length })
+      ? await runtime.memory.search({ query: q, category, top_k: limit, threshold: 0.05 })
+      : await runtime.memory.list('coworker', limit)
+    return c.json({ memories: items, items, total: items.length })
+  })
+
+  app.patch('/memories/:id', async (c) => {
+    const id = c.req.param('id')
+    const body = (await c.req.json().catch(() => null)) as {
+      content?: string
+      tags?: unknown
+    } | null
+    const content = typeof body?.content === 'string' ? body.content.trim() : ''
+    if (!content) {
+      return c.json({ detail: 'Memory content is required' }, 422)
+    }
+    const tags = Array.isArray(body?.tags)
+      ? [...new Set(body.tags.map((t) => String(t).trim()).filter(Boolean))]
+      : undefined
+    const updated = await runtime.memory.update(id, content, { tags })
+    if (!updated) {
+      return c.json({ detail: 'Memory not found' }, 404)
+    }
+    audit(c, 'memory.update', id)
+    return c.json({ updated: true, memory: updated })
   })
 
   app.delete('/memories/:id', async (c) => {
@@ -870,6 +1289,53 @@ export function createAdminRouter(options: {
       return c.json({ deleted: true })
     }
     return c.json({ detail: 'Not Found' }, 404)
+  })
+
+  app.post('/memory/pinned', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      label?: string
+      content?: string
+    } | null
+    const label = typeof body?.label === 'string' ? body.label.trim() : ''
+    const content = typeof body?.content === 'string' ? body.content.trim() : ''
+    if (!label || !content) {
+      return c.json({ detail: 'label and content are required' }, 422)
+    }
+    const pinId = `admin-${randomBytes(6).toString('hex')}`
+    runtime.shortTerm.pin(pinId, label, content, { systemManaged: false })
+    audit(c, 'memory.pin', pinId)
+    return c.json({ pinned: true, pin_id: pinId }, 201)
+  })
+
+  app.delete('/memory/pinned/:pin_id', (c) => {
+    const pinId = c.req.param('pin_id')
+    if (!runtime.shortTerm.unpin(pinId)) {
+      return c.json({ detail: 'Pinned context not found' }, 404)
+    }
+    audit(c, 'memory.unpin', pinId)
+    return c.json({ deleted: true })
+  })
+
+  app.post('/memory/compress', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { confirm_name?: unknown } | null
+    const errDetail = checkConfirmName(body?.confirm_name)
+    if (errDetail) return c.json({ detail: errDetail }, 400)
+    const startedAt = Date.now()
+    const compressed = await runtime.shortTerm.compressMessages(runtime.brain, {
+      keepTailCount: 0,
+      trigger: 'admin',
+    })
+    if (compressed > 0) {
+      runtime.interactionLog?.logMemoryCompression({
+        trigger: 'admin',
+        mode: 'full',
+        storage: runtime.shortTerm.treeEnabled ? 'tree' : 'legacy',
+        messages_compressed: compressed,
+        duration_ms: Date.now() - startedAt,
+      })
+    }
+    audit(c, 'memory.compress', 'short_term', 'ok', `compressed=${compressed}`)
+    return c.json({ messages_compressed: compressed, memories_saved: 0 })
   })
 
   app.get('/memory/short-term', (c) => {
@@ -918,7 +1384,7 @@ export function createAdminRouter(options: {
       messages: formattedMsgs,
       tree: { nodes: treeNodes },
       pinned_items: pinnedItems,
-      context_budget: null,
+      context_budget: runtime.shortTerm.contextBudget,
       backfill: { running: false, done: 0, total: 0 },
       active_model: {
         provider: runtime.state.current_provider,
@@ -936,6 +1402,26 @@ export function createAdminRouter(options: {
     return c.json({ alarms: alarms.list(false) })
   })
 
+  app.post('/alarms', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      trigger_at?: string
+      fire_at?: string
+      message?: string
+    } | null
+    const message = typeof body?.message === 'string' ? body.message.trim() : ''
+    const rawTime = String(body?.trigger_at ?? body?.fire_at ?? '').trim()
+    if (!message || !rawTime) {
+      return c.json({ detail: 'trigger_at and message are required' }, 422)
+    }
+    const fireAt = new Date(rawTime)
+    if (Number.isNaN(fireAt.getTime())) {
+      return c.json({ detail: 'Invalid trigger_at timestamp' }, 422)
+    }
+    const record = alarms.set(fireAt, message)
+    audit(c, 'alarm.create', record.id)
+    return c.json({ id: record.id, alarm: record })
+  })
+
   app.delete('/alarms/:id', (c) => {
     const id = c.req.param('id')
     const ok = alarms.cancel(id)
@@ -947,6 +1433,47 @@ export function createAdminRouter(options: {
   })
 
   app.get('/tasks', (c) => c.json({ tasks: runtime.tasks?.list() ?? [] }))
+
+  app.post('/tasks', async (c) => {
+    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const body = (await c.req.json().catch(() => null)) as {
+      description?: string
+      details?: string
+    } | null
+    const desc = typeof body?.description === 'string' ? body.description.trim() : ''
+    if (!desc) return c.json({ detail: 'description is required' }, 422)
+    const task = runtime.tasks.create(desc, typeof body?.details === 'string' ? body.details : '')
+    audit(c, 'task.create', task.id)
+    return c.json(task)
+  })
+
+  app.patch('/tasks/:task_id', async (c) => {
+    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const taskId = c.req.param('task_id')
+    const body = (await c.req.json().catch(() => null)) as {
+      description?: string
+      details?: string
+      status?: 'pending' | 'in_progress' | 'completed' | 'cancelled'
+    } | null
+    const updated = runtime.tasks.update(taskId, {
+      ...(typeof body?.description === 'string' ? { description: body.description } : {}),
+      ...(typeof body?.details === 'string' ? { details: body.details } : {}),
+      ...(body?.status ? { status: body.status } : {}),
+    })
+    if (!updated) return c.json({ detail: 'Task not found' }, 404)
+    audit(c, 'task.update', taskId)
+    return c.json(updated)
+  })
+
+  app.delete('/tasks/:task_id', (c) => {
+    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const taskId = c.req.param('task_id')
+    if (!runtime.tasks.delete(taskId)) {
+      return c.json({ detail: 'Task not found' }, 404)
+    }
+    audit(c, 'task.delete', taskId)
+    return c.json({ deleted: true })
+  })
 
   app.get('/bubbles', (c) => {
     const rawLimit = Number(c.req.query('limit') ?? '50')
@@ -1105,7 +1632,100 @@ export function createAdminRouter(options: {
     return c.json({ detail: 'Subconscious record not found' }, 404)
   })
 
-  app.get('/backups', (c) => c.json({ backups: [] }))
+  app.get('/backups', (c) => {
+    if (!existsSync(backupDir)) return c.json({ backups: [] })
+    const out: Array<{ filename: string; timestamp: string | null; message_count: number | null }> = []
+    const files = readdirSync(backupDir)
+      .filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith('.json'))
+      .sort()
+      .reverse()
+    for (const filename of files) {
+      const stem = filename.slice(BACKUP_PREFIX.length, -'.json'.length)
+      let timestamp: string | null = null
+      if (/^\d{8}_\d{6}$/.test(stem)) {
+        const y = stem.slice(0, 4)
+        const m = stem.slice(4, 6)
+        const d = stem.slice(6, 8)
+        const hh = stem.slice(9, 11)
+        const mm = stem.slice(11, 13)
+        const ss = stem.slice(13, 15)
+        timestamp = `${y}-${m}-${d}T${hh}:${mm}:${ss}`
+      } else {
+        const parsedTs = stem.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2}).*$/, '$1T$2:$3:$4Z')
+        if (!Number.isNaN(Date.parse(parsedTs))) timestamp = parsedTs
+      }
+      let messageCount: number | null = null
+      try {
+        const parsed = JSON.parse(readFileSync(path.join(backupDir, filename), 'utf8')) as {
+          primary?: unknown[]
+        }
+        if (Array.isArray(parsed.primary)) messageCount = parsed.primary.length
+      } catch {
+        // single malformed backup does not break listing
+      }
+      out.push({ filename, timestamp, message_count: messageCount })
+    }
+    return c.json({ backups: out })
+  })
+
+  app.post('/backups/restore', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      filename?: string
+      mode?: string
+      confirm_name?: unknown
+    } | null
+    const filename = typeof body?.filename === 'string' ? body.filename.trim() : ''
+    const mode = body?.mode === 'summarize' ? 'summarize' : 'full'
+    if (mode === 'full') {
+      const errDetail = checkConfirmName(body?.confirm_name)
+      if (errDetail) return c.json({ detail: errDetail }, 400)
+    }
+    const resolved = resolveBackupFile(filename)
+    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
+    let primary: WireMessage[] = []
+    try {
+      const raw = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
+      if (Array.isArray(raw.primary)) {
+        primary = raw.primary as WireMessage[]
+      }
+    } catch (err) {
+      return c.json(
+        { detail: `Failed to read backup: ${err instanceof Error ? err.message : String(err)}` },
+        400,
+      )
+    }
+    if (primary.length === 0) {
+      return c.json({ detail: 'Backup has no primary messages' }, 400)
+    }
+    if (mode === 'full') {
+      runtime.shortTerm.setMessages(primary)
+      runtime.shortTerm.cleanupIncompleteToolCalls()
+    } else {
+      const summary = await runtime.brain.summarize(primary, {
+        contextHint: `Backup restore (${filename})`,
+      })
+      runtime.pushEvent({
+        participant_id: 'system',
+        content: summary,
+        source: 'system',
+        timestamp: new Date().toISOString(),
+      })
+    }
+    audit(c, 'backup.restore', filename, 'ok', `mode=${mode}`)
+    return c.json({ restored: true, mode, messages: primary.length })
+  })
+
+  app.delete('/backups/:filename', async (c) => {
+    const filename = c.req.param('filename')
+    const body = (await c.req.json().catch(() => null)) as { confirm_name?: unknown } | null
+    const errDetail = checkConfirmName(body?.confirm_name)
+    if (errDetail) return c.json({ detail: errDetail }, 400)
+    const resolved = resolveBackupFile(filename)
+    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
+    unlinkSync(resolved.filePath)
+    audit(c, 'backup.delete', filename)
+    return c.json({ deleted: true, filename })
+  })
 
   app.get('/interactions', (c) => {
     const rawLimit = Number(c.req.query('limit') ?? '100')
@@ -1299,24 +1919,226 @@ export function createAdminRouter(options: {
   })
 
   app.get('/content/:kind', (c) => {
-    const kind = c.req.param('kind')
-    const fileMap: Record<string, 'SKILL.md' | 'PALACE.md' | 'MODE.md'> = {
-      skills: 'SKILL.md',
-      palaces: 'PALACE.md',
-      subconscious: 'MODE.md',
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const root = resolveContentRoot(kind)
+    const primaryName = CONTENT_FILENAME[kind]
+    const items: Array<Record<string, unknown>> = []
+    if (existsSync(root)) {
+      const dirs = readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && d.name !== 'archived')
+        .map((d) => d.name)
+        .sort()
+      for (const slug of dirs) {
+        const slugDir = path.join(root, slug)
+        const filePath = path.join(slugDir, primaryName)
+        if (!existsSync(filePath)) continue
+        const raw = readFileSync(filePath, 'utf8')
+        const st = statSync(filePath)
+        const asset = loadMarkdownAsset(filePath, config.locale)
+        let summary = ''
+        let metadata: Record<string, unknown> = {}
+        if (asset) {
+          if (kind === 'skills') {
+            summary = asset.description
+            metadata = { version: asset.version }
+          } else if (kind === 'palaces') {
+            summary = asset.whenToAttach || asset.description
+            metadata = {
+              critical_skills: asset.criticalSkills,
+              related_skills: asset.relatedSkills,
+              memory_tags: asset.memoryTags,
+            }
+          } else {
+            summary = String(asset.frontMatter['purpose'] ?? asset.frontMatter['goal'] ?? '')
+            metadata = {
+              enabled: asset.frontMatter['enabled'] !== undefined ? Boolean(asset.frontMatter['enabled']) : true,
+              protected: Boolean(asset.frontMatter['protected']),
+              trigger: String(asset.frontMatter['trigger'] ?? 'periodic'),
+            }
+          }
+        }
+        items.push({
+          id: slug,
+          path: filePath,
+          raw,
+          name: asset ? asset.name : slug,
+          description: asset?.description ?? '',
+          body: asset?.body ?? '',
+          summary,
+          valid: asset !== null,
+          warning: asset ? '' : `Invalid ${primaryName}`,
+          metadata,
+          size_bytes: st.size,
+          updated_at: new Date(st.mtimeMs).toISOString(),
+          files: collectContentFiles(kind, slugDir),
+        })
+      }
     }
-    const filename = fileMap[kind]
-    if (!filename) return c.json({ detail: 'Unknown content kind' }, 404)
-    const configuredDir =
-      kind === 'skills'
-        ? options.resolvedDirs?.skillsDir
-        : kind === 'palaces'
-          ? options.resolvedDirs?.palacesDir
-          : options.resolvedDirs?.subconsciousDir
-    const workspaceDir = configuredDir ?? path.join(workspaceRoot, '.coworker', kind)
-    const targetDir = existsSync(workspaceDir) ? workspaceDir : path.join(config.dataDir, kind)
-    const loader = new MarkdownAssetLoader(targetDir, filename)
-    return c.json({ items: loader.loadAll(config.locale) })
+    return c.json({ items })
+  })
+
+  app.put('/content/:kind/:slug', async (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    const body = (await c.req.json().catch(() => null)) as { raw?: string } | null
+    if (typeof body?.raw !== 'string') {
+      return c.json({ detail: 'raw markdown string is required' }, 422)
+    }
+    const targetPath = path.join(slugDir, CONTENT_FILENAME[kind])
+    mkdirSync(slugDir, { recursive: true })
+    const tmpPath = `${targetPath}.${randomBytes(4).toString('hex')}.tmp`
+    writeFileSync(tmpPath, `${body.raw.trimEnd()}\n`, 'utf8')
+    const check = validatePrimaryContentFile(kind, tmpPath)
+    if (!check.valid) {
+      unlinkSync(tmpPath)
+      return c.json({ detail: check.warning || 'Invalid content format' }, 422)
+    }
+    renameSync(tmpPath, targetPath)
+    runtime.refreshSystemPrompt()
+    audit(c, `content.${kind}.save`, slug)
+    return c.json({ saved: true, path: targetPath })
+  })
+
+  app.get('/content/:kind/:slug/files', (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!existsSync(slugDir)) return c.json({ detail: 'Content directory not found' }, 404)
+    return c.json({ files: collectContentFiles(kind, slugDir) })
+  })
+
+  const extractSubFilePath = (reqPath: string, kind: string, slug: string): string => {
+    const marker = `/content/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/files/`
+    const idx = reqPath.indexOf('/files/')
+    if (idx >= 0) {
+      return decodeURIComponent(reqPath.slice(idx + '/files/'.length))
+    }
+    void marker
+    return ''
+  }
+
+  app.get('/content/:kind/:slug/files/*', (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    const rel = extractSubFilePath(c.req.path, kind, slug)
+    const resolved = resolveContentSubFile(slugDir, rel)
+    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
+    if (!existsSync(resolved.filePath) || lstatSync(resolved.filePath).isSymbolicLink()) {
+      return c.json({ detail: 'File not found' }, 404)
+    }
+    const st = statSync(resolved.filePath)
+    if (!st.isFile()) return c.json({ detail: 'File not found' }, 404)
+    if (st.size > MAX_CONTENT_FILE_BYTES) {
+      return c.json({ detail: 'File too large' }, 413)
+    }
+    return c.json({
+      path: resolved.relative,
+      content: readFileSync(resolved.filePath, 'utf8'),
+    })
+  })
+
+  app.put('/content/:kind/:slug/files/*', async (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    const rel = extractSubFilePath(c.req.path, kind, slug)
+    const resolved = resolveContentSubFile(slugDir, rel)
+    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
+    const body = (await c.req.json().catch(() => null)) as { content?: string } | null
+    if (typeof body?.content !== 'string') {
+      return c.json({ detail: 'content string is required' }, 422)
+    }
+    const buf = Buffer.from(body.content, 'utf8')
+    if (buf.byteLength > MAX_CONTENT_FILE_BYTES) {
+      return c.json({ detail: 'File too large' }, 413)
+    }
+    mkdirSync(path.dirname(resolved.filePath), { recursive: true })
+    const tmpPath = `${resolved.filePath}.${randomBytes(4).toString('hex')}.tmp`
+    writeFileSync(tmpPath, buf)
+    const isPrimary =
+      path.basename(resolved.filePath) === CONTENT_FILENAME[kind] &&
+      path.dirname(resolved.filePath) === path.resolve(slugDir)
+    if (isPrimary) {
+      const check = validatePrimaryContentFile(kind, tmpPath)
+      if (!check.valid) {
+        unlinkSync(tmpPath)
+        return c.json({ detail: check.warning || 'Invalid content format' }, 422)
+      }
+    }
+    renameSync(tmpPath, resolved.filePath)
+    if (isPrimary) runtime.refreshSystemPrompt()
+    audit(c, `content.${kind}.file.save`, `${slug}/${resolved.relative}`)
+    return c.json({ saved: true, path: resolved.filePath })
+  })
+
+  app.delete('/content/:kind/:slug/files/*', (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    const rel = extractSubFilePath(c.req.path, kind, slug)
+    const resolved = resolveContentSubFile(slugDir, rel)
+    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
+    const isPrimary =
+      path.basename(resolved.filePath) === CONTENT_FILENAME[kind] &&
+      path.dirname(resolved.filePath) === path.resolve(slugDir)
+    if (isPrimary) {
+      return c.json({ detail: 'Cannot delete primary content file directly' }, 409)
+    }
+    if (!existsSync(resolved.filePath) || lstatSync(resolved.filePath).isSymbolicLink()) {
+      return c.json({ detail: 'File not found' }, 404)
+    }
+    unlinkSync(resolved.filePath)
+    let parent = path.dirname(resolved.filePath)
+    const resolvedSlugDir = path.resolve(slugDir)
+    while (parent !== resolvedSlugDir && parent.startsWith(resolvedSlugDir + path.sep)) {
+      try {
+        if (readdirSync(parent).length === 0) {
+          rmSync(parent, { recursive: true, force: true })
+          parent = path.dirname(parent)
+        } else {
+          break
+        }
+      } catch {
+        break
+      }
+    }
+    audit(c, `content.${kind}.file.delete`, `${slug}/${resolved.relative}`)
+    return c.json({ deleted: true })
+  })
+
+  app.delete('/content/:kind/:slug', (c) => {
+    const kind = parseContentKind(c.req.param('kind'))
+    if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
+    const slug = c.req.param('slug')
+    const slugDir = resolveContentSlugDir(kind, slug)
+    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    const primaryPath = path.join(slugDir, CONTENT_FILENAME[kind])
+    if (!existsSync(primaryPath)) {
+      return c.json({ detail: 'Content not found' }, 404)
+    }
+    if (kind === 'subconscious') {
+      const check = validatePrimaryContentFile(kind, primaryPath)
+      if (check.protectedMode) {
+        return c.json({ detail: 'Protected subconscious mode cannot be deleted' }, 409)
+      }
+    }
+    rmSync(slugDir, { recursive: true, force: true })
+    runtime.refreshSystemPrompt()
+    audit(c, `content.${kind}.delete`, slug)
+    return c.json({ deleted: true })
   })
 
   app.get('/identity', (c) => {

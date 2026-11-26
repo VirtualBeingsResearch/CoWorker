@@ -1,8 +1,10 @@
 import path from 'node:path'
+import type { ContentBlock } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain } from './brain.js'
 import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
+import { ContextBudgetMonitor } from './contextBudget.js'
 import { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
@@ -78,6 +80,7 @@ export interface AgentRuntimeOptions {
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
+  contextBudgetWarnThreshold?: number
 }
 
 export class AgentRuntime {
@@ -97,6 +100,7 @@ export class AgentRuntime {
   private _subconscious: SubconsciousScheduler | null
   readonly interactionLog: InteractionLogger | null
   readonly concurrencyHints: ConcurrencyHintTracker
+  readonly contextBudget: ContextBudgetMonitor | null
 
   private readonly maxToolRounds: number
   private inboxBatchMax: number
@@ -152,6 +156,11 @@ export class AgentRuntime {
     this.enforceToolRequiredOption = options.enforceToolRequired
     this.backupDir = options.backupDir ?? null
     this.subconsciousIntervalCycles = options.subconsciousIntervalCycles ?? 0
+    this.contextBudget = this.systemPromptBuilder
+      ? new ContextBudgetMonitor(this.shortTerm, this.systemPromptBuilder, this.inboxWatcher, {
+          threshold: options.contextBudgetWarnThreshold,
+        })
+      : null
 
     this.state = {
       is_running: true,
@@ -536,6 +545,7 @@ export class AgentRuntime {
       this.systemPromptBuilder?.refresh()
     }
     const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    this.contextBudget?.onCycle()
 
     // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
     const allMsgs = this.shortTerm.all()
@@ -622,6 +632,7 @@ export class AgentRuntime {
       for (const tc of response.toolCalls) {
         this.interactionLog?.logToolCall(tc.id, tc.name, tc.arguments)
         let resultContent: string
+        let resultBlocks: ContentBlock[] | undefined
         let isError: boolean
         if ('__parse_error__' in tc.arguments) {
           resultContent = tr('loop.tool_parse_error', {
@@ -631,6 +642,7 @@ export class AgentRuntime {
         } else {
           const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
           resultContent = result.content
+          resultBlocks = result.content_blocks
           isError = result.is_error
         }
         this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
@@ -638,7 +650,7 @@ export class AgentRuntime {
         this.shortTerm.append({
           role: 'tool',
           tool_call_id: tc.id,
-          content: resultContent,
+          content: resultBlocks ?? resultContent,
           source: 'tool',
         })
       }

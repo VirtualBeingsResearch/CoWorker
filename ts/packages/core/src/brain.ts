@@ -44,6 +44,8 @@ export interface LLMCompleteRequest {
 export interface LLMProvider {
   readonly name: string
   readonly defaultModel: string
+  readonly apiKey?: string
+  readonly baseUrl?: string
   complete(request: LLMCompleteRequest): Promise<LLMResponse>
 }
 
@@ -219,8 +221,8 @@ export interface OpenAICompatProviderOptions {
 export class OpenAICompatProvider implements LLMProvider {
   readonly name: string
   readonly defaultModel: string
-  private readonly apiKey: string
-  private readonly baseUrl: string
+  readonly apiKey: string
+  readonly baseUrl: string
   private readonly defaultHeaders: Record<string, string>
   private readonly fetchImpl: typeof fetch
 
@@ -459,8 +461,8 @@ export interface AnthropicProviderOptions {
 export class AnthropicProvider implements LLMProvider {
   readonly name: string
   readonly defaultModel: string
-  private readonly apiKey: string
-  private readonly baseUrl: string
+  readonly apiKey: string
+  readonly baseUrl: string
   private readonly defaultHeaders: Record<string, string>
   private readonly fetchImpl: typeof fetch
 
@@ -589,6 +591,50 @@ export class AnthropicProvider implements LLMProvider {
       usage,
       reasoningContent: thinkingParts.length > 0 ? thinkingParts.join('') : null,
     }
+  }
+}
+
+export async function fetchProviderRemoteModels(options: {
+  providerType: string
+  apiKey: string
+  baseUrl?: string
+  fetchImpl?: typeof fetch
+}): Promise<string[]> {
+  const fetchFn = options.fetchImpl ?? globalThis.fetch
+  const type = options.providerType.trim().toLowerCase()
+  const rawBase = options.baseUrl?.trim() || DEFAULT_PROVIDER_BASE_URLS[type] || ''
+  if (!rawBase) {
+    throw new Error(`Missing base URL for provider '${options.providerType}'`)
+  }
+  const cleanBase = rawBase.replace(/\/+$/, '')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), 15_000)
+  timer.unref?.()
+  try {
+    let endpoint: string
+    const headers: Record<string, string> = {}
+    if (type === 'anthropic') {
+      endpoint = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase}/v1/models`
+      if (options.apiKey) headers['x-api-key'] = options.apiKey
+      headers['anthropic-version'] = '2023-06-01'
+    } else {
+      endpoint = `${cleanBase}/models`
+      if (options.apiKey) headers['authorization'] = `Bearer ${options.apiKey}`
+    }
+    const res = await fetchFn(endpoint, { headers, signal: controller.signal })
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText)
+      throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`)
+    }
+    const payload = (await res.json()) as { data?: Array<{ id?: unknown }> }
+    const ids = new Set<string>()
+    for (const item of payload.data ?? []) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : ''
+      if (id) ids.add(id)
+    }
+    return [...ids].sort()
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -892,6 +938,53 @@ export class Brain implements MemoryFactExtractor {
       'summary',
     )
     return res.content.trim()
+  }
+
+  async queryWithVision(
+    messages: WireMessage[],
+    options: {
+      visionProvider?: string
+      visionModel?: string
+      signal?: AbortSignal
+      maxTokens?: number
+    } = {},
+  ): Promise<string> {
+    const visionProvider = (options.visionProvider ?? this.visionConfig.provider ?? '').trim()
+    const visionModel = (options.visionModel ?? this.visionConfig.model ?? '').trim()
+    if (!visionProvider || !visionModel) {
+      throw new Error(tr('brain.validation.vision_unconfigured'))
+    }
+    const provider = this.providers.get(visionProvider)
+    if (!provider) {
+      throw new Error(tr('brain.validation.vision_provider_missing', { provider: visionProvider }))
+    }
+    const effort =
+      this.visionConfig.thinking === false
+        ? 'none'
+        : this.visionConfig.thinking_effort || this.thinkingEffort
+    const started = Date.now()
+    const response = await provider.complete({
+      messages,
+      model: visionModel,
+      maxTokens: options.maxTokens ?? this.maxTokens,
+      thinkingEffort: effort,
+      signal: options.signal,
+    })
+    const durationMs = Math.max(0, Date.now() - started)
+    for (const listener of this.usageListeners) {
+      try {
+        listener({
+          scope: 'vision',
+          provider: visionProvider,
+          model: response.model || visionModel,
+          usage: response.usage,
+          durationMs,
+        })
+      } catch {
+        // ignore listener error
+      }
+    }
+    return response.content
   }
 
   switchModel(providerName: string, modelId = ''): void {

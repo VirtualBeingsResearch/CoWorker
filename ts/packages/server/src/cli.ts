@@ -36,6 +36,7 @@ import {
   createPersonaTools,
   createSystemTools,
   createTaskTools,
+  createVisionTools,
   createWebTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
@@ -516,6 +517,10 @@ export async function createRuntimeFromConfig(
       typeof effMemory['auto_recall_relevance_threshold'] === 'number'
         ? effMemory['auto_recall_relevance_threshold']
         : config.memory.autoRecallRelevanceThreshold,
+    contextBudgetWarnThreshold:
+      typeof effMemory['context_budget_warn_threshold'] === 'number'
+        ? effMemory['context_budget_warn_threshold']
+        : config.memory.contextBudgetWarnThreshold,
     idleSleepSeconds:
       typeof effAgent['idle_sleep_seconds'] === 'number'
         ? effAgent['idle_sleep_seconds']
@@ -623,6 +628,12 @@ export async function createRuntimeFromConfig(
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools(() => liveWebSearchConfig),
+    ...createVisionTools({
+      brain,
+      inbox: runtime.inboxWatcher,
+      workspaceRoot,
+      allowBlock: false,
+    }),
     ...createBubbleTools({
       store: bubbles.store,
       shortTerm: runtime.shortTerm,

@@ -1,3 +1,5 @@
+import type { ContentBlock } from '@coworker/contracts'
+
 export interface ToolDefinition {
   name: string
   description: string
@@ -7,6 +9,7 @@ export interface ToolDefinition {
 export interface ToolExecutionResult {
   tool_call_id: string
   content: string
+  content_blocks?: ContentBlock[]
   is_error: boolean
 }
 
@@ -14,9 +17,13 @@ export interface ToolContext {
   signal?: AbortSignal
 }
 
+export type ToolExecuteOutput =
+  | string
+  | { content: string; content_blocks?: ContentBlock[] }
+
 export interface Tool {
   readonly definition: ToolDefinition
-  execute(args: Record<string, unknown>, context: ToolContext): Promise<string>
+  execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
 }
 
 export class ToolRegistry {
@@ -79,8 +86,16 @@ export class ToolRegistry {
       }
     }
     try {
-      const content = await tool.execute(args, context)
-      return { tool_call_id: toolCallId, content, is_error: false }
+      const output = await tool.execute(args, context)
+      if (typeof output === 'string') {
+        return { tool_call_id: toolCallId, content: output, is_error: false }
+      }
+      return {
+        tool_call_id: toolCallId,
+        content: output.content,
+        ...(output.content_blocks ? { content_blocks: output.content_blocks } : {}),
+        is_error: false,
+      }
     } catch (err) {
       return {
         tool_call_id: toolCallId,

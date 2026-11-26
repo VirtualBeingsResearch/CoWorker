@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
+import type { ContentBlock } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
@@ -19,6 +20,7 @@ import { createTaskTools, TaskStore } from './taskStore.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
 import { createPinnedContextTool } from './tools/systemTools.js'
+import { createVisionTools } from './tools/visionTools.js'
 
 export function bubbleBaseIntercepts(): Record<string, string> {
   return {
@@ -280,10 +282,19 @@ export class BubbleMiniLoop {
     const jobRunner = new CodeJobRunner()
     this.jobRunner = jobRunner
     const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
+    const bubbleVisionTools = this.tools.get('visual_analyze')
+      ? createVisionTools({
+          brain: this.brain,
+          inbox: this.inboxWatcher,
+          allowBlock: true,
+          workspaceRoot: this.workspaceRoot,
+        }).filter((t) => t.definition.name === 'visual_analyze')
+      : []
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
       ...createCodeTools(jobRunner, this.workspaceRoot),
       createPinnedContextTool(stm),
+      ...bubbleVisionTools,
       ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
     ]
     const scopedTools = this.tools.scoped({
@@ -433,6 +444,7 @@ export class BubbleMiniLoop {
     for (const tc of toolCalls) {
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
       let content = ''
+      let contentBlocks: ContentBlock[] | undefined
       let isError = false
 
       if ('__parse_error__' in tc.arguments) {
@@ -474,11 +486,12 @@ export class BubbleMiniLoop {
           signal: bubble.controller.signal,
         })
         content = res.content
+        contentBlocks = res.content_blocks
         isError = res.is_error
       }
 
       ilog.logToolResult(tc.id, tc.name, content, isError)
-      stm.append({ role: 'tool', content, tool_call_id: tc.id })
+      stm.append({ role: 'tool', content: contentBlocks ?? content, tool_call_id: tc.id })
       if (bubble.isTerminal()) break
     }
     return bubble.isTerminal()

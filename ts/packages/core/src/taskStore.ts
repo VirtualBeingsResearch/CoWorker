@@ -112,6 +112,11 @@ export class TaskStore {
     return Number(res.changes)
   }
 
+  delete(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+    return Number(res.changes) > 0
+  }
+
   close(): void {
     this.db.close()
   }

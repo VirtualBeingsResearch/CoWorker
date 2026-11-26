@@ -193,6 +193,16 @@ export class SystemPromptBuilder {
     this.cachedSections = null
   }
 
+  thinkingTokens(): number {
+    if (!existsSync(this.thinkingPath)) return 0
+    try {
+      const raw = readFileSync(this.thinkingPath, 'utf8').trim()
+      return raw ? Math.max(1, Math.ceil(raw.length / 4)) : 0
+    } catch {
+      return 0
+    }
+  }
+
   build(): string {
     if (this.cachedPrompt !== null) return this.cachedPrompt
     return withLocale(this.locale, () => {

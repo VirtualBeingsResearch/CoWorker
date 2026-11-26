@@ -126,6 +126,30 @@ export class MemoryEngine {
     return this.store.get(id)
   }
 
+  async update(
+    id: string,
+    content: string,
+    options: { tags?: string[]; category?: string; signal?: AbortSignal } = {},
+  ): Promise<MemoryRecord | null> {
+    const existing = await this.store.get(id)
+    if (!existing) return null
+    const trimmed = content.trim()
+    if (!trimmed) {
+      throw new Error('Memory content cannot be empty')
+    }
+    const vector = await this.embedder.embed(trimmed, options.signal)
+    const updated: MemoryRecord = {
+      ...existing,
+      content: trimmed,
+      hash: contentHash(trimmed),
+      tags: options.tags !== undefined ? [...new Set(options.tags.map((t) => t.trim()).filter(Boolean))] : existing.tags,
+      category: options.category !== undefined ? options.category : existing.category,
+      updated_at: new Date().toISOString(),
+    }
+    await this.store.upsert(updated, vector)
+    return updated
+  }
+
   async list(userId = this.defaultUserId, limit = 100): Promise<MemoryRecord[]> {
     return this.store.list(userId, limit)
   }

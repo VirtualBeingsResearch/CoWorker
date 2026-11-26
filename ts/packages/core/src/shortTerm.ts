@@ -25,6 +25,16 @@ export interface MemoryTreeNode {
   raw_available: boolean
 }
 
+export interface ContextBudgetSnapshotLike {
+  window_tokens: number
+  model_pin_tokens: number
+  thinking_tokens: number
+  model_authored_tokens: number
+  ratio: number
+  threshold: number
+  over_budget: boolean
+}
+
 export function estimateMessageTokens(msg: WireMessage): number {
   const text =
     typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
@@ -50,6 +60,7 @@ export class ShortTermMemory {
   private db: DatabaseSync | null = null
   private _compressGeneration = 0
   private _compressing = false
+  contextBudget: ContextBudgetSnapshotLike | null = null
   readonly maxTokens: number
   readonly compressRatio: number
   readonly treeEnabled: boolean
@@ -418,7 +429,7 @@ export class ShortTermMemory {
    */
   async compressMessages(
     brain: Brain,
-    options: { keepTailCount?: number; trigger?: 'automatic' | 'tool' } = {},
+    options: { keepTailCount?: number; trigger?: 'automatic' | 'tool' | 'admin' } = {},
   ): Promise<number> {
     if (this._compressing) return 0
     const keepTailCount = options.keepTailCount ?? 0
