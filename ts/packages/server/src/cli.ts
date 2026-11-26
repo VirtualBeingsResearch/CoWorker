@@ -7,6 +7,7 @@ import {
   createClientTool,
   OpenAIChannel,
   TelegramChannel,
+  WeixinChannelManager,
 } from '@coworker/channels'
 import {
   AgentRuntime,
@@ -73,6 +74,7 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
   commToken: string
   telegramBotToken: string
   passiveMode: boolean
+  weixinEnabled: boolean
 } {
   const overrides = loadAdminOverrides(dataDir)
   const llm = (overrides['llm'] ?? {}) as Record<string, unknown>
@@ -115,6 +117,7 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
   const api = (overrides['api'] ?? {}) as Record<string, unknown>
   const telegram = (overrides['telegram'] ?? {}) as Record<string, unknown>
   const agent = (overrides['agent'] ?? {}) as Record<string, unknown>
+  const weixin = (overrides['weixin'] ?? {}) as Record<string, unknown>
   const envPassive = process.env['AGENT__PASSIVE_MODE']?.trim().toLowerCase()
   const passiveMode =
     envPassive === 'true' || envPassive === '1'
@@ -122,11 +125,19 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
       : envPassive === 'false' || envPassive === '0'
         ? false
         : Boolean(agent['passive_mode'])
+  const envWeixin = process.env['WEIXIN__ENABLED']?.trim().toLowerCase()
+  const weixinEnabled =
+    envWeixin === 'true' || envWeixin === '1'
+      ? true
+      : envWeixin === 'false' || envWeixin === '0'
+        ? false
+        : Boolean(weixin['enabled'])
   return {
     adminToken: String(admin['token'] || '').trim(),
     commToken: String(api['communication_token'] || '').trim(),
     telegramBotToken: String(telegram['bot_token'] || '').trim(),
     passiveMode,
+    weixinEnabled,
   }
 }
 
@@ -135,6 +146,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
   openaiChannel: OpenAIChannel
+  weixinManager: WeixinChannelManager
   streamHub: StreamHub
   alarms: AlarmStore
   bubbles: BubbleManager
@@ -200,9 +212,14 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const streamHub = new StreamHub()
   const channels = new ChannelRegistry()
   const openaiChannel = new OpenAIChannel()
+  const weixinManager = new WeixinChannelManager({
+    dataDir: config.dataDir,
+    enabled: fromOverrides.weixinEnabled,
+  })
 
   channels.register(new StreamChannelAdapter(streamHub))
   channels.register(openaiChannel)
+  channels.register(weixinManager)
 
   const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
   if (tgToken) {
@@ -290,6 +307,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     tokens,
     channels,
     openaiChannel,
+    weixinManager,
     streamHub,
     alarms,
     bubbles,
@@ -352,6 +370,7 @@ async function main(): Promise<void> {
     tokens,
     channels,
     openaiChannel,
+    weixinManager,
     streamHub,
     alarms,
     bubbles,
@@ -376,6 +395,7 @@ async function main(): Promise<void> {
     streamHub,
     channels,
     openaiChannel,
+    weixinManager,
     alarms,
     bubbles,
     workspaceRoot,

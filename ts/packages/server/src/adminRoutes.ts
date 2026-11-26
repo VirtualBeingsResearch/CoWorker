@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { ChannelRegistry } from '@coworker/channels'
+import type { ChannelRegistry, WeixinChannelManager } from '@coworker/channels'
 import {
   AlarmStore,
   BubbleManager,
@@ -287,13 +287,14 @@ export function createAdminRouter(options: {
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
   channels?: ChannelRegistry
+  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   workspaceRoot?: string
   adminToken?: string
   getTunnelUrl?: () => string
 }): Hono {
-  const { config, runtime, tokens, streamHub, channels } = options
+  const { config, runtime, tokens, streamHub, channels, weixinManager } = options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? new BubbleManager()
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
@@ -451,6 +452,30 @@ export function createAdminRouter(options: {
     return c.json({ channels: channels?.listStatus() ?? [] })
   })
 
+  app.get('/channels/:channel_name/management', (c) => {
+    const channelName = c.req.param('channel_name')
+    if (channelName === 'weixin' && weixinManager) {
+      return c.json(weixinManager.managementSnapshot())
+    }
+    return c.json({ detail: `Channel management unavailable: ${channelName}` }, 404)
+  })
+
+  app.post('/channels/:channel_name/management/:command', async (c) => {
+    const channelName = c.req.param('channel_name')
+    const command = c.req.param('command')
+    if (channelName === 'weixin' && weixinManager) {
+      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+      try {
+        const result = await weixinManager.executeManagementCommand(command, body ?? {})
+        return c.json(result)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        return c.json({ detail: msg }, 400)
+      }
+    }
+    return c.json({ detail: `Channel management unavailable: ${channelName}` }, 404)
+  })
+
   app.get('/config', (c) => {
     return c.json(buildAdminConfigSnapshot(config, runtime, adminToken))
   })
@@ -465,7 +490,11 @@ export function createAdminRouter(options: {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
-    return c.json(applyAdminConfigPatch(config, runtime, body as Record<string, unknown>))
+    return c.json(
+      applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
+        onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+      }),
+    )
   })
 
   app.get('/model', (c) => {

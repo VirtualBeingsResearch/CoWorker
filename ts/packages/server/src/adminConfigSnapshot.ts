@@ -330,7 +330,10 @@ export function buildAdminConfigSnapshot(
   adminToken: string,
 ): JsonObject {
   const overrides = loadAdminOverrides(config.dataDir)
-  const overridePath = path.join(config.dataDir, 'admin_config.json')
+  const overridePathAbs = path.join(config.dataDir, 'admin_config.json')
+  const relOverride = path.relative(process.cwd(), overridePathAbs).replace(/\\/g, '/')
+  const overridePath =
+    relOverride && !relOverride.startsWith('..') ? relOverride : overridePathAbs
   const merged = deepMerge(buildDefaultConfig(config, runtime, adminToken), overrides)
   const statuses: Record<string, SecretStatus> = {}
 
@@ -442,7 +445,7 @@ export function buildAdminConfigSnapshot(
     pending_restart: runtime.state.restart_requested,
     sources: {
       base: '.env / environment',
-      providers: path.join(config.dataDir, 'providers.json'),
+      providers: 'providers.json',
       override: overridePath,
     },
   }
@@ -452,6 +455,7 @@ export function applyAdminConfigPatch(
   config: RuntimeConfig,
   runtime: AgentRuntime,
   body: Record<string, unknown>,
+  hooks?: { onWeixinEnabledChange?: (enabled: boolean) => void },
 ): {
   saved: boolean
   overrides: JsonObject
@@ -523,6 +527,10 @@ export function applyAdminConfigPatch(
       runtime.state.idle_sleep_seconds = changes['agent']['idle_sleep_seconds']
       appliedNow.push('agent.idle_sleep_seconds')
     }
+  }
+  if (isRecord(changes['weixin']) && typeof changes['weixin']['enabled'] === 'boolean') {
+    hooks?.onWeixinEnabledChange?.(changes['weixin']['enabled'])
+    appliedNow.push('weixin.enabled')
   }
   if (isRecord(changes['i18n']) || isRecord(changes['api']) || isRecord(changes['memory'])) {
     requiresRestart.push(...Object.keys(changes).filter((k) => k === 'i18n' || k === 'api' || k === 'memory'))

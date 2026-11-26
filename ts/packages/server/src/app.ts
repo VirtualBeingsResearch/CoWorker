@@ -7,7 +7,7 @@ import {
   ModelConfigPatchPayloadSchema,
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
-import type { ChannelRegistry, OpenAIChannel } from '@coworker/channels'
+import type { ChannelRegistry, OpenAIChannel, WeixinChannelManager } from '@coworker/channels'
 import {
   AgentRuntime,
   type AlarmStore,
@@ -52,6 +52,7 @@ export interface ServerAppOptions {
   streamHub?: StreamHub
   channels?: ChannelRegistry
   openaiChannel?: OpenAIChannel
+  weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   workspaceRoot?: string
@@ -377,6 +378,7 @@ export function createApp(options: ServerAppOptions): Hono {
       tokens,
       streamHub,
       channels: options.channels,
+      weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       workspaceRoot: options.workspaceRoot,
