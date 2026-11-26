@@ -22,3 +22,32 @@ export function decryptWeixinMedia(ciphertext: Buffer, key16: Buffer): Buffer {
 export async function renderWeixinLoginQr(loginUrl: string): Promise<Buffer> {
   return renderQrPng(loginUrl)
 }
+
+function parseMediaAesKey(aesKey: string): Buffer {
+  const decoded = Buffer.from(aesKey.trim(), 'base64')
+  if (decoded.length === 16) return decoded
+  if (decoded.length === 32) {
+    const hexText = decoded.toString('ascii')
+    if (/^[0-9a-fA-F]{32}$/.test(hexText)) {
+      return Buffer.from(hexText, 'hex')
+    }
+  }
+  throw new Error(`Invalid Weixin media aes_key length: ${decoded.length}`)
+}
+
+export function resolveWeixinMediaKey(
+  aeskeyHex?: string | null,
+  mediaAesKey?: string | null,
+): Buffer | null {
+  if (aeskeyHex && aeskeyHex.trim()) {
+    const clean = aeskeyHex.trim()
+    if (!/^[0-9a-fA-F]{32}$/.test(clean)) {
+      throw new Error('Weixin image aeskey must be a 32-char hex string')
+    }
+    return Buffer.from(clean, 'hex')
+  }
+  if (mediaAesKey && mediaAesKey.trim()) {
+    return parseMediaAesKey(mediaAesKey)
+  }
+  return null
+}

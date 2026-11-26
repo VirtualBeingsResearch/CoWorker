@@ -7,20 +7,23 @@ import {
   ModelConfigPatchPayloadSchema,
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
-import type {
-  ChannelProgressCoordinator,
-  ChannelRegistry,
-  ChannelTrafficStore,
-  OpenAIChannel,
-  TelegramChannelManager,
-  WeComChannelManager,
-  WeixinChannelManager,
+import {
+  resolveAttachmentMeta,
+  saveInboundAttachment,
+  type ChannelProgressCoordinator,
+  type ChannelRegistry,
+  type ChannelTrafficStore,
+  type OpenAIChannel,
+  type TelegramChannelManager,
+  type WeComChannelManager,
+  type WeixinChannelManager,
 } from '@coworker/channels'
 import {
   AgentRuntime,
   type AlarmStore,
   type BubbleManager,
   CommunicationTokenRegistry,
+  type IncomingAttachment,
   InteractionLogStore,
   type RelayClient,
   RuntimeEventCollector,
@@ -318,6 +321,31 @@ export function createApp(options: ServerAppOptions): Hono {
         : `[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
     }
 
+    const savedAttachments: IncomingAttachment[] = []
+    for (let i = 0; i < message.attachments.length; i += 1) {
+      const rawAtt = message.attachments[i]!
+      let buf: Buffer
+      try {
+        buf = Buffer.from(rawAtt.data, 'base64')
+      } catch {
+        continue
+      }
+      const { filename, mediaType } = resolveAttachmentMeta({
+        buffer: buf,
+        preferredFilename: rawAtt.filename || null,
+        fallbackBasename: `upload-${i + 1}`,
+        fallbackMime: rawAtt.media_type || 'application/octet-stream',
+      })
+      savedAttachments.push(
+        saveInboundAttachment({
+          dataDir: config.dataDir,
+          buffer: buf,
+          filename,
+          mediaType,
+        }),
+      )
+    }
+
     const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
     trafficStore?.record({
       direction: 'inbound',
@@ -332,6 +360,7 @@ export function createApp(options: ServerAppOptions): Hono {
       content: effectiveContent,
       conversation_id: message.conversation_id ?? null,
       source: inboundChannel,
+      ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
       raw: rawBody as Record<string, unknown>,
     })
 

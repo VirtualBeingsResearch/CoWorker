@@ -1389,4 +1389,62 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(relayTestFail.status).toBe(400)
   })
+
+  it('saves POST /messages base64 attachments with repaired PDF extensions instead of .bin', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-rest-attach-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens: new CommunicationTokenRegistry({ primaryToken: 'tok', explicit: true }),
+    })
+
+    const pdfBytes = Buffer.from('%PDF-1.7\n%rest-test\n')
+    const res = await app.request('/messages', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer tok',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender_id: 'desktop-user',
+        content: 'please inspect',
+        attachments: [
+          {
+            filename: 'opaque.bin',
+            media_type: 'application/octet-stream',
+            data: pdfBytes.toString('base64'),
+          },
+        ],
+      }),
+    })
+    expect(res.status).toBe(200)
+    const drained = runtime.inboxWatcher.getPending()
+    expect(drained).toHaveLength(1)
+    const att = drained[0]!.attachments![0]!
+    expect(att.filename).toBe('opaque.pdf')
+    expect(att.media_type).toBe('application/pdf')
+    expect(att.saved_path.endsWith('_opaque.pdf')).toBe(true)
+    expect(readFileSync(att.saved_path)).toEqual(pdfBytes)
+  })
 })

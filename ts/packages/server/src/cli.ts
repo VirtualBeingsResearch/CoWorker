@@ -431,7 +431,10 @@ export async function createRuntimeFromConfig(
   })
 
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
-  const telegramManager = new TelegramChannelManager({ bots: telegramBots })
+  const telegramManager = new TelegramChannelManager({
+    dataDir: config.dataDir,
+    bots: telegramBots,
+  })
 
   const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
   const wecomManager = new WeComChannelManager({

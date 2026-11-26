@@ -6,6 +6,7 @@ import {
   type ConnectionSummary,
   type IncomingAttachment,
 } from '@coworker/core'
+import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -68,24 +69,6 @@ const FRAME_TTL_MS = 10 * 60 * 1000
 const MARKDOWN_MAX_BYTES = 20480
 const INLINE_BASE64_LIMIT = 10 * 1024 * 1024
 const LEGACY_CONTACTS_FILE = 'wecom_contacts.json'
-
-const MEDIA_TYPES_BY_EXT: Record<string, string> = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.mp4': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.avi': 'video/x-msvideo',
-  '.pdf': 'application/pdf',
-  '.txt': 'text/plain',
-  '.csv': 'text/csv',
-  '.md': 'text/markdown',
-  '.json': 'application/json',
-  '.xml': 'text/xml',
-  '.html': 'text/html',
-}
 
 export interface WeComBotEntry {
   enabled?: boolean
@@ -1105,74 +1088,91 @@ export class WeComChannelManager implements ChannelAdapter {
     body: Record<string, unknown>,
     timeoutMs = 30_000,
   ): Promise<IncomingAttachment[]> {
-    const msgtype = String(body['msgtype'] ?? '')
-    const msgId = String(body['msgid'] ?? 'wecom')
     const out: IncomingAttachment[] = []
 
-    const tryDownload = async (
-      mediaRec: Record<string, unknown>,
-      fallbackExt: string,
-      fallbackMime: string,
-      idxSuffix = '',
-    ) => {
-      const url = String(mediaRec['url'] ?? '').trim()
-      if (!url) return
-      const aeskey = typeof mediaRec['aeskey'] === 'string' ? mediaRec['aeskey'] : ''
-      try {
-        const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
-        if (!res.ok) return
-        let buf: Buffer = Buffer.from(await res.arrayBuffer())
-        if (aeskey) {
-          buf = decryptWeComFile(buf, aeskey)
+    const collectPayload = async (payload: Record<string, unknown>, suffix = '') => {
+      const msgtype = String(payload['msgtype'] ?? '')
+      const msgId = String(payload['msgid'] ?? body['msgid'] ?? 'wecom')
+
+      const tryDownload = async (
+        mediaRec: Record<string, unknown>,
+        fallbackExt: string,
+        fallbackMime: string,
+        idxSuffix = '',
+      ) => {
+        const url = String(mediaRec['url'] ?? '').trim()
+        if (!url) return
+        const aeskey = typeof mediaRec['aeskey'] === 'string' ? mediaRec['aeskey'] : ''
+        try {
+          const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+          if (!res.ok) return
+          const contentDisposition = res.headers.get('content-disposition')
+          const contentType = res.headers.get('content-type')
+          let buf: Buffer = Buffer.from(await res.arrayBuffer())
+          if (aeskey) {
+            buf = decryptWeComFile(buf, aeskey)
+          }
+          const rawPreferred = mediaRec['name'] ?? mediaRec['filename']
+          const preferredFilename =
+            typeof rawPreferred === 'string' && rawPreferred.trim() ? rawPreferred.trim() : null
+          const { filename, mediaType } = resolveAttachmentMeta({
+            buffer: buf,
+            preferredFilename,
+            contentDisposition,
+            contentType,
+            fallbackBasename: `${msgId}${suffix}${idxSuffix}`,
+            fallbackExt,
+            fallbackMime,
+          })
+          out.push(
+            saveInboundAttachment({
+              dataDir: this.options.dataDir,
+              buffer: buf,
+              filename,
+              mediaType,
+              inlineBase64LimitBytes: INLINE_BASE64_LIMIT,
+            }),
+          )
+        } catch {
+          // best-effort attachment download; text still proceeds
         }
-        const rawFilename = String(mediaRec['name'] ?? mediaRec['filename'] ?? `${msgId}${idxSuffix}.${fallbackExt}`)
-        const safeName = path.basename(rawFilename).replace(/[<>:"/\\|?*]/g, '_') || `attachment.${fallbackExt}`
-        const ext = path.extname(safeName).toLowerCase()
-        const mime = MEDIA_TYPES_BY_EXT[ext] ?? fallbackMime
-        const attachDir = path.join(this.options.dataDir, 'attachments')
-        mkdirSync(attachDir, { recursive: true })
-        const dest = path.join(attachDir, `${randomBytes(6).toString('hex')}_${safeName}`)
-        writeFileSync(dest, buf)
-        out.push({
-          filename: safeName,
-          media_type: mime,
-          saved_path: dest,
-          ...(buf.length <= INLINE_BASE64_LIMIT && mime.startsWith('image/')
-            ? { data: buf.toString('base64') }
-            : {}),
-        })
-      } catch {
-        // best-effort attachment download; text still proceeds
+      }
+
+      if (msgtype === 'image' || msgtype === 'file' || msgtype === 'video') {
+        const rec =
+          payload[msgtype] && typeof payload[msgtype] === 'object' && !Array.isArray(payload[msgtype])
+            ? (payload[msgtype] as Record<string, unknown>)
+            : null
+        if (rec) {
+          const ext = msgtype === 'image' ? 'jpg' : msgtype === 'video' ? 'mp4' : 'bin'
+          const mime =
+            msgtype === 'image'
+              ? 'image/jpeg'
+              : msgtype === 'video'
+                ? 'video/mp4'
+                : 'application/octet-stream'
+          await tryDownload(rec, ext, mime)
+        }
+      } else if (msgtype === 'mixed') {
+        const mixed =
+          payload['mixed'] && typeof payload['mixed'] === 'object' && !Array.isArray(payload['mixed'])
+            ? (payload['mixed'] as Record<string, unknown>)
+            : null
+        const items = Array.isArray(mixed?.['msg_item'])
+          ? (mixed['msg_item'] as Array<Record<string, unknown>>)
+          : []
+        for (let idx = 0; idx < items.length; idx += 1) {
+          const item = items[idx]
+          if (item?.['msgtype'] === 'image' && item['image'] && typeof item['image'] === 'object') {
+            await tryDownload(item['image'] as Record<string, unknown>, 'jpg', 'image/jpeg', `_${idx}`)
+          }
+        }
       }
     }
 
-    if (msgtype === 'image' || msgtype === 'file' || msgtype === 'video') {
-      const rec =
-        body[msgtype] && typeof body[msgtype] === 'object' && !Array.isArray(body[msgtype])
-          ? (body[msgtype] as Record<string, unknown>)
-          : null
-      if (rec) {
-        const ext = msgtype === 'image' ? 'jpg' : msgtype === 'video' ? 'mp4' : 'bin'
-        const mime =
-          msgtype === 'image'
-            ? 'image/jpeg'
-            : msgtype === 'video'
-              ? 'video/mp4'
-              : 'application/octet-stream'
-        await tryDownload(rec, ext, mime)
-      }
-    } else if (msgtype === 'mixed') {
-      const mixed =
-        body['mixed'] && typeof body['mixed'] === 'object' && !Array.isArray(body['mixed'])
-          ? (body['mixed'] as Record<string, unknown>)
-          : null
-      const items = Array.isArray(mixed?.['msg_item']) ? (mixed['msg_item'] as Array<Record<string, unknown>>) : []
-      for (let idx = 0; idx < items.length; idx += 1) {
-        const item = items[idx]
-        if (item?.['msgtype'] === 'image' && item['image'] && typeof item['image'] === 'object') {
-          await tryDownload(item['image'] as Record<string, unknown>, 'jpg', 'image/jpeg', `_${idx}`)
-        }
-      }
+    await collectPayload(body)
+    if (body['quote'] && typeof body['quote'] === 'object' && !Array.isArray(body['quote'])) {
+      await collectPayload(body['quote'] as Record<string, unknown>, '_quote')
     }
 
     return out

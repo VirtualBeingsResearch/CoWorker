@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -13,7 +13,10 @@ import {
   decryptWeixinMedia,
   encryptWeixinMedia,
   OpenAIChannel,
+  parseContentDispositionFilename,
   renderWeixinLoginQr,
+  resolveAttachmentMeta,
+  sniffMediaFromBuffer,
   splitWeComMarkdown,
   TelegramChannel,
   TelegramChannelManager,
@@ -778,6 +781,261 @@ describe('@coworker/channels', () => {
 
       ac.abort()
       await mgr.stop()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves PDF/media extensions via Content-Disposition and magic-byte sniffing across WeCom, Weixin, and Telegram', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-inbound-media-'))
+    try {
+      // 1) Pure helper checks
+      expect(
+        parseContentDispositionFilename("attachment; filename*=UTF-8''%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.pdf"),
+      ).toBe('测试报告.pdf')
+      expect(parseContentDispositionFilename('inline; filename="quarterly report.pdf"')).toBe(
+        'quarterly report.pdf',
+      )
+
+      const pdfBytes = Buffer.from('%PDF-1.4\n%fake-pdf\n')
+      const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1])
+      expect(sniffMediaFromBuffer(pdfBytes)).toEqual({ mime: 'application/pdf', ext: '.pdf' })
+      expect(sniffMediaFromBuffer(pngBytes)).toEqual({ mime: 'image/png', ext: '.png' })
+
+      const repaired = resolveAttachmentMeta({
+        buffer: pdfBytes,
+        preferredFilename: '1662214fd1fdbfa45df8bbe53f61d7dc.bin',
+        fallbackBasename: 'msg1',
+        fallbackExt: 'bin',
+        fallbackMime: 'application/octet-stream',
+      })
+      expect(repaired).toEqual({
+        filename: '1662214fd1fdbfa45df8bbe53f61d7dc.pdf',
+        mediaType: 'application/pdf',
+      })
+
+      // 2) WeCom inbound PDF with UTF-8 Content-Disposition + headless PDF without filename
+      const listeners = new Map<string, Array<(evt: unknown) => void>>()
+      const emit = (type: string, evt: unknown) => {
+        for (const fn of listeners.get(type) ?? []) fn(evt)
+      }
+      const wecomInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string; data?: string | null }> }> = []
+      const wecomMgr = new WeComChannelManager({
+        dataDir: tmp,
+        bots: { default: { enabled: true, bot_id: 'bot1', secret: 'sec1' } },
+        createWebSocket: () => ({
+          readyState: 1,
+          addEventListener(type, listener) {
+            const list = listeners.get(type) ?? []
+            list.push(listener)
+            listeners.set(type, list)
+            if (type === 'open') queueMicrotask(() => listener(undefined))
+          },
+          send(raw) {
+            const f = JSON.parse(raw) as { headers?: { req_id?: string } }
+            queueMicrotask(() => {
+              emit('message', { data: JSON.stringify({ headers: { req_id: f.headers?.req_id }, errcode: 0 }) })
+            })
+          },
+          close() {},
+        }),
+        fetchImpl: (async (url: string | URL) => {
+          const u = String(url)
+          if (u.includes('with-cd')) {
+            return new Response(pdfBytes, {
+              status: 200,
+              headers: {
+                'content-disposition': "attachment; filename*=UTF-8''%E5%90%88%E5%90%8C.pdf",
+                'content-type': 'application/octet-stream',
+              },
+            })
+          }
+          return new Response(pdfBytes, {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+          })
+        }) as typeof fetch,
+      })
+      const ac = new AbortController()
+      await wecomMgr.start(async (m) => {
+        wecomInbound.push(m)
+      }, ac.signal)
+      await new Promise((r) => setTimeout(r, 20))
+
+      emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'r1' },
+          body: {
+            msgid: 'msg_pdf_cd',
+            chattype: 'single',
+            from: { userid: 'u1' },
+            msgtype: 'file',
+            file: { url: 'https://wecom.invalid/with-cd' },
+          },
+        }),
+      })
+      emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'r2' },
+          body: {
+            msgid: 'msg_pdf_no_cd',
+            chattype: 'single',
+            from: { userid: 'u1' },
+            msgtype: 'file',
+            file: { url: 'https://wecom.invalid/no-cd' },
+          },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 40))
+
+      expect(wecomInbound).toHaveLength(2)
+      const att1 = wecomInbound[0]!.attachments![0]!
+      expect(att1.filename).toBe('合同.pdf')
+      expect(att1.media_type).toBe('application/pdf')
+      expect(att1.saved_path.endsWith('_合同.pdf')).toBe(true)
+      expect(att1.data).toBe(pdfBytes.toString('base64'))
+      expect(existsSync(att1.saved_path)).toBe(true)
+
+      const att2 = wecomInbound[1]!.attachments![0]!
+      expect(att2.filename).toBe('msg_pdf_no_cd.pdf')
+      expect(att2.media_type).toBe('application/pdf')
+      expect(att2.saved_path.endsWith('.pdf')).toBe(true)
+
+      // 3) Weixin encrypted CDN PDF & PNG download
+      const memDir = path.join(tmp, 'memory')
+      mkdirSync(memDir, { recursive: true })
+      writeFileSync(
+        path.join(memDir, 'weixin_connections.json'),
+        JSON.stringify({
+          connections: [
+            {
+              bot_instance_id: 'wx1',
+              token: 'tok',
+              base_url: 'https://ilink.invalid',
+              weixin_user_id: 'wxuser',
+              display_name: 'wx',
+              enabled: true,
+            },
+          ],
+        }),
+      )
+      const aesKey = randomBytes(16)
+      const mediaAesKeyB64 = Buffer.from(aesKey.toString('hex'), 'ascii').toString('base64')
+      const encPdf = encryptWeixinMedia(pdfBytes, aesKey)
+      let pollCount = 0
+      const wxInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string }> }> = []
+      const wxMgr = new WeixinChannelManager({
+        dataDir: tmp,
+        enabled: true,
+        fetchImpl: (async (url: string | URL) => {
+          const u = String(url)
+          if (u.includes('/ilink/bot/getupdates')) {
+            pollCount += 1
+            if (pollCount === 1) {
+              return new Response(
+                JSON.stringify({
+                  get_updates_buf: 'cur1',
+                  msgs: [
+                    {
+                      message_id: 'wxm1',
+                      message_type: 1,
+                      from_user_id: 'wxuser',
+                      context_token: 'ct1',
+                      item_list: [
+                        {
+                          type: 4,
+                          file_item: {
+                            file_name: 'report.pdf',
+                            media: {
+                              encrypt_query_param: 'eqp_pdf',
+                              aes_key: mediaAesKeyB64,
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                }),
+                { status: 200 },
+              )
+            }
+            await new Promise((r) => setTimeout(r, 150))
+            return new Response(JSON.stringify({ msgs: [] }), { status: 200 })
+          }
+          if (u.includes('encrypted_query_param=eqp_pdf')) {
+            return new Response(encPdf, { status: 200 })
+          }
+          return new Response('', { status: 404 })
+        }) as typeof fetch,
+      })
+      const wxAc = new AbortController()
+      await wxMgr.start(async (m) => {
+        wxInbound.push(m)
+      }, wxAc.signal)
+      await new Promise((r) => setTimeout(r, 50))
+      wxAc.abort()
+      await wxMgr.stop()
+
+      expect(wxInbound).toHaveLength(1)
+      expect(wxInbound[0]!.attachments![0]!.filename).toBe('report.pdf')
+      expect(wxInbound[0]!.attachments![0]!.media_type).toBe('application/pdf')
+      expect(readFileSync(wxInbound[0]!.attachments![0]!.saved_path)).toEqual(pdfBytes)
+
+      // 4) Telegram inbound document PDF without .pdf suffix on remote path
+      let tgHandler: ((ctx: unknown) => Promise<void> | void) | null = null
+      const tgInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string }> }> = []
+      const tgMgr = new TelegramChannelManager({
+        dataDir: tmp,
+        bots: { default: { enabled: true, bot_token: 'tg_tok', api_base_url: 'https://tg.invalid' } },
+        fetchImpl: (async () =>
+          new Response(pdfBytes, {
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+          })) as typeof fetch,
+        createBot: () => ({
+          on(_filter, h) {
+            tgHandler = h as (ctx: unknown) => Promise<void> | void
+          },
+          api: {
+            async sendMessage() {
+              return { message_id: 1 }
+            },
+            async getFile() {
+              return { file_path: 'documents/file_42' }
+            },
+          },
+          start() {},
+          stop() {},
+        }),
+      })
+      const tgAc = new AbortController()
+      await tgMgr.start(async (m) => {
+        tgInbound.push(m)
+      }, tgAc.signal)
+      await tgHandler!({
+        chat: { id: 1001, type: 'private' },
+        from: { id: 1001 },
+        message: {
+          caption: 'check pdf',
+          document: {
+            file_id: 'f1',
+            file_unique_id: 'u_pdf',
+            mime_type: 'application/pdf',
+          },
+        },
+      })
+      await tgMgr.stop()
+      tgAc.abort()
+
+      expect(tgInbound).toHaveLength(1)
+      expect(tgInbound[0]!.attachments![0]!.filename).toBe('telegram-document-u_pdf.pdf')
+      expect(tgInbound[0]!.attachments![0]!.media_type).toBe('application/pdf')
+      expect(tgInbound[0]!.attachments![0]!.saved_path.endsWith('.pdf')).toBe(true)
+
+      ac.abort()
+      await wecomMgr.stop()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

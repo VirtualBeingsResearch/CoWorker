@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr, type ConnectionSummary } from '@coworker/core'
+import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import { renderQrSvgDataUrl } from './qrSvg.js'
+import { decryptWeixinMedia, resolveWeixinMediaKey } from './weixinMedia.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -12,6 +14,7 @@ import type {
 } from './types.js'
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
+const DEFAULT_CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'
 const DEFAULT_BOT_TYPE = '3'
 const CHANNEL_VERSION = '0.4.9'
 const CLIENT_VERSION = (0 << 16) | (4 << 8) | 9
@@ -365,6 +368,113 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
   }
 
+  private async collectInboundAttachments(
+    msg: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<IncomingAttachment[]> {
+    const items = Array.isArray(msg['item_list']) ? msg['item_list'] : []
+    const out: IncomingAttachment[] = []
+    const maxBytes = this.maxDownloadMb * 1024 * 1024
+    const timeoutMs = Math.max(10_000, this.uploadTimeoutSeconds * 1000)
+
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const rawItem = items[idx]
+      if (!rawItem || typeof rawItem !== 'object') continue
+      const item = rawItem as Record<string, unknown>
+      const itemType = Number(item['type'] ?? 0)
+      if (
+        itemType !== IMAGE_ITEM_TYPE &&
+        itemType !== FILE_ITEM_TYPE &&
+        itemType !== VIDEO_ITEM_TYPE
+      ) {
+        continue
+      }
+
+      const itemKey =
+        itemType === IMAGE_ITEM_TYPE
+          ? 'image_item'
+          : itemType === FILE_ITEM_TYPE
+            ? 'file_item'
+            : 'video_item'
+      const payload =
+        item[itemKey] && typeof item[itemKey] === 'object'
+          ? (item[itemKey] as Record<string, unknown>)
+          : {}
+      const media =
+        payload['media'] && typeof payload['media'] === 'object'
+          ? (payload['media'] as Record<string, unknown>)
+          : {}
+
+      const encryptQueryParam = String(media['encrypt_query_param'] ?? '').trim()
+      const fullUrl = String(media['full_url'] ?? '').trim()
+      if (!encryptQueryParam && !fullUrl) continue
+
+      const aeskeyHex = typeof payload['aeskey'] === 'string' ? payload['aeskey'] : null
+      const mediaAesKey = typeof media['aes_key'] === 'string' ? media['aes_key'] : null
+      if ((itemType === FILE_ITEM_TYPE || itemType === VIDEO_ITEM_TYPE) && !mediaAesKey?.trim()) {
+        continue
+      }
+
+      const url = fullUrl
+        ? fullUrl
+        : `${DEFAULT_CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(encryptQueryParam)}`
+
+      try {
+        const res = await this.fetchImpl(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        })
+        if (!res.ok) continue
+        const declaredLen = Number(res.headers.get('content-length') ?? '')
+        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) continue
+        const rawBuf = Buffer.from(await res.arrayBuffer())
+        if (rawBuf.byteLength > maxBytes) continue
+
+        const key = resolveWeixinMediaKey(aeskeyHex, mediaAesKey)
+        const buf = key ? decryptWeixinMedia(rawBuf, key) : rawBuf
+        const msgId = String(msg['message_id'] ?? msg['msg_id'] ?? randomBytes(4).toString('hex'))
+        const preferredFilename =
+          itemType === FILE_ITEM_TYPE && typeof payload['file_name'] === 'string'
+            ? payload['file_name']
+            : null
+        const fallbackBasename =
+          itemType === IMAGE_ITEM_TYPE
+            ? `weixin-image-${msgId}`
+            : itemType === VIDEO_ITEM_TYPE
+              ? `weixin-video-${msgId}`
+              : `weixin-file-${msgId}`
+        const fallbackExt =
+          itemType === IMAGE_ITEM_TYPE ? 'jpg' : itemType === VIDEO_ITEM_TYPE ? 'mp4' : 'bin'
+        const fallbackMime =
+          itemType === IMAGE_ITEM_TYPE
+            ? 'image/jpeg'
+            : itemType === VIDEO_ITEM_TYPE
+              ? 'video/mp4'
+              : 'application/octet-stream'
+
+        const { filename, mediaType } = resolveAttachmentMeta({
+          buffer: buf,
+          preferredFilename,
+          contentDisposition: res.headers.get('content-disposition'),
+          contentType: res.headers.get('content-type'),
+          fallbackBasename,
+          fallbackExt,
+          fallbackMime,
+        })
+        out.push(
+          saveInboundAttachment({
+            dataDir: path.dirname(path.dirname(this.connectionsPath)),
+            buffer: buf,
+            filename,
+            mediaType,
+          }),
+        )
+      } catch {
+        // best-effort attachment download; text still proceeds
+      }
+    }
+    return out
+  }
+
   private async runAccountPoller(
     conn: WeixinConnectionRecord,
     signal: AbortSignal,
@@ -412,11 +522,13 @@ export class WeixinChannelManager implements ChannelAdapter {
           const participantId = `weixin:${conn.bot_instance_id}`
           this.lastReceivedAt.set(participantId, new Date().toISOString())
           const text = extractMessageText(msg)
+          const attachments = await this.collectInboundAttachments(msg, signal)
           await this.onInbound?.({
             channel: this.name,
             participant_id: participantId,
             conversation_id: null,
             content: text,
+            ...(attachments.length > 0 ? { attachments } : {}),
             metadata: {
               from_user_id: fromUserId,
               bot_instance_id: conn.bot_instance_id,

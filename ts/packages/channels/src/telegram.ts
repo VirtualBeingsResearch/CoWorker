@@ -1,5 +1,7 @@
+import path from 'node:path'
 import { Bot } from 'grammy'
-import { tr, type ConnectionSummary } from '@coworker/core'
+import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -26,6 +28,7 @@ export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): s
 
 export interface TelegramChannelOptions {
   botToken: string
+  dataDir?: string
   instanceId?: string
   displayName?: string
   apiBaseUrl?: string
@@ -34,17 +37,39 @@ export interface TelegramChannelOptions {
   maxUploadMb?: number
   uploadTimeoutSeconds?: number
   pollTimeoutSeconds?: number
+  fetchImpl?: typeof fetch
   /** Optional custom bot factory for tests / custom API root. */
   createBot?: (token: string) => TelegramBotLike
 }
 
+export interface TelegramFilePayload {
+  file_id: string
+  file_unique_id?: string
+  file_name?: string
+  mime_type?: string
+  file_size?: number
+}
+
+export interface TelegramMessageLike {
+  text?: string
+  caption?: string
+  message_thread_id?: number
+  photo?: TelegramFilePayload[]
+  animation?: TelegramFilePayload
+  video?: TelegramFilePayload
+  video_note?: TelegramFilePayload
+  audio?: TelegramFilePayload
+  voice?: TelegramFilePayload
+  document?: TelegramFilePayload
+}
+
 export interface TelegramBotLike {
   on(
-    filter: 'message:text',
+    filter: 'message' | 'message:text',
     handler: (ctx: {
       chat: { id: number; type?: string; title?: string; username?: string }
       from?: { id: number; first_name?: string; username?: string }
-      message: { text: string; message_thread_id?: number }
+      message: TelegramMessageLike
     }) => Promise<void> | void,
   ): void
   api: {
@@ -56,6 +81,7 @@ export interface TelegramBotLike {
       other?: Record<string, unknown>,
     ): Promise<unknown>
     deleteMessage?(chatId: number | string, messageId: number): Promise<unknown>
+    getFile?(fileId: string): Promise<{ file_path?: string; file_size?: number }>
   }
   start(options?: { onStart?: () => void }): Promise<void> | void
   stop(): Promise<void> | void
@@ -148,7 +174,7 @@ export class TelegramChannel implements ChannelAdapter {
       (new Bot(this.options.botToken, clientCfg) as unknown as TelegramBotLike)
     this.bot = bot
 
-    bot.on('message:text', async (ctx) => {
+    bot.on('message', async (ctx) => {
       const chatId = String(ctx.chat.id)
       const participantId = `tg:${this.instanceId}:${chatId}`
       const threadId = ctx.message.message_thread_id
@@ -169,11 +195,21 @@ export class TelegramChannel implements ChannelAdapter {
         })
       }
 
+      const attachments = await this.collectMessageAttachments(bot, ctx.message, signal)
+      const text = String(ctx.message.text ?? ctx.message.caption ?? '')
+      const content =
+        text ||
+        (attachments.length > 0
+          ? attachments.map((a) => `[${a.filename}]`).join(' ')
+          : '')
+      if (!content && attachments.length === 0) return
+
       await onInbound({
         channel: this.name,
         participant_id: participantId,
         conversation_id: threadId !== undefined ? String(threadId) : null,
-        content: ctx.message.text,
+        content,
+        ...(attachments.length > 0 ? { attachments } : {}),
         metadata: { from_id: ctx.from?.id, instance_id: this.instanceId },
       })
     })
@@ -195,6 +231,69 @@ export class TelegramChannel implements ChannelAdapter {
     this.running = false
     await this.bot?.stop()
     this.bot = null
+  }
+
+  private async collectMessageAttachments(
+    bot: TelegramBotLike,
+    message: TelegramMessageLike,
+    signal: AbortSignal,
+  ): Promise<IncomingAttachment[]> {
+    const picked = pickTelegramMedia(message)
+    if (!picked || !bot.api.getFile) return []
+
+    const maxBytes = (this.options.maxDownloadMb ?? 20) * 1024 * 1024
+    if (typeof picked.fileSize === 'number' && picked.fileSize > maxBytes) {
+      return []
+    }
+
+    try {
+      const fileInfo = await bot.api.getFile(picked.fileId)
+      const filePath = String(fileInfo?.file_path ?? '').trim()
+      if (!filePath) return []
+      if (typeof fileInfo.file_size === 'number' && fileInfo.file_size > maxBytes) {
+        return []
+      }
+      const baseRoot = (this.options.apiBaseUrl?.trim() || 'https://api.telegram.org').replace(/\/+$/, '')
+      const fileUrl = `${baseRoot}/file/bot${this.options.botToken}/${filePath.replace(/^\/+/, '')}`
+      const fetchFn = this.options.fetchImpl ?? globalThis.fetch
+      const timeoutMs = Math.max(10_000, (this.options.uploadTimeoutSeconds ?? 60) * 1000)
+      const res = await fetchFn(fileUrl, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+      })
+      if (!res.ok) return []
+      const declaredLen = Number(res.headers.get('content-length') ?? '')
+      if (Number.isFinite(declaredLen) && declaredLen > maxBytes) return []
+      const buf = Buffer.from(await res.arrayBuffer())
+      if (buf.byteLength > maxBytes) return []
+
+      const remoteBasename = path.posix.basename(filePath)
+      const remoteExt = path.extname(remoteBasename).toLowerCase()
+      const preferredFilename =
+        picked.fileName?.trim() ||
+        (remoteBasename && remoteExt && remoteExt !== '.bin' ? remoteBasename : null)
+
+      const { filename, mediaType } = resolveAttachmentMeta({
+        buffer: buf,
+        preferredFilename,
+        contentDisposition: res.headers.get('content-disposition'),
+        contentType: res.headers.get('content-type'),
+        fallbackBasename: `telegram-${picked.kind}-${picked.uniqueId}`,
+        fallbackExt: picked.fallbackExt,
+        fallbackMime: picked.fallbackMime,
+      })
+
+      const dataDir = this.options.dataDir ?? path.resolve('data')
+      return [
+        saveInboundAttachment({
+          dataDir,
+          buffer: buf,
+          filename,
+          mediaType,
+        }),
+      ]
+    } catch {
+      return []
+    }
   }
 
   private parseChatId(participantId: string): string {
@@ -367,4 +466,54 @@ export class TelegramChannel implements ChannelAdapter {
       },
     }
   }
+}
+
+function pickTelegramMedia(message: TelegramMessageLike): {
+  kind: string
+  fileId: string
+  uniqueId: string
+  fileName?: string
+  fileSize?: number
+  fallbackMime: string
+  fallbackExt: string
+} | null {
+  if (Array.isArray(message.photo) && message.photo.length > 0) {
+    const largest = message.photo[message.photo.length - 1]
+    if (largest?.file_id) {
+      return {
+        kind: 'photo',
+        fileId: largest.file_id,
+        uniqueId: largest.file_unique_id || largest.file_id,
+        fileSize: largest.file_size,
+        fallbackMime: 'image/jpeg',
+        fallbackExt: '.jpg',
+      }
+    }
+  }
+  const candidates: Array<{
+    key: 'animation' | 'video' | 'video_note' | 'audio' | 'voice' | 'document'
+    mime: string
+    ext: string
+  }> = [
+    { key: 'animation', mime: 'video/mp4', ext: '.mp4' },
+    { key: 'video', mime: 'video/mp4', ext: '.mp4' },
+    { key: 'video_note', mime: 'video/mp4', ext: '.mp4' },
+    { key: 'audio', mime: 'audio/mpeg', ext: '.mp3' },
+    { key: 'voice', mime: 'audio/ogg', ext: '.ogg' },
+    { key: 'document', mime: 'application/octet-stream', ext: '.bin' },
+  ]
+  for (const spec of candidates) {
+    const payload = message[spec.key]
+    if (!payload?.file_id) continue
+    return {
+      kind: spec.key,
+      fileId: payload.file_id,
+      uniqueId: payload.file_unique_id || payload.file_id,
+      fileName: payload.file_name,
+      fileSize: payload.file_size,
+      fallbackMime: payload.mime_type || spec.mime,
+      fallbackExt: spec.ext,
+    }
+  }
+  return null
 }

@@ -23,8 +23,10 @@ export interface TelegramBotEntry {
 }
 
 export interface TelegramChannelManagerOptions {
+  dataDir?: string
   bots?: Record<string, TelegramBotEntry>
   createBot?: (token: string, instanceId: string) => TelegramBotLike
+  fetchImpl?: typeof fetch
 }
 
 interface ManagedBotInstance {
@@ -58,7 +60,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   private started = false
   private readonly createBot?: (token: string, instanceId: string) => TelegramBotLike
 
-  constructor(options: TelegramChannelManagerOptions = {}) {
+  constructor(private readonly options: TelegramChannelManagerOptions = {}) {
     this.createBot = options.createBot
     this.configuredBots = normalizeBotMap(options.bots ?? {})
   }
@@ -95,6 +97,7 @@ export class TelegramChannelManager implements ChannelAdapter {
     this.rootSignal?.addEventListener('abort', onRootAbort, { once: true })
     const channel = new TelegramChannel({
       botToken,
+      dataDir: this.options.dataDir,
       instanceId,
       displayName,
       apiBaseUrl,
@@ -103,6 +106,7 @@ export class TelegramChannelManager implements ChannelAdapter {
       maxUploadMb,
       uploadTimeoutSeconds,
       pollTimeoutSeconds,
+      fetchImpl: this.options.fetchImpl,
       createBot: this.createBot ? (token) => this.createBot!(token, instanceId) : undefined,
     })
     await channel.start(this.inboundHandler, controller.signal)
