@@ -5,17 +5,21 @@ import { describe, expect, it } from 'vitest'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
+  AnthropicProvider,
   Brain,
   CommunicationTokenRegistry,
   createCommunicateTools,
   createFileTools,
   createMemoryTools,
+  foldLegacyWeComConfig,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  mergeConfigLayers,
   MockLLMProvider,
   parseDotEnv,
   ShortTermMemory,
+  sparseAdminOverrides,
   ToolRegistry,
   type CommunicateDispatchRequest,
 } from '../src/index.js'
@@ -268,20 +272,29 @@ describe('@coworker/core', () => {
       expect(parsed['JSON_ARR']).toBe('["a","b"]')
       expect(parsed['PLAIN']).toBe('123')
 
-      const ignoredEnv: NodeJS.ProcessEnv = { COWORKER_IGNORE_DOTENV: '1' }
+      const ignoredEnv: NodeJS.ProcessEnv = { COWORKER_IGNORE_DOTENV: 'true' }
       expect(loadDotEnvFile(envPath, ignoredEnv)).toBe(false)
       expect(ignoredEnv['I18N__LOCALE']).toBeUndefined()
 
-      const loadedEnv: NodeJS.ProcessEnv = { LLM__DEFAULT_MODEL: 'override-model' }
+      // Python-aligned precedence: .env overrides existing OS env vars
+      const loadedEnv: NodeJS.ProcessEnv = {
+        LLM__DEFAULT_MODEL: 'stale-os-env-model',
+        SHELL_ONLY_VAR: 'keep-me',
+      }
       expect(loadDotEnvFile(envPath, loadedEnv)).toBe(true)
-      // Process env wins over .env
-      expect(loadedEnv['LLM__DEFAULT_MODEL']).toBe('override-model')
+      expect(loadedEnv['LLM__DEFAULT_MODEL']).toBe('deepseek-chat')
+      expect(loadedEnv['SHELL_ONLY_VAR']).toBe('keep-me')
 
       const cfg = loadConfig(loadedEnv)
       expect(cfg.locale).toBe('en')
       expect(cfg.api.corsOrigins).toEqual(['http://localhost:8000', 'http://127.0.0.1:8000'])
       expect(cfg.memory.shortTermMaxTokens).toBe(64000)
       expect(cfg.agent.idleSleepSeconds).toBe(45)
+      expect(cfg.weixin.enabled).toBe(true)
+      expect(cfg.weixin.maxDownloadMb).toBe(200)
+      expect(cfg.memory.compressRatio).toBe(0.3)
+      expect(cfg.memory.contextBudgetWarnThreshold).toBe(0.19)
+      expect(cfg.llm.visionThinking).toBe(true)
 
       const providers = loadExternalProviders(loadedEnv, path.join(tmpDir, 'missing-providers.json'))
       expect(providers).toHaveLength(1)
@@ -289,10 +302,115 @@ describe('@coworker/core', () => {
         name: 'deepseek',
         type: 'deepseek',
         apiKey: 'sk-ds-1234',
-        defaultModel: 'override-model',
+        defaultModel: 'deepseek-chat',
       })
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reconciles WeCom legacy layers, sparsifies admin overrides, and calls native AnthropicProvider', async () => {
+    const baseWecom = foldLegacyWeComConfig({
+      enabled: true,
+      bot_id: 'bot-1',
+      secret: 'sec-1',
+      ws_url: '',
+      bots: {},
+    })
+    const merged = mergeConfigLayers(
+      { wecom: baseWecom, agent: { idle_sleep_seconds: 30, passive_mode: false } },
+      { wecom: { bots: { default: { enabled: true, bot_id: 'bot-1', secret: '' }, corp2: { enabled: true, bot_id: 'bot-2', secret: 'sec-2' } } }, agent: { idle_sleep_seconds: 30, passive_mode: true } },
+    )
+    const bots = (merged['wecom'] as Record<string, unknown>)['bots'] as Record<string, Record<string, unknown>>
+    expect(bots['default']?.['secret']).toBe('sec-1')
+    expect(bots['corp2']?.['bot_id']).toBe('bot-2')
+
+    const sparse = sparseAdminOverrides(
+      {
+        agent: { idle_sleep_seconds: 30, passive_mode: true },
+        telegram: {
+          bots: {
+            default: { enabled: true, bot_token: 'tok-1' },
+            extra: { enabled: true, bot_token: 'tok-2' },
+          },
+        },
+      },
+      {
+        agent: { idle_sleep_seconds: 30, passive_mode: false },
+        telegram: { bots: { default: { enabled: true, bot_token: 'tok-1' } } },
+      },
+    )
+    expect(sparse['agent']).toEqual({ passive_mode: true })
+    // Atomic bot map must keep equal siblings (default) alongside changed ones (extra)
+    expect(sparse['telegram']).toEqual({
+      bots: {
+        default: { enabled: true, bot_token: 'tok-1' },
+        extra: { enabled: true, bot_token: 'tok-2' },
+      },
+    })
+
+    let capturedUrl = ''
+    let capturedBody: Record<string, unknown> = {}
+    const provider = new AnthropicProvider({
+      name: 'claude',
+      apiKey: 'sk-ant-test',
+      defaultModel: 'claude-sonnet-4-6',
+      fetchImpl: async (url, init) => {
+        capturedUrl = String(url)
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        return new Response(
+          JSON.stringify({
+            model: 'claude-sonnet-4-6',
+            stop_reason: 'tool_use',
+            content: [
+              { type: 'thinking', thinking: 'hmm' },
+              { type: 'text', text: 'calling tool' },
+              { type: 'tool_use', id: 'tu_1', name: 'breathe', input: {} },
+            ],
+            usage: { input_tokens: 15, output_tokens: 7, cache_read_input_tokens: 10 },
+          }),
+          { status: 200 },
+        )
+      },
+    })
+    const res = await provider.complete({
+      systemPrompt: 'SYS',
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'tc0', type: 'function', function: { name: 'get_context', arguments: '{}' } }],
+        },
+        { role: 'tool', content: 'ok', tool_call_id: 'tc0' },
+      ],
+      tools: [{ name: 'breathe', description: 'rest', parameters: { type: 'object', properties: {} } }],
+      thinkingEffort: 'high',
+    })
+    expect(capturedUrl).toBe('https://api.anthropic.com/v1/messages')
+    expect(capturedBody['thinking']).toEqual({ type: 'adaptive' })
+    expect(capturedBody['output_config']).toEqual({ effort: 'high' })
+    expect(res.reasoningContent).toBe('hmm')
+    expect(res.toolCalls[0]).toEqual({ id: 'tu_1', name: 'breathe', arguments: {} })
+    expect(res.usage).toEqual({ input_tokens: 15, output_tokens: 7, cached_tokens: 10 })
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-brain-cfg-'))
+    try {
+      const runtimeCfg = path.join(tmp, 'model_runtime_config.json')
+      writeFileSync(
+        runtimeCfg,
+        JSON.stringify({ provider: 'claude', model: 'claude-opus-4-7', thinking_effort: 'medium' }),
+        'utf8',
+      )
+      const brain = new Brain()
+      brain.registerProvider(provider)
+      brain.setMaxTokens(16384)
+      expect(brain.getMaxTokens()).toBe(16384)
+      expect(brain.loadRuntimeModelConfigFile(runtimeCfg)).toBe(true)
+      expect(brain.currentModel).toBe('claude-opus-4-7')
+      expect(brain.modelConfigSnapshot().thinking_effort).toBe('medium')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

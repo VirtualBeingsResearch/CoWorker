@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import os from 'node:os'
@@ -5,7 +6,11 @@ import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { ChannelRegistry, OpenAIChannel } from '@coworker/channels'
+import {
+  ChannelRegistry,
+  OpenAIChannel,
+  TelegramChannelManager,
+} from '@coworker/channels'
 import {
   AgentRuntime,
   Brain,
@@ -288,5 +293,150 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const boot = (await okAuth.json()) as { setup_required: boolean; profile: string }
     expect(boot.setup_required).toBe(true)
     expect(boot.profile).toBe('desktop')
+  })
+
+  it('serves all 14 admin config groups, persists sparse overrides, preserves secrets, and hot-reloads runtime', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-admin-cfg-'))
+    const dataDir = path.join(tmp, 'data')
+    const prevTgEnv = process.env['TELEGRAM__BOT_TOKEN']
+    process.env['TELEGRAM__BOT_TOKEN'] = 'env-tg-secret-9999'
+    const config = loadConfig({
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_DATA_DIR: dataDir,
+      TELEGRAM__BOT_TOKEN: 'env-tg-secret-9999',
+    })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const brain = new Brain()
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({ brain, memory })
+    const channels = new ChannelRegistry()
+    const openaiChannel = new OpenAIChannel()
+    const telegramManager = new TelegramChannelManager()
+    channels.register(openaiChannel)
+    channels.register(telegramManager)
+    const tokens = new CommunicationTokenRegistry({ primaryToken: 'init-tok' })
+    let updatedSearchProvider = ''
+
+    const app = createApp({
+      config,
+      runtime,
+      tokens,
+      channels,
+      openaiChannel,
+      telegramManager,
+      onWebSearchChange: (next) => {
+        updatedSearchProvider = next.provider ?? ''
+      },
+    })
+    const server = await new Promise<Server>((resolve) => {
+      const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
+        resolve(s as unknown as Server)
+      })
+    })
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    cleanups.push(async () => {
+      if (prevTgEnv === undefined) delete process.env['TELEGRAM__BOT_TOKEN']
+      else process.env['TELEGRAM__BOT_TOKEN'] = prevTgEnv
+      server.close()
+      runtime.close()
+      await memory.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const getRes = await fetch(`${baseUrl}/api/admin/config`)
+    expect(getRes.status).toBe(200)
+    const snap = (await getRes.json()) as {
+      config: Record<string, unknown>
+      secret_status: Record<string, { configured: boolean; last4: string }>
+    }
+    expect(Object.keys(snap.config)).toEqual(
+      expect.arrayContaining([
+        'llm',
+        'i18n',
+        'memory',
+        'agent',
+        'web_search',
+        'api',
+        'relay',
+        'tunnel',
+        'telegram',
+        'wecom',
+        'weixin',
+        'channel_access',
+        'desktop_updates',
+        'admin',
+      ]),
+    )
+    expect(snap.secret_status['telegram.bots.default.bot_token']).toEqual({
+      configured: true,
+      last4: '9999',
+    })
+
+    // Patch runtime-reloadable fields while submitting masked empty telegram bot_token
+    const patchRes = await fetch(`${baseUrl}/api/admin/config`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        changes: {
+          llm: { max_tokens: 16384 },
+          agent: { idle_sleep_seconds: 30, paused: true },
+          api: { compat_timeout_seconds: 90, communication_token: '' },
+          web_search: { provider: 'tavily' },
+          channel_access: { telegram: { inbound_allow: ['tg:default:42'] } },
+          telegram: {
+            bots: {
+              default: { enabled: true, display_name: 'MyRenamedBot', bot_token: '' },
+            },
+          },
+        },
+        secrets: {
+          'api.communication_token': 'new-comm-secret',
+        },
+      }),
+    })
+    expect(patchRes.status).toBe(200)
+    const patched = (await patchRes.json()) as {
+      pending_restart: boolean
+      applied_now: string[]
+      overrides: Record<string, Record<string, unknown>>
+    }
+    expect(patched.pending_restart).toBe(false)
+    expect(patched.applied_now).toEqual(
+      expect.arrayContaining([
+        'llm.max_tokens',
+        'agent.paused',
+        'api.compat_timeout_seconds',
+        'api.communication_token',
+        'channel_access',
+        'web_search',
+        'telegram',
+      ]),
+    )
+    // Hot-applied effects in running instances
+    expect(brain.getMaxTokens()).toBe(16384)
+    expect(runtime.state.paused).toBe(true)
+    expect(openaiChannel.timeoutMs).toBe(90_000)
+    expect(tokens.matches('Bearer new-comm-secret')).toBe(true)
+    expect(updatedSearchProvider).toBe('tavily')
+    expect(channels.access.allows('telegram', 'inbound', 'tg:default:42')).toBe(true)
+    expect(channels.access.allows('telegram', 'inbound', 'tg:default:99')).toBe(false)
+
+    // Sparse persistence: unchanged agent.idle_sleep_seconds=30 omitted; env bot_token NOT copied to file
+    const savedRaw = JSON.parse(readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8')) as Record<
+      string,
+      Record<string, unknown>
+    >
+    expect(savedRaw['agent']).toEqual({ paused: true })
+    const savedTgDefault = (savedRaw['telegram']?.['bots'] as Record<string, Record<string, unknown>>)[
+      'default'
+    ]
+    expect(savedTgDefault?.['display_name']).toBe('MyRenamedBot')
+    expect(savedTgDefault?.['bot_token']).toBeUndefined()
   })
 })

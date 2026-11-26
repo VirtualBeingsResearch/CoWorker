@@ -21,7 +21,7 @@ export interface ExternalProviderSpec {
 
 export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
-  anthropic: 'https://api.anthropic.com/v1',
+  anthropic: 'https://api.anthropic.com',
   deepseek: 'https://api.deepseek.com/v1',
   'opencode-go': 'https://opencode.ai/zen/go/v1',
   zhipu: 'https://open.bigmodel.cn/api/paas/v4',
@@ -39,6 +39,23 @@ export const DEFAULT_PROVIDER_MODELS: Record<string, string> = {
   minimax: 'MiniMax-M1',
 }
 
+export const WEB_SEARCH_PROVIDER_ORDER = [
+  'bocha',
+  'qianfan',
+  'zhipu',
+  'zhipu_prime',
+  'deepseek',
+  'linkai',
+  'anysearch',
+  'serply',
+  'tavily',
+  'searxng',
+  'keenable',
+  'ddgs',
+] as const
+
+const DEFAULT_CORS_ORIGINS = ['http://localhost:8000', 'http://127.0.0.1:8000']
+
 export interface RuntimeConfig {
   profile: DeploymentProfile
   locale: SupportedLocale
@@ -51,11 +68,24 @@ export interface RuntimeConfig {
     communicationToken: string
     communicationTokenExplicit: boolean
     extraCommunicationTokens: Record<string, string>
+    compatTimeoutSeconds: number
+    compatToolResultFoldChars: number
   }
   llm: {
     defaultProvider: string
     defaultModel: string
+    maxTokens: number
     thinkingEffort: string
+    summaryProvider: string
+    summaryModel: string
+    summaryThinking: boolean
+    summaryThinkingEffort: string
+    fallbacks: string[]
+    fallbackRecoverySeconds: number
+    visionProvider: string
+    visionModel: string
+    visionThinking: boolean
+    visionThinkingEffort: string
     apiKey: string
     baseUrl: string
     providersFile: string
@@ -71,11 +101,55 @@ export interface RuntimeConfig {
     embedApiKey: string
     embedModel: string
     shortTermMaxTokens: number
+    compressRatio: number
+    treeEnabled: boolean
+    treeSpineCapFraction: number
+    treeBackfillMaxLeaves: number
+    treeBackfillConcurrency: number
+    treeMergeReachDepth: number
+    contextBudgetWarnThreshold: number
+    summaryBudgetRetries: number
+    summaryBudgetTolerance: number
     autoRecallEnabled: boolean
+    autoRecallRelevanceThreshold: number
+    autoRecallLimit: number
+    personaEnabled: boolean
+    personaStorePath: string
   }
   agent: {
     idleSleepSeconds: number
+    inboxBatchMax: number
+    tick: boolean
+    passiveMode: boolean
+    paused: boolean
     messageTimePrefix: boolean
+    bubbleMaxConcurrent: number
+  }
+  admin: {
+    token: string
+    configFile: string
+  }
+  relay: {
+    enabled: boolean
+    url: string
+    instanceId: string
+    instancePrivateKey: string
+    relayPublicKey: string
+    authEpoch: number
+  }
+  tunnel: {
+    mode: 'off' | 'quick' | 'named'
+    token: string
+    publicUrl: string
+    protocol: 'auto' | 'http2' | 'quic'
+    binary: string
+    quickAllowedEmails: string[]
+  }
+  weixin: {
+    enabled: boolean
+    maxDownloadMb: number
+    maxUploadMb: number
+    uploadTimeoutSeconds: number
   }
 }
 
@@ -92,16 +166,14 @@ function parseJsonRecord(raw: string | undefined): Record<string, string> {
   return out
 }
 
-export function parseCorsOrigins(raw: string | undefined): string[] {
+export function parseStringList(raw: string | undefined): string[] {
   const trimmed = raw?.trim() ?? ''
   if (!trimmed) return []
   if (trimmed.startsWith('[')) {
     try {
       const parsed = JSON.parse(trimmed) as unknown
       if (Array.isArray(parsed)) {
-        return parsed
-          .map((item) => String(item).trim())
-          .filter((s) => s.length > 0 && s !== '*')
+        return parsed.map((item) => String(item).trim()).filter(Boolean)
       }
     } catch {
       // fall through to comma-separated parsing
@@ -110,7 +182,81 @@ export function parseCorsOrigins(raw: string | undefined): string[] {
   return trimmed
     .split(',')
     .map((s) => s.trim())
-    .filter((s) => s.length > 0 && s !== '*')
+    .filter(Boolean)
+}
+
+export function parseCorsOrigins(raw: string | undefined): string[] {
+  if (raw === undefined) return [...DEFAULT_CORS_ORIGINS]
+  return parseStringList(raw).filter((s) => s !== '*')
+}
+
+/**
+ * Parse a JSON array or comma-separated list of known `search_web` provider names.
+ * When `completeOrder` is true, appends any missing providers from `WEB_SEARCH_PROVIDER_ORDER`.
+ */
+export function parseSearchProviders(
+  raw: string | string[] | undefined,
+  options: { completeOrder?: boolean } = {},
+): string[] {
+  const items = Array.isArray(raw) ? raw.map((x) => String(x)) : parseStringList(raw)
+  const allowed = new Set<string>(WEB_SEARCH_PROVIDER_ORDER)
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const item of items) {
+    const name = item.trim().toLowerCase()
+    if (!name || seen.has(name) || !allowed.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  if (!options.completeOrder) return names
+  if (names.length === 0) return [...WEB_SEARCH_PROVIDER_ORDER]
+  for (const name of WEB_SEARCH_PROVIDER_ORDER) {
+    if (!seen.has(name)) names.push(name)
+  }
+  return names
+}
+
+/**
+ * Fold legacy flat WeCom settings (`enabled`, `bot_id`, `secret`, `ws_url`) into
+ * `bots.default` when `bots` is empty (matching Python `WeComConfig._fold_legacy_singleton`).
+ */
+export function foldLegacyWeComConfig(wecom: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...wecom }
+  const existingBots =
+    out['bots'] && typeof out['bots'] === 'object' && !Array.isArray(out['bots'])
+      ? ({ ...(out['bots'] as Record<string, unknown>) } as Record<string, unknown>)
+      : {}
+  const enabled = Boolean(out['enabled'])
+  const botId = String(out['bot_id'] ?? '').trim()
+  const secret = String(out['secret'] ?? '').trim()
+  const wsUrl = String(out['ws_url'] ?? '').trim()
+
+  if (Object.keys(existingBots).length === 0 && (enabled || botId || secret || wsUrl)) {
+    existingBots['default'] = {
+      enabled,
+      bot_id: botId,
+      secret,
+      ws_url: wsUrl,
+      upload_timeout_seconds: 60,
+    }
+  }
+  out['bots'] = existingBots
+  return out
+}
+
+export function effectiveAdminToken(
+  adminToken: string | undefined,
+  desktopUpdatesAdminToken: string | undefined,
+): string {
+  return (adminToken ?? '').trim() || (desktopUpdatesAdminToken ?? '').trim()
+}
+
+export function effectiveCommunicationToken(
+  apiCommToken: string | undefined,
+  adminToken: string | undefined,
+  desktopUpdatesAdminToken: string | undefined,
+): string {
+  return (apiCommToken ?? '').trim() || effectiveAdminToken(adminToken, desktopUpdatesAdminToken)
 }
 
 function normalizeLocaleValue(raw: string | undefined): SupportedLocale {
@@ -132,10 +278,27 @@ function parseOptionalBool(raw: string | undefined, fallback: boolean): boolean 
   return fallback
 }
 
-function parseOptionalInt(raw: string | undefined, fallback: number, min = 0): number {
+function parseOptionalInt(raw: string | undefined, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
   if (!raw?.trim()) return fallback
   const n = Number(raw.trim())
-  return Number.isInteger(n) && n >= min ? n : fallback
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback
+}
+
+function parseOptionalFloat(
+  raw: string | undefined,
+  fallback: number,
+  options: { min?: number; max?: number; exclusiveMin?: boolean; exclusiveMax?: boolean } = {},
+): number {
+  if (!raw?.trim()) return fallback
+  const n = Number(raw.trim())
+  if (!Number.isFinite(n)) return fallback
+  if (options.min !== undefined) {
+    if (options.exclusiveMin ? n <= options.min : n < options.min) return fallback
+  }
+  if (options.max !== undefined) {
+    if (options.exclusiveMax ? n >= options.max : n > options.max) return fallback
+  }
+  return n
 }
 
 /**
@@ -254,6 +417,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     throw new Error(`Invalid API__PORT: ${env['API__PORT']}`)
   }
 
+  const rawTunnelMode = (env['TUNNEL__MODE']?.trim().toLowerCase() ?? 'off')
+  const tunnelMode: 'off' | 'quick' | 'named' =
+    rawTunnelMode === 'quick' || rawTunnelMode === 'named' ? rawTunnelMode : 'off'
+  const rawTunnelProto = (env['TUNNEL__PROTOCOL']?.trim().toLowerCase() ?? 'http2')
+  const tunnelProto: 'auto' | 'http2' | 'quic' =
+    rawTunnelProto === 'auto' || rawTunnelProto === 'quic' ? rawTunnelProto : 'http2'
+
   return {
     profile,
     locale,
@@ -261,16 +431,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     api: {
       host: env['API__HOST']?.trim() || (profile === 'desktop' ? '127.0.0.1' : '0.0.0.0'),
       port,
-      publicUrl: env['API__PUBLIC_URL']?.trim() || '',
+      publicUrl: env['API__PUBLIC_URL']?.trim().replace(/\/+$/, '') || '',
       corsOrigins,
       communicationToken: rawCommToken,
       communicationTokenExplicit: rawCommToken.length > 0,
       extraCommunicationTokens: parseJsonRecord(env['API__COMMUNICATION_TOKENS']),
+      compatTimeoutSeconds: parseOptionalInt(env['API__COMPAT_TIMEOUT_SECONDS'], 180, 1, 3600),
+      compatToolResultFoldChars: parseOptionalInt(
+        env['API__COMPAT_TOOL_RESULT_FOLD_CHARS'],
+        2000,
+        1,
+        1_000_000,
+      ),
     },
     llm: {
       defaultProvider: env['LLM__DEFAULT_PROVIDER']?.trim() || '',
       defaultModel: env['LLM__DEFAULT_MODEL']?.trim() || '',
-      thinkingEffort: env['LLM__THINKING_EFFORT']?.trim() || '',
+      maxTokens: parseOptionalInt(env['LLM__MAX_TOKENS'], 8192, 1),
+      thinkingEffort: env['LLM__THINKING_EFFORT']?.trim().toLowerCase() || '',
+      summaryProvider: env['LLM__SUMMARY_PROVIDER']?.trim() || '',
+      summaryModel: env['LLM__SUMMARY_MODEL']?.trim() || '',
+      summaryThinking: parseOptionalBool(env['LLM__SUMMARY_THINKING'], false),
+      summaryThinkingEffort: env['LLM__SUMMARY_THINKING_EFFORT']?.trim().toLowerCase() || '',
+      fallbacks: parseStringList(env['LLM__FALLBACKS']),
+      fallbackRecoverySeconds: parseOptionalFloat(env['LLM__FALLBACK_RECOVERY_SECONDS'], 300),
+      visionProvider: env['LLM__VISION_PROVIDER']?.trim() || '',
+      visionModel: env['LLM__VISION_MODEL']?.trim() || '',
+      visionThinking: parseOptionalBool(env['LLM__VISION_THINKING'], true),
+      visionThinkingEffort: env['LLM__VISION_THINKING_EFFORT']?.trim().toLowerCase() || '',
       apiKey: env['LLM__API_KEY']?.trim() || '',
       baseUrl: env['LLM__BASE_URL']?.trim() || '',
       providersFile: env['LLM__PROVIDERS_FILE']?.trim() || 'providers.json',
@@ -287,11 +475,78 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       embedApiKey: env['MEMORY__EMBED_API_KEY']?.trim() || env['LLM__API_KEY']?.trim() || '',
       embedModel: env['MEMORY__EMBED_MODEL']?.trim() || 'text-embedding-3-small',
       shortTermMaxTokens: parseOptionalInt(env['MEMORY__SHORT_TERM_MAX_TOKENS'], 120000, 1024),
+      compressRatio: parseOptionalFloat(env['MEMORY__COMPRESS_RATIO'], 0.3, {
+        min: 0,
+        max: 1,
+        exclusiveMin: true,
+        exclusiveMax: true,
+      }),
+      treeEnabled: parseOptionalBool(env['MEMORY__TREE_ENABLED'], true),
+      treeSpineCapFraction: parseOptionalFloat(env['MEMORY__TREE_SPINE_CAP_FRACTION'], 0.3, {
+        min: 0,
+        max: 1,
+        exclusiveMin: true,
+        exclusiveMax: true,
+      }),
+      treeBackfillMaxLeaves: parseOptionalInt(env['MEMORY__TREE_BACKFILL_MAX_LEAVES'], 64, 1),
+      treeBackfillConcurrency: parseOptionalInt(env['MEMORY__TREE_BACKFILL_CONCURRENCY'], 5, 1),
+      treeMergeReachDepth: parseOptionalInt(env['MEMORY__TREE_MERGE_REACH_DEPTH'], 2, 1),
+      contextBudgetWarnThreshold: parseOptionalFloat(
+        env['MEMORY__CONTEXT_BUDGET_WARN_THRESHOLD'],
+        0.19,
+        { min: 0, max: 1, exclusiveMin: true, exclusiveMax: true },
+      ),
+      summaryBudgetRetries: parseOptionalInt(env['MEMORY__SUMMARY_BUDGET_RETRIES'], 3, 0),
+      summaryBudgetTolerance: parseOptionalFloat(env['MEMORY__SUMMARY_BUDGET_TOLERANCE'], 0.1, {
+        min: 0,
+        max: 1,
+        exclusiveMax: true,
+      }),
       autoRecallEnabled: parseOptionalBool(env['MEMORY__AUTO_RECALL_ENABLED'], true),
+      autoRecallRelevanceThreshold: parseOptionalFloat(
+        env['MEMORY__AUTO_RECALL_RELEVANCE_THRESHOLD'],
+        0.5,
+        { min: 0, max: 1 },
+      ),
+      autoRecallLimit: parseOptionalInt(env['MEMORY__AUTO_RECALL_LIMIT'], 5, 1),
+      personaEnabled: parseOptionalBool(env['MEMORY__PERSONA_ENABLED'], true),
+      personaStorePath:
+        env['MEMORY__PERSONA_STORE_PATH']?.trim() || path.join(dataDir, 'memory', 'persons.json'),
     },
     agent: {
       idleSleepSeconds: parseOptionalInt(env['AGENT__IDLE_SLEEP_SECONDS'], 30, 0),
+      inboxBatchMax: parseOptionalInt(env['AGENT__INBOX_BATCH_MAX'], 10, 1),
+      tick: parseOptionalBool(env['AGENT__TICK'], true),
+      passiveMode: parseOptionalBool(env['AGENT__PASSIVE_MODE'], false),
+      paused: parseOptionalBool(env['AGENT__PAUSED'], false),
       messageTimePrefix: parseOptionalBool(env['AGENT__MESSAGE_TIME_PREFIX'], true),
+      bubbleMaxConcurrent: parseOptionalInt(env['AGENT__BUBBLE_MAX_CONCURRENT'], 10, 1),
+    },
+    admin: {
+      token: env['ADMIN__TOKEN']?.trim() || '',
+      configFile: env['ADMIN__CONFIG_FILE']?.trim() || path.join(dataDir, 'admin_config.json'),
+    },
+    relay: {
+      enabled: parseOptionalBool(env['RELAY__ENABLED'], false),
+      url: env['RELAY__URL']?.trim().replace(/\/+$/, '') || '',
+      instanceId: env['RELAY__INSTANCE_ID']?.trim() || '',
+      instancePrivateKey: env['RELAY__INSTANCE_PRIVATE_KEY']?.trim() || '',
+      relayPublicKey: env['RELAY__RELAY_PUBLIC_KEY']?.trim() || '',
+      authEpoch: parseOptionalInt(env['RELAY__AUTH_EPOCH'], 0, 0),
+    },
+    tunnel: {
+      mode: tunnelMode,
+      token: env['TUNNEL__TOKEN']?.trim() || '',
+      publicUrl: env['TUNNEL__PUBLIC_URL']?.trim().replace(/\/+$/, '') || '',
+      protocol: tunnelProto,
+      binary: env['TUNNEL__BINARY']?.trim() || '',
+      quickAllowedEmails: parseStringList(env['TUNNEL__QUICK_ALLOWED_EMAILS']),
+    },
+    weixin: {
+      enabled: parseOptionalBool(env['WEIXIN__ENABLED'], true),
+      maxDownloadMb: parseOptionalInt(env['WEIXIN__MAX_DOWNLOAD_MB'], 200, 1, 10000),
+      maxUploadMb: parseOptionalInt(env['WEIXIN__MAX_UPLOAD_MB'], 200, 1, 10000),
+      uploadTimeoutSeconds: parseOptionalInt(env['WEIXIN__UPLOAD_TIMEOUT_SECONDS'], 300, 1, 3600),
     },
   }
 }

@@ -1,13 +1,16 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
 import {
+  ChannelAccessPolicy,
   ChannelRegistry,
   createClientTool,
   OpenAIChannel,
-  TelegramChannel,
+  TelegramChannelManager,
   WeixinChannelManager,
+  type ChannelAccessRule,
+  type TelegramBotEntry,
 } from '@coworker/channels'
 import {
   AgentRuntime,
@@ -20,25 +23,28 @@ import {
   createCodeTools,
   createCommunicateTools,
   createFileTools,
+  createLLMProvider,
   createMemoryTools,
   createPersonaTools,
   createSystemTools,
   createTaskTools,
   createWebTools,
+  effectiveAdminToken,
+  effectiveCommunicationToken,
   Identity,
-  loadAdminOverrides,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
   MarkdownAssetLoader,
   MockLLMProvider,
-  OpenAICompatProvider,
   PersonStore,
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
   UsageStatsStore,
+  writeAdminOverrides,
   type RuntimeConfig,
+  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { configureLocale } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -52,109 +58,14 @@ import {
   type Embedder,
   type MemoryStore,
 } from '@coworker/memory'
+import { buildEffectiveConfig, webSearchConfigFromSection } from './adminConfigSnapshot.js'
 import { createApp } from './app.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
-const DEFAULT_PROVIDER_URLS: Record<string, string> = {
-  openai: 'https://api.openai.com/v1',
-  deepseek: 'https://api.deepseek.com/v1',
-  'opencode-go': 'https://opencode.ai/zen/go/v1',
-  zhipu: 'https://open.bigmodel.cn/api/paas/v4',
-  qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-}
-
-interface ManagedProviderEntry {
-  name?: string
-  type?: string
-  api_key?: string
-  base_url?: string
-  default_model?: string
-}
-
-function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
-  adminToken: string
-  commToken: string
-  telegramBotToken: string
-  telegramBots: Array<{ instanceId: string; botToken: string }>
-  passiveMode: boolean
-  weixinEnabled: boolean
-} {
-  const overrides = loadAdminOverrides(dataDir)
-  const llm = (overrides['llm'] ?? {}) as Record<string, unknown>
-  const managed = Array.isArray(llm['managed_providers'])
-    ? (llm['managed_providers'] as ManagedProviderEntry[])
-    : []
-
-  for (const entry of managed) {
-    const name = String(entry.name || entry.type || '').trim()
-    const type = String(entry.type || name).trim()
-    const apiKey = String(entry.api_key || '').trim()
-    const baseUrl = String(entry.base_url || DEFAULT_PROVIDER_URLS[type] || '').trim()
-    const defaultModel = String(entry.default_model || llm['default_model'] || '').trim()
-    if (!name || !apiKey || !baseUrl || !defaultModel) continue
-    const headers: Record<string, string> =
-      type === 'opencode-go'
-        ? {
-            'User-Agent': 'Coworker/0.4.9',
-            'x-opencode-session': `coworker:${randomUUID()}`,
-          }
-        : {}
-    brain.registerProvider(
-      new OpenAICompatProvider({
-        name,
-        apiKey,
-        baseUrl,
-        defaultModel,
-        defaultHeaders: headers,
-      }),
-    )
-  }
-
-  const preferredProvider = String(llm['default_provider'] || '').trim()
-  const preferredModel = String(llm['default_model'] || '').trim()
-  if (preferredProvider && brain.listProviders().includes(preferredProvider)) {
-    brain.switchModel(preferredProvider, preferredModel)
-  }
-
-  const admin = (overrides['admin'] ?? {}) as Record<string, unknown>
-  const api = (overrides['api'] ?? {}) as Record<string, unknown>
-  const telegram = (overrides['telegram'] ?? {}) as Record<string, unknown>
-  const agent = (overrides['agent'] ?? {}) as Record<string, unknown>
-  const weixin = (overrides['weixin'] ?? {}) as Record<string, unknown>
-  const envPassive = process.env['AGENT__PASSIVE_MODE']?.trim().toLowerCase()
-  const passiveMode =
-    envPassive === 'true' || envPassive === '1'
-      ? true
-      : envPassive === 'false' || envPassive === '0'
-        ? false
-        : Boolean(agent['passive_mode'])
-  const envWeixin = process.env['WEIXIN__ENABLED']?.trim().toLowerCase()
-  const weixinEnabled =
-    envWeixin === 'true' || envWeixin === '1'
-      ? true
-      : envWeixin === 'false' || envWeixin === '0'
-        ? false
-        : Boolean(weixin['enabled'])
-  const telegramBots: Array<{ instanceId: string; botToken: string }> = []
-  const rawTgBots = telegram['bots']
-  if (rawTgBots && typeof rawTgBots === 'object' && !Array.isArray(rawTgBots)) {
-    for (const [instanceId, entry] of Object.entries(rawTgBots as Record<string, unknown>)) {
-      if (!entry || typeof entry !== 'object') continue
-      const rec = entry as Record<string, unknown>
-      const tok = String(rec['bot_token'] || '').trim()
-      if (rec['enabled'] !== false && tok) {
-        telegramBots.push({ instanceId, botToken: tok })
-      }
-    }
-  }
-  return {
-    adminToken: String(admin['token'] || '').trim(),
-    commToken: String(api['communication_token'] || '').trim(),
-    telegramBotToken: String(telegram['bot_token'] || '').trim(),
-    telegramBots,
-    passiveMode,
-    weixinEnabled,
-  }
+function asRec(val: unknown): Record<string, unknown> {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {}
 }
 
 export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
@@ -162,6 +73,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
   openaiChannel: OpenAIChannel
+  telegramManager: TelegramChannelManager
   weixinManager: WeixinChannelManager
   streamHub: StreamHub
   alarms: AlarmStore
@@ -169,37 +81,100 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   workspaceRoot: string
   adminToken: string
   startChannels: () => Promise<void>
+  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
   close: () => Promise<void>
 }> {
-  configureLocale(config.locale)
+  const { overrides, effective } = buildEffectiveConfig(config, '')
+  const effI18n = asRec(effective['i18n'])
+  const effLlm = asRec(effective['llm'])
+  const effMemory = asRec(effective['memory'])
+  const effAgent = asRec(effective['agent'])
+  const effApi = asRec(effective['api'])
+  const effWeixin = asRec(effective['weixin'])
+  const effTelegram = asRec(effective['telegram'])
+  const effDesktopUpdates = asRec(effective['desktop_updates'])
+  const effAdmin = asRec(effective['admin'])
+  const effChannelAccess = asRec(effective['channel_access'])
 
-  const brain = new Brain(config.llm.defaultProvider, config.llm.defaultModel)
-  if (config.llm.thinkingEffort) {
-    brain.updateModelConfig({ thinking_effort: config.llm.thinkingEffort })
+  const effectiveLocale =
+    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
+      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
+      : config.locale
+  configureLocale(effectiveLocale)
+
+  const messageTimePrefix =
+    typeof effAgent['message_time_prefix'] === 'boolean'
+      ? effAgent['message_time_prefix']
+      : config.agent.messageTimePrefix
+  const brain = new Brain(
+    String(effLlm['default_provider'] || config.llm.defaultProvider || '').trim(),
+    String(effLlm['default_model'] || config.llm.defaultModel || '').trim(),
+    { messageTimePrefix },
+  )
+  if (typeof effLlm['max_tokens'] === 'number' && effLlm['max_tokens'] > 0) {
+    brain.setMaxTokens(effLlm['max_tokens'])
   }
+  const effectiveThinking = String(effLlm['thinking_effort'] ?? '').trim()
+  if (effectiveThinking) {
+    brain.updateModelConfig({ thinking_effort: effectiveThinking })
+  }
+  if (Array.isArray(effLlm['fallbacks'])) {
+    brain.updateModelConfig({ fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean) })
+  }
+  brain.updateModelConfig({
+    summary: {
+      provider: String(effLlm['summary_provider'] || '').trim() || null,
+      model: String(effLlm['summary_model'] || '').trim() || null,
+      thinking:
+        typeof effLlm['summary_thinking'] === 'boolean' ? effLlm['summary_thinking'] : null,
+      thinking_effort: String(effLlm['summary_thinking_effort'] || '').trim() || null,
+    },
+    vision: {
+      provider: String(effLlm['vision_provider'] || '').trim() || null,
+      model: String(effLlm['vision_model'] || '').trim() || null,
+      thinking: typeof effLlm['vision_thinking'] === 'boolean' ? effLlm['vision_thinking'] : null,
+      thinking_effort: String(effLlm['vision_thinking_effort'] || '').trim() || null,
+    },
+  })
 
   // 1) Register external providers from .env flat keys and providers.json
-  for (const ext of loadExternalProviders(process.env, config.llm.providersFile)) {
-    const headers: Record<string, string> =
-      ext.type === 'opencode-go'
-        ? {
-            'User-Agent': 'Coworker/0.4.9',
-            'x-opencode-session': `coworker:${randomUUID()}`,
-          }
-        : {}
+  const providersFile = String(effLlm['providers_file'] || config.llm.providersFile).trim()
+  for (const ext of loadExternalProviders(process.env, providersFile)) {
     brain.registerProvider(
-      new OpenAICompatProvider({
+      createLLMProvider({
         name: ext.name,
+        type: ext.type,
         apiKey: ext.apiKey,
         baseUrl: ext.baseUrl,
         defaultModel: ext.defaultModel,
-        defaultHeaders: headers,
       }),
     )
   }
 
-  // 2) Register/override with managed providers from admin_config.json
-  const fromOverrides = registerManagedProvidersFromOverrides(brain, config.dataDir)
+  // 2) Register/override with managed providers from admin_config.json (admin_config > .env > env)
+  const managed = Array.isArray(effLlm['managed_providers']) ? effLlm['managed_providers'] : []
+  for (const rawEntry of managed) {
+    const entry = asRec(rawEntry)
+    const name = String(entry['name'] || entry['type'] || '').trim()
+    const type = String(entry['type'] || name).trim()
+    const apiKey = String(entry['api_key'] || '').trim()
+    const baseUrl = String(entry['base_url'] || '').trim()
+    const defaultModel = String(entry['default_model'] || effLlm['default_model'] || '').trim()
+    if (!name || !apiKey || !defaultModel) continue
+    brain.upsertProvider(createLLMProvider({ name, type, apiKey, baseUrl, defaultModel }))
+  }
+
+  const preferredProvider = String(effLlm['default_provider'] || '').trim()
+  const preferredModel = String(effLlm['default_model'] || '').trim()
+  if (preferredProvider && brain.listProviders().includes(preferredProvider)) {
+    brain.switchModel(preferredProvider, preferredModel)
+  }
+
+  // 3) Apply model_runtime_config.json (highest priority for runtime model switch/thinking)
+  const runtimeModelConfigFile = String(
+    effLlm['runtime_config_file'] || config.llm.runtimeConfigFile,
+  ).trim()
+  brain.loadRuntimeModelConfigFile(runtimeModelConfigFile)
 
   if (brain.listProviders().length === 0) {
     if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
@@ -237,45 +212,52 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
   const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
   const tasks = new TaskStore(path.join(config.dataDir, 'memory', 'tasks.sqlite'))
-  const persons = new PersonStore(path.join(config.dataDir, 'memory', 'persons.json'))
+  const personaStorePath =
+    String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
+  const persons = new PersonStore(personaStorePath)
   const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'))
   const codeRunner = new CodeJobRunner()
   const bubbles = new BubbleManager()
   const streamHub = new StreamHub()
-  const channels = new ChannelRegistry()
-  const openaiChannel = new OpenAIChannel()
+
+  const accessPolicy = new ChannelAccessPolicy(effChannelAccess as Record<string, ChannelAccessRule>)
+  const channels = new ChannelRegistry(accessPolicy)
+
+  const compatTimeoutSec =
+    typeof effApi['compat_timeout_seconds'] === 'number'
+      ? effApi['compat_timeout_seconds']
+      : config.api.compatTimeoutSeconds
+  const openaiChannel = new OpenAIChannel({ timeoutMs: Math.max(1, compatTimeoutSec) * 1000 })
+
+  const weixinEnabled =
+    typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
   const weixinManager = new WeixinChannelManager({
     dataDir: config.dataDir,
-    enabled: fromOverrides.weixinEnabled,
+    enabled: weixinEnabled,
   })
+
+  const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
+  const telegramManager = new TelegramChannelManager({ bots: telegramBots })
 
   channels.register(new StreamChannelAdapter(streamHub))
   channels.register(openaiChannel)
   channels.register(weixinManager)
+  channels.register(telegramManager)
 
-  const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
-  const firstManagedTg = fromOverrides.telegramBots[0]
-  if (firstManagedTg) {
-    channels.register(
-      new TelegramChannel({
-        botToken: firstManagedTg.botToken,
-        instanceId: firstManagedTg.instanceId,
-      }),
-    )
-  } else if (tgToken) {
-    channels.register(new TelegramChannel({ botToken: tgToken }))
-  }
-
+  const skillsDir = String(effAgent['skills_dir'] || '.coworker/skills').trim()
+  const palacesDir = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
   const skillsLoader = new MarkdownAssetLoader(
-    path.join(workspaceRoot, '.coworker', 'skills'),
+    path.isAbsolute(skillsDir) ? skillsDir : path.join(workspaceRoot, skillsDir),
     'SKILL.md',
   )
   const palacesLoader = new MarkdownAssetLoader(
-    path.join(workspaceRoot, '.coworker', 'palaces'),
+    path.isAbsolute(palacesDir) ? palacesDir : path.join(workspaceRoot, palacesDir),
     'PALACE.md',
   )
 
-  const identity = new Identity(path.join(config.dataDir, 'identity'))
+  const identityDir =
+    String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
+  const identity = new Identity(identityDir)
   identity.load()
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
@@ -283,22 +265,47 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     palaces: palacesLoader,
     channelInstructions: channels.agentInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
-    locale: config.locale,
+    locale: effectiveLocale,
   })
 
-  const tools = new ToolRegistry()
   const runtime = new AgentRuntime({
     brain,
     memory,
-    tools,
+    tools: new ToolRegistry(),
     systemPromptBuilder,
     identityName: identity.name,
     shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
-    shortTermMaxTokens: config.memory.shortTermMaxTokens,
-    autoRecallEnabled: config.memory.autoRecallEnabled,
-    idleSleepSeconds: config.agent.idleSleepSeconds,
+    shortTermMaxTokens:
+      typeof effMemory['short_term_max_tokens'] === 'number'
+        ? effMemory['short_term_max_tokens']
+        : config.memory.shortTermMaxTokens,
+    autoRecallEnabled:
+      typeof effMemory['auto_recall_enabled'] === 'boolean'
+        ? effMemory['auto_recall_enabled']
+        : config.memory.autoRecallEnabled,
+    autoRecallLimit:
+      typeof effMemory['auto_recall_limit'] === 'number'
+        ? effMemory['auto_recall_limit']
+        : config.memory.autoRecallLimit,
+    autoRecallRelevanceThreshold:
+      typeof effMemory['auto_recall_relevance_threshold'] === 'number'
+        ? effMemory['auto_recall_relevance_threshold']
+        : config.memory.autoRecallRelevanceThreshold,
+    idleSleepSeconds:
+      typeof effAgent['idle_sleep_seconds'] === 'number'
+        ? effAgent['idle_sleep_seconds']
+        : config.agent.idleSleepSeconds,
+    inboxBatchMax:
+      typeof effAgent['inbox_batch_max'] === 'number'
+        ? effAgent['inbox_batch_max']
+        : config.agent.inboxBatchMax,
+    passiveMode:
+      typeof effAgent['passive_mode'] === 'boolean'
+        ? effAgent['passive_mode']
+        : config.agent.passiveMode,
+    paused: typeof effAgent['paused'] === 'boolean' ? effAgent['paused'] : config.agent.paused,
+    tick: typeof effAgent['tick'] === 'boolean' ? effAgent['tick'] : config.agent.tick,
     setupMode: brain.listProviders().length === 0,
-    passiveMode: fromOverrides.passiveMode,
     alarms,
     tasks,
     persons,
@@ -306,12 +313,14 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     backupDir: path.join(config.dataDir, 'backups'),
   })
 
+  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'])
+
   for (const t of [
     ...createCommunicateTools({
       send: (req) => channels.dispatch(req),
       listConnections: () => channels.listConnections(),
     }),
-    createClientTool(openaiChannel, () => new Set(tools.definitions().map((d) => d.name))),
+    createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
     ...createFileTools(workspaceRoot),
     ...createMemoryTools(memory),
     ...createAlarmTools(alarms),
@@ -326,37 +335,63 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
       passiveMode: runtime.state.passive_mode,
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
-    ...createWebTools({
-      tavilyApiKey: process.env['WEB_SEARCH__TAVILY_API_KEY'],
-      searxngBaseUrl:
-        process.env['WEB_SEARCH__SEARXNG_URL'] || process.env['WEB_SEARCH__SEARXNG_BASE_URL'],
-      bochaApiKey: process.env['WEB_SEARCH__BOCHA_API_KEY'],
-      zhipuApiKey: process.env['WEB_SEARCH__ZHIPU_API_KEY'],
-    }),
+    ...createWebTools(() => liveWebSearchConfig),
   ]) {
-    tools.register(t)
+    runtime.tools.register(t)
   }
 
-  const primaryToken = config.api.communicationToken || fromOverrides.commToken
+  let adminToken = effectiveAdminToken(
+    String(effAdmin['token'] ?? ''),
+    String(effDesktopUpdates['admin_token'] ?? ''),
+  )
+  const isMockRun = process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1'
+  const isCheckRun = process.argv.includes('--check') || process.argv.includes('--migrate-check')
+  if (!adminToken && !isMockRun && !isCheckRun && !process.argv.includes('--no-admin-token')) {
+    adminToken = randomBytes(24).toString('base64url')
+    const updatedOverrides = {
+      ...overrides,
+      admin: {
+        ...(isRecObject(overrides['admin']) ? (overrides['admin'] as Record<string, unknown>) : {}),
+        token: adminToken,
+      },
+    }
+    writeAdminOverrides(config.admin.configFile, updatedOverrides)
+    console.log(`[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}`)
+  }
+
+  const rawApiCommToken = String(effApi['communication_token'] ?? '').trim()
+  const primaryToken = effectiveCommunicationToken(
+    rawApiCommToken,
+    adminToken,
+    String(effDesktopUpdates['admin_token'] ?? ''),
+  )
+  const extraTokens: Record<string, string> = {}
+  const rawExtra = asRec(effApi['communication_tokens'])
+  for (const [k, v] of Object.entries(rawExtra)) {
+    if (typeof v === 'string' && v.trim()) extraTokens[k] = v.trim()
+  }
+
   const tokens = new CommunicationTokenRegistry({
     primaryToken,
-    explicit: config.api.communicationTokenExplicit || Boolean(fromOverrides.commToken),
-    extraTokens: config.api.extraCommunicationTokens,
+    explicit: rawApiCommToken.length > 0,
+    extraTokens,
   })
-
-  const adminToken = process.env['ADMIN__TOKEN']?.trim() || fromOverrides.adminToken
 
   return {
     runtime,
     tokens,
     channels,
     openaiChannel,
+    telegramManager,
     weixinManager,
     streamHub,
     alarms,
     bubbles,
     workspaceRoot,
     adminToken,
+    updateWebSearchConfig: (next) => {
+      liveWebSearchConfig = next
+    },
     startChannels: async () => {
       await channels.startAll(async (msg) => {
         console.log(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
@@ -384,7 +419,12 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   }
 }
 
+function isRecObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
 async function main(): Promise<void> {
+  // .env overrides existing OS env (matching Python _EnvSettings), CLI flags override both
   loadDotEnvFile()
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
@@ -415,12 +455,14 @@ async function main(): Promise<void> {
     tokens,
     channels,
     openaiChannel,
+    telegramManager,
     weixinManager,
     streamHub,
     alarms,
     bubbles,
     workspaceRoot,
     adminToken,
+    updateWebSearchConfig,
     startChannels,
     close,
   } = await createRuntimeFromConfig(config)
@@ -440,11 +482,13 @@ async function main(): Promise<void> {
     streamHub,
     channels,
     openaiChannel,
+    telegramManager,
     weixinManager,
     alarms,
     bubbles,
     workspaceRoot,
     adminToken,
+    onWebSearchChange: updateWebSearchConfig,
   })
   const server = serve(
     {

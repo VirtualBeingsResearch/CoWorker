@@ -3,7 +3,12 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { ChannelRegistry, WeixinChannelManager } from '@coworker/channels'
+import type {
+  ChannelRegistry,
+  OpenAIChannel,
+  TelegramChannelManager,
+  WeixinChannelManager,
+} from '@coworker/channels'
 import {
   AlarmStore,
   BubbleManager,
@@ -20,6 +25,7 @@ import {
   type CommunicationTokenRegistry,
   type JsonObject,
   type RuntimeConfig,
+  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
 import {
@@ -287,19 +293,24 @@ export function createAdminRouter(options: {
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
   channels?: ChannelRegistry
+  openaiChannel?: OpenAIChannel
+  telegramManager?: TelegramChannelManager
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
   workspaceRoot?: string
   adminToken?: string
   getTunnelUrl?: () => string
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void
 }): Hono {
-  const { config, runtime, tokens, streamHub, channels, weixinManager } = options
+  const { config, runtime, tokens, streamHub, channels, openaiChannel, telegramManager, weixinManager } =
+    options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? new BubbleManager()
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
+  const pendingRestartReasons = new Set<string>()
   const app = new Hono()
 
   app.use('*', async (c, next) => {
@@ -381,7 +392,7 @@ export function createAdminRouter(options: {
         tree_nodes: runtime.shortTerm.listTreeNodes().length,
         backfill: { running: false, done: 0, total: 0 },
       },
-      pending_restart: runtime.state.restart_requested,
+      pending_restart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
     })
   })
 
@@ -477,7 +488,11 @@ export function createAdminRouter(options: {
   })
 
   app.get('/config', (c) => {
-    return c.json(buildAdminConfigSnapshot(config, runtime, adminToken))
+    return c.json(
+      buildAdminConfigSnapshot(config, runtime, adminToken, {
+        pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
+      }),
+    )
   })
 
   app.patch('/config', async (c) => {
@@ -490,11 +505,20 @@ export function createAdminRouter(options: {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
-    return c.json(
-      applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
-        onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-      }),
-    )
+    const result = await applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
+      adminToken,
+      tokens,
+      channels,
+      telegramManager,
+      onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+      onWebSearchChange: options.onWebSearchChange,
+      onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+      onRestartReasons: (reasons) => {
+        pendingRestartReasons.clear()
+        for (const r of reasons) pendingRestartReasons.add(r)
+      },
+    })
+    return c.json(result)
   })
 
   app.get('/model', (c) => {

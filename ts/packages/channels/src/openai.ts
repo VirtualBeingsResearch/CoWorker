@@ -408,7 +408,7 @@ export class OpenAIChannel implements ChannelAdapter {
   readonly participantPrefix = 'openai:'
   readonly requiresKnownParticipant = false
   readonly sessions = new OpenAISessionTable()
-  readonly timeoutMs: number
+  timeoutMs: number
 
   private inboundHandler: InboundHandler | null = null
   private running = true
@@ -417,6 +417,12 @@ export class OpenAIChannel implements ChannelAdapter {
   constructor(options: OpenAIChannelOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 180_000
     this.inboundHandler = options.onInbound ?? null
+  }
+
+  setTimeoutSeconds(seconds: number): void {
+    if (Number.isFinite(seconds) && seconds >= 1) {
+      this.timeoutMs = Math.trunc(seconds) * 1000
+    }
   }
 
   setInboundHandler(handler: InboundHandler | null): void {

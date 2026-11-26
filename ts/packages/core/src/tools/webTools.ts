@@ -38,10 +38,17 @@ export function extractReadableMarkdown(html: string, url = 'https://example.com
 }
 
 export interface WebSearchProviderConfig {
+  strategy?: 'auto' | 'fixed'
+  provider?: string
+  providerOrder?: string[]
+  disabledProviders?: string[]
+  timeoutSeconds?: number
   tavilyApiKey?: string
   searxngBaseUrl?: string
   bochaApiKey?: string
   zhipuApiKey?: string
+  zhipuApiBase?: string
+  zhipuSearchEngine?: string
 }
 
 export interface SearchHit {
@@ -50,17 +57,15 @@ export interface SearchHit {
   snippet: string
 }
 
-export async function executeWebSearch(
+async function searchWithProvider(
+  name: string,
   query: string,
   config: WebSearchProviderConfig,
-  options: { maxResults?: number; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
-): Promise<{ provider: string; hits: SearchHit[] }> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch
-  const maxResults = options.maxResults ?? 5
-  const timeout = AbortSignal.timeout(20_000)
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
-
-  if (config.tavilyApiKey) {
+  maxResults: number,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+): Promise<{ provider: string; hits: SearchHit[] } | null> {
+  if (name === 'tavily' && config.tavilyApiKey) {
     const res = await fetchImpl('https://api.tavily.com/search', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -85,7 +90,7 @@ export async function executeWebSearch(
     }
   }
 
-  if (config.searxngBaseUrl) {
+  if (name === 'searxng' && config.searxngBaseUrl) {
     const base = config.searxngBaseUrl.replace(/\/+$/, '')
     const url = `${base}/search?q=${encodeURIComponent(query)}&format=json`
     const res = await fetchImpl(url, { signal })
@@ -103,7 +108,7 @@ export async function executeWebSearch(
     }
   }
 
-  if (config.bochaApiKey) {
+  if (name === 'bocha' && config.bochaApiKey) {
     const res = await fetchImpl('https://api.bochaai.com/v1/web-search', {
       method: 'POST',
       headers: {
@@ -127,15 +132,78 @@ export async function executeWebSearch(
     }
   }
 
+  if (name === 'zhipu' && config.zhipuApiKey) {
+    const base = (config.zhipuApiBase?.trim() || 'https://open.bigmodel.cn/api/paas/v4').replace(
+      /\/+$/,
+      '',
+    )
+    const res = await fetchImpl(`${base}/web_search`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${config.zhipuApiKey}`,
+      },
+      body: JSON.stringify({
+        search_query: query,
+        search_engine: config.zhipuSearchEngine || 'search_pro',
+        count: maxResults,
+      }),
+      signal,
+    })
+    if (!res.ok) throw new Error(`Zhipu search failed (${res.status})`)
+    const data = (await res.json()) as {
+      search_result?: Array<{ title?: string; link?: string; content?: string }>
+    }
+    return {
+      provider: 'zhipu',
+      hits: (data.search_result ?? []).map((r) => ({
+        title: r.title ?? '',
+        url: r.link ?? '',
+        snippet: r.content ?? '',
+      })),
+    }
+  }
+
+  return null
+}
+
+export async function executeWebSearch(
+  query: string,
+  config: WebSearchProviderConfig,
+  options: { maxResults?: number; signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
+): Promise<{ provider: string; hits: SearchHit[] }> {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch
+  const maxResults = options.maxResults ?? 5
+  const timeoutMs = Math.max(1, config.timeoutSeconds ?? 30) * 1000
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+
+  const disabled = new Set((config.disabledProviders ?? []).map((p) => p.trim().toLowerCase()))
+  const defaultOrder = ['tavily', 'searxng', 'bocha', 'zhipu']
+  const candidates =
+    config.strategy === 'fixed' && config.provider
+      ? [config.provider.trim().toLowerCase()]
+      : (config.providerOrder && config.providerOrder.length > 0 ? config.providerOrder : defaultOrder)
+          .map((p) => p.trim().toLowerCase())
+          .filter((p) => !disabled.has(p))
+
+  for (const candidate of candidates) {
+    const result = await searchWithProvider(candidate, query, config, maxResults, signal, fetchImpl)
+    if (result) return result
+  }
+
   throw new Error(
     'Web search is not configured. Set at least one search backend (e.g. Tavily, SearXNG, Bocha, or Zhipu).',
   )
 }
 
 export function createWebTools(
-  searchConfig: WebSearchProviderConfig,
+  searchConfig: WebSearchProviderConfig | (() => WebSearchProviderConfig),
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Tool[] {
+  const resolveConfig =
+    typeof searchConfig === 'function' ? searchConfig : () => searchConfig
+
   const fetchUrlTool: Tool = {
     definition: {
       name: 'fetch_url',
@@ -187,7 +255,7 @@ export function createWebTools(
     async execute(args, ctx) {
       const query = String(args['query'] ?? '').trim()
       const maxResults = typeof args['max_results'] === 'number' ? args['max_results'] : 5
-      const { provider, hits } = await executeWebSearch(query, searchConfig, {
+      const { provider, hits } = await executeWebSearch(query, resolveConfig(), {
         maxResults,
         signal: ctx.signal,
         fetchImpl,

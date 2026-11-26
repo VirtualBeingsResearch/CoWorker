@@ -54,9 +54,11 @@ export interface AgentRuntimeOptions {
   inboxBatchMax?: number
   idleSleepSeconds?: number
   passiveMode?: boolean
+  paused?: boolean
   tick?: boolean
   autoRecallEnabled?: boolean
   autoRecallLimit?: number
+  autoRecallRelevanceThreshold?: number
   enforceToolRequired?: boolean
   alarms?: AlarmStore
   tasks?: TaskStore
@@ -81,9 +83,10 @@ export class AgentRuntime {
   readonly usageStats: UsageStatsStore | null
 
   private readonly maxToolRounds: number
-  private readonly inboxBatchMax: number
-  private readonly autoRecallEnabled: boolean
-  private readonly autoRecallLimit: number
+  private inboxBatchMax: number
+  private autoRecallEnabled: boolean
+  private autoRecallLimit: number
+  private autoRecallRelevanceThreshold: number
   private readonly enforceToolRequiredOption: boolean | undefined
   private readonly backupDir: string | null
   private readonly subconsciousIntervalCycles: number
@@ -118,6 +121,7 @@ export class AgentRuntime {
     this.inboxBatchMax = options.inboxBatchMax ?? 10
     this.autoRecallEnabled = options.autoRecallEnabled ?? true
     this.autoRecallLimit = options.autoRecallLimit ?? 5
+    this.autoRecallRelevanceThreshold = options.autoRecallRelevanceThreshold ?? 0.5
     this.enforceToolRequiredOption = options.enforceToolRequired
     this.backupDir = options.backupDir ?? null
     this.subconsciousIntervalCycles = options.subconsciousIntervalCycles ?? 0
@@ -125,7 +129,7 @@ export class AgentRuntime {
     this.state = {
       is_running: true,
       is_sleeping: false,
-      paused: false,
+      paused: options.paused ?? false,
       passive_mode: options.passiveMode ?? false,
       tick: options.tick ?? true,
       idle_sleep_seconds: options.idleSleepSeconds ?? 30,
@@ -155,6 +159,30 @@ export class AgentRuntime {
 
   refreshSystemPrompt(): void {
     this.systemPromptBuilder?.refresh()
+  }
+
+  updateHotConfig(patch: {
+    inboxBatchMax?: number
+    autoRecallEnabled?: boolean
+    autoRecallLimit?: number
+    autoRecallRelevanceThreshold?: number
+  }): void {
+    if (typeof patch.inboxBatchMax === 'number' && patch.inboxBatchMax >= 1) {
+      this.inboxBatchMax = Math.trunc(patch.inboxBatchMax)
+    }
+    if (typeof patch.autoRecallEnabled === 'boolean') {
+      this.autoRecallEnabled = patch.autoRecallEnabled
+    }
+    if (typeof patch.autoRecallLimit === 'number' && patch.autoRecallLimit >= 1) {
+      this.autoRecallLimit = Math.trunc(patch.autoRecallLimit)
+    }
+    if (
+      typeof patch.autoRecallRelevanceThreshold === 'number' &&
+      patch.autoRecallRelevanceThreshold >= 0 &&
+      patch.autoRecallRelevanceThreshold <= 1
+    ) {
+      this.autoRecallRelevanceThreshold = patch.autoRecallRelevanceThreshold
+    }
   }
 
   enqueue(msg: Omit<QueuedInboundMessage, 'received_at'>): QueuedInboundMessage {
@@ -370,7 +398,11 @@ export class AgentRuntime {
     const excluded = this.getRecalledIds()
     try {
       const hits = await this.memory.search(
-        { query: queryText, top_k: this.autoRecallLimit },
+        {
+          query: queryText,
+          top_k: this.autoRecallLimit,
+          threshold: this.autoRecallRelevanceThreshold,
+        },
         signal,
       )
       const fresh = hits.filter((m) => !excluded.has(m.id))

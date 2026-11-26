@@ -43,19 +43,24 @@ export function parseDotEnv(content: string): Record<string, string> {
 }
 
 /**
- * Load `.env` into `targetEnv` without overriding already-defined environment variables.
- * Respects `COWORKER_IGNORE_DOTENV=1` (matching Python's test/conformance convention).
+ * Load `.env` into `targetEnv`.
+ * By default `override` is `true` so `.env` overrides existing OS environment variables
+ * (matching Python's `_EnvSettings.settings_customise_sources`: `.env` > OS env).
+ * Respects `COWORKER_IGNORE_DOTENV` (`1` / `true` / `yes`, case-insensitive).
  */
 export function loadDotEnvFile(
   envFilePath: string = path.resolve(process.cwd(), '.env'),
   targetEnv: NodeJS.ProcessEnv = process.env,
+  options: { override?: boolean } = {},
 ): boolean {
-  if (targetEnv['COWORKER_IGNORE_DOTENV'] === '1') return false
+  const ignoreFlag = (targetEnv['COWORKER_IGNORE_DOTENV'] ?? '').trim().toLowerCase()
+  if (ignoreFlag === '1' || ignoreFlag === 'true' || ignoreFlag === 'yes') return false
   if (!existsSync(envFilePath)) return false
+  const override = options.override ?? true
   try {
     const parsed = parseDotEnv(readFileSync(envFilePath, 'utf8'))
     for (const [k, v] of Object.entries(parsed)) {
-      if (targetEnv[k] === undefined) {
+      if (override || targetEnv[k] === undefined) {
         targetEnv[k] = v
       }
     }

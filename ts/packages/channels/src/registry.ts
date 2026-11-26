@@ -118,7 +118,7 @@ export class ChannelRegistry {
     for (const adapter of this.adapters.values()) {
       const list = adapter.listConnections?.() ?? []
       for (const conn of list) {
-        if (this.access.isAllowed(adapter.name, conn.participant_id)) {
+        if (this.access.allows(adapter.name, 'outbound', conn.participant_id)) {
           out.push(conn)
         }
       }
@@ -220,7 +220,7 @@ export class ChannelRegistry {
       }
     }
 
-    if (!this.access.isAllowed(target.name, canonical)) {
+    if (!this.access.allows(target.name, 'outbound', canonical)) {
       throw new Error(
         tr('tool_result.communicate.channel_access_denied', {
           channel: target.name,
@@ -262,7 +262,7 @@ export class ChannelRegistry {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
       await adapter.start(async (msg) => {
-        this.access.assertAllowed(msg.channel, msg.participant_id)
+        this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
         adapter.recordReceived?.(msg.participant_id)
         await onInbound(msg)
       }, controller.signal)
@@ -272,7 +272,7 @@ export class ChannelRegistry {
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
     const adapter = this.adapters.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
-    this.access.assertAllowed(channelName, message.participant_id)
+    this.access.assertAllowed(channelName, message.participant_id, 'outbound')
     return adapter.send(message)
   }
 

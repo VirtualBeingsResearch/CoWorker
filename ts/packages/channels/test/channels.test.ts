@@ -8,21 +8,78 @@ import {
   encryptWeixinMedia,
   renderWeixinLoginQr,
   TelegramChannel,
+  TelegramChannelManager,
   WeComChannel,
   WeixinChannel,
   type TelegramBotLike,
 } from '../src/index.js'
 
 describe('@coworker/channels', () => {
-  it('enforces allowlist and denylist access policies', () => {
+  it('enforces directional allowlist, denylist, and Python fnmatch glob policies', () => {
     const policy = new ChannelAccessPolicy({
-      telegram: { allowlist: ['telegram:1001'], denylist: ['telegram:9999'] },
+      telegram: {
+        inbound_allow: ['tg:*:1001', 'tg:vip:*'],
+        inbound_deny: ['tg:vip:9999'],
+        outbound_deny: ['tg:vip:muted'],
+      },
     })
-    expect(policy.isAllowed('telegram', 'telegram:1001')).toBe(true)
-    expect(policy.isAllowed('telegram', 'telegram:2002')).toBe(false)
-    expect(() => policy.assertAllowed('telegram', 'telegram:9999')).toThrow(
+    expect(policy.allows('telegram', 'inbound', 'tg:default:1001')).toBe(true)
+    expect(policy.allows('telegram', 'inbound', 'tg:vip:42')).toBe(true)
+    expect(policy.allows('telegram', 'inbound', 'tg:vip:9999')).toBe(false)
+    expect(policy.allows('telegram', 'inbound', 'tg:default:2002')).toBe(false)
+    expect(policy.allows('telegram', 'outbound', 'tg:default:2002')).toBe(true)
+    expect(policy.allows('telegram', 'outbound', 'tg:vip:muted')).toBe(false)
+    expect(() => policy.assertAllowed('telegram', 'tg:vip:9999', 'inbound')).toThrow(
       ChannelAccessDeniedError,
     )
+  })
+
+  it('manages multiple Telegram bots and hot-reconfigures them in TelegramChannelManager', async () => {
+    const sent: Array<{ instanceId: string; chatId: number | string; text: string }> = []
+    const stopped: string[] = []
+    const handlers = new Map<string, (ctx: { chat: { id: number }; from?: { id: number }; message: { text: string } }) => Promise<void> | void>()
+
+    const manager = new TelegramChannelManager({
+      bots: {
+        alpha: { enabled: true, bot_token: 'tok-alpha' },
+        beta: { enabled: false, bot_token: 'tok-beta' },
+      },
+      createBot: (_tok, instanceId): TelegramBotLike => ({
+        on(_filter, h) {
+          handlers.set(instanceId, h)
+        },
+        api: {
+          async sendMessage(chatId, text) {
+            sent.push({ instanceId, chatId, text })
+          },
+        },
+        start() {},
+        stop() {
+          stopped.push(instanceId)
+        },
+      }),
+    })
+
+    const inbound: string[] = []
+    const ac = new AbortController()
+    await manager.start((m) => {
+      inbound.push(`${m.participant_id}:${m.content}`)
+    }, ac.signal)
+
+    expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['alpha'] })
+    await handlers.get('alpha')!({ chat: { id: 10 }, from: { id: 10 }, message: { text: 'hi a' } })
+    expect(inbound).toEqual(['tg:alpha:10:hi a'])
+
+    // Hot enable beta and disable alpha
+    await manager.reconfigure({
+      alpha: { enabled: false, bot_token: 'tok-alpha' },
+      beta: { enabled: true, bot_token: 'tok-beta' },
+    })
+    expect(stopped).toContain('alpha')
+    expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['beta'] })
+    await manager.send({ participant_id: 'tg:beta:20', content: 'hello beta' })
+    expect(sent).toEqual([{ instanceId: 'beta', chatId: '20', text: 'hello beta' }])
+    await manager.stop()
   })
 
   it('wires TelegramChannel via grammy contract through ChannelRegistry', async () => {

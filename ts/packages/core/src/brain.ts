@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import type { ContentBlock, ToolCall, WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor } from '@coworker/memory'
+import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
 
 const WEEKDAY_KEYS = [
   'calendar.sunday',
@@ -329,6 +332,302 @@ export class OpenAICompatProvider implements LLMProvider {
   }
 }
 
+const ANTHROPIC_ALWAYS_THINKING_MODELS = new Set([
+  'claude-fable-5-1',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+  'claude-fable-5',
+  'claude-mythos-preview',
+])
+
+const ANTHROPIC_EFFORT_MODELS = new Set([
+  'claude-fable-5-1',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+  'claude-haiku-5-5',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-fable-5',
+  'claude-mythos-preview',
+  'claude-opus-4-8',
+  'claude-opus-4-7',
+  'claude-sonnet-4-6',
+  'claude-opus-4-5',
+])
+
+function adaptAnthropicContent(content: string | ContentBlock[]): string | Array<Record<string, unknown>> {
+  if (typeof content === 'string') return content
+  const result: Array<Record<string, unknown>> = []
+  for (const block of content) {
+    const cleaned: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(block)) {
+      if (!k.startsWith('_')) cleaned[k] = v
+    }
+    result.push(cleaned)
+  }
+  return result
+}
+
+export function sanitizeMessagesForAnthropic(messages: WireMessage[]): Array<Record<string, unknown>> {
+  const apiMessages: Array<Record<string, unknown>> = []
+  let i = 0
+  while (i < messages.length) {
+    const m = messages[i]!
+    if (m.role === 'system') {
+      apiMessages.push({
+        role: 'user',
+        content: adaptAnthropicContent(m.content),
+      })
+      i += 1
+      continue
+    }
+
+    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+      const content: Array<Record<string, unknown>> = []
+      if (typeof m.content === 'string' && m.content) {
+        content.push({ type: 'text', text: m.content })
+      } else if (Array.isArray(m.content) && m.content.length > 0) {
+        const adapted = adaptAnthropicContent(m.content)
+        if (Array.isArray(adapted)) content.push(...adapted)
+      }
+      for (const tc of m.tool_calls) {
+        const fn =
+          tc['function'] && typeof tc['function'] === 'object'
+            ? (tc['function'] as Record<string, unknown>)
+            : {}
+        const rawArgs = String(fn['arguments'] ?? '{}')
+        let input: Record<string, unknown> = {}
+        try {
+          const parsed = JSON.parse(rawArgs) as unknown
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            input = parsed as Record<string, unknown>
+          }
+        } catch {
+          input = { __raw_arguments__: rawArgs }
+        }
+        content.push({
+          type: 'tool_use',
+          id: String(tc['id'] ?? ''),
+          name: String(fn['name'] ?? ''),
+          input,
+        })
+      }
+      apiMessages.push({ role: 'assistant', content })
+      i += 1
+      continue
+    }
+
+    if (m.role === 'tool') {
+      const toolResults: Array<Record<string, unknown>> = []
+      while (i < messages.length && messages[i]?.role === 'tool') {
+        const tm = messages[i]!
+        toolResults.push({
+          type: 'tool_result',
+          tool_use_id: tm.tool_call_id ?? '',
+          content: Array.isArray(tm.content)
+            ? adaptAnthropicContent(tm.content)
+            : [{ type: 'text', text: String(tm.content ?? '') }],
+        })
+        i += 1
+      }
+      apiMessages.push({ role: 'user', content: toolResults })
+      continue
+    }
+
+    apiMessages.push({
+      role: m.role,
+      content: m.role === 'user' ? adaptAnthropicContent(m.content) : m.content,
+    })
+    i += 1
+  }
+  return apiMessages
+}
+
+export interface AnthropicProviderOptions {
+  name: string
+  apiKey: string
+  baseUrl?: string
+  defaultModel: string
+  defaultHeaders?: Record<string, string>
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Native Anthropic Messages API provider (`POST /v1/messages`), aligned with
+ * Python's `src/coworker/brain/anthropic_provider.py`.
+ */
+export class AnthropicProvider implements LLMProvider {
+  readonly name: string
+  readonly defaultModel: string
+  private readonly apiKey: string
+  private readonly baseUrl: string
+  private readonly defaultHeaders: Record<string, string>
+  private readonly fetchImpl: typeof fetch
+
+  constructor(options: AnthropicProviderOptions) {
+    this.name = options.name
+    this.defaultModel = options.defaultModel
+    this.apiKey = options.apiKey
+    this.baseUrl = (options.baseUrl?.trim() || 'https://api.anthropic.com').replace(/\/+$/, '')
+    this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+  }
+
+  async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
+    const model = request.model || this.defaultModel
+    const messages = sanitizeMessagesForAnthropic(request.messages)
+    const body: Record<string, unknown> = {
+      model,
+      max_tokens: request.maxTokens ?? 8192,
+      messages,
+      ...(request.systemPrompt ? { system: request.systemPrompt } : {}),
+      ...(request.tools && request.tools.length > 0
+        ? {
+            tools: request.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              input_schema: t.parameters,
+            })),
+          }
+        : {}),
+    }
+
+    const effort = request.thinkingEffort?.trim().toLowerCase() || ''
+    if (effort === 'none') {
+      if (!ANTHROPIC_ALWAYS_THINKING_MODELS.has(model)) {
+        body['thinking'] = { type: 'disabled' }
+      }
+    } else if (effort) {
+      body['thinking'] = { type: 'adaptive' }
+      if (ANTHROPIC_EFFORT_MODELS.has(model)) {
+        let mapped = effort === 'minimal' ? 'low' : effort
+        if (model === 'claude-opus-4-5' && (mapped === 'xhigh' || mapped === 'max')) {
+          mapped = 'high'
+        } else if (
+          (model === 'claude-sonnet-4-6' || model === 'claude-mythos-preview') &&
+          mapped === 'xhigh'
+        ) {
+          mapped = 'max'
+        }
+        body['output_config'] = { effort: mapped }
+      }
+    }
+
+    const endpoint = this.baseUrl.endsWith('/v1')
+      ? `${this.baseUrl}/messages`
+      : `${this.baseUrl}/v1/messages`
+    const res = await this.fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': this.apiKey,
+        'anthropic-version': '2023-06-01',
+        ...this.defaultHeaders,
+      },
+      body: JSON.stringify(body),
+      signal: request.signal,
+    })
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText)
+      throw new Error(`Provider ${this.name} HTTP ${res.status}: ${detail}`)
+    }
+    const data = (await res.json()) as {
+      model?: string
+      stop_reason?: string
+      content?: Array<{
+        type?: string
+        text?: string
+        thinking?: string
+        id?: string
+        name?: string
+        input?: Record<string, unknown>
+      }>
+      usage?: {
+        input_tokens?: number
+        output_tokens?: number
+        cache_read_input_tokens?: number
+      }
+    }
+
+    const textParts: string[] = []
+    const thinkingParts: string[] = []
+    const toolCalls: ToolCall[] = []
+    for (const block of data.content ?? []) {
+      if (block.type === 'text' && typeof block.text === 'string') {
+        textParts.push(block.text)
+      } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
+        thinkingParts.push(block.thinking)
+      } else if (block.type === 'tool_use') {
+        toolCalls.push({
+          id: block.id ?? '',
+          name: block.name ?? '',
+          arguments:
+            block.input && typeof block.input === 'object' && !Array.isArray(block.input)
+              ? block.input
+              : {},
+        })
+      }
+    }
+
+    const usage: Record<string, number> = {
+      input_tokens: data.usage?.input_tokens ?? 0,
+      output_tokens: data.usage?.output_tokens ?? 0,
+      cached_tokens: data.usage?.cache_read_input_tokens ?? 0,
+    }
+
+    return {
+      content: textParts.join(''),
+      toolCalls,
+      stopReason:
+        toolCalls.length > 0
+          ? 'tool_use'
+          : data.stop_reason === 'max_tokens'
+            ? 'max_tokens'
+            : 'end_turn',
+      model: data.model ?? model,
+      provider: this.name,
+      usage,
+      reasoningContent: thinkingParts.length > 0 ? thinkingParts.join('') : null,
+    }
+  }
+}
+
+export function createLLMProvider(spec: {
+  name: string
+  type: string
+  apiKey: string
+  baseUrl?: string
+  defaultModel: string
+  fetchImpl?: typeof fetch
+}): LLMProvider {
+  const type = spec.type.trim() || spec.name.trim()
+  const baseUrl = spec.baseUrl?.trim() || DEFAULT_PROVIDER_BASE_URLS[type] || ''
+  if (type === 'anthropic') {
+    return new AnthropicProvider({
+      name: spec.name,
+      apiKey: spec.apiKey,
+      baseUrl: baseUrl || 'https://api.anthropic.com',
+      defaultModel: spec.defaultModel,
+      fetchImpl: spec.fetchImpl,
+    })
+  }
+  const defaultHeaders: Record<string, string> =
+    type === 'opencode-go'
+      ? {
+          'User-Agent': 'Coworker/0.4.9',
+          'x-opencode-session': `coworker:${randomUUID()}`,
+        }
+      : {}
+  return new OpenAICompatProvider({
+    name: spec.name,
+    apiKey: spec.apiKey,
+    baseUrl,
+    defaultModel: spec.defaultModel,
+    defaultHeaders,
+    fetchImpl: spec.fetchImpl,
+  })
+}
+
 export interface ModelConfigSnapshot {
   provider: string
   model: string
@@ -360,6 +659,7 @@ export class Brain implements MemoryFactExtractor {
   private readonly providers = new Map<string, LLMProvider>()
   private activeProvider: string
   private activeModel: string
+  private maxTokens = 8192
   private thinkingEffort: string | null = null
   private fallbacks: string[] = []
   private summaryConfig: ModelConfigSnapshot['summary'] = {
@@ -418,6 +718,64 @@ export class Brain implements MemoryFactExtractor {
     if (!this.activeProvider) {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
+    }
+  }
+
+  upsertProvider(provider: LLMProvider): void {
+    const isActive = this.activeProvider === provider.name
+    this.providers.set(provider.name, provider)
+    if (!this.activeProvider) {
+      this.activeProvider = provider.name
+      this.activeModel = provider.defaultModel
+    } else if (isActive && !this.activeModel) {
+      this.activeModel = provider.defaultModel
+    }
+  }
+
+  removeProvider(name: string): boolean {
+    return this.providers.delete(name)
+  }
+
+  getMaxTokens(): number {
+    return this.maxTokens
+  }
+
+  setMaxTokens(value: number): void {
+    if (Number.isInteger(value) && value > 0) {
+      this.maxTokens = value
+    }
+  }
+
+  loadRuntimeModelConfigFile(filePath: string): boolean {
+    if (!filePath || !existsSync(filePath)) return false
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+      const rec = parsed as Record<string, unknown>
+      const provider = typeof rec['provider'] === 'string' ? rec['provider'].trim() : ''
+      const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
+      if (provider && this.providers.has(provider)) {
+        this.activeProvider = provider
+        const registered = this.providers.get(provider)
+        this.activeModel = model || registered?.defaultModel || this.activeModel
+      }
+      this.updateModelConfig({
+        ...(rec['thinking_effort'] !== undefined
+          ? { thinking_effort: rec['thinking_effort'] === null ? null : String(rec['thinking_effort']) }
+          : {}),
+        ...(Array.isArray(rec['fallbacks'])
+          ? { fallbacks: rec['fallbacks'].map((x) => String(x)).filter(Boolean) }
+          : {}),
+        ...(rec['summary'] && typeof rec['summary'] === 'object' && !Array.isArray(rec['summary'])
+          ? { summary: rec['summary'] as Partial<ModelConfigSnapshot['summary']> }
+          : {}),
+        ...(rec['vision'] && typeof rec['vision'] === 'object' && !Array.isArray(rec['vision'])
+          ? { vision: rec['vision'] as Partial<ModelConfigSnapshot['vision']> }
+          : {}),
+      })
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -508,6 +866,7 @@ export class Brain implements MemoryFactExtractor {
           systemPrompt,
           tools,
           model: candidate.model || provider.defaultModel,
+          maxTokens: this.maxTokens,
           thinkingEffort: this.thinkingEffort,
           signal: combined,
         })

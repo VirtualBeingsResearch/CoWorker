@@ -7,13 +7,19 @@ import {
   ModelConfigPatchPayloadSchema,
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
-import type { ChannelRegistry, OpenAIChannel, WeixinChannelManager } from '@coworker/channels'
+import type {
+  ChannelRegistry,
+  OpenAIChannel,
+  TelegramChannelManager,
+  WeixinChannelManager,
+} from '@coworker/channels'
 import {
   AgentRuntime,
   type AlarmStore,
   type BubbleManager,
   CommunicationTokenRegistry,
   type RuntimeConfig,
+  type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -52,6 +58,7 @@ export interface ServerAppOptions {
   streamHub?: StreamHub
   channels?: ChannelRegistry
   openaiChannel?: OpenAIChannel
+  telegramManager?: TelegramChannelManager
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
@@ -61,6 +68,7 @@ export interface ServerAppOptions {
   enforceSetupRedirect?: boolean
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
@@ -378,12 +386,15 @@ export function createApp(options: ServerAppOptions): Hono {
       tokens,
       streamHub,
       channels: options.channels,
+      openaiChannel: options.openaiChannel,
+      telegramManager: options.telegramManager,
       weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       getTunnelUrl: options.getTunnelUrl,
+      onWebSearchChange: options.onWebSearchChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)

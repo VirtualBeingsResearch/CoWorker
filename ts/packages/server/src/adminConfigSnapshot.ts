@@ -1,12 +1,27 @@
 import path from 'node:path'
+import type {
+  ChannelAccessRule,
+  ChannelRegistry,
+  TelegramBotEntry,
+  TelegramChannelManager,
+} from '@coworker/channels'
 import {
-  deepMerge,
+  createLLMProvider,
+  effectiveAdminToken,
+  effectiveCommunicationToken,
+  foldLegacyWeComConfig,
   loadAdminOverrides,
   loadExternalProviders,
-  saveAdminOverrides,
+  mergeConfigLayers,
+  parseSearchProviders,
+  sparseAdminOverrides,
+  WEB_SEARCH_PROVIDER_ORDER,
+  writeAdminOverrides,
   type AgentRuntime,
+  type CommunicationTokenRegistry,
   type JsonObject,
   type RuntimeConfig,
+  type WebSearchProviderConfig,
 } from '@coworker/core'
 
 export interface SecretStatus {
@@ -14,23 +29,11 @@ export interface SecretStatus {
   last4: string
 }
 
-const DEFAULT_WEB_SEARCH_ORDER = [
-  'bocha',
-  'deepseek',
-  'qianfan',
-  'zhipu',
-  'linkai',
-  'anysearch',
-  'serply',
-  'tavily',
-  'searxng',
-  'keenable',
-  'ddgs',
-]
-
 const TOP_LEVEL_SECRET_PATHS = [
   'admin.token',
   'api.communication_token',
+  'relay.instance_private_key',
+  'tunnel.token',
   'desktop_updates.admin_token',
   'desktop_updates.feed_token',
   'wecom.secret',
@@ -54,17 +57,29 @@ const TOP_LEVEL_SECRET_PATHS = [
 ] as const
 
 const HOT_RELOADABLE_PATHS = [
-  'agent.idle_sleep_seconds',
-  'agent.passive_mode',
+  'agent.bubble_max_concurrent',
   'agent.channel_progress_enabled',
   'agent.channel_progress_reply_reminder_seconds',
   'agent.channel_progress_timeout_seconds',
+  'agent.concurrency_hint_cooldown_seconds',
+  'agent.concurrency_hint_threshold',
+  'agent.concurrency_hint_window_seconds',
+  'agent.idle_sleep_seconds',
+  'agent.inbox_batch_max',
   'agent.message_time_prefix',
+  'agent.passive_mode',
+  'agent.paused',
+  'api.communication_token',
   'api.communication_tokens',
+  'api.compat_timeout_seconds',
   'channel_access',
   'desktop_updates',
   'llm.managed_providers',
+  'llm.max_tokens',
   'llm.model_prices',
+  'memory.auto_recall_enabled',
+  'memory.auto_recall_limit',
+  'memory.auto_recall_relevance_threshold',
   'telegram',
   'web_search',
   'wecom',
@@ -73,6 +88,24 @@ const HOT_RELOADABLE_PATHS = [
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function deepClone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]))
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const ka = Object.keys(a)
+    const kb = Object.keys(b)
+    if (ka.length !== kb.length) return false
+    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]))
+  }
+  return false
 }
 
 function secretStatus(value: unknown): SecretStatus {
@@ -141,31 +174,119 @@ function deletePath(obj: Record<string, unknown>, dotPath: string): void {
   }
 }
 
-function buildDefaultConfig(
+function collectChangedPaths(before: unknown, after: unknown, prefix = ''): Set<string> {
+  if (isRecord(before) && isRecord(after)) {
+    const out = new Set<string>()
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    for (const key of keys) {
+      const child = prefix ? `${prefix}.${key}` : key
+      for (const p of collectChangedPaths(before[key], after[key], child)) {
+        out.add(p)
+      }
+    }
+    return out
+  }
+  if (!deepEqual(before, after) && prefix) {
+    return new Set([prefix])
+  }
+  return new Set()
+}
+
+function parseBoolEnv(raw: string | undefined, fallback: boolean): boolean {
+  const v = raw?.trim().toLowerCase()
+  if (v === 'true' || v === '1' || v === 'yes') return true
+  if (v === 'false' || v === '0' || v === 'no') return false
+  return fallback
+}
+
+function parseOptionalJsonObject(raw: string | undefined): JsonObject {
+  if (!raw?.trim()) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return isRecord(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Build the base (`.env` + process env + Python-aligned defaults) configuration object
+ * matching all 14 sections of Python's `Config` model.
+ */
+export function buildInheritedConfig(
   config: RuntimeConfig,
-  runtime: AgentRuntime,
   adminToken: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): JsonObject {
+  const externalProviders = loadExternalProviders(env, config.llm.providersFile)
+  const firstExternal = externalProviders[0]
+
+  const flatWeCom = foldLegacyWeComConfig({
+    enabled: parseBoolEnv(env['WECOM__ENABLED'], false),
+    bot_id: env['WECOM__BOT_ID']?.trim() || '',
+    secret: env['WECOM__SECRET']?.trim() || '',
+    ws_url: env['WECOM__WS_URL']?.trim() || '',
+    bots: parseOptionalJsonObject(env['WECOM__BOTS']),
+  })
+
+  const telegramBots: Record<string, unknown> = {
+    ...parseOptionalJsonObject(env['TELEGRAM__BOTS']),
+  }
+  if (env['TELEGRAM__BOT_TOKEN']?.trim() && !telegramBots['default']) {
+    telegramBots['default'] = {
+      enabled: true,
+      display_name: 'Telegram Bot (default)',
+      bot_token: env['TELEGRAM__BOT_TOKEN'].trim(),
+      api_base_url: 'https://api.telegram.org',
+      local_mode: false,
+      max_download_mb: 20,
+      max_upload_mb: 50,
+      upload_timeout_seconds: 60,
+      poll_timeout_seconds: 30,
+    }
+  }
+
+  const rawSearchOrder = env['WEB_SEARCH__PROVIDER_ORDER']
+  const providerOrder =
+    rawSearchOrder !== undefined
+      ? parseSearchProviders(rawSearchOrder, { completeOrder: true })
+      : [...WEB_SEARCH_PROVIDER_ORDER]
+
   return {
     llm: {
-      default_provider: config.llm.defaultProvider || runtime.brain.currentProvider || '',
-      default_model: config.llm.defaultModel || runtime.brain.currentModel || '',
-      max_tokens: 8192,
-      thinking_effort: runtime.brain.modelConfigSnapshot().thinking_effort ?? '',
-      summary_provider: '',
-      summary_model: '',
-      summary_thinking: false,
-      summary_thinking_effort: '',
-      fallbacks: [],
-      fallback_recovery_seconds: 300,
-      providers_file: path.join(config.dataDir, 'providers.json'),
+      default_provider: config.llm.defaultProvider || firstExternal?.name || '',
+      default_model: config.llm.defaultModel || firstExternal?.defaultModel || '',
+      max_tokens: config.llm.maxTokens,
+      thinking_effort: config.llm.thinkingEffort,
+      summary_provider: config.llm.summaryProvider,
+      summary_model: config.llm.summaryModel,
+      summary_thinking: config.llm.summaryThinking,
+      summary_thinking_effort: config.llm.summaryThinkingEffort,
+      fallbacks: [...config.llm.fallbacks],
+      fallback_recovery_seconds: config.llm.fallbackRecoverySeconds,
+      providers_file: config.llm.providersFile,
       runtime_config_file: config.llm.runtimeConfigFile,
       managed_providers: [],
       model_prices: [],
-      vision_provider: '',
-      vision_model: '',
-      vision_thinking: false,
-      vision_thinking_effort: '',
+      vision_provider: config.llm.visionProvider,
+      vision_model: config.llm.visionModel,
+      vision_thinking: config.llm.visionThinking,
+      vision_thinking_effort: config.llm.visionThinkingEffort,
+      anthropic_api_key: env['LLM__ANTHROPIC_API_KEY']?.trim() || '',
+      anthropic_base_url: env['LLM__ANTHROPIC_BASE_URL']?.trim() || '',
+      openai_api_key: env['LLM__OPENAI_API_KEY']?.trim() || '',
+      openai_base_url: env['LLM__OPENAI_BASE_URL']?.trim() || '',
+      deepseek_api_key: env['LLM__DEEPSEEK_API_KEY']?.trim() || '',
+      deepseek_base_url: env['LLM__DEEPSEEK_BASE_URL']?.trim() || '',
+      qwen_api_key: env['LLM__QWEN_API_KEY']?.trim() || '',
+      qwen_base_url: env['LLM__QWEN_BASE_URL']?.trim() || '',
+      zhipu_api_key: env['LLM__ZHIPU_API_KEY']?.trim() || '',
+      zhipu_base_url: env['LLM__ZHIPU_BASE_URL']?.trim() || '',
+      minimax_api_key: env['LLM__MINIMAX_API_KEY']?.trim() || '',
+      minimax_base_url: env['LLM__MINIMAX_BASE_URL']?.trim() || '',
+      opencode_go_api_key:
+        env['LLM__OPENCODE_GO_API_KEY']?.trim() || env['OPENCODE_API_KEY']?.trim() || '',
+      opencode_go_base_url: env['LLM__OPENCODE_GO_BASE_URL']?.trim() || '',
     },
     i18n: {
       locale: config.locale,
@@ -173,122 +294,116 @@ function buildDefaultConfig(
     memory: {
       db_path: config.memory.chromaDataPath,
       backend: config.memory.store,
-      short_term_max_tokens: runtime.shortTerm.maxTokens,
-      compress_ratio: 0.75,
-      tree_enabled: true,
-      tree_spine_cap_fraction: 0.25,
-      tree_backfill_max_leaves: 50,
-      tree_backfill_concurrency: 2,
-      tree_merge_reach_depth: 3,
-      context_budget_warn_threshold: 0.85,
-      summary_budget_retries: 2,
-      summary_budget_tolerance: 0.15,
-      auto_recall_enabled: true,
-      auto_recall_relevance_threshold: 0.45,
-      auto_recall_limit: 5,
-      mem0_llm_provider: '',
-      mem0_llm_model: '',
-      mem0_llm_thinking: false,
+      short_term_max_tokens: config.memory.shortTermMaxTokens,
+      compress_ratio: config.memory.compressRatio,
+      tree_enabled: config.memory.treeEnabled,
+      tree_spine_cap_fraction: config.memory.treeSpineCapFraction,
+      tree_backfill_max_leaves: config.memory.treeBackfillMaxLeaves,
+      tree_backfill_concurrency: config.memory.treeBackfillConcurrency,
+      tree_merge_reach_depth: config.memory.treeMergeReachDepth,
+      context_budget_warn_threshold: config.memory.contextBudgetWarnThreshold,
+      summary_budget_retries: config.memory.summaryBudgetRetries,
+      summary_budget_tolerance: config.memory.summaryBudgetTolerance,
+      auto_recall_enabled: config.memory.autoRecallEnabled,
+      auto_recall_relevance_threshold: config.memory.autoRecallRelevanceThreshold,
+      auto_recall_limit: config.memory.autoRecallLimit,
+      mem0_llm_provider: env['MEMORY__MEM0_LLM_PROVIDER']?.trim() || '',
+      mem0_llm_model: env['MEMORY__MEM0_LLM_MODEL']?.trim() || '',
+      mem0_llm_thinking: parseBoolEnv(env['MEMORY__MEM0_LLM_THINKING'], false),
       mem0_embedder_model: config.memory.embedModel,
-      persona_enabled: true,
-      persona_store_path: path.join(config.dataDir, 'memory', 'persons.json'),
+      persona_enabled: config.memory.personaEnabled,
+      persona_store_path: config.memory.personaStorePath,
     },
     agent: {
-      inbox_dir: path.join(config.dataDir, 'inbox'),
-      outbox_dir: path.join(config.dataDir, 'outbox'),
-      desktop_registry_dir: path.join(config.dataDir, 'coworker_desktop', 'registry'),
-      identity_dir: path.join(config.dataDir, 'identity'),
-      logs_dir: path.join(config.dataDir, 'logs'),
+      inbox_dir: env['AGENT__INBOX_DIR']?.trim() || path.join(config.dataDir, 'inbox'),
+      outbox_dir: env['AGENT__OUTBOX_DIR']?.trim() || path.join(config.dataDir, 'outbox'),
+      desktop_registry_dir:
+        env['AGENT__DESKTOP_REGISTRY_DIR']?.trim() ||
+        path.join(config.dataDir, 'coworker_desktop', 'registry'),
+      identity_dir: env['AGENT__IDENTITY_DIR']?.trim() || path.join(config.dataDir, 'identity'),
+      logs_dir: env['AGENT__LOGS_DIR']?.trim() || path.join(config.dataDir, 'logs'),
       interaction_log_rotation_bytes: 50 * 1024 * 1024,
-      skills_dir: '.coworker/skills',
-      palaces_dir: '.coworker/palaces',
-      subconscious_dir: '.coworker/subconscious',
-      system_prompt_template: '',
-      idle_sleep_seconds: runtime.state.idle_sleep_seconds,
-      inbox_poll_interval: 2.0,
-      inbox_batch_max: 10,
-      tick: true,
-      passive_mode: runtime.state.passive_mode,
-      paused: runtime.state.paused,
-      channel_progress_enabled: false,
-      channel_progress_reply_reminder_seconds: 60,
-      channel_progress_timeout_seconds: 600,
-      code_hard_timeout: 300,
-      image_max_dimension: 960,
-      message_time_prefix: true,
-      bubble_thinking: true,
-      bubble_max_concurrent: 10,
+      skills_dir: env['AGENT__SKILLS_DIR']?.trim() || '.coworker/skills',
+      palaces_dir: env['AGENT__PALACES_DIR']?.trim() || '.coworker/palaces',
+      subconscious_dir: env['AGENT__SUBCONSCIOUS_DIR']?.trim() || '.coworker/subconscious',
+      system_prompt_template: env['AGENT__SYSTEM_PROMPT_TEMPLATE']?.trim() || '',
+      idle_sleep_seconds: config.agent.idleSleepSeconds,
+      inbox_poll_interval: Number(env['AGENT__INBOX_POLL_INTERVAL'] || '2.0') || 2.0,
+      inbox_batch_max: config.agent.inboxBatchMax,
+      tick: config.agent.tick,
+      passive_mode: config.agent.passiveMode,
+      paused: config.agent.paused,
+      channel_progress_enabled: parseBoolEnv(env['AGENT__CHANNEL_PROGRESS_ENABLED'], false),
+      channel_progress_reply_reminder_seconds:
+        Number(env['AGENT__CHANNEL_PROGRESS_REPLY_REMINDER_SECONDS'] || '60') || 60,
+      channel_progress_timeout_seconds:
+        Number(env['AGENT__CHANNEL_PROGRESS_TIMEOUT_SECONDS'] || '600') || 600,
+      code_hard_timeout: Number(env['AGENT__CODE_HARD_TIMEOUT'] || '300') || 300,
+      image_max_dimension: Number(env['AGENT__IMAGE_MAX_DIMENSION'] || '960') || 960,
+      message_time_prefix: config.agent.messageTimePrefix,
+      bubble_thinking: parseBoolEnv(env['AGENT__BUBBLE_THINKING'], true),
+      bubble_max_concurrent: config.agent.bubbleMaxConcurrent,
       concurrency_hint_window_seconds: 180.0,
       concurrency_hint_threshold: 2,
       concurrency_hint_cooldown_seconds: 600.0,
-      bubble_handoff_transparency_participant_matches: [],
+      bubble_handoff_transparency_participant_matches: [
+        'wecom:*',
+        'weixin:*',
+        'telegram:*',
+        'tg:*',
+        'coworker-desktop:*:local:*',
+      ],
       bubble_handoff_transparency_stream_transports: ['websocket', 'sse'],
       bubble_timeout_resume_seconds: 300,
-      subconscious_thinking: true,
-      subconscious_summarize_before_compress: true,
-      subconscious_max_cycles: 5,
+      subconscious_thinking: parseBoolEnv(env['AGENT__SUBCONSCIOUS_THINKING'], true),
+      subconscious_summarize_before_compress: parseBoolEnv(
+        env['AGENT__SUBCONSCIOUS_SUMMARIZE_BEFORE_COMPRESS'],
+        true,
+      ),
+      subconscious_max_cycles: Number(env['AGENT__SUBCONSCIOUS_MAX_CYCLES'] || '5') || 5,
     },
     web_search: {
-      strategy: process.env['WEB_SEARCH__STRATEGY']?.trim() || 'auto',
-      provider: process.env['WEB_SEARCH__PROVIDER']?.trim() || '',
-      provider_order: process.env['WEB_SEARCH__PROVIDER_ORDER']?.trim()
-        ? process.env['WEB_SEARCH__PROVIDER_ORDER']
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : [...DEFAULT_WEB_SEARCH_ORDER],
-      disabled_providers: process.env['WEB_SEARCH__DISABLED_PROVIDERS']?.trim()
-        ? process.env['WEB_SEARCH__DISABLED_PROVIDERS']
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : [],
-      timeout_seconds: Number(process.env['WEB_SEARCH__TIMEOUT_SECONDS'] || '15') || 15,
-      ddgs_backend: process.env['WEB_SEARCH__DDGS_BACKEND']?.trim() || 'auto',
-      bocha_api_key: process.env['WEB_SEARCH__BOCHA_API_KEY']?.trim() || '',
-      zhipu_api_key: process.env['WEB_SEARCH__ZHIPU_API_KEY']?.trim() || '',
-      zhipu_use_llm_key: process.env['WEB_SEARCH__ZHIPU_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
+      strategy: env['WEB_SEARCH__STRATEGY']?.trim() || 'auto',
+      provider: env['WEB_SEARCH__PROVIDER']?.trim() || 'ddgs',
+      provider_order: providerOrder,
+      disabled_providers: parseSearchProviders(env['WEB_SEARCH__DISABLED_PROVIDERS']),
+      timeout_seconds: Number(env['WEB_SEARCH__TIMEOUT_SECONDS'] || '30') || 30,
+      ddgs_backend: env['WEB_SEARCH__DDGS_BACKEND']?.trim() || 'auto',
+      bocha_api_key: env['WEB_SEARCH__BOCHA_API_KEY']?.trim() || '',
+      zhipu_api_key: env['WEB_SEARCH__ZHIPU_API_KEY']?.trim() || '',
+      zhipu_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_USE_LLM_KEY'], false),
       zhipu_api_base:
-        process.env['WEB_SEARCH__ZHIPU_API_BASE']?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
-      zhipu_search_engine: process.env['WEB_SEARCH__ZHIPU_SEARCH_ENGINE']?.trim() || 'search_std',
-      zhipu_content_size: process.env['WEB_SEARCH__ZHIPU_CONTENT_SIZE']?.trim() || 'medium',
-      zhipu_prime_api_key: process.env['WEB_SEARCH__ZHIPU_PRIME_API_KEY']?.trim() || '',
-      zhipu_prime_use_llm_key:
-        process.env['WEB_SEARCH__ZHIPU_PRIME_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
+        env['WEB_SEARCH__ZHIPU_API_BASE']?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
+      zhipu_search_engine: env['WEB_SEARCH__ZHIPU_SEARCH_ENGINE']?.trim() || 'search_pro',
+      zhipu_content_size: env['WEB_SEARCH__ZHIPU_CONTENT_SIZE']?.trim() || '',
+      zhipu_prime_api_key: env['WEB_SEARCH__ZHIPU_PRIME_API_KEY']?.trim() || '',
+      zhipu_prime_use_llm_key: parseBoolEnv(env['WEB_SEARCH__ZHIPU_PRIME_USE_LLM_KEY'], false),
       zhipu_prime_api_base:
-        process.env['WEB_SEARCH__ZHIPU_PRIME_API_BASE']?.trim() ||
-        'https://open.bigmodel.cn/api/coding/paas/v4',
-      zhipu_prime_content_size: process.env['WEB_SEARCH__ZHIPU_PRIME_CONTENT_SIZE']?.trim() || 'medium',
-      zhipu_prime_location: process.env['WEB_SEARCH__ZHIPU_PRIME_LOCATION']?.trim() || 'cn',
-      deepseek_api_key: process.env['WEB_SEARCH__DEEPSEEK_API_KEY']?.trim() || '',
-      deepseek_use_llm_key:
-        process.env['WEB_SEARCH__DEEPSEEK_USE_LLM_KEY']?.trim().toLowerCase() === 'true',
-      deepseek_api_base:
-        process.env['WEB_SEARCH__DEEPSEEK_API_BASE']?.trim() || 'https://api.deepseek.com/v1',
-      qianfan_api_key: process.env['WEB_SEARCH__QIANFAN_API_KEY']?.trim() || '',
+        env['WEB_SEARCH__ZHIPU_PRIME_API_BASE']?.trim() ||
+        'https://open.bigmodel.cn/api/mcp/web_search_prime/mcp',
+      zhipu_prime_content_size: env['WEB_SEARCH__ZHIPU_PRIME_CONTENT_SIZE']?.trim() || '',
+      zhipu_prime_location: env['WEB_SEARCH__ZHIPU_PRIME_LOCATION']?.trim() || '',
+      deepseek_api_key: env['WEB_SEARCH__DEEPSEEK_API_KEY']?.trim() || '',
+      deepseek_use_llm_key: parseBoolEnv(env['WEB_SEARCH__DEEPSEEK_USE_LLM_KEY'], false),
+      deepseek_api_base: env['WEB_SEARCH__DEEPSEEK_API_BASE']?.trim() || 'https://api.deepseek.com',
+      qianfan_api_key: env['WEB_SEARCH__QIANFAN_API_KEY']?.trim() || '',
       qianfan_api_base:
-        process.env['WEB_SEARCH__QIANFAN_API_BASE']?.trim() ||
-        'https://qianfan.baidubce.com/v2/ai_search/web_search',
-      linkai_api_key: process.env['WEB_SEARCH__LINKAI_API_KEY']?.trim() || '',
-      linkai_api_base:
-        process.env['WEB_SEARCH__LINKAI_API_BASE']?.trim() || 'https://api.link-ai.tech/v1/search',
-      anysearch_api_key: process.env['WEB_SEARCH__ANYSEARCH_API_KEY']?.trim() || '',
-      anysearch_anonymous:
-        process.env['WEB_SEARCH__ANYSEARCH_ANONYMOUS']?.trim().toLowerCase() === 'true',
-      anysearch_zone: process.env['WEB_SEARCH__ANYSEARCH_ZONE']?.trim() || 'cn',
-      anysearch_language: process.env['WEB_SEARCH__ANYSEARCH_LANGUAGE']?.trim() || 'zh',
-      serply_api_key: process.env['WEB_SEARCH__SERPLY_API_KEY']?.trim() || '',
-      tavily_api_key: process.env['WEB_SEARCH__TAVILY_API_KEY']?.trim() || '',
-      tavily_search_depth: process.env['WEB_SEARCH__TAVILY_SEARCH_DEPTH']?.trim() || 'basic',
+        env['WEB_SEARCH__QIANFAN_API_BASE']?.trim() || 'https://qianfan.baidubce.com/v2',
+      linkai_api_key: env['WEB_SEARCH__LINKAI_API_KEY']?.trim() || '',
+      linkai_api_base: env['WEB_SEARCH__LINKAI_API_BASE']?.trim() || 'https://api.link-ai.tech',
+      anysearch_api_key: env['WEB_SEARCH__ANYSEARCH_API_KEY']?.trim() || '',
+      anysearch_anonymous: parseBoolEnv(env['WEB_SEARCH__ANYSEARCH_ANONYMOUS'], false),
+      anysearch_zone: env['WEB_SEARCH__ANYSEARCH_ZONE']?.trim() || '',
+      anysearch_language: env['WEB_SEARCH__ANYSEARCH_LANGUAGE']?.trim() || '',
+      serply_api_key: env['WEB_SEARCH__SERPLY_API_KEY']?.trim() || '',
+      tavily_api_key: env['WEB_SEARCH__TAVILY_API_KEY']?.trim() || '',
+      tavily_search_depth: env['WEB_SEARCH__TAVILY_SEARCH_DEPTH']?.trim() || 'basic',
       searxng_url:
-        process.env['WEB_SEARCH__SEARXNG_URL']?.trim() ||
-        process.env['WEB_SEARCH__SEARXNG_BASE_URL']?.trim() ||
-        '',
-      searxng_language: process.env['WEB_SEARCH__SEARXNG_LANGUAGE']?.trim() || 'auto',
-      searxng_categories: process.env['WEB_SEARCH__SEARXNG_CATEGORIES']?.trim() || 'general',
-      keenable_api_key: process.env['WEB_SEARCH__KEENABLE_API_KEY']?.trim() || '',
-      keenable_anonymous:
-        process.env['WEB_SEARCH__KEENABLE_ANONYMOUS']?.trim().toLowerCase() === 'true',
+        env['WEB_SEARCH__SEARXNG_URL']?.trim() || env['WEB_SEARCH__SEARXNG_BASE_URL']?.trim() || '',
+      searxng_language: env['WEB_SEARCH__SEARXNG_LANGUAGE']?.trim() || '',
+      searxng_categories: env['WEB_SEARCH__SEARXNG_CATEGORIES']?.trim() || 'general',
+      keenable_api_key: env['WEB_SEARCH__KEENABLE_API_KEY']?.trim() || '',
+      keenable_anonymous: parseBoolEnv(env['WEB_SEARCH__KEENABLE_ANONYMOUS'], false),
     },
     api: {
       host: config.api.host,
@@ -296,71 +411,89 @@ function buildDefaultConfig(
       public_url: config.api.publicUrl,
       communication_token: config.api.communicationToken,
       communication_tokens: { ...config.api.extraCommunicationTokens },
-      compat_timeout_seconds: 180,
-      compat_tool_result_fold_chars: 12000,
+      compat_timeout_seconds: config.api.compatTimeoutSeconds,
+      compat_tool_result_fold_chars: config.api.compatToolResultFoldChars,
       cors_origins: [...config.api.corsOrigins],
     },
+    relay: {
+      enabled: config.relay.enabled,
+      url: config.relay.url,
+      instance_id: config.relay.instanceId,
+      instance_private_key: config.relay.instancePrivateKey,
+      relay_public_key: config.relay.relayPublicKey,
+      auth_epoch: config.relay.authEpoch,
+    },
+    tunnel: {
+      mode: config.tunnel.mode,
+      token: config.tunnel.token,
+      public_url: config.tunnel.publicUrl,
+      protocol: config.tunnel.protocol,
+      binary: config.tunnel.binary,
+      quick_allowed_emails: [...config.tunnel.quickAllowedEmails],
+    },
     telegram: {
-      bots: (() => {
-        const bots: Record<string, unknown> = {}
-        const rawJson = process.env['TELEGRAM__BOTS']?.trim()
-        if (rawJson) {
-          try {
-            const parsed = JSON.parse(rawJson) as unknown
-            if (isRecord(parsed)) Object.assign(bots, parsed)
-          } catch {
-            // ignore malformed TELEGRAM__BOTS
-          }
-        }
-        if (process.env['TELEGRAM__BOT_TOKEN']?.trim() && !bots['default']) {
-          bots['default'] = {
-            enabled: true,
-            display_name: 'Telegram Bot (default)',
-            bot_token: process.env['TELEGRAM__BOT_TOKEN'].trim(),
-            api_base_url: 'https://api.telegram.org',
-            local_mode: false,
-            max_download_mb: 20,
-            max_upload_mb: 50,
-            upload_timeout_seconds: 60,
-            poll_timeout_seconds: 30,
-          }
-        }
-        return bots
-      })(),
+      bots: telegramBots,
     },
-    wecom: {
-      enabled:
-        process.env['WECOM__ENABLED']?.trim().toLowerCase() === 'true' ||
-        process.env['WECOM__ENABLED']?.trim() === '1',
-      bot_id: process.env['WECOM__BOT_ID']?.trim() || '',
-      secret: process.env['WECOM__SECRET']?.trim() || '',
-      ws_url: process.env['WECOM__WS_URL']?.trim() || 'wss://openws.work.weixin.qq.com',
-      bots: {},
-    },
+    wecom: flatWeCom,
     weixin: {
-      enabled:
-        process.env['WEIXIN__ENABLED']?.trim().toLowerCase() === 'true' ||
-        process.env['WEIXIN__ENABLED']?.trim() === '1',
-      max_download_mb: 25,
-      max_upload_mb: 25,
-      upload_timeout_seconds: 60,
+      enabled: config.weixin.enabled,
+      max_download_mb: config.weixin.maxDownloadMb,
+      max_upload_mb: config.weixin.maxUploadMb,
+      upload_timeout_seconds: config.weixin.uploadTimeoutSeconds,
     },
-    channel_access: {},
+    channel_access: parseOptionalJsonObject(env['CHANNEL_ACCESS']),
     desktop_updates: {
-      dir: path.join(config.dataDir, 'desktop_updates'),
-      admin_token: '',
+      dir: env['DESKTOP_UPDATES__DIR']?.trim() || path.join(config.dataDir, 'desktop_updates'),
+      admin_token: env['DESKTOP_UPDATES__ADMIN_TOKEN']?.trim() || '',
       sync_sources: [],
-      sync_active_source: '',
-      feed_token: '',
-      sync_interval_seconds: 3600,
-      sync_on_start: false,
-      sync_max_asset_bytes: 512 * 1024 * 1024,
-      sync_max_run_bytes: 2 * 1024 * 1024 * 1024,
+      sync_active_source: env['DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE']?.trim() || null,
+      feed_token: env['DESKTOP_UPDATES__FEED_TOKEN']?.trim() || '',
+      sync_interval_seconds:
+        Number(env['DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS'] || String(6 * 3600)) || 6 * 3600,
+      sync_on_start: parseBoolEnv(env['DESKTOP_UPDATES__SYNC_ON_START'], true),
+      sync_max_asset_bytes: 2 * 1024 * 1024 * 1024,
+      sync_max_run_bytes: 4 * 1024 * 1024 * 1024,
     },
     admin: {
-      token: adminToken,
-      config_file: path.join(config.dataDir, 'admin_config.json'),
+      token: adminToken || config.admin.token,
+      config_file: config.admin.configFile,
     },
+  }
+}
+
+export function buildEffectiveConfig(
+  config: RuntimeConfig,
+  adminToken: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { inherited: JsonObject; overrides: JsonObject; effective: JsonObject } {
+  const inherited = buildInheritedConfig(config, adminToken, env)
+  const overrides = loadAdminOverrides(config.admin.configFile)
+  const effective = mergeConfigLayers(inherited, overrides)
+  if (isRecord(effective['admin'])) {
+    effective['admin'] = { ...effective['admin'], config_file: config.admin.configFile }
+  }
+  return { inherited, overrides, effective }
+}
+
+export function webSearchConfigFromSection(section: unknown): WebSearchProviderConfig {
+  const s = isRecord(section) ? section : {}
+  return {
+    strategy: s['strategy'] === 'fixed' ? 'fixed' : 'auto',
+    provider: typeof s['provider'] === 'string' ? s['provider'].trim() : '',
+    providerOrder: Array.isArray(s['provider_order'])
+      ? s['provider_order'].map((v) => String(v))
+      : undefined,
+    disabledProviders: Array.isArray(s['disabled_providers'])
+      ? s['disabled_providers'].map((v) => String(v))
+      : undefined,
+    timeoutSeconds: typeof s['timeout_seconds'] === 'number' ? s['timeout_seconds'] : 30,
+    tavilyApiKey: typeof s['tavily_api_key'] === 'string' ? s['tavily_api_key'].trim() : '',
+    searxngBaseUrl: typeof s['searxng_url'] === 'string' ? s['searxng_url'].trim() : '',
+    bochaApiKey: typeof s['bocha_api_key'] === 'string' ? s['bocha_api_key'].trim() : '',
+    zhipuApiKey: typeof s['zhipu_api_key'] === 'string' ? s['zhipu_api_key'].trim() : '',
+    zhipuApiBase: typeof s['zhipu_api_base'] === 'string' ? s['zhipu_api_base'].trim() : '',
+    zhipuSearchEngine:
+      typeof s['zhipu_search_engine'] === 'string' ? s['zhipu_search_engine'].trim() : '',
   }
 }
 
@@ -382,13 +515,34 @@ export function buildAdminConfigSnapshot(
   config: RuntimeConfig,
   runtime: AgentRuntime,
   adminToken: string,
+  options?: { pendingRestart?: boolean },
 ): JsonObject {
-  const overrides = loadAdminOverrides(config.dataDir)
-  const overridePathAbs = path.join(config.dataDir, 'admin_config.json')
-  const relOverride = path.relative(process.cwd(), overridePathAbs).replace(/\\/g, '/')
+  const { overrides, effective: merged } = buildEffectiveConfig(config, adminToken)
+  const relOverride = path.relative(process.cwd(), config.admin.configFile).replace(/\\/g, '/')
   const overridePath =
-    relOverride && !relOverride.startsWith('..') ? relOverride : overridePathAbs
-  const merged = deepMerge(buildDefaultConfig(config, runtime, adminToken), overrides)
+    relOverride && !relOverride.startsWith('..') ? relOverride : config.admin.configFile
+
+  // Reflect live brain/state scalars if runtime changed after startup
+  if (isRecord(merged['llm']) && !overrides['llm']) {
+    if (runtime.brain.currentProvider && !merged['llm']['default_provider']) {
+      merged['llm']['default_provider'] = runtime.brain.currentProvider
+    }
+    if (runtime.brain.currentModel && !merged['llm']['default_model']) {
+      merged['llm']['default_model'] = runtime.brain.currentModel
+    }
+  }
+  if (isRecord(merged['agent'])) {
+    if (!('passive_mode' in (isRecord(overrides['agent']) ? overrides['agent'] : {}))) {
+      merged['agent']['passive_mode'] = runtime.state.passive_mode
+    }
+    if (!('paused' in (isRecord(overrides['agent']) ? overrides['agent'] : {}))) {
+      merged['agent']['paused'] = runtime.state.paused
+    }
+    if (!('idle_sleep_seconds' in (isRecord(overrides['agent']) ? overrides['agent'] : {}))) {
+      merged['agent']['idle_sleep_seconds'] = runtime.state.idle_sleep_seconds
+    }
+  }
+
   const statuses: Record<string, SecretStatus> = {}
 
   for (const p of TOP_LEVEL_SECRET_PATHS) {
@@ -397,7 +551,6 @@ export function buildAdminConfigSnapshot(
     if (val !== undefined) setPath(merged, p, '')
   }
 
-  // Mask api.communication_tokens.*
   const apiSection = merged['api']
   if (isRecord(apiSection) && isRecord(apiSection['communication_tokens'])) {
     const maskedTokens: Record<string, string> = {}
@@ -408,7 +561,6 @@ export function buildAdminConfigSnapshot(
     apiSection['communication_tokens'] = maskedTokens
   }
 
-  // Mask desktop_updates.sync_sources[].token
   const duSection = merged['desktop_updates']
   if (isRecord(duSection) && Array.isArray(duSection['sync_sources'])) {
     for (const src of duSection['sync_sources']) {
@@ -421,7 +573,6 @@ export function buildAdminConfigSnapshot(
     }
   }
 
-  // Mask telegram.bots.<id>.bot_token
   const tgSection = merged['telegram']
   if (isRecord(tgSection) && isRecord(tgSection['bots'])) {
     for (const [instanceId, bot] of Object.entries(tgSection['bots'])) {
@@ -431,7 +582,6 @@ export function buildAdminConfigSnapshot(
     }
   }
 
-  // Mask wecom.bots.<id>.secret
   const wecomSection = merged['wecom']
   if (isRecord(wecomSection) && isRecord(wecomSection['bots'])) {
     for (const [instanceId, bot] of Object.entries(wecomSection['bots'])) {
@@ -441,7 +591,6 @@ export function buildAdminConfigSnapshot(
     }
   }
 
-  // Mask llm.managed_providers[].api_key & build effective_providers objects
   const llmSection = merged['llm']
   const managedList =
     isRecord(llmSection) && Array.isArray(llmSection['managed_providers'])
@@ -471,7 +620,6 @@ export function buildAdminConfigSnapshot(
     }
   })
 
-  // Include any non-managed external providers from .env / providers.json
   const externalSpecs = new Map(
     loadExternalProviders(process.env, config.llm.providersFile).map((s) => [s.name, s]),
   )
@@ -513,44 +661,84 @@ export function buildAdminConfigSnapshot(
     effective_providers: effectiveProviders,
     secret_status: statuses,
     overridden_fields: collectOverriddenFields(overrides),
-    hot_reloadable: HOT_RELOADABLE_PATHS,
+    hot_reloadable: [...HOT_RELOADABLE_PATHS].sort(),
     override_path: overridePath,
-    pending_restart: runtime.state.restart_requested,
+    pending_restart: Boolean(options?.pendingRestart ?? runtime.state.restart_requested),
     sources: {
       base: '.env / environment',
-      providers: 'providers.json',
+      providers: config.llm.providersFile,
       override: overridePath,
     },
   }
 }
 
-export function applyAdminConfigPatch(
-  config: RuntimeConfig,
-  runtime: AgentRuntime,
-  body: Record<string, unknown>,
-  hooks?: { onWeixinEnabledChange?: (enabled: boolean) => void },
-): {
-  saved: boolean
-  overrides: JsonObject
-  pending_restart: boolean
-  applied_now: string[]
-  requires_restart: string[]
-} {
-  const current = loadAdminOverrides(config.dataDir)
-  const changes: JsonObject = isRecord(body['changes'])
-    ? (JSON.parse(JSON.stringify(body['changes'])) as JsonObject)
-    : !('changes' in body) && !('secrets' in body) && !('clear_overrides' in body)
-      ? (JSON.parse(JSON.stringify(body)) as JsonObject)
-      : {}
-  const secrets: Record<string, unknown> = isRecord(body['secrets']) ? body['secrets'] : {}
-  const clearOverrides: string[] = Array.isArray(body['clear_overrides'])
-    ? body['clear_overrides'].map((v) => String(v)).filter(Boolean)
-    : []
+export interface AdminConfigHotHooks {
+  adminToken?: string
+  tokens?: CommunicationTokenRegistry
+  channels?: ChannelRegistry
+  telegramManager?: TelegramChannelManager
+  onWeixinEnabledChange?: (enabled: boolean) => Promise<void> | void
+  onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onCompatTimeoutChange?: (seconds: number) => void
+  onRestartReasons?: (reasons: string[]) => void
+}
 
-  // Preserve existing provider API keys when frontend submits masked empty api_key
+function isHotPath(p: string): boolean {
+  if (
+    HOT_RELOADABLE_PATHS.includes(p) ||
+    p === 'web_search' ||
+    p.startsWith('web_search.') ||
+    p === 'channel_access' ||
+    p.startsWith('channel_access.') ||
+    p === 'api.communication_tokens' ||
+    p.startsWith('api.communication_tokens.') ||
+    p.startsWith('llm.managed_providers') ||
+    p.startsWith('telegram.') ||
+    p.startsWith('wecom.') ||
+    p.startsWith('weixin.') ||
+    p.startsWith('desktop_updates.')
+  ) {
+    return !(
+      p === 'desktop_updates.dir' || p === 'desktop_updates.admin_token'
+    )
+  }
+  return false
+}
+
+function sanitizeIncomingChanges(
+  rawChanges: JsonObject,
+  currentOverrides: JsonObject,
+): JsonObject {
+  const safeChanges = deepClone(rawChanges)
+
+  // Strip empty masked values on top-level secrets so inherited or stored secrets aren't wiped
+  for (const p of TOP_LEVEL_SECRET_PATHS) {
+    const val = getPath(safeChanges, p)
+    if (val === '' || val === null) {
+      deletePath(safeChanges, p)
+    }
+  }
+
+  // Strip masked empty communication_tokens and restore override-owned secrets
+  const changedExtraTokens = getPath(safeChanges, 'api.communication_tokens')
+  const prevExtraTokens = getPath(currentOverrides, 'api.communication_tokens')
+  if (isRecord(changedExtraTokens)) {
+    for (const [k, v] of Object.entries(changedExtraTokens)) {
+      const str = typeof v === 'string' ? v.trim() : ''
+      if (!str) {
+        if (isRecord(prevExtraTokens) && typeof prevExtraTokens[k] === 'string' && prevExtraTokens[k]) {
+          changedExtraTokens[k] = prevExtraTokens[k]
+        } else {
+          delete changedExtraTokens[k]
+        }
+      }
+    }
+  }
+
+  // Preserve managed provider API keys when frontend submits masked empty api_key
   const prevProviders =
-    isRecord(current['llm']) && Array.isArray(current['llm']['managed_providers'])
-      ? current['llm']['managed_providers'].filter(isRecord)
+    isRecord(currentOverrides['llm']) && Array.isArray(currentOverrides['llm']['managed_providers'])
+      ? currentOverrides['llm']['managed_providers'].filter(isRecord)
       : []
   const prevKeyByName = new Map<string, string>()
   for (const p of prevProviders) {
@@ -558,8 +746,8 @@ export function applyAdminConfigPatch(
     const k = String(p['api_key'] || '').trim()
     if (n && k) prevKeyByName.set(n, k)
   }
-  if (isRecord(changes['llm']) && Array.isArray(changes['llm']['managed_providers'])) {
-    for (const entry of changes['llm']['managed_providers']) {
+  if (isRecord(safeChanges['llm']) && Array.isArray(safeChanges['llm']['managed_providers'])) {
+    for (const entry of safeChanges['llm']['managed_providers']) {
       if (!isRecord(entry)) continue
       const n = String(entry['name'] || '').trim()
       if (!String(entry['api_key'] || '').trim() && n && prevKeyByName.has(n)) {
@@ -568,68 +756,318 @@ export function applyAdminConfigPatch(
     }
   }
 
-  // Preserve existing telegram.bots.<id>.bot_token when frontend submits masked empty token
-  const prevTgBots =
-    isRecord(current['telegram']) && isRecord(current['telegram']['bots'])
-      ? current['telegram']['bots']
-      : {}
-  if (isRecord(changes['telegram']) && isRecord(changes['telegram']['bots'])) {
-    for (const [id, bot] of Object.entries(changes['telegram']['bots'])) {
+  // Telegram bots: strip masked empty bot_token & restore only tokens already in overrides (never copy from .env)
+  const changedTgBots = getPath(safeChanges, 'telegram.bots')
+  const prevTgBots = getPath(currentOverrides, 'telegram.bots')
+  if (isRecord(changedTgBots)) {
+    for (const [id, bot] of Object.entries(changedTgBots)) {
       if (!isRecord(bot)) continue
-      const prevBot = isRecord(prevTgBots[id]) ? prevTgBots[id] : null
-      const prevTok = prevBot ? String(prevBot['bot_token'] || '').trim() : ''
-      if (!String(bot['bot_token'] || '').trim() && prevTok) {
-        bot['bot_token'] = prevTok
+      const tok = typeof bot['bot_token'] === 'string' ? bot['bot_token'].trim() : ''
+      if (!tok) {
+        delete bot['bot_token']
+        if (isRecord(prevTgBots) && isRecord(prevTgBots[id])) {
+          const prevTok = typeof prevTgBots[id]['bot_token'] === 'string' ? prevTgBots[id]['bot_token'].trim() : ''
+          if (prevTok) bot['bot_token'] = prevTok
+        }
       }
     }
   }
 
-  // Strip masked empty top-level secrets from changes so we don't wipe existing stored secrets
-  for (const p of TOP_LEVEL_SECRET_PATHS) {
-    if (getPath(changes, p) === '') {
-      deletePath(changes, p)
+  // WeCom bots: strip masked empty secret & restore only secrets already in overrides
+  const changedWeComBots = getPath(safeChanges, 'wecom.bots')
+  const prevWeComBots = getPath(currentOverrides, 'wecom.bots')
+  if (isRecord(changedWeComBots)) {
+    for (const [id, bot] of Object.entries(changedWeComBots)) {
+      if (!isRecord(bot)) continue
+      const sec = typeof bot['secret'] === 'string' ? bot['secret'].trim() : ''
+      if (!sec) {
+        delete bot['secret']
+        if (isRecord(prevWeComBots) && isRecord(prevWeComBots[id])) {
+          const prevSec = typeof prevWeComBots[id]['secret'] === 'string' ? prevWeComBots[id]['secret'].trim() : ''
+          if (prevSec) bot['secret'] = prevSec
+        }
+      }
     }
   }
 
-  const next = deepMerge(current, changes)
+  // Desktop updates sync_sources tokens
+  const changedSources = getPath(safeChanges, 'desktop_updates.sync_sources')
+  const prevSources = getPath(currentOverrides, 'desktop_updates.sync_sources')
+  if (Array.isArray(changedSources)) {
+    const prevById = new Map<string, string>()
+    if (Array.isArray(prevSources)) {
+      for (const s of prevSources) {
+        if (!isRecord(s)) continue
+        const sid = String(s['id'] ?? '').toLowerCase()
+        const tok = String(s['token'] ?? '')
+        if (sid && tok) prevById.set(sid, tok)
+      }
+    }
+    for (const s of changedSources) {
+      if (!isRecord(s)) continue
+      const sid = String(s['id'] ?? '').toLowerCase()
+      const tok = typeof s['token'] === 'string' ? s['token'].trim() : ''
+      if (!tok) {
+        if (sid && prevById.has(sid)) s['token'] = prevById.get(sid)
+        else delete s['token']
+      }
+    }
+  }
+
+  return safeChanges
+}
+
+export async function applyAdminConfigPatch(
+  config: RuntimeConfig,
+  runtime: AgentRuntime,
+  body: Record<string, unknown>,
+  hooks: AdminConfigHotHooks = {},
+): Promise<{
+  saved: boolean
+  overrides: JsonObject
+  pending_restart: boolean
+  applied_now: string[]
+  requires_restart: string[]
+}> {
+  const inherited = buildInheritedConfig(config, hooks.adminToken ?? '')
+  const current = loadAdminOverrides(config.admin.configFile)
+  const beforeEffective = mergeConfigLayers(inherited, current)
+
+  const rawChanges: JsonObject = isRecord(body['changes'])
+    ? deepClone(body['changes'])
+    : !('changes' in body) && !('secrets' in body) && !('clear_overrides' in body)
+      ? deepClone(body)
+      : {}
+  const secrets: Record<string, unknown> = isRecord(body['secrets']) ? body['secrets'] : {}
+  const clearOverrides: string[] = Array.isArray(body['clear_overrides'])
+    ? body['clear_overrides'].map((v) => String(v)).filter(Boolean)
+    : []
+
+  const safeChanges = sanitizeIncomingChanges(rawChanges, current)
+  let next = deepClone(current)
   for (const clearPath of clearOverrides) {
     deletePath(next, clearPath)
   }
+  next = mergeConfigLayers(next, safeChanges)
+
   for (const [secretPath, rawVal] of Object.entries(secrets)) {
     const val = typeof rawVal === 'string' ? rawVal.trim() : ''
-    if (val) {
+    if (secretPath.startsWith('api.communication_tokens.')) {
+      if (val) setPath(next, secretPath, val)
+      else deletePath(next, secretPath)
+    } else if (secretPath.startsWith('desktop_updates.sync_sources.') && secretPath.endsWith('.token')) {
+      const match = /^desktop_updates\.sync_sources\.([^.]+)\.token$/i.exec(secretPath)
+      if (match) {
+        const list = getPath(next, 'desktop_updates.sync_sources')
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (isRecord(item) && String(item['id'] ?? '').toLowerCase() === match[1]!.toLowerCase()) {
+              item['token'] = val
+            }
+          }
+        }
+      }
+    } else {
       setPath(next, secretPath, val)
     }
   }
 
-  saveAdminOverrides(config.dataDir, next)
+  const desiredEffective = mergeConfigLayers(inherited, next)
+  const sparse = sparseAdminOverrides(next, inherited)
+  writeAdminOverrides(config.admin.configFile, sparse)
 
-  // Hot-apply runtime settings that take effect immediately
+  const changedPaths = collectChangedPaths(beforeEffective, desiredEffective)
   const appliedNow: string[] = []
-  const requiresRestart: string[] = []
-  if (isRecord(changes['agent'])) {
-    if (typeof changes['agent']['passive_mode'] === 'boolean') {
-      runtime.state.passive_mode = changes['agent']['passive_mode']
-      appliedNow.push('agent.passive_mode')
-    }
-    if (typeof changes['agent']['idle_sleep_seconds'] === 'number') {
-      runtime.state.idle_sleep_seconds = changes['agent']['idle_sleep_seconds']
-      appliedNow.push('agent.idle_sleep_seconds')
+  const restartReasons = new Set<string>()
+
+  for (const p of changedPaths) {
+    if (!isHotPath(p)) {
+      restartReasons.add(p)
     }
   }
-  if (isRecord(changes['weixin']) && typeof changes['weixin']['enabled'] === 'boolean') {
-    hooks?.onWeixinEnabledChange?.(changes['weixin']['enabled'])
-    appliedNow.push('weixin.enabled')
+
+  // 1) LLM hot-reload: max_tokens & managed_providers
+  const desiredLlm = isRecord(desiredEffective['llm']) ? desiredEffective['llm'] : {}
+  if (changedPaths.has('llm.max_tokens') && typeof desiredLlm['max_tokens'] === 'number') {
+    runtime.brain.setMaxTokens(desiredLlm['max_tokens'])
+    appliedNow.push('llm.max_tokens')
   }
-  if (isRecord(changes['i18n']) || isRecord(changes['api']) || isRecord(changes['memory'])) {
-    requiresRestart.push(...Object.keys(changes).filter((k) => k === 'i18n' || k === 'api' || k === 'memory'))
+  if ([...changedPaths].some((p) => p.startsWith('llm.managed_providers'))) {
+    const beforeManaged = isRecord(beforeEffective['llm']) && Array.isArray(beforeEffective['llm']['managed_providers'])
+      ? beforeEffective['llm']['managed_providers'].filter(isRecord)
+      : []
+    const desiredManaged = Array.isArray(desiredLlm['managed_providers'])
+      ? desiredLlm['managed_providers'].filter(isRecord)
+      : []
+
+    const beforeByName = new Map(
+      beforeManaged.map((p) => [String(p['name'] || p['type'] || '').trim(), p] as const),
+    )
+    const desiredByName = new Map(
+      desiredManaged.map((p) => [String(p['name'] || p['type'] || '').trim(), p] as const),
+    )
+
+    for (const [name, spec] of desiredByName.entries()) {
+      if (!name) continue
+      const prevSpec = beforeByName.get(name)
+      if (deepEqual(prevSpec, spec)) continue
+      const type = String(spec['type'] || name).trim()
+      const apiKey = String(spec['api_key'] || '').trim()
+      const baseUrl = String(spec['base_url'] || '').trim()
+      const defaultModel = String(
+        spec['default_model'] || desiredLlm['default_model'] || 'gpt-4o-mini',
+      ).trim()
+      if (apiKey && defaultModel) {
+        runtime.brain.upsertProvider(
+          createLLMProvider({ name, type, apiKey, baseUrl, defaultModel }),
+        )
+      }
+    }
+    for (const prevName of beforeByName.keys()) {
+      if (prevName && !desiredByName.has(prevName)) {
+        restartReasons.add('llm.managed_providers.removed')
+      }
+    }
+    appliedNow.push('llm.managed_providers')
   }
+
+  // 2) Agent scalar hot-reload
+  const desiredAgent = isRecord(desiredEffective['agent']) ? desiredEffective['agent'] : {}
+  if (changedPaths.has('agent.passive_mode') && typeof desiredAgent['passive_mode'] === 'boolean') {
+    runtime.state.passive_mode = desiredAgent['passive_mode']
+    appliedNow.push('agent.passive_mode')
+  }
+  if (
+    changedPaths.has('agent.idle_sleep_seconds') &&
+    typeof desiredAgent['idle_sleep_seconds'] === 'number'
+  ) {
+    runtime.state.idle_sleep_seconds = desiredAgent['idle_sleep_seconds']
+    appliedNow.push('agent.idle_sleep_seconds')
+  }
+  if (changedPaths.has('agent.paused') && typeof desiredAgent['paused'] === 'boolean') {
+    if (desiredAgent['paused']) runtime.pause()
+    else runtime.resume()
+    appliedNow.push('agent.paused')
+  }
+  if (
+    changedPaths.has('agent.inbox_batch_max') &&
+    typeof desiredAgent['inbox_batch_max'] === 'number'
+  ) {
+    runtime.updateHotConfig({ inboxBatchMax: desiredAgent['inbox_batch_max'] })
+    appliedNow.push('agent.inbox_batch_max')
+  }
+  if (
+    changedPaths.has('agent.message_time_prefix') &&
+    typeof desiredAgent['message_time_prefix'] === 'boolean'
+  ) {
+    runtime.brain.messageTimePrefix = desiredAgent['message_time_prefix']
+    appliedNow.push('agent.message_time_prefix')
+  }
+
+  // 3) Memory auto_recall hot-reload
+  const desiredMemory = isRecord(desiredEffective['memory']) ? desiredEffective['memory'] : {}
+  if (
+    changedPaths.has('memory.auto_recall_enabled') &&
+    typeof desiredMemory['auto_recall_enabled'] === 'boolean'
+  ) {
+    runtime.updateHotConfig({ autoRecallEnabled: desiredMemory['auto_recall_enabled'] })
+    appliedNow.push('memory.auto_recall_enabled')
+  }
+  if (
+    changedPaths.has('memory.auto_recall_limit') &&
+    typeof desiredMemory['auto_recall_limit'] === 'number'
+  ) {
+    runtime.updateHotConfig({ autoRecallLimit: desiredMemory['auto_recall_limit'] })
+    appliedNow.push('memory.auto_recall_limit')
+  }
+  if (
+    changedPaths.has('memory.auto_recall_relevance_threshold') &&
+    typeof desiredMemory['auto_recall_relevance_threshold'] === 'number'
+  ) {
+    runtime.updateHotConfig({
+      autoRecallRelevanceThreshold: desiredMemory['auto_recall_relevance_threshold'],
+    })
+    appliedNow.push('memory.auto_recall_relevance_threshold')
+  }
+
+  // 4) API tokens & OpenAI compat timeout
+  const desiredApi = isRecord(desiredEffective['api']) ? desiredEffective['api'] : {}
+  const desiredAdmin = isRecord(desiredEffective['admin']) ? desiredEffective['admin'] : {}
+  const desiredDesktopUpdates = isRecord(desiredEffective['desktop_updates'])
+    ? desiredEffective['desktop_updates']
+    : {}
+  if (changedPaths.has('api.communication_token') && hooks.tokens) {
+    const rawPrimary = String(desiredApi['communication_token'] ?? '').trim()
+    const explicit = rawPrimary.length > 0
+    const primary = explicit
+      ? rawPrimary
+      : effectiveCommunicationToken(
+          rawPrimary,
+          String(desiredAdmin['token'] ?? hooks.adminToken ?? ''),
+          String(desiredDesktopUpdates['admin_token'] ?? ''),
+        )
+    hooks.tokens.setPrimary(primary, explicit)
+    appliedNow.push('api.communication_token')
+  }
+  if ([...changedPaths].some((p) => p === 'api.communication_tokens' || p.startsWith('api.communication_tokens.'))) {
+    if (hooks.tokens && isRecord(desiredApi['communication_tokens'])) {
+      const nextExtra: Record<string, string> = {}
+      for (const [k, v] of Object.entries(desiredApi['communication_tokens'])) {
+        if (typeof v === 'string' && v.trim()) nextExtra[k] = v.trim()
+      }
+      hooks.tokens.setExtraTokens(nextExtra)
+    }
+    appliedNow.push('api.communication_tokens')
+  }
+  if (
+    changedPaths.has('api.compat_timeout_seconds') &&
+    typeof desiredApi['compat_timeout_seconds'] === 'number'
+  ) {
+    hooks.onCompatTimeoutChange?.(desiredApi['compat_timeout_seconds'])
+    appliedNow.push('api.compat_timeout_seconds')
+  }
+
+  // 5) Channel access policy
+  if ([...changedPaths].some((p) => p === 'channel_access' || p.startsWith('channel_access.'))) {
+    if (hooks.channels && isRecord(desiredEffective['channel_access'])) {
+      hooks.channels.access.replaceAll(
+        desiredEffective['channel_access'] as Record<string, ChannelAccessRule>,
+      )
+    }
+    appliedNow.push('channel_access')
+  }
+
+  // 6) Web search hot-reload
+  if ([...changedPaths].some((p) => p === 'web_search' || p.startsWith('web_search.'))) {
+    hooks.onWebSearchChange?.(webSearchConfigFromSection(desiredEffective['web_search']))
+    appliedNow.push('web_search')
+  }
+
+  // 7) Channels (Weixin & Telegram)
+  if ([...changedPaths].some((p) => p.startsWith('weixin.'))) {
+    const desiredWeixin = isRecord(desiredEffective['weixin']) ? desiredEffective['weixin'] : {}
+    if (typeof desiredWeixin['enabled'] === 'boolean') {
+      await hooks.onWeixinEnabledChange?.(desiredWeixin['enabled'])
+    }
+    appliedNow.push('weixin')
+  }
+  if ([...changedPaths].some((p) => p.startsWith('telegram.'))) {
+    const desiredTg = isRecord(desiredEffective['telegram']) ? desiredEffective['telegram'] : {}
+    const bots = isRecord(desiredTg['bots'])
+      ? (desiredTg['bots'] as Record<string, TelegramBotEntry>)
+      : {}
+    await hooks.telegramManager?.reconfigure(bots)
+    appliedNow.push('telegram')
+  }
+
+  const requiresRestart = [...restartReasons].sort()
+  hooks.onRestartReasons?.(requiresRestart)
 
   return {
     saved: true,
-    overrides: next,
+    overrides: sparse,
     pending_restart: requiresRestart.length > 0,
-    applied_now: appliedNow,
+    applied_now: [...new Set(appliedNow)].sort(),
     requires_restart: requiresRestart,
   }
 }
