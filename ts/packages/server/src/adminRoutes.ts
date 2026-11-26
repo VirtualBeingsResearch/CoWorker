@@ -22,6 +22,10 @@ import {
   type RuntimeConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
+import {
+  applyAdminConfigPatch,
+  buildAdminConfigSnapshot,
+} from './adminConfigSnapshot.js'
 import type { StreamHub } from './streamHub.js'
 
 const RotateTokenPayloadSchema = z.object({
@@ -448,38 +452,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/config', (c) => {
-    const overrides = loadAdminOverrides(config.dataDir)
-    const overridePath = path.join(config.dataDir, 'admin_overrides.json')
-    return c.json({
-      config: {
-        api: {
-          host: config.api.host,
-          port: config.api.port,
-          cors_origins: config.api.corsOrigins,
-        },
-        llm: {
-          default_provider: config.llm.defaultProvider,
-          default_model: config.llm.defaultModel,
-        },
-        memory: {
-          store: config.memory.store,
-          embedder: config.memory.embedder,
-        },
-        ...overrides,
-      },
-      overrides,
-      effective_providers: runtime.brain.listProviders(),
-      secret_status: {},
-      overridden_fields: Object.keys(overrides),
-      hot_reloadable: [],
-      override_path: overridePath,
-      pending_restart: false,
-      sources: {
-        base: '.env / environment',
-        providers: path.join(config.dataDir, 'providers.json'),
-        override: overridePath,
-      },
-    })
+    return c.json(buildAdminConfigSnapshot(config, runtime, adminToken))
   })
 
   app.patch('/config', async (c) => {
@@ -492,15 +465,7 @@ export function createAdminRouter(options: {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
-    const changes =
-      'changes' in body &&
-      typeof (body as { changes?: unknown }).changes === 'object' &&
-      (body as { changes?: unknown }).changes !== null
-        ? ((body as { changes: JsonObject }).changes)
-        : (body as JsonObject)
-    const merged = deepMerge(loadAdminOverrides(config.dataDir), changes)
-    saveAdminOverrides(config.dataDir, merged)
-    return c.json({ overrides: merged, pending_restart: false })
+    return c.json(applyAdminConfigPatch(config, runtime, body as Record<string, unknown>))
   })
 
   app.get('/model', (c) => {
