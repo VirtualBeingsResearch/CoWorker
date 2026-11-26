@@ -276,7 +276,21 @@ function buildDefaultConfig(
       cors_origins: [...config.api.corsOrigins],
     },
     telegram: {
-      bots: {},
+      bots: process.env['TELEGRAM__BOT_TOKEN']?.trim()
+        ? {
+            default: {
+              enabled: true,
+              display_name: 'Telegram Bot (default)',
+              bot_token: process.env['TELEGRAM__BOT_TOKEN'].trim(),
+              api_base_url: 'https://api.telegram.org',
+              local_mode: false,
+              max_download_mb: 20,
+              max_upload_mb: 50,
+              upload_timeout_seconds: 60,
+              poll_timeout_seconds: 30,
+            },
+          }
+        : {},
     },
     wecom: {
       enabled: false,
@@ -491,6 +505,22 @@ export function applyAdminConfigPatch(
       const n = String(entry['name'] || '').trim()
       if (!String(entry['api_key'] || '').trim() && n && prevKeyByName.has(n)) {
         entry['api_key'] = prevKeyByName.get(n)
+      }
+    }
+  }
+
+  // Preserve existing telegram.bots.<id>.bot_token when frontend submits masked empty token
+  const prevTgBots =
+    isRecord(current['telegram']) && isRecord(current['telegram']['bots'])
+      ? current['telegram']['bots']
+      : {}
+  if (isRecord(changes['telegram']) && isRecord(changes['telegram']['bots'])) {
+    for (const [id, bot] of Object.entries(changes['telegram']['bots'])) {
+      if (!isRecord(bot)) continue
+      const prevBot = isRecord(prevTgBots[id]) ? prevTgBots[id] : null
+      const prevTok = prevBot ? String(prevBot['bot_token'] || '').trim() : ''
+      if (!String(bot['bot_token'] || '').trim() && prevTok) {
+        bot['bot_token'] = prevTok
       }
     }
   }

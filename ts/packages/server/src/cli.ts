@@ -73,6 +73,7 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
   adminToken: string
   commToken: string
   telegramBotToken: string
+  telegramBots: Array<{ instanceId: string; botToken: string }>
   passiveMode: boolean
   weixinEnabled: boolean
 } {
@@ -132,10 +133,23 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
       : envWeixin === 'false' || envWeixin === '0'
         ? false
         : Boolean(weixin['enabled'])
+  const telegramBots: Array<{ instanceId: string; botToken: string }> = []
+  const rawTgBots = telegram['bots']
+  if (rawTgBots && typeof rawTgBots === 'object' && !Array.isArray(rawTgBots)) {
+    for (const [instanceId, entry] of Object.entries(rawTgBots as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object') continue
+      const rec = entry as Record<string, unknown>
+      const tok = String(rec['bot_token'] || '').trim()
+      if (rec['enabled'] !== false && tok) {
+        telegramBots.push({ instanceId, botToken: tok })
+      }
+    }
+  }
   return {
     adminToken: String(admin['token'] || '').trim(),
     commToken: String(api['communication_token'] || '').trim(),
     telegramBotToken: String(telegram['bot_token'] || '').trim(),
+    telegramBots,
     passiveMode,
     weixinEnabled,
   }
@@ -222,7 +236,15 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   channels.register(weixinManager)
 
   const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
-  if (tgToken) {
+  const firstManagedTg = fromOverrides.telegramBots[0]
+  if (firstManagedTg) {
+    channels.register(
+      new TelegramChannel({
+        botToken: firstManagedTg.botToken,
+        instanceId: firstManagedTg.instanceId,
+      }),
+    )
+  } else if (tgToken) {
     channels.register(new TelegramChannel({ botToken: tgToken }))
   }
 
