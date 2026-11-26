@@ -13,15 +13,43 @@ export interface MemoryEngineOptions {
   embedder: Embedder
   extractor?: MemoryFactExtractor | null
   defaultUserId?: string
+  defaultInfer?: boolean
 }
 
 function contentHash(text: string): string {
   return createHash('md5').update(text.trim(), 'utf8').digest('hex')
 }
 
+function normalizeTags(tags?: string[]): string[] {
+  if (!Array.isArray(tags)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const t of tags) {
+    const cleaned = String(t).trim()
+    if (!cleaned || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function mergeUsage(
+  target: Record<string, number> | undefined,
+  addition: Record<string, number> | undefined,
+): Record<string, number> | undefined {
+  if (!addition) return target
+  const out: Record<string, number> = { ...(target ?? {}) }
+  for (const [k, v] of Object.entries(addition)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = (out[k] ?? 0) + v
+    }
+  }
+  return out
+}
+
 /**
  * First-party lightweight MemoryEngine replacing the opaque mem0ai black box.
- * - Fact extraction delegates to Coworker's own Brain (preserving exact usage, fallback, AbortSignal).
+ * - Fact extraction & reconciliation delegates to Coworker's own Brain (preserving usage, fallback, AbortSignal).
  * - Embedding & vector storage are cleanly pluggable for both Desktop (SQLite/FTS5) and Server (Chroma/TEI).
  */
 export class MemoryEngine {
@@ -29,12 +57,14 @@ export class MemoryEngine {
   private readonly embedder: Embedder
   private readonly extractor: MemoryFactExtractor | null
   private readonly defaultUserId: string
+  private readonly defaultInfer: boolean
 
   constructor(options: MemoryEngineOptions) {
     this.store = options.store
     this.embedder = options.embedder
     this.extractor = options.extractor ?? null
     this.defaultUserId = options.defaultUserId ?? 'coworker'
+    this.defaultInfer = options.defaultInfer ?? false
   }
 
   get storeName(): string {
@@ -54,26 +84,122 @@ export class MemoryEngine {
     if (!trimmed) return { status: 'empty', ids: [] }
 
     const userId = options.userId ?? this.defaultUserId
+    const shouldInfer = options.infer ?? this.defaultInfer
     let usage: Record<string, number> | undefined
     let items: Array<{ content: string; category: string; tags: string[] }>
 
-    if (options.infer && this.extractor) {
+    if (shouldInfer && this.extractor) {
       const extracted = await this.extractor.extractFacts(trimmed, options.signal)
-      usage = extracted.usage
+      usage = mergeUsage(usage, extracted.usage)
       items = extracted.facts
         .map((f) => ({
           content: f.content.trim(),
           category: f.category ?? options.category ?? 'general',
-          tags: f.tags ?? options.tags ?? [],
+          tags: normalizeTags(f.tags ?? options.tags),
         }))
         .filter((f) => f.content.length > 0)
       if (items.length === 0) return { status: 'empty', ids: [], ...(usage ? { usage } : {}) }
+
+      if (typeof this.extractor.reconcileFacts === 'function') {
+        const candidateMap = new Map<string, MemoryRecord>()
+        for (const item of items) {
+          if (candidateMap.size >= 15) break
+          const hits = await this.search(
+            { user_id: userId, query: item.content, top_k: 5 },
+            options.signal,
+          )
+          for (const hit of hits) {
+            if (!candidateMap.has(hit.id)) {
+              candidateMap.set(hit.id, hit)
+              if (candidateMap.size >= 15) break
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()]
+        const reconciled = await this.extractor.reconcileFacts(items, candidates, options.signal)
+        usage = mergeUsage(usage, reconciled.usage)
+        if (reconciled.ops.length > 0) {
+          const ids: string[] = []
+          const updatedIds: string[] = []
+          const deletedIds: string[] = []
+          let mutated = false
+          const now = new Date().toISOString()
+
+          for (const op of reconciled.ops) {
+            if (op.action === 'ADD') {
+              const text = (op.content ?? '').trim()
+              if (!text) continue
+              const hash = contentHash(text)
+              const existing = await this.store.findByHash(userId, hash)
+              if (existing) {
+                ids.push(existing.id)
+                continue
+              }
+              mutated = true
+              const vector = await this.embedder.embed(text, options.signal)
+              const record: MemoryRecord = {
+                id: randomUUID(),
+                user_id: userId,
+                content: text,
+                category: op.category ?? options.category ?? 'general',
+                tags: normalizeTags(op.tags ?? options.tags),
+                hash,
+                created_at: now,
+                updated_at: now,
+                metadata: options.metadata ?? {},
+              }
+              await this.store.upsert(record, vector)
+              ids.push(record.id)
+            } else if (op.action === 'UPDATE') {
+              const targetId = (op.id ?? '').trim()
+              const nextContent = (op.content ?? '').trim()
+              if (!targetId || !nextContent) continue
+              const existing = await this.store.get(targetId)
+              if (!existing) continue
+              const mergedTags = normalizeTags([
+                ...existing.tags,
+                ...(op.tags ?? []),
+                ...(options.tags ?? []),
+              ])
+              const updated = await this.update(targetId, nextContent, {
+                tags: mergedTags,
+                category: op.category ?? existing.category,
+                signal: options.signal,
+              })
+              if (updated) {
+                mutated = true
+                ids.push(updated.id)
+                updatedIds.push(updated.id)
+              }
+            } else if (op.action === 'DELETE') {
+              const targetId = (op.id ?? '').trim()
+              if (!targetId) continue
+              const deleted = await this.delete(targetId)
+              if (deleted) {
+                mutated = true
+                deletedIds.push(targetId)
+              }
+            } else if (op.action === 'NONE') {
+              const targetId = (op.id ?? '').trim()
+              if (targetId) ids.push(targetId)
+            }
+          }
+
+          return {
+            status: mutated ? 'stored' : ids.length > 0 ? 'duplicate' : 'empty',
+            ids,
+            ...(updatedIds.length > 0 ? { updatedIds } : {}),
+            ...(deletedIds.length > 0 ? { deletedIds } : {}),
+            ...(usage ? { usage } : {}),
+          }
+        }
+      }
     } else {
       items = [
         {
           content: trimmed,
           category: options.category ?? 'general',
-          tags: options.tags ?? [],
+          tags: normalizeTags(options.tags),
         },
       ]
     }
@@ -142,12 +268,30 @@ export class MemoryEngine {
       ...existing,
       content: trimmed,
       hash: contentHash(trimmed),
-      tags: options.tags !== undefined ? [...new Set(options.tags.map((t) => t.trim()).filter(Boolean))] : existing.tags,
+      tags: options.tags !== undefined ? normalizeTags(options.tags) : existing.tags,
       category: options.category !== undefined ? options.category : existing.category,
       updated_at: new Date().toISOString(),
     }
     await this.store.upsert(updated, vector)
     return updated
+  }
+
+  async associateTags(
+    id: string,
+    tags: string[],
+    signal?: AbortSignal,
+  ): Promise<string[] | null> {
+    const existing = await this.store.get(id)
+    if (!existing) return null
+    const merged = normalizeTags([...existing.tags, ...tags])
+    const vector = await this.embedder.embed(existing.content, signal)
+    const updated: MemoryRecord = {
+      ...existing,
+      tags: merged,
+      updated_at: new Date().toISOString(),
+    }
+    await this.store.upsert(updated, vector)
+    return merged
   }
 
   async list(userId = this.defaultUserId, limit = 100): Promise<MemoryRecord[]> {

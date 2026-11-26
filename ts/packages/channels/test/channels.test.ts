@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -619,6 +619,165 @@ describe('@coworker/channels', () => {
       expect(entries.some((e) => e.direction === 'inbound' && e.status === 'denied' && e.reason === 'policy')).toBe(true)
 
       await registry.stopAll()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('uploads WeCom outbound media in chunks, caches by path/mtime/size, and delivers via reply/proactive/progress frames', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-wecom-media-'))
+    try {
+      const sentFrames: Array<{ cmd: string; headers?: { req_id?: string }; body?: Record<string, unknown> }> = []
+      const listeners = new Map<string, Array<(evt: unknown) => void>>()
+      const emit = (type: string, evt: unknown) => {
+        for (const fn of listeners.get(type) ?? []) fn(evt)
+      }
+      let uploadSeq = 0
+
+      const mockWs: WeComWebSocketLike = {
+        readyState: 1,
+        addEventListener(type: string, listener: (evt: unknown) => void) {
+          const list = listeners.get(type) ?? []
+          list.push(listener)
+          listeners.set(type, list)
+          if (type === 'open') {
+            queueMicrotask(() => listener(undefined))
+          }
+        },
+        send(raw: string) {
+          const frame = JSON.parse(raw) as {
+            cmd: string
+            headers?: { req_id?: string }
+            body?: Record<string, unknown>
+          }
+          sentFrames.push(frame)
+          const reqId = frame.headers?.req_id ?? ''
+          queueMicrotask(() => {
+            if (frame.cmd === 'aibot_subscribe' || frame.cmd === 'aibot_respond_msg' || frame.cmd === 'aibot_send_msg') {
+              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
+            } else if (frame.cmd === 'aibot_upload_media_init') {
+              uploadSeq += 1
+              emit('message', {
+                data: JSON.stringify({
+                  headers: { req_id: reqId },
+                  errcode: 0,
+                  body: { upload_id: `up_${uploadSeq}` },
+                }),
+              })
+            } else if (frame.cmd === 'aibot_upload_media_chunk') {
+              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
+            } else if (frame.cmd === 'aibot_upload_media_finish') {
+              emit('message', {
+                data: JSON.stringify({
+                  headers: { req_id: reqId },
+                  errcode: 0,
+                  body: { type: 'image', media_id: `mid_${uploadSeq}`, created_at: '1700000000' },
+                }),
+              })
+            }
+          })
+        },
+        close() {
+          emit('close', { code: 1000, reason: 'closed' })
+        },
+      }
+
+      const mgr = new WeComChannelManager({
+        dataDir: tmp,
+        bots: { default: { enabled: true, bot_id: 'bot1', secret: 'sec1' } },
+        ackTimeoutMs: 2000,
+        createWebSocket: () => mockWs,
+      })
+      const ac = new AbortController()
+      const inboundEvents: Array<{ participant_id: string; conversation_id: string | null; content: string }> = []
+      await mgr.start(async (msg) => {
+        inboundEvents.push(msg)
+      }, ac.signal)
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Inject an inbound callback frame to cache a fresh passive reply req_id
+      emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'req_inbound_1' },
+          body: {
+            msgid: 'm1',
+            chattype: 'single',
+            from: { userid: 'alice' },
+            msgtype: 'text',
+            text: { content: 'send screenshot' },
+          },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(inboundEvents).toHaveLength(1)
+
+      const imgPath = path.join(tmp, 'preview.png')
+      writeFileSync(imgPath, Buffer.from('PNGDATA-IMAGE-PAYLOAD'))
+
+      // First send uses fresh inbound frame for text, then proactive send_msg for uploaded image
+      await mgr.send({
+        participant_id: 'wecom:default:single:alice',
+        conversation_id: null,
+        content: 'Here is the file:',
+        attachments: [{ path: imgPath }],
+      })
+
+      const initFrames = sentFrames.filter((f) => f.cmd === 'aibot_upload_media_init')
+      const chunkFrames = sentFrames.filter((f) => f.cmd === 'aibot_upload_media_chunk')
+      const finishFrames = sentFrames.filter((f) => f.cmd === 'aibot_upload_media_finish')
+      expect(initFrames).toHaveLength(1)
+      expect(initFrames[0]?.body?.['type']).toBe('image')
+      expect(chunkFrames).toHaveLength(1)
+      expect(finishFrames).toHaveLength(1)
+
+      const mediaSend = sentFrames.find(
+        (f) => f.cmd === 'aibot_send_msg' && f.body?.['msgtype'] === 'image',
+      )
+      expect(mediaSend?.body?.['image']).toEqual({ media_id: 'mid_1' })
+
+      // Second send of unchanged file hits mtime/size cache (no second init upload!) and uses fresh frame if content is empty
+      emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'req_inbound_2' },
+          body: {
+            msgid: 'm2',
+            chattype: 'single',
+            from: { userid: 'alice' },
+            msgtype: 'text',
+            text: { content: 'image only please' },
+          },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 20))
+
+      await mgr.send({
+        participant_id: 'wecom:default:single:alice',
+        conversation_id: null,
+        content: '',
+        attachments: [{ path: imgPath }],
+      })
+      expect(sentFrames.filter((f) => f.cmd === 'aibot_upload_media_init')).toHaveLength(1)
+      const passiveMediaReply = sentFrames.find(
+        (f) => f.cmd === 'aibot_respond_msg' && f.body?.['msgtype'] === 'image',
+      )
+      expect(passiveMediaReply?.headers?.req_id).toBe('req_inbound_2')
+      expect(passiveMediaReply?.body?.['image']).toEqual({ media_id: 'mid_1' })
+
+      // Size limit enforcement for voice (> 2MB)
+      const hugeAmr = path.join(tmp, 'huge.amr')
+      writeFileSync(hugeAmr, Buffer.alloc(2 * 1024 * 1024 + 1))
+      await expect(
+        mgr.send({
+          participant_id: 'wecom:default:single:alice',
+          content: '',
+          attachments: [{ path: hugeAmr }],
+        }),
+      ).rejects.toThrow(/exceeds WeCom voice limit/)
+
+      ac.abort()
+      await mgr.stop()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

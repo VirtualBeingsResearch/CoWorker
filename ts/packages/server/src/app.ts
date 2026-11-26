@@ -22,9 +22,11 @@ import {
   type BubbleManager,
   CommunicationTokenRegistry,
   InteractionLogStore,
+  type RelayClient,
   RuntimeEventCollector,
   type RuntimeConfig,
   type SubconsciousScheduler,
+  type TunnelManager,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
@@ -89,6 +91,8 @@ export interface ServerAppOptions {
     subconsciousDir?: string
     logsDir?: string
   }
+  relayClient?: RelayClient
+  tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
@@ -475,6 +479,8 @@ export function createApp(options: ServerAppOptions): Hono {
         channels: options.channels,
         progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
         bubbles: options.bubbles,
+        relayClient: options.relayClient,
+        tunnelManager: options.tunnelManager,
         currentRequestName: 'api-debug-tasks',
       }),
     )
@@ -527,6 +533,8 @@ export function createApp(options: ServerAppOptions): Hono {
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       resolvedDirs: options.resolvedDirs,
+      relayClient: options.relayClient,
+      tunnelManager: options.tunnelManager,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,

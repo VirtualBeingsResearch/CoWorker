@@ -32,11 +32,24 @@ export interface ExtractedFact {
   tags?: string[]
 }
 
+export interface ReconciledMemoryOp {
+  action: 'ADD' | 'UPDATE' | 'DELETE' | 'NONE'
+  id?: string
+  content?: string
+  category?: string
+  tags?: string[]
+}
+
 export interface MemoryFactExtractor {
   extractFacts(
     input: string,
     signal?: AbortSignal,
   ): Promise<{ facts: ExtractedFact[]; usage?: Record<string, number> }>
+  reconcileFacts?(
+    facts: ExtractedFact[],
+    existing: MemoryRecord[],
+    signal?: AbortSignal,
+  ): Promise<{ ops: ReconciledMemoryOp[]; usage?: Record<string, number> }>
 }
 
 export interface MemoryWriteOptions {
@@ -51,5 +64,7 @@ export interface MemoryWriteOptions {
 export interface MemoryWriteResult {
   status: 'stored' | 'duplicate' | 'empty'
   ids: string[]
+  updatedIds?: string[]
+  deletedIds?: string[]
   usage?: Record<string, number>
 }

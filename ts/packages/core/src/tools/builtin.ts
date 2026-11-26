@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@coworker/i18n'
 import type { MemoryEngine } from '@coworker/memory'
 import type { Tool } from './registry.js'
 
@@ -188,36 +189,83 @@ export function createMemoryTools(memory: MemoryEngine): Tool[] {
   const queryMemoryTool: Tool = {
     definition: {
       name: 'query_memory',
-      description: 'Search long-term memories by query text.',
+      description: 'Search long-term memories by query text, optional category, and optional tags.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
+          category: {
+            type: 'string',
+            enum: ['knowledge', 'experience', 'relationship', 'task', 'general'],
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          limit: { type: 'integer', default: 5, minimum: 1, maximum: 10 },
           top_k: { type: 'integer', default: 5 },
         },
         required: ['query'],
       },
     },
     async execute(args, ctx) {
-      const query = String(args['query'] ?? '')
-      const topK = typeof args['top_k'] === 'number' ? args['top_k'] : 5
-      const hits = await memory.search({ query, top_k: topK }, ctx.signal)
-      if (hits.length === 0) return 'No matching memories found.'
-      return hits.map((m) => `[${m.id}] (${m.category}) ${m.content}`).join('\n')
+      const query = String(args['query'] ?? '').trim()
+      if (!query) {
+        return tr('memory.query.needs_input')
+      }
+      const rawLimit =
+        typeof args['limit'] === 'number'
+          ? args['limit']
+          : typeof args['top_k'] === 'number'
+            ? args['top_k']
+            : 5
+      const topK = Math.max(1, Math.min(10, Math.trunc(rawLimit)))
+      const category =
+        typeof args['category'] === 'string' && args['category'].trim()
+          ? args['category'].trim()
+          : undefined
+      const tags = Array.isArray(args['tags'])
+        ? args['tags'].map((t) => String(t).trim()).filter(Boolean)
+        : undefined
+      const hits = await memory.search(
+        {
+          query,
+          top_k: topK,
+          ...(category ? { category } : {}),
+          ...(tags && tags.length > 0 ? { tags } : {}),
+        },
+        ctx.signal,
+      )
+      if (hits.length === 0) return tr('memory.query.none')
+      return hits
+        .map((m, idx) => {
+          const tagStr = m.tags && m.tags.length > 0 ? ` #${m.tags.join(' #')}` : ''
+          return `[${idx + 1}] id=${m.id} [${m.category}]${tagStr} ${m.content}`
+        })
+        .join('\n')
     },
   }
 
   const manageMemoryTool: Tool = {
     definition: {
       name: 'manage_memory',
-      description: 'Store or delete a long-term memory entry.',
+      description:
+        'Manage long-term memory: write new memory, update existing content, associate tags, or delete.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['write', 'delete'] },
+          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete'] },
           content: { type: 'string' },
-          category: { type: 'string' },
           memory_id: { type: 'string' },
+          category: {
+            type: 'string',
+            enum: ['knowledge', 'experience', 'relationship', 'task', 'general'],
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          infer: { type: 'boolean' },
         },
         required: ['action'],
       },
@@ -225,17 +273,60 @@ export function createMemoryTools(memory: MemoryEngine): Tool[] {
     async execute(args, ctx) {
       const action = String(args['action'] ?? '')
       if (action === 'write') {
-        const res = await memory.write(String(args['content'] ?? ''), {
-          category: typeof args['category'] === 'string' ? args['category'] : 'general',
+        const content = String(args['content'] ?? '')
+        if (!content.trim()) {
+          throw new Error(tr('memory.query.write_needs_content'))
+        }
+        const tags = Array.isArray(args['tags'])
+          ? args['tags'].map((t) => String(t).trim()).filter(Boolean)
+          : undefined
+        const res = await memory.write(content, {
+          category: typeof args['category'] === 'string' && args['category'].trim() ? args['category'].trim() : 'general',
+          ...(tags ? { tags } : {}),
+          ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
           signal: ctx.signal,
         })
+        if (res.status === 'empty') {
+          return tr('memory.manage.not_stored')
+        }
         return JSON.stringify(res)
       }
-      if (action === 'delete') {
-        const ok = await memory.delete(String(args['memory_id'] ?? ''))
-        return ok ? 'deleted' : 'not_found'
+      if (action === 'update') {
+        const memoryId = String(args['memory_id'] ?? '').trim()
+        if (!memoryId) throw new Error(tr('memory.query.update_needs_id'))
+        const content = String(args['content'] ?? '').trim()
+        if (!content) throw new Error(tr('memory.query.update_needs_content'))
+        const tags = Array.isArray(args['tags'])
+          ? args['tags'].map((t) => String(t).trim()).filter(Boolean)
+          : undefined
+        const updated = await memory.update(memoryId, content, {
+          ...(tags ? { tags } : {}),
+          ...(typeof args['category'] === 'string' && args['category'].trim()
+            ? { category: args['category'].trim() }
+            : {}),
+          signal: ctx.signal,
+        })
+        if (!updated) throw new Error(tr('memory.manage.missing', { id: memoryId }))
+        return tr('memory.query.updated', { id: memoryId })
       }
-      throw new Error(`Unsupported action: ${action}`)
+      if (action === 'associate') {
+        const memoryId = String(args['memory_id'] ?? '').trim()
+        if (!memoryId) throw new Error(tr('memory.query.associate_needs_id'))
+        const tags = Array.isArray(args['tags'])
+          ? args['tags'].map((t) => String(t).trim()).filter(Boolean)
+          : []
+        if (tags.length === 0) throw new Error(tr('memory.query.associate_needs_tags'))
+        const merged = await memory.associateTags(memoryId, tags, ctx.signal)
+        if (!merged) throw new Error(tr('memory.manage.missing', { id: memoryId }))
+        return tr('memory.query.associated', { tags: merged.join(', '), id: memoryId })
+      }
+      if (action === 'delete') {
+        const memoryId = String(args['memory_id'] ?? '').trim()
+        if (!memoryId) throw new Error(tr('memory.query.delete_needs_id'))
+        const ok = await memory.delete(memoryId)
+        return ok ? tr('memory.query.deleted', { id: memoryId }) : tr('memory.manage.missing', { id: memoryId })
+      }
+      throw new Error(tr('tool_result.common.unknown_action', { action }))
     },
   }
 

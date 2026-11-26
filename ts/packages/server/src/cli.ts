@@ -22,11 +22,13 @@ import {
   AgentRuntime,
   AlarmStore,
   Brain,
+  BrowserSessionStore,
   BubbleHandoffMatcher,
   BubbleManager,
   CodeJobRunner,
   CommunicationTokenRegistry,
   createAlarmTools,
+  createBrowserTools,
   createBubbleTools,
   createCodeTools,
   createCommunicateTools,
@@ -55,12 +57,15 @@ import {
   MockLLMProvider,
   parseModelPrices,
   PersonStore,
+  RelayClient,
+  type RelayWebSocketLike,
   RuntimeEventCollector,
   SubconsciousModeLoader,
   SubconsciousScheduler,
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
+  TunnelManager,
   UsageStatsStore,
   writeAdminOverrides,
   type RuntimeConfig,
@@ -106,6 +111,9 @@ export async function createRuntimeFromConfig(
   alarms: AlarmStore
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
+  browserSessions: BrowserSessionStore
+  relayClient: RelayClient
+  tunnelManager: TunnelManager
   auditStore: AdminAuditStore
   trafficStore: ChannelTrafficStore
   interactionLogStore: InteractionLogStore
@@ -137,6 +145,38 @@ export async function createRuntimeFromConfig(
   const effDesktopUpdates = asRec(effective['desktop_updates'])
   const effAdmin = asRec(effective['admin'])
   const effChannelAccess = asRec(effective['channel_access'])
+  const effRelay = asRec(effective['relay'])
+  const effTunnel = asRec(effective['tunnel'])
+
+  if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
+  if (typeof effRelay['url'] === 'string') config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
+  if (typeof effRelay['instance_id'] === 'string') config.relay.instanceId = effRelay['instance_id'].trim()
+  if (typeof effRelay['instance_private_key'] === 'string') {
+    config.relay.instancePrivateKey = effRelay['instance_private_key'].trim()
+  }
+  if (typeof effRelay['relay_public_key'] === 'string') {
+    config.relay.relayPublicKey = effRelay['relay_public_key'].trim()
+  }
+  if (typeof effRelay['auth_epoch'] === 'number' && Number.isInteger(effRelay['auth_epoch'])) {
+    config.relay.authEpoch = effRelay['auth_epoch']
+  }
+
+  const effTunnelMode = String(effTunnel['mode'] ?? '').trim().toLowerCase()
+  if (effTunnelMode === 'off' || effTunnelMode === 'quick' || effTunnelMode === 'named') {
+    config.tunnel.mode = effTunnelMode
+  }
+  if (typeof effTunnel['token'] === 'string') config.tunnel.token = effTunnel['token'].trim()
+  if (typeof effTunnel['public_url'] === 'string') {
+    config.tunnel.publicUrl = effTunnel['public_url'].trim().replace(/\/+$/, '')
+  }
+  const effTunnelProto = String(effTunnel['protocol'] ?? '').trim().toLowerCase()
+  if (effTunnelProto === 'auto' || effTunnelProto === 'http2' || effTunnelProto === 'quic') {
+    config.tunnel.protocol = effTunnelProto
+  }
+  if (typeof effTunnel['binary'] === 'string') config.tunnel.binary = effTunnel['binary'].trim()
+  if (Array.isArray(effTunnel['quick_allowed_emails'])) {
+    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails'].map((x) => String(x).trim()).filter(Boolean)
+  }
 
   const effectiveLocale =
     typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
@@ -608,6 +648,10 @@ export async function createRuntimeFromConfig(
     },
   }
 
+  const browserSessions = new BrowserSessionStore({
+    screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
+  })
+
   for (const t of [
     ...createCommunicateTools({
       send: (req) => channels.dispatch(req),
@@ -634,6 +678,7 @@ export async function createRuntimeFromConfig(
       workspaceRoot,
       allowBlock: false,
     }),
+    ...createBrowserTools(browserSessions),
     ...createBubbleTools({
       store: bubbles.store,
       shortTerm: runtime.shortTerm,
@@ -725,6 +770,9 @@ export async function createRuntimeFromConfig(
     explicit: rawApiCommToken.length > 0,
     extraTokens,
   })
+  if (rawApiCommToken) {
+    config.api.communicationToken = rawApiCommToken
+  }
 
   const effectiveHost =
     cliOverrides.cliHost?.trim() ||
@@ -740,6 +788,20 @@ export async function createRuntimeFromConfig(
           rawEffPort <= 65535
         ? rawEffPort
         : config.api.port
+
+  const tunnelManager = new TunnelManager({
+    config,
+    port: effectivePort,
+    recordPath: path.join(config.dataDir, 'tunnel_child.json'),
+  })
+
+  const relayClient = new RelayClient({
+    config,
+    onCommunicationTokenUpdated: (token) => {
+      tokens.setPrimary(token, true)
+    },
+    createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
+  })
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
     : config.api.corsOrigins
@@ -757,7 +819,10 @@ export async function createRuntimeFromConfig(
     alarms,
     bubbles,
     subconscious,
+    relayClient,
+    tunnelManager,
     auditStore,
+    browserSessions,
     trafficStore,
     interactionLogStore,
     eventCollector,
@@ -794,6 +859,9 @@ export async function createRuntimeFromConfig(
       })
     },
     close: async () => {
+      await relayClient.stop()
+      await tunnelManager.stop()
+      await browserSessions.stop()
       await runtime.stopLoop()
       await channels.stopAll()
       codeRunner.killAll()
@@ -859,6 +927,8 @@ async function main(): Promise<void> {
     alarms,
     bubbles,
     subconscious,
+    relayClient,
+    tunnelManager,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -895,6 +965,8 @@ async function main(): Promise<void> {
     alarms,
     bubbles,
     subconscious,
+    relayClient,
+    tunnelManager,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -903,9 +975,11 @@ async function main(): Promise<void> {
     adminToken,
     corsOrigins: effectiveApi.corsOrigins,
     resolvedDirs,
+    getTunnelUrl: () => tunnelManager.url,
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
   })
+  relayClient.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
   const server = serve(
     {
       fetch: app.fetch,
@@ -953,6 +1027,8 @@ async function main(): Promise<void> {
   })
 
   await startChannels()
+  void tunnelManager.startFromConfig()
+  void relayClient.start()
   runtime.startLoop()
 
   const shutdown = async () => {

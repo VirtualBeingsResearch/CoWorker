@@ -1,5 +1,5 @@
 import type { ChannelProgressCoordinator, ChannelRegistry } from '@coworker/channels'
-import type { AgentRuntime, BubbleManager } from '@coworker/core'
+import type { AgentRuntime, BubbleManager, RelayClient, TunnelManager } from '@coworker/core'
 
 export interface DiagnosticTaskSnapshot extends Record<string, unknown> {
   name: string
@@ -15,9 +15,11 @@ export function buildRuntimeDiagnostics(options: {
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
   bubbles?: BubbleManager
+  relayClient?: RelayClient
+  tunnelManager?: TunnelManager
   currentRequestName?: string
 }): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
-  const { runtime, channels, progressCoordinator, bubbles, currentRequestName } = options
+  const { runtime, channels, progressCoordinator, bubbles, relayClient, tunnelManager, currentRequestName } = options
   const tasks: DiagnosticTaskSnapshot[] = []
 
   const s = runtime.state
@@ -79,6 +81,41 @@ export function buildRuntimeDiagnostics(options: {
         ? `active (${JSON.stringify(ch.details ?? {})})`
         : 'stopped',
       ...(ch.details ? { details: ch.details } : {}),
+    })
+  }
+
+  if (relayClient) {
+    const snap = relayClient.snapshot(false)
+    const status = String(snap['status'] ?? 'disabled')
+    const enabled = Boolean(snap['enabled'])
+    const active = enabled && status !== 'disabled'
+    tasks.push({
+      name: 'relay-e2ee-client',
+      coro: 'RelayClient.runLoop()',
+      done: !active,
+      cancelled: false,
+      current: false,
+      waiting_at: active
+        ? `${status} (${String(snap['relay_url'] ?? '')})`
+        : 'disabled',
+      details: snap,
+    })
+  }
+
+  if (tunnelManager) {
+    const snap = tunnelManager.snapshot()
+    const phase = String(snap['phase'] ?? 'stopped')
+    const active = phase === 'starting' || phase === 'running' || phase === 'failed'
+    tasks.push({
+      name: 'cloudflare-tunnel',
+      coro: 'TunnelManager.run()',
+      done: !active,
+      cancelled: false,
+      current: false,
+      waiting_at: active
+        ? `${phase} (${String(snap['url'] || snap['mode'] || '')})`
+        : 'stopped',
+      details: snap,
     })
   }
 

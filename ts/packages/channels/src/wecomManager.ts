@@ -1,5 +1,5 @@
-import { createDecipheriv, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   tr,
@@ -27,7 +27,42 @@ export const WECOM_WS_CMD = {
   SEND_MSG: 'aibot_send_msg',
   CALLBACK: 'aibot_msg_callback',
   EVENT_CALLBACK: 'aibot_event_callback',
+  UPLOAD_MEDIA_INIT: 'aibot_upload_media_init',
+  UPLOAD_MEDIA_CHUNK: 'aibot_upload_media_chunk',
+  UPLOAD_MEDIA_FINISH: 'aibot_upload_media_finish',
 } as const
+
+export type WeComMediaType = 'image' | 'voice' | 'video' | 'file'
+
+const WECOM_MEDIA_LIMITS: Record<WeComMediaType, number> = {
+  image: 10 * 1024 * 1024,
+  voice: 2 * 1024 * 1024,
+  video: 10 * 1024 * 1024,
+  file: 20 * 1024 * 1024,
+}
+const WECOM_UPLOAD_CHUNK_SIZE = 512 * 1024
+const WECOM_UPLOAD_MAX_CHUNKS = 100
+const WECOM_MEDIA_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+
+const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
+const VOICE_EXTS = new Set(['.amr'])
+const VIDEO_EXTS = new Set(['.mp4'])
+
+export function inferWeComMediaType(filePath: string, explicitType?: unknown): WeComMediaType {
+  if (
+    explicitType === 'image' ||
+    explicitType === 'voice' ||
+    explicitType === 'video' ||
+    explicitType === 'file'
+  ) {
+    return explicitType
+  }
+  const ext = path.extname(filePath).toLowerCase()
+  if (IMAGE_EXTS.has(ext)) return 'image'
+  if (VOICE_EXTS.has(ext)) return 'voice'
+  if (VIDEO_EXTS.has(ext)) return 'video'
+  return 'file'
+}
 
 const FRAME_TTL_MS = 10 * 60 * 1000
 const MARKDOWN_MAX_BYTES = 20480
@@ -375,6 +410,7 @@ export class WeComWsConnection {
     reqId: string,
     cmd: string,
     body: Record<string, unknown>,
+    timeoutMs = this.ackTimeoutMs,
   ): Promise<WeComWsFrame> {
     if (!this.ws || this.ws.readyState !== 1) {
       throw new Error('WeCom WebSocket is not connected')
@@ -382,8 +418,8 @@ export class WeComWsConnection {
     return new Promise<WeComWsFrame>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingAcks.delete(reqId)
-        reject(new Error(`WeCom reply ack timeout (${this.ackTimeoutMs}ms) for ${reqId}`))
-      }, this.ackTimeoutMs)
+        reject(new Error(`WeCom reply ack timeout (${timeoutMs}ms) for ${reqId}`))
+      }, timeoutMs)
       timer.unref?.()
       this.pendingAcks.set(reqId, { resolve, reject, timer })
       try {
@@ -393,6 +429,154 @@ export class WeComWsConnection {
         this.pendingAcks.delete(reqId)
         reject(err instanceof Error ? err : new Error(String(err)))
       }
+    })
+  }
+
+  async uploadMedia(
+    fileData: Buffer,
+    mediaType: WeComMediaType,
+    filename: string,
+    timeoutMs = Math.max(this.ackTimeoutMs, 60_000),
+  ): Promise<{ type: WeComMediaType; media_id: string; created_at: string }> {
+    const totalSize = fileData.byteLength
+    if (totalSize === 0) {
+      throw new Error(`Attachment "${filename}" is empty`)
+    }
+    const maxBytes = WECOM_MEDIA_LIMITS[mediaType]
+    if (totalSize > maxBytes) {
+      throw new Error(
+        `Attachment "${filename}" (${totalSize} bytes) exceeds WeCom ${mediaType} limit (${maxBytes} bytes)`,
+      )
+    }
+    const totalChunks = Math.ceil(totalSize / WECOM_UPLOAD_CHUNK_SIZE)
+    if (totalChunks > WECOM_UPLOAD_MAX_CHUNKS) {
+      throw new Error(
+        `File too large: ${totalChunks} chunks exceeds maximum of ${WECOM_UPLOAD_MAX_CHUNKS}`,
+      )
+    }
+    const md5 = createHash('md5').update(fileData).digest('hex')
+
+    const initReqId = generateWeComReqId(WECOM_WS_CMD.UPLOAD_MEDIA_INIT)
+    const initResp = await this.sendWithAck(
+      initReqId,
+      WECOM_WS_CMD.UPLOAD_MEDIA_INIT,
+      {
+        type: mediaType,
+        filename,
+        total_size: totalSize,
+        total_chunks: totalChunks,
+        md5,
+      },
+      timeoutMs,
+    )
+    const uploadId = String((initResp.body ?? {})['upload_id'] ?? '').trim()
+    if (!uploadId) {
+      throw new Error('WeCom upload init failed: no upload_id returned')
+    }
+
+    const maxRetries = 2
+    const maxConcurrency = totalChunks <= 4 ? totalChunks : totalChunks <= 10 ? 3 : 2
+    const uploadChunk = async (chunkIndex: number): Promise<void> => {
+      const start = chunkIndex * WECOM_UPLOAD_CHUNK_SIZE
+      const end = Math.min(start + WECOM_UPLOAD_CHUNK_SIZE, totalSize)
+      const base64Data = fileData.subarray(start, end).toString('base64')
+      let lastError: unknown
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        try {
+          const chunkReqId = generateWeComReqId(WECOM_WS_CMD.UPLOAD_MEDIA_CHUNK)
+          await this.sendWithAck(
+            chunkReqId,
+            WECOM_WS_CMD.UPLOAD_MEDIA_CHUNK,
+            {
+              upload_id: uploadId,
+              chunk_index: chunkIndex,
+              base64_data: base64Data,
+            },
+            timeoutMs,
+          )
+          return
+        } catch (err) {
+          lastError = err
+          if (attempt < maxRetries) {
+            await new Promise<void>((r) => setTimeout(r, 200 * (attempt + 1)))
+          }
+        }
+      }
+      throw new Error(
+        `WeCom chunk ${chunkIndex} upload failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+      )
+    }
+
+    if (totalChunks <= 1) {
+      await uploadChunk(0)
+    } else {
+      let nextIdx = 0
+      const workers = Array.from({ length: Math.min(maxConcurrency, totalChunks) }, async () => {
+        while (nextIdx < totalChunks) {
+          const idx = nextIdx
+          nextIdx += 1
+          await uploadChunk(idx)
+        }
+      })
+      await Promise.all(workers)
+    }
+
+    const finishReqId = generateWeComReqId(WECOM_WS_CMD.UPLOAD_MEDIA_FINISH)
+    const finishResp = await this.sendWithAck(
+      finishReqId,
+      WECOM_WS_CMD.UPLOAD_MEDIA_FINISH,
+      { upload_id: uploadId },
+      timeoutMs,
+    )
+    const finishBody = finishResp.body ?? {}
+    const mediaId = String(finishBody['media_id'] ?? '').trim()
+    if (!mediaId) {
+      throw new Error('WeCom upload finish failed: no media_id returned')
+    }
+    return {
+      type: (finishBody['type'] as WeComMediaType | undefined) ?? mediaType,
+      media_id: mediaId,
+      created_at: String(finishBody['created_at'] ?? ''),
+    }
+  }
+
+  async replyMedia(
+    inboundFrame: WeComWsFrame,
+    mediaType: WeComMediaType,
+    mediaId: string,
+    options?: { videoTitle?: string; videoDescription?: string },
+  ): Promise<WeComWsFrame> {
+    const reqId = String(inboundFrame.headers?.req_id ?? '').trim()
+    if (!reqId) {
+      throw new Error('WeCom inbound frame missing headers.req_id')
+    }
+    const mediaContent: Record<string, unknown> = { media_id: mediaId }
+    if (mediaType === 'video') {
+      if (options?.videoTitle) mediaContent['title'] = options.videoTitle
+      if (options?.videoDescription) mediaContent['description'] = options.videoDescription
+    }
+    return this.sendWithAck(reqId, WECOM_WS_CMD.RESPONSE, {
+      msgtype: mediaType,
+      [mediaType]: mediaContent,
+    })
+  }
+
+  async sendMediaMessage(
+    chatId: string,
+    mediaType: WeComMediaType,
+    mediaId: string,
+    options?: { videoTitle?: string; videoDescription?: string },
+  ): Promise<WeComWsFrame> {
+    const reqId = generateWeComReqId(WECOM_WS_CMD.SEND_MSG)
+    const mediaContent: Record<string, unknown> = { media_id: mediaId }
+    if (mediaType === 'video') {
+      if (options?.videoTitle) mediaContent['title'] = options.videoTitle
+      if (options?.videoDescription) mediaContent['description'] = options.videoDescription
+    }
+    return this.sendWithAck(reqId, WECOM_WS_CMD.SEND_MSG, {
+      chatid: chatId,
+      msgtype: mediaType,
+      [mediaType]: mediaContent,
     })
   }
 
@@ -605,6 +789,14 @@ interface CachedFrame {
   cachedAt: number
 }
 
+interface CachedMediaUpload {
+  mediaId: string
+  mediaType: WeComMediaType
+  size: number
+  mtimeMs: number
+  cachedAt: number
+}
+
 interface ManagedWeComInstance {
   instanceId: string
   botId: string
@@ -615,6 +807,7 @@ interface ManagedWeComInstance {
   contactsPath: string
   contacts: Map<string, WeComContactEntry>
   frameCache: Map<string, CachedFrame>
+  mediaCache: Map<string, CachedMediaUpload>
 }
 
 export interface WeComChannelManagerOptions {
@@ -792,6 +985,7 @@ export class WeComChannelManager implements ChannelAdapter {
     const contactsPath = this.contactsFileFor(instanceId)
     const contacts = this.loadContacts(instanceId)
     const frameCache = new Map<string, CachedFrame>()
+    const mediaCache = new Map<string, CachedMediaUpload>()
 
     let inst: ManagedWeComInstance
     const conn = new WeComWsConnection({
@@ -829,6 +1023,7 @@ export class WeComChannelManager implements ChannelAdapter {
       contactsPath,
       contacts,
       frameCache,
+      mediaCache,
     }
     this.instances.set(instanceId, inst)
     conn.connect()
@@ -1084,7 +1279,7 @@ export class WeComChannelManager implements ChannelAdapter {
         ? this.takeFreshFrame(inst, chatId, convId)
         : null
 
-    const chunks = message.content ? splitWeComMarkdown(message.content) : []
+    const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
     for (const chunk of chunks) {
       if (frame) {
         await inst.conn.replyStream(frame, chunk, true)
@@ -1092,6 +1287,10 @@ export class WeComChannelManager implements ChannelAdapter {
       } else {
         await inst.conn.sendMarkdown(chatId, chunk)
       }
+    }
+
+    if (message.attachments && message.attachments.length > 0) {
+      frame = await this.deliverAttachments(inst, chatId, frame, message.attachments)
     }
 
     const nowIso = new Date().toISOString()
@@ -1103,6 +1302,92 @@ export class WeComChannelManager implements ChannelAdapter {
       this.saveContacts(inst)
     }
     return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
+  }
+
+  private async ensureUploadedMedia(
+    inst: ManagedWeComInstance,
+    attachment: Record<string, unknown>,
+  ): Promise<{ mediaType: WeComMediaType; mediaId: string; title?: string }> {
+    const rawPath = String(attachment['path'] ?? '').trim()
+    const rawBase64 = String(attachment['data_base64'] ?? '').trim()
+    const explicitType = attachment['media_type'] ?? attachment['type']
+    const title = typeof attachment['filename'] === 'string' && attachment['filename'].trim()
+      ? attachment['filename'].trim()
+      : rawPath
+        ? path.basename(rawPath)
+        : 'attachment.bin'
+
+    if (rawPath) {
+      const absPath = path.resolve(rawPath)
+      if (!existsSync(absPath)) {
+        throw new Error(`Attachment not found: ${rawPath}`)
+      }
+      const st = statSync(absPath)
+      if (!st.isFile()) {
+        throw new Error(`Attachment is not a file: ${rawPath}`)
+      }
+      const mediaType = inferWeComMediaType(absPath, explicitType)
+      const cacheKey = `${mediaType}:${absPath}`
+      const cached = inst.mediaCache.get(cacheKey)
+      if (
+        cached &&
+        cached.size === st.size &&
+        cached.mtimeMs === st.mtimeMs &&
+        Date.now() - cached.cachedAt < WECOM_MEDIA_CACHE_TTL_MS
+      ) {
+        return { mediaType, mediaId: cached.mediaId, title }
+      }
+      const data = readFileSync(absPath)
+      const uploaded = await inst.conn.uploadMedia(
+        data,
+        mediaType,
+        path.basename(absPath),
+        Math.max(1, inst.uploadTimeoutSeconds) * 1000,
+      )
+      inst.mediaCache.set(cacheKey, {
+        mediaId: uploaded.media_id,
+        mediaType: uploaded.type,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        cachedAt: Date.now(),
+      })
+      return { mediaType: uploaded.type, mediaId: uploaded.media_id, title }
+    }
+
+    if (rawBase64) {
+      const data = Buffer.from(rawBase64, 'base64')
+      const mediaType = inferWeComMediaType(title, explicitType)
+      const uploaded = await inst.conn.uploadMedia(
+        data,
+        mediaType,
+        title,
+        Math.max(1, inst.uploadTimeoutSeconds) * 1000,
+      )
+      return { mediaType: uploaded.type, mediaId: uploaded.media_id, title }
+    }
+
+    throw new Error('Attachment missing path and data_base64')
+  }
+
+  private async deliverAttachments(
+    inst: ManagedWeComInstance,
+    chatId: string,
+    frame: WeComWsFrame | null,
+    attachments: Array<Record<string, unknown>>,
+  ): Promise<WeComWsFrame | null> {
+    let activeFrame = frame
+    for (const att of attachments) {
+      if (!att || typeof att !== 'object') continue
+      const { mediaType, mediaId, title } = await this.ensureUploadedMedia(inst, att)
+      const videoOpts = mediaType === 'video' && title ? { videoTitle: title } : undefined
+      if (activeFrame) {
+        await inst.conn.replyMedia(activeFrame, mediaType, mediaId, videoOpts)
+        activeFrame = null
+      } else {
+        await inst.conn.sendMediaMessage(chatId, mediaType, mediaId, videoOpts)
+      }
+    }
+    return activeFrame
   }
 
   async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
@@ -1139,9 +1424,20 @@ export class WeComChannelManager implements ChannelAdapter {
     if (!inst) return { ok: false }
 
     const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
-    if (chunks.length === 0) {
+    const attachments = message.attachments ?? []
+    if (chunks.length === 0 && attachments.length === 0) {
       await this.closeProgress(transport, '').catch(() => {})
       return { ok: false }
+    }
+    if (chunks.length === 0) {
+      await this.closeProgress(transport, tr('channel.progress.superseded')).catch(() => {})
+      await this.deliverAttachments(inst, chatId, null, attachments)
+      const contact = inst.contacts.get(chatId)
+      if (contact) contact.lastSentAt = new Date().toISOString()
+      return {
+        ok: true,
+        result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
+      }
     }
     try {
       await inst.conn.replyStreamWithId(
@@ -1155,6 +1451,9 @@ export class WeComChannelManager implements ChannelAdapter {
     }
     for (const chunk of chunks.slice(1)) {
       await inst.conn.sendMarkdown(chatId, chunk)
+    }
+    if (attachments.length > 0) {
+      await this.deliverAttachments(inst, chatId, null, attachments)
     }
     const contact = inst.contacts.get(chatId)
     if (contact) contact.lastSentAt = new Date().toISOString()

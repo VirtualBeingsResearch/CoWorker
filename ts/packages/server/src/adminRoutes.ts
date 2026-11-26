@@ -45,6 +45,8 @@ import {
   loadMarkdownAsset,
   MarkdownAssetLoader,
   readBubbleLog,
+  RelayClient,
+  RelayConnectionError,
   renderQrPng,
   resolveSystemPromptTemplate,
   saveAdminOverrides,
@@ -52,6 +54,8 @@ import {
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
   tr,
+  TunnelError,
+  TunnelManager,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type InteractionLogEntry,
@@ -541,6 +545,8 @@ export function createAdminRouter(options: {
     subconsciousDir?: string
     logsDir?: string
   }
+  relayClient?: RelayClient
+  tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
@@ -556,6 +562,8 @@ export function createAdminRouter(options: {
     telegramManager,
     wecomManager,
     weixinManager,
+    relayClient,
+    tunnelManager,
   } = options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
@@ -1817,6 +1825,8 @@ export function createAdminRouter(options: {
         channels,
         progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
         bubbles,
+        relayClient,
+        tunnelManager,
         currentRequestName: 'admin-diagnostics-tasks',
       }),
     )
@@ -2254,13 +2264,253 @@ export function createAdminRouter(options: {
     })
   })
 
-  app.get('/relay', (c) => {
-    return c.json({ connected: false, configured: false, url: '', instance_id: '' })
+  const tunnelPrerequisites = () => ({
+    communication_token: tokens.isExplicit,
+    setup_complete: !runtime.state.setup_mode,
   })
 
-  app.get('/tunnel', (c) => {
-    const url = (options.getTunnelUrl?.() ?? '').trim()
-    return c.json({ phase: url ? 'running' : 'stopped', url, mode: 'off' })
+  const checkTunnelPrerequisites = (): string | null => {
+    const pre = tunnelPrerequisites()
+    if (!pre.setup_complete) {
+      return tr('api.tunnel.setup_incomplete')
+    }
+    if (!pre.communication_token) {
+      return tr('api.tunnel.communication_token_required')
+    }
+    return null
+  }
+
+  const persistTunnelSettings = (opts: {
+    mode: 'off' | 'quick' | 'named'
+    token?: string
+    public_url?: string
+    allowed_emails?: string[]
+  }) => {
+    const overrides = loadAdminOverrides(config.admin.configFile)
+    const current =
+      overrides['tunnel'] && typeof overrides['tunnel'] === 'object' && !Array.isArray(overrides['tunnel'])
+        ? ({ ...(overrides['tunnel'] as Record<string, unknown>) } as Record<string, unknown>)
+        : {}
+    const emails = (opts.allowed_emails ?? []).map((s) => String(s).trim()).filter(Boolean)
+    current['mode'] = opts.mode
+    current['quick_allowed_emails'] = emails
+    if (opts.mode === 'named') {
+      current['public_url'] = (opts.public_url ?? '').trim().replace(/\/+$/, '')
+      if (opts.token?.trim()) {
+        current['token'] = opts.token.trim()
+      }
+    } else {
+      current['public_url'] = ''
+      delete current['token']
+    }
+    overrides['tunnel'] = current
+    saveAdminOverrides(config.admin.configFile, overrides)
+    config.tunnel.mode = opts.mode
+    config.tunnel.publicUrl = String(current['public_url'] ?? '')
+    config.tunnel.quickAllowedEmails = emails
+    if (opts.mode === 'named' && opts.token?.trim()) {
+      config.tunnel.token = opts.token.trim()
+    } else if (opts.mode !== 'named') {
+      config.tunnel.token = ''
+    }
+  }
+
+  app.get('/relay', (c) => {
+    if (!relayClient) {
+      return c.json({ enabled: false, status: 'disabled', connected: false, configured: false, url: '', relay_url: '', instance_id: '' })
+    }
+    return c.json(relayClient.snapshot())
+  })
+
+  app.get('/relay/token', (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    audit(c, 'relay.token.read', 'relay')
+    const snap = relayClient.snapshot(true)
+    c.header('Cache-Control', 'no-store')
+    return c.json({ communication_token: snap['communication_token'] ?? '' })
+  })
+
+  app.post('/relay/connect', async (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      relay_url?: string
+      pairing_code?: string
+    } | null
+    const relayUrl = String(body?.relay_url ?? '').trim()
+    const pairingCode = String(body?.pairing_code ?? '').trim()
+    if (!relayUrl || !pairingCode) {
+      return c.json({ detail: 'relay_url and pairing_code are required' }, 422)
+    }
+    try {
+      const result = await relayClient.enroll(relayUrl, pairingCode)
+      audit(c, 'relay.connect', String(result['instance_id'] ?? 'relay'))
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'relay.connect', 'relay', 'error', msg)
+      const status = err instanceof RelayConnectionError ? 400 : 502
+      return c.json({ detail: tr('api.relay.connect_failed', { error: msg }) }, status)
+    }
+  })
+
+  app.post('/relay/test', async (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    try {
+      const result = await relayClient.test()
+      audit(c, 'relay.test', 'relay')
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const status = err instanceof RelayConnectionError ? 400 : 502
+      return c.json({ detail: tr('api.relay.test_failed', { error: msg }) }, status)
+    }
+  })
+
+  app.post('/relay/reconnect', async (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    await relayClient.reconnect()
+    audit(c, 'relay.reconnect', 'relay')
+    return c.json({ accepted: true, ...relayClient.snapshot() }, 202)
+  })
+
+  app.post('/relay/rotate-token', async (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    try {
+      const result = await relayClient.rotateToken()
+      audit(c, 'relay.token.rotate', String(result['instance_id'] ?? 'relay'))
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'relay.token.rotate', 'relay', 'error', msg)
+      const status = err instanceof RelayConnectionError ? 400 : 502
+      return c.json({ detail: tr('api.relay.token_rotation_failed', { error: msg }) }, status)
+    }
+  })
+
+  app.delete('/relay', async (c) => {
+    if (!relayClient) {
+      return c.json({ detail: tr('api.relay.client_not_ready') }, 503)
+    }
+    const prevId = String(relayClient.snapshot()['instance_id'] ?? '')
+    await relayClient.disconnect()
+    audit(c, 'relay.disconnect', prevId || 'relay')
+    return c.json(relayClient.snapshot())
+  })
+
+  app.get('/tunnel', async (c) => {
+    if (!tunnelManager) {
+      const url = (options.getTunnelUrl?.() ?? '').trim()
+      return c.json({
+        phase: url ? 'running' : 'stopped',
+        url,
+        mode: 'off',
+        prerequisites: tunnelPrerequisites(),
+      })
+    }
+    await tunnelManager.refreshBinary()
+    return c.json({
+      ...tunnelManager.snapshot(),
+      prerequisites: tunnelPrerequisites(),
+    })
+  })
+
+  app.post('/tunnel/connect', async (c) => {
+    if (!tunnelManager) {
+      return c.json({ detail: tr('api.state.tunnel_not_ready') }, 503)
+    }
+    const prereqErr = checkTunnelPrerequisites()
+    if (prereqErr) {
+      return c.json({ detail: prereqErr }, 400)
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      mode?: string
+      token?: string
+      public_url?: string
+      allowed_emails?: unknown
+    } | null
+    const mode = body?.mode === 'quick' || body?.mode === 'named' ? body.mode : null
+    if (!mode) {
+      return c.json({ detail: 'mode must be quick or named' }, 422)
+    }
+    const token = String(body?.token ?? '').trim() || config.tunnel.token.trim()
+    const publicUrl = String(body?.public_url ?? '').trim() || config.tunnel.publicUrl
+    const allowedEmails = Array.isArray(body?.allowed_emails)
+      ? body.allowed_emails.map((s) => String(s).trim()).filter(Boolean)
+      : []
+    try {
+      const snapshot = await tunnelManager.connect({
+        mode,
+        token,
+        publicUrl,
+        allowedEmails,
+      })
+      persistTunnelSettings({
+        mode,
+        token,
+        public_url: publicUrl,
+        allowed_emails: allowedEmails,
+      })
+      audit(c, 'tunnel.connect', mode)
+      return c.json({ ...snapshot, prerequisites: tunnelPrerequisites() })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'tunnel.connect', mode, 'error', msg)
+      const status = err instanceof TunnelError ? 400 : 500
+      return c.json({ detail: msg }, status)
+    }
+  })
+
+  app.post('/tunnel/reconnect', async (c) => {
+    if (!tunnelManager) {
+      return c.json({ detail: tr('api.state.tunnel_not_ready') }, 503)
+    }
+    const prereqErr = checkTunnelPrerequisites()
+    if (prereqErr) {
+      return c.json({ detail: prereqErr }, 400)
+    }
+    try {
+      const snapshot = await tunnelManager.reconnect()
+      audit(c, 'tunnel.reconnect', 'tunnel')
+      return c.json({ accepted: true, ...snapshot }, 202)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'tunnel.reconnect', 'tunnel', 'error', msg)
+      return c.json({ detail: msg }, 400)
+    }
+  })
+
+  app.post('/tunnel/test', async (c) => {
+    if (!tunnelManager) {
+      return c.json({ detail: tr('api.state.tunnel_not_ready') }, 503)
+    }
+    try {
+      const result = await tunnelManager.test()
+      audit(c, 'tunnel.test', String(result['url'] ?? 'tunnel'))
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return c.json({ detail: msg }, 400)
+    }
+  })
+
+  app.delete('/tunnel', async (c) => {
+    if (!tunnelManager) {
+      return c.json({ detail: tr('api.state.tunnel_not_ready') }, 503)
+    }
+    await tunnelManager.stop()
+    persistTunnelSettings({ mode: 'off' })
+    audit(c, 'tunnel.disconnect', 'tunnel')
+    return c.json(tunnelManager.snapshot())
   })
 
   app.get('/desktop-updates/sync', (c) => {
@@ -2292,7 +2542,7 @@ export function createAdminRouter(options: {
   })
 
   const serveQr = async (c: { json: (data: unknown, status: 404) => Response }) => {
-    const url = (options.getTunnelUrl?.() ?? '').trim()
+    const url = (tunnelManager?.url || options.getTunnelUrl?.() || '').trim()
     if (!url) {
       return c.json({ detail: 'Tunnel URL is not active' }, 404)
     }

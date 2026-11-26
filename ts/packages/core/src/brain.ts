@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import type { ContentBlock, ToolCall, WireMessage } from '@coworker/contracts'
+import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { ExtractedFact, MemoryFactExtractor } from '@coworker/memory'
+import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
 
 const WEEKDAY_KEYS = [
@@ -1115,9 +1115,10 @@ export class Brain implements MemoryFactExtractor {
     if (scope === 'main' && this.mainCallsSuspended) {
       throw new ModelCallSuspendedError()
     }
-    const preparedMessages = this.messageTimePrefix
-      ? prependMessageTimestamps(messages)
-      : messages
+    const preparedMessages =
+      this.messageTimePrefix && scope !== 'memory_extract'
+        ? prependMessageTimestamps(messages)
+        : messages
 
     const { candidates, thinkingEffort } = this.resolveScopedCandidate(scope)
     const primaryBefore = { provider: this.activeProvider, model: this.activeModel }
@@ -1220,18 +1221,37 @@ export class Brain implements MemoryFactExtractor {
   ): Promise<{ facts: ExtractedFact[]; usage?: Record<string, number> }> {
     const res = await this.think(
       [{ role: 'user', content: input }],
-      'Extract durable factual statements as a JSON array of strings. Return [] if none.',
+      'Extract durable factual statements as a JSON array of strings (or objects with content, category, tags). Return [] if none.',
       signal,
       undefined,
       'memory_extract',
     )
     let facts: ExtractedFact[] = []
     try {
-      const parsed = JSON.parse(res.content) as unknown
-      if (Array.isArray(parsed)) {
-        facts = parsed
-          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-          .map((content) => ({ content: content.trim() }))
+      const cleaned = stripJsonCodeFence(res.content)
+      const parsed = JSON.parse(cleaned) as unknown
+      const rawItems = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { facts?: unknown[] }).facts)
+          ? (parsed as { facts: unknown[] }).facts
+          : []
+      for (const item of rawItems) {
+        if (typeof item === 'string' && item.trim()) {
+          facts.push({ content: item.trim() })
+        } else if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>
+          const text = String(rec['content'] ?? rec['fact'] ?? '').trim()
+          if (!text) continue
+          facts.push({
+            content: text,
+            ...(typeof rec['category'] === 'string' && rec['category'].trim()
+              ? { category: rec['category'].trim() }
+              : {}),
+            ...(Array.isArray(rec['tags'])
+              ? { tags: rec['tags'].map((t) => String(t).trim()).filter(Boolean) }
+              : {}),
+          })
+        }
       }
     } catch {
       if (res.content.trim()) {
@@ -1240,4 +1260,109 @@ export class Brain implements MemoryFactExtractor {
     }
     return { facts, usage: res.usage }
   }
+
+  async reconcileFacts(
+    facts: ExtractedFact[],
+    existing: MemoryRecord[],
+    signal?: AbortSignal,
+  ): Promise<{ ops: ReconciledMemoryOp[]; usage?: Record<string, number> }> {
+    if (facts.length === 0) return { ops: [] }
+    if (existing.length === 0) {
+      return {
+        ops: facts.map((f) => ({
+          action: 'ADD',
+          content: f.content,
+          ...(f.category ? { category: f.category } : {}),
+          ...(f.tags ? { tags: f.tags } : {}),
+        })),
+      }
+    }
+    const promptPayload = {
+      existing: existing.map((m) => ({
+        id: m.id,
+        category: m.category,
+        tags: m.tags,
+        content: m.content,
+      })),
+      new_facts: facts,
+    }
+    const res = await this.think(
+      [{ role: 'user', content: JSON.stringify(promptPayload) }],
+      [
+        'You are a long-term memory reconciliation engine.',
+        'Compare new_facts against existing memories and return strict JSON: {"ops": [...]}.',
+        'Each item in ops must have "action" in ["ADD", "UPDATE", "DELETE", "NONE"].',
+        '- ADD: new fact not already covered. Provide "content", optional "category", optional "tags".',
+        '- UPDATE: existing memory needs updating/merging. Provide existing "id", updated "content", optional "category", optional "tags".',
+        '- DELETE: existing memory is contradicted or obsolete. Provide existing "id".',
+        '- NONE: fact already exists identically or is redundant. Optionally provide existing "id".',
+        'Use only IDs present in existing.',
+      ].join('\n'),
+      signal,
+      undefined,
+      'memory_extract',
+    )
+    const validIds = new Set(existing.map((m) => m.id))
+    try {
+      const parsed = JSON.parse(stripJsonCodeFence(res.content)) as unknown
+      const rawOps = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { ops?: unknown[] }).ops)
+          ? (parsed as { ops: unknown[] }).ops
+          : []
+      const ops: ReconciledMemoryOp[] = []
+      for (const item of rawOps) {
+        if (!item || typeof item !== 'object') continue
+        const rec = item as Record<string, unknown>
+        const action = String(rec['action'] ?? rec['event'] ?? '').trim().toUpperCase()
+        const id = typeof rec['id'] === 'string' ? rec['id'].trim() : undefined
+        const content =
+          typeof rec['content'] === 'string'
+            ? rec['content'].trim()
+            : typeof rec['text'] === 'string'
+              ? rec['text'].trim()
+              : undefined
+        const category =
+          typeof rec['category'] === 'string' && rec['category'].trim()
+            ? rec['category'].trim()
+            : undefined
+        const tags = Array.isArray(rec['tags'])
+          ? rec['tags'].map((t) => String(t).trim()).filter(Boolean)
+          : undefined
+        if (action === 'ADD') {
+          if (content) ops.push({ action: 'ADD', content, category, tags })
+        } else if (action === 'UPDATE') {
+          if (id && validIds.has(id) && content) {
+            ops.push({ action: 'UPDATE', id, content, category, tags })
+          } else if (content) {
+            ops.push({ action: 'ADD', content, category, tags })
+          }
+        } else if (action === 'DELETE') {
+          if (id && validIds.has(id)) ops.push({ action: 'DELETE', id })
+        } else if (action === 'NONE') {
+          ops.push({ action: 'NONE', ...(id && validIds.has(id) ? { id } : {}) })
+        }
+      }
+      if (ops.length > 0) {
+        return { ops, usage: res.usage }
+      }
+    } catch {
+      // fall through to ADD fallback
+    }
+    return {
+      ops: facts.map((f) => ({
+        action: 'ADD',
+        content: f.content,
+        ...(f.category ? { category: f.category } : {}),
+        ...(f.tags ? { tags: f.tags } : {}),
+      })),
+      usage: res.usage,
+    }
+  }
+}
+
+function stripJsonCodeFence(text: string): string {
+  const trimmed = text.trim()
+  const match = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n?```$/i.exec(trimmed)
+  return match ? match[1]!.trim() : trimmed
 }

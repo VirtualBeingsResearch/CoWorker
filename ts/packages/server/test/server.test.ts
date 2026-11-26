@@ -21,12 +21,16 @@ import {
   BubbleManager,
   CommunicationTokenRegistry,
   createCommunicateTools,
+  generateRelayCommunicationToken,
   Identity,
   loadConfig,
   MockLLMProvider,
+  RelayClient,
   SystemPromptBuilder,
   ToolRegistry,
+  TunnelManager,
   UsageStatsStore,
+  type TunnelProcessHandle,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import { createApp, createRuntimeFromConfig, StreamHub } from '../src/index.js'
@@ -1227,5 +1231,162 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     } finally {
       globalThis.fetch = origFetch
     }
+  })
+
+  it('exposes Admin /api/admin/relay* and /api/admin/tunnel* prerequisites, connect, test, reconnect, disconnect, QR, and diagnostics', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-relay-tunnel-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+
+    const commToken = generateRelayCommunicationToken()
+    const tokens = new CommunicationTokenRegistry({
+      primaryToken: commToken,
+      explicit: false,
+    })
+
+    const tunnelManager = new TunnelManager({
+      config: cfg,
+      port: 8123,
+      recordPath: path.join(tmp, 'tunnel_child.json'),
+      whichImpl: () => '/usr/bin/cloudflared',
+      probeBinaryImpl: async () => 'cloudflared version 2025.2.0',
+      probeUrlImpl: async () => ({ reachable: true, status: 200, latencyMs: 5 }),
+      spawnImpl: (): TunnelProcessHandle => {
+        const stderrCbs: Array<(line: string) => void> = []
+        const exitCbs: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = []
+        setTimeout(() => {
+          for (const cb of stderrCbs) {
+            cb('INF https://swift-cloud-9999.trycloudflare.com')
+            cb('INF Registered tunnel connection connIndex=0')
+          }
+        }, 10)
+        return {
+          pid: 55555,
+          onStderrLine: (cb) => stderrCbs.push(cb),
+          onExit: (cb) => exitCbs.push(cb),
+          kill: () => {
+            for (const cb of exitCbs) cb(0, 'SIGTERM')
+          },
+        }
+      },
+    })
+    const relayClient = new RelayClient({ config: cfg })
+    cleanups.push(async () => {
+      await relayClient.stop()
+      await tunnelManager.stop()
+    })
+
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens,
+      adminToken: 'adm-secret',
+      relayClient,
+      tunnelManager,
+    })
+    const authHeaders = { authorization: 'Bearer adm-secret' }
+
+    // 1) Prerequisites block tunnel/connect until explicit communication token is set
+    const preStatus = (await (
+      await app.request('/api/admin/tunnel', { headers: authHeaders })
+    ).json()) as {
+      phase: string
+      prerequisites: { communication_token: boolean; setup_complete: boolean }
+      binary: { found: boolean }
+    }
+    expect(preStatus.phase).toBe('stopped')
+    expect(preStatus.binary.found).toBe(true)
+    expect(preStatus.prerequisites.communication_token).toBe(false)
+
+    const blockedConnect = await app.request('/api/admin/tunnel/connect', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'quick' }),
+    })
+    expect(blockedConnect.status).toBe(400)
+
+    const qrMissing = await app.request('/api/admin/tunnel/qr.png', { headers: authHeaders })
+    expect(qrMissing.status).toBe(404)
+
+    // 2) Enable explicit communication token, connect tunnel, verify live URL + QR + test + diagnostics + disconnect
+    tokens.setPrimary(commToken, true)
+    cfg.api.communicationToken = commToken
+    const connectRes = await app.request('/api/admin/tunnel/connect', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'quick' }),
+    })
+    expect(connectRes.status).toBe(200)
+    await new Promise((r) => setTimeout(r, 40))
+
+    const qrRes = await app.request('/api/admin/tunnel/qr.png', { headers: authHeaders })
+    expect(qrRes.status).toBe(200)
+    expect(qrRes.headers.get('content-type')).toBe('image/png')
+
+    const testTunnelRes = (await (
+      await app.request('/api/admin/tunnel/test', { method: 'POST', headers: authHeaders })
+    ).json()) as { reachable: boolean; url: string }
+    expect(testTunnelRes.reachable).toBe(true)
+    expect(testTunnelRes.url).toBe('https://swift-cloud-9999.trycloudflare.com')
+
+    const diagRes = (await (
+      await app.request('/api/admin/diagnostics/tasks', { headers: authHeaders })
+    ).json()) as { tasks: Array<{ name: string; done: boolean }> }
+    expect(diagRes.tasks.some((t) => t.name === 'cloudflare-tunnel' && !t.done)).toBe(true)
+    expect(diagRes.tasks.some((t) => t.name === 'relay-e2ee-client')).toBe(true)
+
+    const delTunnelRes = await app.request('/api/admin/tunnel', {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(delTunnelRes.status).toBe(200)
+
+    // 3) Relay status, token read, rotate-token (unpaired), test when disconnected -> 400
+    const relaySnap = (await (
+      await app.request('/api/admin/relay', { headers: authHeaders })
+    ).json()) as { status: string; e2ee: boolean; enabled: boolean }
+    expect(relaySnap.status).toBe('disabled')
+    expect(relaySnap.e2ee).toBe(true)
+
+    const relayTokenRes = (await (
+      await app.request('/api/admin/relay/token', { headers: authHeaders })
+    ).json()) as { communication_token: string }
+    expect(relayTokenRes.communication_token).toBe(commToken)
+
+    const rotateRes = (await (
+      await app.request('/api/admin/relay/rotate-token', {
+        method: 'POST',
+        headers: authHeaders,
+      })
+    ).json()) as { communication_token: string; desktop_reconfiguration_required: boolean }
+    expect(rotateRes.communication_token).toMatch(/^cwct_v1_/)
+    expect(rotateRes.communication_token).not.toBe(commToken)
+    expect(rotateRes.desktop_reconfiguration_required).toBe(true)
+
+    const relayTestFail = await app.request('/api/admin/relay/test', {
+      method: 'POST',
+      headers: authHeaders,
+    })
+    expect(relayTestFail.status).toBe(400)
   })
 })
