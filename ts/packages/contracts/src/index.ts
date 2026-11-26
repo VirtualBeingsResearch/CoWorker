@@ -134,6 +134,9 @@ export const DebugTasksResponseSchema = z.object({
 export const MemoryStoreKindSchema = z.enum(['sqlite', 'chroma', 'file'])
 export type MemoryStoreKind = z.infer<typeof MemoryStoreKindSchema>
 
+export const MemoryBackendSchema = z.enum(['mem0', 'file'])
+export type MemoryBackend = z.infer<typeof MemoryBackendSchema>
+
 export const EmbedderKindSchema = z.enum(['noop', 'openai_compat', 'local_onnx'])
 export type EmbedderKind = z.infer<typeof EmbedderKindSchema>
 

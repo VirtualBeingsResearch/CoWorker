@@ -5,6 +5,7 @@ import {
 } from '@coworker/core'
 import { ChannelAccessPolicy } from './access.js'
 import type { ChannelProgressCoordinator } from './progress.js'
+import { ChannelTrafficStore } from './traffic.js'
 import {
   DEFAULT_CAPABILITIES,
   filterOutboundByCapabilities,
@@ -86,9 +87,11 @@ export class ChannelRegistry {
   private fallbackAdapter: ChannelAdapter | null = null
   private progressCoordinator: ChannelProgressCoordinator | null = null
   readonly access: ChannelAccessPolicy
+  readonly traffic: ChannelTrafficStore
 
-  constructor(access = new ChannelAccessPolicy()) {
+  constructor(access = new ChannelAccessPolicy(), traffic = new ChannelTrafficStore()) {
     this.access = access
+    this.traffic = traffic
   }
 
   get fallbackChannel(): ChannelAdapter | null {
@@ -199,6 +202,14 @@ export class ChannelRegistry {
     const { canonical, adapter } = this.resolveParticipant(request.participant_id)
     const target = adapter ?? this.fallbackAdapter
     if (!target) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: 'unknown',
+        participant_id: request.participant_id,
+        status: 'failed',
+        source: 'agent',
+        reason: 'no_channel',
+      })
       throw new Error(
         tr('tool_result.communicate.no_channel', { participant: request.participant_id }),
       )
@@ -215,6 +226,14 @@ export class ChannelRegistry {
         }
       }
       if (!knownSet.has(canonical)) {
+        this.traffic.record({
+          direction: 'outbound',
+          channel: target.name,
+          participant_id: canonical,
+          status: 'failed',
+          source: 'agent',
+          reason: 'participant_validation',
+        })
         const knownIds = [...knownSet].sort()
         const suggestions = similarParticipantIds(request.participant_id, knownIds)
         if (suggestions.length > 0) {
@@ -235,6 +254,14 @@ export class ChannelRegistry {
     }
 
     if (!this.access.allows(target.name, 'outbound', canonical)) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: target.name,
+        participant_id: canonical,
+        status: 'denied',
+        source: 'agent',
+        reason: 'policy',
+      })
       throw new Error(
         tr('tool_result.communicate.channel_access_denied', {
           channel: target.name,
@@ -252,9 +279,29 @@ export class ChannelRegistry {
       extra: request.extra,
     }
     const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
-    const res = this.progressCoordinator
-      ? await this.progressCoordinator.overwriteOrSend(canonical, target, filtered)
-      : await target.send(filtered)
+    let res: string | void
+    try {
+      res = this.progressCoordinator
+        ? await this.progressCoordinator.overwriteOrSend(canonical, target, filtered)
+        : await target.send(filtered)
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: target.name,
+        participant_id: canonical,
+        status: 'failed',
+        source: 'agent',
+        reason: 'delivery',
+      })
+      throw err
+    }
+    this.traffic.record({
+      direction: 'outbound',
+      channel: target.name,
+      participant_id: canonical,
+      status: 'sent',
+      source: 'agent',
+    })
     const baseText =
       typeof res === 'string' && res
         ? res
@@ -279,9 +326,33 @@ export class ChannelRegistry {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
       await adapter.start(async (msg) => {
-        this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
+        const inboundSource = msg.source ?? msg.channel
+        try {
+          this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
+        } catch (err) {
+          this.traffic.record({
+            direction: 'inbound',
+            channel: msg.channel,
+            participant_id: msg.participant_id,
+            status: 'denied',
+            source: inboundSource,
+            reason: 'policy',
+          })
+          throw err
+        }
+        this.traffic.record({
+          direction: 'inbound',
+          channel: msg.channel,
+          participant_id: msg.participant_id,
+          status: 'received',
+          source: inboundSource,
+        })
         adapter.recordReceived?.(msg.participant_id)
-        await this.progressCoordinator?.onInbound(msg)
+        if (this.progressCoordinator) {
+          void this.progressCoordinator.onInbound(msg).catch((err) => {
+            console.warn('[channel-progress] inbound error:', err)
+          })
+        }
         await onInbound(msg)
       }, controller.signal)
     }
@@ -290,8 +361,40 @@ export class ChannelRegistry {
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
     const adapter = this.adapters.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
-    this.access.assertAllowed(channelName, message.participant_id, 'outbound')
-    return adapter.send(message)
+    try {
+      this.access.assertAllowed(channelName, message.participant_id, 'outbound')
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'denied',
+        source: 'agent',
+        reason: 'policy',
+      })
+      throw err
+    }
+    try {
+      const res = await adapter.send(message)
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'sent',
+        source: 'agent',
+      })
+      return res
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'failed',
+        source: 'agent',
+        reason: 'delivery',
+      })
+      throw err
+    }
   }
 
   async stopAll(): Promise<void> {

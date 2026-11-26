@@ -9,6 +9,9 @@ export interface Embedder {
 
 export interface MemorySearchOptions extends MemoryQuery {
   queryVector?: number[] | null
+  tags?: string[]
+  start?: string
+  end?: string
 }
 
 export interface MemoryStore {

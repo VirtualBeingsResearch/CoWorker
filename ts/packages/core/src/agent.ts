@@ -6,6 +6,7 @@ import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './co
 import { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
+import type { InteractionLogger } from './interactionLog.js'
 import { ShortTermMemory } from './shortTerm.js'
 import type { BubbleManager } from './subconscious.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
@@ -69,6 +70,7 @@ export interface AgentRuntimeOptions {
   persons?: PersonStore
   usageStats?: UsageStatsStore
   bubbles?: BubbleManager
+  interactionLog?: InteractionLogger
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
@@ -88,6 +90,7 @@ export class AgentRuntime {
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
   readonly bubbles: BubbleManager | null
+  readonly interactionLog: InteractionLogger | null
   readonly concurrencyHints: ConcurrencyHintTracker
 
   private readonly maxToolRounds: number
@@ -128,6 +131,7 @@ export class AgentRuntime {
     this.persons = options.persons ?? null
     this.usageStats = options.usageStats ?? null
     this.bubbles = options.bubbles ?? null
+    this.interactionLog = options.interactionLog ?? null
     this.concurrencyHints = new ConcurrencyHintTracker(options.concurrencyHint)
     this.maxToolRounds = options.maxToolRounds ?? 8
     this.inboxBatchMax = options.inboxBatchMax ?? 10
@@ -445,6 +449,7 @@ export class AgentRuntime {
         recalled_memory_ids: fresh.map((m) => m.id),
         source: 'auto_recall',
       })
+      this.interactionLog?.logAutoRecall(queryText, fresh)
     } catch {
       // Auto-recall failure must never break the main loop
     }
@@ -465,6 +470,15 @@ export class AgentRuntime {
     }
 
     if (batch.length > 0) {
+      for (const evt of batch) {
+        this.interactionLog?.logMessageIn({
+          participant_id: evt.participant_id,
+          content: evt.content,
+          source: evt.source,
+          attachments: evt.attachments,
+          conversation_id: evt.conversation_id,
+        })
+      }
       this.injectPersonaCards(batch)
       const content = buildContentBlocks(batch)
       const sources = [...new Set(batch.map((e) => e.source))].sort().join(' + ')
@@ -517,6 +531,11 @@ export class AgentRuntime {
         content: `<${TICK_TAG}>`,
         source: 'tick',
       })
+      this.interactionLog?.logMessageTick(`<${TICK_TAG}>`)
+    }
+
+    if (systemPrompt) {
+      this.interactionLog?.logSystemPrompt(systemPrompt)
     }
 
     const toolDefs = this.tools.definitions()
@@ -524,6 +543,13 @@ export class AgentRuntime {
     const enforceToolRequired =
       this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
 
+    const brainSnap = this.brain.modelConfigSnapshot()
+    const thinkingEffort = brainSnap.thinking_effort
+    this.interactionLog?.logThinkingStart(
+      this.state.cycle_count,
+      thinkingEffort !== null,
+      thinkingEffort,
+    )
     const startedAt = Date.now()
     const response = await this.brain.think(
       this.shortTerm.buildContext(),
@@ -535,6 +561,18 @@ export class AgentRuntime {
     const durationMs = Math.max(0, Date.now() - startedAt)
     this.state.current_provider = response.provider
     this.state.current_model = response.model
+    this.interactionLog?.logLlmResponse({
+      reasoning_content: response.reasoningContent ?? null,
+      content: response.content,
+      tool_calls: response.toolCalls,
+      stop_reason: response.stopReason,
+      model: response.model,
+      usage: response.usage,
+      provider: response.provider,
+      thinking: thinkingEffort !== null,
+      thinking_effort: thinkingEffort,
+      duration_ms: durationMs,
+    })
 
     this.shortTerm.append({
       role: 'assistant',
@@ -559,6 +597,7 @@ export class AgentRuntime {
     if (hadToolCalls) {
       this.consecutiveNoToolResponses = 0
       for (const tc of response.toolCalls) {
+        this.interactionLog?.logToolCall(tc.id, tc.name, tc.arguments)
         let resultContent: string
         let isError: boolean
         if ('__parse_error__' in tc.arguments) {
@@ -571,6 +610,7 @@ export class AgentRuntime {
           resultContent = result.content
           isError = result.is_error
         }
+        this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
         this.usageStats?.recordToolCall({ toolName: tc.name, isError })
         this.shortTerm.append({
           role: 'tool',
@@ -605,10 +645,20 @@ export class AgentRuntime {
       if (totalMsgs > 1) {
         const compressCount = Math.max(1, Math.floor(totalMsgs * this.shortTerm.compressRatio))
         const keepTailCount = Math.max(1, totalMsgs - compressCount)
-        await this.shortTerm.compressMessages(this.brain, {
+        const compressStart = Date.now()
+        const compressed = await this.shortTerm.compressMessages(this.brain, {
           keepTailCount,
           trigger: 'automatic',
         })
+        if (compressed > 0) {
+          this.interactionLog?.logMemoryCompression({
+            trigger: 'automatic',
+            mode: 'incremental',
+            storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
+            messages_compressed: compressed,
+            duration_ms: Date.now() - compressStart,
+          })
+        }
       }
     }
 

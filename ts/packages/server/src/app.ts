@@ -10,6 +10,7 @@ import {
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
+  ChannelTrafficStore,
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
@@ -20,13 +21,17 @@ import {
   type AlarmStore,
   type BubbleManager,
   CommunicationTokenRegistry,
+  InteractionLogStore,
+  RuntimeEventCollector,
   type RuntimeConfig,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import { createAdminRouter } from './adminRoutes.js'
+import type { AdminAuditStore } from './auditLog.js'
 import { createOpenAICompatRouter } from './openaiCompat.js'
+import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import { StreamHub } from './streamHub.js'
 
@@ -66,6 +71,10 @@ export interface ServerAppOptions {
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  auditStore?: AdminAuditStore
+  trafficStore?: ChannelTrafficStore
+  interactionLogStore?: InteractionLogStore
+  eventCollector?: RuntimeEventCollector
   workspaceRoot?: string
   adminToken?: string
   webDistDir?: string
@@ -76,6 +85,7 @@ export interface ServerAppOptions {
     skillsDir?: string
     palacesDir?: string
     subconsciousDir?: string
+    logsDir?: string
   }
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
@@ -102,6 +112,10 @@ function setupRequestAllowed(method: string, pathname: string): boolean {
 export function createApp(options: ServerAppOptions): Hono {
   const { config, runtime, tokens } = options
   const streamHub = options.streamHub ?? new StreamHub()
+  const trafficStore = options.trafficStore ?? options.channels?.traffic
+  const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
+  const interactionLogStore = options.interactionLogStore ?? new InteractionLogStore(logsDir)
+  const eventCollector = options.eventCollector ?? new RuntimeEventCollector(interactionLogStore)
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
@@ -273,6 +287,14 @@ export function createApp(options: ServerAppOptions): Hono {
         return c.json({ detail: tr('api.message.payload_required') }, 422)
       }
       if (!desktopDedup.remember(message.message_id)) {
+        trafficStore?.record({
+          direction: 'inbound',
+          channel: 'coworker_desktop',
+          participant_id: message.sender_id,
+          status: 'duplicate',
+          source: 'coworker_desktop',
+          reason: 'message_id',
+        })
         return c.json({
           message_id: message.message_id,
           accepted: true,
@@ -289,11 +311,20 @@ export function createApp(options: ServerAppOptions): Hono {
         : `[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
     }
 
+    const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
+    trafficStore?.record({
+      direction: 'inbound',
+      channel: inboundChannel,
+      participant_id: message.sender_id,
+      status: 'received',
+      source: inboundChannel,
+    })
+
     runtime.enqueue({
       sender_id: message.sender_id,
       content: effectiveContent,
       conversation_id: message.conversation_id ?? null,
-      source: isDesktop ? 'coworker_desktop' : 'rest',
+      source: inboundChannel,
       raw: rawBody as Record<string, unknown>,
     })
 
@@ -357,12 +388,93 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
-  app.get('/api/debug/tasks', (c) => {
-    return c.json({
-      total: 0,
-      pending: 0,
-      tasks: [],
+  app.get('/logs/stream', (c) => {
+    if (tokens.isExplicit) {
+      const auth = requireCommunicationAuth(c.req.header('authorization'))
+      if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    }
+    const clamp = (raw: string | undefined, def: number, min: number, max: number) => {
+      const n = Number(raw)
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : def
+    }
+    const historyLimit = clamp(c.req.query('history_limit'), 100, 0, 500)
+    const historyDays = clamp(c.req.query('history_days'), 7, 1, 90)
+    const historyLines = clamp(c.req.query('history_lines'), 2000, 0, 10_000)
+
+    const encoder = new TextEncoder()
+    let cleanup = () => {}
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false
+        let pingTimer: NodeJS.Timeout | null = null
+        let unsubscribe = () => {}
+
+        const safeEnqueue = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            cleanup()
+          }
+        }
+
+        cleanup = () => {
+          if (closed) return
+          closed = true
+          if (pingTimer) {
+            clearInterval(pingTimer)
+            pingTimer = null
+          }
+          unsubscribe()
+          c.req.raw.signal?.removeEventListener('abort', cleanup)
+          try {
+            controller.close()
+          } catch {
+            // Already closed
+          }
+        }
+
+        unsubscribe = eventCollector.subscribe((ev) => {
+          safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`)
+        })
+        c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
+
+        safeEnqueue(': connected\n\n')
+        for (const ev of eventCollector.recent(historyLimit, historyDays, historyLines)) {
+          safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`)
+        }
+
+        pingTimer = setInterval(() => {
+          safeEnqueue(': ping\n\n')
+        }, 25_000)
+        pingTimer.unref?.()
+      },
+      cancel() {
+        cleanup()
+      },
     })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    })
+  })
+
+  app.get('/api/debug/tasks', (c) => {
+    return c.json(
+      buildRuntimeDiagnostics({
+        runtime,
+        channels: options.channels,
+        progressCoordinator: options.progressCoordinator ?? options.channels?.progress ?? undefined,
+        bubbles: options.bubbles,
+        currentRequestName: 'api-debug-tasks',
+      }),
+    )
   })
 
   app.get('/api/desktop-updates/releases', (c) => {
@@ -405,6 +517,9 @@ export function createApp(options: ServerAppOptions): Hono {
       weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
+      auditStore: options.auditStore,
+      trafficStore,
+      interactionLogStore,
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       resolvedDirs: options.resolvedDirs,

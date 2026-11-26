@@ -7,6 +7,7 @@ import {
   ChannelAccessPolicy,
   ChannelProgressCoordinator,
   ChannelRegistry,
+  ChannelTrafficStore,
   createClientTool,
   OpenAIChannel,
   TelegramChannelManager,
@@ -40,6 +41,8 @@ import {
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   Identity,
+  InteractionLogger,
+  InteractionLogStore,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
@@ -47,6 +50,7 @@ import {
   MockLLMProvider,
   parseModelPrices,
   PersonStore,
+  RuntimeEventCollector,
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
@@ -59,6 +63,7 @@ import { configureLocale } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import {
   ChromaHttpMemoryStore,
+  FileMemoryStore,
   ManagedChromaProcess,
   MemoryEngine,
   NoopEmbedder,
@@ -68,6 +73,7 @@ import {
   type MemoryStore,
 } from '@coworker/memory'
 import { buildEffectiveConfig, webSearchConfigFromSection } from './adminConfigSnapshot.js'
+import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
@@ -92,6 +98,10 @@ export async function createRuntimeFromConfig(
   streamHub: StreamHub
   alarms: AlarmStore
   bubbles: BubbleManager
+  auditStore: AdminAuditStore
+  trafficStore: ChannelTrafficStore
+  interactionLogStore: InteractionLogStore
+  eventCollector: RuntimeEventCollector
   workspaceRoot: string
   adminToken: string
   effectiveApi: { host: string; port: number; corsOrigins: string[] }
@@ -100,6 +110,7 @@ export async function createRuntimeFromConfig(
     skillsDir: string
     palacesDir: string
     subconsciousDir: string
+    logsDir: string
   }
   startChannels: () => Promise<void>
   updateWebSearchConfig: (next: WebSearchProviderConfig) => void
@@ -246,7 +257,7 @@ export async function createRuntimeFromConfig(
     }
   }
 
-  const memoryBackendRaw = String(effMemory['backend'] || config.memory.store).trim().toLowerCase()
+  const memoryBackend = String(effMemory['backend'] || config.memory.backend).trim().toLowerCase()
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
   const effectiveSqlitePath =
     memoryDbPath !== config.memory.chromaDataPath
@@ -254,7 +265,9 @@ export async function createRuntimeFromConfig(
       : config.memory.sqlitePath
   let store: MemoryStore
   let managedChroma: ManagedChromaProcess | null = null
-  if (memoryBackendRaw === 'chroma') {
+  if (memoryBackend === 'file' || config.memory.store === 'file') {
+    store = new FileMemoryStore(path.join(memoryDbPath, 'long_term'))
+  } else if (config.memory.store === 'chroma') {
     let chromaUrl = config.memory.chromaUrl
     if (!chromaUrl) {
       managedChroma = new ManagedChromaProcess({ dataPath: memoryDbPath })
@@ -307,8 +320,22 @@ export async function createRuntimeFromConfig(
   const bubbles = new BubbleManager({ maxConcurrent: bubbleMaxConcurrent })
   const streamHub = new StreamHub()
 
+  const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
+  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
+  const rotationBytes =
+    typeof effAgent['interaction_log_rotation_bytes'] === 'number' &&
+    effAgent['interaction_log_rotation_bytes'] >= 0
+      ? effAgent['interaction_log_rotation_bytes']
+      : 50 * 1024 * 1024
+  const interactionLog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), rotationBytes)
+  const interactionLogStore = new InteractionLogStore(logsDir)
+  const eventCollector = new RuntimeEventCollector(interactionLogStore)
+  interactionLog.addListener(eventCollector.onEntry)
+  const auditStore = new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
+  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
+
   const accessPolicy = new ChannelAccessPolicy(effChannelAccess as Record<string, ChannelAccessRule>)
-  const channels = new ChannelRegistry(accessPolicy)
+  const channels = new ChannelRegistry(accessPolicy, trafficStore)
 
   const compatTimeoutSec =
     typeof effApi['compat_timeout_seconds'] === 'number'
@@ -491,6 +518,7 @@ export async function createRuntimeFromConfig(
     persons,
     usageStats,
     bubbles,
+    interactionLog,
     concurrencyHint: {
       windowSeconds:
         typeof effAgent['concurrency_hint_window_seconds'] === 'number'
@@ -621,6 +649,10 @@ export async function createRuntimeFromConfig(
     streamHub,
     alarms,
     bubbles,
+    auditStore,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
     workspaceRoot,
     adminToken,
     effectiveApi: {
@@ -633,6 +665,7 @@ export async function createRuntimeFromConfig(
       skillsDir: resolvedSkillsDir,
       palacesDir: resolvedPalacesDir,
       subconsciousDir: resolvedSubconsciousDir,
+      logsDir,
     },
     updateWebSearchConfig: (next) => {
       liveWebSearchConfig = next
@@ -714,6 +747,10 @@ async function main(): Promise<void> {
     streamHub,
     alarms,
     bubbles,
+    auditStore,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
     workspaceRoot,
     adminToken,
     effectiveApi,
@@ -744,6 +781,10 @@ async function main(): Promise<void> {
     weixinManager,
     alarms,
     bubbles,
+    auditStore,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
     workspaceRoot,
     adminToken,
     corsOrigins: effectiveApi.corsOrigins,
@@ -779,11 +820,19 @@ async function main(): Promise<void> {
   streamHub.attach(server as unknown as Server, {
     tokens,
     onInbound(participantId, raw) {
+      const source = participantId.startsWith('coworker-desktop:') ? 'coworker_desktop' : 'websocket'
+      trafficStore.record({
+        direction: 'inbound',
+        channel: 'stream',
+        participant_id: participantId,
+        status: 'received',
+        source,
+      })
       runtime.enqueue({
         sender_id: participantId,
         content: raw,
         conversation_id: null,
-        source: participantId.startsWith('coworker-desktop:') ? 'coworker_desktop' : 'websocket',
+        source,
       })
     },
   })

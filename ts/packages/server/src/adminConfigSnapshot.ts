@@ -302,7 +302,7 @@ export function buildInheritedConfig(
     },
     memory: {
       db_path: config.memory.chromaDataPath,
-      backend: config.memory.store,
+      backend: config.memory.backend,
       short_term_max_tokens: config.memory.shortTermMaxTokens,
       compress_ratio: config.memory.compressRatio,
       tree_enabled: config.memory.treeEnabled,
@@ -475,6 +475,9 @@ export function buildEffectiveConfig(
 ): { inherited: JsonObject; overrides: JsonObject; effective: JsonObject } {
   const inherited = buildInheritedConfig(config, adminToken, env)
   const overrides = loadAdminOverrides(config.admin.configFile)
+  if (isRecord(overrides['memory']) && overrides['memory']['backend'] === 'sqlite') {
+    overrides['memory'] = { ...overrides['memory'], backend: 'mem0' }
+  }
   const effective = mergeConfigLayers(inherited, overrides)
   if (isRecord(effective['admin'])) {
     effective['admin'] = { ...effective['admin'], config_file: config.admin.configFile }
@@ -878,6 +881,9 @@ export async function applyAdminConfigPatch(
   // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
   const inherited = buildInheritedConfig(config, '')
   const current = loadAdminOverrides(config.admin.configFile)
+  if (isRecord(current['memory']) && current['memory']['backend'] === 'sqlite') {
+    current['memory'] = { ...current['memory'], backend: 'mem0' }
+  }
   const beforeEffective = mergeConfigLayers(inherited, current)
 
   const rawChanges: JsonObject = isRecord(body['changes'])
@@ -936,6 +942,14 @@ export async function applyAdminConfigPatch(
   const desiredAgentCheck = isRecord(desiredEffective['agent']) ? desiredEffective['agent'] : {}
   if (typeof desiredAgentCheck['system_prompt_template'] === 'string') {
     validateSystemPromptTemplate(desiredAgentCheck['system_prompt_template'])
+  }
+  const desiredMemoryCheck = isRecord(desiredEffective['memory']) ? desiredEffective['memory'] : {}
+  if (desiredMemoryCheck['backend'] !== undefined) {
+    const backendVal = String(desiredMemoryCheck['backend']).trim()
+    if (backendVal !== 'mem0' && backendVal !== 'file') {
+      throw new Error(`Invalid memory.backend: ${backendVal}. Expected "mem0" or "file".`)
+    }
+    desiredMemoryCheck['backend'] = backendVal
   }
   const sparse = sparseAdminOverrides(next, inherited)
   writeAdminOverrides(config.admin.configFile, sparse)

@@ -1,5 +1,6 @@
 export * from './types.js'
 export * from './access.js'
+export * from './traffic.js'
 export * from './progress.js'
 export * from './registry.js'
 export * from './telegram.js'

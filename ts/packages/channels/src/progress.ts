@@ -140,7 +140,7 @@ export class ChannelProgressCoordinator {
     return this.config.enabled && !this.isPaused() && !this.isSetup()
   }
 
-  private serializeFor(participantId: string, fn: () => Promise<void>): Promise<void> {
+  private serializeFor<T>(participantId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(participantId) ?? Promise.resolve()
     const next = prev.then(fn, fn)
     const cleanup = next.then(
@@ -159,11 +159,23 @@ export class ChannelProgressCoordinator {
     return next
   }
 
+  async flush(participantId?: string): Promise<void> {
+    if (participantId) {
+      const { canonical } = this.registry.resolveParticipant(participantId)
+      const pending = this.locks.get(canonical)
+      if (pending) await pending
+      return
+    }
+    const all = [...this.locks.values()]
+    if (all.length > 0) await Promise.allSettled(all)
+  }
+
   async onInbound(event: InboundChannelMessage): Promise<void> {
     if (NO_PLACEHOLDER_SOURCES.has(event.source ?? event.channel)) return
     if (!this.isProgressAllowed()) return
+    const { canonical } = this.registry.resolveParticipant(event.participant_id)
     try {
-      await this.serializeFor(event.participant_id, async () => {
+      await this.serializeFor(canonical, async () => {
         await this.openPlaceholder(event)
       })
     } catch (err) {
@@ -210,22 +222,24 @@ export class ChannelProgressCoordinator {
     adapter: ChannelAdapter,
     outbound: OutboundChannelMessage,
   ): Promise<string | void> {
-    const placeholder = this.placeholders.get(canonical)
-    if (!placeholder || !adapter.overwriteProgress) {
-      return adapter.send(outbound)
-    }
-    try {
-      const outcome = await adapter.overwriteProgress(placeholder.transport, outbound)
-      this.discard(placeholder)
-      if (outcome.ok) {
-        return outcome.result
+    return this.serializeFor(canonical, async () => {
+      const placeholder = this.placeholders.get(canonical)
+      if (!placeholder || !adapter.overwriteProgress) {
+        return adapter.send(outbound)
       }
-      return adapter.send(outbound)
-    } catch (err) {
-      console.warn(`[channel-progress] overwrite failed participant=${canonical}:`, err)
-      this.discard(placeholder)
-      return adapter.send(outbound)
-    }
+      try {
+        const outcome = await adapter.overwriteProgress(placeholder.transport, outbound)
+        this.discard(placeholder)
+        if (outcome.ok) {
+          return outcome.result
+        }
+        return adapter.send(outbound)
+      } catch (err) {
+        console.warn(`[channel-progress] overwrite failed participant=${canonical}:`, err)
+        this.discard(placeholder)
+        return adapter.send(outbound)
+      }
+    })
   }
 
   async maintain(): Promise<void> {
@@ -280,6 +294,7 @@ export class ChannelProgressCoordinator {
   }
 
   async closeAllPlaceholders(): Promise<void> {
+    await this.flush()
     const live = [...this.placeholders.values()]
     this.placeholders.clear()
     if (live.length === 0) return

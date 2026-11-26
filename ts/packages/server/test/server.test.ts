@@ -808,4 +808,153 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(prompt).toContain('处理中占位')
     expect(prompt).toContain('my_skill')
   })
+
+  it('serves memory.backend (mem0/file), admin audit, channel traffic, diagnostics, interactions, and /logs/stream SSE', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-ops-suite-'))
+    const dataDir = path.join(tmp, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    writeFileSync(
+      path.join(dataDir, 'admin_config.json'),
+      JSON.stringify({ memory: { backend: 'file' } }),
+      'utf8',
+    )
+
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
+    const booted = await createRuntimeFromConfig(config)
+    const app = createApp({
+      config,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      channels: booted.channels,
+      progressCoordinator: booted.progressCoordinator,
+      openaiChannel: booted.openaiChannel,
+      telegramManager: booted.telegramManager,
+      wecomManager: booted.wecomManager,
+      weixinManager: booted.weixinManager,
+      streamHub: booted.streamHub,
+      alarms: booted.alarms,
+      bubbles: booted.bubbles,
+      auditStore: booted.auditStore,
+      trafficStore: booted.trafficStore,
+      interactionLogStore: booted.interactionLogStore,
+      eventCollector: booted.eventCollector,
+      workspaceRoot: booted.workspaceRoot,
+      adminToken: booted.adminToken,
+      resolvedDirs: booted.resolvedDirs,
+    })
+
+    cleanups.push(async () => {
+      await booted.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const authHeaders = { authorization: `Bearer ${booted.adminToken}` }
+
+    // 1) FileMemoryStore selected & memory.backend reports 'file' (not 'sqlite')
+    expect(booted.runtime.memory.storeName).toBe('file')
+    const cfgSnap = (await (
+      await app.request('/api/admin/config', { headers: authHeaders })
+    ).json()) as { config: { memory: { backend: string } } }
+    expect(cfgSnap.config.memory.backend).toBe('file')
+    const modelSnap = (await (
+      await app.request('/api/admin/model', { headers: authHeaders })
+    ).json()) as { mem0: { backend: string } }
+    expect(modelSnap.mem0.backend).toBe('file')
+
+    // Reject invalid memory.backend='sqlite' with 422 and record failed audit entry
+    const badBackend = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ changes: { memory: { backend: 'sqlite' } } }),
+    })
+    expect(badBackend.status).toBe(422)
+
+    // Switch to 'mem0' succeeds
+    const goodBackend = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ changes: { memory: { backend: 'mem0' } } }),
+    })
+    expect(goodBackend.status).toBe(200)
+
+    // 2) Audit entries recorded
+    await app.request('/api/admin/pause', { method: 'POST', headers: authHeaders })
+    await app.request('/api/admin/resume', { method: 'POST', headers: authHeaders })
+    const auditRes = (await (
+      await app.request('/api/admin/audit?limit=10', { headers: authHeaders })
+    ).json()) as { entries: Array<{ action: string; result: string }> }
+    expect(auditRes.entries.some((e) => e.action === 'runtime.pause' && e.result === 'ok')).toBe(true)
+    expect(auditRes.entries.some((e) => e.action === 'config.update' && e.result === 'failed')).toBe(true)
+
+    // 3) Diagnostics returns runtime event-loop task structure expected by Admin UI
+    const diagRes = (await (
+      await app.request('/api/admin/diagnostics/tasks', { headers: authHeaders })
+    ).json()) as {
+      total: number
+      pending: number
+      tasks: Array<{ name: string; coro: string; waiting_at: string; current: boolean }>
+    }
+    expect(diagRes.total).toBeGreaterThanOrEqual(2)
+    expect(diagRes.tasks.some((t) => t.name === 'agent-main-loop')).toBe(true)
+    expect(diagRes.tasks.some((t) => t.name === 'admin-diagnostics-tasks' && t.current)).toBe(true)
+
+    // 4) Channel traffic records REST /messages + desktop duplicates
+    await app.request('/messages', {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ sender_id: 'rest-user', content: 'hi traffic' }),
+    })
+    const trafficRes = (await (
+      await app.request('/api/admin/channel-traffic?limit=10', { headers: authHeaders })
+    ).json()) as {
+      entries: Array<{ direction: string; channel: string; participant_id: string; status: string }>
+    }
+    expect(
+      trafficRes.entries.some(
+        (e) => e.direction === 'inbound' && e.channel === 'rest' && e.status === 'received',
+      ),
+    ).toBe(true)
+
+    // 5) Step runtime with mock LLM so InteractionLogger writes JSONL + /api/admin/interactions + /logs/stream
+    booted.runtime.brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'logged reply'))
+    booted.runtime.brain.switchModel('mock', 'm1')
+    await booted.runtime.stepOnce()
+
+    const interactionsRes = (await (
+      await app.request('/api/admin/interactions?limit=20', { headers: authHeaders })
+    ).json()) as {
+      events: Array<{ seq: number; type: string; preview: string }>
+      sequence: { first: number | null; latest: number | null; total: number }
+    }
+    expect(interactionsRes.sequence.total).toBeGreaterThanOrEqual(4)
+    expect(interactionsRes.events[0]!.seq).toBeGreaterThan(interactionsRes.events.at(-1)!.seq)
+    expect(interactionsRes.events.some((e) => e.type === 'message_in')).toBe(true)
+    expect(interactionsRes.events.some((e) => e.type === 'llm_response')).toBe(true)
+
+    const seqZeroRes = (await (
+      await app.request('/api/admin/interactions/0', { headers: authHeaders })
+    ).json()) as { entry: { seq: number }; truncated: boolean }
+    expect(seqZeroRes.entry.seq).toBe(0)
+    expect(seqZeroRes.truncated).toBe(false)
+
+    // /logs/stream SSE replays history events
+    const ac = new AbortController()
+    const sseRes = await app.request('/logs/stream?history_limit=10', {
+      headers: authHeaders,
+      signal: ac.signal,
+    })
+    expect(sseRes.status).toBe(200)
+    const reader = sseRes.body!.getReader()
+    const decoder = new TextDecoder()
+    let sseText = ''
+    for (let i = 0; i < 6; i += 1) {
+      const { value, done } = await reader.read()
+      if (done) break
+      sseText += decoder.decode(value, { stream: true })
+      if (sseText.includes('"type":"llm_response"')) break
+    }
+    ac.abort()
+    expect(sseText).toContain(': connected')
+    expect(sseText).toContain('"type":"llm_response"')
+  })
 })

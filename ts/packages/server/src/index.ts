@@ -1,4 +1,6 @@
 export * from './app.js'
+export * from './auditLog.js'
+export * from './runtimeDiagnostics.js'
 export * from './cli.js'
 export * from './openaiCompat.js'
 export * from './streamHub.js'

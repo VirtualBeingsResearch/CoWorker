@@ -3,10 +3,12 @@ import path from 'node:path'
 import {
   DeploymentProfileSchema,
   EmbedderKindSchema,
+  MemoryBackendSchema,
   MemoryStoreKindSchema,
   SupportedLocaleSchema,
   type DeploymentProfile,
   type EmbedderKind,
+  type MemoryBackend,
   type MemoryStoreKind,
   type SupportedLocale,
 } from '@coworker/contracts'
@@ -102,6 +104,7 @@ export interface RuntimeConfig {
     modelPrices: ModelPriceSpec[]
   }
   memory: {
+    backend: MemoryBackend
     store: MemoryStoreKind
     sqlitePath: string
     chromaUrl: string
@@ -470,8 +473,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   const locale = normalizeLocaleValue(env['I18N__LOCALE'] ?? env['COWORKER_LOCALE'])
   const dataDir = path.resolve(env['COWORKER_DATA_DIR']?.trim() || 'data')
 
+  const defaultBackend: MemoryBackend =
+    env['MEMORY_DEFAULT_BACKEND']?.trim().toLowerCase() === 'file' ? 'file' : 'mem0'
+  const rawMemoryBackend = env['MEMORY__BACKEND']?.trim().toLowerCase()
+  const memoryBackend = rawMemoryBackend
+    ? MemoryBackendSchema.parse(rawMemoryBackend)
+    : defaultBackend
+
   const defaultStore: MemoryStoreKind =
-    profile === 'server' && env['COWORKER_CHROMA_URL']?.trim() ? 'chroma' : 'sqlite'
+    memoryBackend === 'file'
+      ? 'file'
+      : profile === 'server' && env['COWORKER_CHROMA_URL']?.trim()
+        ? 'chroma'
+        : 'sqlite'
   const store = MemoryStoreKindSchema.parse(
     (env['MEMORY__STORE'] ?? defaultStore).trim().toLowerCase(),
   )
@@ -540,6 +554,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       modelPrices: parseModelPrices(env['LLM__MODEL_PRICES']),
     },
     memory: {
+      backend: memoryBackend,
       store,
       sqlitePath: env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
       chromaUrl: env['COWORKER_CHROMA_URL']?.trim() || '',

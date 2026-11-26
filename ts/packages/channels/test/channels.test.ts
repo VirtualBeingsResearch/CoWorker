@@ -8,6 +8,7 @@ import {
   ChannelAccessPolicy,
   ChannelProgressCoordinator,
   ChannelRegistry,
+  ChannelTrafficStore,
   decryptWeComFile,
   decryptWeixinMedia,
   encryptWeixinMedia,
@@ -384,8 +385,9 @@ describe('@coworker/channels', () => {
       displayName: 'ProxyBot',
     })
 
-    // Inbound opens placeholder
+    // Inbound opens placeholder (parallel to inbound handler; flush to inspect)
     await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 1' } })
+    await coordinator.flush('tg:default:7')
     expect(tgSent).toHaveLength(1)
     expect(coordinator.livePlaceholders()).toHaveLength(1)
 
@@ -397,6 +399,7 @@ describe('@coworker/channels', () => {
 
     // Second inbound + edit failure falls back to normal sendMessage & deletes placeholder
     await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 2' } })
+    await coordinator.flush('tg:default:7')
     failEdit = true
     await registry.dispatch({ participant_id: 'tg:default:7', message: 'pong 2' })
     expect(tgDeleted).toContainEqual({ chatId: '7', messageId: 102 })
@@ -405,6 +408,7 @@ describe('@coworker/channels', () => {
 
     // Third inbound triggers reply_reminder at +11s and expiry at +31s
     await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 3' } })
+    await coordinator.flush('tg:default:7')
     fakeNowMs += 11_000
     await coordinator.maintain()
     expect(notices.some((n) => n.channel === 'progress_reminder')).toBe(true)
@@ -535,6 +539,86 @@ describe('@coworker/channels', () => {
       })
       expect(inboundTexts.at(-1)).toContain('20')
       expect(inboundTexts.at(-1)).toContain('tool-result-big_tool-')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('opens placeholders in parallel without blocking inbound and avoids overwrite races, while recording channel traffic', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-chan-parallel-'))
+    try {
+      const sent: Array<{ chatId: number | string; text: string }> = []
+      const edited: Array<{ chatId: number | string; messageId: number; text: string }> = []
+      let msgId = 200
+      let tgHandler:
+        | ((ctx: { chat: { id: number }; from?: { id: number }; message: { text: string } }) => Promise<void> | void)
+        | null = null
+
+      const slowBot: TelegramBotLike = {
+        on(_filter, h) {
+          tgHandler = h
+        },
+        api: {
+          async sendMessage(chatId, text) {
+            // Simulate slow Telegram placeholder call
+            await new Promise((r) => setTimeout(r, 120))
+            msgId += 1
+            sent.push({ chatId, text })
+            return { message_id: msgId }
+          },
+          async editMessageText(chatId, messageId, text) {
+            edited.push({ chatId, messageId, text })
+            return true
+          },
+        },
+        start() {},
+        stop() {},
+      }
+
+      const traffic = new ChannelTrafficStore(path.join(tmp, 'channel_traffic.jsonl'))
+      const registry = new ChannelRegistry(
+        new ChannelAccessPolicy({ telegram: { inbound_deny: ['tg:default:999'] } }),
+        traffic,
+      )
+      const coordinator = new ChannelProgressCoordinator({
+        registry,
+        config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
+      })
+      registry.setProgressCoordinator(coordinator)
+      registry.register(
+        new TelegramChannelManager({
+          bots: { default: { enabled: true, bot_token: 'tok' } },
+          createBot: () => slowBot,
+        }),
+      )
+
+      let deliveredAt = 0
+      const startedAt = Date.now()
+      await registry.startAll(async () => {
+        deliveredAt = Date.now()
+      })
+
+      // Inbound enqueue must not block on the 120ms placeholder request
+      await tgHandler!({ chat: { id: 55 }, from: { id: 55 }, message: { text: 'fast msg' } })
+      expect(deliveredAt - startedAt).toBeLessThan(80)
+
+      // Immediate dispatch while openProgress is still in flight serializes behind openProgress and overwrites it cleanly
+      await registry.dispatch({ participant_id: 'tg:default:55', message: 'instant reply' })
+      expect(sent).toHaveLength(1)
+      expect(edited).toEqual([{ chatId: '55', messageId: 201, text: 'instant reply' }])
+      expect(coordinator.livePlaceholders()).toHaveLength(0)
+
+      // Denied inbound also recorded in ChannelTrafficStore
+      await expect(
+        tgHandler!({ chat: { id: 999 }, from: { id: 999 }, message: { text: 'blocked' } }),
+      ).rejects.toThrow(ChannelAccessDeniedError)
+
+      const entries = traffic.recent(10)
+      expect(entries.some((e) => e.direction === 'inbound' && e.status === 'received' && e.participant_id === 'tg:default:55')).toBe(true)
+      expect(entries.some((e) => e.direction === 'outbound' && e.status === 'sent' && e.participant_id === 'tg:default:55')).toBe(true)
+      expect(entries.some((e) => e.direction === 'inbound' && e.status === 'denied' && e.reason === 'policy')).toBe(true)
+
+      await registry.stopAll()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

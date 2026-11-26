@@ -6,8 +6,11 @@ import { z } from 'zod'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
+  ChannelTrafficStore,
   OpenAIChannel,
   TelegramChannelManager,
+  TrafficDirection,
+  TrafficStatus,
   WeComChannelManager,
   WeixinChannelManager,
 } from '@coworker/channels'
@@ -20,6 +23,7 @@ import {
   deepMerge,
   extractBearerToken,
   Identity,
+  InteractionLogStore,
   loadAdminOverrides,
   loadIdentityDocument,
   MarkdownAssetLoader,
@@ -30,6 +34,7 @@ import {
   SYSTEM_PROMPT_VARIABLES,
   type AgentRuntime,
   type CommunicationTokenRegistry,
+  type InteractionLogEntry,
   type JsonObject,
   type ModelPriceSpec,
   type RuntimeConfig,
@@ -39,13 +44,176 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import {
   applyAdminConfigPatch,
   buildAdminConfigSnapshot,
+  buildEffectiveConfig,
 } from './adminConfigSnapshot.js'
+import { AdminAuditStore } from './auditLog.js'
+import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import type { StreamHub } from './streamHub.js'
 
 const RotateTokenPayloadSchema = z.object({
   token: z.string().min(8),
   explicit: z.boolean().optional(),
 })
+
+const INTERACTION_PREVIEW_CHARS = 180
+const INTERACTION_DETAIL_DEPTH = 6
+const INTERACTION_DETAIL_STRING_CHARS = 12_000
+const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
+const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,64}$/
+const BUBBLE_ID_IN_TEXT = /\bbubble_([A-Za-z0-9_-]+)\b/
+
+function requestSourceIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+  if (fwd) return fwd
+  const realIp = c.req.header('x-real-ip')?.trim()
+  if (realIp) return realIp
+  return 'local'
+}
+
+function interactionText(value: unknown, limit = INTERACTION_PREVIEW_CHARS): string {
+  let text: string
+  if (typeof value === 'string') {
+    text = value
+  } else {
+    try {
+      text = JSON.stringify(value)
+    } catch {
+      text = String(value)
+    }
+  }
+  const collapsed = text.replace(/\s+/g, ' ').trim()
+  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit)}…`
+}
+
+function interactionPreview(entry: InteractionLogEntry): string {
+  for (const key of ['content', 'reasoning_content', 'result', 'goal', 'message', 'query', 'label']) {
+    const val = entry[key]
+    if (val !== undefined && val !== null && val !== '' && (!Array.isArray(val) || val.length > 0)) {
+      if (typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0) continue
+      return interactionText(val)
+    }
+  }
+  const name = entry['name']
+  const args = entry['arguments']
+  if (name) {
+    const hasArgs =
+      args !== undefined &&
+      args !== null &&
+      args !== '' &&
+      !(typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0)
+    const suffix = hasArgs ? ` · ${interactionText(args, 300)}` : ''
+    return `${String(name)}${suffix}`
+  }
+  const details: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(entry)) {
+    if (k !== 'seq' && k !== 'ts' && k !== 'type') details[k] = v
+  }
+  return Object.keys(details).length > 0 ? interactionText(details) : '—'
+}
+
+function interactionBubbleReference(entry: InteractionLogEntry): Record<string, unknown> | null {
+  const eventType = String(entry.type || '')
+  let bubbleId = String(entry['bubble_id'] ?? '').trim()
+  if (eventType === 'subconscious_spawned' || eventType === 'subconscious_done') {
+    if (!SAFE_BUBBLE_ID.test(bubbleId)) return null
+    const mode = String(entry['mode'] ?? '').trim()
+    return {
+      id: mode ? `${bubbleId}_${mode}` : bubbleId,
+      bubble_id: bubbleId,
+      scope: 'subconscious',
+    }
+  }
+  if (String(entry['name'] ?? '') !== 'bubble_spawn') return null
+  const args = entry['arguments']
+  if (args && typeof args === 'object' && !Array.isArray(args)) {
+    bubbleId = String((args as Record<string, unknown>)['bubble_id'] ?? '').trim()
+  }
+  if (!SAFE_BUBBLE_ID.test(bubbleId)) {
+    const m = BUBBLE_ID_IN_TEXT.exec(String(entry['content'] ?? ''))
+    bubbleId = m ? `bubble_${m[1]}` : ''
+  }
+  if (!SAFE_BUBBLE_ID.test(bubbleId)) return null
+  return { id: bubbleId, bubble_id: bubbleId, scope: 'bubbles' }
+}
+
+function formatInteractionContextItems(entries: InteractionLogEntry[]): Array<Record<string, unknown>> {
+  const metaKeys = [
+    'name',
+    'source',
+    'participant_id',
+    'provider',
+    'model',
+    'cycle',
+    'mode',
+    'trigger',
+    'storage',
+    'operation',
+    'stop_reason',
+    'is_error',
+    'thinking',
+    'thinking_effort',
+    'messages_compressed',
+    'duration_ms',
+    'summary_calls',
+    'summary_total_tokens',
+  ]
+  const bubblesByCall = new Map<string, Record<string, unknown>>()
+  for (const entry of entries) {
+    const ref = interactionBubbleReference(entry)
+    const callId = String(entry['id'] ?? '')
+    if (ref && callId) bubblesByCall.set(callId, ref)
+  }
+
+  return entries.map((entry) => {
+    const meta: Record<string, unknown> = {}
+    for (const key of metaKeys) {
+      const val = entry[key]
+      if (val !== undefined && val !== null && val !== '') {
+        meta[key] = interactionText(val, 120)
+      }
+    }
+    const item: Record<string, unknown> = {
+      seq: typeof entry.seq === 'number' && entry.seq >= 0 ? entry.seq : null,
+      ts: entry.ts,
+      type: entry.type || 'unknown',
+      preview: interactionPreview(entry),
+      meta,
+    }
+    const bubble = interactionBubbleReference(entry) ?? bubblesByCall.get(String(entry['id'] ?? ''))
+    if (bubble) item['bubble'] = bubble
+    return item
+  })
+}
+
+function boundedInteractionValue(
+  value: unknown,
+  state: { truncated: boolean },
+  depth = 0,
+): unknown {
+  if (depth >= INTERACTION_DETAIL_DEPTH) {
+    state.truncated = true
+    return '[nested object truncated]'
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'number') return value
+  if (typeof value === 'string') {
+    if (value.length > INTERACTION_DETAIL_STRING_CHARS) {
+      state.truncated = true
+      return `${value.slice(0, INTERACTION_DETAIL_STRING_CHARS)}… [truncated]`
+    }
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((v) => boundedInteractionValue(v, state, depth + 1))
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = boundedInteractionValue(v, state, depth + 1)
+    }
+    return out
+  }
+  return String(value)
+}
 
 function adminTokenMatches(provided: string | null, expected: string): boolean {
   if (!expected) return true
@@ -311,6 +479,9 @@ export function createAdminRouter(options: {
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  auditStore?: AdminAuditStore
+  trafficStore?: ChannelTrafficStore
+  interactionLogStore?: InteractionLogStore
   workspaceRoot?: string
   adminToken?: string
   resolvedDirs?: {
@@ -318,6 +489,7 @@ export function createAdminRouter(options: {
     skillsDir?: string
     palacesDir?: string
     subconsciousDir?: string
+    logsDir?: string
   }
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
@@ -338,10 +510,30 @@ export function createAdminRouter(options: {
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
+  const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
+  const auditStore = options.auditStore ?? new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
+  const trafficStore = options.trafficStore ?? channels?.traffic
+  const interactionLogStore = options.interactionLogStore ?? new InteractionLogStore(logsDir)
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
   const pendingRestartReasons = new Set<string>()
   const app = new Hono()
+
+  const audit = (
+    c: { req: { header: (name: string) => string | undefined } },
+    action: string,
+    target: string,
+    result = 'ok',
+    detail = '',
+  ) => {
+    auditStore.record({
+      action,
+      target,
+      result,
+      source: requestSourceIp(c),
+      detail,
+    })
+  }
 
   app.use('*', async (c, next) => {
     if (!adminToken) {
@@ -350,6 +542,7 @@ export function createAdminRouter(options: {
     }
     const provided = extractBearerToken(c.req.header('authorization'))
     if (!adminTokenMatches(provided, adminToken)) {
+      audit(c, 'auth.denied', c.req.path, 'failed', 'Invalid or missing admin token')
       return c.json({ detail: 'Admin authentication required' }, 401)
     }
     await next()
@@ -357,6 +550,7 @@ export function createAdminRouter(options: {
 
   app.post('/session/verify', (c) => {
     const name = runtime.identity.name || 'CoWorker'
+    audit(c, 'session.verify', 'admin')
     return c.json({
       ok: true,
       name,
@@ -508,9 +702,11 @@ export function createAdminRouter(options: {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
       try {
         const result = await weixinManager.executeManagementCommand(command, body ?? {})
+        audit(c, `channel.${channelName}.${command}`, channelName)
         return c.json(result)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
+        audit(c, `channel.${channelName}.${command}`, channelName, 'failed', msg)
         return c.json({ detail: msg }, 400)
       }
     }
@@ -553,9 +749,12 @@ export function createAdminRouter(options: {
           for (const r of reasons) pendingRestartReasons.add(r)
         },
       })
+      const changedDetail = [...result.applied_now, ...result.requires_restart].join(', ')
+      audit(c, 'config.update', 'admin_config', 'ok', changedDetail)
       return c.json(result)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'config.update', 'admin_config', 'failed', msg)
       return c.json({ detail: msg }, 422)
     }
   })
@@ -563,6 +762,12 @@ export function createAdminRouter(options: {
   app.get('/model', (c) => {
     const snap = runtime.brain.modelConfigSnapshot()
     const memExtract = runtime.brain.getMemoryExtractConfig()
+    const { effective } = buildEffectiveConfig(config, adminToken)
+    const effMem =
+      effective['memory'] && typeof effective['memory'] === 'object' && !Array.isArray(effective['memory'])
+        ? (effective['memory'] as Record<string, unknown>)
+        : {}
+    const effBackend = effMem['backend'] === 'file' ? 'file' : config.memory.backend
     return c.json({
       providers: runtime.brain.listProviders(),
       active: {
@@ -579,7 +784,7 @@ export function createAdminRouter(options: {
         enabled: Boolean(snap.vision.provider && snap.vision.model),
       },
       mem0: {
-        backend: config.memory.store,
+        backend: effBackend,
         provider: memExtract.provider || snap.provider || null,
         model: memExtract.model || snap.model || null,
         thinking: memExtract.thinking,
@@ -611,23 +816,32 @@ export function createAdminRouter(options: {
       runtime.brain.switchModel(body.provider, body.model_id ?? '')
       runtime.state.current_provider = runtime.brain.currentProvider
       runtime.state.current_model = runtime.brain.currentModel
+      audit(
+        c,
+        'model.switch',
+        `${runtime.brain.currentProvider}/${runtime.brain.currentModel}`,
+      )
       return c.json({
         status: 'switched',
         provider: runtime.brain.currentProvider,
         model_id: runtime.brain.currentModel,
       })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'model.switch', body.provider, 'failed', msg)
+      return c.json({ detail: msg }, 400)
     }
   })
 
   app.post('/pause', (c) => {
     const interrupted = runtime.pause()
+    audit(c, 'runtime.pause', 'coworker', 'ok', `interrupted=${interrupted}`)
     return c.json({ paused: true, interrupted })
   })
 
   app.post('/resume', (c) => {
     runtime.resume()
+    audit(c, 'runtime.resume', 'coworker')
     return c.json({ paused: false })
   })
 
@@ -640,8 +854,13 @@ export function createAdminRouter(options: {
   })
 
   app.delete('/memories/:id', async (c) => {
-    const ok = await runtime.memory.delete(c.req.param('id'))
-    return ok ? c.json({ deleted: true }) : c.json({ detail: 'Not Found' }, 404)
+    const id = c.req.param('id')
+    const ok = await runtime.memory.delete(id)
+    if (ok) {
+      audit(c, 'memory.delete', id)
+      return c.json({ deleted: true })
+    }
+    return c.json({ detail: 'Not Found' }, 404)
   })
 
   app.get('/memory/short-term', (c) => {
@@ -709,8 +928,13 @@ export function createAdminRouter(options: {
   })
 
   app.delete('/alarms/:id', (c) => {
-    const ok = alarms.cancel(c.req.param('id'))
-    return ok ? c.json({ deleted: true }) : c.json({ detail: 'Not Found' }, 404)
+    const id = c.req.param('id')
+    const ok = alarms.cancel(id)
+    if (ok) {
+      audit(c, 'alarm.delete', id)
+      return c.json({ deleted: true })
+    }
+    return c.json({ detail: 'Not Found' }, 404)
   })
 
   app.get('/tasks', (c) => c.json({ tasks: runtime.tasks?.list() ?? [] }))
@@ -720,14 +944,128 @@ export function createAdminRouter(options: {
   })
   app.get('/subconscious', (c) => c.json({ bubbles: [], total: 0, has_more: false }))
   app.get('/backups', (c) => c.json({ backups: [] }))
-  app.get('/interactions', (c) => c.json({ items: [], next_cursor: null, has_more: false }))
-  app.get('/diagnostics/tasks', (c) => {
-    const all = runtime.tasks?.list() ?? []
-    const pending = all.filter((t) => t.status === 'pending' || t.status === 'in_progress').length
-    return c.json({ total: all.length, pending, tasks: all })
+
+  app.get('/interactions', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? '100')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 100
+    const cursor = c.req.query('cursor') || null
+    const eventType = c.req.query('event_type') || ''
+    const q = (c.req.query('q') || '').slice(0, 500)
+    const rawSeqStart = c.req.query('seq_start')
+    const rawSeqEnd = c.req.query('seq_end')
+    const seqStart =
+      rawSeqStart !== undefined && rawSeqStart !== '' ? Number.parseInt(rawSeqStart, 10) : null
+    const seqEnd =
+      rawSeqEnd !== undefined && rawSeqEnd !== '' ? Number.parseInt(rawSeqEnd, 10) : null
+    if (
+      (seqStart !== null && (!Number.isInteger(seqStart) || seqStart < 0)) ||
+      (seqEnd !== null && (!Number.isInteger(seqEnd) || seqEnd < 0)) ||
+      (seqStart !== null && seqEnd !== null && seqStart > seqEnd)
+    ) {
+      return c.json({ detail: 'Invalid sequence range' }, 400)
+    }
+
+    const rawStartTime = c.req.query('start_time')?.trim() || ''
+    const rawEndTime = c.req.query('end_time')?.trim() || ''
+    if (Boolean(rawStartTime) !== Boolean(rawEndTime)) {
+      return c.json({ detail: 'Both start_time and end_time are required' }, 422)
+    }
+    let startTimeMs: number | null = null
+    let endTimeMs: number | null = null
+    let timeRange: Record<string, string> | undefined
+    if (rawStartTime && rawEndTime) {
+      const sMs = Date.parse(rawStartTime)
+      const eMs = Date.parse(rawEndTime)
+      if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || sMs > eMs) {
+        return c.json({ detail: 'Invalid log time range' }, 422)
+      }
+      if (eMs - sMs > INTERACTION_TIME_RANGE_MS) {
+        return c.json({ detail: 'Log time range exceeds 24 hours' }, 422)
+      }
+      startTimeMs = sMs
+      endTimeMs = eMs
+      timeRange = { start_time: rawStartTime, end_time: rawEndTime }
+    }
+
+    try {
+      const page = interactionLogStore.readHistoryPage({
+        limit,
+        cursor,
+        eventType,
+        q,
+        seqStart,
+        seqEnd,
+        startTimeMs,
+        endTimeMs,
+      })
+      return c.json({
+        events: formatInteractionContextItems(page.entries),
+        next_cursor: page.nextCursor,
+        has_more: page.hasMore,
+        scanned_bytes: page.scannedBytes,
+        sequence: page.sequence,
+        ...(timeRange ? { time_range: timeRange } : {}),
+      })
+    } catch {
+      return c.json({ detail: 'Invalid log cursor' }, 400)
+    }
   })
-  app.get('/audit', (c) => c.json({ entries: [] }))
-  app.get('/channel-traffic', (c) => c.json({ entries: [] }))
+
+  app.get('/interactions/:seq', (c) => {
+    const raw = c.req.param('seq')
+    const seq = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : -1
+    if (seq < 0) {
+      return c.json({ detail: 'Log entry not found' }, 404)
+    }
+    const entry = interactionLogStore.readBySeq(seq)
+    if (!entry) {
+      return c.json({ detail: 'Log entry not found' }, 404)
+    }
+    const state = { truncated: false }
+    return c.json({
+      entry: boundedInteractionValue(entry, state),
+      truncated: state.truncated,
+    })
+  })
+
+  app.get('/diagnostics/tasks', (c) => {
+    return c.json(
+      buildRuntimeDiagnostics({
+        runtime,
+        channels,
+        progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+        bubbles,
+        currentRequestName: 'admin-diagnostics-tasks',
+      }),
+    )
+  })
+
+  app.get('/audit', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? '100')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.trunc(rawLimit))) : 100
+    return c.json({ entries: auditStore.recent(limit) })
+  })
+
+  app.get('/channel-traffic', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? '300')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 300
+    const rawDir = c.req.query('direction')
+    const direction: TrafficDirection | null =
+      rawDir === 'inbound' || rawDir === 'outbound' ? rawDir : null
+    const rawStatus = c.req.query('status')
+    const status: TrafficStatus | null =
+      rawStatus === 'received' ||
+      rawStatus === 'sent' ||
+      rawStatus === 'denied' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'duplicate'
+        ? rawStatus
+        : null
+    const channel = (c.req.query('channel') ?? '').slice(0, 80)
+    const entries = trafficStore ? trafficStore.recent(limit, { direction, status, channel }) : []
+    return c.json({ entries })
+  })
+
   app.get('/persons', (c) => c.json({ persons: runtime.persons?.list() ?? [] }))
 
   app.post('/persons', async (c) => {
@@ -743,6 +1081,7 @@ export function createAdminRouter(options: {
       notes: Array.isArray(body.notes) ? body.notes : [],
       aliases: Array.isArray(body.aliases) ? body.aliases : [],
     })
+    audit(c, 'person.create', person.person_id)
     return c.json(person)
   })
 
@@ -764,13 +1103,16 @@ export function createAdminRouter(options: {
     if (!body || typeof body !== 'object') return c.json({ detail: 'Invalid JSON body' }, 422)
     const updated = runtime.persons.update(personId, body)
     if (!updated) return c.json({ detail: 'Person not found' }, 404)
+    audit(c, 'person.update', personId)
     return c.json(updated)
   })
 
   app.delete('/persons/:person_id', (c) => {
     if (!runtime.persons) return c.json({ detail: 'Persona store unavailable' }, 503)
-    const deleted = runtime.persons.delete(c.req.param('person_id'))
+    const personId = c.req.param('person_id')
+    const deleted = runtime.persons.delete(personId)
     if (!deleted) return c.json({ detail: 'Person not found' }, 404)
+    audit(c, 'person.delete', personId)
     return c.json({ deleted: true })
   })
 
@@ -782,6 +1124,7 @@ export function createAdminRouter(options: {
     if (!otherId) return c.json({ detail: 'other_person_id is required' }, 400)
     const merged = runtime.persons.merge(personId, otherId)
     if (!merged) return c.json({ detail: 'Invalid merge target' }, 400)
+    audit(c, 'person.merge', personId, 'ok', `merged=${otherId}`)
     return c.json(merged)
   })
 
@@ -853,6 +1196,7 @@ export function createAdminRouter(options: {
     identity.update(patch)
     runtime.identity.name = identity.name
     runtime.refreshSystemPrompt()
+    audit(c, 'identity.update', identity.name || 'identity')
     return c.json({
       name: identity.name,
       location: identity.currentLocation,
@@ -959,6 +1303,7 @@ export function createAdminRouter(options: {
       return c.json({ detail: parsed.error.issues }, 422)
     }
     tokens.setPrimary(parsed.data.token, parsed.data.explicit)
+    audit(c, 'communication_token.rotate', 'api.communication_token')
     return c.json({ status: 'updated', explicit: tokens.isExplicit })
   })
 

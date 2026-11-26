@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, SqliteMemoryStore, FileMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   AnthropicProvider,
@@ -14,12 +14,15 @@ import {
   createMemoryTools,
   createSystemTools,
   foldLegacyWeComConfig,
+  InteractionLogger,
+  InteractionLogStore,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
   mergeConfigLayers,
   MockLLMProvider,
   parseDotEnv,
+  RuntimeEventCollector,
   ShortTermMemory,
   sparseAdminOverrides,
   ToolRegistry,
@@ -556,5 +559,99 @@ describe('@coworker/core', () => {
 
     runtime.close()
     await memory.close()
+  })
+
+  it('supports FileMemoryStore and InteractionLogger/InteractionLogStore/RuntimeEventCollector', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-file-log-'))
+    try {
+      const fileDir = path.join(tmp, 'long_term')
+      mkdirSync(fileDir, { recursive: true })
+      const fileStore = new FileMemoryStore(fileDir)
+      // Pre-seed a Python FileBackend format JSON file (uses timestamp instead of created_at)
+      writeFileSync(
+        path.join(fileDir, 'py123.json'),
+        JSON.stringify({
+          id: 'py123',
+          content: '用户对花生过敏，请勿推荐含花生食品',
+          category: 'health',
+          tags: ['allergy'],
+          timestamp: '2026-11-26T00:00:00.000Z',
+        }),
+        'utf8',
+      )
+      const engine = new MemoryEngine({ store: fileStore, embedder: new NoopEmbedder() })
+      await engine.init()
+      expect(engine.storeName).toBe('file')
+
+      const writeRes = await engine.write('Prefers dark roast coffee every morning', {
+        category: 'preference',
+        tags: ['coffee'],
+      })
+      expect(writeRes.status).toBe('stored')
+
+      // CJK bigram match against Python legacy record
+      const cjkHits = await engine.search({ query: '过敏', top_k: 5, threshold: 0.1 })
+      expect(cjkHits[0]?.id).toBe('py123')
+
+      // Latin stemming match ("peanuts" -> not needed; "coffees" / "prefers" -> "prefer")
+      const latinHits = await engine.search({ query: 'roasting prefer', top_k: 5, threshold: 0.1 })
+      expect(latinHits.some((r) => r.content.includes('dark roast coffee'))).toBe(true)
+
+      expect(await engine.delete('py123')).toBe(true)
+      expect(await engine.list('coworker', 10)).toHaveLength(1)
+      await engine.close()
+
+      // InteractionLogger + InteractionLogStore + RuntimeEventCollector
+      const logsDir = path.join(tmp, 'logs')
+      const logger = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), 450)
+      const store = new InteractionLogStore(logsDir)
+      const collector = new RuntimeEventCollector(store)
+      const pushed: Array<Record<string, unknown>> = []
+      collector.subscribe((ev) => pushed.push(ev))
+      logger.addListener(collector.onEntry)
+
+      logger.logSystemPrompt('SYS_PROMPT')
+      logger.logSystemPrompt('SYS_PROMPT') // deduplicated by md5
+      logger.logMessageIn({ participant_id: 'tg:default:1', content: 'hello world', source: 'telegram' })
+      logger.logThinkingStart(0, true, 'medium')
+      logger.logToolCall('tc_1', 'read_file', { path: '/tmp/secret.txt', extra_ignored: 'x' })
+      logger.logToolResult('tc_1', 'read_file', 'file body', false)
+      logger.logLlmResponse({
+        reasoning_content: 'thinking',
+        content: 'done!',
+        tool_calls: [],
+        stop_reason: 'end_turn',
+        model: 'm1',
+        usage: { input_tokens: 10, output_tokens: 5 },
+      })
+
+      // system_prompt filtered from live feed; other 5 mapped
+      expect(pushed).toHaveLength(5)
+      expect(pushed.find((e) => e['type'] === 'tool_call')?.['arguments']).toEqual({ path: '/tmp/secret.txt' })
+
+      // Re-instantiate logger to verify seq persistence across restarts
+      const logger2 = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), 450)
+      expect(logger2.lastSeq()).toBe(logger.lastSeq())
+      logger2.logMessageIn({ participant_id: 'tg:default:2', content: 'second', source: 'telegram' })
+
+      const seqSummary = store.sequenceSummary()
+      expect(seqSummary).toEqual({ first: 0, latest: 6, total: 7 })
+      expect(store.manifest().length).toBeGreaterThanOrEqual(2)
+
+      // Newest-first pagination
+      const page1 = store.readHistoryPage({ limit: 3 })
+      expect(page1.entries.map((e) => e.seq)).toEqual([6, 5, 4])
+      expect(page1.hasMore).toBe(true)
+      const page2 = store.readHistoryPage({ limit: 3, cursor: page1.nextCursor })
+      expect(page2.entries.map((e) => e.seq)).toEqual([3, 2, 1])
+      const page3 = store.readHistoryPage({ limit: 3, cursor: page2.nextCursor })
+      expect(page3.entries.map((e) => e.seq)).toEqual([0])
+      expect(page3.hasMore).toBe(false)
+
+      expect(store.readBySeq(4)?.['name']).toBe('read_file')
+      expect(collector.recent(3).map((e) => e['seq'])).toEqual([4, 5, 6])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
