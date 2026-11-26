@@ -160,6 +160,7 @@ export const MemoryQuerySchema = z.object({
   top_k: z.number().int().positive().max(100).default(8),
   threshold: z.number().min(0).max(1).default(0.1),
   category: z.string().optional(),
+  tags: z.array(z.string()).optional(),
 })
 export type MemoryQuery = z.infer<typeof MemoryQuerySchema>
 

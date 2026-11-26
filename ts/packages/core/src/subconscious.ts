@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { BubbleStore } from './bubble.js'
 
 export type BubbleStatus = 'running' | 'completed' | 'cancelled' | 'failed'
 
@@ -33,17 +34,23 @@ export type BubbleExecutor = (ctx: {
 }) => Promise<string>
 
 /**
- * Native AbortSignal-driven BubbleManager for isolated background sub-tasks.
+ * Coordinates both the Python-aligned `BubbleStore` (for real `BubbleMiniLoop` &
+ * subconscious threads) and legacy callback-driven `spawn()` tasks.
  */
 export class BubbleManager {
+  readonly store: BubbleStore
   private readonly bubbles = new Map<string, InternalBubble>()
   private _maxConcurrent: number
 
-  constructor(options: { maxConcurrent?: number } = {}) {
+  constructor(options: { maxConcurrent?: number; timeoutResumeSeconds?: number } = {}) {
     this._maxConcurrent =
       typeof options.maxConcurrent === 'number' && options.maxConcurrent >= 1
         ? Math.trunc(options.maxConcurrent)
         : 10
+    this.store = new BubbleStore({
+      maxConcurrent: this._maxConcurrent,
+      timeoutResumeSeconds: options.timeoutResumeSeconds,
+    })
   }
 
   get maxConcurrent(): number {
@@ -53,11 +60,16 @@ export class BubbleManager {
   setMaxConcurrent(value: number): void {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 1) {
       this._maxConcurrent = Math.trunc(value)
+      this.store.setMaxConcurrent(this._maxConcurrent)
     }
   }
 
+  setTimeoutResumeSeconds(seconds: number): void {
+    this.store.setTimeoutResumeSeconds(seconds)
+  }
+
   activeCount(): number {
-    let count = 0
+    let count = this.store.activeCount()
     for (const b of this.bubbles.values()) {
       if (b.status === 'running') count += 1
     }
@@ -117,6 +129,7 @@ export class BubbleManager {
   }
 
   cancel(id: string): boolean {
+    if (this.store.cancel(id)) return true
     const b = this.bubbles.get(id)
     if (!b) return false
     if (b.status === 'running') {
@@ -129,15 +142,34 @@ export class BubbleManager {
 
   get(id: string): BubbleSnapshot | null {
     const b = this.bubbles.get(id)
-    if (!b) return null
+    if (b) {
+      return {
+        id: b.id,
+        goal: b.goal,
+        status: b.status,
+        result: b.result,
+        error: b.error,
+        created_at: b.createdAt,
+        finished_at: b.finishedAt,
+      }
+    }
+    const sb = this.store.get(id)
+    if (!sb) return null
     return {
-      id: b.id,
-      goal: b.goal,
-      status: b.status,
-      result: b.result,
-      error: b.error,
-      created_at: b.createdAt,
-      finished_at: b.finishedAt,
+      id: sb.id,
+      goal: sb.goal,
+      status:
+        sb.status === 'done'
+          ? 'completed'
+          : sb.status === 'running'
+            ? 'running'
+            : sb.status === 'cancelled'
+              ? 'cancelled'
+              : 'failed',
+      result: sb.result || null,
+      error: sb.error || null,
+      created_at: sb.created_at.toISOString(),
+      finished_at: sb.finished_at ? sb.finished_at.toISOString() : null,
     }
   }
 
@@ -149,12 +181,20 @@ export class BubbleManager {
 
   async waitFor(id: string): Promise<BubbleSnapshot | null> {
     const b = this.bubbles.get(id)
-    if (!b) return null
-    await b.promise
-    return this.get(id)
+    if (b) {
+      await b.promise
+      return this.get(id)
+    }
+    const sb = this.store.get(id)
+    if (sb?.promise) {
+      await sb.promise
+      return this.get(id)
+    }
+    return null
   }
 
   cancelAll(): void {
+    this.store.cancelAll()
     for (const id of this.bubbles.keys()) {
       this.cancel(id)
     }

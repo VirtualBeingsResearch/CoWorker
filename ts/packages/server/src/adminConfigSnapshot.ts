@@ -65,6 +65,8 @@ const TOP_LEVEL_SECRET_PATHS = [
 
 const HOT_RELOADABLE_PATHS = [
   'agent.bubble_max_concurrent',
+  'agent.bubble_thinking',
+  'agent.bubble_timeout_resume_seconds',
   'agent.channel_progress_enabled',
   'agent.channel_progress_reply_reminder_seconds',
   'agent.channel_progress_timeout_seconds',
@@ -76,6 +78,9 @@ const HOT_RELOADABLE_PATHS = [
   'agent.message_time_prefix',
   'agent.passive_mode',
   'agent.paused',
+  'agent.subconscious_max_cycles',
+  'agent.subconscious_summarize_before_compress',
+  'agent.subconscious_thinking',
   'api.communication_token',
   'api.communication_tokens',
   'api.compat_timeout_seconds',
@@ -733,6 +738,7 @@ export interface AdminConfigHotHooks {
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
+  onBubbleThinkingChange?: (thinking: boolean) => void
   onRestartReasons?: (reasons: string[]) => void
 }
 
@@ -1088,6 +1094,44 @@ export async function applyAdminConfigPatch(
     hooks.bubbles?.setMaxConcurrent(desiredAgent['bubble_max_concurrent'])
     runtime.bubbles?.setMaxConcurrent(desiredAgent['bubble_max_concurrent'])
     appliedNow.push('agent.bubble_max_concurrent')
+  }
+  if (
+    changedPaths.has('agent.bubble_timeout_resume_seconds') &&
+    typeof desiredAgent['bubble_timeout_resume_seconds'] === 'number'
+  ) {
+    hooks.bubbles?.setTimeoutResumeSeconds(desiredAgent['bubble_timeout_resume_seconds'])
+    runtime.bubbles?.setTimeoutResumeSeconds(desiredAgent['bubble_timeout_resume_seconds'])
+    appliedNow.push('agent.bubble_timeout_resume_seconds')
+  }
+  if (
+    changedPaths.has('agent.bubble_thinking') &&
+    typeof desiredAgent['bubble_thinking'] === 'boolean'
+  ) {
+    hooks.onBubbleThinkingChange?.(desiredAgent['bubble_thinking'])
+    appliedNow.push('agent.bubble_thinking')
+  }
+  if (
+    changedPaths.has('agent.subconscious_thinking') &&
+    typeof desiredAgent['subconscious_thinking'] === 'boolean'
+  ) {
+    runtime.subconscious?.updateConfig({ thinking: desiredAgent['subconscious_thinking'] })
+    appliedNow.push('agent.subconscious_thinking')
+  }
+  if (
+    changedPaths.has('agent.subconscious_summarize_before_compress') &&
+    typeof desiredAgent['subconscious_summarize_before_compress'] === 'boolean'
+  ) {
+    runtime.subconscious?.updateConfig({
+      summarizeBeforeCompress: desiredAgent['subconscious_summarize_before_compress'],
+    })
+    appliedNow.push('agent.subconscious_summarize_before_compress')
+  }
+  if (
+    changedPaths.has('agent.subconscious_max_cycles') &&
+    typeof desiredAgent['subconscious_max_cycles'] === 'number'
+  ) {
+    runtime.subconscious?.updateConfig({ maxCycles: desiredAgent['subconscious_max_cycles'] })
+    appliedNow.push('agent.subconscious_max_cycles')
   }
   if (
     changedPaths.has('agent.concurrency_hint_window_seconds') &&

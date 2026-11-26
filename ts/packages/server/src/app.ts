@@ -24,6 +24,7 @@ import {
   InteractionLogStore,
   RuntimeEventCollector,
   type RuntimeConfig,
+  type SubconsciousScheduler,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
@@ -71,6 +72,7 @@ export interface ServerAppOptions {
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  subconscious?: SubconsciousScheduler
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -90,6 +92,7 @@ export interface ServerAppOptions {
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onBubbleThinkingChange?: (thinking: boolean) => void
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
@@ -517,6 +520,7 @@ export function createApp(options: ServerAppOptions): Hono {
       weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,
+      subconscious: options.subconscious,
       auditStore: options.auditStore,
       trafficStore,
       interactionLogStore,
@@ -525,6 +529,7 @@ export function createApp(options: ServerAppOptions): Hono {
       resolvedDirs: options.resolvedDirs,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
+      onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)

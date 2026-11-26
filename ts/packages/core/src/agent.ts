@@ -8,7 +8,9 @@ import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import type { InteractionLogger } from './interactionLog.js'
 import { ShortTermMemory } from './shortTerm.js'
+import { createBubbleMessageRouter } from './bubble.js'
 import type { BubbleManager } from './subconscious.js'
+import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
@@ -17,6 +19,7 @@ import type { UsageStatsStore } from './usageStats.js'
 
 const MAX_CONSECUTIVE_ERRORS = 5
 const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
+const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 const TASK_BOARD_PIN_ID = 'task_board'
 const TASK_BOARD_MAX_TASKS = 20
 
@@ -70,6 +73,7 @@ export interface AgentRuntimeOptions {
   persons?: PersonStore
   usageStats?: UsageStatsStore
   bubbles?: BubbleManager
+  subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
@@ -90,6 +94,7 @@ export class AgentRuntime {
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
   readonly bubbles: BubbleManager | null
+  private _subconscious: SubconsciousScheduler | null
   readonly interactionLog: InteractionLogger | null
   readonly concurrencyHints: ConcurrencyHintTracker
 
@@ -108,6 +113,8 @@ export class AgentRuntime {
   private serializeChain: Promise<unknown> = Promise.resolve()
   private loopAbort: AbortController | null = null
   private loopPromise: Promise<void> | null = null
+  private compressPromise: Promise<void> | null = null
+  private compressRetryAtMs = 0
   private alarmTimer: NodeJS.Timeout | null = null
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
@@ -131,7 +138,11 @@ export class AgentRuntime {
     this.persons = options.persons ?? null
     this.usageStats = options.usageStats ?? null
     this.bubbles = options.bubbles ?? null
+    this._subconscious = options.subconscious ?? null
     this.interactionLog = options.interactionLog ?? null
+    if (this.bubbles?.store) {
+      this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
+    }
     this.concurrencyHints = new ConcurrencyHintTracker(options.concurrencyHint)
     this.maxToolRounds = options.maxToolRounds ?? 8
     this.inboxBatchMax = options.inboxBatchMax ?? 10
@@ -171,6 +182,14 @@ export class AgentRuntime {
 
   get isLoopRunning(): boolean {
     return this.loopPromise !== null
+  }
+
+  get subconscious(): SubconsciousScheduler | null {
+    return this._subconscious
+  }
+
+  setSubconscious(scheduler: SubconsciousScheduler | null): void {
+    this._subconscious = scheduler
   }
 
   refreshSystemPrompt(): void {
@@ -312,6 +331,10 @@ export class AgentRuntime {
     if (this.loopPromise) {
       await this.loopPromise.catch(() => {})
       this.loopPromise = null
+    }
+    this.bubbles?.cancelAll()
+    if (this.compressPromise) {
+      await this.compressPromise.catch(() => {})
     }
   }
 
@@ -632,37 +655,16 @@ export class AgentRuntime {
 
     this.state.cycle_count += 1
 
-    const currentTokens =
-      (response.usage['input_tokens'] ?? 0) > 0
-        ? response.usage['input_tokens']!
-        : this.shortTerm.estimateTokens()
-    if (
-      this.shortTerm.maxTokens > 0 &&
-      currentTokens >= this.shortTerm.maxTokens &&
-      !this.shortTerm.compressionInProgress
-    ) {
-      const totalMsgs = this.shortTerm.all().length
-      if (totalMsgs > 1) {
-        const compressCount = Math.max(1, Math.floor(totalMsgs * this.shortTerm.compressRatio))
-        const keepTailCount = Math.max(1, totalMsgs - compressCount)
-        const compressStart = Date.now()
-        const compressed = await this.shortTerm.compressMessages(this.brain, {
-          keepTailCount,
-          trigger: 'automatic',
-        })
-        if (compressed > 0) {
-          this.interactionLog?.logMemoryCompression({
-            trigger: 'automatic',
-            mode: 'incremental',
-            storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
-            messages_compressed: compressed,
-            duration_ms: Date.now() - compressStart,
-          })
-        }
-      }
-    }
+    const observedInputTokens = response.usage['input_tokens'] ?? 0
+    this.maybeScheduleCompression(observedInputTokens)
 
-    if (
+    if (this._subconscious) {
+      await this._subconscious.notifyCycleComplete(
+        this.state.cycle_count,
+        [...this.shortTerm.all()],
+        response.toolCalls.length,
+      )
+    } else if (
       this.subconsciousIntervalCycles > 0 &&
       this.state.cycle_count % this.subconsciousIntervalCycles === 0
     ) {
@@ -684,6 +686,45 @@ export class AgentRuntime {
       hadToolCalls,
       shouldRest,
     }
+  }
+
+  private maybeScheduleCompression(observedInputTokens: number): void {
+    if (this.compressPromise !== null) return
+    if (Date.now() < this.compressRetryAtMs) return
+    if (this.shortTerm.compressionInProgress) return
+    if (!this.shortTerm.compressionBudgetReached(observedInputTokens)) return
+
+    const preview = this.shortTerm.compressPreview()
+    if (preview.length === 0) return
+
+    const fullSnapshot = [...this.shortTerm.all()]
+    const keepTailCount = Math.max(1, fullSnapshot.length - preview.length)
+    const startedAt = Date.now()
+    this.compressPromise = (async () => {
+      try {
+        if (this._subconscious) {
+          await this._subconscious.notifyPreCompress(preview, fullSnapshot)
+        }
+        const compressed = await this.shortTerm.compressMessages(this.brain, {
+          keepTailCount,
+          trigger: 'automatic',
+        })
+        if (compressed > 0) {
+          this.interactionLog?.logMemoryCompression({
+            trigger: 'automatic',
+            mode: 'incremental',
+            storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
+            messages_compressed: compressed,
+            duration_ms: Date.now() - startedAt,
+          })
+        }
+      } catch (err) {
+        if (err instanceof ModelCallSuspendedError) return
+        this.compressRetryAtMs = Date.now() + COMPRESSION_RETRY_COOLDOWN_MS
+      } finally {
+        this.compressPromise = null
+      }
+    })()
   }
 
   private async runSubconsciousExtraction(): Promise<void> {
@@ -793,6 +834,7 @@ export class AgentRuntime {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
       this.loopAbort = null
     }
+    this.bubbles?.cancelAll()
     this.shortTerm.close()
   }
 }

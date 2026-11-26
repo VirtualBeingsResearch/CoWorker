@@ -22,10 +22,12 @@ import {
   AgentRuntime,
   AlarmStore,
   Brain,
+  BubbleHandoffMatcher,
   BubbleManager,
   CodeJobRunner,
   CommunicationTokenRegistry,
   createAlarmTools,
+  createBubbleTools,
   createCodeTools,
   createCommunicateTools,
   createFileTools,
@@ -35,6 +37,8 @@ import {
   createSystemTools,
   createTaskTools,
   createWebTools,
+  DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
+  DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
   DEFAULT_PROVIDER_BASE_URLS,
   DEFAULT_PROVIDER_MODELS,
   effectiveAdminToken,
@@ -51,6 +55,8 @@ import {
   parseModelPrices,
   PersonStore,
   RuntimeEventCollector,
+  SubconsciousModeLoader,
+  SubconsciousScheduler,
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
@@ -98,6 +104,7 @@ export async function createRuntimeFromConfig(
   streamHub: StreamHub
   alarms: AlarmStore
   bubbles: BubbleManager
+  subconscious: SubconsciousScheduler
   auditStore: AdminAuditStore
   trafficStore: ChannelTrafficStore
   interactionLogStore: InteractionLogStore
@@ -114,6 +121,7 @@ export async function createRuntimeFromConfig(
   }
   startChannels: () => Promise<void>
   updateWebSearchConfig: (next: WebSearchProviderConfig) => void
+  onBubbleThinkingChange: (thinking: boolean) => void
   close: () => Promise<void>
 }> {
   const { overrides, effective } = buildEffectiveConfig(config, '')
@@ -317,7 +325,15 @@ export async function createRuntimeFromConfig(
     typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
       ? effAgent['bubble_max_concurrent']
       : config.agent.bubbleMaxConcurrent
-  const bubbles = new BubbleManager({ maxConcurrent: bubbleMaxConcurrent })
+  const bubbleTimeoutResumeSeconds =
+    typeof effAgent['bubble_timeout_resume_seconds'] === 'number' &&
+    Number.isFinite(effAgent['bubble_timeout_resume_seconds'])
+      ? effAgent['bubble_timeout_resume_seconds']
+      : 300
+  const bubbles = new BubbleManager({
+    maxConcurrent: bubbleMaxConcurrent,
+    timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
+  })
   const streamHub = new StreamHub()
 
   const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
@@ -436,6 +452,8 @@ export async function createRuntimeFromConfig(
 
   const skillsLoader = new MarkdownAssetLoader(resolvedSkillsDir, 'SKILL.md')
   const palacesLoader = new MarkdownAssetLoader(resolvedPalacesDir, 'PALACE.md')
+  const subconsciousModeLoader = new SubconsciousModeLoader(resolvedSubconsciousDir, effectiveLocale)
+  subconsciousModeLoader.loadAll()
 
   const identityDir =
     String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
@@ -557,6 +575,33 @@ export async function createRuntimeFromConfig(
   channels.setProgressCoordinator(progressCoordinator)
 
   let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
+  let liveBubbleThinking =
+    typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
+
+  const handoffMatches = Array.isArray(effAgent['bubble_handoff_transparency_participant_matches'])
+    ? effAgent['bubble_handoff_transparency_participant_matches'].map((x) => String(x))
+    : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES]
+  const handoffTransports = Array.isArray(effAgent['bubble_handoff_transparency_stream_transports'])
+    ? effAgent['bubble_handoff_transparency_stream_transports'].map((x) => String(x))
+    : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+  const handoffMatcher = new BubbleHandoffMatcher({
+    participantMatches: handoffMatches,
+    streamTransports: handoffTransports,
+  })
+  const communicateAdapter = {
+    send: (req: {
+      participant_id: string
+      message: string
+      conversation_id?: string | null
+      attachments?: Array<Record<string, unknown>>
+      extra?: Record<string, unknown>
+    }) => channels.dispatch(req),
+    supportsMessageExtra: (participantId: string) => {
+      const { canonical, adapter } = channels.resolveParticipant(participantId)
+      const target = adapter ?? channels.fallbackChannel
+      return Boolean(target?.capabilitiesFor?.(canonical)?.extra)
+    },
+  }
 
   for (const t of [
     ...createCommunicateTools({
@@ -578,9 +623,60 @@ export async function createRuntimeFromConfig(
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools(() => liveWebSearchConfig),
+    ...createBubbleTools({
+      store: bubbles.store,
+      shortTerm: runtime.shortTerm,
+      parentBrain: brain,
+      fullRegistry: runtime.tools,
+      systemPromptBuilder,
+      inbox: runtime.inboxWatcher,
+      logsDir,
+      palaces: palacesLoader,
+      skills: skillsLoader,
+      memory,
+      communicateAdapter,
+      resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
+      liveStreamTransport: (participantId) =>
+        streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
+      handoffMatcher,
+      maintainPlaceholders: () => progressCoordinator.maintain(),
+      workspaceRoot,
+      defaultThinking: () => liveBubbleThinking,
+    }),
   ]) {
     runtime.tools.register(t)
   }
+
+  const subconscious = new SubconsciousScheduler({
+    bubbleStore: bubbles.store,
+    brain,
+    toolRegistry: runtime.tools,
+    promptBuilder: systemPromptBuilder,
+    inbox: runtime.inboxWatcher,
+    logsDir,
+    interactionLog,
+    statePath: path.join(config.dataDir, 'subconscious_state.json'),
+    taskStore: tasks,
+    palaces: palacesLoader,
+    memory,
+    modeLoader: subconsciousModeLoader,
+    skillsDir: resolvedSkillsDir,
+    thinking:
+      typeof effAgent['subconscious_thinking'] === 'boolean'
+        ? effAgent['subconscious_thinking']
+        : true,
+    summarizeBeforeCompress:
+      typeof effAgent['subconscious_summarize_before_compress'] === 'boolean'
+        ? effAgent['subconscious_summarize_before_compress']
+        : true,
+    maxCycles:
+      typeof effAgent['subconscious_max_cycles'] === 'number' &&
+      effAgent['subconscious_max_cycles'] >= 1
+        ? effAgent['subconscious_max_cycles']
+        : 5,
+    workspaceRoot,
+  })
+  runtime.setSubconscious(subconscious)
 
   let adminToken = effectiveAdminToken(
     String(effAdmin['token'] ?? ''),
@@ -649,6 +745,7 @@ export async function createRuntimeFromConfig(
     streamHub,
     alarms,
     bubbles,
+    subconscious,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -669,6 +766,9 @@ export async function createRuntimeFromConfig(
     },
     updateWebSearchConfig: (next) => {
       liveWebSearchConfig = next
+    },
+    onBubbleThinkingChange: (thinking) => {
+      liveBubbleThinking = thinking
     },
     startChannels: async () => {
       await channels.startAll(async (msg) => {
@@ -747,6 +847,7 @@ async function main(): Promise<void> {
     streamHub,
     alarms,
     bubbles,
+    subconscious,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -756,6 +857,7 @@ async function main(): Promise<void> {
     effectiveApi,
     resolvedDirs,
     updateWebSearchConfig,
+    onBubbleThinkingChange,
     startChannels,
     close,
   } = await createRuntimeFromConfig(config, { cliHost, cliPort })
@@ -781,6 +883,7 @@ async function main(): Promise<void> {
     weixinManager,
     alarms,
     bubbles,
+    subconscious,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -790,6 +893,7 @@ async function main(): Promise<void> {
     corsOrigins: effectiveApi.corsOrigins,
     resolvedDirs,
     onWebSearchChange: updateWebSearchConfig,
+    onBubbleThinkingChange,
   })
   const server = serve(
     {

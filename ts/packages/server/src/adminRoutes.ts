@@ -18,7 +18,10 @@ import {
   AlarmStore,
   applyPricingToWindow,
   BubbleManager,
+  bubbleToDict,
+  bubbleToSnapshotEvent,
   buildSystemPrompt,
+  completedBubbleSummaries,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
   extractBearerToken,
@@ -27,6 +30,7 @@ import {
   loadAdminOverrides,
   loadIdentityDocument,
   MarkdownAssetLoader,
+  readBubbleLog,
   renderQrPng,
   resolveSystemPromptTemplate,
   saveAdminOverrides,
@@ -38,6 +42,7 @@ import {
   type JsonObject,
   type ModelPriceSpec,
   type RuntimeConfig,
+  type SubconsciousScheduler,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -59,8 +64,8 @@ const INTERACTION_PREVIEW_CHARS = 180
 const INTERACTION_DETAIL_DEPTH = 6
 const INTERACTION_DETAIL_STRING_CHARS = 12_000
 const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
-const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,64}$/
-const BUBBLE_ID_IN_TEXT = /\bbubble_([A-Za-z0-9_-]+)\b/
+const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
+const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
 
 function requestSourceIp(c: { req: { header: (name: string) => string | undefined } }): string {
   const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
@@ -130,7 +135,7 @@ function interactionBubbleReference(entry: InteractionLogEntry): Record<string, 
   }
   if (!SAFE_BUBBLE_ID.test(bubbleId)) {
     const m = BUBBLE_ID_IN_TEXT.exec(String(entry['content'] ?? ''))
-    bubbleId = m ? `bubble_${m[1]}` : ''
+    bubbleId = m ? (m[1] ?? '') : ''
   }
   if (!SAFE_BUBBLE_ID.test(bubbleId)) return null
   return { id: bubbleId, bubble_id: bubbleId, scope: 'bubbles' }
@@ -479,6 +484,7 @@ export function createAdminRouter(options: {
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  subconscious?: SubconsciousScheduler
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -493,6 +499,7 @@ export function createAdminRouter(options: {
   }
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onBubbleThinkingChange?: (thinking: boolean) => void
 }): Hono {
   const {
     config,
@@ -508,6 +515,7 @@ export function createAdminRouter(options: {
   } = options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
+  const subconscious = options.subconscious ?? runtime.subconscious ?? undefined
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
@@ -586,7 +594,7 @@ export function createAdminRouter(options: {
   app.get('/overview', async (c) => {
     const memories = await runtime.memory.list('coworker', 1000)
     const activeAlarms = alarms.list(false)
-    const activeBubbles = bubbles.list().filter((b) => b.status === 'running')
+    const activeBubbleCount = bubbles.activeCount()
     const allTasks = runtime.tasks?.list() ?? []
     const activeTasks = allTasks.filter((t) => t.status === 'pending' || t.status === 'in_progress')
     return c.json({
@@ -605,7 +613,7 @@ export function createAdminRouter(options: {
       counts: {
         tasks: allTasks.length,
         active_tasks: activeTasks.length,
-        active_bubbles: activeBubbles.length,
+        active_bubbles: activeBubbleCount,
         long_term_memories: memories.length,
         short_term_messages: runtime.shortTerm.all().length,
         alarms: activeAlarms.length,
@@ -743,6 +751,7 @@ export function createAdminRouter(options: {
         onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
         onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
         onWebSearchChange: options.onWebSearchChange,
+        onBubbleThinkingChange: options.onBubbleThinkingChange,
         onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
         onRestartReasons: (reasons) => {
           pendingRestartReasons.clear()
@@ -938,11 +947,164 @@ export function createAdminRouter(options: {
   })
 
   app.get('/tasks', (c) => c.json({ tasks: runtime.tasks?.list() ?? [] }))
+
   app.get('/bubbles', (c) => {
-    const all = bubbles.list()
-    return c.json({ bubbles: all, total: all.length, has_more: false })
+    const rawLimit = Number(c.req.query('limit') ?? '50')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 50
+    const rawOffset = Number(c.req.query('offset') ?? '0')
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0
+    const targetBubbleId = c.req.query('bubble_id')
+    if (targetBubbleId !== undefined && !SAFE_BUBBLE_ID.test(targetBubbleId)) {
+      return c.json({ detail: 'Bubble record not found' }, 404)
+    }
+
+    const normalLogDir = path.join(logsDir, 'bubbles')
+    const subconsciousLogDir = path.join(logsDir, 'subconscious', 'bubbles')
+    const normalSummaries = completedBubbleSummaries(normalLogDir)
+    const subconsciousSummaries = completedBubbleSummaries(subconsciousLogDir)
+
+    const subconsciousIds = new Set<string>(subconsciousSummaries.map((s) => s.id))
+    for (const bid of Object.values(subconscious?.getActiveByMode() ?? {})) {
+      if (bid) subconsciousIds.add(bid)
+    }
+
+    const byId = new Map<string, Record<string, unknown>>()
+    for (const b of bubbles.store.listAll()) {
+      if (subconsciousIds.has(b.id) || b.mode) continue
+      byId.set(b.id, bubbleToDict(b))
+    }
+    for (const b of bubbles.list()) {
+      if (subconsciousIds.has(b.id) || byId.has(b.id)) continue
+      byId.set(b.id, {
+        ...b,
+        provider: '',
+        model: '',
+        cycles_used: 0,
+        max_cycles: 0,
+        participant_id: '',
+        conversation_id: '',
+        handoff_transparency: false,
+        resume_count: 0,
+        palaces: [],
+        elapsed_seconds: 0,
+      })
+    }
+    for (const summary of normalSummaries) {
+      if (!byId.has(summary.id)) {
+        byId.set(summary.id, { ...summary })
+      }
+    }
+
+    let items = [...byId.values()].sort((a, b) => {
+      const aRun = a['status'] === 'running' ? 1 : 0
+      const bRun = b['status'] === 'running' ? 1 : 0
+      if (bRun !== aRun) return bRun - aRun
+      return String(b['created_at'] ?? '').localeCompare(String(a['created_at'] ?? ''))
+    })
+    if (targetBubbleId !== undefined) {
+      items = items.filter((item) => String(item['id'] ?? '') === targetBubbleId)
+    }
+    return c.json({
+      bubbles: items.slice(offset, offset + limit),
+      total: items.length,
+      has_more: offset + limit < items.length,
+    })
   })
-  app.get('/subconscious', (c) => c.json({ bubbles: [], total: 0, has_more: false }))
+
+  app.get('/bubbles/:bubble_id/history', (c) => {
+    const bubbleId = c.req.param('bubble_id')
+    if (!SAFE_BUBBLE_ID.test(bubbleId)) {
+      return c.json({ detail: 'Bubble record not found' }, 404)
+    }
+    const logPath = path.join(logsDir, 'bubbles', `${bubbleId}.jsonl`)
+    if (existsSync(logPath)) {
+      return c.json({ bubble_id: bubbleId, events: readBubbleLog(logPath) })
+    }
+    const live = bubbles.store.get(bubbleId)
+    if (live) {
+      return c.json({ bubble_id: bubbleId, events: [bubbleToSnapshotEvent(live)] })
+    }
+    return c.json({ detail: 'Bubble record not found' }, 404)
+  })
+
+  app.post('/bubbles/:bubble_id/cancel', (c) => {
+    const bubbleId = c.req.param('bubble_id')
+    if (!SAFE_BUBBLE_ID.test(bubbleId)) {
+      return c.json({ detail: 'Bubble not found' }, 404)
+    }
+    const ok = bubbles.cancel(bubbleId)
+    if (!ok) {
+      const existing = bubbles.get(bubbleId) ?? bubbles.store.get(bubbleId)
+      if (!existing) {
+        return c.json({ detail: 'Bubble not found' }, 404)
+      }
+      return c.json({ cancelled: false, bubble_id: bubbleId })
+    }
+    audit(c, 'bubble.cancel', bubbleId)
+    return c.json({ cancelled: true, bubble_id: bubbleId })
+  })
+
+  app.get('/subconscious', (c) => {
+    const rawLimit = Number(c.req.query('limit') ?? '50')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 50
+    const rawOffset = Number(c.req.query('offset') ?? '0')
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0
+    const targetBubbleId = c.req.query('bubble_id')
+    if (targetBubbleId !== undefined && !SAFE_BUBBLE_ID.test(targetBubbleId)) {
+      return c.json({ detail: 'Subconscious record not found' }, 404)
+    }
+
+    const byLogId = new Map<string, Record<string, unknown>>()
+    for (const [mode, bid] of Object.entries(subconscious?.getActiveByMode() ?? {})) {
+      if (!bid) continue
+      const bubble = bubbles.store.get(bid)
+      if (!bubble) continue
+      const logId = `${bubble.id}_${mode}`
+      byLogId.set(logId, {
+        ...bubbleToDict(bubble),
+        log_id: logId,
+        mode,
+      })
+    }
+    const subconsciousLogDir = path.join(logsDir, 'subconscious', 'bubbles')
+    for (const summary of completedBubbleSummaries(subconsciousLogDir)) {
+      byLogId.set(summary.log_id, { ...summary })
+    }
+
+    let items = [...byLogId.values()].sort((a, b) =>
+      String(b['created_at'] ?? '').localeCompare(String(a['created_at'] ?? '')),
+    )
+    if (targetBubbleId !== undefined) {
+      items = items.filter(
+        (item) => String(item['log_id'] ?? item['id'] ?? '') === targetBubbleId,
+      )
+    }
+    return c.json({
+      bubbles: items.slice(offset, offset + limit),
+      total: items.length,
+      has_more: offset + limit < items.length,
+    })
+  })
+
+  app.get('/subconscious/:log_id/history', (c) => {
+    const logId = c.req.param('log_id')
+    if (!SAFE_BUBBLE_ID.test(logId)) {
+      return c.json({ detail: 'Subconscious record not found' }, 404)
+    }
+    const logPath = path.join(logsDir, 'subconscious', 'bubbles', `${logId}.jsonl`)
+    if (existsSync(logPath)) {
+      return c.json({ bubble_id: logId, events: readBubbleLog(logPath) })
+    }
+    for (const [mode, bid] of Object.entries(subconscious?.getActiveByMode() ?? {})) {
+      if (!bid || `${bid}_${mode}` !== logId) continue
+      const live = bubbles.store.get(bid)
+      if (live) {
+        return c.json({ bubble_id: logId, events: [bubbleToSnapshotEvent(live)] })
+      }
+    }
+    return c.json({ detail: 'Subconscious record not found' }, 404)
+  })
+
   app.get('/backups', (c) => c.json({ backups: [] }))
 
   app.get('/interactions', (c) => {

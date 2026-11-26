@@ -29,6 +29,104 @@ function nowFormatted(): string {
  * Core built-in system & autonomous tools matching Python's `system_tools.py`,
  * `breathe_tool.py`, `pinned_context_tool.py`, and `skill_tools.py`.
  */
+export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
+  return {
+    definition: {
+      name: 'manage_pinned_context',
+      description: '管理跨记忆压缩常驻上下文的 pinned items（pin / unpin / list）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['pin', 'unpin', 'list'] },
+          pin_id: { type: 'string' },
+          label: { type: 'string' },
+          content: { type: 'string' },
+          file_path: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    },
+    async execute(args) {
+      const action = String(args['action'] ?? '')
+      if (action === 'list') {
+        const items = shortTerm.listPinned()
+        if (items.length === 0) return tr('tool_result.pin.none')
+        const lines = [tr('tool_result.pin.list_title', { count: items.length })]
+        let totalTokens = 0
+        for (const item of items) {
+          const tokens = Math.max(1, Math.ceil(item.content.length / 4))
+          totalTokens += tokens
+          const source = item.file_path ? tr('tool_result.pin.source', { path: item.file_path }) : ''
+          const suffix = item.system_managed ? tr('tool_result.pin.system_suffix') : ''
+          lines.push(
+            tr('tool_result.pin.list_item', {
+              id: item.pin_id,
+              label: `${item.label}${suffix}`,
+              tokens,
+              time: item.created_at,
+              source,
+            }),
+          )
+        }
+        lines.push(tr('tool_result.pin.total', { tokens: totalTokens }))
+        return lines.join('\n')
+      }
+      if (action === 'pin') {
+        const pinId = String(args['pin_id'] ?? '').trim()
+        if (!pinId) throw new Error(tr('tool_result.pin.needs_id'))
+        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
+        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
+        const label = String(args['label'] ?? '').trim()
+        if (!label) throw new Error(tr('tool_result.pin.needs_label'))
+        const filePath = typeof args['file_path'] === 'string' ? args['file_path'].trim() : ''
+        let content = typeof args['content'] === 'string' ? args['content'] : ''
+        if (!content && filePath) {
+          const resolved = path.resolve(filePath)
+          if (!existsSync(resolved)) {
+            throw new Error(tr('tool_result.pin.read_failed', { error: `File not found: ${filePath}` }))
+          }
+          content = readFileSync(resolved, 'utf8')
+        }
+        if (!content) throw new Error(tr('tool_result.pin.needs_content'))
+        const tokens = Math.max(1, Math.ceil(content.length / 4))
+        const { created } = shortTerm.pin(pinId, label, content, {
+          filePath: filePath || null,
+          systemManaged: false,
+        })
+        const allPinned = shortTerm.listPinned()
+        const totalTokens = allPinned.reduce(
+          (sum, item) => sum + Math.max(1, Math.ceil(item.content.length / 4)),
+          0,
+        )
+        return tr('tool_result.pin.saved', {
+          action: tr(created ? 'tool_result.pin.added' : 'tool_result.pin.updated'),
+          label,
+          id: pinId,
+          tokens,
+          count: allPinned.length,
+          total: totalTokens,
+        })
+      }
+      if (action === 'unpin') {
+        const pinId = String(args['pin_id'] ?? '').trim()
+        if (!pinId) throw new Error(tr('tool_result.pin.unpin_needs_id'))
+        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
+        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
+        if (!shortTerm.unpin(pinId)) {
+          const ids = shortTerm.listPinned().map((p) => p.pin_id)
+          const hint =
+            ids.length > 0
+              ? tr('tool_result.pin.current', { ids: ids.join(', ') })
+              : tr('tool_result.pin.none')
+          throw new Error(tr('tool_result.pin.missing', { id: pinId, hint }))
+        }
+        return tr('tool_result.pin.unpinned', { id: pinId, count: shortTerm.listPinned().length })
+      }
+      throw new Error(`Unsupported pin action: ${action}`)
+    },
+  }
+}
+
 export function createSystemTools(options: SystemToolsOptions): Tool[] {
   const { brain, shortTerm, state, inbox, skills } = options
 
@@ -158,101 +256,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
     },
   }
 
-  const managePinnedContextTool: Tool = {
-    definition: {
-      name: 'manage_pinned_context',
-      description: '管理跨记忆压缩常驻上下文的 pinned items（pin / unpin / list）。',
-      parameters: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['pin', 'unpin', 'list'] },
-          pin_id: { type: 'string' },
-          label: { type: 'string' },
-          content: { type: 'string' },
-          file_path: { type: 'string' },
-        },
-        required: ['action'],
-      },
-    },
-    async execute(args) {
-      const action = String(args['action'] ?? '')
-      if (action === 'list') {
-        const items = shortTerm.listPinned()
-        if (items.length === 0) return tr('tool_result.pin.none')
-        const lines = [tr('tool_result.pin.list_title', { count: items.length })]
-        let totalTokens = 0
-        for (const item of items) {
-          const tokens = Math.max(1, Math.ceil(item.content.length / 4))
-          totalTokens += tokens
-          const source = item.file_path ? tr('tool_result.pin.source', { path: item.file_path }) : ''
-          const suffix = item.system_managed ? tr('tool_result.pin.system_suffix') : ''
-          lines.push(
-            tr('tool_result.pin.list_item', {
-              id: item.pin_id,
-              label: `${item.label}${suffix}`,
-              tokens,
-              time: item.created_at,
-              source,
-            }),
-          )
-        }
-        lines.push(tr('tool_result.pin.total', { tokens: totalTokens }))
-        return lines.join('\n')
-      }
-      if (action === 'pin') {
-        const pinId = String(args['pin_id'] ?? '').trim()
-        if (!pinId) throw new Error(tr('tool_result.pin.needs_id'))
-        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
-        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
-        const label = String(args['label'] ?? '').trim()
-        if (!label) throw new Error(tr('tool_result.pin.needs_label'))
-        const filePath = typeof args['file_path'] === 'string' ? args['file_path'].trim() : ''
-        let content = typeof args['content'] === 'string' ? args['content'] : ''
-        if (!content && filePath) {
-          const resolved = path.resolve(filePath)
-          if (!existsSync(resolved)) {
-            throw new Error(tr('tool_result.pin.read_failed', { error: `File not found: ${filePath}` }))
-          }
-          content = readFileSync(resolved, 'utf8')
-        }
-        if (!content) throw new Error(tr('tool_result.pin.needs_content'))
-        const tokens = Math.max(1, Math.ceil(content.length / 4))
-        const { created } = shortTerm.pin(pinId, label, content, {
-          filePath: filePath || null,
-          systemManaged: false,
-        })
-        const allPinned = shortTerm.listPinned()
-        const totalTokens = allPinned.reduce(
-          (sum, item) => sum + Math.max(1, Math.ceil(item.content.length / 4)),
-          0,
-        )
-        return tr('tool_result.pin.saved', {
-          action: tr(created ? 'tool_result.pin.added' : 'tool_result.pin.updated'),
-          label,
-          id: pinId,
-          tokens,
-          count: allPinned.length,
-          total: totalTokens,
-        })
-      }
-      if (action === 'unpin') {
-        const pinId = String(args['pin_id'] ?? '').trim()
-        if (!pinId) throw new Error(tr('tool_result.pin.unpin_needs_id'))
-        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
-        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
-        if (!shortTerm.unpin(pinId)) {
-          const ids = shortTerm.listPinned().map((p) => p.pin_id)
-          const hint =
-            ids.length > 0
-              ? tr('tool_result.pin.current', { ids: ids.join(', ') })
-              : tr('tool_result.pin.none')
-          throw new Error(tr('tool_result.pin.missing', { id: pinId, hint }))
-        }
-        return tr('tool_result.pin.unpinned', { id: pinId, count: shortTerm.listPinned().length })
-      }
-      throw new Error(`Unsupported pin action: ${action}`)
-    },
-  }
+  const managePinnedContextTool = createPinnedContextTool(shortTerm)
 
   const getSkillTool: Tool = {
     definition: {

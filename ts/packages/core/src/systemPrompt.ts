@@ -240,7 +240,7 @@ export class SystemPromptBuilder {
       const palaceList = this.palaces ? this.palaces.loadAll(this.locale) : []
       const palacesText =
         palaceList.length > 0
-          ? palaceList.map((p) => `- **${p.name}**: ${p.description}`).join('\n')
+          ? palaceList.map((p) => `- **${p.name}**: ${p.whenToAttach || p.description}`).join('\n')
           : ''
 
       const sections: Record<string, string> = {

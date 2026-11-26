@@ -21,6 +21,15 @@ export interface Tool {
 
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>()
+  private readonly intercepts = new Map<string, string>()
+
+  constructor(intercepts?: Record<string, string>) {
+    if (intercepts) {
+      for (const [name, reason] of Object.entries(intercepts)) {
+        this.intercepts.set(name, reason)
+      }
+    }
+  }
 
   register(tool: Tool): void {
     this.tools.set(tool.definition.name, tool)
@@ -31,7 +40,20 @@ export class ToolRegistry {
   }
 
   definitions(): ToolDefinition[] {
-    return [...this.tools.values()].map((t) => t.definition)
+    return [...this.tools.values()]
+      .filter((t) => !this.intercepts.has(t.definition.name))
+      .map((t) => t.definition)
+  }
+
+  scoped(options: { replacements?: Tool[]; intercepts?: Record<string, string> } = {}): ToolRegistry {
+    const view = new ToolRegistry(options.intercepts)
+    for (const tool of this.tools.values()) {
+      view.register(tool)
+    }
+    for (const replacement of options.replacements ?? []) {
+      view.register(replacement)
+    }
+    return view
   }
 
   async invoke(
@@ -40,6 +62,14 @@ export class ToolRegistry {
     args: Record<string, unknown>,
     context: ToolContext = {},
   ): Promise<ToolExecutionResult> {
+    const interceptReason = this.intercepts.get(name)
+    if (interceptReason !== undefined) {
+      return {
+        tool_call_id: toolCallId,
+        content: interceptReason,
+        is_error: true,
+      }
+    }
     const tool = this.tools.get(name)
     if (!tool) {
       return {

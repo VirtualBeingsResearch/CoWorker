@@ -1,0 +1,444 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import {
+  AgentRuntime,
+  Brain,
+  BubbleHandoffMatcher,
+  BubbleMiniLoop,
+  BubbleStore,
+  createBubbleMessageRouter,
+  createBubbleTools,
+  createSystemTools,
+  InboxWatcher,
+  InteractionLogger,
+  MarkdownAssetLoader,
+  MockLLMProvider,
+  readBubbleLog,
+  ShortTermMemory,
+  SubconsciousMode,
+  SubconsciousModeLoader,
+  SubconsciousScheduler,
+  SystemPromptBuilder,
+  TaskStore,
+  ToolRegistry,
+  Identity,
+  type LLMCompleteRequest,
+} from '../src/index.js'
+
+const cleanups: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()
+    await fn?.()
+  }
+})
+
+function makeTempDir(prefix: string): string {
+  const dir = path.join(
+    os.tmpdir(),
+    `coworker-subconscious-${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  )
+  mkdirSync(dir, { recursive: true })
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
+  it('enforces maxConcurrent, unambiguous participant routing, and timeout resume window', async () => {
+    const store = new BubbleStore({ maxConcurrent: 2, timeoutResumeSeconds: 120 })
+    const b1 = store.create({ goal: 'g1', forkedContext: [], maxCycles: 5 })
+    const b2 = store.create({ goal: 'g2', forkedContext: [], maxCycles: 5 })
+    expect(typeof b1).not.toBe('string')
+    expect(typeof b2).not.toBe('string')
+    if (typeof b1 === 'string' || typeof b2 === 'string') return
+
+    const overflow = store.create({ goal: 'g3', forkedContext: [], maxCycles: 5 })
+    expect(typeof overflow).toBe('string')
+
+    b1.participant_id = 'tg:alice'
+    b2.participant_id = 'tg:alice'
+    b2.conversation_id = 'chat-9'
+    expect(store.findActiveForMessage('tg:alice', 'chat-9')?.id).toBe(b2.id)
+    expect(store.findActiveForMessage('tg:alice', null)?.id).toBe(b1.id)
+
+    b1.conversation_id = 'chat-9'
+    expect(store.findActiveForMessage('tg:alice', 'chat-9')).toBeNull()
+
+    // BubbleMessageRouter routes matching inbound events and skips internal sources
+    const inbox = new InboxWatcher()
+    inbox.addInterceptor(createBubbleMessageRouter(store))
+    inbox.push({ participant_id: 'tg:alice', content: 'from alarm', source: 'alarm' })
+    expect(inbox.size).toBe(1)
+
+    b1.conversation_id = 'chat-1'
+    inbox.push({
+      participant_id: 'tg:alice',
+      conversation_id: 'chat-1',
+      content: 'hi bubble',
+      source: 'telegram',
+    })
+    expect(inbox.size).toBe(1)
+    expect(b1.inbox).toHaveLength(1)
+
+    // Timeout + resume
+    b1.status = 'timeout'
+    b1.cycles_used = 5
+    store.markDone(b1)
+    const resumed = store.resume(b1.id, { additionalCycles: 4, maxCyclesCap: 50 })
+    expect(typeof resumed).not.toBe('string')
+    if (typeof resumed !== 'string') {
+      expect(resumed.status).toBe('running')
+      expect(resumed.max_cycles).toBe(9)
+      expect(resumed.resume_count).toBe(1)
+    }
+
+    // Expired resume window rejects
+    store.setTimeoutResumeSeconds(0)
+    b2.status = 'timeout'
+    store.markDone(b2)
+    expect(typeof store.resume(b2.id, { additionalCycles: 3, maxCyclesCap: 50 })).toBe('string')
+  })
+
+  it('executes bubble_spawn with palaces injection, checkpoint extension, final merge, and log persistence', async () => {
+    const tmp = makeTempDir('bubble-tools')
+    const palacesDir = path.join(tmp, 'palaces')
+    const skillsDir = path.join(tmp, 'skills')
+    const logsDir = path.join(tmp, 'logs')
+    mkdirSync(path.join(palacesDir, 'ops'), { recursive: true })
+    mkdirSync(path.join(skillsDir, 'deploy'), { recursive: true })
+    writeFileSync(
+      path.join(skillsDir, 'deploy', 'SKILL.md'),
+      `---\nname: deploy\ndescription: deploy app\n---\nAlways check healthcheck first.`,
+      'utf8',
+    )
+    writeFileSync(
+      path.join(palacesDir, 'ops', 'PALACE.md'),
+      `---\nname: ops\ndescription: ops palace\nwhen_to_attach: deployment tasks\ncritical_skills: [deploy]\nmemory_tags: [ops_tag]\n---\nOps runbook notes.`,
+      'utf8',
+    )
+
+    const memStore = new SqliteMemoryStore(path.join(tmp, 'mem.sqlite'))
+    const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
+    await memory.init()
+    cleanups.push(() => memory.close())
+    await memory.write('staging deploy port is 8080', { category: 'fact', tags: ['ops_tag'] })
+
+    let bubbleCallCount = 0
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        bubbleCallCount += 1
+        // Verify sleep is intercepted out of schema
+        expect(req.tools?.some((t) => t.name === 'sleep')).toBe(false)
+        if (bubbleCallCount === 1) {
+          return {
+            content: '',
+            toolCalls: [
+              { id: 'c1', name: 'bubble_done', arguments: { result: 'phase 1 ok', checkpoint: true } },
+            ],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 20, output_tokens: 10 },
+            reasoningContent: null,
+          }
+        }
+        return {
+          content: '',
+          toolCalls: [{ id: 'c2', name: 'bubble_done', arguments: { result: 'final ops summary' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 30, output_tokens: 15 },
+          reasoningContent: null,
+        }
+      }),
+    )
+
+    const shortTerm = new ShortTermMemory(undefined, { maxTokens: 32000 })
+    const inbox = new InboxWatcher()
+    const store = new BubbleStore({ maxConcurrent: 5, timeoutResumeSeconds: 300 })
+    const palacesLoader = new MarkdownAssetLoader(palacesDir, 'PALACE.md')
+    const skillsLoader = new MarkdownAssetLoader(skillsDir, 'SKILL.md')
+    const identity = new Identity(path.join(tmp, 'identity'))
+    const promptBuilder = new SystemPromptBuilder({
+      identity,
+      skills: skillsLoader,
+      palaces: palacesLoader,
+      locale: 'zh-CN',
+    })
+    const state = {
+      is_running: true,
+      is_sleeping: false,
+      paused: false,
+      passive_mode: false,
+      tick: true,
+      idle_sleep_seconds: 30,
+      current_provider: 'mock',
+      current_model: 'm1',
+      cycle_count: 0,
+      setup_mode: false,
+      restart_requested: false,
+    }
+    const registry = new ToolRegistry()
+    for (const t of [
+      ...createSystemTools({ brain, shortTerm, state, inbox, skills: skillsLoader }),
+      ...createBubbleTools({
+        store,
+        shortTerm,
+        parentBrain: brain,
+        fullRegistry: registry,
+        systemPromptBuilder: promptBuilder,
+        inbox,
+        logsDir,
+        palaces: palacesLoader,
+        skills: skillsLoader,
+        memory,
+        handoffMatcher: new BubbleHandoffMatcher(),
+      }),
+    ]) {
+      registry.register(t)
+    }
+
+    const spawnOut = await registry.invoke('s1', 'bubble_spawn', {
+      goal: 'check deploy ops',
+      fresh_start: true,
+      palaces: ['ops'],
+      max_cycles: 3,
+      thinking: false,
+    })
+    expect(spawnOut.is_error).toBe(false)
+    expect(spawnOut.content).toContain('bbl_')
+
+    const bubble = store.listActive()[0] ?? store.listHistory()[0]
+    expect(bubble).toBeDefined()
+    await bubble!.promise
+
+    expect(bubble!.status).toBe('done')
+    expect(bubble!.checkpoint_count).toBe(1)
+    expect(bubble!.max_cycles).toBe(6)
+    expect(bubble!.result).toBe('final ops summary')
+
+    // Pending inbox has checkpoint + final merge message
+    const pending = inbox.getPending()
+    expect(pending.some((e) => e.content.includes('phase 1 ok'))).toBe(true)
+    expect(pending.some((e) => e.content.includes('final ops summary'))).toBe(true)
+
+    // Log file & palace write-back persisted
+    const logFile = path.join(logsDir, 'bubbles', `${bubble!.id}.jsonl`)
+    expect(existsSync(logFile)).toBe(true)
+    const events = readBubbleLog(logFile)
+    expect(events.some((e) => e['type'] === 'palace_injection')).toBe(true)
+    expect(events.some((e) => e['__meta__'] === true && e['status'] === 'done')).toBe(true)
+
+    const afterMemories = await memory.list('coworker', 20)
+    expect(
+      afterMemories.some(
+        (m) => m.category === 'experience' && m.content === 'final ops summary',
+      ),
+    ).toBe(true)
+  })
+})
+
+describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_compress', () => {
+  it('loads real .coworker/subconscious modes and respects archived exclusion & .en.md localization', () => {
+    const repoSubconscious = fileURLToPath(
+      new URL('../../../../.coworker/subconscious', import.meta.url),
+    )
+    const loader = new SubconsciousModeLoader(repoSubconscious, 'zh-CN')
+    loader.loadAll()
+    const names = loader.listNames()
+    expect(names).toEqual(expect.arrayContaining(['audit', 'explore', 'garden', 'introspect', 'meta', 'summarize']))
+    expect(loader.get('summarize')?.pre_compress).toBe(true)
+    expect(loader.get('garden')?.trigger).toBe('garden')
+
+    const tmpModes = makeTempDir('modes')
+    mkdirSync(path.join(tmpModes, 'custom'), { recursive: true })
+    mkdirSync(path.join(tmpModes, 'archived', 'old'), { recursive: true })
+    writeFileSync(
+      path.join(tmpModes, 'archived', 'old', 'MODE.md'),
+      `---\nname: old\ntrigger: periodic\n---\nignored`,
+      'utf8',
+    )
+    writeFileSync(
+      path.join(tmpModes, 'custom', 'MODE.md'),
+      `---\nname: custom\ntrigger: periodic\nevery_n_cycles: 2\ngoal: 中文目标\n---\n中文身份 {bubble_id}`,
+      'utf8',
+    )
+    writeFileSync(
+      path.join(tmpModes, 'custom', 'MODE.en.md'),
+      `---\ngoal: English goal\n---\nEnglish identity {bubble_id}`,
+      'utf8',
+    )
+    const customLoader = new SubconsciousModeLoader(tmpModes, 'en')
+    customLoader.loadAll()
+    expect(customLoader.get('old')).toBeUndefined()
+    expect(customLoader.get('custom')?.goal).toBe('English goal')
+    expect(customLoader.get('custom')?.body).toContain('English identity')
+  })
+
+  it('triggers pre_compress + periodic subconscious silently and saves/loads state', async () => {
+    const tmp = makeTempDir('scheduler')
+    const logsDir = path.join(tmp, 'logs')
+    const modesDir = path.join(tmp, 'subconscious')
+    const skillsDir = path.join(tmp, 'skills')
+    const statePath = path.join(tmp, 'subconscious_state.json')
+    mkdirSync(path.join(modesDir, 'summarize'), { recursive: true })
+    mkdirSync(path.join(modesDir, 'meta'), { recursive: true })
+    mkdirSync(skillsDir, { recursive: true })
+    writeFileSync(path.join(skillsDir, 'dangling.md'), 'stray file', 'utf8')
+
+    writeFileSync(
+      path.join(modesDir, 'summarize', 'MODE.md'),
+      `---\nname: summarize\ntrigger: manual\npre_compress: true\nevery_n_compressions: 1\npre_compress_context: slice\nmax_cycles: 3\n---\nSummarize {bubble_id}: {goal}`,
+      'utf8',
+    )
+    writeFileSync(
+      path.join(modesDir, 'meta', 'MODE.md'),
+      `---\nname: meta\ntrigger: periodic\nevery_n_cycles: 1\ninject_telemetry: true\ninject_skill_anomalies: true\nmax_cycles: 3\n---\nMeta {bubble_id}`,
+      'utf8',
+    )
+
+    const memStore = new SqliteMemoryStore(path.join(tmp, 'mem.sqlite'))
+    const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
+    await memory.init()
+    cleanups.push(() => memory.close())
+
+    const brain = new Brain('mock', 'm1')
+    let callIdx = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        callIdx += 1
+        // Main loop returns plain reply; subconscious calls bubble_done (and skips intercepted write_file)
+        if (req.systemPrompt?.includes('主线') || !req.tools?.some((t) => t.name === 'bubble_done')) {
+          return 'main reply'
+        }
+        const inMode = req.messages.some(
+          (m) => typeof m.content === 'string' && (m.content.includes('Summarize ') || m.content.includes('Meta ')),
+        )
+        if (inMode) {
+          expect(req.tools.some((t) => t.name === 'write_file')).toBe(false)
+          return {
+            content: '',
+            toolCalls: [
+              { id: `d_${callIdx}`, name: 'bubble_done', arguments: { result: 'silent insight' } },
+            ],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 8 },
+            reasoningContent: null,
+          }
+        }
+        return 'main ok'
+      }),
+    )
+
+    const modeLoader = new SubconsciousModeLoader(modesDir, 'zh-CN')
+    modeLoader.loadAll()
+    const bubbleStore = new BubbleStore({ maxConcurrent: 5 })
+    const ilog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+    const inbox = new InboxWatcher()
+    const identity = new Identity(path.join(tmp, 'identity'))
+    const promptBuilder = new SystemPromptBuilder({ identity })
+    const tools = new ToolRegistry()
+    const taskStore = new TaskStore(':memory:')
+    cleanups.push(() => taskStore.close())
+    tools.register({
+      definition: { name: 'write_file', description: 'write', parameters: { type: 'object', properties: {} } },
+      async execute() {
+        return 'wrote'
+      },
+    })
+    tools.register({
+      definition: {
+        name: 'bubble_done',
+        description: 'done',
+        parameters: { type: 'object', properties: { result: { type: 'string' } } },
+      },
+      async execute() {
+        return 'done'
+      },
+    })
+
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore,
+      brain,
+      toolRegistry: tools,
+      promptBuilder,
+      inbox,
+      logsDir,
+      interactionLog: ilog,
+      statePath,
+      taskStore,
+      memory,
+      modeLoader,
+      skillsDir,
+    })
+
+    // Trigger pre_compress + periodic via AgentRuntime
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools,
+      systemPromptBuilder: promptBuilder,
+      shortTermMaxTokens: 1, // force budget reached after first cycle
+      compressRatio: 0.5,
+      interactionLog: ilog,
+      subconscious: scheduler,
+    })
+    cleanups.push(() => runtime.close())
+
+    runtime.shortTerm.append({ role: 'user', content: 'older message 1' })
+    runtime.shortTerm.append({ role: 'assistant', content: 'older answer 1' })
+    runtime.enqueue({ sender_id: 'u1', content: 'hello', conversation_id: null, source: 'rest' })
+    await runtime.stepOnce()
+
+    // Wait for background compression & spawned subconscious bubbles
+    await new Promise((r) => setTimeout(r, 80))
+    for (const b of bubbleStore.listActive()) {
+      await b.promise
+    }
+    await new Promise((r) => setTimeout(r, 30))
+
+    // Subconscious merges silently — does NOT push merge cards into main inbox
+    expect(inbox.size).toBe(0)
+
+    const allInteractions = JSON.parse(
+      `[${readFileSync(path.join(logsDir, 'interactions.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .join(',')}]`,
+    ) as Array<{ type: string; mode?: string }>
+    expect(allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'summarize')).toBe(true)
+    expect(allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'meta')).toBe(true)
+    expect(allInteractions.some((e) => e.type === 'subconscious_done')).toBe(true)
+
+    const subBubbleLogDir = path.join(logsDir, 'subconscious', 'bubbles')
+    expect(existsSync(subBubbleLogDir)).toBe(true)
+    expect(existsSync(statePath)).toBe(true)
+    const savedState = JSON.parse(readFileSync(statePath, 'utf8')) as { compression_count: number }
+    expect(savedState.compression_count).toBeGreaterThanOrEqual(1)
+
+    // Reloading state restores counters
+    const reloaded = new SubconsciousScheduler({
+      bubbleStore,
+      brain,
+      toolRegistry: tools,
+      promptBuilder,
+      inbox,
+      logsDir,
+      statePath,
+      modeLoader,
+    })
+    expect(reloaded.getActiveByMode()).toHaveProperty('meta', null)
+
+    void SubconsciousMode
+    void BubbleMiniLoop
+  })
+})

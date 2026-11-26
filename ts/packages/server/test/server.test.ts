@@ -956,5 +956,55 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     ac.abort()
     expect(sseText).toContain(': connected')
     expect(sseText).toContain('"type":"llm_response"')
+
+    // 6) Admin bubbles & subconscious endpoints + cancellation audit
+    const logsDir = booted.resolvedDirs.logsDir
+    const subBubbleDir = path.join(logsDir, 'subconscious', 'bubbles')
+    mkdirSync(subBubbleDir, { recursive: true })
+    writeFileSync(
+      path.join(subBubbleDir, 'bbl_261126_audit.jsonl'),
+      `${JSON.stringify({ seq: 0, ts: new Date().toISOString(), type: 'thinking_start', cycle: 0 })}\n${JSON.stringify({ seq: 1, ts: new Date().toISOString(), __meta__: true, id: 'bbl_261126', goal: 'audit goal', status: 'done', cycles_used: 1, max_cycles: 5, elapsed_seconds: 0.4, result: 'all good', error: '' })}\n`,
+      'utf8',
+    )
+    const subListRes = (await (
+      await app.request('/api/admin/subconscious', { headers: authHeaders })
+    ).json()) as { bubbles: Array<{ id: string; log_id: string; mode: string }>; total: number }
+    expect(subListRes.total).toBeGreaterThanOrEqual(1)
+    expect(subListRes.bubbles.some((b) => b.log_id === 'bbl_261126_audit' && b.mode === 'audit')).toBe(
+      true,
+    )
+
+    const subHistRes = (await (
+      await app.request('/api/admin/subconscious/bbl_261126_audit/history', {
+        headers: authHeaders,
+      })
+    ).json()) as { bubble_id: string; events: Array<{ type?: string; __meta__?: boolean }> }
+    expect(subHistRes.bubble_id).toBe('bbl_261126_audit')
+    expect(subHistRes.events.some((e) => e.__meta__ === true)).toBe(true)
+
+    const liveBubble = booted.bubbles.store.create({
+      goal: 'cancel me',
+      forkedContext: [],
+      maxCycles: 5,
+    })
+    expect(typeof liveBubble).not.toBe('string')
+    if (typeof liveBubble !== 'string') {
+      const bubblesList = (await (
+        await app.request('/api/admin/bubbles', { headers: authHeaders })
+      ).json()) as { bubbles: Array<{ id: string; status: string }> }
+      expect(bubblesList.bubbles.some((b) => b.id === liveBubble.id)).toBe(true)
+
+      const cancelRes = await app.request(`/api/admin/bubbles/${liveBubble.id}/cancel`, {
+        method: 'POST',
+        headers: authHeaders,
+      })
+      expect(cancelRes.status).toBe(200)
+      expect(liveBubble.status).toBe('cancelled')
+
+      const histRes = await app.request(`/api/admin/bubbles/${liveBubble.id}/history`, {
+        headers: authHeaders,
+      })
+      expect(histRes.status).toBe(200)
+    }
   })
 })

@@ -175,9 +175,15 @@ export class SqliteMemoryStore implements MemoryStore {
     ) as unknown as MemoryRow[]
 
     const queryVec = options.queryVector ?? null
+    const filterTags = options.tags && options.tags.length > 0 ? options.tags : null
     const scored: Array<{ record: MemoryRecord; score: number }> = []
 
     for (const row of rows) {
+      const record = rowToRecord(row)
+      if (filterTags) {
+        const tagSet = new Set(record.tags)
+        if (!filterTags.some((t) => tagSet.has(t))) continue
+      }
       const lex = lexicalScore(options.query, row.content)
       const storedVec = queryVec ? decodeVector(row.vector) : null
       let score: number
@@ -188,7 +194,10 @@ export class SqliteMemoryStore implements MemoryStore {
         score = lex
       }
       if (score >= options.threshold) {
-        scored.push({ record: rowToRecord(row, Number(score.toFixed(4))), score })
+        scored.push({
+          record: { ...record, score: Number(score.toFixed(4)) },
+          score,
+        })
       }
     }
 

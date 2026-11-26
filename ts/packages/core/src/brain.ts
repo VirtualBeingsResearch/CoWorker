@@ -830,6 +830,70 @@ export class Brain implements MemoryFactExtractor {
     return [...this.providers.keys()]
   }
 
+  getProvider(name: string): LLMProvider | undefined {
+    return this.providers.get(name)
+  }
+
+  getProviders(): LLMProvider[] {
+    return [...this.providers.values()]
+  }
+
+  cloneForBubble(options: { provider?: string; model?: string; thinking?: boolean } = {}): Brain {
+    const chosenProvider = options.provider?.trim() || this.activeProvider
+    const providerObj = this.providers.get(chosenProvider)
+    const chosenModel =
+      options.model?.trim() ||
+      (chosenProvider === this.activeProvider ? this.activeModel : providerObj?.defaultModel || '')
+    const clone = new Brain(chosenProvider, chosenModel, {
+      messageTimePrefix: this.messageTimePrefix,
+      fallbackRecoverySeconds: this.fallbackRecoverySeconds,
+    })
+    for (const p of this.providers.values()) {
+      clone.registerProvider(p)
+    }
+    clone.setMaxTokens(this.maxTokens)
+    clone.updateModelConfig({
+      thinking_effort: options.thinking === false ? 'none' : this.thinkingEffort,
+      fallbacks: this.fallbacks,
+      summary: { ...this.summaryConfig },
+      vision: { ...this.visionConfig },
+    })
+    clone.setMemoryExtractConfig({ ...this.memoryExtractConfig })
+    clone.onUsage((evt) => {
+      for (const listener of this.usageListeners) {
+        try {
+          listener(evt)
+        } catch {
+          // ignore listener error
+        }
+      }
+    })
+    return clone
+  }
+
+  async summarize(
+    messages: WireMessage[],
+    options: { contextHint?: string; signal?: AbortSignal } = {},
+  ): Promise<string> {
+    const prompt = options.contextHint
+      ? `${tr('brain.summary.objective_prompt')}\n\n${options.contextHint}`
+      : tr('brain.summary.objective_prompt')
+    const transcript = messages
+      .map((m) => {
+        const txt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+        return `[${m.role}] ${txt.slice(0, 800)}`
+      })
+      .join('\n')
+    const res = await this.think(
+      [{ role: 'user', content: transcript || '(empty)' }],
+      prompt,
+      options.signal,
+      undefined,
+      'summary',
+    )
+    return res.content.trim()
+  }
+
   switchModel(providerName: string, modelId = ''): void {
     const provider = this.providers.get(providerName)
     if (!provider) {

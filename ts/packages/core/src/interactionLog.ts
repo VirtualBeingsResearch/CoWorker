@@ -374,6 +374,58 @@ export class InteractionLogger {
     this.write({ type: 'tool_result', id, name, content, is_error: isError })
   }
 
+  logPalaceInjection(params: {
+    palaces: string[]
+    tags: string[]
+    critical_skills: string[]
+    related_skills: string[]
+    recalled: Array<{ id: string; category: string; content: string; metadata?: Record<string, unknown> }>
+  }): void {
+    this.write({
+      type: 'palace_injection',
+      palaces: params.palaces,
+      tags: params.tags,
+      critical_skills: params.critical_skills,
+      related_skills: params.related_skills,
+      recalled: params.recalled.map((m) => ({
+        id: m.id,
+        category: m.category,
+        content: m.content,
+        ...(m.metadata && Object.keys(m.metadata).length > 0 ? { extra: m.metadata } : {}),
+      })),
+    })
+  }
+
+  logSubconsciousSpawned(mode: string, bubbleId: string, goal: string): void {
+    this.write({
+      type: 'subconscious_spawned',
+      mode,
+      bubble_id: bubbleId,
+      goal,
+    })
+  }
+
+  logSubconsciousDone(params: {
+    mode: string
+    bubble_id: string
+    result: string
+    cycles: number
+    elapsed_s: number
+  }): void {
+    this.write({
+      type: 'subconscious_done',
+      mode: params.mode,
+      bubble_id: params.bubble_id,
+      result: params.result.slice(0, 200),
+      cycles_used: params.cycles,
+      elapsed_s: Math.round(params.elapsed_s * 10) / 10,
+    })
+  }
+
+  writeMeta(meta: Record<string, unknown>): InteractionLogEntry {
+    return this.write({ ...meta, __meta__: true })
+  }
+
   logAutoRecall(
     query: string,
     memories: Array<{ id: string; category: string; content: string; metadata?: Record<string, unknown> }>,

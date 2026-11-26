@@ -82,6 +82,34 @@ export function buildRuntimeDiagnostics(options: {
     })
   }
 
+  for (const sb of bubbles?.store?.listAll() ?? []) {
+    const running = sb.status === 'running'
+    const taskName = sb.mode ? `subconscious-${sb.mode}-${sb.id}` : `bubble-${sb.id}`
+    const coroName = sb.mode
+      ? `SubconsciousMiniLoop(${sb.mode}).run()`
+      : `BubbleMiniLoop(${sb.id}).run()`
+    tasks.push({
+      name: taskName,
+      coro: coroName,
+      done: !running,
+      cancelled: sb.status === 'cancelled',
+      current: false,
+      waiting_at: running
+        ? `running (${sb.cycles_used}/${sb.max_cycles}): ${sb.goal.slice(0, 80)}`
+        : `${sb.status} (${sb.cycles_used}/${sb.max_cycles})${sb.error ? `: ${sb.error.slice(0, 60)}` : ''}`,
+      details: {
+        id: sb.id,
+        mode: sb.mode || null,
+        status: sb.status,
+        cycles_used: sb.cycles_used,
+        max_cycles: sb.max_cycles,
+        provider: sb.provider,
+        model: sb.model,
+        participant_id: sb.participant_id || null,
+      },
+    })
+  }
+
   for (const bubble of bubbles?.list() ?? []) {
     const running = bubble.status === 'running'
     tasks.push({

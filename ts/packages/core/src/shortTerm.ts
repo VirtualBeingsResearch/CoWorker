@@ -196,6 +196,65 @@ export class ShortTermMemory {
     return this.treeNodes
   }
 
+  setMessages(messages: WireMessage[]): void {
+    this.messages = [...messages]
+    this.persistAllMessages()
+  }
+
+  setTreeNodes(nodes: MemoryTreeNode[]): void {
+    this.treeNodes = [...nodes]
+  }
+
+  setPinnedItems(items: PinnedItem[]): void {
+    this.pinned = items.map((item) => ({ ...item }))
+    for (const item of this.pinned) {
+      this.persistPin(item)
+    }
+  }
+
+  pinnedAsMessages(): WireMessage[] {
+    return this.pinned.map((item) => {
+      let content = item.content
+      if (item.file_path && existsSync(item.file_path)) {
+        try {
+          content = readFileSync(item.file_path, 'utf8')
+        } catch {
+          // keep cached content
+        }
+      }
+      return {
+        role: 'user',
+        content: `[${item.label}]\n${content}`,
+        pin_id: item.pin_id,
+        source: 'pinned_context',
+      }
+    })
+  }
+
+  compressionBudgetReached(observedInputTokens: number): boolean {
+    if (this.maxTokens <= 0) return false
+    const tokens = observedInputTokens > 0 ? observedInputTokens : this.estimateTokens()
+    return tokens >= this.maxTokens
+  }
+
+  compressPreview(keepTailCount?: number): WireMessage[] {
+    const total = this.messages.length
+    if (total <= 1) return []
+    const tailTarget =
+      keepTailCount !== undefined
+        ? Math.max(0, Math.trunc(keepTailCount))
+        : Math.max(1, total - Math.max(1, Math.floor(total * this.compressRatio)))
+    const last = this.messages.at(-1)
+    const hasOpenToolTail =
+      last?.role === 'assistant' && Boolean(last.tool_calls && last.tool_calls.length > 0)
+    const minKeep = Math.max(tailTarget, hasOpenToolTail ? 1 : 0)
+    let cutoff = total - minKeep
+    while (cutoff > 0 && this.messages[cutoff]?.role === 'tool') {
+      cutoff -= 1
+    }
+    return cutoff > 0 ? this.messages.slice(0, cutoff) : []
+  }
+
   get earliestTimestamp(): string | null {
     return this.earliestTs
   }

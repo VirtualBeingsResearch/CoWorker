@@ -9,6 +9,24 @@ export interface MarkdownAsset {
   body: string
   version: string | null
   metadata: Record<string, unknown>
+  frontMatter: Record<string, unknown>
+  whenToAttach: string
+  criticalSkills: string[]
+  relatedSkills: string[]
+  memoryTags: string[]
+}
+
+export function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value === 'string') {
+    return value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  return []
 }
 
 function splitFrontMatter(raw: string): { frontMatter: Record<string, unknown>; body: string } | null {
@@ -39,6 +57,7 @@ export function loadMarkdownAsset(
   if (!name) return null
 
   let description = String(base.frontMatter['description'] ?? '')
+  let whenToAttach = String(base.frontMatter['when_to_attach'] ?? '')
   let body = base.body
 
   if (locale === 'en') {
@@ -52,6 +71,12 @@ export function loadMarkdownAsset(
       if (comp) {
         if (typeof comp.frontMatter['description'] === 'string' && comp.frontMatter['description']) {
           description = comp.frontMatter['description']
+        }
+        if (
+          typeof comp.frontMatter['when_to_attach'] === 'string' &&
+          comp.frontMatter['when_to_attach']
+        ) {
+          whenToAttach = comp.frontMatter['when_to_attach']
         }
         if (comp.body) body = comp.body
       }
@@ -70,6 +95,11 @@ export function loadMarkdownAsset(
     body,
     version: versionRaw !== undefined && versionRaw !== null ? String(versionRaw) : null,
     metadata: meta,
+    frontMatter: base.frontMatter,
+    whenToAttach,
+    criticalSkills: asStringList(base.frontMatter['critical_skills']),
+    relatedSkills: asStringList(base.frontMatter['related_skills']),
+    memoryTags: asStringList(base.frontMatter['memory_tags']),
   }
 }
 
@@ -89,6 +119,9 @@ export class MarkdownAssetLoader {
       .map((e) => e.name)
       .sort()
     for (const dirName of entries) {
+      if (this.filename === 'MODE.md' && dirName === 'archived') {
+        continue
+      }
       const asset = loadMarkdownAsset(path.join(this.rootDir, dirName, this.filename), locale)
       if (asset && !this.items.has(asset.name)) {
         this.items.set(asset.name, asset)
