@@ -6,21 +6,71 @@ import type { Tool } from './tools/registry.js'
 
 export interface PersonAlias {
   participant_id: string
-  conversation_id?: string | null
+  conversation_id: string | null
+  channel: string
+  notes: string[]
 }
 
 export interface PersonRecord {
   person_id: string
-  name: string
+  display_name: string
   aliases: PersonAlias[]
   notes: string[]
   created_at: string
   updated_at: string
 }
 
+export function inferChannelFromParticipantId(participantId: string): string {
+  const id = participantId.trim()
+  if (id.startsWith('tg:') || id.startsWith('telegram:')) return 'telegram'
+  if (id.startsWith('wecom:')) return 'wecom'
+  if (id.startsWith('weixin:')) return 'weixin'
+  if (id.startsWith('openai:')) return 'openai'
+  if (id.startsWith('coworker-desktop:')) return 'coworker_desktop'
+  const idx = id.indexOf(':')
+  return idx > 0 ? id.slice(0, idx) : ''
+}
+
+function normalizeAlias(raw: Partial<PersonAlias> & { participant_id?: string }): PersonAlias | null {
+  const participantId = String(raw.participant_id ?? '').trim()
+  if (!participantId) return null
+  const channel = String(raw.channel ?? '').trim() || inferChannelFromParticipantId(participantId)
+  const notes = Array.isArray(raw.notes)
+    ? raw.notes.map((n) => String(n).trim()).filter(Boolean)
+    : []
+  return {
+    participant_id: participantId,
+    conversation_id: raw.conversation_id ? String(raw.conversation_id) : null,
+    channel,
+    notes,
+  }
+}
+
+function normalizePerson(raw: Record<string, unknown>): PersonRecord | null {
+  const personId = String(raw['person_id'] ?? '').trim()
+  if (!personId) return null
+  const displayName = String(raw['display_name'] ?? raw['name'] ?? '').trim()
+  const rawAliases = Array.isArray(raw['aliases']) ? raw['aliases'] : []
+  const aliases = rawAliases
+    .map((a) => (a && typeof a === 'object' ? normalizeAlias(a as Partial<PersonAlias>) : null))
+    .filter((a): a is PersonAlias => a !== null)
+  const notes = Array.isArray(raw['notes'])
+    ? raw['notes'].map((n) => String(n).trim()).filter(Boolean)
+    : []
+  const now = new Date().toISOString()
+  return {
+    person_id: personId,
+    display_name: displayName,
+    aliases,
+    notes,
+    created_at: typeof raw['created_at'] === 'string' ? raw['created_at'] : now,
+    updated_at: typeof raw['updated_at'] === 'string' ? raw['updated_at'] : now,
+  }
+}
+
 /**
- * Lightweight persistent Persona store matching Python's `PersonaContext`
- * (`person_id`, bound `participant_id` aliases, single-line notes, and card rendering).
+ * Persistent Persona store aligned with Python's `PersonStore`
+ * (`person_id`, `display_name`, channel-typed `aliases`, single-line `notes`, and card rendering).
  */
 export class PersonStore {
   private readonly filePath: string | null
@@ -34,11 +84,16 @@ export class PersonStore {
   private load(): void {
     if (!this.filePath || !existsSync(this.filePath)) return
     try {
-      const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as PersonRecord[]
-      if (Array.isArray(raw)) {
-        for (const p of raw) {
-          if (p?.person_id) this.persons.set(p.person_id, p)
-        }
+      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { persons?: unknown[] }).persons)
+          ? (parsed as { persons: unknown[] }).persons
+          : []
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        const normalized = normalizePerson(item as Record<string, unknown>)
+        if (normalized) this.persons.set(normalized.person_id, normalized)
       }
     } catch {
       // ignore corrupted file
@@ -48,7 +103,7 @@ export class PersonStore {
   private save(): void {
     if (!this.filePath) return
     mkdirSync(path.dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify([...this.persons.values()], null, 2), 'utf8')
+    writeFileSync(this.filePath, JSON.stringify({ persons: [...this.persons.values()] }, null, 2), 'utf8')
   }
 
   list(): PersonRecord[] {
@@ -57,6 +112,81 @@ export class PersonStore {
 
   get(personId: string): PersonRecord | null {
     return this.persons.get(personId) ?? null
+  }
+
+  create(options: {
+    display_name?: string
+    notes?: string[]
+    aliases?: Array<Partial<PersonAlias> & { participant_id: string }>
+  }): PersonRecord {
+    const now = new Date().toISOString()
+    const id = `person_${randomBytes(4).toString('hex')}`
+    const aliases = (options.aliases ?? [])
+      .map((a) => normalizeAlias(a))
+      .filter((a): a is PersonAlias => a !== null)
+    const notes = (options.notes ?? []).map((n) => n.trim()).filter(Boolean)
+    const person: PersonRecord = {
+      person_id: id,
+      display_name: options.display_name?.trim() ?? '',
+      aliases,
+      notes,
+      created_at: now,
+      updated_at: now,
+    }
+    this.persons.set(id, person)
+    this.save()
+    return person
+  }
+
+  update(
+    personId: string,
+    patch: {
+      display_name?: string | null
+      notes?: string[] | null
+      aliases?: Array<Partial<PersonAlias> & { participant_id: string }> | null
+    },
+  ): PersonRecord | null {
+    const person = this.persons.get(personId)
+    if (!person) return null
+    if (patch.display_name !== undefined && patch.display_name !== null) {
+      person.display_name = patch.display_name.trim()
+    }
+    if (patch.notes !== undefined && patch.notes !== null) {
+      person.notes = patch.notes.map((n) => n.trim()).filter(Boolean)
+    }
+    if (patch.aliases !== undefined && patch.aliases !== null) {
+      person.aliases = patch.aliases
+        .map((a) => normalizeAlias(a))
+        .filter((a): a is PersonAlias => a !== null)
+    }
+    person.updated_at = new Date().toISOString()
+    this.save()
+    return person
+  }
+
+  merge(keepId: string, dropId: string): PersonRecord | null {
+    if (keepId === dropId) return null
+    const keep = this.persons.get(keepId)
+    const drop = this.persons.get(dropId)
+    if (!keep || !drop) return null
+    if (!keep.display_name && drop.display_name) {
+      keep.display_name = drop.display_name
+    }
+    for (const alias of drop.aliases) {
+      const exists = keep.aliases.some(
+        (a) =>
+          a.participant_id === alias.participant_id &&
+          (a.conversation_id ?? null) === (alias.conversation_id ?? null),
+      )
+      if (!exists) keep.aliases.push(alias)
+    }
+    for (const note of drop.notes) {
+      if (!keep.notes.includes(note)) keep.notes.push(note)
+    }
+    keep.updated_at = new Date().toISOString()
+    this.persons.delete(dropId)
+    this.save()
+    return keep
   }
 
   findByParticipant(participantId: string, conversationId?: string | null): PersonRecord | null {
@@ -73,6 +203,7 @@ export class PersonStore {
   bind(options: {
     participantId: string
     conversationId?: string | null
+    channel?: string
     personId?: string
     name?: string
     note?: string
@@ -87,7 +218,7 @@ export class PersonStore {
       const id = `person_${randomBytes(4).toString('hex')}`
       person = {
         person_id: id,
-        name: options.name?.trim() || options.participantId,
+        display_name: options.name?.trim() || options.participantId,
         aliases: [],
         notes: [],
         created_at: now,
@@ -96,7 +227,7 @@ export class PersonStore {
       this.persons.set(id, person)
       created = true
     } else if (options.name?.trim()) {
-      person.name = options.name.trim()
+      person.display_name = options.name.trim()
     }
 
     const exists = person.aliases.some(
@@ -108,6 +239,8 @@ export class PersonStore {
       person.aliases.push({
         participant_id: options.participantId,
         conversation_id: options.conversationId ?? null,
+        channel: options.channel?.trim() || inferChannelFromParticipantId(options.participantId),
+        notes: [],
       })
     }
     if (options.note?.trim()) {
@@ -147,8 +280,9 @@ export class PersonStore {
   }
 
   renderCard(person: PersonRecord): string {
+    const label = person.display_name || person.person_id
     if (person.notes.length === 0) return ''
-    const lines = [`[人物卡片: ${person.name} (${person.person_id})]`]
+    const lines = [`# ${label} (${person.person_id})`, '']
     for (const note of person.notes) {
       lines.push(`- ${note}`)
     }
@@ -196,7 +330,7 @@ export function createPersonaTools(store: PersonStore): Tool[] {
           note: typeof args['note'] === 'string' ? args['note'] : undefined,
         })
         return tr(created ? 'tool_result.persona.bind_created' : 'tool_result.persona.bind_attached', {
-          name: person.name,
+          name: person.display_name || person.person_id,
           person_id: person.person_id,
           participant_id: participantId,
         })
@@ -209,7 +343,10 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         const card = store.renderCard(person)
         return (
           card ||
-          tr('tool_result.persona.card_empty', { name: person.name, person_id: person.person_id })
+          tr('tool_result.persona.card_empty', {
+            name: person.display_name || person.person_id,
+            person_id: person.person_id,
+          })
         )
       }
       if (action === 'note') {
@@ -222,7 +359,7 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         if (!person) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         store.addNote(personId, note)
         return tr('tool_result.persona.note_added', {
-          name: person.name,
+          name: person.display_name || person.person_id,
           person_id: person.person_id,
           count: 1,
         })
@@ -238,7 +375,7 @@ export function createPersonaTools(store: PersonStore): Tool[] {
           throw new Error(tr('tool_result.persona.unbind_not_found', { participant_id: participantId }))
         }
         return tr('tool_result.persona.unbound', {
-          name: person.name,
+          name: person.display_name || person.person_id,
           person_id: person.person_id,
           participant_id: participantId,
         })
@@ -249,12 +386,13 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         const deleted = store.delete(personId)
         if (!deleted) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         return tr('tool_result.persona.deleted', {
-          name: deleted.name,
+          name: deleted.display_name || deleted.person_id,
           person_id: deleted.person_id,
         })
       }
-      throw new Error(`Unsupported persona action: ${action}`)
+      throw new Error(`Unknown persona action: ${action}`)
     },
   }
+
   return [personaTool]
 }

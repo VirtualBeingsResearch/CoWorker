@@ -193,7 +193,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
   const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
   const tasks = new TaskStore(path.join(config.dataDir, 'memory', 'tasks.sqlite'))
-  const persons = new PersonStore(path.join(config.dataDir, 'persona', 'persons.json'))
+  const persons = new PersonStore(path.join(config.dataDir, 'memory', 'persons.json'))
   const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'))
   const codeRunner = new CodeJobRunner()
   const bubbles = new BubbleManager()
