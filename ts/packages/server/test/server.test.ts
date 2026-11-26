@@ -10,6 +10,8 @@ import {
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
+  WeComChannelManager,
+  type WeComWebSocketLike,
 } from '@coworker/channels'
 import {
   AgentRuntime,
@@ -438,5 +440,112 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     ]
     expect(savedTgDefault?.['display_name']).toBe('MyRenamedBot')
     expect(savedTgDefault?.['bot_token']).toBeUndefined()
+  })
+
+  it('hot-reconfigures WeCom bots (add with secret, preserve, and atomic remove) and preserves admin.token via PATCH /api/admin/config', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-wecom-admin-'))
+    const dataDir = path.join(tmp, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    writeFileSync(
+      path.join(dataDir, 'admin_config.json'),
+      JSON.stringify({ admin: { token: 'persisted-admin-token' } }, null, 2),
+      'utf8',
+    )
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const brain = new Brain()
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({ brain, memory })
+    const channels = new ChannelRegistry()
+    const wecomManager = new WeComChannelManager({
+      dataDir,
+      createWebSocket: (): WeComWebSocketLike => ({
+        readyState: 1,
+        send() {},
+        close() {},
+        addEventListener() {},
+      }),
+    })
+    channels.register(wecomManager)
+    await channels.startAll(async () => {})
+    const tokens = new CommunicationTokenRegistry({ primaryToken: 'wc-tok' })
+
+    const app = createApp({
+      config,
+      runtime,
+      tokens,
+      channels,
+      wecomManager,
+      adminToken: 'persisted-admin-token',
+    })
+    const server = await new Promise<Server>((resolve) => {
+      const s = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }, () => {
+        resolve(s as unknown as Server)
+      })
+    })
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    const baseUrl = `http://127.0.0.1:${port}`
+    const authHeaders = {
+      'content-type': 'application/json',
+      authorization: 'Bearer persisted-admin-token',
+    }
+
+    cleanups.push(async () => {
+      await channels.stopAll()
+      server.close()
+      runtime.close()
+      await memory.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    // 1) Add WeCom bot via PATCH /api/admin/config with secret in secrets map
+    const addRes = await fetch(`${baseUrl}/api/admin/config`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        changes: {
+          wecom: {
+            bots: {
+              corp: { enabled: true, bot_id: 'aib_123', secret: '', ws_url: '' },
+            },
+          },
+        },
+        secrets: {
+          'wecom.bots.corp.secret': 'wecom-sec-5678',
+        },
+      }),
+    })
+    expect(addRes.status).toBe(200)
+    const added = (await addRes.json()) as { applied_now: string[] }
+    expect(added.applied_now).toContain('wecom')
+    expect(wecomManager.status().details).toMatchObject({ accounts: 1, active: 1, instances: ['corp'] })
+
+    // Verify admin.token was NOT stripped by sparseAdminOverrides
+    const savedAfterAdd = JSON.parse(readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8')) as {
+      admin?: { token?: string }
+    }
+    expect(savedAfterAdd.admin?.token).toBe('persisted-admin-token')
+
+    // 2) Verify GET /api/admin/config reports masked last4=5678
+    const snapRes = await fetch(`${baseUrl}/api/admin/config`, {
+      headers: { authorization: 'Bearer persisted-admin-token' },
+    })
+    const snap = (await snapRes.json()) as {
+      secret_status: Record<string, { configured: boolean; last4: string }>
+    }
+    expect(snap.secret_status['wecom.bots.corp.secret']).toEqual({ configured: true, last4: '5678' })
+
+    // 3) Remove bot atomically via PATCH { changes: { wecom: { bots: {} } } }
+    const rmRes = await fetch(`${baseUrl}/api/admin/config`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ changes: { wecom: { bots: {} } } }),
+    })
+    expect(rmRes.status).toBe(200)
+    expect(wecomManager.status().details).toMatchObject({ accounts: 0, active: 0, instances: [] })
   })
 })

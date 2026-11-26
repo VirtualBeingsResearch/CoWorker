@@ -7,6 +7,7 @@ import type {
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
+  WeComChannelManager,
   WeixinChannelManager,
 } from '@coworker/channels'
 import {
@@ -295,6 +296,7 @@ export function createAdminRouter(options: {
   channels?: ChannelRegistry
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
+  wecomManager?: WeComChannelManager
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
@@ -303,8 +305,17 @@ export function createAdminRouter(options: {
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
 }): Hono {
-  const { config, runtime, tokens, streamHub, channels, openaiChannel, telegramManager, weixinManager } =
-    options
+  const {
+    config,
+    runtime,
+    tokens,
+    streamHub,
+    channels,
+    openaiChannel,
+    telegramManager,
+    wecomManager,
+    weixinManager,
+  } = options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? new BubbleManager()
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
@@ -510,6 +521,7 @@ export function createAdminRouter(options: {
       tokens,
       channels,
       telegramManager,
+      wecomManager,
       onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
       onWebSearchChange: options.onWebSearchChange,
       onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),

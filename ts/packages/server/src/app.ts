@@ -11,6 +11,7 @@ import type {
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
+  WeComChannelManager,
   WeixinChannelManager,
 } from '@coworker/channels'
 import {
@@ -59,6 +60,7 @@ export interface ServerAppOptions {
   channels?: ChannelRegistry
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
+  wecomManager?: WeComChannelManager
   weixinManager?: WeixinChannelManager
   alarms?: AlarmStore
   bubbles?: BubbleManager
@@ -388,6 +390,7 @@ export function createApp(options: ServerAppOptions): Hono {
       channels: options.channels,
       openaiChannel: options.openaiChannel,
       telegramManager: options.telegramManager,
+      wecomManager: options.wecomManager,
       weixinManager: options.weixinManager,
       alarms: options.alarms,
       bubbles: options.bubbles,

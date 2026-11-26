@@ -4,6 +4,8 @@ import type {
   ChannelRegistry,
   TelegramBotEntry,
   TelegramChannelManager,
+  WeComBotEntry,
+  WeComChannelManager,
 } from '@coworker/channels'
 import {
   createLLMProvider,
@@ -677,6 +679,7 @@ export interface AdminConfigHotHooks {
   tokens?: CommunicationTokenRegistry
   channels?: ChannelRegistry
   telegramManager?: TelegramChannelManager
+  wecomManager?: WeComChannelManager
   onWeixinEnabledChange?: (enabled: boolean) => Promise<void> | void
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onCompatTimeoutChange?: (seconds: number) => void
@@ -829,7 +832,9 @@ export async function applyAdminConfigPatch(
   applied_now: string[]
   requires_restart: string[]
 }> {
-  const inherited = buildInheritedConfig(config, hooks.adminToken ?? '')
+  // Keep inherited.admin.token strictly from env/config (not loaded admin_config.json)
+  // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
+  const inherited = buildInheritedConfig(config, '')
   const current = loadAdminOverrides(config.admin.configFile)
   const beforeEffective = mergeConfigLayers(inherited, current)
 
@@ -848,6 +853,19 @@ export async function applyAdminConfigPatch(
   for (const clearPath of clearOverrides) {
     deletePath(next, clearPath)
   }
+  // Replace whole atomic maps rather than deep-merging so removed entries are deleted
+  const replaceAtomicMap = (dotPath: string) => {
+    const incoming = getPath(safeChanges, dotPath)
+    if (isRecord(incoming)) {
+      setPath(next, dotPath, deepClone(incoming))
+      deletePath(safeChanges, dotPath)
+    }
+  }
+  replaceAtomicMap('wecom.bots')
+  replaceAtomicMap('telegram.bots')
+  replaceAtomicMap('api.communication_tokens')
+  replaceAtomicMap('channel_access')
+
   next = mergeConfigLayers(next, safeChanges)
 
   for (const [secretPath, rawVal] of Object.entries(secrets)) {
@@ -1058,6 +1076,13 @@ export async function applyAdminConfigPatch(
       : {}
     await hooks.telegramManager?.reconfigure(bots)
     appliedNow.push('telegram')
+  }
+  if ([...changedPaths].some((p) => p.startsWith('wecom.'))) {
+    const desiredWeCom = isRecord(desiredEffective['wecom']) ? desiredEffective['wecom'] : {}
+    const folded = foldLegacyWeComConfig(desiredWeCom)
+    const bots = isRecord(folded['bots']) ? (folded['bots'] as Record<string, WeComBotEntry>) : {}
+    await hooks.wecomManager?.reconfigure(bots)
+    appliedNow.push('wecom')
   }
 
   const requiresRestart = [...restartReasons].sort()

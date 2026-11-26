@@ -2,15 +2,19 @@ import { randomBytes } from 'node:crypto'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
+import WebSocket from 'ws'
 import {
   ChannelAccessPolicy,
   ChannelRegistry,
   createClientTool,
   OpenAIChannel,
   TelegramChannelManager,
+  WeComChannelManager,
   WeixinChannelManager,
   type ChannelAccessRule,
   type TelegramBotEntry,
+  type WeComBotEntry,
+  type WeComWebSocketLike,
 } from '@coworker/channels'
 import {
   AgentRuntime,
@@ -31,6 +35,7 @@ import {
   createWebTools,
   effectiveAdminToken,
   effectiveCommunicationToken,
+  foldLegacyWeComConfig,
   Identity,
   loadConfig,
   loadDotEnvFile,
@@ -74,6 +79,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   channels: ChannelRegistry
   openaiChannel: OpenAIChannel
   telegramManager: TelegramChannelManager
+  wecomManager: WeComChannelManager
   weixinManager: WeixinChannelManager
   streamHub: StreamHub
   alarms: AlarmStore
@@ -90,6 +96,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const effMemory = asRec(effective['memory'])
   const effAgent = asRec(effective['agent'])
   const effApi = asRec(effective['api'])
+  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
   const effWeixin = asRec(effective['weixin'])
   const effTelegram = asRec(effective['telegram'])
   const effDesktopUpdates = asRec(effective['desktop_updates'])
@@ -239,10 +246,50 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
   const telegramManager = new TelegramChannelManager({ bots: telegramBots })
 
+  const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
+  const wecomManager = new WeComChannelManager({
+    dataDir: config.dataDir,
+    bots: wecomBots,
+    createWebSocket: (url): WeComWebSocketLike => {
+      const socket = new WebSocket(url)
+      return {
+        get readyState() {
+          return socket.readyState
+        },
+        send(data) {
+          socket.send(data)
+        },
+        close(code, reason) {
+          socket.close(code, reason)
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (evt: any) => void) {
+          if (type === 'open') {
+            socket.on('open', () => listener(undefined))
+          } else if (type === 'message') {
+            socket.on('message', (data) =>
+              listener({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
+            )
+          } else if (type === 'close') {
+            socket.on('close', (code, reason) =>
+              listener({
+                code,
+                reason: Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''),
+              }),
+            )
+          } else if (type === 'error') {
+            socket.on('error', (err) => listener(err))
+          }
+        },
+      }
+    },
+  })
+
   channels.register(new StreamChannelAdapter(streamHub))
   channels.register(openaiChannel)
   channels.register(weixinManager)
   channels.register(telegramManager)
+  channels.register(wecomManager)
 
   const skillsDir = String(effAgent['skills_dir'] || '.coworker/skills').trim()
   const palacesDir = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
@@ -383,6 +430,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     channels,
     openaiChannel,
     telegramManager,
+    wecomManager,
     weixinManager,
     streamHub,
     alarms,
@@ -456,6 +504,7 @@ async function main(): Promise<void> {
     channels,
     openaiChannel,
     telegramManager,
+    wecomManager,
     weixinManager,
     streamHub,
     alarms,
@@ -483,6 +532,7 @@ async function main(): Promise<void> {
     channels,
     openaiChannel,
     telegramManager,
+    wecomManager,
     weixinManager,
     alarms,
     bubbles,

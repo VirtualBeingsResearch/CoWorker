@@ -1,0 +1,1155 @@
+import { createDecipheriv, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import {
+  tr,
+  type ConnectionSummary,
+  type IncomingAttachment,
+} from '@coworker/core'
+import type {
+  ChannelAdapter,
+  ChannelCapabilities,
+  ChannelStatusSnapshot,
+  InboundHandler,
+  OutboundChannelMessage,
+} from './types.js'
+
+export const DEFAULT_WECOM_WS_URL = 'wss://openws.work.weixin.qq.com'
+
+export const WECOM_WS_CMD = {
+  SUBSCRIBE: 'aibot_subscribe',
+  HEARTBEAT: 'ping',
+  RESPONSE: 'aibot_respond_msg',
+  RESPONSE_WELCOME: 'aibot_respond_welcome_msg',
+  RESPONSE_UPDATE: 'aibot_respond_update_msg',
+  SEND_MSG: 'aibot_send_msg',
+  CALLBACK: 'aibot_msg_callback',
+  EVENT_CALLBACK: 'aibot_event_callback',
+} as const
+
+const FRAME_TTL_MS = 10 * 60 * 1000
+const MARKDOWN_MAX_BYTES = 20480
+const INLINE_BASE64_LIMIT = 10 * 1024 * 1024
+const LEGACY_CONTACTS_FILE = 'wecom_contacts.json'
+
+const MEDIA_TYPES_BY_EXT: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.avi': 'video/x-msvideo',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.xml': 'text/xml',
+  '.html': 'text/html',
+}
+
+export interface WeComBotEntry {
+  enabled?: boolean
+  bot_id?: string
+  secret?: string
+  ws_url?: string
+  upload_timeout_seconds?: number
+}
+
+export interface WeComWebSocketLike {
+  readonly readyState: number
+  send(data: string): void
+  close(code?: number, reason?: string): void
+  addEventListener(type: 'open', listener: () => void): void
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
+  addEventListener(
+    type: 'close',
+    listener: (event: { code?: number; reason?: string }) => void,
+  ): void
+  addEventListener(type: 'error', listener: (event: unknown) => void): void
+}
+
+export interface WeComWsFrame {
+  cmd?: string
+  headers?: { req_id?: string }
+  body?: Record<string, unknown>
+  errcode?: number
+  errmsg?: string
+}
+
+export function generateWeComReqId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${randomBytes(4).toString('hex')}`
+}
+
+/**
+ * Split UTF-8 Markdown into <= 20,480-byte chunks along paragraph boundaries,
+ * aligned with Python's `src/coworker/channels/wecom/sender.py:split_markdown`.
+ */
+export function splitWeComMarkdown(text: string, maxBytes = MARKDOWN_MAX_BYTES): string[] {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return [text]
+  const chunks: string[] = []
+  let buf = ''
+  for (const para of text.split('\n\n')) {
+    const candidate = buf ? `${buf}\n\n${para}` : para
+    if (Buffer.byteLength(candidate, 'utf8') <= maxBytes) {
+      buf = candidate
+      continue
+    }
+    if (buf) chunks.push(buf)
+    if (Buffer.byteLength(para, 'utf8') > maxBytes) {
+      let piece = ''
+      for (const ch of para) {
+        if (Buffer.byteLength(piece + ch, 'utf8') > maxBytes) {
+          if (piece) chunks.push(piece)
+          piece = ch
+        } else {
+          piece += ch
+        }
+      }
+      buf = piece
+    } else {
+      buf = para
+    }
+  }
+  if (buf) chunks.push(buf)
+  return chunks
+}
+
+/**
+ * Decrypt a WeCom media buffer using AES-256-CBC with 32-byte-block PKCS#7 unpadding,
+ * aligned with `wecom_aibot_sdk/crypto.py:decrypt_file`.
+ */
+export function decryptWeComFile(encryptedData: Buffer, aesKey: string): Buffer {
+  if (!encryptedData || encryptedData.length === 0) {
+    throw new Error('decryptWeComFile: encryptedData is empty')
+  }
+  const cleanKey = aesKey.trim()
+  if (!cleanKey) {
+    throw new Error('decryptWeComFile: aesKey must be non-empty')
+  }
+  const padNeeded = (4 - (cleanKey.length % 4)) % 4
+  const key = Buffer.from(cleanKey + '='.repeat(padNeeded), 'base64')
+  const iv = key.subarray(0, 16)
+  const decipher = createDecipheriv('aes-256-cbc', key, iv)
+  decipher.setAutoPadding(false)
+  const decrypted = Buffer.concat([decipher.update(encryptedData), decipher.final()])
+  if (decrypted.length === 0) {
+    throw new Error('decryptWeComFile: empty decrypted output')
+  }
+  const padLen = decrypted[decrypted.length - 1]!
+  if (padLen < 1 || padLen > 32 || padLen > decrypted.length) {
+    throw new Error(`decryptWeComFile: invalid PKCS#7 padding ${padLen}`)
+  }
+  for (let i = decrypted.length - padLen; i < decrypted.length; i += 1) {
+    if (decrypted[i] !== padLen) {
+      throw new Error('decryptWeComFile: PKCS#7 padding mismatch')
+    }
+  }
+  return decrypted.subarray(0, decrypted.length - padLen)
+}
+
+export function parseWeComParticipant(participantId: string): {
+  instanceId: string
+  chatType: 'single' | 'group'
+  chatId: string
+} {
+  const parts = participantId.split(':')
+  if (parts[0] !== 'wecom') {
+    throw new Error(`Not a wecom participant_id: ${participantId}`)
+  }
+  if (parts.length === 3 && (parts[1] === 'single' || parts[1] === 'group') && parts[2]) {
+    return { instanceId: 'default', chatType: parts[1], chatId: parts[2] }
+  }
+  if (
+    parts.length >= 4 &&
+    parts[1] &&
+    (parts[2] === 'single' || parts[2] === 'group') &&
+    parts.slice(3).join(':')
+  ) {
+    return {
+      instanceId: parts[1],
+      chatType: parts[2],
+      chatId: parts.slice(3).join(':'),
+    }
+  }
+  throw new Error(`Invalid wecom participant_id: ${participantId}`)
+}
+
+export interface WeComWsConnectionOptions {
+  instanceId: string
+  botId: string
+  secret: string
+  wsUrl?: string
+  heartbeatIntervalMs?: number
+  reconnectBaseDelayMs?: number
+  maxReconnectAttempts?: number
+  maxAuthFailureAttempts?: number
+  ackTimeoutMs?: number
+  createWebSocket?: (url: string) => WeComWebSocketLike
+  onAuthenticated?: () => void
+  onDisconnected?: (reason: string) => void
+  onMessageFrame?: (frame: WeComWsFrame) => Promise<void> | void
+  onError?: (err: Error) => void
+}
+
+interface PendingAck {
+  resolve: (frame: WeComWsFrame) => void
+  reject: (err: Error) => void
+  timer: NodeJS.Timeout
+}
+
+/**
+ * Native WebSocket long-connection client for WeCom AI Bot (`wss://openws.work.weixin.qq.com`).
+ * Implements `aibot_subscribe` auth, `ping` heartbeat, exponential backoff reconnect,
+ * `disconnected_event` kick detection, `aibot_respond_msg` stream replies, and
+ * `aibot_send_msg` proactive markdown pushes.
+ */
+export class WeComWsConnection {
+  readonly instanceId: string
+  readonly botId: string
+  readonly secret: string
+  readonly wsUrl: string
+
+  private readonly heartbeatIntervalMs: number
+  private readonly reconnectBaseDelayMs: number
+  private readonly maxReconnectAttempts: number
+  private readonly maxAuthFailureAttempts: number
+  private readonly ackTimeoutMs: number
+  private readonly createWebSocket: (url: string) => WeComWebSocketLike
+  private readonly options: WeComWsConnectionOptions
+
+  private ws: WeComWebSocketLike | null = null
+  private heartbeatTimer: NodeJS.Timeout | null = null
+  private reconnectTimer: NodeJS.Timeout | null = null
+  private readonly pendingAcks = new Map<string, PendingAck>()
+  private missedPongs = 0
+  private reconnectAttempts = 0
+  private authFailureAttempts = 0
+  private lastCloseWasAuthFailure = false
+  private manualClose = false
+  private authenticated = false
+  private kicked = false
+
+  constructor(options: WeComWsConnectionOptions) {
+    this.options = options
+    this.instanceId = options.instanceId
+    this.botId = options.botId
+    this.secret = options.secret
+    this.wsUrl = options.wsUrl?.trim() || DEFAULT_WECOM_WS_URL
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 30_000
+    this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000
+    this.maxReconnectAttempts = options.maxReconnectAttempts ?? 10
+    this.maxAuthFailureAttempts = options.maxAuthFailureAttempts ?? 5
+    this.ackTimeoutMs = options.ackTimeoutMs ?? 5000
+    this.createWebSocket =
+      options.createWebSocket ??
+      ((url: string) => {
+        const WsCtor = (
+          globalThis as unknown as {
+            WebSocket?: new (u: string) => WeComWebSocketLike
+          }
+        ).WebSocket
+        if (!WsCtor) {
+          throw new Error('Global WebSocket is not available in this Node.js runtime')
+        }
+        return new WsCtor(url)
+      })
+  }
+
+  get isAuthenticated(): boolean {
+    return this.authenticated && this.ws !== null && this.ws.readyState === 1
+  }
+
+  get isKicked(): boolean {
+    return this.kicked
+  }
+
+  connect(): void {
+    this.manualClose = false
+    this.kicked = false
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.cleanupSocketOnly()
+
+    let socket: WeComWebSocketLike
+    try {
+      socket = this.createWebSocket(this.wsUrl)
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err))
+      this.options.onError?.(error)
+      this.scheduleReconnect()
+      return
+    }
+    this.ws = socket
+
+    socket.addEventListener('open', () => {
+      if (this.ws !== socket) return
+      this.missedPongs = 0
+      this.sendRaw({
+        cmd: WECOM_WS_CMD.SUBSCRIBE,
+        headers: { req_id: generateWeComReqId(WECOM_WS_CMD.SUBSCRIBE) },
+        body: {
+          bot_id: this.botId,
+          secret: this.secret,
+        },
+      })
+    })
+
+    socket.addEventListener('message', (evt) => {
+      if (this.ws !== socket) return
+      const text =
+        typeof evt.data === 'string'
+          ? evt.data
+          : evt.data instanceof ArrayBuffer
+            ? Buffer.from(evt.data).toString('utf8')
+            : Buffer.isBuffer(evt.data)
+              ? evt.data.toString('utf8')
+              : String(evt.data ?? '')
+      let frame: WeComWsFrame
+      try {
+        frame = JSON.parse(text) as WeComWsFrame
+      } catch {
+        return
+      }
+      void this.handleFrame(socket, frame)
+    })
+
+    socket.addEventListener('error', (evt) => {
+      if (this.ws !== socket) return
+      const err =
+        evt instanceof Error ? evt : new Error(`WeCom WebSocket error (instance=${this.instanceId})`)
+      this.options.onError?.(err)
+    })
+
+    socket.addEventListener('close', (evt) => {
+      if (this.ws !== socket) return
+      this.ws = null
+      this.authenticated = false
+      this.stopHeartbeat()
+      const reason = evt.reason || `code=${evt.code ?? 'unknown'}`
+      this.rejectAllPending(new Error(`WeCom WebSocket closed (${reason})`))
+      this.options.onDisconnected?.(reason)
+      if (!this.manualClose && !this.kicked) {
+        this.scheduleReconnect()
+      }
+    })
+  }
+
+  disconnect(): void {
+    this.manualClose = true
+    this.authenticated = false
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.stopHeartbeat()
+    this.rejectAllPending(new Error('WeCom connection manually closed'))
+    this.cleanupSocketOnly()
+  }
+
+  private cleanupSocketOnly(): void {
+    if (this.ws) {
+      try {
+        this.ws.close(1000, 'Manual disconnect')
+      } catch {
+        // ignore close errors
+      }
+      this.ws = null
+    }
+  }
+
+  private sendRaw(frame: WeComWsFrame): void {
+    if (!this.ws || this.ws.readyState !== 1) {
+      throw new Error('WeCom WebSocket is not connected')
+    }
+    this.ws.send(JSON.stringify(frame))
+  }
+
+  private async sendWithAck(
+    reqId: string,
+    cmd: string,
+    body: Record<string, unknown>,
+  ): Promise<WeComWsFrame> {
+    if (!this.ws || this.ws.readyState !== 1) {
+      throw new Error('WeCom WebSocket is not connected')
+    }
+    return new Promise<WeComWsFrame>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingAcks.delete(reqId)
+        reject(new Error(`WeCom reply ack timeout (${this.ackTimeoutMs}ms) for ${reqId}`))
+      }, this.ackTimeoutMs)
+      timer.unref?.()
+      this.pendingAcks.set(reqId, { resolve, reject, timer })
+      try {
+        this.sendRaw({ cmd, headers: { req_id: reqId }, body })
+      } catch (err) {
+        clearTimeout(timer)
+        this.pendingAcks.delete(reqId)
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
+    })
+  }
+
+  async replyStream(inboundFrame: WeComWsFrame, content: string, finish = true): Promise<WeComWsFrame> {
+    const reqId = String(inboundFrame.headers?.req_id ?? '').trim()
+    if (!reqId) {
+      throw new Error('WeCom inbound frame missing headers.req_id')
+    }
+    return this.sendWithAck(reqId, WECOM_WS_CMD.RESPONSE, {
+      msgtype: 'stream',
+      stream: {
+        id: generateWeComReqId('stream'),
+        finish,
+        content,
+      },
+    })
+  }
+
+  async sendMarkdown(chatId: string, content: string): Promise<WeComWsFrame> {
+    const reqId = generateWeComReqId(WECOM_WS_CMD.SEND_MSG)
+    return this.sendWithAck(reqId, WECOM_WS_CMD.SEND_MSG, {
+      chatid: chatId,
+      msgtype: 'markdown',
+      markdown: { content },
+    })
+  }
+
+  private async handleFrame(socket: WeComWebSocketLike, frame: WeComWsFrame): Promise<void> {
+    const cmd = frame.cmd ?? ''
+    const reqId = String(frame.headers?.req_id ?? '')
+
+    if (cmd === WECOM_WS_CMD.CALLBACK) {
+      await this.options.onMessageFrame?.(frame)
+      return
+    }
+
+    if (cmd === WECOM_WS_CMD.EVENT_CALLBACK) {
+      const body = frame.body ?? {}
+      const event =
+        body['event'] && typeof body['event'] === 'object' && !Array.isArray(body['event'])
+          ? (body['event'] as Record<string, unknown>)
+          : {}
+      if (event['eventtype'] === 'disconnected_event') {
+        this.kicked = true
+        this.manualClose = true
+        this.authenticated = false
+        this.stopHeartbeat()
+        this.rejectAllPending(new Error('Server disconnected due to newer WeCom connection'))
+        try {
+          socket.close(1000, 'Kicked by newer connection')
+        } catch {
+          // ignore
+        }
+        return
+      }
+      await this.options.onMessageFrame?.(frame)
+      return
+    }
+
+    if (reqId.startsWith(WECOM_WS_CMD.SUBSCRIBE)) {
+      const errcode = frame.errcode ?? -1
+      if (errcode !== 0) {
+        this.lastCloseWasAuthFailure = true
+        this.options.onError?.(
+          new Error(`WeCom auth failed (code=${errcode}): ${frame.errmsg ?? ''}`),
+        )
+        try {
+          socket.close()
+        } catch {
+          // ignore
+        }
+        return
+      }
+      this.reconnectAttempts = 0
+      this.authFailureAttempts = 0
+      this.authenticated = true
+      this.startHeartbeat()
+      this.options.onAuthenticated?.()
+      return
+    }
+
+    if (reqId.startsWith(WECOM_WS_CMD.HEARTBEAT)) {
+      if ((frame.errcode ?? -1) === 0) {
+        this.missedPongs = 0
+      }
+      return
+    }
+
+    const pending = this.pendingAcks.get(reqId)
+    if (pending) {
+      this.pendingAcks.delete(reqId)
+      clearTimeout(pending.timer)
+      const errcode = frame.errcode ?? -1
+      if (errcode !== 0) {
+        pending.reject(
+          new Error(`WeCom ack error (code=${errcode}): ${frame.errmsg ?? 'unknown'}`),
+        )
+      } else {
+        pending.resolve(frame)
+      }
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat()
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.ws || this.ws.readyState !== 1) return
+      if (this.missedPongs >= 2) {
+        this.stopHeartbeat()
+        try {
+          this.ws.close()
+        } catch {
+          // ignore
+        }
+        return
+      }
+      this.missedPongs += 1
+      try {
+        this.sendRaw({
+          cmd: WECOM_WS_CMD.HEARTBEAT,
+          headers: { req_id: generateWeComReqId(WECOM_WS_CMD.HEARTBEAT) },
+        })
+      } catch {
+        // ignore send errors; close handler triggers reconnect
+      }
+    }, this.heartbeatIntervalMs)
+    this.heartbeatTimer.unref?.()
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.manualClose || this.kicked) return
+    if (this.reconnectTimer) return
+
+    let delayMs: number
+    if (this.lastCloseWasAuthFailure) {
+      this.lastCloseWasAuthFailure = false
+      this.authFailureAttempts += 1
+      if (
+        this.maxAuthFailureAttempts !== -1 &&
+        this.authFailureAttempts > this.maxAuthFailureAttempts
+      ) {
+        this.options.onError?.(
+          new Error(`WeCom max auth failure attempts (${this.maxAuthFailureAttempts}) reached`),
+        )
+        return
+      }
+      delayMs = Math.min(
+        this.reconnectBaseDelayMs * 2 ** (this.authFailureAttempts - 1),
+        30_000,
+      )
+    } else {
+      this.reconnectAttempts += 1
+      if (
+        this.maxReconnectAttempts !== -1 &&
+        this.reconnectAttempts > this.maxReconnectAttempts
+      ) {
+        this.options.onError?.(
+          new Error(`WeCom max reconnect attempts (${this.maxReconnectAttempts}) reached`),
+        )
+        return
+      }
+      delayMs = Math.min(
+        this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1),
+        30_000,
+      )
+    }
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      if (!this.manualClose && !this.kicked) {
+        this.connect()
+      }
+    }, delayMs)
+    this.reconnectTimer.unref?.()
+  }
+
+  private rejectAllPending(err: Error): void {
+    for (const [reqId, pending] of this.pendingAcks.entries()) {
+      clearTimeout(pending.timer)
+      pending.reject(err)
+      this.pendingAcks.delete(reqId)
+    }
+  }
+}
+
+interface WeComContactEntry {
+  chatType: 'single' | 'group'
+  lastSentAt: string | null
+  lastReceivedAt: string | null
+}
+
+interface CachedFrame {
+  frame: WeComWsFrame
+  cachedAt: number
+}
+
+interface ManagedWeComInstance {
+  instanceId: string
+  botId: string
+  secret: string
+  wsUrl: string
+  conn: WeComWsConnection
+  contactsPath: string
+  contacts: Map<string, WeComContactEntry>
+  frameCache: Map<string, CachedFrame>
+}
+
+export interface WeComChannelManagerOptions {
+  dataDir: string
+  bots?: Record<string, WeComBotEntry>
+  heartbeatIntervalMs?: number
+  reconnectBaseDelayMs?: number
+  ackTimeoutMs?: number
+  createWebSocket?: (url: string, instanceId: string) => WeComWebSocketLike
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Multi-bot WeCom AI Bot manager matching Python's `WeComRunner` + `WeComChannel`:
+ * maintains independent persistent WebSocket connections per `bots.<instance_id>`,
+ * routes `wecom:{instance}:single|group:{chatId}`, persists contact chat types,
+ * caches inbound frames for passive stream replies (`aibot_respond_msg`), falls back
+ * to proactive `aibot_send_msg` markdown, and supports live `reconfigure()`.
+ */
+export class WeComChannelManager implements ChannelAdapter {
+  readonly name = 'wecom'
+  readonly participantPrefix = 'wecom:'
+  readonly requiresKnownParticipant = false
+
+  private configuredBots: Record<string, WeComBotEntry> = {}
+  private readonly instances = new Map<string, ManagedWeComInstance>()
+  private inboundHandler: InboundHandler | null = null
+  private started = false
+  private readonly fetchImpl: typeof fetch
+
+  constructor(private readonly options: WeComChannelManagerOptions) {
+    this.configuredBots = normalizeBotMap(options.bots ?? {})
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+  }
+
+  capabilitiesFor(participantId?: string): ChannelCapabilities {
+    let isSingle = true
+    if (participantId) {
+      try {
+        isSingle = parseWeComParticipant(participantId).chatType === 'single'
+      } catch {
+        isSingle = true
+      }
+    }
+    return {
+      conversation_id: true,
+      attachments: true,
+      extra: false,
+      progress: isSingle,
+    }
+  }
+
+  agentInstructions(): string {
+    return tr('prompt.channel.wecom')
+  }
+
+  async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+    this.inboundHandler = onInbound
+    this.started = true
+    signal.addEventListener(
+      'abort',
+      () => {
+        void this.stop()
+      },
+      { once: true },
+    )
+    for (const [instanceId, entry] of Object.entries(this.configuredBots)) {
+      this.startInstance(instanceId, entry)
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.started = false
+    for (const instanceId of [...this.instances.keys()]) {
+      this.stopInstance(instanceId)
+    }
+  }
+
+  async reconfigure(bots: Record<string, WeComBotEntry>): Promise<void> {
+    this.configuredBots = normalizeBotMap(bots)
+    if (!this.started) return
+
+    const desiredIds = new Set(
+      Object.entries(this.configuredBots)
+        .filter(([, cfg]) => isBotConfigured(cfg))
+        .map(([id]) => id),
+    )
+
+    for (const activeId of [...this.instances.keys()]) {
+      if (!desiredIds.has(activeId)) {
+        this.stopInstance(activeId)
+      }
+    }
+
+    for (const instanceId of desiredIds) {
+      const cfg = this.configuredBots[instanceId]!
+      const running = this.instances.get(instanceId)
+      const botId = String(cfg.bot_id ?? '').trim()
+      const secret = String(cfg.secret ?? '').trim()
+      const wsUrl = String(cfg.ws_url ?? '').trim() || DEFAULT_WECOM_WS_URL
+      if (
+        running &&
+        running.botId === botId &&
+        running.secret === secret &&
+        running.wsUrl === wsUrl &&
+        !running.conn.isKicked
+      ) {
+        continue
+      }
+      if (running) {
+        this.stopInstance(instanceId)
+      }
+      this.startInstance(instanceId, cfg)
+    }
+  }
+
+  private contactsFileFor(instanceId: string): string {
+    return path.join(this.options.dataDir, 'memory', `wecom_contacts_${instanceId}.json`)
+  }
+
+  private loadContacts(instanceId: string): Map<string, WeComContactEntry> {
+    const filePath = this.contactsFileFor(instanceId)
+    const legacyPath = path.join(this.options.dataDir, 'memory', LEGACY_CONTACTS_FILE)
+    const target = existsSync(filePath)
+      ? filePath
+      : instanceId === 'default' && existsSync(legacyPath)
+        ? legacyPath
+        : null
+    const map = new Map<string, WeComContactEntry>()
+    if (!target) return map
+    try {
+      const parsed = JSON.parse(readFileSync(target, 'utf8')) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [chatId, rawType] of Object.entries(parsed as Record<string, unknown>)) {
+          const chatType =
+            rawType === 'group' || rawType === 2
+              ? 'group'
+              : rawType === 'single' || rawType === 1
+                ? 'single'
+                : null
+          if (chatType) {
+            map.set(chatId, { chatType, lastSentAt: null, lastReceivedAt: null })
+          }
+        }
+      }
+    } catch {
+      // ignore corrupt contacts file
+    }
+    return map
+  }
+
+  private saveContacts(inst: ManagedWeComInstance): void {
+    try {
+      mkdirSync(path.dirname(inst.contactsPath), { recursive: true })
+      const plain: Record<string, 'single' | 'group'> = {}
+      for (const [chatId, entry] of inst.contacts.entries()) {
+        plain[chatId] = entry.chatType
+      }
+      writeFileSync(inst.contactsPath, JSON.stringify(plain, null, 2), 'utf8')
+    } catch {
+      // ignore disk errors
+    }
+  }
+
+  private startInstance(instanceId: string, entry: WeComBotEntry): void {
+    if (!isBotConfigured(entry)) return
+    const botId = String(entry.bot_id ?? '').trim()
+    const secret = String(entry.secret ?? '').trim()
+    const wsUrl = String(entry.ws_url ?? '').trim() || DEFAULT_WECOM_WS_URL
+    const contactsPath = this.contactsFileFor(instanceId)
+    const contacts = this.loadContacts(instanceId)
+    const frameCache = new Map<string, CachedFrame>()
+
+    let inst: ManagedWeComInstance
+    const conn = new WeComWsConnection({
+      instanceId,
+      botId,
+      secret,
+      wsUrl,
+      heartbeatIntervalMs: this.options.heartbeatIntervalMs,
+      reconnectBaseDelayMs: this.options.reconnectBaseDelayMs,
+      ackTimeoutMs: this.options.ackTimeoutMs,
+      createWebSocket: this.options.createWebSocket
+        ? (url) => this.options.createWebSocket!(url, instanceId)
+        : undefined,
+      onAuthenticated: () => {
+        console.log(`[wecom] authenticated instance=${instanceId} bot=${botId}`)
+      },
+      onDisconnected: (reason) => {
+        console.warn(`[wecom] disconnected instance=${instanceId}: ${reason}`)
+      },
+      onError: (err) => {
+        console.error(`[wecom] error instance=${instanceId}: ${err.message}`)
+      },
+      onMessageFrame: async (frame) => {
+        await this.handleInboundFrame(inst, frame)
+      },
+    })
+
+    inst = {
+      instanceId,
+      botId,
+      secret,
+      wsUrl,
+      conn,
+      contactsPath,
+      contacts,
+      frameCache,
+    }
+    this.instances.set(instanceId, inst)
+    conn.connect()
+  }
+
+  private stopInstance(instanceId: string): void {
+    const inst = this.instances.get(instanceId)
+    if (!inst) return
+    this.instances.delete(instanceId)
+    inst.conn.disconnect()
+  }
+
+  private async handleInboundFrame(inst: ManagedWeComInstance, frame: WeComWsFrame): Promise<void> {
+    if (!this.inboundHandler) return
+    const body =
+      frame.body && typeof frame.body === 'object' && !Array.isArray(frame.body)
+        ? (frame.body as Record<string, unknown>)
+        : null
+    if (!body) return
+    const msgtype = String(body['msgtype'] ?? '')
+    if (!msgtype) return
+
+    const chattype = body['chattype'] === 'group' ? 'group' : 'single'
+    const fromRec =
+      body['from'] && typeof body['from'] === 'object' && !Array.isArray(body['from'])
+        ? (body['from'] as Record<string, unknown>)
+        : {}
+    const fromUserId = String(fromRec['userid'] ?? '').trim()
+    const chatId =
+      chattype === 'group'
+        ? String(body['chatid'] ?? fromUserId).trim()
+        : fromUserId
+    if (!chatId) return
+
+    const participantId = `wecom:${inst.instanceId}:${chattype}:${chatId}`
+    const conversationId =
+      chattype === 'group'
+        ? String(frame.headers?.req_id ?? body['msgid'] ?? '').trim() || null
+        : null
+
+    const nowIso = new Date().toISOString()
+    const existing = inst.contacts.get(chatId)
+    if (existing) {
+      existing.chatType = chattype
+      existing.lastReceivedAt = nowIso
+    } else {
+      inst.contacts.set(chatId, {
+        chatType: chattype,
+        lastSentAt: null,
+        lastReceivedAt: nowIso,
+      })
+      this.saveContacts(inst)
+    }
+
+    // Cache inbound frame for passive stream reply
+    this.sweepFrames(inst.frameCache)
+    inst.frameCache.set(frameCacheKey(chatId, conversationId), {
+      frame,
+      cachedAt: Date.now(),
+    })
+
+    const content = extractFrameText(body, chattype, fromUserId)
+    const attachments = await this.collectFrameAttachments(body)
+
+    await this.inboundHandler({
+      channel: this.name,
+      participant_id: participantId,
+      conversation_id: conversationId,
+      content,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      metadata: { instance_id: inst.instanceId, chat_type: chattype, from_userid: fromUserId },
+    })
+  }
+
+  private async collectFrameAttachments(body: Record<string, unknown>): Promise<IncomingAttachment[]> {
+    const msgtype = String(body['msgtype'] ?? '')
+    const msgId = String(body['msgid'] ?? 'wecom')
+    const out: IncomingAttachment[] = []
+
+    const tryDownload = async (
+      mediaRec: Record<string, unknown>,
+      fallbackExt: string,
+      fallbackMime: string,
+      idxSuffix = '',
+    ) => {
+      const url = String(mediaRec['url'] ?? '').trim()
+      if (!url) return
+      const aeskey = typeof mediaRec['aeskey'] === 'string' ? mediaRec['aeskey'] : ''
+      try {
+        const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(30_000) })
+        if (!res.ok) return
+        let buf: Buffer = Buffer.from(await res.arrayBuffer())
+        if (aeskey) {
+          buf = decryptWeComFile(buf, aeskey)
+        }
+        const rawFilename = String(mediaRec['name'] ?? mediaRec['filename'] ?? `${msgId}${idxSuffix}.${fallbackExt}`)
+        const safeName = path.basename(rawFilename).replace(/[<>:"/\\|?*]/g, '_') || `attachment.${fallbackExt}`
+        const ext = path.extname(safeName).toLowerCase()
+        const mime = MEDIA_TYPES_BY_EXT[ext] ?? fallbackMime
+        const attachDir = path.join(this.options.dataDir, 'attachments')
+        mkdirSync(attachDir, { recursive: true })
+        const dest = path.join(attachDir, `${randomBytes(6).toString('hex')}_${safeName}`)
+        writeFileSync(dest, buf)
+        out.push({
+          filename: safeName,
+          media_type: mime,
+          saved_path: dest,
+          ...(buf.length <= INLINE_BASE64_LIMIT && mime.startsWith('image/')
+            ? { data: buf.toString('base64') }
+            : {}),
+        })
+      } catch {
+        // best-effort attachment download; text still proceeds
+      }
+    }
+
+    if (msgtype === 'image' || msgtype === 'file' || msgtype === 'video') {
+      const rec =
+        body[msgtype] && typeof body[msgtype] === 'object' && !Array.isArray(body[msgtype])
+          ? (body[msgtype] as Record<string, unknown>)
+          : null
+      if (rec) {
+        const ext = msgtype === 'image' ? 'jpg' : msgtype === 'video' ? 'mp4' : 'bin'
+        const mime =
+          msgtype === 'image'
+            ? 'image/jpeg'
+            : msgtype === 'video'
+              ? 'video/mp4'
+              : 'application/octet-stream'
+        await tryDownload(rec, ext, mime)
+      }
+    } else if (msgtype === 'mixed') {
+      const mixed =
+        body['mixed'] && typeof body['mixed'] === 'object' && !Array.isArray(body['mixed'])
+          ? (body['mixed'] as Record<string, unknown>)
+          : null
+      const items = Array.isArray(mixed?.['msg_item']) ? (mixed['msg_item'] as Array<Record<string, unknown>>) : []
+      for (let idx = 0; idx < items.length; idx += 1) {
+        const item = items[idx]
+        if (item?.['msgtype'] === 'image' && item['image'] && typeof item['image'] === 'object') {
+          await tryDownload(item['image'] as Record<string, unknown>, 'jpg', 'image/jpeg', `_${idx}`)
+        }
+      }
+    }
+
+    return out
+  }
+
+  private sweepFrames(cache: Map<string, CachedFrame>): void {
+    const cutoff = Date.now() - FRAME_TTL_MS
+    for (const [k, v] of cache.entries()) {
+      if (v.cachedAt < cutoff) cache.delete(k)
+    }
+  }
+
+  private takeFreshFrame(
+    inst: ManagedWeComInstance,
+    chatId: string,
+    conversationId: string | null,
+  ): WeComWsFrame | null {
+    this.sweepFrames(inst.frameCache)
+    const exactKey = frameCacheKey(chatId, conversationId)
+    const exact = inst.frameCache.get(exactKey)
+    if (exact) {
+      inst.frameCache.delete(exactKey)
+      return exact.frame
+    }
+    if (!conversationId) {
+      const prefix = `${chatId}:`
+      for (const [k, v] of inst.frameCache.entries()) {
+        if (k.startsWith(prefix)) {
+          inst.frameCache.delete(k)
+          return v.frame
+        }
+      }
+    }
+    return null
+  }
+
+  resolveParticipant(participantId: string): string | null {
+    const target = participantId.trim()
+    for (const inst of this.instances.values()) {
+      const contact = inst.contacts.get(target)
+      if (contact) {
+        return `wecom:${inst.instanceId}:${contact.chatType}:${target}`
+      }
+    }
+    return null
+  }
+
+  recordReceived(participantId: string): void {
+    try {
+      const { instanceId, chatId } = parseWeComParticipant(participantId)
+      const inst = this.instances.get(instanceId)
+      const contact = inst?.contacts.get(chatId)
+      if (contact) contact.lastReceivedAt = new Date().toISOString()
+    } catch {
+      // ignore invalid participant_id
+    }
+  }
+
+  knownParticipantIds(): string[] {
+    const out: string[] = []
+    for (const inst of this.instances.values()) {
+      for (const [chatId, entry] of inst.contacts.entries()) {
+        out.push(`wecom:${inst.instanceId}:${entry.chatType}:${chatId}`)
+      }
+    }
+    return out
+  }
+
+  listConnections(): ConnectionSummary[] {
+    const out: ConnectionSummary[] = []
+    for (const inst of this.instances.values()) {
+      const active = this.started && inst.conn.isAuthenticated
+      for (const [chatId, entry] of inst.contacts.entries()) {
+        out.push({
+          participant_id: `wecom:${inst.instanceId}:${entry.chatType}:${chatId}`,
+          channel: this.name,
+          kind: `wecom:${entry.chatType}`,
+          active,
+          last_sent_at: entry.lastSentAt,
+          last_received_at: entry.lastReceivedAt,
+        })
+      }
+    }
+    return out
+  }
+
+  async send(message: OutboundChannelMessage): Promise<string> {
+    if (!message.content.trim() && !(message.attachments && message.attachments.length > 0)) {
+      throw new Error(tr('tool_result.communicate.message_empty'))
+    }
+    const { instanceId, chatType, chatId } = parseWeComParticipant(message.participant_id)
+    const inst = this.instances.get(instanceId)
+    if (!inst) {
+      throw new Error(
+        tr('tool_result.communicate.wecom_failed', {
+          error: `WeCom instance "${instanceId}" is not configured or disabled`,
+        }),
+      )
+    }
+
+    const convId = message.conversation_id ?? null
+    let frame =
+      chatType === 'single' || convId !== null
+        ? this.takeFreshFrame(inst, chatId, convId)
+        : null
+
+    const chunks = message.content ? splitWeComMarkdown(message.content) : []
+    for (const chunk of chunks) {
+      if (frame) {
+        await inst.conn.replyStream(frame, chunk, true)
+        frame = null
+      } else {
+        await inst.conn.sendMarkdown(chatId, chunk)
+      }
+    }
+
+    const nowIso = new Date().toISOString()
+    const contact = inst.contacts.get(chatId)
+    if (contact) {
+      contact.lastSentAt = nowIso
+    } else {
+      inst.contacts.set(chatId, { chatType, lastSentAt: nowIso, lastReceivedAt: null })
+      this.saveContacts(inst)
+    }
+    return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
+  }
+
+  status(): ChannelStatusSnapshot {
+    const accounts = Object.keys(this.configuredBots).length
+    const active = this.instances.size
+    const authenticated = [...this.instances.values()].filter((i) => i.conn.isAuthenticated).length
+    return {
+      name: this.name,
+      running: this.started && active > 0,
+      details: {
+        accounts,
+        active,
+        authenticated,
+        instances: [...this.instances.keys()],
+      },
+    }
+  }
+}
+
+function frameCacheKey(chatId: string, conversationId: string | null): string {
+  return `${chatId}:${conversationId ?? ''}`
+}
+
+function isBotConfigured(entry: WeComBotEntry | undefined): boolean {
+  return Boolean(
+    entry &&
+      entry.enabled !== false &&
+      String(entry.bot_id ?? '').trim() &&
+      String(entry.secret ?? '').trim(),
+  )
+}
+
+function normalizeBotMap(raw: Record<string, WeComBotEntry>): Record<string, WeComBotEntry> {
+  const out: Record<string, WeComBotEntry> = {}
+  for (const [id, entry] of Object.entries(raw)) {
+    const key = id.trim()
+    if (!key || !entry || typeof entry !== 'object') continue
+    out[key] = { ...entry }
+  }
+  return out
+}
+
+function extractFrameText(
+  body: Record<string, unknown>,
+  chattype: 'single' | 'group',
+  fromUserId: string,
+): string {
+  const msgtype = String(body['msgtype'] ?? '')
+  let raw = ''
+  if (msgtype === 'text') {
+    const rec = body['text'] as Record<string, unknown> | undefined
+    raw = String(rec?.['content'] ?? '')
+  } else if (msgtype === 'voice') {
+    const rec = body['voice'] as Record<string, unknown> | undefined
+    raw = String(rec?.['content'] ?? '')
+  } else if (msgtype === 'mixed') {
+    const rec = body['mixed'] as Record<string, unknown> | undefined
+    const items = Array.isArray(rec?.['msg_item'])
+      ? (rec['msg_item'] as Array<Record<string, unknown>>)
+      : []
+    const parts: string[] = []
+    for (const item of items) {
+      if (item?.['msgtype'] === 'text' && item['text'] && typeof item['text'] === 'object') {
+        const text = String((item['text'] as Record<string, unknown>)['content'] ?? '')
+        if (text) parts.push(text)
+      }
+    }
+    raw = parts.join('\n')
+  }
+  if (chattype === 'group' && fromUserId) {
+    return `[${fromUserId}] ${raw}`.trimEnd()
+  }
+  return raw
+}

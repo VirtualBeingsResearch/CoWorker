@@ -1,17 +1,24 @@
-import { randomBytes } from 'node:crypto'
+import { createCipheriv, randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
   ChannelRegistry,
+  decryptWeComFile,
   decryptWeixinMedia,
   encryptWeixinMedia,
   renderWeixinLoginQr,
+  splitWeComMarkdown,
   TelegramChannel,
   TelegramChannelManager,
   WeComChannel,
+  WeComChannelManager,
   WeixinChannel,
   type TelegramBotLike,
+  type WeComWebSocketLike,
 } from '../src/index.js'
 
 describe('@coworker/channels', () => {
@@ -80,6 +87,107 @@ describe('@coworker/channels', () => {
     await manager.send({ participant_id: 'tg:beta:20', content: 'hello beta' })
     expect(sent).toEqual([{ instanceId: 'beta', chatId: '20', text: 'hello beta' }])
     await manager.stop()
+  })
+
+  it('connects WeComChannelManager via native WebSocket protocol, replies via cached frame, falls back to proactive send, decrypts media, and reconfigures', async () => {
+    // 1) Test AES-256-CBC decryption (with 32-byte key + PKCS#7 padding) & markdown chunking
+    const aesKey = randomBytes(32)
+    const aesKeyB64 = aesKey.toString('base64').replace(/=+$/, '')
+    const cipher = createCipheriv('aes-256-cbc', aesKey, aesKey.subarray(0, 16))
+    const encrypted = Buffer.concat([cipher.update(Buffer.from('wecom-media-payload')), cipher.final()])
+    expect(decryptWeComFile(encrypted, aesKeyB64).toString('utf8')).toBe('wecom-media-payload')
+    expect(splitWeComMarkdown('a'.repeat(30), 12)).toEqual(['aaaaaaaaaaaa', 'aaaaaaaaaaaa', 'aaaaaa'])
+
+    // 2) Fake WebSocket server side for WeComChannelManager
+    class FakeWS implements WeComWebSocketLike {
+      readyState = 1
+      sentFrames: Array<Record<string, unknown>> = []
+      private readonly listeners = new Map<string, Array<(ev: never) => void>>()
+      addEventListener(type: string, listener: (ev: never) => void): void {
+        const list = this.listeners.get(type) ?? []
+        list.push(listener)
+        this.listeners.set(type, list)
+      }
+      emit(type: string, ev: unknown): void {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev as never)
+      }
+      send(data: string): void {
+        const frame = JSON.parse(data) as Record<string, unknown>
+        this.sentFrames.push(frame)
+        const headers = frame['headers'] as Record<string, unknown>
+        const reqId = String(headers?.['req_id'] ?? '')
+        const cmd = String(frame['cmd'] ?? '')
+        if (cmd === 'aibot_subscribe' || cmd === 'aibot_respond_msg' || cmd === 'aibot_send_msg' || cmd === 'ping') {
+          this.emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, errmsg: 'ok' }) })
+        }
+      }
+      close(code = 1000, reason = ''): void {
+        this.readyState = 3
+        this.emit('close', { code, reason })
+      }
+    }
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-wecom-mgr-'))
+    const sockets = new Map<string, FakeWS>()
+    try {
+      const mgr = new WeComChannelManager({
+        dataDir: tmpDir,
+        bots: {
+          corp1: { enabled: true, bot_id: 'bot_a', secret: 'sec_a' },
+        },
+        createWebSocket: (_url, instanceId) => {
+          const ws = new FakeWS()
+          sockets.set(instanceId, ws)
+          return ws
+        },
+      })
+
+      const inbound: Array<{ pid: string; conv: string | null; text: string }> = []
+      const ac = new AbortController()
+      await mgr.start((msg) => {
+        inbound.push({ pid: msg.participant_id, conv: msg.conversation_id ?? null, text: msg.content })
+      }, ac.signal)
+
+      const ws1 = sockets.get('corp1')!
+      ws1.emit('open', {})
+      expect(ws1.sentFrames[0]?.['cmd']).toBe('aibot_subscribe')
+      expect(mgr.status().details).toMatchObject({ accounts: 1, active: 1, authenticated: 1, instances: ['corp1'] })
+
+      // Simulate single inbound frame
+      ws1.emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'req-inbound-1' },
+          body: {
+            msgid: 'm1',
+            chattype: 'single',
+            from: { userid: 'zhangsan' },
+            msgtype: 'text',
+            text: { content: '你好企微' },
+          },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(inbound).toEqual([{ pid: 'wecom:corp1:single:zhangsan', conv: null, text: '你好企微' }])
+
+      // First reply consumes cached inbound frame -> aibot_respond_msg
+      await mgr.send({ participant_id: 'wecom:corp1:single:zhangsan', content: '收到，你好！' })
+      expect(ws1.sentFrames.at(-1)?.['cmd']).toBe('aibot_respond_msg')
+
+      // Second reply with no cached frame -> proactive aibot_send_msg
+      await mgr.send({ participant_id: 'wecom:corp1:single:zhangsan', content: '补充说明' })
+      expect(ws1.sentFrames.at(-1)?.['cmd']).toBe('aibot_send_msg')
+
+      // Hot reconfigure removes corp1 and starts corp2
+      await mgr.reconfigure({ corp2: { enabled: true, bot_id: 'bot_b', secret: 'sec_b' } })
+      expect(ws1.readyState).toBe(3)
+      const ws2 = sockets.get('corp2')!
+      ws2.emit('open', {})
+      expect(mgr.status().details).toMatchObject({ accounts: 1, active: 1, authenticated: 1, instances: ['corp2'] })
+      await mgr.stop()
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 
   it('wires TelegramChannel via grammy contract through ChannelRegistry', async () => {
