@@ -49,23 +49,23 @@ describe('@coworker/channels', () => {
     }
 
     const registry = new ChannelRegistry(
-      new ChannelAccessPolicy({ telegram: { allowlist: ['telegram:42'] } }),
+      new ChannelAccessPolicy({ telegram: { allowlist: ['tg:default:42'] } }),
     )
     registry.register(new TelegramChannel({ botToken: 'fake', createBot: () => fakeBot }))
 
     const received: string[] = []
     await registry.startAll(async (msg) => {
-      received.push(`${msg.participant_id}:${msg.content}`)
+      received.push(`${msg.participant_id}:${msg.conversation_id ?? 'null'}:${msg.content}`)
     })
 
     await handler!({ chat: { id: 42 }, from: { id: 42 }, message: { text: 'hello tg' } })
-    expect(received).toEqual(['telegram:42:hello tg'])
+    expect(received).toEqual(['tg:default:42:null:hello tg'])
 
     await expect(
       handler!({ chat: { id: 99 }, from: { id: 99 }, message: { text: 'blocked' } }),
     ).rejects.toThrow(ChannelAccessDeniedError)
 
-    await registry.send('telegram', { participant_id: 'telegram:42', content: 'reply tg' })
+    await registry.send('telegram', { participant_id: 'tg:default:42', content: 'reply tg' })
     expect(sent).toEqual([{ chatId: '42', text: 'reply tg' }])
     await registry.stopAll()
   })
@@ -102,27 +102,29 @@ describe('@coworker/channels', () => {
       wecomInbound.push(`${m.participant_id}:${m.content}`)
     }, ac.signal)
     onWeComMsg!({ senderId: 'u1', text: 'hi wecom' })
-    expect(wecomInbound).toEqual(['wecom:u1:hi wecom'])
-    await wecom.send({ participant_id: 'wecom:u1', content: 'pong' })
+    expect(wecomInbound).toEqual(['wecom:default:single:u1:hi wecom'])
+    await wecom.send({ participant_id: 'wecom:default:single:u1', content: 'pong' })
     expect(wecomSent).toEqual(['u1:pong'])
     await wecom.stop()
 
-    const weixinCalls: string[] = []
+    const weixinBodies: Array<Record<string, unknown>> = []
     const weixin = new WeixinChannel({
       baseUrl: 'https://ilink.local',
       botToken: 'wx-token',
-      fetchImpl: async (input) => {
+      fetchImpl: async (input, init) => {
         const url = String(input)
-        weixinCalls.push(url)
         if (url.endsWith('/getupdates')) {
           return new Response(
             JSON.stringify({
               get_updates_buf: 'cursor-2',
-              msgs: [{ from_user_id: 'wx-u1', content: 'hi weixin' }],
+              msgs: [
+                { from_user_id: 'wx-u1', content: 'hi weixin', context_token: 'ctx-tok-99' },
+              ],
             }),
             { status: 200 },
           )
         }
+        weixinBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
         return new Response(JSON.stringify({ ok: true }), { status: 200 })
       },
     })
@@ -131,8 +133,10 @@ describe('@coworker/channels', () => {
       wxInbound.push(`${m.participant_id}:${m.content}`)
     })
     expect(count).toBe(1)
-    expect(wxInbound).toEqual(['weixin:wx-u1:hi weixin'])
-    await weixin.send({ participant_id: 'weixin:wx-u1', content: 'reply wx' })
-    expect(weixinCalls.some((u) => u.endsWith('/sendmessage'))).toBe(true)
+    expect(wxInbound).toEqual(['weixin:default:hi weixin'])
+    await weixin.send({ participant_id: 'weixin:default', content: 'reply wx' })
+    expect(weixinBodies).toEqual([
+      { to_user_id: 'wx-u1', content: 'reply wx', context_token: 'ctx-tok-99' },
+    ])
   })
 })

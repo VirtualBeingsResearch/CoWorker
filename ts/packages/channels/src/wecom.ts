@@ -1,29 +1,85 @@
+import { tr, type ConnectionSummary } from '@coworker/core'
 import type {
   ChannelAdapter,
+  ChannelCapabilities,
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
 } from './types.js'
 
 export interface WeComSdkClientLike {
-  connect(onMessage: (event: { senderId: string; chatId?: string; text: string }) => void): Promise<void> | void
+  connect(
+    onMessage: (event: {
+      senderId: string
+      chatId?: string
+      chatType?: 'single' | 'group'
+      conversationId?: string | null
+      text: string
+    }) => void,
+  ): Promise<void> | void
   disconnect(): Promise<void> | void
-  sendText(targetId: string, text: string): Promise<void>
+  sendText(targetId: string, text: string, conversationId?: string | null): Promise<void>
 }
 
 export interface WeComChannelOptions {
+  instanceId?: string
   createClient: () => WeComSdkClientLike
 }
 
+interface WeComContact {
+  participantId: string
+  targetId: string
+  chatType: 'single' | 'group'
+  lastSentAt: string | null
+  lastReceivedAt: string | null
+}
+
 /**
- * WeCom AI Bot channel adapter with clean SDK injection boundary.
+ * WeCom AI Bot channel adapter aligned with Python's
+ * `wecom:{instance}:single|group:{id}` participant ID convention.
  */
 export class WeComChannel implements ChannelAdapter {
   readonly name = 'wecom'
+  readonly participantPrefix = 'wecom:'
+  readonly instanceId: string
   private client: WeComSdkClientLike | null = null
   private running = false
+  private readonly contacts = new Map<string, WeComContact>()
 
-  constructor(private readonly options: WeComChannelOptions) {}
+  constructor(private readonly options: WeComChannelOptions) {
+    this.instanceId = options.instanceId?.trim() || 'default'
+  }
+
+  capabilitiesFor(): ChannelCapabilities {
+    return {
+      conversation_id: true,
+      attachments: true,
+      extra: false,
+      progress: true,
+    }
+  }
+
+  agentInstructions(): string {
+    return tr('prompt.channel.wecom')
+  }
+
+  resolveParticipant(participantId: string): string | null {
+    for (const c of this.contacts.values()) {
+      if (c.targetId === participantId) return c.participantId
+    }
+    return null
+  }
+
+  listConnections(): ConnectionSummary[] {
+    return [...this.contacts.values()].map((c) => ({
+      participant_id: c.participantId,
+      channel: this.name,
+      kind: `wecom:${c.chatType}`,
+      active: this.running,
+      last_sent_at: c.lastSentAt,
+      last_received_at: c.lastReceivedAt,
+    }))
+  }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
     const client = this.options.createClient()
@@ -37,10 +93,27 @@ export class WeComChannel implements ChannelAdapter {
       { once: true },
     )
     await client.connect((evt) => {
+      const isGroup = evt.chatType === 'group' || Boolean(evt.chatId && evt.chatId !== evt.senderId)
+      const chatType: 'single' | 'group' = isGroup ? 'group' : 'single'
+      const targetId = isGroup ? (evt.chatId ?? evt.senderId) : evt.senderId
+      const participantId = `wecom:${this.instanceId}:${chatType}:${targetId}`
+      const now = new Date().toISOString()
+      const existing = this.contacts.get(participantId)
+      if (existing) {
+        existing.lastReceivedAt = now
+      } else {
+        this.contacts.set(participantId, {
+          participantId,
+          targetId,
+          chatType,
+          lastSentAt: null,
+          lastReceivedAt: now,
+        })
+      }
       void onInbound({
         channel: this.name,
-        participant_id: `wecom:${evt.senderId}`,
-        conversation_id: evt.chatId ?? evt.senderId,
+        participant_id: participantId,
+        conversation_id: evt.conversationId ?? null,
         content: evt.text,
       })
     })
@@ -53,13 +126,32 @@ export class WeComChannel implements ChannelAdapter {
     this.client = null
   }
 
-  async send(message: OutboundChannelMessage): Promise<void> {
+  private parseTarget(participantId: string): string {
+    if (participantId.startsWith('wecom:')) {
+      const parts = participantId.split(':')
+      // Canonical: wecom:{instance}:single|group:{targetId}
+      if (parts.length >= 4 && (parts[2] === 'single' || parts[2] === 'group')) {
+        return parts.slice(3).join(':')
+      }
+      // Legacy fallback: wecom:{targetId}
+      return parts.slice(1).join(':')
+    }
+    return participantId
+  }
+
+  async send(message: OutboundChannelMessage): Promise<string> {
     if (!this.client) throw new Error('WeComChannel is not started')
-    const target = message.participant_id.replace(/^wecom:/, '')
-    await this.client.sendText(target, message.content)
+    const target = this.parseTarget(message.participant_id)
+    await this.client.sendText(target, message.content, message.conversation_id)
+    const now = new Date().toISOString()
+    const existing = this.contacts.get(message.participant_id)
+    if (existing) {
+      existing.lastSentAt = now
+    }
+    return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
   }
 
   status(): ChannelStatusSnapshot {
-    return { name: this.name, running: this.running }
+    return { name: this.name, running: this.running, details: { instance_id: this.instanceId } }
   }
 }

@@ -1,3 +1,4 @@
+import { tr } from '@coworker/i18n'
 import type { Tool } from './registry.js'
 
 export interface CommunicateDispatchRequest {
@@ -11,7 +12,11 @@ export interface CommunicateDispatchRequest {
 export interface ConnectionSummary {
   participant_id: string
   channel: string
+  kind?: string
+  display_name?: string
   active: boolean
+  last_sent_at?: string | null
+  last_received_at?: string | null
 }
 
 export interface CommunicateDispatcher {
@@ -20,44 +25,79 @@ export interface CommunicateDispatcher {
 }
 
 /**
- * Core CoWorker external communication tools (`communicate` and `list_connections`).
- * External replies must go explicitly through `communicate`; plain assistant text
- * remains internal monologue/thinking.
+ * Core CoWorker external communication tools (`communicate` and `list_connections`)
+ * aligned with Python `src/coworker/tools/communicate_tool.py`:
+ * - `message` is optional (supports attachment-only or `extra`-only control calls)
+ * - Full `attachments` item schema (`type`, `filename`, `media_type`, `path`)
+ * - `list_connections` grouped by channel with localized activity lines
  */
 export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[] {
   const communicateTool: Tool = {
     definition: {
       name: 'communicate',
       description:
-        '向指定通信对象发送消息。participant_id 表示对象；conversation_id 表示同一对象下的某段会话。你的普通文本输出是内心思考，只有调用此工具才会真正发给对方。',
+        '向指定通信对象发送消息。participant_id 表示对象；conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。',
       parameters: {
         type: 'object',
         properties: {
-          participant_id: { type: 'string', description: '接收方的 ID（例如 telegram:12345）' },
+          participant_id: { type: 'string', description: '接收方的 ID' },
           message: { type: 'string', description: '要发送的消息内容' },
-          conversation_id: { type: 'string', description: '同一 participant_id 下的会话 ID' },
+          conversation_id: {
+            type: 'string',
+            description: '同一 participant_id 下的会话 ID。',
+          },
           attachments: {
             type: 'array',
-            description: '可选附件列表',
-            items: { type: 'object' },
+            description: '可选附件；具体支持情况由目标信道决定。',
+            items: {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  description: '附件类型：image / file',
+                  enum: ['image', 'file'],
+                },
+                filename: {
+                  type: 'string',
+                  description: '可选展示文件名；默认使用 path 的文件名',
+                },
+                media_type: {
+                  type: 'string',
+                  description: '可选 MIME 类型；默认按文件扩展名推断',
+                },
+                path: {
+                  type: 'string',
+                  description: '本地文件绝对或相对路径',
+                },
+              },
+              required: ['path'],
+            },
           },
           extra: {
             type: 'object',
-            description: '可选信道扩展参数',
+            description: '低频信道扩展；具体白名单由目标信道决定。',
           },
         },
-        required: ['participant_id', 'message'],
+        required: ['participant_id'],
       },
     },
     async execute(args) {
       const participantId = String(args['participant_id'] ?? '').trim()
       if (!participantId) throw new Error('participant_id is required')
-      const message = String(args['message'] ?? '')
+      const message = typeof args['message'] === 'string' ? args['message'] : ''
       const conversationId =
-        typeof args['conversation_id'] === 'string' ? args['conversation_id'] : null
+        typeof args['conversation_id'] === 'string' && args['conversation_id'].trim()
+          ? args['conversation_id']
+          : null
       const attachments = Array.isArray(args['attachments'])
         ? (args['attachments'] as Array<Record<string, unknown>>)
         : undefined
+      if (
+        args['extra'] !== undefined &&
+        (typeof args['extra'] !== 'object' || args['extra'] === null || Array.isArray(args['extra']))
+      ) {
+        throw new Error(tr('tool_result.communicate.extra_object'))
+      }
       const extra =
         args['extra'] && typeof args['extra'] === 'object' && !Array.isArray(args['extra'])
           ? (args['extra'] as Record<string, unknown>)
@@ -75,16 +115,46 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
   const listConnectionsTool: Tool = {
     definition: {
       name: 'list_connections',
-      description: '列出当前可用的外部通信连接与最近互动的通信对象。',
+      description: '列出所有信道的在线连接与已知通信对象（WS/SSE 在线流、企微群聊/用户、Telegram、微信、OpenAI、Desktop actor）',
       parameters: {
         type: 'object',
         properties: {},
+        required: [],
       },
     },
     async execute() {
-      const list = dispatcher.listConnections()
-      if (list.length === 0) return '当前没有活跃连接。'
-      return JSON.stringify(list, null, 2)
+      const infos = dispatcher.listConnections()
+      if (infos.length === 0) {
+        return tr('tool_result.communicate.no_connections')
+      }
+      const byChannel = new Map<string, ConnectionSummary[]>()
+      for (const info of infos) {
+        const list = byChannel.get(info.channel) ?? []
+        list.push(info)
+        byChannel.set(info.channel, list)
+      }
+      const lines: string[] = []
+      for (const channel of [...byChannel.keys()].sort()) {
+        lines.push(`${channel}:`)
+        const items = [...(byChannel.get(channel) ?? [])].sort((a, b) =>
+          a.participant_id.localeCompare(b.participant_id),
+        )
+        for (const info of items) {
+          const activity = tr('tool_result.communicate.connection_activity', {
+            sent: info.last_sent_at || tr('tool_result.communicate.connection_none'),
+            received: info.last_received_at || tr('tool_result.communicate.connection_none'),
+          })
+          const displayName = info.display_name ? ` (${info.display_name})` : ''
+          lines.push(
+            tr('tool_result.communicate.connection_line', {
+              participant: info.participant_id,
+              activity,
+              display_name: displayName,
+            }),
+          )
+        }
+      }
+      return lines.join('\n')
     },
   }
 

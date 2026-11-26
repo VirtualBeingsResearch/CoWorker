@@ -70,7 +70,118 @@ export function createFileTools(workspaceRoot: string): Tool[] {
     },
   }
 
-  return [readFileTool, writeFileTool, listDirTool]
+  const findFilesTool: Tool = {
+    definition: {
+      name: 'find_files',
+      description: 'Recursively find files matching a substring or glob-like pattern inside the workspace.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: 'Filename substring or wildcard pattern (e.g. *.ts)' },
+          path: { type: 'string', default: '.' },
+          max_results: { type: 'integer', default: 100 },
+        },
+        required: ['pattern'],
+      },
+    },
+    async execute(args) {
+      const rel = String(args['path'] ?? '.')
+      const pattern = String(args['pattern'] ?? '').trim()
+      const maxResults = typeof args['max_results'] === 'number' ? Math.max(1, args['max_results']) : 100
+      const base = resolveInside(workspaceRoot, rel)
+      const regex = new RegExp(
+        pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.'),
+        'i',
+      )
+      const matches: string[] = []
+      const walk = async (dir: string) => {
+        if (matches.length >= maxResults) return
+        const entries = await fs.readdir(dir, { withFileTypes: true })
+        for (const e of entries) {
+          if (matches.length >= maxResults) return
+          if (e.name === 'node_modules' || e.name === '.git') continue
+          const full = path.join(dir, e.name)
+          const relPath = path.relative(workspaceRoot, full).replace(/\\/g, '/')
+          if (e.isDirectory()) {
+            await walk(full)
+          } else if (regex.test(e.name) || regex.test(relPath)) {
+            matches.push(relPath)
+          }
+        }
+      }
+      await walk(base)
+      return matches.length > 0 ? matches.join('\n') : 'No matching files found.'
+    },
+  }
+
+  const grepFilesTool: Tool = {
+    definition: {
+      name: 'grep_files',
+      description: 'Search text lines matching a regex pattern across files inside the workspace.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: 'Regular expression pattern' },
+          path: { type: 'string', default: '.' },
+          file_pattern: { type: 'string', description: 'Optional filename wildcard (e.g. *.ts)' },
+          max_matches: { type: 'integer', default: 50 },
+        },
+        required: ['pattern'],
+      },
+    },
+    async execute(args) {
+      const rel = String(args['path'] ?? '.')
+      const rawPattern = String(args['pattern'] ?? '')
+      let re: RegExp
+      try {
+        re = new RegExp(rawPattern)
+      } catch (err) {
+        throw new Error(`Invalid regex: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      const filePat = typeof args['file_pattern'] === 'string' ? args['file_pattern'].trim() : ''
+      const fileRe = filePat
+        ? new RegExp(
+            `^${filePat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`,
+            'i',
+          )
+        : null
+      const maxMatches = typeof args['max_matches'] === 'number' ? Math.max(1, args['max_matches']) : 50
+      const base = resolveInside(workspaceRoot, rel)
+      const hits: string[] = []
+      const walk = async (dir: string) => {
+        if (hits.length >= maxMatches) return
+        const entries = await fs.readdir(dir, { withFileTypes: true })
+        for (const e of entries) {
+          if (hits.length >= maxMatches) return
+          if (e.name === 'node_modules' || e.name === '.git') continue
+          const full = path.join(dir, e.name)
+          if (e.isDirectory()) {
+            await walk(full)
+          } else {
+            if (fileRe && !fileRe.test(e.name)) continue
+            try {
+              const content = await fs.readFile(full, 'utf8')
+              const relPath = path.relative(workspaceRoot, full).replace(/\\/g, '/')
+              const lines = content.split(/\r?\n/)
+              for (let i = 0; i < lines.length; i += 1) {
+                if (hits.length >= maxMatches) break
+                const line = lines[i] ?? ''
+                if (re.test(line)) {
+                  hits.push(`${relPath}:${i + 1}: ${line.slice(0, 200)}`)
+                }
+              }
+            } catch {
+              // ignore binary/unreadable files
+            }
+          }
+        }
+      }
+      await walk(base)
+      return hits.length > 0 ? hits.join('\n') : 'No matches found.'
+    },
+  }
+
+  return [readFileTool, writeFileTool, listDirTool, findFilesTool, grepFilesTool]
 }
 
 export function createMemoryTools(memory: MemoryEngine): Tool[] {

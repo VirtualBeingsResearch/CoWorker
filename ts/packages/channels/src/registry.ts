@@ -1,14 +1,88 @@
+import {
+  tr,
+  type CommunicateDispatchRequest,
+  type ConnectionSummary,
+} from '@coworker/core'
 import { ChannelAccessPolicy } from './access.js'
-import type {
-  ChannelAdapter,
-  ChannelStatusSnapshot,
-  InboundHandler,
-  OutboundChannelMessage,
+import {
+  DEFAULT_CAPABILITIES,
+  filterOutboundByCapabilities,
+  type ChannelAdapter,
+  type ChannelStatusSnapshot,
+  type InboundHandler,
+  type OutboundChannelMessage,
 } from './types.js'
+
+const PARTICIPANT_SUGGESTION_DISTANCE = 4
+
+function boundedEditDistance(left: string, right: string, limit: number): number | null {
+  if (Math.abs(left.length - right.length) > limit) return null
+  let a = left
+  let b = right
+  if (a.length > b.length) {
+    a = right
+    b = left
+  }
+  let previous = Array.from({ length: a.length + 1 }, (_, i) => i)
+  for (let r = 1; r <= b.length; r += 1) {
+    const current: number[] = [r]
+    let rowMin = r
+    for (let l = 1; l <= a.length; l += 1) {
+      const cost = Math.min(
+        (current[l - 1] ?? 0) + 1,
+        (previous[l] ?? 0) + 1,
+        (previous[l - 1] ?? 0) + (a[l - 1] === b[r - 1] ? 0 : 1),
+      )
+      current.push(cost)
+      if (cost < rowMin) rowMin = cost
+    }
+    if (rowMin > limit) return null
+    previous = current
+  }
+  const dist = previous[a.length] ?? limit + 1
+  return dist <= limit ? dist : null
+}
+
+function idAliases(participantId: string): Set<string> {
+  const aliases = new Set([participantId])
+  const lastColon = participantId.lastIndexOf(':')
+  if (lastColon >= 0) {
+    aliases.add(participantId.slice(lastColon + 1))
+  }
+  return aliases
+}
+
+function similarParticipantIds(participantId: string, knownIds: string[]): string[] {
+  const reqAliases = idAliases(participantId)
+  const exact = knownIds.filter((id) => {
+    for (const a of idAliases(id)) {
+      if (reqAliases.has(a)) return true
+    }
+    return false
+  })
+  if (exact.length > 0) return exact
+
+  const ranked: Array<{ dist: number; id: string }> = []
+  for (const id of knownIds) {
+    let best: number | null = null
+    for (const alias of idAliases(id)) {
+      const d = boundedEditDistance(participantId, alias, PARTICIPANT_SUGGESTION_DISTANCE)
+      if (d !== null && (best === null || d < best)) {
+        best = d
+      }
+    }
+    if (best !== null) {
+      ranked.push({ dist: best, id })
+    }
+  }
+  ranked.sort((x, y) => x.dist - y.dist || x.id.localeCompare(y.id))
+  return ranked.map((r) => r.id)
+}
 
 export class ChannelRegistry {
   private readonly adapters = new Map<string, ChannelAdapter>()
   private readonly controllers = new Map<string, AbortController>()
+  private fallbackAdapter: ChannelAdapter | null = null
   readonly access: ChannelAccessPolicy
 
   constructor(access = new ChannelAccessPolicy()) {
@@ -17,6 +91,9 @@ export class ChannelRegistry {
 
   register(adapter: ChannelAdapter): void {
     this.adapters.set(adapter.name, adapter)
+    if (adapter.participantPrefix === '') {
+      this.fallbackAdapter = adapter
+    }
   }
 
   get(name: string): ChannelAdapter | undefined {
@@ -27,22 +104,176 @@ export class ChannelRegistry {
     return [...this.adapters.values()].map((a) => a.status())
   }
 
+  agentInstructions(): string[] {
+    const out: string[] = []
+    for (const adapter of this.adapters.values()) {
+      const text = adapter.agentInstructions?.().trim()
+      if (text) out.push(text)
+    }
+    return out
+  }
+
+  listConnections(): ConnectionSummary[] {
+    const out: ConnectionSummary[] = []
+    for (const adapter of this.adapters.values()) {
+      const list = adapter.listConnections?.() ?? []
+      for (const conn of list) {
+        if (this.access.isAllowed(adapter.name, conn.participant_id)) {
+          out.push(conn)
+        }
+      }
+    }
+    return out
+  }
+
+  resolveParticipant(participantId: string): {
+    canonical: string
+    adapter: ChannelAdapter | null
+  } {
+    // 1. Longest prefix match
+    let matched: ChannelAdapter | null = null
+    for (const adapter of this.adapters.values()) {
+      const prefix = adapter.participantPrefix
+      if (prefix && participantId.startsWith(prefix)) {
+        if (!matched || prefix.length > (matched.participantPrefix?.length ?? 0)) {
+          matched = adapter
+        }
+      }
+    }
+    if (matched) {
+      return { canonical: participantId, adapter: matched }
+    }
+
+    // 2. Shorthand resolution across channels
+    const resolved = new Map<ChannelAdapter, string>()
+    for (const adapter of this.adapters.values()) {
+      const canonical = adapter.resolveParticipant?.(participantId)
+      if (canonical) {
+        resolved.set(adapter, canonical)
+      }
+    }
+    if (resolved.size === 1) {
+      const entry = resolved.entries().next().value
+      if (entry) return { canonical: entry[1], adapter: entry[0] }
+    }
+    if (resolved.size > 1) {
+      const options = [...resolved.entries()]
+        .map(([ch, id]) =>
+          tr('tool_result.communicate.option', {
+            id,
+            prefix: ch.participantPrefix || ch.name,
+          }),
+        )
+        .join('\n')
+      throw new Error(
+        tr('tool_result.communicate.ambiguous', {
+          participant: participantId,
+          options,
+        }),
+      )
+    }
+
+    return { canonical: participantId, adapter: null }
+  }
+
+  /**
+   * Unified `communicate` dispatch matching Python's `ChannelRegistry.send()`:
+   * prefix/shorthand resolution, known-participant Levenshtein hints, access policy,
+   * and capability filtering with omitted-field notices.
+   */
+  async dispatch(request: CommunicateDispatchRequest): Promise<string> {
+    const { canonical, adapter } = this.resolveParticipant(request.participant_id)
+    const target = adapter ?? this.fallbackAdapter
+    if (!target) {
+      throw new Error(
+        tr('tool_result.communicate.no_channel', { participant: request.participant_id }),
+      )
+    }
+
+    if (target.requiresKnownParticipant) {
+      const knownSet = new Set<string>()
+      for (const ch of this.adapters.values()) {
+        for (const id of ch.knownParticipantIds?.() ?? []) {
+          if (id) knownSet.add(id)
+        }
+        for (const conn of ch.listConnections?.() ?? []) {
+          if (conn.participant_id) knownSet.add(conn.participant_id)
+        }
+      }
+      if (!knownSet.has(canonical)) {
+        const knownIds = [...knownSet].sort()
+        const suggestions = similarParticipantIds(request.participant_id, knownIds)
+        if (suggestions.length > 0) {
+          throw new Error(
+            tr('tool_result.communicate.participant_similar', {
+              participant: request.participant_id,
+              max_distance: PARTICIPANT_SUGGESTION_DISTANCE,
+              options: suggestions.map((id) => `  - ${id}`).join('\n'),
+            }),
+          )
+        }
+        throw new Error(
+          tr('tool_result.communicate.participant_unknown', {
+            participant: request.participant_id,
+          }),
+        )
+      }
+    }
+
+    if (!this.access.isAllowed(target.name, canonical)) {
+      throw new Error(
+        tr('tool_result.communicate.channel_access_denied', {
+          channel: target.name,
+          participant: canonical,
+        }),
+      )
+    }
+
+    const caps = target.capabilitiesFor?.(canonical) ?? DEFAULT_CAPABILITIES
+    const outboundRaw: OutboundChannelMessage = {
+      participant_id: canonical,
+      conversation_id: request.conversation_id ?? null,
+      content: request.message,
+      attachments: request.attachments,
+      extra: request.extra,
+    }
+    const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
+    const res = await target.send(filtered)
+    const baseText =
+      typeof res === 'string' && res
+        ? res
+        : `Message sent to ${canonical} via ${target.name}.`
+
+    if (omitted.length === 0) return baseText
+    const onlyMessage =
+      Boolean(filtered.content) &&
+      !filtered.conversation_id &&
+      !(filtered.attachments && filtered.attachments.length > 0) &&
+      !(filtered.extra && Object.keys(filtered.extra).length > 0)
+    const noticeKey = onlyMessage
+      ? 'tool_result.communicate.unsupported_message_only'
+      : 'tool_result.communicate.unsupported_omitted'
+    const notice = tr(noticeKey, { fields: omitted.join(', ') })
+    return `${baseText}\n${notice}`
+  }
+
   async startAll(onInbound: InboundHandler): Promise<void> {
     for (const adapter of this.adapters.values()) {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
       await adapter.start(async (msg) => {
         this.access.assertAllowed(msg.channel, msg.participant_id)
+        adapter.recordReceived?.(msg.participant_id)
         await onInbound(msg)
       }, controller.signal)
     }
   }
 
-  async send(channelName: string, message: OutboundChannelMessage): Promise<void> {
+  async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
     const adapter = this.adapters.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
     this.access.assertAllowed(channelName, message.participant_id)
-    await adapter.send(message)
+    return adapter.send(message)
   }
 
   async stopAll(): Promise<void> {

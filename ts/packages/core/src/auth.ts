@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-export const PRIMARY_TOKEN_NAME = 'primary'
+export const PRIMARY_TOKEN_NAME = 'api'
 
 function digest(value: string): Buffer {
   return createHash('sha256').update(value, 'utf8').digest()

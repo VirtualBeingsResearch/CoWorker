@@ -48,11 +48,15 @@ describe('@coworker/core', () => {
     expect(registry.matches('Bearer rotated-token')).toBe(true)
   })
 
-  it('runs a full AgentRuntime step with SQLite memory recall and MockLLMProvider', async () => {
+  it('runs a full AgentRuntime step with SQLite memory recall (as user message, preserving system prompt cache) and MockLLMProvider', async () => {
     const store = new SqliteMemoryStore(':memory:')
     const brain = new Brain()
+    let capturedSystemPrompt = ''
     brain.registerProvider(
-      new MockLLMProvider('mock', 'mock-1', (req) => `recalled: ${req.systemPrompt ?? ''}`),
+      new MockLLMProvider('mock', 'mock-1', (req) => {
+        capturedSystemPrompt = req.systemPrompt ?? ''
+        return `recalled: ${req.messages.map((m) => String(m.content)).join('\n')}`
+      }),
     )
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder(), extractor: brain })
     await memory.init()
@@ -67,6 +71,8 @@ describe('@coworker/core', () => {
     })
     const reply = await runtime.stepOnce()
     expect(reply).toContain('Guangzhou')
+    expect(capturedSystemPrompt).not.toContain('Guangzhou')
+    expect(runtime.shortTerm.all().some((m) => m.source === 'auto_recall')).toBe(true)
     expect(runtime.state.cycle_count).toBe(1)
     await memory.close()
   })
@@ -200,21 +206,23 @@ describe('@coworker/core', () => {
     const runtime = new AgentRuntime({ brain, memory, tools })
 
     runtime.enqueue({
-      sender_id: 'telegram:42',
+      sender_id: 'tg:default:42',
       content: '在吗？',
       conversation_id: 'chat-42',
-      source: 'rest',
+      source: 'telegram',
     })
     await runtime.stepOnce()
     expect(sent).toHaveLength(0)
-    expect(seenUserContents[0]).toContain('[来自 telegram:42 | conversation_id=chat-42]')
+    expect(seenUserContents[0]).toMatch(/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} .+\] \[来自Telegram\]\[tg:default:42\]\[conversation:chat-42\]的消息:\n在吗？$/)
+    // No tool call -> loop.tool_required system_reminder injected
+    expect(runtime.shortTerm.all().some((m) => m.source === 'system_reminder')).toBe(true)
 
     // Turn 2: model calls communicate -> exactly 1 external message sent, monologue not leaked
     runtime.enqueue({
-      sender_id: 'telegram:42',
+      sender_id: 'tg:default:42',
       content: '请回复我',
       conversation_id: 'chat-42',
-      source: 'rest',
+      source: 'telegram',
     })
     await runtime.stepOnce()
     expect(sent).toHaveLength(1)
@@ -226,6 +234,7 @@ describe('@coworker/core', () => {
 
     const listRes = await tools.invoke('tc-list', 'list_connections', {})
     expect(listRes.is_error).toBe(false)
+    expect(listRes.content).toContain('telegram:')
     expect(listRes.content).toContain('telegram:42')
 
     runtime.close()

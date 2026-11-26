@@ -1,24 +1,43 @@
+import path from 'node:path'
 import type { MemoryEngine } from '@coworker/memory'
-import type { Brain } from './brain.js'
+import { tr } from '@coworker/i18n'
+import { ModelCallSuspendedError, type Brain } from './brain.js'
+import { InboxWatcher } from './inboxWatcher.js'
+import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
+import type { PersonStore } from './persona.js'
 import { ShortTermMemory } from './shortTerm.js'
-import type { SystemPromptBuilder } from './systemPrompt.js'
+import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
+import type { TaskStore } from './taskStore.js'
+import type { AlarmStore } from './tools/alarmTools.js'
 import { ToolRegistry } from './tools/registry.js'
+import type { UsageStatsStore } from './usageStats.js'
+
+const MAX_CONSECUTIVE_ERRORS = 5
+const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
+const TASK_BOARD_PIN_ID = 'task_board'
+const TASK_BOARD_MAX_TASKS = 20
 
 export interface AgentState {
   is_running: boolean
   is_sleeping: boolean
+  paused: boolean
+  passive_mode: boolean
+  tick: boolean
+  idle_sleep_seconds: number
   current_provider: string
   current_model: string
   cycle_count: number
   setup_mode: boolean
+  restart_requested: boolean
 }
 
 export interface QueuedInboundMessage {
   sender_id: string
   content: string
   conversation_id: string | null
-  source: 'rest' | 'desktop' | 'system'
+  source: string
   received_at: string
+  attachments?: IncomingEvent['attachments']
   raw?: Record<string, unknown>
 }
 
@@ -28,9 +47,23 @@ export interface AgentRuntimeOptions {
   tools?: ToolRegistry
   systemPromptBuilder?: SystemPromptBuilder
   shortTermDbPath?: string
+  shortTermMaxTokens?: number
   identityName?: string
   setupMode?: boolean
   maxToolRounds?: number
+  inboxBatchMax?: number
+  idleSleepSeconds?: number
+  passiveMode?: boolean
+  tick?: boolean
+  autoRecallEnabled?: boolean
+  autoRecallLimit?: number
+  enforceToolRequired?: boolean
+  alarms?: AlarmStore
+  tasks?: TaskStore
+  persons?: PersonStore
+  usageStats?: UsageStatsStore
+  backupDir?: string
+  subconsciousIntervalCycles?: number
 }
 
 export class AgentRuntime {
@@ -39,112 +72,591 @@ export class AgentRuntime {
   readonly tools: ToolRegistry
   readonly systemPromptBuilder: SystemPromptBuilder | null
   readonly shortTerm: ShortTermMemory
-  readonly inbox: QueuedInboundMessage[] = []
+  readonly inboxWatcher: InboxWatcher
   readonly identity: { name: string }
   readonly state: AgentState
+  readonly alarms: AlarmStore | null
+  readonly tasks: TaskStore | null
+  readonly persons: PersonStore | null
+  readonly usageStats: UsageStatsStore | null
+
   private readonly maxToolRounds: number
+  private readonly inboxBatchMax: number
+  private readonly autoRecallEnabled: boolean
+  private readonly autoRecallLimit: number
+  private readonly enforceToolRequiredOption: boolean | undefined
+  private readonly backupDir: string | null
+  private readonly subconsciousIntervalCycles: number
+
+  private lastCompressGeneration = 0
+  private consecutiveErrors = 0
+  private consecutiveNoToolResponses = 0
+  private serializeChain: Promise<unknown> = Promise.resolve()
+  private loopAbort: AbortController | null = null
+  private loopPromise: Promise<void> | null = null
+  private alarmTimer: NodeJS.Timeout | null = null
+  private resumeResolvers = new Set<() => void>()
+  private unsubscribeBrainUsage: (() => void) | null = null
 
   constructor(options: AgentRuntimeOptions) {
     this.brain = options.brain
     this.memory = options.memory
     this.tools = options.tools ?? new ToolRegistry()
     this.systemPromptBuilder = options.systemPromptBuilder ?? null
-    this.shortTerm = new ShortTermMemory(options.shortTermDbPath)
+    this.shortTerm = new ShortTermMemory(options.shortTermDbPath, {
+      maxTokens: options.shortTermMaxTokens,
+    })
+    this.shortTerm.cleanupIncompleteToolCalls()
+    this.lastCompressGeneration = this.shortTerm.compressGeneration
+    this.inboxWatcher = new InboxWatcher()
     this.identity = { name: options.identityName ?? '' }
+    this.alarms = options.alarms ?? null
+    this.tasks = options.tasks ?? null
+    this.persons = options.persons ?? null
+    this.usageStats = options.usageStats ?? null
     this.maxToolRounds = options.maxToolRounds ?? 8
+    this.inboxBatchMax = options.inboxBatchMax ?? 10
+    this.autoRecallEnabled = options.autoRecallEnabled ?? true
+    this.autoRecallLimit = options.autoRecallLimit ?? 5
+    this.enforceToolRequiredOption = options.enforceToolRequired
+    this.backupDir = options.backupDir ?? null
+    this.subconsciousIntervalCycles = options.subconsciousIntervalCycles ?? 0
+
     this.state = {
       is_running: true,
       is_sleeping: false,
+      paused: false,
+      passive_mode: options.passiveMode ?? false,
+      tick: options.tick ?? true,
+      idle_sleep_seconds: options.idleSleepSeconds ?? 30,
       current_provider: options.brain.currentProvider,
       current_model: options.brain.currentModel,
       cycle_count: 0,
       setup_mode: options.setupMode ?? false,
+      restart_requested: false,
     }
+
+    if (this.usageStats) {
+      this.unsubscribeBrainUsage = this.brain.onUsage((evt) => {
+        this.usageStats?.recordLlmCall({
+          scope: evt.scope,
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          durationMs: evt.durationMs,
+        })
+      })
+    }
+  }
+
+  get isLoopRunning(): boolean {
+    return this.loopPromise !== null
+  }
+
+  refreshSystemPrompt(): void {
+    this.systemPromptBuilder?.refresh()
   }
 
   enqueue(msg: Omit<QueuedInboundMessage, 'received_at'>): QueuedInboundMessage {
+    const receivedAt = new Date().toISOString()
     const entry: QueuedInboundMessage = {
       ...msg,
-      received_at: new Date().toISOString(),
+      received_at: receivedAt,
     }
-    this.inbox.push(entry)
+    this.inboxWatcher.push({
+      participant_id: msg.sender_id,
+      content: msg.content,
+      conversation_id: msg.conversation_id,
+      source: msg.source,
+      timestamp: receivedAt,
+      attachments: msg.attachments,
+      raw: msg.raw,
+    })
     return entry
   }
 
+  pushEvent(event: IncomingEvent, options?: { wake?: boolean }): string {
+    return this.inboxWatcher.push(event, options)
+  }
+
+  pause(): number {
+    this.state.paused = true
+    this.inboxWatcher.wake()
+    return this.brain.suspendMainCalls()
+  }
+
+  resume(): void {
+    this.state.paused = false
+    this.brain.resumeMainCalls()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    this.inboxWatcher.wake()
+  }
+
   /**
-   * Executes one inbound turn, including multi-round tool calls until the
-   * model finishes (`end_turn`) or `maxToolRounds` is reached.
+   * Starts the persistent serialized background AgentLoop (matching Python `AgentLoop.run()`),
+   * including alarm polling, idle rest / `<heartbeat>` tick, pause/resume, and recovery.
+   */
+  startLoop(): void {
+    if (this.loopPromise) return
+    const ac = new AbortController()
+    this.loopAbort = ac
+    this.state.is_running = true
+
+    if (this.alarms) {
+      this.alarmTimer = setInterval(() => {
+        this.checkDueAlarms()
+      }, 1000)
+      this.alarmTimer.unref?.()
+    }
+
+    this.loopPromise = (async () => {
+      if (this.state.passive_mode && !ac.signal.aborted) {
+        await this.rest(ac.signal)
+      }
+      while (!ac.signal.aborted && !this.state.restart_requested) {
+        if (this.state.setup_mode) {
+          await this.rest(ac.signal)
+          continue
+        }
+        if (this.state.paused) {
+          await this.pauseRest(ac.signal)
+          continue
+        }
+        try {
+          const outcome = await this.runSerialized(() => this.executeSingleCycle(ac.signal, true))
+          this.consecutiveErrors = 0
+          if (outcome.shouldRest && !ac.signal.aborted && !this.state.restart_requested) {
+            await this.rest(ac.signal)
+          }
+        } catch (err) {
+          if (ac.signal.aborted || err instanceof ModelCallSuspendedError) {
+            this.consecutiveErrors = 0
+            continue
+          }
+          await this.handleCycleError(err, ac.signal)
+        }
+      }
+      this.state.is_running = false
+    })()
+  }
+
+  async stopLoop(): Promise<void> {
+    if (this.alarmTimer) {
+      clearInterval(this.alarmTimer)
+      this.alarmTimer = null
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentLoop stopping'))
+      this.loopAbort = null
+    }
+    this.inboxWatcher.wake()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    if (this.loopPromise) {
+      await this.loopPromise.catch(() => {})
+      this.loopPromise = null
+    }
+  }
+
+  checkDueAlarms(now = new Date()): number {
+    if (!this.alarms) return 0
+    const due = this.alarms.claimDue(now)
+    for (const alarm of due) {
+      const content = tr('tool_result.alarm.reminder', {
+        id: alarm.id,
+        message: alarm.message,
+      })
+      this.inboxWatcher.push({
+        participant_id: 'system',
+        content,
+        conversation_id: null,
+        source: 'alarm',
+      })
+    }
+    return due.length
+  }
+
+  /**
+   * Executes one inbound turn (serialized across concurrent callers), running
+   * multi-round tool calls up to `maxToolRounds` until the model finishes.
    */
   async stepOnce(signal?: AbortSignal): Promise<string | null> {
-    const next = this.inbox.shift()
-    if (!next) return null
-    const hasCommunicateTool = this.tools.definitions().some((d) => d.name === 'communicate')
-    const formattedContent =
-      hasCommunicateTool && next.sender_id && next.source !== 'system'
-        ? `[来自 ${next.sender_id}${next.conversation_id ? ` | conversation_id=${next.conversation_id}` : ''}]\n${next.content}`
-        : next.content
-    this.shortTerm.append({
-      role: 'user',
-      content: formattedContent,
-      source: next.source,
+    return this.runSerialized(async () => {
+      if (this.inboxWatcher.size === 0) return null
+      let lastContent = ''
+      for (let round = 0; round < this.maxToolRounds; round += 1) {
+        const outcome = await this.executeSingleCycle(signal, false)
+        lastContent = outcome.content
+        if (!outcome.hadToolCalls) break
+      }
+      return lastContent
     })
+  }
 
-    const recalled = await this.memory.search({ query: next.content, top_k: 5 }, signal)
-    const basePrompt = this.systemPromptBuilder?.build() ?? ''
-    const recalledBlock =
-      recalled.length > 0
-        ? `Relevant memories:\n${recalled.map((m) => `- ${m.content}`).join('\n')}`
-        : ''
-    const context = [basePrompt, recalledBlock].filter(Boolean).join('\n\n')
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.serializeChain.then(fn, fn)
+    this.serializeChain = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
 
-    let finalContent = ''
-    const toolDefs = this.tools.definitions()
-    for (let round = 0; round < this.maxToolRounds; round += 1) {
-      const response = await this.brain.think(
-        [...this.shortTerm.all()],
-        context,
-        signal,
-        toolDefs.length > 0 ? toolDefs : undefined,
-      )
-      this.state.current_provider = response.provider
-      this.state.current_model = response.model
-      finalContent = response.content
-
-      this.shortTerm.append({
-        role: 'assistant',
-        content: response.content,
-        usage: response.usage,
-        recalled_memory_ids: round === 0 ? recalled.map((m) => m.id) : [],
-        ...(response.toolCalls.length > 0
-          ? {
-              tool_calls: response.toolCalls.map((tc) => ({
-                id: tc.id,
-                type: 'function',
-                function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
-              })),
-            }
-          : {}),
-      })
-
-      if (response.toolCalls.length === 0 || response.stopReason !== 'tool_use') {
+  private syncTaskPins(): void {
+    if (!this.tasks) return
+    const active = this.tasks
+      .list()
+      .filter((t) => t.status === 'pending' || t.status === 'in_progress')
+    if (active.length === 0) {
+      this.shortTerm.unpin(TASK_BOARD_PIN_ID)
+      return
+    }
+    const lines: string[] = []
+    for (let i = 0; i < active.length; i += 1) {
+      if (i >= TASK_BOARD_MAX_TASKS) {
+        lines.push(tr('loop.task_board_more', { count: active.length - i }))
         break
       }
+      const t = active[i]!
+      const suffix = t.details.trim() ? tr('loop.task_details_hint') : ''
+      lines.push(`- [${t.id}] [${t.status}] ${t.description}${suffix}`)
+    }
+    const content = lines.join('\n')
+    const existing = this.shortTerm.listPinned().find((p) => p.pin_id === TASK_BOARD_PIN_ID)
+    if (!existing || existing.content !== content) {
+      this.shortTerm.pin(TASK_BOARD_PIN_ID, tr('loop.task_pin_label'), content, {
+        systemManaged: true,
+      })
+    }
+  }
 
+  private injectPersonaCards(batch: IncomingEvent[]): void {
+    if (!this.persons) return
+    for (const event of batch) {
+      const person = this.persons.findByParticipant(event.participant_id, event.conversation_id)
+      if (!person) continue
+      const alreadyPresent = this.shortTerm
+        .all()
+        .some((m) => m.source === 'persona' && m.person_id === person.person_id)
+      if (alreadyPresent) continue
+      const card = this.persons.renderCard(person)
+      if (!card) continue
+      this.shortTerm.append({
+        role: 'user',
+        content: card,
+        source: 'persona',
+        person_id: person.person_id,
+      })
+    }
+  }
+
+  private getRecalledIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const m of this.shortTerm.all()) {
+      for (const id of m.recalled_memory_ids ?? []) {
+        ids.add(id)
+      }
+    }
+    return ids
+  }
+
+  private async autoRecall(queryText: string, signal?: AbortSignal): Promise<void> {
+    if (!this.autoRecallEnabled || !queryText.trim()) return
+    const excluded = this.getRecalledIds()
+    try {
+      const hits = await this.memory.search(
+        { query: queryText, top_k: this.autoRecallLimit },
+        signal,
+      )
+      const fresh = hits.filter((m) => !excluded.has(m.id))
+      if (fresh.length === 0) return
+      const lines = [tr('loop.auto_recall_title')]
+      for (let i = 0; i < fresh.length; i += 1) {
+        const m = fresh[i]!
+        lines.push(
+          tr('loop.auto_recall_item', {
+            index: i + 1,
+            id: m.id,
+            category: m.category,
+            content: m.content,
+          }),
+        )
+      }
+      this.shortTerm.append({
+        role: 'user',
+        content: lines.join('\n'),
+        recalled_memory_ids: fresh.map((m) => m.id),
+        source: 'auto_recall',
+      })
+    } catch {
+      // Auto-recall failure must never break the main loop
+    }
+  }
+
+  private async executeSingleCycle(
+    signal: AbortSignal | undefined,
+    continuousMode: boolean,
+  ): Promise<{ content: string; hadToolCalls: boolean; shouldRest: boolean }> {
+    this.brain.resumeMainCalls()
+    this.syncTaskPins()
+    const reinjectedPins = this.shortTerm.reinjectMissingPins()
+
+    const pending = this.inboxWatcher.getPending()
+    const batch = pending.slice(0, this.inboxBatchMax)
+    if (pending.length > this.inboxBatchMax) {
+      this.inboxWatcher.requeueFront(pending.slice(this.inboxBatchMax))
+    }
+
+    if (batch.length > 0) {
+      this.injectPersonaCards(batch)
+      const content = buildContentBlocks(batch)
+      const sources = [...new Set(batch.map((e) => e.source))].sort().join(' + ')
+      this.shortTerm.append({
+        role: 'user',
+        content,
+        source: sources,
+      })
+      const combinedText = batch
+        .map((e) => e.content)
+        .filter(Boolean)
+        .join(' ')
+      await this.autoRecall(combinedText, signal)
+    }
+
+    if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
+      this.lastCompressGeneration = this.shortTerm.compressGeneration
+      this.systemPromptBuilder?.refresh()
+    }
+    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+
+    // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
+    const allMsgs = this.shortTerm.all()
+    const lastAssistant = [...allMsgs].reverse().find((m) => m.role === 'assistant')
+    const lastMsg = allMsgs.at(-1)
+    if (
+      continuousMode &&
+      this.state.tick &&
+      batch.length === 0 &&
+      reinjectedPins.length === 0 &&
+      (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
+      (!lastMsg || lastMsg.role !== 'user')
+    ) {
+      this.shortTerm.append({
+        role: 'user',
+        content: `<${TICK_TAG}>`,
+        source: 'tick',
+      })
+    }
+
+    const toolDefs = this.tools.definitions()
+    const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
+    const enforceToolRequired =
+      this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
+
+    const startedAt = Date.now()
+    const response = await this.brain.think(
+      this.shortTerm.buildContext(),
+      systemPrompt,
+      signal,
+      toolDefs.length > 0 ? toolDefs : undefined,
+      'main',
+    )
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    this.state.current_provider = response.provider
+    this.state.current_model = response.model
+
+    this.shortTerm.append({
+      role: 'assistant',
+      content: response.content,
+      source: `${response.provider}/${response.model}`,
+      reasoning_content: response.reasoningContent,
+      stop_reason: response.stopReason,
+      usage: response.usage,
+      duration_ms: durationMs,
+      ...(response.toolCalls.length > 0
+        ? {
+            tool_calls: response.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: 'function',
+              function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+            })),
+          }
+        : {}),
+    })
+
+    const hadToolCalls = response.toolCalls.length > 0
+    if (hadToolCalls) {
+      this.consecutiveNoToolResponses = 0
       for (const tc of response.toolCalls) {
-        const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+        let resultContent: string
+        let isError: boolean
+        if ('__parse_error__' in tc.arguments) {
+          resultContent = tr('loop.tool_parse_error', {
+            error: String(tc.arguments['__parse_error__']),
+          })
+          isError = true
+        } else {
+          const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+          resultContent = result.content
+          isError = result.is_error
+        }
+        this.usageStats?.recordToolCall({ toolName: tc.name, isError })
         this.shortTerm.append({
           role: 'tool',
-          tool_call_id: result.tool_call_id,
-          content: result.content,
+          tool_call_id: tc.id,
+          content: resultContent,
+          source: 'tool',
         })
       }
+      const recallQuery = response.reasoningContent || response.content
+      await this.autoRecall(recallQuery, signal)
+    } else if (enforceToolRequired && toolDefs.length > 0) {
+      this.consecutiveNoToolResponses += 1
+      this.shortTerm.append({
+        role: 'user',
+        content: tr('loop.tool_required'),
+        source: 'system_reminder',
+      })
     }
 
     this.state.cycle_count += 1
-    return finalContent
+
+    if (
+      this.subconsciousIntervalCycles > 0 &&
+      this.state.cycle_count % this.subconsciousIntervalCycles === 0
+    ) {
+      void this.runSubconsciousExtraction()
+    }
+
+    let shouldRest = false
+    if (!hadToolCalls) {
+      if (this.consecutiveNoToolResponses >= MAX_CONSECUTIVE_NO_TOOL_RESPONSES) {
+        this.consecutiveNoToolResponses = 0
+        shouldRest = true
+      } else if (batch.length === 0) {
+        shouldRest = true
+      }
+    }
+
+    return {
+      content: response.content,
+      hadToolCalls,
+      shouldRest,
+    }
+  }
+
+  private async runSubconsciousExtraction(): Promise<void> {
+    const recent = this.shortTerm.all().slice(-12)
+    if (recent.length === 0) return
+    const text = recent
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => `[${m.role}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`)
+      .join('\n')
+      .slice(0, 4000)
+    if (!text.trim()) return
+    try {
+      await this.memory.write(text, { infer: true, category: 'subconscious' })
+    } catch {
+      // background subconscious extraction never fails the main loop
+    }
+  }
+
+  private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
+    this.consecutiveErrors += 1
+    const errText = err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
+    if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      let backupStatus = tr('loop.backup_empty')
+      if (this.shortTerm.all().length > 0 && this.backupDir) {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-')
+        const backupPath = path.join(this.backupDir, `emergency_backup_${ts}.json`)
+        try {
+          this.shortTerm.saveBackup(backupPath)
+          backupStatus = tr('loop.backup_created', { path: backupPath })
+        } catch (backupErr) {
+          backupStatus = tr('loop.backup_failed', {
+            path: backupPath,
+            error: backupErr instanceof Error ? backupErr.message : String(backupErr),
+          })
+        }
+      } else if (this.shortTerm.all().length > 0) {
+        backupStatus = tr('loop.backup_unconfigured')
+      }
+      this.shortTerm.resetForRecovery()
+      this.shortTerm.append({
+        role: 'user',
+        source: 'system_recovery',
+        content: tr('loop.recovery', {
+          count: this.consecutiveErrors,
+          backup: backupStatus,
+          error: errText,
+        }),
+      })
+      this.consecutiveErrors = 0
+      await this.inboxWatcher.waitForMessage(5_000, signal)
+      return
+    }
+
+    const errorMsg = tr('loop.system_error', { error: errText })
+    const last = this.shortTerm.all().at(-1)
+    if (last && last.role === 'user' && last.source === 'system_error') {
+      this.shortTerm.replaceLast({ role: 'user', content: errorMsg, source: 'system_error' })
+    } else {
+      this.shortTerm.append({ role: 'user', content: errorMsg, source: 'system_error' })
+    }
+    const backoffMs = Math.min(2 ** (this.consecutiveErrors - 1) * 1000, 30_000)
+    await this.inboxWatcher.waitForMessage(backoffMs, signal)
+  }
+
+  private async pauseRest(signal: AbortSignal): Promise<void> {
+    this.state.is_sleeping = true
+    try {
+      await new Promise<void>((resolve) => {
+        if (!this.state.paused || signal.aborted) {
+          resolve()
+          return
+        }
+        const finish = () => {
+          this.resumeResolvers.delete(finish)
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        this.resumeResolvers.add(finish)
+        signal.addEventListener('abort', finish, { once: true })
+      })
+    } finally {
+      this.state.is_sleeping = false
+    }
+  }
+
+  private async rest(signal: AbortSignal): Promise<void> {
+    this.state.is_sleeping = true
+    try {
+      if (this.state.passive_mode) {
+        await this.inboxWatcher.waitForMessage(undefined, signal)
+      } else {
+        await this.inboxWatcher.waitForMessage(this.state.idle_sleep_seconds * 1000, signal)
+      }
+    } finally {
+      this.state.is_sleeping = false
+    }
   }
 
   close(): void {
+    this.unsubscribeBrainUsage?.()
+    this.unsubscribeBrainUsage = null
+    if (this.alarmTimer) {
+      clearInterval(this.alarmTimer)
+      this.alarmTimer = null
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentRuntime closed'))
+      this.loopAbort = null
+    }
     this.shortTerm.close()
   }
 }

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
@@ -9,12 +10,12 @@ import {
   buildSystemPrompt,
   deepMerge,
   extractBearerToken,
+  Identity,
   loadAdminOverrides,
   loadIdentityDocument,
   MarkdownAssetLoader,
   renderQrPng,
   saveAdminOverrides,
-  saveIdentityDocument,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type JsonObject,
@@ -284,15 +285,16 @@ export function createAdminRouter(options: {
   channels?: ChannelRegistry
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  workspaceRoot?: string
   adminToken?: string
   getTunnelUrl?: () => string
 }): Hono {
   const { config, runtime, tokens, streamHub, channels } = options
-  const alarms = options.alarms ?? new AlarmStore(':memory:')
+  const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? new BubbleManager()
+  const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
-  let paused = false
   const app = new Hono()
 
   app.use('*', async (c, next) => {
@@ -345,6 +347,8 @@ export function createAdminRouter(options: {
     const memories = await runtime.memory.list('coworker', 1000)
     const activeAlarms = alarms.list(false)
     const activeBubbles = bubbles.list().filter((b) => b.status === 'running')
+    const allTasks = runtime.tasks?.list() ?? []
+    const activeTasks = allTasks.filter((t) => t.status === 'pending' || t.status === 'in_progress')
     return c.json({
       status: {
         is_running: runtime.state.is_running,
@@ -354,29 +358,32 @@ export function createAdminRouter(options: {
         cycle_count: runtime.state.cycle_count,
         started_at: startedAt,
         startup_reason: 'start',
-        passive_mode: false,
-        paused,
-        idle_sleep_seconds: 60,
+        passive_mode: runtime.state.passive_mode,
+        paused: runtime.state.paused,
+        idle_sleep_seconds: runtime.state.idle_sleep_seconds,
       },
       counts: {
-        tasks: 0,
-        active_tasks: 0,
+        tasks: allTasks.length,
+        active_tasks: activeTasks.length,
         active_bubbles: activeBubbles.length,
         long_term_memories: memories.length,
         short_term_messages: runtime.shortTerm.all().length,
         alarms: activeAlarms.length,
       },
       memory: {
-        max_tokens: 128000,
+        max_tokens: runtime.shortTerm.maxTokens,
         messages: runtime.shortTerm.all().length,
-        tree_nodes: 0,
+        tree_nodes: runtime.shortTerm.listTreeNodes().length,
         backfill: { running: false, done: 0, total: 0 },
       },
-      pending_restart: false,
+      pending_restart: runtime.state.restart_requested,
     })
   })
 
   app.get('/usage', (c) => {
+    if (runtime.usageStats) {
+      return c.json(runtime.usageStats.snapshot())
+    }
     const { window: liveWindow, daily } = buildLiveUsageWindow(runtime)
     const zeroWindow = {
       llm_calls: 0,
@@ -557,12 +564,12 @@ export function createAdminRouter(options: {
   })
 
   app.post('/pause', (c) => {
-    paused = true
-    return c.json({ paused: true })
+    const interrupted = runtime.pause()
+    return c.json({ paused: true, interrupted })
   })
 
   app.post('/resume', (c) => {
-    paused = false
+    runtime.resume()
     return c.json({ paused: false })
   })
 
@@ -599,6 +606,9 @@ export function createAdminRouter(options: {
       }
     }
     const tokens = latestInputTokens > 0 ? latestInputTokens : estimatedTokens
+    const treeNodes = runtime.shortTerm.listTreeNodes()
+    const pinnedItems = runtime.shortTerm.listPinned()
+    const treeTokens = treeNodes.reduce((sum, n) => sum + Math.ceil(n.summary.length / 4), 0)
     return c.json({
       token_watermark: {
         tokens,
@@ -612,16 +622,16 @@ export function createAdminRouter(options: {
       },
       stats: {
         message_count: rawMsgs.length,
-        tree_node_count: 0,
-        tree_tokens: 0,
-        pinned_count: 0,
+        tree_node_count: treeNodes.length,
+        tree_tokens: treeTokens,
+        pinned_count: pinnedItems.length,
         thread_count: 0,
-        tree_enabled: false,
-        compressing: false,
+        tree_enabled: treeNodes.length > 0,
+        compressing: runtime.shortTerm.compressionInProgress,
       },
       messages: formattedMsgs,
-      tree: { nodes: [] },
-      pinned_items: [],
+      tree: { nodes: treeNodes },
+      pinned_items: pinnedItems,
       context_budget: null,
       backfill: { running: false, done: 0, total: 0 },
       active_model: {
@@ -645,7 +655,7 @@ export function createAdminRouter(options: {
     return ok ? c.json({ deleted: true }) : c.json({ detail: 'Not Found' }, 404)
   })
 
-  app.get('/tasks', (c) => c.json({ tasks: [] }))
+  app.get('/tasks', (c) => c.json({ tasks: runtime.tasks?.list() ?? [] }))
   app.get('/bubbles', (c) => {
     const all = bubbles.list()
     return c.json({ bubbles: all, total: all.length, has_more: false })
@@ -653,10 +663,14 @@ export function createAdminRouter(options: {
   app.get('/subconscious', (c) => c.json({ bubbles: [], total: 0, has_more: false }))
   app.get('/backups', (c) => c.json({ backups: [] }))
   app.get('/interactions', (c) => c.json({ items: [], next_cursor: null, has_more: false }))
-  app.get('/diagnostics/tasks', (c) => c.json({ total: 0, pending: 0, tasks: [] }))
+  app.get('/diagnostics/tasks', (c) => {
+    const all = runtime.tasks?.list() ?? []
+    const pending = all.filter((t) => t.status === 'pending' || t.status === 'in_progress').length
+    return c.json({ total: all.length, pending, tasks: all })
+  })
   app.get('/audit', (c) => c.json({ entries: [] }))
   app.get('/channel-traffic', (c) => c.json({ entries: [] }))
-  app.get('/persons', (c) => c.json({ persons: [] }))
+  app.get('/persons', (c) => c.json({ persons: runtime.persons?.list() ?? [] }))
 
   app.get('/content/:kind', (c) => {
     const kind = c.req.param('kind')
@@ -667,17 +681,22 @@ export function createAdminRouter(options: {
     }
     const filename = fileMap[kind]
     if (!filename) return c.json({ detail: 'Unknown content kind' }, 404)
-    const loader = new MarkdownAssetLoader(path.join(config.dataDir, kind), filename)
+    const workspaceDir = path.join(workspaceRoot, '.coworker', kind)
+    const targetDir = existsSync(workspaceDir) ? workspaceDir : path.join(config.dataDir, kind)
+    const loader = new MarkdownAssetLoader(targetDir, filename)
     return c.json({ items: loader.loadAll(config.locale) })
   })
 
   app.get('/identity', (c) => {
-    const doc = loadIdentityDocument(config.dataDir)
+    const identity = new Identity(path.join(config.dataDir, 'identity'))
+    identity.load()
     return c.json({
-      name: runtime.identity.name,
-      location: doc.location,
-      content: doc.content,
-      persona: doc.content,
+      name: identity.name || runtime.identity.name,
+      location: identity.currentLocation,
+      current_location: identity.currentLocation,
+      personality: identity.personality,
+      content: identity.personality,
+      persona: identity.personality,
     })
   })
 
@@ -688,12 +707,33 @@ export function createAdminRouter(options: {
     } catch {
       return c.json({ detail: 'Invalid JSON body' }, 422)
     }
-    const content =
-      body && typeof body === 'object' && 'content' in body
-        ? String((body as { content?: unknown }).content ?? '')
-        : ''
-    saveIdentityDocument(config.dataDir, content)
-    return c.json(loadIdentityDocument(config.dataDir))
+    const payload =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {}
+    const identity = new Identity(path.join(config.dataDir, 'identity'))
+    identity.load()
+    const patch: { name?: string; personality?: string; current_location?: string } = {}
+    if (typeof payload['name'] === 'string') patch.name = payload['name']
+    if (typeof payload['personality'] === 'string') patch.personality = payload['personality']
+    else if (typeof payload['content'] === 'string') patch.personality = payload['content']
+    else if (typeof payload['persona'] === 'string') patch.personality = payload['persona']
+    if (typeof payload['current_location'] === 'string') {
+      patch.current_location = payload['current_location']
+    } else if (typeof payload['location'] === 'string') {
+      patch.current_location = payload['location']
+    }
+    identity.update(patch)
+    runtime.identity.name = identity.name
+    runtime.refreshSystemPrompt()
+    return c.json({
+      name: identity.name,
+      location: identity.currentLocation,
+      current_location: identity.currentLocation,
+      personality: identity.personality,
+      content: identity.personality,
+      persona: identity.personality,
+    })
   })
 
   app.get('/system-prompt', (c) => {

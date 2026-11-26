@@ -1,5 +1,7 @@
+import { tr, type ConnectionSummary } from '@coworker/core'
 import type {
   ChannelAdapter,
+  ChannelCapabilities,
   ChannelStatusSnapshot,
   InboundHandler,
   OutboundChannelMessage,
@@ -8,31 +10,66 @@ import type {
 export interface WeixinPollUpdate {
   from_user_id: string
   content: string
+  session_id?: string
   context_token?: string
 }
 
 export interface WeixinChannelOptions {
   baseUrl: string
   botToken: string
+  instanceId?: string
   pollIntervalMs?: number
   fetchImpl?: typeof fetch
 }
 
 /**
- * Weixin ClawBot HTTP long-polling channel runner driven by AbortSignal.
+ * Weixin ClawBot HTTP long-polling channel runner driven by AbortSignal,
+ * aligned with Python's `weixin:{instance_id}` participant ID and `context_token` tracking.
  */
 export class WeixinChannel implements ChannelAdapter {
   readonly name = 'weixin'
+  readonly participantPrefix = 'weixin:'
+  readonly instanceId: string
   private running = false
   private cursor = ''
+  private lastUserId = ''
+  private lastSentAt: string | null = null
+  private lastReceivedAt: string | null = null
+  private readonly contextTokens = new Map<string, string>()
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly pollIntervalMs: number
 
   constructor(private readonly options: WeixinChannelOptions) {
+    this.instanceId = options.instanceId?.trim() || 'default'
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.pollIntervalMs = options.pollIntervalMs ?? 500
+  }
+
+  capabilitiesFor(): ChannelCapabilities {
+    return {
+      conversation_id: false,
+      attachments: true,
+      extra: false,
+    }
+  }
+
+  agentInstructions(): string {
+    return tr('prompt.channel.weixin')
+  }
+
+  listConnections(): ConnectionSummary[] {
+    return [
+      {
+        participant_id: `weixin:${this.instanceId}`,
+        channel: this.name,
+        kind: 'weixin:direct',
+        active: this.running,
+        last_sent_at: this.lastSentAt,
+        last_received_at: this.lastReceivedAt,
+      },
+    ]
   }
 
   async pollOnce(onInbound: InboundHandler, signal?: AbortSignal): Promise<number> {
@@ -55,12 +92,20 @@ export class WeixinChannel implements ChannelAdapter {
     }
     const msgs = data.msgs ?? []
     for (const msg of msgs) {
+      this.lastUserId = msg.from_user_id
+      this.lastReceivedAt = new Date().toISOString()
+      if (msg.context_token) {
+        this.contextTokens.set(msg.from_user_id, msg.context_token)
+      }
       await onInbound({
         channel: this.name,
-        participant_id: `weixin:${msg.from_user_id}`,
-        conversation_id: msg.from_user_id,
+        participant_id: `weixin:${this.instanceId}`,
+        conversation_id: msg.session_id || null,
         content: msg.content,
-        metadata: msg.context_token ? { context_token: msg.context_token } : undefined,
+        metadata: {
+          from_user_id: msg.from_user_id,
+          ...(msg.context_token ? { context_token: msg.context_token } : {}),
+        },
       })
     }
     return msgs.length
@@ -86,23 +131,35 @@ export class WeixinChannel implements ChannelAdapter {
     this.running = false
   }
 
-  async send(message: OutboundChannelMessage): Promise<void> {
-    const toUser = message.participant_id.replace(/^weixin:/, '')
+  async send(message: OutboundChannelMessage): Promise<string> {
+    const rawTarget = message.participant_id.replace(/^weixin:/, '')
+    const toUser = rawTarget === this.instanceId && this.lastUserId ? this.lastUserId : rawTarget
+    const contextToken = this.contextTokens.get(toUser)
+    const body: Record<string, unknown> = {
+      to_user_id: toUser,
+      content: message.content,
+    }
+    if (contextToken) {
+      body['context_token'] = contextToken
+    }
     const res = await this.fetchImpl(`${this.baseUrl}/ilink/bot/sendmessage`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${this.options.botToken}`,
       },
-      body: JSON.stringify({
-        to_user_id: toUser,
-        content: message.content,
-      }),
+      body: JSON.stringify(body),
     })
     if (!res.ok) throw new Error(`Weixin sendmessage HTTP ${res.status}`)
+    this.lastSentAt = new Date().toISOString()
+    return tr('tool_result.communicate.weixin_sent', { participant: message.participant_id })
   }
 
   status(): ChannelStatusSnapshot {
-    return { name: this.name, running: this.running, details: { cursor: this.cursor } }
+    return {
+      name: this.name,
+      running: this.running,
+      details: { instance_id: this.instanceId, cursor: this.cursor },
+    }
   }
 }

@@ -1,0 +1,288 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { tr } from '@coworker/i18n'
+import type { Brain } from '../brain.js'
+import type { InboxWatcher } from '../inboxWatcher.js'
+import type { ShortTermMemory } from '../shortTerm.js'
+import type { MarkdownAssetLoader } from '../assets.js'
+import type { AgentState } from '../agent.js'
+import type { Tool } from './registry.js'
+
+export interface SystemToolsOptions {
+  brain: Brain
+  shortTerm: ShortTermMemory
+  state: AgentState
+  inbox: InboxWatcher
+  skills?: MarkdownAssetLoader | null
+  passiveMode?: boolean
+  onRestartRequested?: () => void
+  onModelSwitched?: (provider: string, model: string) => void
+}
+
+function nowFormatted(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/**
+ * Core built-in system & autonomous tools matching Python's `system_tools.py`,
+ * `breathe_tool.py`, `pinned_context_tool.py`, and `skill_tools.py`.
+ */
+export function createSystemTools(options: SystemToolsOptions): Tool[] {
+  const { brain, shortTerm, state, inbox, skills } = options
+
+  const sleepTool: Tool = {
+    definition: {
+      name: 'sleep',
+      description:
+        '进入低功耗模式休眠，保持连接。传 seconds>0 时休眠指定秒数（收到新消息会提前唤醒）；passive 模式下传 0 表示休眠直到下一次外部信息唤醒。',
+      parameters: {
+        type: 'object',
+        properties: {
+          seconds: { type: 'integer', default: 30, description: '休眠秒数' },
+        },
+        required: [],
+      },
+    },
+    async execute(args, ctx) {
+      const rawSec = typeof args['seconds'] === 'number' ? Math.trunc(args['seconds']) : 30
+      const nowStr = nowFormatted()
+      const indefinite = rawSec <= 0
+      if (indefinite && !options.passiveMode) {
+        return tr('tool_result.system.sleep_zero', { time: nowStr })
+      }
+      state.is_sleeping = true
+      try {
+        const woken = indefinite
+          ? await inbox.waitForMessage(undefined, ctx.signal)
+          : await inbox.waitForMessage(rawSec * 1000, ctx.signal)
+        if (woken) {
+          return tr('tool_result.system.sleep_woken', { time: nowFormatted() })
+        }
+        return tr('tool_result.system.slept', { seconds: rawSec, time: nowFormatted() })
+      } finally {
+        state.is_sleeping = false
+      }
+    },
+  }
+
+  const breatheTool: Tool = {
+    definition: {
+      name: 'breathe',
+      description: '什么也不做，只是静静待一会儿。用于确认当前状态并结束一轮自主思考。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    async execute() {
+      return '...'
+    },
+  }
+
+  const switchModelTool: Tool = {
+    definition: {
+      name: 'switch_model',
+      description: '热切换 LLM 模型，立即生效无需重启。',
+      parameters: {
+        type: 'object',
+        properties: {
+          provider: {
+            type: 'string',
+            description: 'LLM 提供商实例名',
+          },
+          model_id: {
+            type: 'string',
+            description: '模型 ID；省略则使用该 provider 的默认模型',
+          },
+        },
+        required: ['provider'],
+      },
+    },
+    async execute(args) {
+      const provider = String(args['provider'] ?? '').trim()
+      const modelId = typeof args['model_id'] === 'string' ? args['model_id'] : ''
+      brain.switchModel(provider, modelId)
+      state.current_provider = brain.currentProvider
+      state.current_model = brain.currentModel
+      options.onModelSwitched?.(brain.currentProvider, brain.currentModel)
+      return `Switched to ${brain.currentProvider}/${brain.currentModel}`
+    },
+  }
+
+  const getContextTool: Tool = {
+    definition: {
+      name: 'get_context',
+      description: '获取当前运行上下文：当前时间、运行周期数、使用的模型、当前消息数。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    async execute() {
+      const now = nowFormatted()
+      const model = `${brain.currentProvider}/${brain.currentModel}`
+      return tr('tool_result.system.context', {
+        time: now,
+        cycles: state.cycle_count,
+        model,
+        messages: shortTerm.all().length,
+      })
+    },
+  }
+
+  const restartSelfTool: Tool = {
+    definition: {
+      name: 'restart_self',
+      description: '请求安全重启进程，保持短期记忆持久化。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    async execute() {
+      state.restart_requested = true
+      options.onRestartRequested?.()
+      return tr('startup.system_restarted', { time: nowFormatted() })
+    },
+  }
+
+  const clearShortTermTool: Tool = {
+    definition: {
+      name: 'clear_short_term_memory',
+      description: '将当前短期记忆主消息列表全量压缩进记忆树，释放上下文空间但保留 pinned items。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    async execute() {
+      if (shortTerm.compressionInProgress) {
+        return tr('tool_result.system.compress_busy')
+      }
+      const compressed = await shortTerm.compressMessages(brain, { trigger: 'tool' })
+      if (compressed === 0) {
+        return tr('tool_result.system.compress_empty')
+      }
+      return tr('tool_result.system.compressed', { count: compressed })
+    },
+  }
+
+  const managePinnedContextTool: Tool = {
+    definition: {
+      name: 'manage_pinned_context',
+      description: '管理跨记忆压缩常驻上下文的 pinned items（pin / unpin / list）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['pin', 'unpin', 'list'] },
+          pin_id: { type: 'string' },
+          label: { type: 'string' },
+          content: { type: 'string' },
+          file_path: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    },
+    async execute(args) {
+      const action = String(args['action'] ?? '')
+      if (action === 'list') {
+        const items = shortTerm.listPinned()
+        if (items.length === 0) return tr('tool_result.pin.none')
+        const lines = [tr('tool_result.pin.list_title', { count: items.length })]
+        let totalTokens = 0
+        for (const item of items) {
+          const tokens = Math.max(1, Math.ceil(item.content.length / 4))
+          totalTokens += tokens
+          const source = item.file_path ? tr('tool_result.pin.source', { path: item.file_path }) : ''
+          const suffix = item.system_managed ? tr('tool_result.pin.system_suffix') : ''
+          lines.push(
+            tr('tool_result.pin.list_item', {
+              id: item.pin_id,
+              label: `${item.label}${suffix}`,
+              tokens,
+              time: item.created_at,
+              source,
+            }),
+          )
+        }
+        lines.push(tr('tool_result.pin.total', { tokens: totalTokens }))
+        return lines.join('\n')
+      }
+      if (action === 'pin') {
+        const pinId = String(args['pin_id'] ?? '').trim()
+        if (!pinId) throw new Error(tr('tool_result.pin.needs_id'))
+        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
+        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
+        const label = String(args['label'] ?? '').trim()
+        if (!label) throw new Error(tr('tool_result.pin.needs_label'))
+        const filePath = typeof args['file_path'] === 'string' ? args['file_path'].trim() : ''
+        let content = typeof args['content'] === 'string' ? args['content'] : ''
+        if (!content && filePath) {
+          const resolved = path.resolve(filePath)
+          if (!existsSync(resolved)) {
+            throw new Error(tr('tool_result.pin.read_failed', { error: `File not found: ${filePath}` }))
+          }
+          content = readFileSync(resolved, 'utf8')
+        }
+        if (!content) throw new Error(tr('tool_result.pin.needs_content'))
+        const tokens = Math.max(1, Math.ceil(content.length / 4))
+        const { created } = shortTerm.pin(pinId, label, content, {
+          filePath: filePath || null,
+          systemManaged: false,
+        })
+        const allPinned = shortTerm.listPinned()
+        const totalTokens = allPinned.reduce(
+          (sum, item) => sum + Math.max(1, Math.ceil(item.content.length / 4)),
+          0,
+        )
+        return tr('tool_result.pin.saved', {
+          action: tr(created ? 'tool_result.pin.added' : 'tool_result.pin.updated'),
+          label,
+          id: pinId,
+          tokens,
+          count: allPinned.length,
+          total: totalTokens,
+        })
+      }
+      if (action === 'unpin') {
+        const pinId = String(args['pin_id'] ?? '').trim()
+        if (!pinId) throw new Error(tr('tool_result.pin.unpin_needs_id'))
+        const existing = shortTerm.listPinned().find((p) => p.pin_id === pinId)
+        if (existing?.system_managed) throw new Error(tr('tool_result.pin.system_managed'))
+        if (!shortTerm.unpin(pinId)) {
+          const ids = shortTerm.listPinned().map((p) => p.pin_id)
+          const hint =
+            ids.length > 0
+              ? tr('tool_result.pin.current', { ids: ids.join(', ') })
+              : tr('tool_result.pin.none')
+          throw new Error(tr('tool_result.pin.missing', { id: pinId, hint }))
+        }
+        return tr('tool_result.pin.unpinned', { id: pinId, count: shortTerm.listPinned().length })
+      }
+      throw new Error(`Unsupported pin action: ${action}`)
+    },
+  }
+
+  const getSkillTool: Tool = {
+    definition: {
+      name: 'get_skill',
+      description: '读取指定名称的 Skill 完整正文。',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', description: 'Skill 名称' } },
+        required: ['name'],
+      },
+    },
+    async execute(args) {
+      const name = String(args['name'] ?? '').trim()
+      if (!skills) throw new Error(`Skill loader not configured`)
+      const asset = skills.get(name) ?? skills.loadAll().find((s) => s.name === name)
+      if (!asset) {
+        const avail = skills.list().map((s) => s.name).join(', ') || '(none)'
+        throw new Error(`Skill '${name}' not found. Available: ${avail}`)
+      }
+      return asset.body
+    },
+  }
+
+  return [
+    sleepTool,
+    breatheTool,
+    switchModelTool,
+    getContextTool,
+    restartSelfTool,
+    clearShortTermTool,
+    managePinnedContextTool,
+    getSkillTool,
+  ]
+}

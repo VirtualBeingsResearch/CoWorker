@@ -5,12 +5,15 @@ import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { ChannelRegistry, OpenAIChannel } from '@coworker/channels'
 import {
   AgentRuntime,
   Brain,
   CommunicationTokenRegistry,
+  createCommunicateTools,
   loadConfig,
   MockLLMProvider,
+  ToolRegistry,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import { createApp, StreamHub } from '../src/index.js'
@@ -30,11 +33,58 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
+    const channels = new ChannelRegistry()
+    const openaiChannel = new OpenAIChannel({ timeoutMs: 5_000 })
+    channels.register(openaiChannel)
+
+    const tools = new ToolRegistry()
+    for (const t of createCommunicateTools({
+      send: (req) => channels.dispatch(req),
+      listConnections: () => channels.listConnections(),
+    })) {
+      tools.register(t)
+    }
+
     const brain = new Brain()
     brain.registerProvider(
-      new MockLLMProvider('mock', 'mock-1', (req) => `echo:${String(req.messages.at(-1)?.content ?? '')}`),
+      new MockLLMProvider('mock', 'mock-1', (req) => {
+        const last = req.messages.at(-1)
+        if (last?.role === 'tool') {
+          return 'internal monologue after communicate (must never leak)'
+        }
+        const text = String(last?.content ?? '')
+        const line = text.split('\n').at(-1) ?? ''
+        return {
+          content: 'thinking privately before calling communicate',
+          toolCalls: [
+            {
+              id: 'tc-oa-1',
+              name: 'communicate',
+              arguments: {
+                participant_id: 'openai:api',
+                message: `echo:${line}`,
+                extra: { end_turn: true },
+              },
+            },
+          ],
+          stopReason: 'tool_use',
+          model: 'mock-1',
+          provider: 'mock',
+          usage: { input_tokens: 12, output_tokens: 8 },
+          reasoningContent: null,
+        }
+      }),
     )
-    const runtime = new AgentRuntime({ brain, memory })
+    const runtime = new AgentRuntime({ brain, memory, tools })
+    openaiChannel.setInboundHandler((msg) => {
+      runtime.enqueue({
+        sender_id: msg.participant_id,
+        content: msg.content,
+        conversation_id: msg.conversation_id,
+        source: 'openai',
+        attachments: msg.attachments,
+      })
+    })
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'secret-token-123456' })
     const streamHub = new StreamHub()
 
@@ -43,6 +93,8 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       runtime,
       tokens,
       streamHub,
+      channels,
+      openaiChannel,
       getTunnelUrl: () => 'https://demo.trycloudflare.com',
     })
 

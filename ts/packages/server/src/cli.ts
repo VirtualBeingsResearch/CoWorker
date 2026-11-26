@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
-import { ChannelRegistry, TelegramChannel } from '@coworker/channels'
+import {
+  ChannelRegistry,
+  createClientTool,
+  OpenAIChannel,
+  TelegramChannel,
+} from '@coworker/channels'
 import {
   AgentRuntime,
   AlarmStore,
@@ -15,6 +20,9 @@ import {
   createCommunicateTools,
   createFileTools,
   createMemoryTools,
+  createPersonaTools,
+  createSystemTools,
+  createTaskTools,
   createWebTools,
   Identity,
   loadAdminOverrides,
@@ -22,8 +30,11 @@ import {
   MarkdownAssetLoader,
   MockLLMProvider,
   OpenAICompatProvider,
+  PersonStore,
   SystemPromptBuilder,
+  TaskStore,
   ToolRegistry,
+  UsageStatsStore,
   type RuntimeConfig,
 } from '@coworker/core'
 import { configureLocale } from '@coworker/i18n'
@@ -39,7 +50,7 @@ import {
   type MemoryStore,
 } from '@coworker/memory'
 import { createApp } from './app.js'
-import { StreamHub } from './streamHub.js'
+import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const DEFAULT_PROVIDER_URLS: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -113,9 +124,11 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
+  openaiChannel: OpenAIChannel
   streamHub: StreamHub
   alarms: AlarmStore
   bubbles: BubbleManager
+  workspaceRoot: string
   adminToken: string
   startChannels: () => Promise<void>
   close: () => Promise<void>
@@ -169,67 +182,78 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
 
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
   const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
+  const tasks = new TaskStore(path.join(config.dataDir, 'memory', 'tasks.sqlite'))
+  const persons = new PersonStore(path.join(config.dataDir, 'persona', 'persons.json'))
+  const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'))
   const codeRunner = new CodeJobRunner()
   const bubbles = new BubbleManager()
   const streamHub = new StreamHub()
   const channels = new ChannelRegistry()
-  const recentParticipants = new Map<string, string>()
+  const openaiChannel = new OpenAIChannel()
+
+  channels.register(new StreamChannelAdapter(streamHub))
+  channels.register(openaiChannel)
 
   const tgToken = process.env['TELEGRAM__BOT_TOKEN']?.trim() || fromOverrides.telegramBotToken
   if (tgToken) {
     channels.register(new TelegramChannel({ botToken: tgToken }))
   }
 
+  const skillsLoader = new MarkdownAssetLoader(
+    path.join(workspaceRoot, '.coworker', 'skills'),
+    'SKILL.md',
+  )
+  const palacesLoader = new MarkdownAssetLoader(
+    path.join(workspaceRoot, '.coworker', 'palaces'),
+    'PALACE.md',
+  )
+
+  const identity = new Identity(path.join(config.dataDir, 'identity'))
+  identity.load()
+  const systemPromptBuilder = new SystemPromptBuilder({
+    identity,
+    skills: skillsLoader,
+    palaces: palacesLoader,
+    channelInstructions: channels.agentInstructions(),
+    thinkingPath: path.join(config.dataDir, 'thinking.md'),
+    locale: config.locale,
+  })
+
   const tools = new ToolRegistry()
+  const runtime = new AgentRuntime({
+    brain,
+    memory,
+    tools,
+    systemPromptBuilder,
+    identityName: identity.name,
+    shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
+    setupMode: brain.listProviders().length === 0,
+    alarms,
+    tasks,
+    persons,
+    usageStats,
+    backupDir: path.join(config.dataDir, 'backups'),
+  })
+
   for (const t of [
     ...createCommunicateTools({
-      async send(req) {
-        const pid = req.participant_id
-        if (pid.startsWith('telegram:')) {
-          await channels.send('telegram', {
-            participant_id: pid,
-            conversation_id: req.conversation_id,
-            content: req.message,
-          })
-          console.log(`[communicate:telegram] sent to=${pid} len=${req.message.length}`)
-          return `Message sent to ${pid} via telegram.`
-        }
-        if (pid.startsWith('wecom:')) {
-          await channels.send('wecom', {
-            participant_id: pid,
-            conversation_id: req.conversation_id,
-            content: req.message,
-          })
-          return `Message sent to ${pid} via wecom.`
-        }
-        if (pid.startsWith('weixin:')) {
-          await channels.send('weixin', {
-            participant_id: pid,
-            conversation_id: req.conversation_id,
-            content: req.message,
-          })
-          return `Message sent to ${pid} via weixin.`
-        }
-        if (streamHub.send(pid, { type: 'chat.reply', content: req.message })) {
-          return `Message sent to ${pid} via stream.`
-        }
-        throw new Error(`No active channel transport found for participant_id="${pid}"`)
-      },
-      listConnections() {
-        const out = streamHub.connectedParticipants().map((pid) => ({
-          participant_id: pid,
-          channel: 'stream',
-          active: true,
-        }))
-        for (const [pid, ch] of recentParticipants.entries()) {
-          out.push({ participant_id: pid, channel: ch, active: true })
-        }
-        return out
-      },
+      send: (req) => channels.dispatch(req),
+      listConnections: () => channels.listConnections(),
     }),
+    createClientTool(openaiChannel, () => new Set(tools.definitions().map((d) => d.name))),
     ...createFileTools(workspaceRoot),
     ...createMemoryTools(memory),
     ...createAlarmTools(alarms),
+    ...createTaskTools(tasks),
+    ...createPersonaTools(persons),
+    ...createSystemTools({
+      brain,
+      shortTerm: runtime.shortTerm,
+      state: runtime.state,
+      inbox: runtime.inboxWatcher,
+      skills: skillsLoader,
+      passiveMode: runtime.state.passive_mode,
+    }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools({
       tavilyApiKey: process.env['WEB_SEARCH__TAVILY_API_KEY'],
@@ -240,29 +264,6 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   ]) {
     tools.register(t)
   }
-
-  const identity = new Identity(path.join(config.dataDir, 'identity'))
-  identity.load()
-  const systemPromptBuilder = new SystemPromptBuilder({
-    identity,
-    skills: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'skills'), 'SKILL.md'),
-    palaces: new MarkdownAssetLoader(path.join(workspaceRoot, '.coworker', 'palaces'), 'PALACE.md'),
-    channelInstructions: [
-      '与外界对话必须调用 `communicate(participant_id, message, conversation_id)` 工具。你的普通回复文本仅作为内心思考记录，不会直接发送给用户。',
-    ],
-    thinkingPath: path.join(config.dataDir, 'thinking.md'),
-    locale: config.locale,
-  })
-
-  const runtime = new AgentRuntime({
-    brain,
-    memory,
-    tools,
-    systemPromptBuilder,
-    identityName: identity.name,
-    shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
-    setupMode: brain.listProviders().length === 0,
-  })
 
   const primaryToken = config.api.communicationToken || fromOverrides.commToken
   const tokens = new CommunicationTokenRegistry({
@@ -277,35 +278,32 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     runtime,
     tokens,
     channels,
+    openaiChannel,
     streamHub,
     alarms,
     bubbles,
+    workspaceRoot,
     adminToken,
     startChannels: async () => {
-      if (channels.listStatus().length === 0) return
       await channels.startAll(async (msg) => {
-        recentParticipants.set(msg.participant_id, msg.channel)
         console.log(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
         runtime.enqueue({
           sender_id: msg.participant_id,
           content: msg.content,
           conversation_id: msg.conversation_id,
-          source: 'rest',
+          source: msg.channel,
+          attachments: msg.attachments,
         })
-        try {
-          // CoWorker replies externally ONLY via the `communicate` tool;
-          // plain assistant text stays as internal monologue.
-          await runtime.stepOnce()
-        } catch (err) {
-          console.error(`[channel:${msg.channel}] stepOnce failed:`, err)
-        }
       })
     },
     close: async () => {
+      await runtime.stopLoop()
       await channels.stopAll()
       codeRunner.killAll()
       bubbles.cancelAll()
       alarms.close()
+      tasks.close()
+      usageStats.close()
       runtime.close()
       await memory.close()
       await managedChroma?.stop()
@@ -338,8 +336,19 @@ async function main(): Promise<void> {
     return
   }
 
-  const { runtime, tokens, channels, streamHub, alarms, bubbles, adminToken, startChannels, close } =
-    await createRuntimeFromConfig(config)
+  const {
+    runtime,
+    tokens,
+    channels,
+    openaiChannel,
+    streamHub,
+    alarms,
+    bubbles,
+    workspaceRoot,
+    adminToken,
+    startChannels,
+    close,
+  } = await createRuntimeFromConfig(config)
 
   if (checkOnly) {
     console.log(
@@ -349,7 +358,18 @@ async function main(): Promise<void> {
     return
   }
 
-  const app = createApp({ config, runtime, tokens, streamHub, channels, alarms, bubbles, adminToken })
+  const app = createApp({
+    config,
+    runtime,
+    tokens,
+    streamHub,
+    channels,
+    openaiChannel,
+    alarms,
+    bubbles,
+    workspaceRoot,
+    adminToken,
+  })
   const server = serve(
     {
       fetch: app.fetch,
@@ -383,13 +403,13 @@ async function main(): Promise<void> {
         sender_id: participantId,
         content: raw,
         conversation_id: null,
-        source: 'desktop',
+        source: participantId.startsWith('coworker-desktop:') ? 'coworker_desktop' : 'websocket',
       })
-      void runtime.stepOnce()
     },
   })
 
   await startChannels()
+  runtime.startLoop()
 
   const shutdown = async () => {
     streamHub.closeAll()

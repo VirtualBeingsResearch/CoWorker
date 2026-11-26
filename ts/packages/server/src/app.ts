@@ -7,7 +7,7 @@ import {
   ModelConfigPatchPayloadSchema,
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
-import type { ChannelRegistry } from '@coworker/channels'
+import type { ChannelRegistry, OpenAIChannel } from '@coworker/channels'
 import {
   AgentRuntime,
   type AlarmStore,
@@ -51,8 +51,10 @@ export interface ServerAppOptions {
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
   channels?: ChannelRegistry
+  openaiChannel?: OpenAIChannel
   alarms?: AlarmStore
   bubbles?: BubbleManager
+  workspaceRoot?: string
   adminToken?: string
   webDistDir?: string
   enforceSetupRedirect?: boolean
@@ -258,11 +260,19 @@ export function createApp(options: ServerAppOptions): Hono {
       }
     }
 
+    let effectiveContent = message.content
+    if (isDesktop && message.payload) {
+      const payloadSummary = JSON.stringify(message.payload, null, 2)
+      effectiveContent = effectiveContent
+        ? `${effectiveContent}\n[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
+        : `[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
+    }
+
     runtime.enqueue({
       sender_id: message.sender_id,
-      content: message.content,
+      content: effectiveContent,
       conversation_id: message.conversation_id ?? null,
-      source: isDesktop ? 'desktop' : 'rest',
+      source: isDesktop ? 'coworker_desktop' : 'rest',
       raw: rawBody as Record<string, unknown>,
     })
 
@@ -351,7 +361,14 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
-  app.route('/v1', createOpenAICompatRouter({ runtime, tokens }))
+  app.route(
+    '/v1',
+    createOpenAICompatRouter({
+      runtime,
+      tokens,
+      openaiChannel: options.openaiChannel,
+    }),
+  )
   app.route(
     '/api/admin',
     createAdminRouter({
@@ -362,6 +379,7 @@ export function createApp(options: ServerAppOptions): Hono {
       channels: options.channels,
       alarms: options.alarms,
       bubbles: options.bubbles,
+      workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
       getTunnelUrl: options.getTunnelUrl,
     }),
