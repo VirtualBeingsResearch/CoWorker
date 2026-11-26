@@ -72,6 +72,7 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
   adminToken: string
   commToken: string
   telegramBotToken: string
+  passiveMode: boolean
 } {
   const overrides = loadAdminOverrides(dataDir)
   const llm = (overrides['llm'] ?? {}) as Record<string, unknown>
@@ -113,10 +114,19 @@ function registerManagedProvidersFromOverrides(brain: Brain, dataDir: string): {
   const admin = (overrides['admin'] ?? {}) as Record<string, unknown>
   const api = (overrides['api'] ?? {}) as Record<string, unknown>
   const telegram = (overrides['telegram'] ?? {}) as Record<string, unknown>
+  const agent = (overrides['agent'] ?? {}) as Record<string, unknown>
+  const envPassive = process.env['AGENT__PASSIVE_MODE']?.trim().toLowerCase()
+  const passiveMode =
+    envPassive === 'true' || envPassive === '1'
+      ? true
+      : envPassive === 'false' || envPassive === '0'
+        ? false
+        : Boolean(agent['passive_mode'])
   return {
     adminToken: String(admin['token'] || '').trim(),
     commToken: String(api['communication_token'] || '').trim(),
     telegramBotToken: String(telegram['bot_token'] || '').trim(),
+    passiveMode,
   }
 }
 
@@ -228,6 +238,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     identityName: identity.name,
     shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
     setupMode: brain.listProviders().length === 0,
+    passiveMode: fromOverrides.passiveMode,
     alarms,
     tasks,
     persons,
