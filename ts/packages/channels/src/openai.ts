@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   tr,
   type ConnectionSummary,
@@ -395,6 +398,8 @@ export function fingerprintOpenAIConversation(
 
 export interface OpenAIChannelOptions {
   timeoutMs?: number
+  toolResultFoldChars?: number
+  detailsDir?: string
   onInbound?: InboundHandler
 }
 
@@ -409,14 +414,27 @@ export class OpenAIChannel implements ChannelAdapter {
   readonly requiresKnownParticipant = false
   readonly sessions = new OpenAISessionTable()
   timeoutMs: number
+  toolResultFoldChars: number
 
+  private readonly detailsDir: string
   private inboundHandler: InboundHandler | null = null
   private running = true
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
 
   constructor(options: OpenAIChannelOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 180_000
+    this.toolResultFoldChars =
+      typeof options.toolResultFoldChars === 'number' && options.toolResultFoldChars >= 1
+        ? Math.trunc(options.toolResultFoldChars)
+        : 2000
+    this.detailsDir = options.detailsDir ?? path.join(os.tmpdir(), 'coworker-openai-details')
     this.inboundHandler = options.onInbound ?? null
+  }
+
+  setToolResultFoldChars(chars: number): void {
+    if (Number.isFinite(chars) && chars >= 1) {
+      this.toolResultFoldChars = Math.trunc(chars)
+    }
   }
 
   setTimeoutSeconds(seconds: number): void {
@@ -625,13 +643,28 @@ export class OpenAIChannel implements ChannelAdapter {
     })
     const pending = this.sessions.beginToolFollowup(turn, options.results)
     const items = pending.pendingCalls
-      .map((call) =>
-        tr('channel.openai.tool_result_item', {
+      .map((call) => {
+        const content = options.results[call.id] ?? ''
+        if (content.length <= this.toolResultFoldChars) {
+          return tr('channel.openai.tool_result_item', {
+            call_id: call.id,
+            name: call.name,
+            content,
+          })
+        }
+        const safeName = call.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'tool'
+        const digest = createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 12)
+        mkdirSync(this.detailsDir, { recursive: true })
+        const detailPath = path.join(this.detailsDir, `tool-result-${safeName}-${digest}.txt`)
+        writeFileSync(detailPath, content, 'utf8')
+        return tr('channel.openai.tool_result_item_folded', {
           call_id: call.id,
           name: call.name,
-          content: options.results[call.id] ?? '',
-        }),
-      )
+          limit: this.toolResultFoldChars,
+          path: detailPath,
+          head: content.slice(0, 400),
+        })
+      })
       .join('\n\n')
     this.recordReceived(options.participantId)
     await this.inboundHandler?.({

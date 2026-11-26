@@ -51,6 +51,24 @@ function killProcessTree(pid: number | undefined): void {
 
 export class CodeJobRunner {
   private readonly jobs = new Map<string, InternalJob>()
+  private _hardTimeoutMs: number
+
+  constructor(options: { hardTimeoutMs?: number } = {}) {
+    this._hardTimeoutMs =
+      typeof options.hardTimeoutMs === 'number' && Number.isFinite(options.hardTimeoutMs) && options.hardTimeoutMs >= 1000
+        ? Math.trunc(options.hardTimeoutMs)
+        : 300_000
+  }
+
+  get hardTimeoutMs(): number {
+    return this._hardTimeoutMs
+  }
+
+  setHardTimeoutMs(ms: number): void {
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 1000) {
+      this._hardTimeoutMs = Math.trunc(ms)
+    }
+  }
 
   start(options: {
     language: 'node' | 'shell' | 'python'
@@ -59,7 +77,7 @@ export class CodeJobRunner {
     timeoutMs?: number
   }): string {
     const id = randomBytes(4).toString('hex')
-    const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 30_000, 500), 300_000)
+    const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 30_000, 500), this._hardTimeoutMs)
 
     let proc: ChildProcess
     if (options.language === 'node') {

@@ -37,8 +37,37 @@ export type BubbleExecutor = (ctx: {
  */
 export class BubbleManager {
   private readonly bubbles = new Map<string, InternalBubble>()
+  private _maxConcurrent: number
+
+  constructor(options: { maxConcurrent?: number } = {}) {
+    this._maxConcurrent =
+      typeof options.maxConcurrent === 'number' && options.maxConcurrent >= 1
+        ? Math.trunc(options.maxConcurrent)
+        : 10
+  }
+
+  get maxConcurrent(): number {
+    return this._maxConcurrent
+  }
+
+  setMaxConcurrent(value: number): void {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 1) {
+      this._maxConcurrent = Math.trunc(value)
+    }
+  }
+
+  activeCount(): number {
+    let count = 0
+    for (const b of this.bubbles.values()) {
+      if (b.status === 'running') count += 1
+    }
+    return count
+  }
 
   spawn(goal: string, executor: BubbleExecutor): string {
+    if (this.activeCount() >= this._maxConcurrent) {
+      throw new Error(`Maximum concurrent bubbles (${this._maxConcurrent}) reached`)
+    }
     const id = `bubble_${randomBytes(4).toString('hex')}`
     const controller = new AbortController()
     const entry: InternalBubble = {

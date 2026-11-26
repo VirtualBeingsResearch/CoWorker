@@ -2,10 +2,12 @@ import path from 'node:path'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain } from './brain.js'
+import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
 import { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import { ShortTermMemory } from './shortTerm.js'
+import type { BubbleManager } from './subconscious.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
@@ -48,6 +50,8 @@ export interface AgentRuntimeOptions {
   systemPromptBuilder?: SystemPromptBuilder
   shortTermDbPath?: string
   shortTermMaxTokens?: number
+  compressRatio?: number
+  treeEnabled?: boolean
   identityName?: string
   setupMode?: boolean
   maxToolRounds?: number
@@ -64,6 +68,8 @@ export interface AgentRuntimeOptions {
   tasks?: TaskStore
   persons?: PersonStore
   usageStats?: UsageStatsStore
+  bubbles?: BubbleManager
+  concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
 }
@@ -81,6 +87,8 @@ export class AgentRuntime {
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
+  readonly bubbles: BubbleManager | null
+  readonly concurrencyHints: ConcurrencyHintTracker
 
   private readonly maxToolRounds: number
   private inboxBatchMax: number
@@ -108,6 +116,8 @@ export class AgentRuntime {
     this.systemPromptBuilder = options.systemPromptBuilder ?? null
     this.shortTerm = new ShortTermMemory(options.shortTermDbPath, {
       maxTokens: options.shortTermMaxTokens,
+      compressRatio: options.compressRatio,
+      treeEnabled: options.treeEnabled,
     })
     this.shortTerm.cleanupIncompleteToolCalls()
     this.lastCompressGeneration = this.shortTerm.compressGeneration
@@ -117,6 +127,8 @@ export class AgentRuntime {
     this.tasks = options.tasks ?? null
     this.persons = options.persons ?? null
     this.usageStats = options.usageStats ?? null
+    this.bubbles = options.bubbles ?? null
+    this.concurrencyHints = new ConcurrencyHintTracker(options.concurrencyHint)
     this.maxToolRounds = options.maxToolRounds ?? 8
     this.inboxBatchMax = options.inboxBatchMax ?? 10
     this.autoRecallEnabled = options.autoRecallEnabled ?? true
@@ -166,6 +178,9 @@ export class AgentRuntime {
     autoRecallEnabled?: boolean
     autoRecallLimit?: number
     autoRecallRelevanceThreshold?: number
+    concurrencyHintWindowSeconds?: number
+    concurrencyHintThreshold?: number
+    concurrencyHintCooldownSeconds?: number
   }): void {
     if (typeof patch.inboxBatchMax === 'number' && patch.inboxBatchMax >= 1) {
       this.inboxBatchMax = Math.trunc(patch.inboxBatchMax)
@@ -183,6 +198,11 @@ export class AgentRuntime {
     ) {
       this.autoRecallRelevanceThreshold = patch.autoRecallRelevanceThreshold
     }
+    this.concurrencyHints.configure({
+      windowSeconds: patch.concurrencyHintWindowSeconds,
+      threshold: patch.concurrencyHintThreshold,
+      cooldownSeconds: patch.concurrencyHintCooldownSeconds,
+    })
   }
 
   enqueue(msg: Omit<QueuedInboundMessage, 'received_at'>): QueuedInboundMessage {
@@ -453,6 +473,20 @@ export class AgentRuntime {
         content,
         source: sources,
       })
+      if (this.bubbles) {
+        const concurrencyHint = this.concurrencyHints.observe(
+          batch,
+          this.bubbles.activeCount(),
+          this.bubbles.maxConcurrent,
+        )
+        if (concurrencyHint) {
+          this.shortTerm.append({
+            role: 'user',
+            content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
+            source: 'concurrency_hint',
+          })
+        }
+      }
       const combinedText = batch
         .map((e) => e.content)
         .filter(Boolean)
@@ -557,6 +591,26 @@ export class AgentRuntime {
     }
 
     this.state.cycle_count += 1
+
+    const currentTokens =
+      (response.usage['input_tokens'] ?? 0) > 0
+        ? response.usage['input_tokens']!
+        : this.shortTerm.estimateTokens()
+    if (
+      this.shortTerm.maxTokens > 0 &&
+      currentTokens >= this.shortTerm.maxTokens &&
+      !this.shortTerm.compressionInProgress
+    ) {
+      const totalMsgs = this.shortTerm.all().length
+      if (totalMsgs > 1) {
+        const compressCount = Math.max(1, Math.floor(totalMsgs * this.shortTerm.compressRatio))
+        const keepTailCount = Math.max(1, totalMsgs - compressCount)
+        await this.shortTerm.compressMessages(this.brain, {
+          keepTailCount,
+          trigger: 'automatic',
+        })
+      }
+    }
 
     if (
       this.subconsciousIntervalCycles > 0 &&

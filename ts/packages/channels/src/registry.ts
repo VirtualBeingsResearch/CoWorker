@@ -4,6 +4,7 @@ import {
   type ConnectionSummary,
 } from '@coworker/core'
 import { ChannelAccessPolicy } from './access.js'
+import type { ChannelProgressCoordinator } from './progress.js'
 import {
   DEFAULT_CAPABILITIES,
   filterOutboundByCapabilities,
@@ -83,10 +84,23 @@ export class ChannelRegistry {
   private readonly adapters = new Map<string, ChannelAdapter>()
   private readonly controllers = new Map<string, AbortController>()
   private fallbackAdapter: ChannelAdapter | null = null
+  private progressCoordinator: ChannelProgressCoordinator | null = null
   readonly access: ChannelAccessPolicy
 
   constructor(access = new ChannelAccessPolicy()) {
     this.access = access
+  }
+
+  get fallbackChannel(): ChannelAdapter | null {
+    return this.fallbackAdapter
+  }
+
+  setProgressCoordinator(coordinator: ChannelProgressCoordinator | null): void {
+    this.progressCoordinator = coordinator
+  }
+
+  get progress(): ChannelProgressCoordinator | null {
+    return this.progressCoordinator
   }
 
   register(adapter: ChannelAdapter): void {
@@ -238,7 +252,9 @@ export class ChannelRegistry {
       extra: request.extra,
     }
     const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
-    const res = await target.send(filtered)
+    const res = this.progressCoordinator
+      ? await this.progressCoordinator.overwriteOrSend(canonical, target, filtered)
+      : await target.send(filtered)
     const baseText =
       typeof res === 'string' && res
         ? res
@@ -258,12 +274,14 @@ export class ChannelRegistry {
   }
 
   async startAll(onInbound: InboundHandler): Promise<void> {
+    this.progressCoordinator?.start()
     for (const adapter of this.adapters.values()) {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
       await adapter.start(async (msg) => {
         this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
         adapter.recordReceived?.(msg.participant_id)
+        await this.progressCoordinator?.onInbound(msg)
         await onInbound(msg)
       }, controller.signal)
     }
@@ -277,6 +295,8 @@ export class ChannelRegistry {
   }
 
   async stopAll(): Promise<void> {
+    this.progressCoordinator?.stop()
+    await this.progressCoordinator?.closeAllPlaceholders().catch(() => {})
     for (const [name, controller] of this.controllers.entries()) {
       controller.abort(new Error('channel registry stopping'))
       const adapter = this.adapters.get(name)

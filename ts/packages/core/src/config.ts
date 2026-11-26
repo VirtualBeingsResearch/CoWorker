@@ -11,6 +11,15 @@ import {
   type SupportedLocale,
 } from '@coworker/contracts'
 
+export interface ModelPriceSpec {
+  provider: string
+  model: string
+  currency: string
+  input_per_million: number
+  output_per_million: number
+  cached_input_per_million?: number | null
+}
+
 export interface ExternalProviderSpec {
   name: string
   type: string
@@ -90,6 +99,7 @@ export interface RuntimeConfig {
     baseUrl: string
     providersFile: string
     runtimeConfigFile: string
+    modelPrices: ModelPriceSpec[]
   }
   memory: {
     store: MemoryStoreKind
@@ -113,6 +123,9 @@ export interface RuntimeConfig {
     autoRecallEnabled: boolean
     autoRecallRelevanceThreshold: number
     autoRecallLimit: number
+    mem0LlmProvider: string
+    mem0LlmModel: string
+    mem0LlmThinking: boolean
     personaEnabled: boolean
     personaStorePath: string
   }
@@ -124,6 +137,14 @@ export interface RuntimeConfig {
     paused: boolean
     messageTimePrefix: boolean
     bubbleMaxConcurrent: number
+    systemPromptTemplate: string
+    channelProgressEnabled: boolean
+    channelProgressReplyReminderSeconds: number
+    channelProgressTimeoutSeconds: number
+    codeHardTimeout: number
+    concurrencyHintWindowSeconds: number
+    concurrencyHintThreshold: number
+    concurrencyHintCooldownSeconds: number
   }
   admin: {
     token: string
@@ -162,6 +183,58 @@ function parseJsonRecord(raw: string | undefined): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
     if (typeof v === 'string' && v.trim()) out[k] = v.trim()
+  }
+  return out
+}
+
+export function parseModelPrices(raw: unknown): ModelPriceSpec[] {
+  let list: unknown[] = []
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return []
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (Array.isArray(parsed)) list = parsed
+    } catch {
+      return []
+    }
+  } else if (Array.isArray(raw)) {
+    list = raw
+  } else {
+    return []
+  }
+
+  const out: ModelPriceSpec[] = []
+  const seen = new Set<string>()
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const provider = typeof rec['provider'] === 'string' ? rec['provider'].trim() : ''
+    const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
+    const currencyRaw = typeof rec['currency'] === 'string' ? rec['currency'].trim().toUpperCase() : ''
+    const inputPerMillion = Number(rec['input_per_million'])
+    const outputPerMillion = Number(rec['output_per_million'])
+    const rawCached = rec['cached_input_per_million']
+    const cachedPerMillion =
+      rawCached === null || rawCached === undefined || rawCached === ''
+        ? null
+        : Number(rawCached)
+    if (!provider || !model || !/^[A-Z]{3}$/.test(currencyRaw)) continue
+    if (!Number.isFinite(inputPerMillion) || inputPerMillion < 0) continue
+    if (!Number.isFinite(outputPerMillion) || outputPerMillion < 0) continue
+    if (cachedPerMillion !== null && (!Number.isFinite(cachedPerMillion) || cachedPerMillion < 0)) {
+      continue
+    }
+    const key = `${provider}\0${model}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      provider,
+      model,
+      currency: currencyRaw,
+      input_per_million: inputPerMillion,
+      output_per_million: outputPerMillion,
+      ...(cachedPerMillion !== null ? { cached_input_per_million: cachedPerMillion } : { cached_input_per_million: null }),
+    })
   }
   return out
 }
@@ -464,6 +537,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       providersFile: env['LLM__PROVIDERS_FILE']?.trim() || 'providers.json',
       runtimeConfigFile:
         env['LLM__RUNTIME_CONFIG_FILE']?.trim() || path.join(dataDir, 'model_runtime_config.json'),
+      modelPrices: parseModelPrices(env['LLM__MODEL_PRICES']),
     },
     memory: {
       store,
@@ -509,6 +583,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
         { min: 0, max: 1 },
       ),
       autoRecallLimit: parseOptionalInt(env['MEMORY__AUTO_RECALL_LIMIT'], 5, 1),
+      mem0LlmProvider: env['MEMORY__MEM0_LLM_PROVIDER']?.trim() || '',
+      mem0LlmModel: env['MEMORY__MEM0_LLM_MODEL']?.trim() || '',
+      mem0LlmThinking: parseOptionalBool(env['MEMORY__MEM0_LLM_THINKING'], false),
       personaEnabled: parseOptionalBool(env['MEMORY__PERSONA_ENABLED'], true),
       personaStorePath:
         env['MEMORY__PERSONA_STORE_PATH']?.trim() || path.join(dataDir, 'memory', 'persons.json'),
@@ -521,6 +598,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       paused: parseOptionalBool(env['AGENT__PAUSED'], false),
       messageTimePrefix: parseOptionalBool(env['AGENT__MESSAGE_TIME_PREFIX'], true),
       bubbleMaxConcurrent: parseOptionalInt(env['AGENT__BUBBLE_MAX_CONCURRENT'], 10, 1),
+      systemPromptTemplate: env['AGENT__SYSTEM_PROMPT_TEMPLATE']?.trim() || '',
+      channelProgressEnabled: parseOptionalBool(env['AGENT__CHANNEL_PROGRESS_ENABLED'], false),
+      channelProgressReplyReminderSeconds: parseOptionalInt(
+        env['AGENT__CHANNEL_PROGRESS_REPLY_REMINDER_SECONDS'],
+        60,
+        0,
+      ),
+      channelProgressTimeoutSeconds: parseOptionalInt(
+        env['AGENT__CHANNEL_PROGRESS_TIMEOUT_SECONDS'],
+        600,
+        0,
+      ),
+      codeHardTimeout: parseOptionalInt(env['AGENT__CODE_HARD_TIMEOUT'], 300, 1),
+      concurrencyHintWindowSeconds: parseOptionalFloat(
+        env['AGENT__CONCURRENCY_HINT_WINDOW_SECONDS'],
+        180,
+        { min: 0, exclusiveMin: true },
+      ),
+      concurrencyHintThreshold: parseOptionalInt(env['AGENT__CONCURRENCY_HINT_THRESHOLD'], 2, 1),
+      concurrencyHintCooldownSeconds: parseOptionalFloat(
+        env['AGENT__CONCURRENCY_HINT_COOLDOWN_SECONDS'],
+        600,
+        { min: 0 },
+      ),
     },
     admin: {
       token: env['ADMIN__TOKEN']?.trim() || '',

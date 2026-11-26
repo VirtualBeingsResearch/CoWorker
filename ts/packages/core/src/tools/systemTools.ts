@@ -49,7 +49,8 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       const rawSec = typeof args['seconds'] === 'number' ? Math.trunc(args['seconds']) : 30
       const nowStr = nowFormatted()
       const indefinite = rawSec <= 0
-      if (indefinite && !options.passiveMode) {
+      const isPassive = options.passiveMode !== undefined ? options.passiveMode : state.passive_mode
+      if (indefinite && !isPassive) {
         return tr('tool_result.system.sleep_zero', { time: nowStr })
       }
       state.is_sleeping = true

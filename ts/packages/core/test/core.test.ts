@@ -7,10 +7,12 @@ import {
   AgentRuntime,
   AnthropicProvider,
   Brain,
+  BubbleManager,
   CommunicationTokenRegistry,
   createCommunicateTools,
   createFileTools,
   createMemoryTools,
+  createSystemTools,
   foldLegacyWeComConfig,
   loadConfig,
   loadDotEnvFile,
@@ -21,6 +23,7 @@ import {
   ShortTermMemory,
   sparseAdminOverrides,
   ToolRegistry,
+  UsageStatsStore,
   type CommunicateDispatchRequest,
 } from '../src/index.js'
 
@@ -412,5 +415,146 @@ describe('@coworker/core', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it('routes summary/vision/memory_extract scopes, performs sticky fallback with timed recovery, and prices usage accurately', async () => {
+    const calls: Array<{ provider: string; model?: string; effort?: string | null }> = []
+    let primaryShouldFail = false
+    const primary = new MockLLMProvider('primary', 'p-main', (req) => {
+      calls.push({ provider: 'primary', model: req.model, effort: req.thinkingEffort })
+      if (primaryShouldFail) throw new Error('primary down')
+      return '["fact-1"]'
+    })
+    const backup = new MockLLMProvider('backup', 'b-main', (req) => {
+      calls.push({ provider: 'backup', model: req.model, effort: req.thinkingEffort })
+      return 'from backup'
+    })
+    const brain = new Brain('primary', 'p-main', { fallbackRecoverySeconds: 0 })
+    brain.registerProvider(primary)
+    brain.registerProvider(backup)
+    brain.updateModelConfig({
+      thinking_effort: 'high',
+      fallbacks: ['backup/b-alt'],
+      summary: { provider: 'backup', model: 'b-sum', thinking: false },
+      vision: { provider: 'backup', model: 'b-vis', thinking: true, thinking_effort: 'low' },
+    })
+    brain.setMemoryExtractConfig({ provider: 'primary', model: 'p-mem', thinking: false })
+
+    await brain.think([{ role: 'user', content: 'sum' }], '', undefined, undefined, 'summary')
+    await brain.think([{ role: 'user', content: 'vis' }], '', undefined, undefined, 'vision')
+    await brain.extractFacts('extract me')
+    expect(calls).toEqual([
+      { provider: 'backup', model: 'b-sum', effort: 'none' },
+      { provider: 'backup', model: 'b-vis', effort: 'low' },
+      { provider: 'primary', model: 'p-mem', effort: 'none' },
+    ])
+
+    // Sticky fallback on main + immediate recovery when cooldown elapsed (0s)
+    primaryShouldFail = true
+    const fbRes = await brain.think([{ role: 'user', content: 'hi' }], '', undefined, undefined, 'main')
+    expect(fbRes.provider).toBe('backup')
+    expect(brain.currentProvider).toBe('backup')
+    expect(brain.currentModel).toBe('b-alt')
+
+    primaryShouldFail = false
+    const recRes = await brain.think([{ role: 'user', content: 'hi2' }], '', undefined, undefined, 'main')
+    expect(recRes.provider).toBe('primary')
+    expect(brain.currentProvider).toBe('primary')
+    expect(brain.currentModel).toBe('p-main')
+
+    // Usage pricing
+    const usage = new UsageStatsStore(':memory:', {
+      modelPrices: [
+        {
+          provider: 'primary',
+          model: 'p-main',
+          currency: 'USD',
+          input_per_million: 2,
+          output_per_million: 10,
+          cached_input_per_million: 0.5,
+        },
+      ],
+    })
+    usage.recordLlmCall({
+      provider: 'primary',
+      model: 'p-main',
+      usage: { input_tokens: 1_000_000, cached_tokens: 400_000, output_tokens: 500_000 },
+    })
+    const snap = usage.snapshot() as {
+      today: {
+        estimated_costs: Record<string, number>
+        priced_tokens: number
+        unpriced_tokens: number
+        pricing_coverage: number
+      }
+    }
+    expect(snap.today.priced_tokens).toBe(1_500_000)
+    expect(snap.today.unpriced_tokens).toBe(0)
+    expect(snap.today.pricing_coverage).toBe(1)
+    // 600k uncached * $2/1M ($1.2) + 400k cached * $0.5/1M ($0.2) + 500k output * $10/1M ($5.0) = $6.4
+    expect(snap.today.estimated_costs['USD']).toBeCloseTo(6.4, 6)
+    usage.close()
+  })
+
+  it('triggers automatic short-term compression, concurrency hints, and live passive_mode sleep updates', async () => {
+    const memStore = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => ({
+        content: 'summary digest',
+        toolCalls: [],
+        stopReason: 'end_turn',
+        model: 'm1',
+        provider: 'mock',
+        usage: { input_tokens: 2000, output_tokens: 50 },
+        reasoningContent: null,
+      })),
+    )
+
+    const bubbles = new BubbleManager({ maxConcurrent: 4 })
+    const tools = new ToolRegistry()
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools,
+      bubbles,
+      shortTermMaxTokens: 1500,
+      compressRatio: 0.5,
+      treeEnabled: false,
+      passiveMode: false,
+      concurrencyHint: { windowSeconds: 60, threshold: 2, cooldownSeconds: 600 },
+    })
+    for (const t of createSystemTools({
+      brain,
+      shortTerm: runtime.shortTerm,
+      state: runtime.state,
+      inbox: runtime.inboxWatcher,
+    })) {
+      tools.register(t)
+    }
+
+    // sleep(0) blocked when passive_mode=false, allowed when runtime.state.passive_mode flips to true
+    const blockedSleep = await tools.invoke('s1', 'sleep', { seconds: 0 })
+    expect(blockedSleep.content).toContain('sleep(0)')
+    expect(blockedSleep.content).toContain('不会进入等待')
+    runtime.state.passive_mode = true
+    runtime.enqueue({ sender_id: 'tg:default:1', content: 'wake1', conversation_id: 'c1', source: 'telegram' })
+    const wokenSleep = await tools.invoke('s2', 'sleep', { seconds: 0 })
+    expect(wokenSleep.content).not.toContain('不会进入等待')
+
+    // Enqueue 2nd distinct conversation to cross concurrency_hint_threshold=2
+    runtime.enqueue({ sender_id: 'tg:default:2', content: 'wake2', conversation_id: 'c2', source: 'telegram' })
+    await runtime.stepOnce()
+
+    // Concurrency hint injected + auto-compression triggered with treeEnabled=false
+    expect(runtime.shortTerm.all().some((m) => m.source === 'concurrency_hint')).toBe(true)
+    expect(runtime.shortTerm.compressGeneration).toBeGreaterThanOrEqual(1)
+    expect(runtime.shortTerm.listTreeNodes()).toHaveLength(0)
+
+    runtime.close()
+    await memory.close()
   })
 })

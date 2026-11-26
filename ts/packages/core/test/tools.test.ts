@@ -6,6 +6,7 @@ import {
   createAlarmTools,
   createCodeTools,
   createWebTools,
+  executeWebSearch,
   extractReadableMarkdown,
   renderQrPng,
 } from '../src/index.js'
@@ -123,5 +124,112 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     expect(bubbles.cancel(cancelId)).toBe(true)
     const cancelled = await bubbles.waitFor(cancelId)
     expect(cancelled?.status).toBe('cancelled')
+  })
+
+  it('enforces BubbleManager maxConcurrent, CodeJobRunner hardTimeoutMs, and all configured web_search backends', async () => {
+    const capped = new BubbleManager({ maxConcurrent: 1 })
+    const b1 = capped.spawn('b1', async () => {
+      await new Promise((r) => setTimeout(r, 40))
+      return 'ok'
+    })
+    expect(() => capped.spawn('b2', async () => 'nope')).toThrow(/Maximum concurrent bubbles/)
+    await capped.waitFor(b1)
+    capped.setMaxConcurrent(2)
+    expect(capped.maxConcurrent).toBe(2)
+
+    const hardRunner = new CodeJobRunner({ hardTimeoutMs: 1200 })
+    expect(hardRunner.hardTimeoutMs).toBe(1200)
+    hardRunner.killAll()
+
+    // Zhipu with use_llm_key + content_size
+    let zhipuAuth = ''
+    let zhipuBody: Record<string, unknown> = {}
+    const zhipuRes = await executeWebSearch(
+      'ts runtime',
+      {
+        strategy: 'fixed',
+        provider: 'zhipu',
+        zhipuUseLlmKey: true,
+        llmZhipuApiKey: 'llm-zp-key',
+        zhipuContentSize: 'high',
+      },
+      {
+        fetchImpl: async (_u, init) => {
+          zhipuAuth = String((init?.headers as Record<string, string>)['authorization'] ?? '')
+          zhipuBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          return new Response(
+            JSON.stringify({ search_result: [{ title: 'ZP', link: 'https://zp.test', content: 'ok' }] }),
+            { status: 200 },
+          )
+        },
+      },
+    )
+    expect(zhipuAuth).toBe('Bearer llm-zp-key')
+    expect(zhipuBody['content_size']).toBe('high')
+    expect(zhipuRes.hits[0]?.title).toBe('ZP')
+
+    // Zhipu Prime MCP
+    const primeRes = await executeWebSearch(
+      'mcp',
+      {
+        strategy: 'fixed',
+        provider: 'zhipu_prime',
+        zhipuPrimeApiKey: 'zp-prime',
+        zhipuPrimeLocation: 'cn',
+      },
+      {
+        fetchImpl: async (_u, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+          if (body.method === 'initialize') {
+            return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+              status: 200,
+              headers: { 'mcp-session-id': 'sess-1' },
+            })
+          }
+          if (body.method === 'notifications/initialized') {
+            return new Response('', { status: 202 })
+          }
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 2,
+              result: {
+                structuredContent: {
+                  search_result: [{ title: 'Prime', link: 'https://prime.test', content: 'hit' }],
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        },
+      },
+    )
+    expect(primeRes.hits[0]?.title).toBe('Prime')
+
+    // DeepSeek, Qianfan, AnySearch anonymous, Keenable anonymous, Serply, DDGS
+    const ds = await executeWebSearch(
+      'ds',
+      { strategy: 'fixed', provider: 'deepseek', deepseekUseLlmKey: true, llmDeepseekApiKey: 'ds-llm' },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ results: [{ title: 'DS', url: 'https://ds.test', snippet: 's' }] }), {
+            status: 200,
+          }),
+      },
+    )
+    expect(ds.hits[0]?.title).toBe('DS')
+
+    const ddgs = await executeWebSearch(
+      'ddgs',
+      { strategy: 'fixed', provider: 'ddgs' },
+      {
+        fetchImpl: async () =>
+          new Response(
+            '<a class="result__a" href="https://ddg.test">DDG Title</a><div class="result__snippet">DDG Snippet</div>',
+            { status: 200 },
+          ),
+      },
+    )
+    expect(ddgs.hits[0]).toEqual({ title: 'DDG Title', url: 'https://ddg.test', snippet: 'DDG Snippet' })
   })
 })

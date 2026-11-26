@@ -8,6 +8,7 @@ import {
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
 import type {
+  ChannelProgressCoordinator,
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
@@ -58,6 +59,7 @@ export interface ServerAppOptions {
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
   channels?: ChannelRegistry
+  progressCoordinator?: ChannelProgressCoordinator
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
@@ -68,6 +70,13 @@ export interface ServerAppOptions {
   adminToken?: string
   webDistDir?: string
   enforceSetupRedirect?: boolean
+  corsOrigins?: string[]
+  resolvedDirs?: {
+    identityDir?: string
+    skillsDir?: string
+    palacesDir?: string
+    subconsciousDir?: string
+  }
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
@@ -124,11 +133,12 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   }
 
-  if (config.api.corsOrigins.length > 0) {
+  const corsOrigins = options.corsOrigins ?? config.api.corsOrigins
+  if (corsOrigins.length > 0) {
     app.use(
       '*',
       cors({
-        origin: config.api.corsOrigins,
+        origin: corsOrigins,
         allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
         allowHeaders: ['Accept', 'Authorization', 'Content-Type', 'X-Coworker-Conversation-Id'],
       }),
@@ -388,6 +398,7 @@ export function createApp(options: ServerAppOptions): Hono {
       tokens,
       streamHub,
       channels: options.channels,
+      progressCoordinator: options.progressCoordinator,
       openaiChannel: options.openaiChannel,
       telegramManager: options.telegramManager,
       wecomManager: options.wecomManager,
@@ -396,6 +407,7 @@ export function createApp(options: ServerAppOptions): Hono {
       bubbles: options.bubbles,
       workspaceRoot: options.workspaceRoot,
       adminToken: options.adminToken,
+      resolvedDirs: options.resolvedDirs,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
     }),

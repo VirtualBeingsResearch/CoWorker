@@ -4,6 +4,7 @@ import path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type {
+  ChannelProgressCoordinator,
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
@@ -12,8 +13,10 @@ import type {
 } from '@coworker/channels'
 import {
   AlarmStore,
+  applyPricingToWindow,
   BubbleManager,
   buildSystemPrompt,
+  DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
   extractBearerToken,
   Identity,
@@ -21,10 +24,14 @@ import {
   loadIdentityDocument,
   MarkdownAssetLoader,
   renderQrPng,
+  resolveSystemPromptTemplate,
   saveAdminOverrides,
+  SYSTEM_PROMPT_CONTENT_VARIABLES,
+  SYSTEM_PROMPT_VARIABLES,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type JsonObject,
+  type ModelPriceSpec,
   type RuntimeConfig,
   type WebSearchProviderConfig,
 } from '@coworker/core'
@@ -130,7 +137,7 @@ function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, un
   return out
 }
 
-function buildLiveUsageWindow(runtime: AgentRuntime) {
+function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly ModelPriceSpec[] = []) {
   const all = runtime.shortTerm.all()
   const provider = runtime.state.current_provider || 'unknown'
   const model = runtime.state.current_model || 'unknown'
@@ -252,35 +259,38 @@ function buildLiveUsageWindow(runtime: AgentRuntime) {
     cache_rate: inputTokens > 0 ? cachedTokens / inputTokens : null,
   }
 
-  const win = {
-    ...modelStats,
-    estimated_costs: {},
-    priced_tokens: 0,
-    unpriced_tokens: totalTokens,
-    pricing_coverage: null,
-    tool_calls: toolCalls,
-    tool_successes: toolSuccesses,
-    tool_errors: toolErrors,
-    tool_incomplete: 0,
-    tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
-    by_model: llmCalls > 0 ? { [model]: modelStats } : {},
-    by_provider_model:
-      llmCalls > 0
-        ? {
-            [providerModelKey]: {
-              ...modelStats,
-              provider,
-              model,
-              currency: null,
-              estimated_cost: null,
-            },
-          }
-        : {},
-    tools: toolsCount,
-    tool_outcomes: toolOutcomes,
-    skills: {},
-    by_scope: llmCalls > 0 ? { main: modelStats } : {},
-  }
+  const win = applyPricingToWindow(
+    {
+      ...modelStats,
+      estimated_costs: {},
+      priced_tokens: 0,
+      unpriced_tokens: totalTokens,
+      pricing_coverage: null,
+      tool_calls: toolCalls,
+      tool_successes: toolSuccesses,
+      tool_errors: toolErrors,
+      tool_incomplete: 0,
+      tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
+      by_model: llmCalls > 0 ? { [model]: modelStats } : {},
+      by_provider_model:
+        llmCalls > 0
+          ? {
+              [providerModelKey]: {
+                ...modelStats,
+                provider,
+                model,
+                currency: null,
+                estimated_cost: null,
+              },
+            }
+          : {},
+      tools: toolsCount,
+      tool_outcomes: toolOutcomes,
+      skills: {},
+      by_scope: llmCalls > 0 ? { main: modelStats } : {},
+    },
+    modelPrices,
+  )
 
   return {
     window: win,
@@ -294,6 +304,7 @@ export function createAdminRouter(options: {
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
   channels?: ChannelRegistry
+  progressCoordinator?: ChannelProgressCoordinator
   openaiChannel?: OpenAIChannel
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
@@ -302,6 +313,12 @@ export function createAdminRouter(options: {
   bubbles?: BubbleManager
   workspaceRoot?: string
   adminToken?: string
+  resolvedDirs?: {
+    identityDir?: string
+    skillsDir?: string
+    palacesDir?: string
+    subconsciousDir?: string
+  }
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
 }): Hono {
@@ -311,14 +328,16 @@ export function createAdminRouter(options: {
     tokens,
     streamHub,
     channels,
+    progressCoordinator,
     openaiChannel,
     telegramManager,
     wecomManager,
     weixinManager,
   } = options
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
-  const bubbles = options.bubbles ?? new BubbleManager()
+  const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
+  const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
   const pendingRestartReasons = new Set<string>()
@@ -411,7 +430,7 @@ export function createAdminRouter(options: {
     if (runtime.usageStats) {
       return c.json(runtime.usageStats.snapshot())
     }
-    const { window: liveWindow, daily } = buildLiveUsageWindow(runtime)
+    const { window: liveWindow, daily } = buildLiveUsageWindow(runtime, config.llm.modelPrices)
     const zeroWindow = {
       llm_calls: 0,
       tracked_calls: 0,
@@ -516,25 +535,34 @@ export function createAdminRouter(options: {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
-    const result = await applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
-      adminToken,
-      tokens,
-      channels,
-      telegramManager,
-      wecomManager,
-      onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-      onWebSearchChange: options.onWebSearchChange,
-      onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
-      onRestartReasons: (reasons) => {
-        pendingRestartReasons.clear()
-        for (const r of reasons) pendingRestartReasons.add(r)
-      },
-    })
-    return c.json(result)
+    try {
+      const result = await applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
+        adminToken,
+        tokens,
+        channels,
+        bubbles,
+        progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+        telegramManager,
+        wecomManager,
+        onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+        onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
+        onWebSearchChange: options.onWebSearchChange,
+        onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+        onRestartReasons: (reasons) => {
+          pendingRestartReasons.clear()
+          for (const r of reasons) pendingRestartReasons.add(r)
+        },
+      })
+      return c.json(result)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return c.json({ detail: msg }, 422)
+    }
   })
 
   app.get('/model', (c) => {
     const snap = runtime.brain.modelConfigSnapshot()
+    const memExtract = runtime.brain.getMemoryExtractConfig()
     return c.json({
       providers: runtime.brain.listProviders(),
       active: {
@@ -552,9 +580,9 @@ export function createAdminRouter(options: {
       },
       mem0: {
         backend: config.memory.store,
-        provider: snap.provider || null,
-        model: snap.model || null,
-        thinking: false,
+        provider: memExtract.provider || snap.provider || null,
+        model: memExtract.model || snap.model || null,
+        thinking: memExtract.thinking,
       },
     })
   })
@@ -619,7 +647,7 @@ export function createAdminRouter(options: {
   app.get('/memory/short-term', (c) => {
     const rawMsgs = runtime.shortTerm.all()
     const formattedMsgs = formatShortTermMessages(runtime)
-    const capacity = 128000
+    const capacity = runtime.shortTerm.maxTokens
     const estimatedTokens = rawMsgs.reduce(
       (sum, m) => sum + (typeof m.content === 'string' ? Math.ceil(m.content.length / 4) : 16),
       0,
@@ -656,7 +684,7 @@ export function createAdminRouter(options: {
         tree_tokens: treeTokens,
         pinned_count: pinnedItems.length,
         thread_count: 0,
-        tree_enabled: treeNodes.length > 0,
+        tree_enabled: runtime.shortTerm.treeEnabled,
         compressing: runtime.shortTerm.compressionInProgress,
       },
       messages: formattedMsgs,
@@ -774,14 +802,20 @@ export function createAdminRouter(options: {
     }
     const filename = fileMap[kind]
     if (!filename) return c.json({ detail: 'Unknown content kind' }, 404)
-    const workspaceDir = path.join(workspaceRoot, '.coworker', kind)
+    const configuredDir =
+      kind === 'skills'
+        ? options.resolvedDirs?.skillsDir
+        : kind === 'palaces'
+          ? options.resolvedDirs?.palacesDir
+          : options.resolvedDirs?.subconsciousDir
+    const workspaceDir = configuredDir ?? path.join(workspaceRoot, '.coworker', kind)
     const targetDir = existsSync(workspaceDir) ? workspaceDir : path.join(config.dataDir, kind)
     const loader = new MarkdownAssetLoader(targetDir, filename)
     return c.json({ items: loader.loadAll(config.locale) })
   })
 
   app.get('/identity', (c) => {
-    const identity = new Identity(path.join(config.dataDir, 'identity'))
+    const identity = new Identity(identityDir)
     identity.load()
     return c.json({
       name: identity.name || runtime.identity.name,
@@ -804,7 +838,7 @@ export function createAdminRouter(options: {
       body && typeof body === 'object' && !Array.isArray(body)
         ? (body as Record<string, unknown>)
         : {}
-    const identity = new Identity(path.join(config.dataDir, 'identity'))
+    const identity = new Identity(identityDir)
     identity.load()
     const patch: { name?: string; personality?: string; current_location?: string } = {}
     if (typeof payload['name'] === 'string') patch.name = payload['name']
@@ -830,16 +864,66 @@ export function createAdminRouter(options: {
   })
 
   app.get('/system-prompt', (c) => {
+    const snap = buildAdminConfigSnapshot(config, runtime, adminToken)
+    const snapCfg =
+      snap['config'] && typeof snap['config'] === 'object'
+        ? (snap['config'] as Record<string, unknown>)
+        : {}
+    const snapAgent =
+      snapCfg['agent'] && typeof snapCfg['agent'] === 'object'
+        ? (snapCfg['agent'] as Record<string, unknown>)
+        : {}
+    const desiredTemplateRaw =
+      typeof snapAgent['system_prompt_template'] === 'string'
+        ? snapAgent['system_prompt_template']
+        : ''
+    const desiredTemplate = resolveSystemPromptTemplate(desiredTemplateRaw)
+    const inheritedTemplate = resolveSystemPromptTemplate(config.agent.systemPromptTemplate)
+    const overriddenFields = Array.isArray(snap['overridden_fields'])
+      ? (snap['overridden_fields'] as string[])
+      : []
+
     if (runtime.systemPromptBuilder) {
+      const content = runtime.systemPromptBuilder.build()
+      const sections = runtime.systemPromptBuilder.sectionPreviews()
+      const activeTemplate = runtime.systemPromptBuilder.activeTemplate
       return c.json({
-        template: '',
-        rendered: runtime.systemPromptBuilder.build(),
-        sections: runtime.systemPromptBuilder.sectionPreviews(),
+        template: runtime.systemPromptBuilder.rawTemplate,
+        rendered: content,
+        sections,
+        content,
+        characters: content.length,
+        lines: content ? content.split(/\r?\n/).length : 0,
+        active_template: activeTemplate,
+        desired_template: desiredTemplate,
+        inherited_template: inheritedTemplate,
+        default_template: DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+        variables: [...SYSTEM_PROMPT_VARIABLES],
+        content_variables: [...SYSTEM_PROMPT_CONTENT_VARIABLES],
+        section_previews: sections,
+        overridden: overriddenFields.includes('agent.system_prompt_template'),
+        prompt_pending_restart: activeTemplate !== desiredTemplate,
       })
     }
     const doc = loadIdentityDocument(config.dataDir)
     const rendered = buildSystemPrompt({ identity: doc.content, location: doc.location })
-    return c.json({ template: '', rendered, sections: [] })
+    return c.json({
+      template: '',
+      rendered,
+      sections: [],
+      content: rendered,
+      characters: rendered.length,
+      lines: rendered ? rendered.split(/\r?\n/).length : 0,
+      active_template: DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+      desired_template: desiredTemplate,
+      inherited_template: inheritedTemplate,
+      default_template: DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+      variables: [...SYSTEM_PROMPT_VARIABLES],
+      content_variables: [...SYSTEM_PROMPT_CONTENT_VARIABLES],
+      section_previews: [],
+      overridden: overriddenFields.includes('agent.system_prompt_template'),
+      prompt_pending_restart: DEFAULT_SYSTEM_PROMPT_TEMPLATE !== desiredTemplate,
+    })
   })
 
   app.get('/relay', (c) => {

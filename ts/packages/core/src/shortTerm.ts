@@ -51,9 +51,21 @@ export class ShortTermMemory {
   private _compressGeneration = 0
   private _compressing = false
   readonly maxTokens: number
+  readonly compressRatio: number
+  readonly treeEnabled: boolean
 
-  constructor(dbPath?: string, options: { maxTokens?: number } = {}) {
+  constructor(
+    dbPath?: string,
+    options: { maxTokens?: number; compressRatio?: number; treeEnabled?: boolean } = {},
+  ) {
     this.maxTokens = options.maxTokens ?? 128_000
+    this.compressRatio =
+      typeof options.compressRatio === 'number' &&
+      options.compressRatio > 0 &&
+      options.compressRatio < 1
+        ? options.compressRatio
+        : 0.3
+    this.treeEnabled = options.treeEnabled ?? true
     if (dbPath) {
       if (dbPath !== ':memory:') {
         mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
@@ -389,19 +401,21 @@ export class ShortTermMemory {
         summary = tr('memory.empty_messages')
       }
 
-      const spanStart = slice[0]?.timestamp ?? new Date().toISOString()
-      const spanEnd = slice.at(-1)?.timestamp ?? spanStart
-      const node: MemoryTreeNode = {
-        id: `node_${randomBytes(4).toString('hex')}`,
-        level: 0,
-        span_start: spanStart,
-        span_end: spanEnd,
-        msg_count: slice.length,
-        summary,
-        raw_available: true,
+      if (this.treeEnabled) {
+        const spanStart = slice[0]?.timestamp ?? new Date().toISOString()
+        const spanEnd = slice.at(-1)?.timestamp ?? spanStart
+        const node: MemoryTreeNode = {
+          id: `node_${randomBytes(4).toString('hex')}`,
+          level: 0,
+          span_start: spanStart,
+          span_end: spanEnd,
+          msg_count: slice.length,
+          summary,
+          raw_available: true,
+        }
+        this.treeNodes.push(node)
+        this.persistTreeNode(node)
       }
-      this.treeNodes.push(node)
-      this.persistTreeNode(node)
       this.messages = this.messages.slice(cutoff)
       this.persistAllMessages()
       this._compressGeneration += 1

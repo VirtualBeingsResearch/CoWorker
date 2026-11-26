@@ -4,8 +4,10 @@ import type {
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
+  InboundChannelMessage,
   InboundHandler,
   OutboundChannelMessage,
+  ProgressTransport,
 } from './types.js'
 
 export interface TelegramBotEntry {
@@ -29,6 +31,12 @@ interface ManagedBotInstance {
   instanceId: string
   botToken: string
   apiBaseUrl: string
+  displayName: string
+  localMode: boolean
+  maxDownloadMb: number
+  maxUploadMb: number
+  uploadTimeoutSeconds: number
+  pollTimeoutSeconds: number
   channel: TelegramChannel
   controller: AbortController
 }
@@ -72,19 +80,42 @@ export class TelegramChannelManager implements ChannelAdapter {
     if (!this.inboundHandler) return
     const botToken = String(entry.bot_token ?? '').trim()
     if (entry.enabled === false || !botToken) return
+    const apiBaseUrl = String(entry.api_base_url ?? 'https://api.telegram.org').trim()
+    const displayName = String(entry.display_name ?? '').trim()
+    const localMode = Boolean(entry.local_mode)
+    const maxDownloadMb = typeof entry.max_download_mb === 'number' ? entry.max_download_mb : 20
+    const maxUploadMb = typeof entry.max_upload_mb === 'number' ? entry.max_upload_mb : 50
+    const uploadTimeoutSeconds =
+      typeof entry.upload_timeout_seconds === 'number' ? entry.upload_timeout_seconds : 60
+    const pollTimeoutSeconds =
+      typeof entry.poll_timeout_seconds === 'number' ? entry.poll_timeout_seconds : 30
+
     const controller = new AbortController()
     const onRootAbort = () => controller.abort()
     this.rootSignal?.addEventListener('abort', onRootAbort, { once: true })
     const channel = new TelegramChannel({
       botToken,
       instanceId,
+      displayName,
+      apiBaseUrl,
+      localMode,
+      maxDownloadMb,
+      maxUploadMb,
+      uploadTimeoutSeconds,
+      pollTimeoutSeconds,
       createBot: this.createBot ? (token) => this.createBot!(token, instanceId) : undefined,
     })
     await channel.start(this.inboundHandler, controller.signal)
     this.activeInstances.set(instanceId, {
       instanceId,
       botToken,
-      apiBaseUrl: String(entry.api_base_url ?? 'https://api.telegram.org').trim(),
+      apiBaseUrl,
+      displayName,
+      localMode,
+      maxDownloadMb,
+      maxUploadMb,
+      uploadTimeoutSeconds,
+      pollTimeoutSeconds,
       channel,
       controller,
     })
@@ -142,7 +173,25 @@ export class TelegramChannelManager implements ChannelAdapter {
       const running = this.activeInstances.get(instanceId)
       const desiredToken = String(desired.bot_token ?? '').trim()
       const desiredBase = String(desired.api_base_url ?? 'https://api.telegram.org').trim()
-      if (running && running.botToken === desiredToken && running.apiBaseUrl === desiredBase) {
+      const desiredDisplay = String(desired.display_name ?? '').trim()
+      const desiredLocal = Boolean(desired.local_mode)
+      const desiredMaxDl = typeof desired.max_download_mb === 'number' ? desired.max_download_mb : 20
+      const desiredMaxUl = typeof desired.max_upload_mb === 'number' ? desired.max_upload_mb : 50
+      const desiredUlTimeout =
+        typeof desired.upload_timeout_seconds === 'number' ? desired.upload_timeout_seconds : 60
+      const desiredPollTimeout =
+        typeof desired.poll_timeout_seconds === 'number' ? desired.poll_timeout_seconds : 30
+      if (
+        running &&
+        running.botToken === desiredToken &&
+        running.apiBaseUrl === desiredBase &&
+        running.displayName === desiredDisplay &&
+        running.localMode === desiredLocal &&
+        running.maxDownloadMb === desiredMaxDl &&
+        running.maxUploadMb === desiredMaxUl &&
+        running.uploadTimeoutSeconds === desiredUlTimeout &&
+        running.pollTimeoutSeconds === desiredPollTimeout
+      ) {
         continue
       }
       if (running) {
@@ -201,6 +250,31 @@ export class TelegramChannelManager implements ChannelAdapter {
       throw new Error('TelegramChannel is not configured or has no active bot instance')
     }
     return inst.channel.send(message)
+  }
+
+  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+    const inst = this.resolveTargetInstance(event.participant_id)
+    if (!inst) return null
+    return inst.channel.openProgress(event, text)
+  }
+
+  async overwriteProgress(
+    transport: ProgressTransport,
+    message: OutboundChannelMessage,
+  ): Promise<{ ok: boolean; result?: string }> {
+    const inst = this.resolveTargetInstance(transport.participant_id)
+    if (!inst) return { ok: false }
+    return inst.channel.overwriteProgress(transport, message)
+  }
+
+  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
+    const inst = this.resolveTargetInstance(transport.participant_id)
+    if (!inst) return
+    await inst.channel.closeProgress(transport, text)
+  }
+
+  getInstanceConfig(instanceId: string) {
+    return this.activeInstances.get(instanceId)?.channel.configSnapshot ?? null
   }
 
   status(): ChannelStatusSnapshot {

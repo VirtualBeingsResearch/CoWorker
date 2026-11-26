@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import WebSocket from 'ws'
 import {
   ChannelAccessPolicy,
+  ChannelProgressCoordinator,
   ChannelRegistry,
   createClientTool,
   OpenAIChannel,
@@ -33,6 +34,8 @@ import {
   createSystemTools,
   createTaskTools,
   createWebTools,
+  DEFAULT_PROVIDER_BASE_URLS,
+  DEFAULT_PROVIDER_MODELS,
   effectiveAdminToken,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
@@ -42,6 +45,7 @@ import {
   loadExternalProviders,
   MarkdownAssetLoader,
   MockLLMProvider,
+  parseModelPrices,
   PersonStore,
   SystemPromptBuilder,
   TaskStore,
@@ -73,10 +77,14 @@ function asRec(val: unknown): Record<string, unknown> {
     : {}
 }
 
-export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
+export async function createRuntimeFromConfig(
+  config: RuntimeConfig,
+  cliOverrides: { cliHost?: string; cliPort?: number } = {},
+): Promise<{
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
+  progressCoordinator: ChannelProgressCoordinator
   openaiChannel: OpenAIChannel
   telegramManager: TelegramChannelManager
   wecomManager: WeComChannelManager
@@ -86,6 +94,13 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   bubbles: BubbleManager
   workspaceRoot: string
   adminToken: string
+  effectiveApi: { host: string; port: number; corsOrigins: string[] }
+  resolvedDirs: {
+    identityDir: string
+    skillsDir: string
+    palacesDir: string
+    subconsciousDir: string
+  }
   startChannels: () => Promise<void>
   updateWebSearchConfig: (next: WebSearchProviderConfig) => void
   close: () => Promise<void>
@@ -113,11 +128,23 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     typeof effAgent['message_time_prefix'] === 'boolean'
       ? effAgent['message_time_prefix']
       : config.agent.messageTimePrefix
+  const fallbackRecoverySeconds =
+    typeof effLlm['fallback_recovery_seconds'] === 'number'
+      ? effLlm['fallback_recovery_seconds']
+      : config.llm.fallbackRecoverySeconds
   const brain = new Brain(
     String(effLlm['default_provider'] || config.llm.defaultProvider || '').trim(),
     String(effLlm['default_model'] || config.llm.defaultModel || '').trim(),
-    { messageTimePrefix },
+    { messageTimePrefix, fallbackRecoverySeconds },
   )
+  brain.setMemoryExtractConfig({
+    provider: String(effMemory['mem0_llm_provider'] || '').trim() || null,
+    model: String(effMemory['mem0_llm_model'] || '').trim() || null,
+    thinking:
+      typeof effMemory['mem0_llm_thinking'] === 'boolean'
+        ? effMemory['mem0_llm_thinking']
+        : config.memory.mem0LlmThinking,
+  })
   if (typeof effLlm['max_tokens'] === 'number' && effLlm['max_tokens'] > 0) {
     brain.setMaxTokens(effLlm['max_tokens'])
   }
@@ -144,7 +171,7 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     },
   })
 
-  // 1) Register external providers from .env flat keys and providers.json
+  // 1) Register external providers from .env flat keys, providers.json, and flat admin_config overrides
   const providersFile = String(effLlm['providers_file'] || config.llm.providersFile).trim()
   for (const ext of loadExternalProviders(process.env, providersFile)) {
     brain.registerProvider(
@@ -154,6 +181,36 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
         apiKey: ext.apiKey,
         baseUrl: ext.baseUrl,
         defaultModel: ext.defaultModel,
+      }),
+    )
+  }
+
+  const flatAdminProviders = [
+    { name: 'openai', keyField: 'openai_api_key', urlField: 'openai_base_url' },
+    { name: 'anthropic', keyField: 'anthropic_api_key', urlField: 'anthropic_base_url' },
+    { name: 'deepseek', keyField: 'deepseek_api_key', urlField: 'deepseek_base_url' },
+    { name: 'qwen', keyField: 'qwen_api_key', urlField: 'qwen_base_url' },
+    { name: 'zhipu', keyField: 'zhipu_api_key', urlField: 'zhipu_base_url' },
+    { name: 'minimax', keyField: 'minimax_api_key', urlField: 'minimax_base_url' },
+    { name: 'opencode-go', keyField: 'opencode_go_api_key', urlField: 'opencode_go_base_url' },
+  ] as const
+  for (const spec of flatAdminProviders) {
+    const apiKey = String(effLlm[spec.keyField] ?? '').trim()
+    if (!apiKey) continue
+    const baseUrl =
+      String(effLlm[spec.urlField] ?? '').trim() || DEFAULT_PROVIDER_BASE_URLS[spec.name] || ''
+    const defaultModel =
+      (String(effLlm['default_provider'] ?? '').trim() === spec.name &&
+        String(effLlm['default_model'] ?? '').trim()) ||
+      DEFAULT_PROVIDER_MODELS[spec.name] ||
+      'gpt-4o-mini'
+    brain.upsertProvider(
+      createLLMProvider({
+        name: spec.name,
+        type: spec.name,
+        apiKey,
+        baseUrl,
+        defaultModel,
       }),
     )
   }
@@ -189,25 +246,33 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     }
   }
 
+  const memoryBackendRaw = String(effMemory['backend'] || config.memory.store).trim().toLowerCase()
+  const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
+  const effectiveSqlitePath =
+    memoryDbPath !== config.memory.chromaDataPath
+      ? path.join(memoryDbPath, 'coworker.sqlite')
+      : config.memory.sqlitePath
   let store: MemoryStore
   let managedChroma: ManagedChromaProcess | null = null
-  if (config.memory.store === 'chroma') {
+  if (memoryBackendRaw === 'chroma') {
     let chromaUrl = config.memory.chromaUrl
     if (!chromaUrl) {
-      managedChroma = new ManagedChromaProcess({ dataPath: config.memory.chromaDataPath })
+      managedChroma = new ManagedChromaProcess({ dataPath: memoryDbPath })
       chromaUrl = await managedChroma.start()
     }
     store = new ChromaHttpMemoryStore({ baseUrl: chromaUrl })
   } else {
-    store = new SqliteMemoryStore(config.memory.sqlitePath)
+    store = new SqliteMemoryStore(effectiveSqlitePath)
   }
 
+  const embedModel =
+    String(effMemory['mem0_embedder_model'] || '').trim() || config.memory.embedModel
   let embedder: Embedder
   if (config.memory.embedder === 'openai_compat' && config.memory.embedBaseUrl) {
     embedder = new OpenAICompatEmbedder({
       baseUrl: config.memory.embedBaseUrl,
       apiKey: config.memory.embedApiKey,
-      model: config.memory.embedModel,
+      model: embedModel,
     })
   } else {
     embedder = new NoopEmbedder()
@@ -219,12 +284,27 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
   const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
   const tasks = new TaskStore(path.join(config.dataDir, 'memory', 'tasks.sqlite'))
+  const personaEnabled =
+    typeof effMemory['persona_enabled'] === 'boolean'
+      ? effMemory['persona_enabled']
+      : config.memory.personaEnabled
   const personaStorePath =
     String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
-  const persons = new PersonStore(personaStorePath)
-  const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'))
-  const codeRunner = new CodeJobRunner()
-  const bubbles = new BubbleManager()
+  const persons = personaEnabled ? new PersonStore(personaStorePath) : undefined
+  const modelPrices = parseModelPrices(effLlm['model_prices'])
+  const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'), {
+    modelPrices: modelPrices.length > 0 ? modelPrices : config.llm.modelPrices,
+  })
+  const codeHardTimeoutSec =
+    typeof effAgent['code_hard_timeout'] === 'number' && effAgent['code_hard_timeout'] >= 1
+      ? effAgent['code_hard_timeout']
+      : config.agent.codeHardTimeout
+  const codeRunner = new CodeJobRunner({ hardTimeoutMs: codeHardTimeoutSec * 1000 })
+  const bubbleMaxConcurrent =
+    typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
+      ? effAgent['bubble_max_concurrent']
+      : config.agent.bubbleMaxConcurrent
+  const bubbles = new BubbleManager({ maxConcurrent: bubbleMaxConcurrent })
   const streamHub = new StreamHub()
 
   const accessPolicy = new ChannelAccessPolicy(effChannelAccess as Record<string, ChannelAccessRule>)
@@ -234,13 +314,36 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     typeof effApi['compat_timeout_seconds'] === 'number'
       ? effApi['compat_timeout_seconds']
       : config.api.compatTimeoutSeconds
-  const openaiChannel = new OpenAIChannel({ timeoutMs: Math.max(1, compatTimeoutSec) * 1000 })
+  const compatFoldChars =
+    typeof effApi['compat_tool_result_fold_chars'] === 'number'
+      ? effApi['compat_tool_result_fold_chars']
+      : config.api.compatToolResultFoldChars
+  const openaiChannel = new OpenAIChannel({
+    timeoutMs: Math.max(1, compatTimeoutSec) * 1000,
+    toolResultFoldChars: compatFoldChars,
+    detailsDir: path.join(config.dataDir, 'memory', 'openai_details'),
+  })
 
   const weixinEnabled =
     typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
+  const weixinMaxDownloadMb =
+    typeof effWeixin['max_download_mb'] === 'number'
+      ? effWeixin['max_download_mb']
+      : config.weixin.maxDownloadMb
+  const weixinMaxUploadMb =
+    typeof effWeixin['max_upload_mb'] === 'number'
+      ? effWeixin['max_upload_mb']
+      : config.weixin.maxUploadMb
+  const weixinUploadTimeoutSeconds =
+    typeof effWeixin['upload_timeout_seconds'] === 'number'
+      ? effWeixin['upload_timeout_seconds']
+      : config.weixin.uploadTimeoutSeconds
   const weixinManager = new WeixinChannelManager({
     dataDir: config.dataDir,
     enabled: weixinEnabled,
+    maxDownloadMb: weixinMaxDownloadMb,
+    maxUploadMb: weixinMaxUploadMb,
+    uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
   })
 
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
@@ -291,28 +394,50 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
   channels.register(telegramManager)
   channels.register(wecomManager)
 
-  const skillsDir = String(effAgent['skills_dir'] || '.coworker/skills').trim()
-  const palacesDir = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
-  const skillsLoader = new MarkdownAssetLoader(
-    path.isAbsolute(skillsDir) ? skillsDir : path.join(workspaceRoot, skillsDir),
-    'SKILL.md',
-  )
-  const palacesLoader = new MarkdownAssetLoader(
-    path.isAbsolute(palacesDir) ? palacesDir : path.join(workspaceRoot, palacesDir),
-    'PALACE.md',
-  )
+  const skillsDirRaw = String(effAgent['skills_dir'] || '.coworker/skills').trim()
+  const palacesDirRaw = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
+  const subconsciousDirRaw = String(effAgent['subconscious_dir'] || '.coworker/subconscious').trim()
+  const resolvedSkillsDir = path.isAbsolute(skillsDirRaw)
+    ? skillsDirRaw
+    : path.join(workspaceRoot, skillsDirRaw)
+  const resolvedPalacesDir = path.isAbsolute(palacesDirRaw)
+    ? palacesDirRaw
+    : path.join(workspaceRoot, palacesDirRaw)
+  const resolvedSubconsciousDir = path.isAbsolute(subconsciousDirRaw)
+    ? subconsciousDirRaw
+    : path.join(workspaceRoot, subconsciousDirRaw)
+
+  const skillsLoader = new MarkdownAssetLoader(resolvedSkillsDir, 'SKILL.md')
+  const palacesLoader = new MarkdownAssetLoader(resolvedPalacesDir, 'PALACE.md')
 
   const identityDir =
     String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
   const identity = new Identity(identityDir)
   identity.load()
+  const channelProgressEnabled =
+    typeof effAgent['channel_progress_enabled'] === 'boolean'
+      ? effAgent['channel_progress_enabled']
+      : config.agent.channelProgressEnabled
+  const channelProgressReplyReminderSeconds =
+    typeof effAgent['channel_progress_reply_reminder_seconds'] === 'number'
+      ? effAgent['channel_progress_reply_reminder_seconds']
+      : config.agent.channelProgressReplyReminderSeconds
+  const channelProgressTimeoutSeconds =
+    typeof effAgent['channel_progress_timeout_seconds'] === 'number'
+      ? effAgent['channel_progress_timeout_seconds']
+      : config.agent.channelProgressTimeoutSeconds
+  const systemPromptTemplate = String(
+    effAgent['system_prompt_template'] ?? config.agent.systemPromptTemplate ?? '',
+  )
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
     channelInstructions: channels.agentInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
+    template: systemPromptTemplate,
     locale: effectiveLocale,
+    channelProgressEnabled,
   })
 
   const runtime = new AgentRuntime({
@@ -326,6 +451,14 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
       typeof effMemory['short_term_max_tokens'] === 'number'
         ? effMemory['short_term_max_tokens']
         : config.memory.shortTermMaxTokens,
+    compressRatio:
+      typeof effMemory['compress_ratio'] === 'number'
+        ? effMemory['compress_ratio']
+        : config.memory.compressRatio,
+    treeEnabled:
+      typeof effMemory['tree_enabled'] === 'boolean'
+        ? effMemory['tree_enabled']
+        : config.memory.treeEnabled,
     autoRecallEnabled:
       typeof effMemory['auto_recall_enabled'] === 'boolean'
         ? effMemory['auto_recall_enabled']
@@ -357,10 +490,45 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     tasks,
     persons,
     usageStats,
+    bubbles,
+    concurrencyHint: {
+      windowSeconds:
+        typeof effAgent['concurrency_hint_window_seconds'] === 'number'
+          ? effAgent['concurrency_hint_window_seconds']
+          : config.agent.concurrencyHintWindowSeconds,
+      threshold:
+        typeof effAgent['concurrency_hint_threshold'] === 'number'
+          ? effAgent['concurrency_hint_threshold']
+          : config.agent.concurrencyHintThreshold,
+      cooldownSeconds:
+        typeof effAgent['concurrency_hint_cooldown_seconds'] === 'number'
+          ? effAgent['concurrency_hint_cooldown_seconds']
+          : config.agent.concurrencyHintCooldownSeconds,
+    },
     backupDir: path.join(config.dataDir, 'backups'),
   })
 
-  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'])
+  const progressCoordinator = new ChannelProgressCoordinator({
+    registry: channels,
+    config: {
+      enabled: channelProgressEnabled,
+      replyReminderSeconds: channelProgressReplyReminderSeconds,
+      timeoutSeconds: channelProgressTimeoutSeconds,
+    },
+    isPaused: () => runtime.state.paused,
+    isSetup: () => runtime.state.setup_mode,
+    onNotice: (notice) => {
+      runtime.enqueue({
+        sender_id: notice.participant_id,
+        content: notice.content,
+        conversation_id: notice.conversation_id ?? null,
+        source: notice.channel,
+      })
+    },
+  })
+  channels.setProgressCoordinator(progressCoordinator)
+
+  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
 
   for (const t of [
     ...createCommunicateTools({
@@ -372,14 +540,13 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     ...createMemoryTools(memory),
     ...createAlarmTools(alarms),
     ...createTaskTools(tasks),
-    ...createPersonaTools(persons),
+    ...(persons ? createPersonaTools(persons) : []),
     ...createSystemTools({
       brain,
       shortTerm: runtime.shortTerm,
       state: runtime.state,
       inbox: runtime.inboxWatcher,
       skills: skillsLoader,
-      passiveMode: runtime.state.passive_mode,
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools(() => liveWebSearchConfig),
@@ -424,10 +591,29 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     extraTokens,
   })
 
+  const effectiveHost =
+    cliOverrides.cliHost?.trim() ||
+    (typeof effApi['host'] === 'string' && effApi['host'].trim()) ||
+    config.api.host
+  const rawEffPort = effApi['port']
+  const effectivePort =
+    cliOverrides.cliPort !== undefined
+      ? cliOverrides.cliPort
+      : typeof rawEffPort === 'number' &&
+          Number.isInteger(rawEffPort) &&
+          rawEffPort >= 0 &&
+          rawEffPort <= 65535
+        ? rawEffPort
+        : config.api.port
+  const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
+    ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
+    : config.api.corsOrigins
+
   return {
     runtime,
     tokens,
     channels,
+    progressCoordinator,
     openaiChannel,
     telegramManager,
     wecomManager,
@@ -437,6 +623,17 @@ export async function createRuntimeFromConfig(config: RuntimeConfig): Promise<{
     bubbles,
     workspaceRoot,
     adminToken,
+    effectiveApi: {
+      host: effectiveHost,
+      port: effectivePort,
+      corsOrigins: effectiveCorsOrigins,
+    },
+    resolvedDirs: {
+      identityDir,
+      skillsDir: resolvedSkillsDir,
+      palacesDir: resolvedPalacesDir,
+      subconsciousDir: resolvedSubconsciousDir,
+    },
     updateWebSearchConfig: (next) => {
       liveWebSearchConfig = next
     },
@@ -482,12 +679,19 @@ async function main(): Promise<void> {
     process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
   }
   const portIdx = args.indexOf('--port')
+  let cliPort: number | undefined
   if (portIdx >= 0 && args[portIdx + 1]) {
     process.env['API__PORT'] = args[portIdx + 1]
+    const parsedPort = Number(args[portIdx + 1])
+    if (Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535) {
+      cliPort = parsedPort
+    }
   }
   const hostIdx = args.indexOf('--host')
+  let cliHost: string | undefined
   if (hostIdx >= 0 && args[hostIdx + 1]) {
     process.env['API__HOST'] = args[hostIdx + 1]
+    cliHost = args[hostIdx + 1]
   }
 
   const config = loadConfig(process.env)
@@ -502,6 +706,7 @@ async function main(): Promise<void> {
     runtime,
     tokens,
     channels,
+    progressCoordinator,
     openaiChannel,
     telegramManager,
     wecomManager,
@@ -511,10 +716,12 @@ async function main(): Promise<void> {
     bubbles,
     workspaceRoot,
     adminToken,
+    effectiveApi,
+    resolvedDirs,
     updateWebSearchConfig,
     startChannels,
     close,
-  } = await createRuntimeFromConfig(config)
+  } = await createRuntimeFromConfig(config, { cliHost, cliPort })
 
   if (checkOnly) {
     console.log(
@@ -530,6 +737,7 @@ async function main(): Promise<void> {
     tokens,
     streamHub,
     channels,
+    progressCoordinator,
     openaiChannel,
     telegramManager,
     wecomManager,
@@ -538,13 +746,15 @@ async function main(): Promise<void> {
     bubbles,
     workspaceRoot,
     adminToken,
+    corsOrigins: effectiveApi.corsOrigins,
+    resolvedDirs,
     onWebSearchChange: updateWebSearchConfig,
   })
   const server = serve(
     {
       fetch: app.fetch,
-      hostname: config.api.host,
-      port: config.api.port,
+      hostname: effectiveApi.host,
+      port: effectiveApi.port,
     },
     (info) => {
       const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address

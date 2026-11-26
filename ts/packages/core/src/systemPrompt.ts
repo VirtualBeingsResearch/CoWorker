@@ -22,6 +22,10 @@ export const SYSTEM_PROMPT_VARIABLES = [
 
 export type SystemPromptVariable = (typeof SYSTEM_PROMPT_VARIABLES)[number]
 
+export const SYSTEM_PROMPT_CONTENT_VARIABLES = SYSTEM_PROMPT_VARIABLES.map(
+  (name) => `${name}_CONTENT` as const,
+)
+
 export const DEFAULT_SYSTEM_PROMPT_TEMPLATE = SYSTEM_PROMPT_VARIABLES.map(
   (name) => `{{${name}}}`,
 ).join('\n\n')
@@ -72,6 +76,10 @@ export function buildSystemPromptVariableValues(
     values[`${name}_CONTENT`] = nl >= 0 ? fullText.slice(nl + 1) : fullText
   }
   return values
+}
+
+export function resolveSystemPromptTemplate(raw: string): string {
+  return validateSystemPromptTemplate(raw) || DEFAULT_SYSTEM_PROMPT_TEMPLATE
 }
 
 export function renderSystemPromptTemplate(
@@ -144,7 +152,7 @@ export class SystemPromptBuilder {
   private readonly gitCommit: string | null
   private readonly template: string
   private readonly locale: SupportedLocale
-  private readonly channelProgressEnabled: boolean
+  private channelProgressEnabled: boolean
   private cachedPrompt: string | null = null
   private cachedSections: Record<string, string> | null = null
 
@@ -158,6 +166,25 @@ export class SystemPromptBuilder {
     this.template = validateSystemPromptTemplate(options.template ?? '')
     this.locale = options.locale ?? currentLocale()
     this.channelProgressEnabled = options.channelProgressEnabled ?? false
+  }
+
+  get isChannelProgressEnabled(): boolean {
+    return this.channelProgressEnabled
+  }
+
+  setChannelProgressEnabled(enabled: boolean): void {
+    if (this.channelProgressEnabled === enabled) return
+    this.channelProgressEnabled = enabled
+    this.cachedPrompt = null
+    this.cachedSections = null
+  }
+
+  get activeTemplate(): string {
+    return this.template || DEFAULT_SYSTEM_PROMPT_TEMPLATE
+  }
+
+  get rawTemplate(): string {
+    return this.template
   }
 
   refresh(): void {

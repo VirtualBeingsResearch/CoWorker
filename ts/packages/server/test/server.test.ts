@@ -7,23 +7,29 @@ import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import {
+  ChannelProgressCoordinator,
   ChannelRegistry,
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
+  WeixinChannelManager,
   type WeComWebSocketLike,
 } from '@coworker/channels'
 import {
   AgentRuntime,
   Brain,
+  BubbleManager,
   CommunicationTokenRegistry,
   createCommunicateTools,
+  Identity,
   loadConfig,
   MockLLMProvider,
+  SystemPromptBuilder,
   ToolRegistry,
+  UsageStatsStore,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
-import { createApp, StreamHub } from '../src/index.js'
+import { createApp, createRuntimeFromConfig, StreamHub } from '../src/index.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
   const cleanups: Array<() => Promise<void>> = []
@@ -547,5 +553,259 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(rmRes.status).toBe(200)
     expect(wecomManager.status().details).toMatchObject({ accounts: 0, active: 0, instances: [] })
+  })
+
+  it('hot-reloads channel_progress, bubble_max_concurrent, concurrency_hint, model_prices, mem0_llm, and weixin limits, and marks desktop_updates as requires_restart', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-all-'))
+    const dataDir = path.join(tmp, 'data')
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+
+    const identity = new Identity(path.join(dataDir, 'identity'))
+    identity.update({ name: 'Tester' })
+    const channels = new ChannelRegistry()
+    const telegramManager = new TelegramChannelManager()
+    const weixinManager = new WeixinChannelManager({ dataDir, enabled: true })
+    channels.register(telegramManager)
+    channels.register(weixinManager)
+
+    const promptBuilder = new SystemPromptBuilder({
+      identity,
+      channelInstructions: channels.agentInstructions(),
+      channelProgressEnabled: false,
+    })
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const bubbles = new BubbleManager({ maxConcurrent: 10 })
+    const usageStats = new UsageStatsStore(':memory:')
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      systemPromptBuilder: promptBuilder,
+      shortTermMaxTokens: 64000,
+      treeEnabled: false,
+      usageStats,
+      bubbles,
+    })
+    const progressCoordinator = new ChannelProgressCoordinator({
+      registry: channels,
+      config: { enabled: false, replyReminderSeconds: 60, timeoutSeconds: 600 },
+    })
+    channels.setProgressCoordinator(progressCoordinator)
+    const tokens = new CommunicationTokenRegistry({ primaryToken: 'hot-tok' })
+    const app = createApp({
+      config,
+      runtime,
+      tokens,
+      channels,
+      progressCoordinator,
+      telegramManager,
+      weixinManager,
+      bubbles,
+    })
+
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+      usageStats.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    // 1) Hot-enable channel_progress_* + other hot options
+    const patchRes = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        changes: {
+          agent: {
+            channel_progress_enabled: true,
+            channel_progress_reply_reminder_seconds: 15,
+            channel_progress_timeout_seconds: 120,
+            bubble_max_concurrent: 3,
+            concurrency_hint_threshold: 4,
+            concurrency_hint_window_seconds: 90,
+            concurrency_hint_cooldown_seconds: 30,
+          },
+          memory: {
+            mem0_llm_provider: 'mock',
+            mem0_llm_model: 'm1',
+            mem0_llm_thinking: true,
+          },
+          llm: {
+            model_prices: [
+              {
+                provider: 'mock',
+                model: 'm1',
+                currency: 'USD',
+                input_per_million: 1,
+                output_per_million: 2,
+              },
+            ],
+          },
+          weixin: {
+            enabled: false,
+            max_download_mb: 88,
+            upload_timeout_seconds: 44,
+          },
+        },
+      }),
+    })
+    expect(patchRes.status).toBe(200)
+    const patched = (await patchRes.json()) as {
+      pending_restart: boolean
+      applied_now: string[]
+    }
+    expect(patched.pending_restart).toBe(false)
+    expect(patched.applied_now).toEqual(
+      expect.arrayContaining([
+        'agent.channel_progress_enabled',
+        'agent.channel_progress_reply_reminder_seconds',
+        'agent.channel_progress_timeout_seconds',
+        'agent.bubble_max_concurrent',
+        'agent.concurrency_hint_threshold',
+        'memory.mem0_llm_provider',
+        'llm.model_prices',
+        'weixin',
+      ]),
+    )
+
+    // Verify live effects
+    expect(promptBuilder.isChannelProgressEnabled).toBe(true)
+    const promptSnap = (await (await app.request('/api/admin/system-prompt')).json()) as {
+      content: string
+      default_template: string
+      prompt_pending_restart: boolean
+    }
+    expect(promptSnap.content).toContain('处理中占位')
+    expect(promptSnap.prompt_pending_restart).toBe(false)
+    expect(progressCoordinator.getConfig()).toEqual({
+      enabled: true,
+      replyReminderSeconds: 15,
+      timeoutSeconds: 120,
+    })
+    expect(bubbles.maxConcurrent).toBe(3)
+    expect(brain.getMemoryExtractConfig()).toEqual({ provider: 'mock', model: 'm1', thinking: true })
+    expect(usageStats.getModelPrices()).toHaveLength(1)
+    expect(weixinManager.status().details).toMatchObject({
+      enabled: false,
+      max_download_mb: 88,
+      upload_timeout_seconds: 44,
+    })
+
+    // /api/admin/memory/short-term reflects configured maxTokens & treeEnabled
+    const stSnap = (await (await app.request('/api/admin/memory/short-term')).json()) as {
+      token_watermark: { capacity: number }
+      stats: { tree_enabled: boolean }
+    }
+    expect(stSnap.token_watermark.capacity).toBe(64000)
+    expect(stSnap.stats.tree_enabled).toBe(false)
+
+    // /api/admin/model reflects mem0_llm_*
+    const modelSnap = (await (await app.request('/api/admin/model')).json()) as {
+      mem0: { provider: string; model: string; thinking: boolean }
+    }
+    expect(modelSnap.mem0).toMatchObject({ provider: 'mock', model: 'm1', thinking: true })
+
+    // Invalid system_prompt_template rejected with 422
+    const badTpl = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ changes: { agent: { system_prompt_template: '{{UNKNOWN_VAR}}' } } }),
+    })
+    expect(badTpl.status).toBe(422)
+
+    // desktop_updates change reports requires_restart
+    const duPatch = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ changes: { desktop_updates: { sync_interval_seconds: 1800 } } }),
+    })
+    expect(duPatch.status).toBe(200)
+    const duRes = (await duPatch.json()) as { pending_restart: boolean; requires_restart: string[] }
+    expect(duRes.pending_restart).toBe(true)
+    expect(duRes.requires_restart).toContain('desktop_updates.sync_interval_seconds')
+  })
+
+  it('honors admin_config.json overrides on startup in createRuntimeFromConfig', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-startup-cfg-'))
+    const dataDir = path.join(tmp, 'data')
+    const customIdentityDir = path.join(tmp, 'custom_id')
+    const customSkillsDir = path.join(tmp, 'custom_skills')
+    mkdirSync(path.join(customSkillsDir, 'my_skill'), { recursive: true })
+    writeFileSync(
+      path.join(customSkillsDir, 'my_skill', 'SKILL.md'),
+      '---\nname: my_skill\ndescription: Custom startup skill\n---\nBody',
+      'utf8',
+    )
+    mkdirSync(dataDir, { recursive: true })
+    writeFileSync(
+      path.join(dataDir, 'admin_config.json'),
+      JSON.stringify(
+        {
+          api: {
+            host: '127.0.0.2',
+            port: 9123,
+            cors_origins: ['http://admin.example.test'],
+            compat_tool_result_fold_chars: 1234,
+          },
+          llm: {
+            openai_api_key: 'sk-admin-oa',
+            default_provider: 'openai',
+            default_model: 'gpt-4o-mini',
+            fallback_recovery_seconds: 42,
+          },
+          memory: {
+            persona_enabled: false,
+            short_term_max_tokens: 32768,
+            compress_ratio: 0.4,
+            tree_enabled: false,
+          },
+          agent: {
+            identity_dir: customIdentityDir,
+            skills_dir: customSkillsDir,
+            system_prompt_template: '{{IDENTITY}}\n\n{{CHANNELS}}\n\n{{SKILLS}}\n\n[CUSTOM_MARKER]',
+            channel_progress_enabled: true,
+            channel_progress_reply_reminder_seconds: 25,
+            channel_progress_timeout_seconds: 250,
+            bubble_max_concurrent: 6,
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
+    const booted = await createRuntimeFromConfig(config)
+    cleanups.push(async () => {
+      await booted.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    expect(booted.effectiveApi).toEqual({
+      host: '127.0.0.2',
+      port: 9123,
+      corsOrigins: ['http://admin.example.test'],
+    })
+    expect(booted.runtime.brain.listProviders()).toContain('openai')
+    expect(booted.runtime.persons).toBeNull()
+    expect(booted.runtime.tools.definitions().some((d) => d.name === 'persona')).toBe(false)
+    expect(booted.runtime.shortTerm.maxTokens).toBe(32768)
+    expect(booted.runtime.shortTerm.compressRatio).toBe(0.4)
+    expect(booted.runtime.shortTerm.treeEnabled).toBe(false)
+    expect(booted.bubbles.maxConcurrent).toBe(6)
+    expect(booted.openaiChannel.toolResultFoldChars).toBe(1234)
+    expect(booted.progressCoordinator.getConfig()).toEqual({
+      enabled: true,
+      replyReminderSeconds: 25,
+      timeoutSeconds: 250,
+    })
+    const prompt = booted.runtime.systemPromptBuilder?.build() ?? ''
+    expect(prompt).toContain('[CUSTOM_MARKER]')
+    expect(prompt).toContain('处理中占位')
+    expect(prompt).toContain('my_skill')
   })
 })

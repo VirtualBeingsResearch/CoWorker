@@ -655,6 +655,12 @@ export type UsageListener = (event: {
   durationMs: number
 }) => void
 
+export interface MemoryExtractConfig {
+  provider: string | null
+  model: string | null
+  thinking: boolean
+}
+
 export class Brain implements MemoryFactExtractor {
   private readonly providers = new Map<string, LLMProvider>()
   private activeProvider: string
@@ -662,6 +668,10 @@ export class Brain implements MemoryFactExtractor {
   private maxTokens = 8192
   private thinkingEffort: string | null = null
   private fallbacks: string[] = []
+  private fallbackRecoverySeconds: number
+  private recoveryTarget: { provider: string; model: string } | null = null
+  private recoveryNotBeforeMs = 0
+  private recoveryAttempts = 0
   private summaryConfig: ModelConfigSnapshot['summary'] = {
     provider: null,
     model: null,
@@ -674,15 +684,52 @@ export class Brain implements MemoryFactExtractor {
     thinking: null,
     thinking_effort: null,
   }
+  private memoryExtractConfig: MemoryExtractConfig = {
+    provider: null,
+    model: null,
+    thinking: false,
+  }
   private inflightController: AbortController | null = null
   private mainCallsSuspended = false
   private readonly usageListeners = new Set<UsageListener>()
   messageTimePrefix: boolean
 
-  constructor(defaultProvider = '', defaultModel = '', options: { messageTimePrefix?: boolean } = {}) {
+  constructor(
+    defaultProvider = '',
+    defaultModel = '',
+    options: { messageTimePrefix?: boolean; fallbackRecoverySeconds?: number } = {},
+  ) {
     this.activeProvider = defaultProvider
     this.activeModel = defaultModel
     this.messageTimePrefix = options.messageTimePrefix ?? true
+    this.fallbackRecoverySeconds =
+      typeof options.fallbackRecoverySeconds === 'number' &&
+      Number.isFinite(options.fallbackRecoverySeconds)
+        ? options.fallbackRecoverySeconds
+        : 300
+  }
+
+  setFallbackRecoverySeconds(seconds: number): void {
+    if (typeof seconds === 'number' && Number.isFinite(seconds)) {
+      this.fallbackRecoverySeconds = seconds
+    }
+  }
+
+  setMemoryExtractConfig(patch: Partial<MemoryExtractConfig>): MemoryExtractConfig {
+    if (patch.provider !== undefined) {
+      this.memoryExtractConfig.provider = patch.provider ? String(patch.provider).trim() || null : null
+    }
+    if (patch.model !== undefined) {
+      this.memoryExtractConfig.model = patch.model ? String(patch.model).trim() || null : null
+    }
+    if (typeof patch.thinking === 'boolean') {
+      this.memoryExtractConfig.thinking = patch.thinking
+    }
+    return { ...this.memoryExtractConfig }
+  }
+
+  getMemoryExtractConfig(): MemoryExtractConfig {
+    return { ...this.memoryExtractConfig }
   }
 
   onUsage(listener: UsageListener): () => void {
@@ -790,6 +837,9 @@ export class Brain implements MemoryFactExtractor {
     }
     this.activeProvider = provider.name
     this.activeModel = modelId.trim() || provider.defaultModel
+    this.recoveryTarget = null
+    this.recoveryNotBeforeMs = 0
+    this.recoveryAttempts = 0
     this.inflightController?.abort(new Error('model switched'))
   }
 
@@ -823,6 +873,81 @@ export class Brain implements MemoryFactExtractor {
     }
   }
 
+  private resolveScopedCandidate(scope: string): {
+    candidates: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }>
+    thinkingEffort: string | null
+  } {
+    const resolveScoped = (
+      cfgProvider: string | null,
+      cfgModel: string | null,
+      cfgThinking: boolean | null,
+      cfgEffort: string | null,
+    ) => {
+      const preferredProv =
+        cfgProvider && this.providers.has(cfgProvider) ? cfgProvider : this.activeProvider
+      const provObj = this.providers.get(preferredProv)
+      const resolvedModel =
+        cfgModel ||
+        (preferredProv === this.activeProvider ? this.activeModel : provObj?.defaultModel || '')
+      const effort =
+        cfgThinking === false
+          ? 'none'
+          : cfgEffort || this.thinkingEffort
+      const list: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }> = [
+        { provider: preferredProv, model: resolvedModel },
+      ]
+      if (preferredProv !== this.activeProvider && this.activeProvider) {
+        list.push({ provider: this.activeProvider, model: this.activeModel })
+      }
+      return { candidates: list, thinkingEffort: effort }
+    }
+
+    if (scope === 'summary') {
+      return resolveScoped(
+        this.summaryConfig.provider,
+        this.summaryConfig.model,
+        this.summaryConfig.thinking,
+        this.summaryConfig.thinking_effort,
+      )
+    }
+    if (scope === 'vision') {
+      return resolveScoped(
+        this.visionConfig.provider,
+        this.visionConfig.model,
+        this.visionConfig.thinking,
+        this.visionConfig.thinking_effort,
+      )
+    }
+    if (scope === 'memory_extract') {
+      return resolveScoped(
+        this.memoryExtractConfig.provider,
+        this.memoryExtractConfig.model,
+        this.memoryExtractConfig.thinking ? null : false,
+        null,
+      )
+    }
+
+    const candidates: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }> = []
+    const now = Date.now()
+    if (
+      this.recoveryTarget &&
+      this.fallbackRecoverySeconds >= 0 &&
+      now >= this.recoveryNotBeforeMs
+    ) {
+      candidates.push({
+        provider: this.recoveryTarget.provider,
+        model: this.recoveryTarget.model,
+        isRecoveryProbe: true,
+      })
+    }
+    candidates.push({ provider: this.activeProvider, model: this.activeModel })
+    for (const fb of this.fallbacks) {
+      const parsed = splitProviderModel(fb)
+      if (parsed.provider) candidates.push(parsed)
+    }
+    return { candidates, thinkingEffort: this.thinkingEffort }
+  }
+
   async think(
     messages: WireMessage[],
     systemPrompt = '',
@@ -837,16 +962,12 @@ export class Brain implements MemoryFactExtractor {
       ? prependMessageTimestamps(messages)
       : messages
 
-    const candidates: Array<{ provider: string; model: string }> = [
-      { provider: this.activeProvider, model: this.activeModel },
-    ]
-    for (const fb of this.fallbacks) {
-      const parsed = splitProviderModel(fb)
-      if (parsed.provider) candidates.push(parsed)
-    }
+    const { candidates, thinkingEffort } = this.resolveScopedCandidate(scope)
+    const primaryBefore = { provider: this.activeProvider, model: this.activeModel }
 
     let lastError: unknown = new Error('No LLM provider configured')
-    for (const candidate of candidates) {
+    for (let idx = 0; idx < candidates.length; idx += 1) {
+      const candidate = candidates[idx]!
       const provider = this.providers.get(candidate.provider)
       if (!provider) {
         lastError = new Error(`Provider not found: ${candidate.provider}`)
@@ -861,15 +982,38 @@ export class Brain implements MemoryFactExtractor {
         : controller.signal
       const started = Date.now()
       try {
+        const resolvedModel = candidate.model || provider.defaultModel
         const response = await provider.complete({
           messages: preparedMessages,
           systemPrompt,
           tools,
-          model: candidate.model || provider.defaultModel,
+          model: resolvedModel,
           maxTokens: this.maxTokens,
-          thinkingEffort: this.thinkingEffort,
+          thinkingEffort,
           signal: combined,
         })
+        if (scope === 'main') {
+          if (candidate.isRecoveryProbe) {
+            this.activeProvider = candidate.provider
+            this.activeModel = resolvedModel
+            this.recoveryTarget = null
+            this.recoveryAttempts = 0
+            this.recoveryNotBeforeMs = 0
+          } else if (
+            !candidate.isRecoveryProbe &&
+            (candidate.provider !== primaryBefore.provider ||
+              resolvedModel !== (primaryBefore.model || this.providers.get(primaryBefore.provider)?.defaultModel || ''))
+          ) {
+            if (!this.recoveryTarget && primaryBefore.provider) {
+              this.recoveryTarget = { ...primaryBefore }
+              this.recoveryAttempts = 0
+              this.recoveryNotBeforeMs =
+                Date.now() + Math.max(0, this.fallbackRecoverySeconds) * 1000
+            }
+            this.activeProvider = candidate.provider
+            this.activeModel = resolvedModel
+          }
+        }
         const durationMs = Math.max(0, Date.now() - started)
         for (const listener of this.usageListeners) {
           try {
@@ -893,6 +1037,12 @@ export class Brain implements MemoryFactExtractor {
           throw controller.signal.reason
         }
         if (signal?.aborted) throw err
+        if (scope === 'main' && candidate.isRecoveryProbe && this.recoveryTarget) {
+          this.recoveryAttempts += 1
+          const baseSec = Math.max(this.fallbackRecoverySeconds, 5)
+          const backoffSec = Math.min(baseSec * 2 ** Math.max(0, this.recoveryAttempts - 1), 3600)
+          this.recoveryNotBeforeMs = Date.now() + backoffSec * 1000
+        }
         lastError = err
       } finally {
         if (this.inflightController === controller) {

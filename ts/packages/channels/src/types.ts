@@ -19,6 +19,7 @@ export interface InboundChannelMessage {
   participant_id: string
   conversation_id: string | null
   content: string
+  source?: string
   attachments?: IncomingAttachment[]
   metadata?: Record<string, unknown>
 }
@@ -30,6 +31,15 @@ export interface OutboundChannelMessage {
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
   metadata?: Record<string, unknown>
+}
+
+export interface ProgressTransport {
+  channel: string
+  participant_id: string
+  frame?: Record<string, unknown> | null
+  stream_id?: string | null
+  telegram_chat_id?: number | string | null
+  telegram_message_id?: number | null
 }
 
 export interface ChannelStatusSnapshot {
@@ -54,6 +64,12 @@ export interface ChannelAdapter {
   listConnections?(): ConnectionSummary[]
   knownParticipantIds?(): string[]
   recordReceived?(participantId: string): void
+  openProgress?(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null>
+  overwriteProgress?(
+    transport: ProgressTransport,
+    message: OutboundChannelMessage,
+  ): Promise<{ ok: boolean; result?: string }>
+  closeProgress?(transport: ProgressTransport, text: string): Promise<void>
 }
 
 export function filterOutboundByCapabilities(

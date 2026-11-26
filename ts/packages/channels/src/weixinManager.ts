@@ -68,6 +68,9 @@ interface PairingSession {
 export interface WeixinManagerOptions {
   dataDir: string
   enabled?: boolean
+  maxDownloadMb?: number
+  maxUploadMb?: number
+  uploadTimeoutSeconds?: number
   fetchImpl?: typeof fetch
 }
 
@@ -139,6 +142,9 @@ export class WeixinChannelManager implements ChannelAdapter {
   private readonly statePath: string
   private readonly fetchImpl: typeof fetch
   private enabled: boolean
+  private maxDownloadMb: number
+  private maxUploadMb: number
+  private uploadTimeoutSeconds: number
   private connections = new Map<string, WeixinConnectionRecord>()
   private states = new Map<string, WeixinAccountState>()
   private lastSentAt = new Map<string, string>()
@@ -155,6 +161,18 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.statePath = path.join(memoryDir, 'weixin_state.json')
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.enabled = Boolean(options.enabled)
+    this.maxDownloadMb =
+      typeof options.maxDownloadMb === 'number' && options.maxDownloadMb >= 1
+        ? options.maxDownloadMb
+        : 200
+    this.maxUploadMb =
+      typeof options.maxUploadMb === 'number' && options.maxUploadMb >= 1
+        ? options.maxUploadMb
+        : 200
+    this.uploadTimeoutSeconds =
+      typeof options.uploadTimeoutSeconds === 'number' && options.uploadTimeoutSeconds >= 1
+        ? options.uploadTimeoutSeconds
+        : 300
     this.loadConnections()
     this.loadStates()
   }
@@ -279,6 +297,9 @@ export class WeixinChannelManager implements ChannelAdapter {
         enabled: this.enabled,
         accounts: this.connections.size,
         active: activeCount,
+        max_download_mb: this.maxDownloadMb,
+        max_upload_mb: this.maxUploadMb,
+        upload_timeout_seconds: this.uploadTimeoutSeconds,
       },
     }
   }
@@ -303,8 +324,30 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.accountAborts.clear()
   }
 
-  reconfigure(enabled: boolean): void {
-    this.enabled = enabled
+  reconfigure(
+    next:
+      | boolean
+      | {
+          enabled?: boolean
+          maxDownloadMb?: number
+          maxUploadMb?: number
+          uploadTimeoutSeconds?: number
+        },
+  ): void {
+    if (typeof next === 'boolean') {
+      this.enabled = next
+    } else {
+      if (typeof next.enabled === 'boolean') this.enabled = next.enabled
+      if (typeof next.maxDownloadMb === 'number' && next.maxDownloadMb >= 1) {
+        this.maxDownloadMb = next.maxDownloadMb
+      }
+      if (typeof next.maxUploadMb === 'number' && next.maxUploadMb >= 1) {
+        this.maxUploadMb = next.maxUploadMb
+      }
+      if (typeof next.uploadTimeoutSeconds === 'number' && next.uploadTimeoutSeconds >= 1) {
+        this.uploadTimeoutSeconds = next.uploadTimeoutSeconds
+      }
+    }
     this.syncAccountPollers()
   }
 
@@ -420,6 +463,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       method: 'POST',
       headers: authHeaders(conn.token),
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(Math.max(1, this.uploadTimeoutSeconds) * 1000),
     })
     if (!res.ok) {
       throw new Error(tr('channel.weixin.delivery_failed'))

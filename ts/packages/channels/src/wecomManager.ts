@@ -10,8 +10,10 @@ import type {
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
+  InboundChannelMessage,
   InboundHandler,
   OutboundChannelMessage,
+  ProgressTransport,
 } from './types.js'
 
 export const DEFAULT_WECOM_WS_URL = 'wss://openws.work.weixin.qq.com'
@@ -395,6 +397,15 @@ export class WeComWsConnection {
   }
 
   async replyStream(inboundFrame: WeComWsFrame, content: string, finish = true): Promise<WeComWsFrame> {
+    return this.replyStreamWithId(inboundFrame, generateWeComReqId('stream'), content, finish)
+  }
+
+  async replyStreamWithId(
+    inboundFrame: WeComWsFrame,
+    streamId: string,
+    content: string,
+    finish = true,
+  ): Promise<WeComWsFrame> {
     const reqId = String(inboundFrame.headers?.req_id ?? '').trim()
     if (!reqId) {
       throw new Error('WeCom inbound frame missing headers.req_id')
@@ -402,7 +413,7 @@ export class WeComWsConnection {
     return this.sendWithAck(reqId, WECOM_WS_CMD.RESPONSE, {
       msgtype: 'stream',
       stream: {
-        id: generateWeComReqId('stream'),
+        id: streamId,
         finish,
         content,
       },
@@ -599,6 +610,7 @@ interface ManagedWeComInstance {
   botId: string
   secret: string
   wsUrl: string
+  uploadTimeoutSeconds: number
   conn: WeComWsConnection
   contactsPath: string
   contacts: Map<string, WeComContactEntry>
@@ -703,11 +715,14 @@ export class WeComChannelManager implements ChannelAdapter {
       const botId = String(cfg.bot_id ?? '').trim()
       const secret = String(cfg.secret ?? '').trim()
       const wsUrl = String(cfg.ws_url ?? '').trim() || DEFAULT_WECOM_WS_URL
+      const uploadTimeoutSeconds =
+        typeof cfg.upload_timeout_seconds === 'number' ? cfg.upload_timeout_seconds : 60
       if (
         running &&
         running.botId === botId &&
         running.secret === secret &&
         running.wsUrl === wsUrl &&
+        running.uploadTimeoutSeconds === uploadTimeoutSeconds &&
         !running.conn.isKicked
       ) {
         continue
@@ -772,6 +787,8 @@ export class WeComChannelManager implements ChannelAdapter {
     const botId = String(entry.bot_id ?? '').trim()
     const secret = String(entry.secret ?? '').trim()
     const wsUrl = String(entry.ws_url ?? '').trim() || DEFAULT_WECOM_WS_URL
+    const uploadTimeoutSeconds =
+      typeof entry.upload_timeout_seconds === 'number' ? entry.upload_timeout_seconds : 60
     const contactsPath = this.contactsFileFor(instanceId)
     const contacts = this.loadContacts(instanceId)
     const frameCache = new Map<string, CachedFrame>()
@@ -807,6 +824,7 @@ export class WeComChannelManager implements ChannelAdapter {
       botId,
       secret,
       wsUrl,
+      uploadTimeoutSeconds,
       conn,
       contactsPath,
       contacts,
@@ -873,7 +891,10 @@ export class WeComChannelManager implements ChannelAdapter {
     })
 
     const content = extractFrameText(body, chattype, fromUserId)
-    const attachments = await this.collectFrameAttachments(body)
+    const attachments = await this.collectFrameAttachments(
+      body,
+      Math.max(1, inst.uploadTimeoutSeconds) * 1000,
+    )
 
     await this.inboundHandler({
       channel: this.name,
@@ -885,7 +906,10 @@ export class WeComChannelManager implements ChannelAdapter {
     })
   }
 
-  private async collectFrameAttachments(body: Record<string, unknown>): Promise<IncomingAttachment[]> {
+  private async collectFrameAttachments(
+    body: Record<string, unknown>,
+    timeoutMs = 30_000,
+  ): Promise<IncomingAttachment[]> {
     const msgtype = String(body['msgtype'] ?? '')
     const msgId = String(body['msgid'] ?? 'wecom')
     const out: IncomingAttachment[] = []
@@ -900,7 +924,7 @@ export class WeComChannelManager implements ChannelAdapter {
       if (!url) return
       const aeskey = typeof mediaRec['aeskey'] === 'string' ? mediaRec['aeskey'] : ''
       try {
-        const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(30_000) })
+        const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
         if (!res.ok) return
         let buf: Buffer = Buffer.from(await res.arrayBuffer())
         if (aeskey) {
@@ -1079,6 +1103,93 @@ export class WeComChannelManager implements ChannelAdapter {
       this.saveContacts(inst)
     }
     return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
+  }
+
+  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+    if (!this.capabilitiesFor(event.participant_id).progress) return null
+    let parsed: { instanceId: string; chatType: 'single' | 'group'; chatId: string }
+    try {
+      parsed = parseWeComParticipant(event.participant_id)
+    } catch {
+      return null
+    }
+    const inst = this.instances.get(parsed.instanceId)
+    if (!inst || !inst.conn.isAuthenticated) return null
+    const frame = this.takeFreshFrame(inst, parsed.chatId, event.conversation_id ?? null)
+    if (!frame) return null
+    const streamId = generateWeComReqId('stream')
+    await inst.conn.replyStreamWithId(frame, streamId, text, false)
+    return {
+      channel: this.name,
+      participant_id: event.participant_id,
+      frame: frame as Record<string, unknown>,
+      stream_id: streamId,
+    }
+  }
+
+  async overwriteProgress(
+    transport: ProgressTransport,
+    message: OutboundChannelMessage,
+  ): Promise<{ ok: boolean; result?: string }> {
+    if (!transport.frame || !transport.stream_id) {
+      return { ok: false }
+    }
+    const { instanceId, chatId } = parseWeComParticipant(message.participant_id)
+    const inst = this.instances.get(instanceId)
+    if (!inst) return { ok: false }
+
+    const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
+    if (chunks.length === 0) {
+      await this.closeProgress(transport, '').catch(() => {})
+      return { ok: false }
+    }
+    try {
+      await inst.conn.replyStreamWithId(
+        transport.frame as WeComWsFrame,
+        transport.stream_id,
+        chunks[0]!,
+        true,
+      )
+    } catch {
+      return { ok: false }
+    }
+    for (const chunk of chunks.slice(1)) {
+      await inst.conn.sendMarkdown(chatId, chunk)
+    }
+    const contact = inst.contacts.get(chatId)
+    if (contact) contact.lastSentAt = new Date().toISOString()
+    return {
+      ok: true,
+      result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
+    }
+  }
+
+  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
+    if (!transport.frame || !transport.stream_id) return
+    let instanceId = 'default'
+    try {
+      instanceId = parseWeComParticipant(transport.participant_id).instanceId
+    } catch {
+      return
+    }
+    const inst = this.instances.get(instanceId)
+    if (!inst) return
+    try {
+      await inst.conn.replyStreamWithId(
+        transport.frame as WeComWsFrame,
+        transport.stream_id,
+        text,
+        true,
+      )
+    } catch (err) {
+      if (text) throw err
+      await inst.conn.replyStreamWithId(
+        transport.frame as WeComWsFrame,
+        transport.stream_id,
+        tr('channel.progress.superseded'),
+        true,
+      )
+    }
   }
 
   status(): ChannelStatusSnapshot {

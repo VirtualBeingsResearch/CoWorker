@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type {
   ChannelAccessRule,
+  ChannelProgressCoordinator,
   ChannelRegistry,
   TelegramBotEntry,
   TelegramChannelManager,
@@ -15,13 +16,17 @@ import {
   loadAdminOverrides,
   loadExternalProviders,
   mergeConfigLayers,
+  parseModelPrices,
   parseSearchProviders,
   sparseAdminOverrides,
+  validateSystemPromptTemplate,
   WEB_SEARCH_PROVIDER_ORDER,
   writeAdminOverrides,
   type AgentRuntime,
+  type BubbleManager,
   type CommunicationTokenRegistry,
   type JsonObject,
+  type ModelPriceSpec,
   type RuntimeConfig,
   type WebSearchProviderConfig,
 } from '@coworker/core'
@@ -75,13 +80,15 @@ const HOT_RELOADABLE_PATHS = [
   'api.communication_tokens',
   'api.compat_timeout_seconds',
   'channel_access',
-  'desktop_updates',
   'llm.managed_providers',
   'llm.max_tokens',
   'llm.model_prices',
   'memory.auto_recall_enabled',
   'memory.auto_recall_limit',
   'memory.auto_recall_relevance_threshold',
+  'memory.mem0_llm_provider',
+  'memory.mem0_llm_model',
+  'memory.mem0_llm_thinking',
   'telegram',
   'web_search',
   'wecom',
@@ -269,7 +276,7 @@ export function buildInheritedConfig(
       providers_file: config.llm.providersFile,
       runtime_config_file: config.llm.runtimeConfigFile,
       managed_providers: [],
-      model_prices: [],
+      model_prices: config.llm.modelPrices.map((p) => ({ ...p })),
       vision_provider: config.llm.visionProvider,
       vision_model: config.llm.visionModel,
       vision_thinking: config.llm.visionThinking,
@@ -309,9 +316,9 @@ export function buildInheritedConfig(
       auto_recall_enabled: config.memory.autoRecallEnabled,
       auto_recall_relevance_threshold: config.memory.autoRecallRelevanceThreshold,
       auto_recall_limit: config.memory.autoRecallLimit,
-      mem0_llm_provider: env['MEMORY__MEM0_LLM_PROVIDER']?.trim() || '',
-      mem0_llm_model: env['MEMORY__MEM0_LLM_MODEL']?.trim() || '',
-      mem0_llm_thinking: parseBoolEnv(env['MEMORY__MEM0_LLM_THINKING'], false),
+      mem0_llm_provider: config.memory.mem0LlmProvider,
+      mem0_llm_model: config.memory.mem0LlmModel,
+      mem0_llm_thinking: config.memory.mem0LlmThinking,
       mem0_embedder_model: config.memory.embedModel,
       persona_enabled: config.memory.personaEnabled,
       persona_store_path: config.memory.personaStorePath,
@@ -328,26 +335,24 @@ export function buildInheritedConfig(
       skills_dir: env['AGENT__SKILLS_DIR']?.trim() || '.coworker/skills',
       palaces_dir: env['AGENT__PALACES_DIR']?.trim() || '.coworker/palaces',
       subconscious_dir: env['AGENT__SUBCONSCIOUS_DIR']?.trim() || '.coworker/subconscious',
-      system_prompt_template: env['AGENT__SYSTEM_PROMPT_TEMPLATE']?.trim() || '',
+      system_prompt_template: config.agent.systemPromptTemplate,
       idle_sleep_seconds: config.agent.idleSleepSeconds,
       inbox_poll_interval: Number(env['AGENT__INBOX_POLL_INTERVAL'] || '2.0') || 2.0,
       inbox_batch_max: config.agent.inboxBatchMax,
       tick: config.agent.tick,
       passive_mode: config.agent.passiveMode,
       paused: config.agent.paused,
-      channel_progress_enabled: parseBoolEnv(env['AGENT__CHANNEL_PROGRESS_ENABLED'], false),
-      channel_progress_reply_reminder_seconds:
-        Number(env['AGENT__CHANNEL_PROGRESS_REPLY_REMINDER_SECONDS'] || '60') || 60,
-      channel_progress_timeout_seconds:
-        Number(env['AGENT__CHANNEL_PROGRESS_TIMEOUT_SECONDS'] || '600') || 600,
-      code_hard_timeout: Number(env['AGENT__CODE_HARD_TIMEOUT'] || '300') || 300,
+      channel_progress_enabled: config.agent.channelProgressEnabled,
+      channel_progress_reply_reminder_seconds: config.agent.channelProgressReplyReminderSeconds,
+      channel_progress_timeout_seconds: config.agent.channelProgressTimeoutSeconds,
+      code_hard_timeout: config.agent.codeHardTimeout,
       image_max_dimension: Number(env['AGENT__IMAGE_MAX_DIMENSION'] || '960') || 960,
       message_time_prefix: config.agent.messageTimePrefix,
       bubble_thinking: parseBoolEnv(env['AGENT__BUBBLE_THINKING'], true),
       bubble_max_concurrent: config.agent.bubbleMaxConcurrent,
-      concurrency_hint_window_seconds: 180.0,
-      concurrency_hint_threshold: 2,
-      concurrency_hint_cooldown_seconds: 600.0,
+      concurrency_hint_window_seconds: config.agent.concurrencyHintWindowSeconds,
+      concurrency_hint_threshold: config.agent.concurrencyHintThreshold,
+      concurrency_hint_cooldown_seconds: config.agent.concurrencyHintCooldownSeconds,
       bubble_handoff_transparency_participant_matches: [
         'wecom:*',
         'weixin:*',
@@ -477,11 +482,17 @@ export function buildEffectiveConfig(
   return { inherited, overrides, effective }
 }
 
-export function webSearchConfigFromSection(section: unknown): WebSearchProviderConfig {
+export function webSearchConfigFromSection(
+  section: unknown,
+  llmSection?: unknown,
+): WebSearchProviderConfig {
   const s = isRecord(section) ? section : {}
+  const llm = isRecord(llmSection) ? llmSection : {}
+  const str = (key: string) => (typeof s[key] === 'string' ? s[key].trim() : '')
+  const bool = (key: string) => s[key] === true
   return {
     strategy: s['strategy'] === 'fixed' ? 'fixed' : 'auto',
-    provider: typeof s['provider'] === 'string' ? s['provider'].trim() : '',
+    provider: str('provider'),
     providerOrder: Array.isArray(s['provider_order'])
       ? s['provider_order'].map((v) => String(v))
       : undefined,
@@ -489,13 +500,40 @@ export function webSearchConfigFromSection(section: unknown): WebSearchProviderC
       ? s['disabled_providers'].map((v) => String(v))
       : undefined,
     timeoutSeconds: typeof s['timeout_seconds'] === 'number' ? s['timeout_seconds'] : 30,
-    tavilyApiKey: typeof s['tavily_api_key'] === 'string' ? s['tavily_api_key'].trim() : '',
-    searxngBaseUrl: typeof s['searxng_url'] === 'string' ? s['searxng_url'].trim() : '',
-    bochaApiKey: typeof s['bocha_api_key'] === 'string' ? s['bocha_api_key'].trim() : '',
-    zhipuApiKey: typeof s['zhipu_api_key'] === 'string' ? s['zhipu_api_key'].trim() : '',
-    zhipuApiBase: typeof s['zhipu_api_base'] === 'string' ? s['zhipu_api_base'].trim() : '',
-    zhipuSearchEngine:
-      typeof s['zhipu_search_engine'] === 'string' ? s['zhipu_search_engine'].trim() : '',
+    ddgsBackend: str('ddgs_backend') || 'auto',
+    bochaApiKey: str('bocha_api_key'),
+    zhipuApiKey: str('zhipu_api_key'),
+    zhipuUseLlmKey: bool('zhipu_use_llm_key'),
+    zhipuApiBase: str('zhipu_api_base'),
+    zhipuSearchEngine: str('zhipu_search_engine'),
+    zhipuContentSize: str('zhipu_content_size'),
+    zhipuPrimeApiKey: str('zhipu_prime_api_key'),
+    zhipuPrimeUseLlmKey: bool('zhipu_prime_use_llm_key'),
+    zhipuPrimeApiBase: str('zhipu_prime_api_base'),
+    zhipuPrimeContentSize: str('zhipu_prime_content_size'),
+    zhipuPrimeLocation: str('zhipu_prime_location'),
+    deepseekApiKey: str('deepseek_api_key'),
+    deepseekUseLlmKey: bool('deepseek_use_llm_key'),
+    deepseekApiBase: str('deepseek_api_base'),
+    qianfanApiKey: str('qianfan_api_key'),
+    qianfanApiBase: str('qianfan_api_base'),
+    linkaiApiKey: str('linkai_api_key'),
+    linkaiApiBase: str('linkai_api_base'),
+    anysearchApiKey: str('anysearch_api_key'),
+    anysearchAnonymous: bool('anysearch_anonymous'),
+    anysearchZone: str('anysearch_zone'),
+    anysearchLanguage: str('anysearch_language'),
+    serplyApiKey: str('serply_api_key'),
+    tavilyApiKey: str('tavily_api_key'),
+    tavilySearchDepth: str('tavily_search_depth') || 'basic',
+    searxngBaseUrl: str('searxng_url'),
+    searxngLanguage: str('searxng_language'),
+    searxngCategories: str('searxng_categories') || 'general',
+    keenableApiKey: str('keenable_api_key'),
+    keenableAnonymous: bool('keenable_anonymous'),
+    llmZhipuApiKey: typeof llm['zhipu_api_key'] === 'string' ? llm['zhipu_api_key'].trim() : '',
+    llmDeepseekApiKey:
+      typeof llm['deepseek_api_key'] === 'string' ? llm['deepseek_api_key'].trim() : '',
   }
 }
 
@@ -678,16 +716,25 @@ export interface AdminConfigHotHooks {
   adminToken?: string
   tokens?: CommunicationTokenRegistry
   channels?: ChannelRegistry
+  bubbles?: BubbleManager
+  progressCoordinator?: ChannelProgressCoordinator
   telegramManager?: TelegramChannelManager
   wecomManager?: WeComChannelManager
   onWeixinEnabledChange?: (enabled: boolean) => Promise<void> | void
+  onWeixinConfigChange?: (next: {
+    enabled: boolean
+    maxDownloadMb: number
+    maxUploadMb: number
+    uploadTimeoutSeconds: number
+  }) => Promise<void> | void
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onCompatTimeoutChange?: (seconds: number) => void
+  onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onRestartReasons?: (reasons: string[]) => void
 }
 
 function isHotPath(p: string): boolean {
-  if (
+  return (
     HOT_RELOADABLE_PATHS.includes(p) ||
     p === 'web_search' ||
     p.startsWith('web_search.') ||
@@ -696,16 +743,11 @@ function isHotPath(p: string): boolean {
     p === 'api.communication_tokens' ||
     p.startsWith('api.communication_tokens.') ||
     p.startsWith('llm.managed_providers') ||
+    p.startsWith('llm.model_prices') ||
     p.startsWith('telegram.') ||
     p.startsWith('wecom.') ||
-    p.startsWith('weixin.') ||
-    p.startsWith('desktop_updates.')
-  ) {
-    return !(
-      p === 'desktop_updates.dir' || p === 'desktop_updates.admin_token'
-    )
-  }
-  return false
+    p.startsWith('weixin.')
+  )
 }
 
 function sanitizeIncomingChanges(
@@ -891,6 +933,10 @@ export async function applyAdminConfigPatch(
   }
 
   const desiredEffective = mergeConfigLayers(inherited, next)
+  const desiredAgentCheck = isRecord(desiredEffective['agent']) ? desiredEffective['agent'] : {}
+  if (typeof desiredAgentCheck['system_prompt_template'] === 'string') {
+    validateSystemPromptTemplate(desiredAgentCheck['system_prompt_template'])
+  }
   const sparse = sparseAdminOverrides(next, inherited)
   writeAdminOverrides(config.admin.configFile, sparse)
 
@@ -904,11 +950,20 @@ export async function applyAdminConfigPatch(
     }
   }
 
-  // 1) LLM hot-reload: max_tokens & managed_providers
+  // 1) LLM hot-reload: max_tokens, model_prices & managed_providers
   const desiredLlm = isRecord(desiredEffective['llm']) ? desiredEffective['llm'] : {}
   if (changedPaths.has('llm.max_tokens') && typeof desiredLlm['max_tokens'] === 'number') {
     runtime.brain.setMaxTokens(desiredLlm['max_tokens'])
     appliedNow.push('llm.max_tokens')
+  }
+  if (
+    changedPaths.has('llm.model_prices') ||
+    [...changedPaths].some((p) => p.startsWith('llm.model_prices.'))
+  ) {
+    const prices = parseModelPrices(desiredLlm['model_prices'])
+    runtime.usageStats?.setModelPrices(prices)
+    hooks.onModelPricesChange?.(prices)
+    appliedNow.push('llm.model_prices')
   }
   if ([...changedPaths].some((p) => p.startsWith('llm.managed_providers'))) {
     const beforeManaged = isRecord(beforeEffective['llm']) && Array.isArray(beforeEffective['llm']['managed_providers'])
@@ -981,9 +1036,94 @@ export async function applyAdminConfigPatch(
     runtime.brain.messageTimePrefix = desiredAgent['message_time_prefix']
     appliedNow.push('agent.message_time_prefix')
   }
+  if (
+    changedPaths.has('agent.channel_progress_enabled') &&
+    typeof desiredAgent['channel_progress_enabled'] === 'boolean'
+  ) {
+    const enabled = desiredAgent['channel_progress_enabled']
+    runtime.systemPromptBuilder?.setChannelProgressEnabled(enabled)
+    runtime.refreshSystemPrompt()
+    const coordinator = hooks.progressCoordinator ?? hooks.channels?.progress
+    coordinator?.configure({ enabled })
+    appliedNow.push('agent.channel_progress_enabled')
+  }
+  if (
+    changedPaths.has('agent.channel_progress_reply_reminder_seconds') &&
+    typeof desiredAgent['channel_progress_reply_reminder_seconds'] === 'number'
+  ) {
+    const coordinator = hooks.progressCoordinator ?? hooks.channels?.progress
+    coordinator?.configure({
+      replyReminderSeconds: desiredAgent['channel_progress_reply_reminder_seconds'],
+    })
+    appliedNow.push('agent.channel_progress_reply_reminder_seconds')
+  }
+  if (
+    changedPaths.has('agent.channel_progress_timeout_seconds') &&
+    typeof desiredAgent['channel_progress_timeout_seconds'] === 'number'
+  ) {
+    const coordinator = hooks.progressCoordinator ?? hooks.channels?.progress
+    coordinator?.configure({
+      timeoutSeconds: desiredAgent['channel_progress_timeout_seconds'],
+    })
+    appliedNow.push('agent.channel_progress_timeout_seconds')
+  }
+  if (
+    changedPaths.has('agent.bubble_max_concurrent') &&
+    typeof desiredAgent['bubble_max_concurrent'] === 'number'
+  ) {
+    hooks.bubbles?.setMaxConcurrent(desiredAgent['bubble_max_concurrent'])
+    runtime.bubbles?.setMaxConcurrent(desiredAgent['bubble_max_concurrent'])
+    appliedNow.push('agent.bubble_max_concurrent')
+  }
+  if (
+    changedPaths.has('agent.concurrency_hint_window_seconds') &&
+    typeof desiredAgent['concurrency_hint_window_seconds'] === 'number'
+  ) {
+    runtime.updateHotConfig({
+      concurrencyHintWindowSeconds: desiredAgent['concurrency_hint_window_seconds'],
+    })
+    appliedNow.push('agent.concurrency_hint_window_seconds')
+  }
+  if (
+    changedPaths.has('agent.concurrency_hint_threshold') &&
+    typeof desiredAgent['concurrency_hint_threshold'] === 'number'
+  ) {
+    runtime.updateHotConfig({
+      concurrencyHintThreshold: desiredAgent['concurrency_hint_threshold'],
+    })
+    appliedNow.push('agent.concurrency_hint_threshold')
+  }
+  if (
+    changedPaths.has('agent.concurrency_hint_cooldown_seconds') &&
+    typeof desiredAgent['concurrency_hint_cooldown_seconds'] === 'number'
+  ) {
+    runtime.updateHotConfig({
+      concurrencyHintCooldownSeconds: desiredAgent['concurrency_hint_cooldown_seconds'],
+    })
+    appliedNow.push('agent.concurrency_hint_cooldown_seconds')
+  }
 
-  // 3) Memory auto_recall hot-reload
+  // 3) Memory auto_recall & mem0_llm hot-reload
   const desiredMemory = isRecord(desiredEffective['memory']) ? desiredEffective['memory'] : {}
+  if (changedPaths.has('memory.mem0_llm_provider')) {
+    runtime.brain.setMemoryExtractConfig({
+      provider: typeof desiredMemory['mem0_llm_provider'] === 'string' ? desiredMemory['mem0_llm_provider'] : null,
+    })
+    appliedNow.push('memory.mem0_llm_provider')
+  }
+  if (changedPaths.has('memory.mem0_llm_model')) {
+    runtime.brain.setMemoryExtractConfig({
+      model: typeof desiredMemory['mem0_llm_model'] === 'string' ? desiredMemory['mem0_llm_model'] : null,
+    })
+    appliedNow.push('memory.mem0_llm_model')
+  }
+  if (
+    changedPaths.has('memory.mem0_llm_thinking') &&
+    typeof desiredMemory['mem0_llm_thinking'] === 'boolean'
+  ) {
+    runtime.brain.setMemoryExtractConfig({ thinking: desiredMemory['mem0_llm_thinking'] })
+    appliedNow.push('memory.mem0_llm_thinking')
+  }
   if (
     changedPaths.has('memory.auto_recall_enabled') &&
     typeof desiredMemory['auto_recall_enabled'] === 'boolean'
@@ -1057,14 +1197,39 @@ export async function applyAdminConfigPatch(
 
   // 6) Web search hot-reload
   if ([...changedPaths].some((p) => p === 'web_search' || p.startsWith('web_search.'))) {
-    hooks.onWebSearchChange?.(webSearchConfigFromSection(desiredEffective['web_search']))
+    hooks.onWebSearchChange?.(
+      webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
+    )
     appliedNow.push('web_search')
   }
 
   // 7) Channels (Weixin & Telegram)
   if ([...changedPaths].some((p) => p.startsWith('weixin.'))) {
     const desiredWeixin = isRecord(desiredEffective['weixin']) ? desiredEffective['weixin'] : {}
-    if (typeof desiredWeixin['enabled'] === 'boolean') {
+    const enabled =
+      typeof desiredWeixin['enabled'] === 'boolean'
+        ? desiredWeixin['enabled']
+        : config.weixin.enabled
+    const maxDownloadMb =
+      typeof desiredWeixin['max_download_mb'] === 'number'
+        ? desiredWeixin['max_download_mb']
+        : config.weixin.maxDownloadMb
+    const maxUploadMb =
+      typeof desiredWeixin['max_upload_mb'] === 'number'
+        ? desiredWeixin['max_upload_mb']
+        : config.weixin.maxUploadMb
+    const uploadTimeoutSeconds =
+      typeof desiredWeixin['upload_timeout_seconds'] === 'number'
+        ? desiredWeixin['upload_timeout_seconds']
+        : config.weixin.uploadTimeoutSeconds
+    if (hooks.onWeixinConfigChange) {
+      await hooks.onWeixinConfigChange({
+        enabled,
+        maxDownloadMb,
+        maxUploadMb,
+        uploadTimeoutSeconds,
+      })
+    } else if (typeof desiredWeixin['enabled'] === 'boolean') {
       await hooks.onWeixinEnabledChange?.(desiredWeixin['enabled'])
     }
     appliedNow.push('weixin')

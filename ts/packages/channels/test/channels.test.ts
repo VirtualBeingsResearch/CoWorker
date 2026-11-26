@@ -6,10 +6,12 @@ import { describe, expect, it } from 'vitest'
 import {
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
+  ChannelProgressCoordinator,
   ChannelRegistry,
   decryptWeComFile,
   decryptWeixinMedia,
   encryptWeixinMedia,
+  OpenAIChannel,
   renderWeixinLoginQr,
   splitWeComMarkdown,
   TelegramChannel,
@@ -17,6 +19,7 @@ import {
   WeComChannel,
   WeComChannelManager,
   WeixinChannel,
+  WeixinChannelManager,
   type TelegramBotLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
@@ -303,5 +306,237 @@ describe('@coworker/channels', () => {
     expect(weixinBodies).toEqual([
       { to_user_id: 'wx-u1', content: 'reply wx', context_token: 'ctx-tok-99' },
     ])
+  })
+
+  it('supports ChannelProgressCoordinator placeholders, reminders, expiry, and fallback across Telegram and WeCom', async () => {
+    // 1) Telegram progress lifecycle: open -> overwrite -> edit error fallback -> reminder & expiry
+    const tgSent: Array<{ chatId: number | string; text: string }> = []
+    const tgEdited: Array<{ chatId: number | string; messageId: number; text: string }> = []
+    const tgDeleted: Array<{ chatId: number | string; messageId: number }> = []
+    let nextMsgId = 100
+    let failEdit = false
+    let tgInboundHandler:
+      | ((ctx: {
+          chat: { id: number }
+          from?: { id: number }
+          message: { text: string; message_thread_id?: number }
+        }) => Promise<void> | void)
+      | null = null
+
+    const tgBot: TelegramBotLike = {
+      on(_filter, h) {
+        tgInboundHandler = h
+      },
+      api: {
+        async sendMessage(chatId, text) {
+          tgSent.push({ chatId, text })
+          nextMsgId += 1
+          return { message_id: nextMsgId }
+        },
+        async editMessageText(chatId, messageId, text) {
+          if (failEdit) throw new Error('edit failed')
+          tgEdited.push({ chatId, messageId, text })
+          return true
+        },
+        async deleteMessage(chatId, messageId) {
+          tgDeleted.push({ chatId, messageId })
+          return true
+        },
+      },
+      start() {},
+      stop() {},
+    }
+
+    let fakeNowMs = 1_000_000
+    const notices: Array<{ channel: string; participant_id: string; content: string }> = []
+    const registry = new ChannelRegistry()
+    const coordinator = new ChannelProgressCoordinator({
+      registry,
+      config: { enabled: true, replyReminderSeconds: 10, timeoutSeconds: 30 },
+      clock: () => fakeNowMs,
+      onNotice: (evt) => {
+        notices.push({
+          channel: evt.channel,
+          participant_id: evt.participant_id,
+          content: evt.content,
+        })
+      },
+    })
+    registry.setProgressCoordinator(coordinator)
+
+    const tgMgr = new TelegramChannelManager({
+      bots: {
+        default: {
+          enabled: true,
+          bot_token: 'tg-tok',
+          api_base_url: 'https://tg-proxy.local',
+          poll_timeout_seconds: 45,
+          display_name: 'ProxyBot',
+        },
+      },
+      createBot: () => tgBot,
+    })
+    registry.register(tgMgr)
+    await registry.startAll(async () => {})
+    expect(tgMgr.getInstanceConfig('default')).toMatchObject({
+      apiBaseUrl: 'https://tg-proxy.local',
+      pollTimeoutSeconds: 45,
+      displayName: 'ProxyBot',
+    })
+
+    // Inbound opens placeholder
+    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 1' } })
+    expect(tgSent).toHaveLength(1)
+    expect(coordinator.livePlaceholders()).toHaveLength(1)
+
+    // Outbound overwrites placeholder via editMessageText
+    await registry.dispatch({ participant_id: 'tg:default:7', message: 'pong 1' })
+    expect(tgEdited).toEqual([{ chatId: '7', messageId: 101, text: tgEdited[0]!.text }])
+    expect(tgEdited[0]?.text).toBe('pong 1')
+    expect(coordinator.livePlaceholders()).toHaveLength(0)
+
+    // Second inbound + edit failure falls back to normal sendMessage & deletes placeholder
+    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 2' } })
+    failEdit = true
+    await registry.dispatch({ participant_id: 'tg:default:7', message: 'pong 2' })
+    expect(tgDeleted).toContainEqual({ chatId: '7', messageId: 102 })
+    expect(tgSent.at(-1)?.text).toBe('pong 2')
+    failEdit = false
+
+    // Third inbound triggers reply_reminder at +11s and expiry at +31s
+    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 3' } })
+    fakeNowMs += 11_000
+    await coordinator.maintain()
+    expect(notices.some((n) => n.channel === 'progress_reminder')).toBe(true)
+
+    fakeNowMs += 20_000
+    await coordinator.maintain()
+    expect(notices.some((n) => n.channel === 'progress_expired')).toBe(true)
+    expect(coordinator.livePlaceholders()).toHaveLength(0)
+
+    await registry.stopAll()
+  })
+
+  it('supports WeCom progress stream, Weixin reconfigure limits, and OpenAI tool_result_fold_chars', async () => {
+    // 1) WeCom progress open -> overwrite
+    class ProgressWS implements WeComWebSocketLike {
+      readyState = 1
+      sentFrames: Array<Record<string, unknown>> = []
+      private readonly listeners = new Map<string, Array<(ev: never) => void>>()
+      addEventListener(type: string, listener: (ev: never) => void): void {
+        const list = this.listeners.get(type) ?? []
+        list.push(listener)
+        this.listeners.set(type, list)
+      }
+      emit(type: string, ev: unknown): void {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev as never)
+      }
+      send(data: string): void {
+        const frame = JSON.parse(data) as Record<string, unknown>
+        this.sentFrames.push(frame)
+        const headers = frame['headers'] as Record<string, unknown>
+        const reqId = String(headers?.['req_id'] ?? '')
+        this.emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
+      }
+      close(): void {
+        this.readyState = 3
+      }
+    }
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-chan-opts-'))
+    try {
+      let ws!: ProgressWS
+      const wecom = new WeComChannelManager({
+        dataDir: tmp,
+        bots: { corp: { enabled: true, bot_id: 'b', secret: 's', upload_timeout_seconds: 12 } },
+        createWebSocket: () => {
+          ws = new ProgressWS()
+          return ws
+        },
+      })
+      const reg = new ChannelRegistry()
+      const coord = new ChannelProgressCoordinator({
+        registry: reg,
+        config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
+      })
+      reg.setProgressCoordinator(coord)
+      reg.register(wecom)
+      await reg.startAll(async () => {})
+      ws.emit('open', {})
+      ws.emit('message', {
+        data: JSON.stringify({
+          cmd: 'aibot_msg_callback',
+          headers: { req_id: 'wc-req-1' },
+          body: { msgid: 'm1', chattype: 'single', from: { userid: 'u1' }, msgtype: 'text', text: { content: 'hi' } },
+        }),
+      })
+      await new Promise((r) => setTimeout(r, 20))
+      const openFrame = ws.sentFrames.find(
+        (f) => f['cmd'] === 'aibot_respond_msg' && (f['body'] as { stream?: { finish?: boolean } })?.stream?.finish === false,
+      )
+      expect(openFrame).toBeDefined()
+
+      await reg.dispatch({ participant_id: 'wecom:corp:single:u1', message: 'final answer' })
+      const finishFrame = ws.sentFrames.at(-1)
+      expect(finishFrame?.['cmd']).toBe('aibot_respond_msg')
+      expect((finishFrame?.['body'] as { stream?: { finish?: boolean; content?: string } })?.stream).toMatchObject({
+        finish: true,
+        content: 'final answer',
+      })
+      await reg.stopAll()
+
+      // 2) WeixinManager limits reconfigure
+      const wxMgr = new WeixinChannelManager({
+        dataDir: tmp,
+        enabled: true,
+        maxDownloadMb: 50,
+        maxUploadMb: 60,
+        uploadTimeoutSeconds: 90,
+      })
+      expect(wxMgr.status().details).toMatchObject({
+        enabled: true,
+        max_download_mb: 50,
+        max_upload_mb: 60,
+        upload_timeout_seconds: 90,
+      })
+      wxMgr.reconfigure({ enabled: false, maxDownloadMb: 120, uploadTimeoutSeconds: 150 })
+      expect(wxMgr.status().details).toMatchObject({
+        enabled: false,
+        max_download_mb: 120,
+        upload_timeout_seconds: 150,
+      })
+
+      // 3) OpenAIChannel toolResultFoldChars
+      const inboundTexts: string[] = []
+      const oa = new OpenAIChannel({
+        timeoutMs: 2000,
+        toolResultFoldChars: 20,
+        detailsDir: path.join(tmp, 'oa_details'),
+        onInbound: (m) => {
+          inboundTexts.push(m.content)
+        },
+      })
+      const turn = await oa.startUserTurn({
+        participantId: 'openai:api',
+        conversationId: 'c-fold',
+        userText: 'run tool',
+        catalog: new Map([['big_tool', { name: 'big_tool' }]]),
+        stream: false,
+      })
+      const call = turn.registerClientCall('big_tool', {})
+      turn.flushToolCalls()
+      oa.settleTurn(turn, await turn.completion)
+
+      await oa.startToolFollowup({
+        participantId: 'openai:api',
+        conversationId: 'c-fold',
+        results: { [call.id]: 'X'.repeat(50) },
+        stream: false,
+      })
+      expect(inboundTexts.at(-1)).toContain('20')
+      expect(inboundTexts.at(-1)).toContain('tool-result-big_tool-')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

@@ -4,13 +4,36 @@ import type {
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
+  InboundChannelMessage,
   InboundHandler,
   OutboundChannelMessage,
+  ProgressTransport,
 } from './types.js'
+
+const TELEGRAM_TEXT_LIMIT = 4096
+
+export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): string[] {
+  if (!text) return []
+  if (text.length <= maxLen) return [text]
+  const chunks: string[] = []
+  let pos = 0
+  while (pos < text.length) {
+    chunks.push(text.slice(pos, pos + maxLen))
+    pos += maxLen
+  }
+  return chunks
+}
 
 export interface TelegramChannelOptions {
   botToken: string
   instanceId?: string
+  displayName?: string
+  apiBaseUrl?: string
+  localMode?: boolean
+  maxDownloadMb?: number
+  maxUploadMb?: number
+  uploadTimeoutSeconds?: number
+  pollTimeoutSeconds?: number
   /** Optional custom bot factory for tests / custom API root. */
   createBot?: (token: string) => TelegramBotLike
 }
@@ -26,6 +49,13 @@ export interface TelegramBotLike {
   ): void
   api: {
     sendMessage(chatId: number | string, text: string, other?: Record<string, unknown>): Promise<unknown>
+    editMessageText?(
+      chatId: number | string,
+      messageId: number,
+      text: string,
+      other?: Record<string, unknown>,
+    ): Promise<unknown>
+    deleteMessage?(chatId: number | string, messageId: number): Promise<unknown>
   }
   start(options?: { onStart?: () => void }): Promise<void> | void
   stop(): Promise<void> | void
@@ -100,9 +130,22 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
+    const apiRoot = this.options.apiBaseUrl?.trim()
+    const timeoutSeconds = this.options.pollTimeoutSeconds
+    const clientCfg =
+      apiRoot || (typeof timeoutSeconds === 'number' && timeoutSeconds > 0)
+        ? {
+            client: {
+              ...(apiRoot ? { apiRoot } : {}),
+              ...(typeof timeoutSeconds === 'number' && timeoutSeconds > 0
+                ? { timeoutSeconds }
+                : {}),
+            },
+          }
+        : undefined
     const bot =
       this.options.createBot?.(this.options.botToken) ??
-      (new Bot(this.options.botToken) as unknown as TelegramBotLike)
+      (new Bot(this.options.botToken, clientCfg) as unknown as TelegramBotLike)
     this.bot = bot
 
     bot.on('message:text', async (ctx) => {
@@ -199,7 +242,129 @@ export class TelegramChannel implements ChannelAdapter {
     return tr('tool_result.communicate.telegram_sent', { participant: message.participant_id })
   }
 
+  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+    if (!this.bot) return null
+    const chatId = this.parseChatId(event.participant_id)
+    const other: Record<string, unknown> = {}
+    if (event.conversation_id) {
+      const parsedThread = Number(event.conversation_id)
+      if (Number.isInteger(parsedThread) && parsedThread > 0) {
+        other['message_thread_id'] = parsedThread
+      }
+    }
+    const res =
+      Object.keys(other).length > 0
+        ? await this.bot.api.sendMessage(chatId, text, other)
+        : await this.bot.api.sendMessage(chatId, text)
+    const msgId =
+      res && typeof res === 'object' && typeof (res as { message_id?: unknown }).message_id === 'number'
+        ? ((res as { message_id: number }).message_id)
+        : null
+    if (msgId === null) return null
+    return {
+      channel: this.name,
+      participant_id: event.participant_id,
+      telegram_chat_id: chatId,
+      telegram_message_id: msgId,
+    }
+  }
+
+  async overwriteProgress(
+    transport: ProgressTransport,
+    message: OutboundChannelMessage,
+  ): Promise<{ ok: boolean; result?: string }> {
+    if (!this.bot || transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+      return { ok: false }
+    }
+    const chunks = message.content.trim() ? splitTelegramText(message.content) : []
+    if (chunks.length === 0) {
+      await this.closeProgress(transport, '')
+      return { ok: false }
+    }
+    if (!this.bot.api.editMessageText) {
+      await this.closeProgress(transport, '')
+      return { ok: false }
+    }
+    try {
+      await this.bot.api.editMessageText(
+        transport.telegram_chat_id,
+        transport.telegram_message_id,
+        chunks[0]!,
+      )
+    } catch {
+      await this.closeProgress(transport, '')
+      return { ok: false }
+    }
+
+    const other: Record<string, unknown> = {}
+    if (message.conversation_id) {
+      const parsedThread = Number(message.conversation_id)
+      if (Number.isInteger(parsedThread) && parsedThread > 0) {
+        other['message_thread_id'] = parsedThread
+      }
+    }
+    for (const extra of chunks.slice(1)) {
+      if (Object.keys(other).length > 0) {
+        await this.bot.api.sendMessage(transport.telegram_chat_id, extra, other)
+      } else {
+        await this.bot.api.sendMessage(transport.telegram_chat_id, extra)
+      }
+    }
+
+    const now = new Date().toISOString()
+    const existing = this.contacts.get(message.participant_id)
+    if (existing) existing.lastSentAt = now
+    return {
+      ok: true,
+      result: tr('tool_result.communicate.telegram_sent', { participant: message.participant_id }),
+    }
+  }
+
+  async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
+    if (!this.bot || transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+      return
+    }
+    if (text && this.bot.api.editMessageText) {
+      try {
+        await this.bot.api.editMessageText(
+          transport.telegram_chat_id,
+          transport.telegram_message_id,
+          text,
+        )
+        return
+      } catch {
+        // fall through to delete
+      }
+    }
+    if (this.bot.api.deleteMessage) {
+      await this.bot.api
+        .deleteMessage(transport.telegram_chat_id, transport.telegram_message_id)
+        .catch(() => {})
+    }
+  }
+
+  get configSnapshot() {
+    return {
+      instanceId: this.instanceId,
+      displayName: this.options.displayName ?? '',
+      apiBaseUrl: this.options.apiBaseUrl ?? 'https://api.telegram.org',
+      localMode: Boolean(this.options.localMode),
+      maxDownloadMb: this.options.maxDownloadMb ?? 20,
+      maxUploadMb: this.options.maxUploadMb ?? 50,
+      uploadTimeoutSeconds: this.options.uploadTimeoutSeconds ?? 60,
+      pollTimeoutSeconds: this.options.pollTimeoutSeconds ?? 30,
+    }
+  }
+
   status(): ChannelStatusSnapshot {
-    return { name: this.name, running: this.running, details: { instance_id: this.instanceId } }
+    return {
+      name: this.name,
+      running: this.running,
+      details: {
+        instance_id: this.instanceId,
+        api_base_url: this.options.apiBaseUrl ?? 'https://api.telegram.org',
+        poll_timeout_seconds: this.options.pollTimeoutSeconds ?? 30,
+      },
+    }
   }
 }

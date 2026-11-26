@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { ModelPriceSpec } from './config.js'
 
 export interface UsageModelStats {
   llm_calls: number
@@ -126,6 +127,60 @@ function addLlmToStats(target: UsageModelStats, row: LlmRow): void {
   target.reasoning_tokens += row.reasoning_tokens
 }
 
+export function applyPricingToWindow(
+  win: UsageWindowSummary,
+  modelPrices: readonly ModelPriceSpec[],
+): UsageWindowSummary {
+  const catalog = new Map<string, ModelPriceSpec>()
+  for (const spec of modelPrices) {
+    catalog.set(`${spec.provider}\0${spec.model}`, spec)
+  }
+
+  const estimatedCosts: Record<string, number> = {}
+  let pricedTokens = 0
+  let unpricedTokens = 0
+
+  for (const [pmKey, entry] of Object.entries(win.by_provider_model)) {
+    const slash = pmKey.indexOf('/')
+    const provider = entry.provider || (slash >= 0 ? pmKey.slice(0, slash) : 'unknown')
+    const model = entry.model || (slash >= 0 ? pmKey.slice(slash + 1) : 'unknown')
+    const total = entry.input_tokens + entry.output_tokens
+    const spec = catalog.get(`${provider}\0${model}`)
+    if (!spec) {
+      entry.currency = null
+      entry.estimated_cost = null
+      unpricedTokens += total
+      continue
+    }
+    const cached = Math.min(entry.input_tokens, entry.cached_tokens)
+    const uncached = Math.max(0, entry.input_tokens - cached)
+    const cachedRate =
+      spec.cached_input_per_million !== null && spec.cached_input_per_million !== undefined
+        ? spec.cached_input_per_million
+        : spec.input_per_million
+    const cost =
+      (uncached * spec.input_per_million +
+        cached * cachedRate +
+        entry.output_tokens * spec.output_per_million) /
+      1_000_000
+    entry.currency = spec.currency
+    entry.estimated_cost = cost
+    pricedTokens += total
+    estimatedCosts[spec.currency] = (estimatedCosts[spec.currency] ?? 0) + cost
+  }
+
+  const totalTokens = win.input_tokens + win.output_tokens
+  unpricedTokens += Math.max(0, totalTokens - pricedTokens - unpricedTokens)
+
+  win.estimated_costs = Object.fromEntries(
+    Object.entries(estimatedCosts).sort(([a], [b]) => a.localeCompare(b)),
+  )
+  win.priced_tokens = pricedTokens
+  win.unpriced_tokens = unpricedTokens
+  win.pricing_coverage = totalTokens > 0 ? pricedTokens / totalTokens : null
+  return win
+}
+
 /**
  * Persistent SQLite-backed UsageStatsStore surviving restarts with genuine
  * time-windowed aggregations (`today`, `last_7_days`, `last_30_days`, `lifetime`,
@@ -134,8 +189,10 @@ function addLlmToStats(target: UsageModelStats, row: LlmRow): void {
 export class UsageStatsStore {
   private db: DatabaseSync
   readonly trackingSince: string
+  private modelPrices: ModelPriceSpec[]
 
-  constructor(dbPath = ':memory:') {
+  constructor(dbPath = ':memory:', options: { modelPrices?: ModelPriceSpec[] } = {}) {
+    this.modelPrices = [...(options.modelPrices ?? [])]
     if (dbPath !== ':memory:') {
       mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
     }
@@ -167,6 +224,14 @@ export class UsageStatsStore {
       .prepare('SELECT MIN(timestamp) AS ts FROM llm_usage_events')
       .get() as { ts?: string | null } | undefined
     this.trackingSince = earliest?.ts ?? new Date().toISOString()
+  }
+
+  setModelPrices(prices: ModelPriceSpec[]): void {
+    this.modelPrices = [...prices]
+  }
+
+  getModelPrices(): ModelPriceSpec[] {
+    return [...this.modelPrices]
   }
 
   recordLlmCall(entry: {
@@ -204,7 +269,11 @@ export class UsageStatsStore {
       .run(ts, entry.toolName, entry.isError ? 1 : 0)
   }
 
-  private summarizeRange(startIso: string | null, endIso: string | null): UsageWindowSummary {
+  private summarizeRange(
+    startIso: string | null,
+    endIso: string | null,
+    prices: readonly ModelPriceSpec[],
+  ): UsageWindowSummary {
     const llmRows = (
       startIso && endIso
         ? this.db
@@ -314,24 +383,27 @@ export class UsageStatsStore {
       toolOutcomes[row.tool_name] = o
     }
 
-    return {
-      ...overall,
-      estimated_costs: {},
-      priced_tokens: 0,
-      unpriced_tokens: overall.total_tokens,
-      pricing_coverage: null,
-      tool_calls: toolCalls,
-      tool_successes: toolSuccesses,
-      tool_errors: toolErrors,
-      tool_incomplete: 0,
-      tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
-      by_model: byModelObj,
-      by_provider_model: byPmObj,
-      tools: toolsCount,
-      tool_outcomes: toolOutcomes,
-      skills: {},
-      by_scope: byScopeObj,
-    }
+    return applyPricingToWindow(
+      {
+        ...overall,
+        estimated_costs: {},
+        priced_tokens: 0,
+        unpriced_tokens: overall.total_tokens,
+        pricing_coverage: null,
+        tool_calls: toolCalls,
+        tool_successes: toolSuccesses,
+        tool_errors: toolErrors,
+        tool_incomplete: 0,
+        tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
+        by_model: byModelObj,
+        by_provider_model: byPmObj,
+        tools: toolsCount,
+        tool_outcomes: toolOutcomes,
+        skills: {},
+        by_scope: byScopeObj,
+      },
+      prices,
+    )
   }
 
   private dailyBuckets(startIso: string): DailyUsageBucket[] {
@@ -381,7 +453,8 @@ export class UsageStatsStore {
     return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
   }
 
-  snapshot(now = new Date()): Record<string, unknown> {
+  snapshot(now = new Date(), modelPrices?: readonly ModelPriceSpec[]): Record<string, unknown> {
+    const prices = modelPrices ?? this.modelPrices
     const startOfToday = new Date(now)
     startOfToday.setHours(0, 0, 0, 0)
     const dayMs = 86_400_000
@@ -394,14 +467,14 @@ export class UsageStatsStore {
     const prev30Start = new Date(startOfToday.getTime() - 59 * dayMs).toISOString()
 
     return {
-      today: this.summarizeRange(todayStart, null),
-      last_7_days: this.summarizeRange(last7Start, null),
-      last_30_days: this.summarizeRange(last30Start, null),
-      lifetime: this.summarizeRange(null, null),
+      today: this.summarizeRange(todayStart, null, prices),
+      last_7_days: this.summarizeRange(last7Start, null, prices),
+      last_30_days: this.summarizeRange(last30Start, null, prices),
+      lifetime: this.summarizeRange(null, null, prices),
       previous: {
-        today: this.summarizeRange(yesterdayStart, todayStart),
-        last_7_days: this.summarizeRange(prev7Start, last7Start),
-        last_30_days: this.summarizeRange(prev30Start, last30Start),
+        today: this.summarizeRange(yesterdayStart, todayStart, prices),
+        last_7_days: this.summarizeRange(prev7Start, last7Start, prices),
+        last_30_days: this.summarizeRange(prev30Start, last30Start, prices),
       },
       daily: this.dailyBuckets(last30Start),
       today_intraday: [],
