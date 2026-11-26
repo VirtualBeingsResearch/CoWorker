@@ -280,11 +280,39 @@ export class PersonStore {
   }
 
   renderCard(person: PersonRecord): string {
-    const label = person.display_name || person.person_id
-    if (person.notes.length === 0) return ''
-    const lines = [`# ${label} (${person.person_id})`, '']
-    for (const note of person.notes) {
-      lines.push(`- ${note}`)
+    const hasContent = Boolean(person.display_name || person.notes.length > 0 || person.aliases.length > 0)
+    if (!hasContent) return ''
+    const lines: string[] = [
+      tr('persona.card_header', {
+        name: person.display_name || person.person_id,
+        person_id: person.person_id,
+      }),
+    ]
+    if (person.notes.length > 0) {
+      lines.push(tr('persona.card_notes_title'))
+      for (const note of person.notes) {
+        lines.push(tr('persona.card_note_item', { note }))
+      }
+    }
+    if (person.aliases.length > 0) {
+      lines.push(tr('persona.card_aliases_title'))
+      for (const alias of person.aliases) {
+        const conversation = alias.conversation_id
+          ? tr('persona.card_alias_conversation', { conversation_id: alias.conversation_id })
+          : ''
+        lines.push(
+          tr('persona.card_alias_plain', {
+            participant: alias.participant_id,
+            conversation,
+          }),
+        )
+        for (const note of alias.notes) {
+          lines.push(tr('persona.card_alias_note_item', { note }))
+        }
+      }
+    }
+    if (person.updated_at) {
+      lines.push(tr('persona.card_updated_at', { ts: person.updated_at }))
     }
     return lines.join('\n')
   }
