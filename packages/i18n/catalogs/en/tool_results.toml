@@ -213,6 +213,7 @@ openai_unbound = "Not bound to a person."
 openai_persona_disabled = "Persona is disabled; the token was issued unbound."
 openai_bound_created = "Created person {{name}} ({{person_id}}) and bound {{participant}}."
 openai_bound = "Bound {{participant}} to {{name}} ({{person_id}})."
+openai_control_unavailable = "Extra OpenAI communication tokens are not linked to HTTP authentication in this runtime, so tokens cannot be issued, rotated, or revoked here; only listing is available."
 
 [tool_result.bubble]
 needs_goal = "Creating a bubble requires goal; provide bubble_id to resume a timed-out bubble."

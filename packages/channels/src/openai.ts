@@ -3,6 +3,16 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
+import {
+  CONTROL_PARTICIPANT_ID,
+  PRIMARY_PARTICIPANT_ID,
+  PRIMARY_TOKEN_NAME,
+  InMemoryExtraTokenStore,
+  participantIdForTokenName,
+  tokenNameFromParticipant,
+  validateTokenName,
+  type ExtraTokenStore,
+} from './openaiTokens.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -10,6 +20,15 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
 } from './types.js'
+
+interface ControlResult {
+  content: string
+  isError: boolean
+}
+
+function controlError(content: string): ControlResult {
+  return { content, isError: true }
+}
 
 export interface ClientToolCall {
   id: string
@@ -429,12 +448,31 @@ export interface OpenAIChannelOptions {
   toolResultFoldChars?: number
   detailsDir?: string
   onInbound?: InboundHandler
+  /**
+   * Extra communication tokens behind `openai:control`. Without one the channel
+   * keeps a private in-memory store that is not linked to HTTP authentication,
+   * so it lists tokens but refuses to issue, rotate, or revoke them.
+   */
+  extraTokens?: ExtraTokenStore
+  /** Persona store used when an issued token names a `person_id` or `person` to bind. */
+  personStore?: OpenAIPersonStoreLike
+}
+
+/** The part of core's `PersonStore` the control address needs for binding. */
+export interface OpenAIPersonStoreLike {
+  list(): Array<{ person_id: string; display_name: string }>
+  get(personId: string): { person_id: string; display_name: string } | null
+  bind(options: { participantId: string; channel?: string; personId?: string; name?: string }): {
+    person: { person_id: string; display_name: string }
+    created: boolean
+  }
 }
 
 /**
  * OpenAI-compatible HTTP channel matching Python `src/coworker/channels/openai/channel.py`:
  * holds HTTP requests via `OpenAITurn` waiters until the model calls
- * `communicate(..., extra={ end_turn: true })` or `call_client_tool(...)`.
+ * `communicate(..., extra={ end_turn: true })` or `call_client_tool(...)`,
+ * and manages extra communication tokens through `openai:control`.
  */
 export class OpenAIChannel implements ChannelAdapter {
   readonly name = 'openai'
@@ -445,9 +483,13 @@ export class OpenAIChannel implements ChannelAdapter {
   toolResultFoldChars: number
 
   private readonly detailsDir: string
+  private extras: ExtraTokenStore
+  private personStore: OpenAIPersonStoreLike | null
   private inboundHandler: InboundHandler | null = null
   private running = true
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
+  /** Token holders the HTTP layer authenticated for at least one turn. */
+  private readonly seenParticipants = new Set<string>()
 
   constructor(options: OpenAIChannelOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 180_000
@@ -457,6 +499,17 @@ export class OpenAIChannel implements ChannelAdapter {
         : 2000
     this.detailsDir = options.detailsDir ?? path.join(os.tmpdir(), 'coworker-openai-details')
     this.inboundHandler = options.onInbound ?? null
+    this.extras = options.extraTokens ?? new InMemoryExtraTokenStore()
+    this.personStore = options.personStore ?? null
+  }
+
+  /** Link the extra-token store (normally the live communication-token registry). */
+  setExtraTokenStore(store: ExtraTokenStore): void {
+    this.extras = store
+  }
+
+  setPersonStore(store: OpenAIPersonStoreLike | null): void {
+    this.personStore = store
   }
 
   setToolResultFoldChars(chars: number): void {
@@ -475,7 +528,10 @@ export class OpenAIChannel implements ChannelAdapter {
     this.inboundHandler = handler
   }
 
-  capabilitiesFor(): ChannelCapabilities {
+  capabilitiesFor(participantId?: string): ChannelCapabilities {
+    if (participantId === CONTROL_PARTICIPANT_ID) {
+      return { conversation_id: false, attachments: false, extra: true, progress: false }
+    }
     return {
       conversation_id: true,
       attachments: false,
@@ -485,6 +541,23 @@ export class OpenAIChannel implements ChannelAdapter {
 
   agentInstructions(): string {
     return tr('prompt.channel.openai')
+  }
+
+  resolveParticipant(participantId: string): string | null {
+    if (participantId === CONTROL_PARTICIPANT_ID) return participantId
+    const name = tokenNameFromParticipant(participantId)
+    if (name === PRIMARY_TOKEN_NAME) return PRIMARY_PARTICIPANT_ID
+    if (name && this.extras.has(name)) return participantIdForTokenName(name)
+    return null
+  }
+
+  knownParticipantIds(): string[] {
+    return [
+      CONTROL_PARTICIPANT_ID,
+      PRIMARY_PARTICIPANT_ID,
+      ...this.extras.names().map((name) => participantIdForTokenName(name)),
+      ...this.seenParticipants,
+    ]
   }
 
   recordReceived(participantId: string): void {
@@ -499,27 +572,60 @@ export class OpenAIChannel implements ChannelAdapter {
     this.activity.set(participantId, cur)
   }
 
+  private noteParticipant(participantId: string): void {
+    if (participantId !== CONTROL_PARTICIPANT_ID && participantId !== PRIMARY_PARTICIPANT_ID) {
+      this.seenParticipants.add(participantId)
+    }
+  }
+
+  /** The control address, the primary token, every extra token, and any holder seen in a turn. */
   listConnections(): ConnectionSummary[] {
+    const activityOf = (participantId: string) => {
+      const act = this.activity.get(participantId)
+      return { last_sent_at: act?.sent ?? null, last_received_at: act?.received ?? null }
+    }
     const out: ConnectionSummary[] = [
       {
-        participant_id: 'openai:api',
+        participant_id: CONTROL_PARTICIPANT_ID,
+        channel: this.name,
+        kind: 'openai:control',
+        display_name: tr('channel.openai.control_name'),
+        active: true,
+      },
+      {
+        participant_id: PRIMARY_PARTICIPANT_ID,
         channel: this.name,
         kind: 'openai:token',
         display_name: tr('channel.openai.primary_name'),
         active: true,
-        last_sent_at: this.activity.get('openai:api')?.sent ?? null,
-        last_received_at: this.activity.get('openai:api')?.received ?? null,
+        ...activityOf(PRIMARY_PARTICIPANT_ID),
       },
     ]
-    for (const [pid, act] of this.activity.entries()) {
-      if (pid === 'openai:api') continue
+    const listed = new Set<string>([CONTROL_PARTICIPANT_ID, PRIMARY_PARTICIPANT_ID])
+    for (const name of this.extras.names()) {
+      const participantId = participantIdForTokenName(name)
+      listed.add(participantId)
       out.push({
-        participant_id: pid,
+        participant_id: participantId,
         channel: this.name,
         kind: 'openai:token',
+        display_name: tr('channel.openai.token_name', { name }),
         active: true,
-        last_sent_at: act.sent,
-        last_received_at: act.received,
+        ...activityOf(participantId),
+      })
+    }
+    // A holder the HTTP layer admitted before its token reached this store.
+    for (const participantId of this.seenParticipants) {
+      if (listed.has(participantId)) continue
+      out.push({
+        participant_id: participantId,
+        channel: this.name,
+        kind: 'openai:token',
+        display_name: tr('channel.openai.token_name', {
+          name: tokenNameFromParticipant(participantId) ?? participantId,
+        }),
+        active: true,
+        ...activityOf(participantId),
       })
     }
     return out
@@ -555,6 +661,12 @@ export class OpenAIChannel implements ChannelAdapter {
   }
 
   async send(message: OutboundChannelMessage): Promise<string> {
+    if (message.participant_id === CONTROL_PARTICIPANT_ID) {
+      const result = await this.control(message.extra)
+      if (result.isError) throw new Error(result.content)
+      return result.content
+    }
+    this.noteParticipant(message.participant_id)
     let conversationId = (message.conversation_id ?? '').trim()
     if (!conversationId) {
       const active = this.sessions.inFlightFor(message.participant_id)
@@ -597,6 +709,166 @@ export class OpenAIChannel implements ChannelAdapter {
     })
   }
 
+  // ---- `openai:control` extra-token actions (Python `_control`) ----
+
+  private async control(extra?: Record<string, unknown>): Promise<ControlResult> {
+    const action = String(extra?.['action'] ?? '').trim()
+    switch (action) {
+      case 'issue':
+        return this.controlIssue(extra ?? {})
+      case 'rotate':
+        return this.controlRotate(extra ?? {})
+      case 'revoke':
+        return this.controlRevoke(extra ?? {})
+      case 'list':
+        return this.controlList()
+      default:
+        return controlError(tr('tool_result.communicate.openai_control_action', { action }))
+    }
+  }
+
+  /** Writing tokens needs a store linked to HTTP authentication; refuse to hand out dead secrets. */
+  private requireWritableStore(): ControlResult | null {
+    return this.extras.writable
+      ? null
+      : controlError(tr('tool_result.communicate.openai_control_unavailable'))
+  }
+
+  private async controlIssue(extra: Record<string, unknown>): Promise<ControlResult> {
+    const unwired = this.requireWritableStore()
+    if (unwired) return unwired
+    let name: string
+    try {
+      name = validateTokenName(String(extra['name'] ?? ''))
+    } catch (err) {
+      return controlError(err instanceof Error ? err.message : String(err))
+    }
+    if (this.extras.has(name)) {
+      return controlError(tr('tool_result.communicate.openai_token_exists', { name }))
+    }
+    let secret: string
+    try {
+      secret = await this.extras.issue(name)
+    } catch (err) {
+      return controlError(err instanceof Error ? err.message : String(err))
+    }
+    const participantId = participantIdForTokenName(name)
+    const bind = await this.bindToken(extra, participantId)
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.openai_issued', {
+        name,
+        participant: participantId,
+        token: secret,
+        bind,
+      }),
+    }
+  }
+
+  private async controlRotate(extra: Record<string, unknown>): Promise<ControlResult> {
+    const unwired = this.requireWritableStore()
+    if (unwired) return unwired
+    let name: string
+    try {
+      name = validateTokenName(String(extra['name'] ?? ''))
+    } catch (err) {
+      return controlError(err instanceof Error ? err.message : String(err))
+    }
+    try {
+      const token = await this.extras.rotate(name)
+      return {
+        isError: false,
+        content: tr('tool_result.communicate.openai_rotated', {
+          name,
+          participant: participantIdForTokenName(name),
+          token,
+        }),
+      }
+    } catch {
+      return controlError(tr('tool_result.communicate.openai_token_missing', { name }))
+    }
+  }
+
+  private async controlRevoke(extra: Record<string, unknown>): Promise<ControlResult> {
+    const unwired = this.requireWritableStore()
+    if (unwired) return unwired
+    let name: string
+    try {
+      name = validateTokenName(String(extra['name'] ?? ''))
+    } catch (err) {
+      return controlError(err instanceof Error ? err.message : String(err))
+    }
+    try {
+      await this.extras.revoke(name)
+    } catch {
+      return controlError(tr('tool_result.communicate.openai_token_missing', { name }))
+    }
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.openai_revoked', {
+        name,
+        participant: participantIdForTokenName(name),
+      }),
+    }
+  }
+
+  private controlList(): ControlResult {
+    const names = this.extras.names()
+    if (names.length === 0) {
+      return {
+        isError: false,
+        content: tr('tool_result.communicate.openai_token_list_empty'),
+      }
+    }
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.openai_token_list', {
+        items: names.map((name) => `- ${name}: ${participantIdForTokenName(name)}`).join('\n'),
+      }),
+    }
+  }
+
+  /** Bind a freshly issued holder to a person when the request names one (Python `_maybe_bind`). */
+  private async bindToken(extra: Record<string, unknown>, participantId: string): Promise<string> {
+    const personId = String(extra['person_id'] ?? '').trim()
+    const name = String(extra['person'] ?? '').trim()
+    if (!personId && !name) return tr('tool_result.communicate.openai_unbound')
+    const store = this.personStore
+    if (!store) return tr('tool_result.communicate.openai_persona_disabled')
+    let created = false
+    let person: { person_id: string; display_name: string } | null
+    if (personId) {
+      person = store.get(personId)
+      if (!person) return tr('tool_result.persona.person_missing', { person_id: personId })
+      store.bind({ participantId, channel: this.name, personId })
+    } else {
+      const display = (name ?? '').trim()
+      const existing = store
+        .list()
+        .find((p) => p.display_name.trim().toLowerCase() === display.toLowerCase())
+      if (existing) {
+        store.bind({ participantId, channel: this.name, personId: existing.person_id })
+        person = existing
+      } else {
+        const made = store.bind({ participantId, channel: this.name, name: display })
+        person = made.person
+        created = made.created
+      }
+    }
+    const display = person.display_name || person.person_id
+    return created
+      ? tr('tool_result.communicate.openai_bound_created', {
+          name: display,
+          person_id: person.person_id,
+          participant: participantId,
+        })
+      : tr('tool_result.communicate.openai_bound', {
+          name: display,
+          person_id: person.person_id,
+          participant: participantId,
+        })
+  }
+
   async startUserTurn(options: {
     participantId: string
     conversationId: string
@@ -617,6 +889,7 @@ export class OpenAIChannel implements ChannelAdapter {
       stream: options.stream,
     })
     this.sessions.beginUserTurn(turn)
+    this.noteParticipant(options.participantId)
 
     const bodyParts: string[] = []
     if (options.systemText?.trim()) {
@@ -670,6 +943,7 @@ export class OpenAIChannel implements ChannelAdapter {
       stream: options.stream,
     })
     const pending = this.sessions.beginToolFollowup(turn, options.results)
+    this.noteParticipant(options.participantId)
     const items = pending.pendingCalls
       .map((call) => {
         const content = options.results[call.id] ?? ''

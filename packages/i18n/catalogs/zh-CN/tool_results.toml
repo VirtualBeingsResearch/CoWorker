@@ -213,6 +213,7 @@ openai_unbound = "未绑定到人物。"
 openai_persona_disabled = "Persona 未启用；令牌已签发但未绑定。"
 openai_bound_created = "已新建人物 {{name}}（{{person_id}}）并绑定 {{participant}}。"
 openai_bound = "已将 {{participant}} 绑定到 {{name}}（{{person_id}}）。"
+openai_control_unavailable = "当前运行时的额外 OpenAI 通信令牌未接入 HTTP 鉴权，无法在这里签发、轮换或作废令牌，只能列出。"
 
 [tool_result.bubble]
 needs_goal = "创建泡泡需要 goal；续跑超时泡泡请提供 bubble_id。"
