@@ -21,6 +21,10 @@ import type { UsageStatsStore } from './usageStats.js'
 
 const MAX_CONSECUTIVE_ERRORS = 5
 const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
+/** Wait after the context was reset for consecutive errors, to let the API cool down. */
+const RECOVERY_COOLDOWN_SECONDS = 30
+/** Upper bound of the exponential wait between consecutive failed cycles. */
+const MAX_ERROR_BACKOFF_SECONDS = 60
 const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 const TASK_BOARD_PIN_ID = 'task_board'
 const TASK_BOARD_MAX_TASKS = 20
@@ -144,6 +148,8 @@ export class AgentRuntime {
   private readonly taskReminderSeconds: number
   private lastTaskReminderCycle = 0
   private lastTaskReminderTimeMs = Date.now()
+  /** The active model the context was last told about (`AgentState` in `loop.py`). */
+  private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
@@ -262,6 +268,8 @@ export class AgentRuntime {
       setup_mode: options.setupMode ?? false,
       restart_requested: false,
     }
+    // The model restored from the snapshot above is the starting point, not a switch.
+    this.announcedModel = { provider: this.brain.currentProvider, model: this.brain.currentModel }
 
     if (this.usageStats) {
       this.unsubscribeBrainUsage = this.brain.onUsage((evt) => {
@@ -605,6 +613,36 @@ export class AgentRuntime {
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
   }
 
+  /**
+   * Tells the model when the active model changed since its previous request
+   * (`loop.py:438-466`). The wording separates a failure fallback from the
+   * automatic switch-back and from a manual `switch_model`.
+   */
+  private announceModelSwitch(): void {
+    const current = { provider: this.brain.currentProvider, model: this.brain.currentModel }
+    if (
+      current.provider === this.announcedModel.provider &&
+      current.model === this.announcedModel.model
+    ) {
+      return
+    }
+    this.announcedModel = current
+    this.state.current_provider = current.provider
+    this.state.current_model = current.model
+    const cause = this.brain.consumeSwitchCause()
+    const noticeKey =
+      cause === 'fallback'
+        ? 'loop.model_fallback'
+        : cause === 'recovery'
+          ? 'loop.model_restored'
+          : 'loop.model_switched'
+    this.shortTerm.append({
+      role: 'user',
+      content: tr(noticeKey, { provider: current.provider, model: current.model }),
+      source: 'model_switch',
+    })
+  }
+
   /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
    * every `taskReminderSeconds`; the notice goes through the inbox, so a
    * paused agent keeps it queued until it resumes.
@@ -798,6 +836,7 @@ export class AgentRuntime {
     const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
     const enforceToolRequired =
       this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
+    this.announceModelSwitch()
 
     const brainSnap = this.brain.modelConfigSnapshot()
     const thinkingEffort = brainSnap.thinking_effort
@@ -1067,7 +1106,9 @@ export class AgentRuntime {
         }),
       })
       this.consecutiveErrors = 0
-      await this.inboxWatcher.waitForMessage(5_000, signal)
+      // A fixed cool-down: a message arriving now must not start a cycle on an
+      // API that just failed five times in a row.
+      await sleepUnlessAborted(RECOVERY_COOLDOWN_SECONDS * 1000, signal)
       return
     }
 
@@ -1078,8 +1119,9 @@ export class AgentRuntime {
     } else {
       this.shortTerm.append({ role: 'user', content: errorMsg, source: 'system_error' })
     }
-    const backoffMs = Math.min(2 ** (this.consecutiveErrors - 1) * 1000, 30_000)
-    await this.inboxWatcher.waitForMessage(backoffMs, signal)
+    // Exponential wait to avoid a fast error loop: 1s, 2s, 4s, ... capped at 60s.
+    const backoffSeconds = Math.min(2 ** (this.consecutiveErrors - 1), MAX_ERROR_BACKOFF_SECONDS)
+    await sleepUnlessAborted(backoffSeconds * 1000, signal)
   }
 
   private async pauseRest(signal: AbortSignal): Promise<void> {
@@ -1149,4 +1191,23 @@ function taskLogRecord(task: TaskRecord): Record<string, unknown> {
     created_at: task.created_at,
     updated_at: task.updated_at,
   }
+}
+
+/** Waits for a fixed time; only the loop's own shutdown cuts it short. */
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
