@@ -2,10 +2,11 @@ import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import { ModelCallSuspendedError, type Brain } from './brain.js'
+import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
 import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
 import { ContextBudgetMonitor } from './contextBudget.js'
 import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
+import { atomicWriteJsonSync } from './jsonPersistence.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
@@ -102,6 +103,10 @@ export interface AgentRuntimeOptions {
   subconsciousIntervalCycles?: number
   contextBudgetWarnThreshold?: number
   startupEnvironment?: string
+  /** What changed in the runtime environment since the previous run (`env_snapshot.json`). */
+  startupEnvironmentDiff?: string | null
+  /** How the runtime language changed since the previous run. */
+  startupLocaleDiff?: string | null
   startupReason?: 'start' | 'restart'
   onRestartRequested?: () => void
 }
@@ -150,6 +155,10 @@ export class AgentRuntime {
   private lastTaskReminderTimeMs = Date.now()
   /** The active model the context was last told about (`AgentState` in `loop.py`). */
   private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
+  private treeRebalancePromise: Promise<void> | null = null
+  private readonly startedAt = new Date().toISOString()
+  private readonly startupEnvironmentDiff: string | null
+  private readonly startupLocaleDiff: string | null
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
@@ -270,8 +279,11 @@ export class AgentRuntime {
     }
     // The model restored from the snapshot above is the starting point, not a switch.
     this.announcedModel = { provider: this.brain.currentProvider, model: this.brain.currentModel }
+    this.startedAt = new Date().toISOString()
+    this.startupEnvironmentDiff = options.startupEnvironmentDiff ?? null
+    this.startupLocaleDiff = options.startupLocaleDiff ?? null
 
-    if (this.usageStats) {
+    if (this.usageStats || this.interactionLog) {
       this.unsubscribeBrainUsage = this.brain.onUsage((evt) => {
         this.usageStats?.recordLlmCall({
           scope: evt.scope,
@@ -280,12 +292,162 @@ export class AgentRuntime {
           usage: evt.usage,
           durationMs: evt.durationMs,
         })
+        // Calls made inside a bubble are written to that bubble's own log.
+        if (evt.origin === 'bubble') return
+        this.logBackgroundLlmUsage(evt)
       })
     }
   }
 
   get isLoopRunning(): boolean {
     return this.loopPromise !== null
+  }
+
+  /** Whether this process continues an earlier one because a snapshot was restored. */
+  get snapshotRestored(): boolean {
+    return this.shortTerm.loadedFromSnapshot
+  }
+
+  /**
+   * Records the LLM usage of background roles in the interaction log
+   * (`application.py:790-819`): summary, vision and long-term extraction
+   * calls are not part of the conversation, but their cost and reasoning are.
+   */
+  private logBackgroundLlmUsage(evt: LlmUsageEvent): void {
+    const log = this.interactionLog
+    if (!log) return
+    if (evt.scope === 'summary') {
+      log.logSummaryLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        contextHint: evt.contextHint,
+        reasoningContent: evt.reasoningContent ?? null,
+        thinking: evt.thinking ?? null,
+        thinkingEffort: evt.thinkingEffort ?? null,
+      })
+    } else if (evt.scope === 'vision') {
+      log.logVisionLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        label: evt.label,
+        reasoningContent: evt.reasoningContent ?? null,
+        thinking: evt.thinking ?? null,
+        thinkingEffort: evt.thinkingEffort ?? null,
+      })
+    } else if (evt.scope === 'memory_extract') {
+      log.logLongTermLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        usageSource: 'brain',
+        operation: 'extract',
+        reasoningContent: evt.reasoningContent ?? null,
+      })
+    }
+  }
+
+  /**
+   * Rebalances the restored memory tree in the background when the configured
+   * budget shrank or a node exceeds it (`short_term.py:schedule_tree_rebalance_if_needed`).
+   *
+   * Returns `false` when nothing is needed or a rebalance is already running.
+   * A failed summary call leaves the tree unchanged; the next start checks again.
+   */
+  scheduleTreeRebalance(): boolean {
+    if (this.treeRebalancePromise) return false
+    if (!this.shortTerm.treeEnabled || !this.shortTerm.tree.needsRebalance()) return false
+    this.treeRebalancePromise = (async () => {
+      try {
+        await this.shortTerm.rebalanceTreeIfNeeded(this.brain)
+      } catch (err) {
+        console.error(`[memory] Background memory-tree rebalance failed: ${describeError(err)}`)
+      } finally {
+        this.treeRebalancePromise = null
+      }
+    })()
+    return true
+  }
+
+  /**
+   * Queues the notice the agent reads first (`application.py:1090-1124`):
+   * after a restart "the system restarted" plus the alarms that were restored
+   * and whatever changed in the runtime environment; on a fresh start only
+   * when the environment or the runtime language changed. Nothing is queued
+   * in setup mode. In passive mode the notice waits for the next real event
+   * instead of starting a cycle.
+   *
+   * Returns whether a notice was queued.
+   */
+  emitStartupNotice(
+    options: {
+      /** Text describing what changed in the runtime environment (`envDiff`); defaults to the configured one. */
+      environment?: string | null
+      /** Text describing a change of the runtime language (`localeDiff`); defaults to the configured one. */
+      localeChange?: string | null
+      /** Pending alarms restored from disk; defaults to the alarm store's. */
+      restoredAlarms?: number
+      now?: Date
+    } = {},
+  ): boolean {
+    if (this.state.setup_mode) return false
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const now = options.now ?? new Date()
+    const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+    const environment =
+      options.environment !== undefined ? options.environment : this.startupEnvironmentDiff
+    const localeChange =
+      options.localeChange !== undefined ? options.localeChange : this.startupLocaleDiff
+    let content: string
+    // "Restarted" means an earlier snapshot was restored, whatever asked for
+    // the restart; a restart without a snapshot is a fresh start.
+    if (this.snapshotRestored) {
+      content = tr('startup.system_restarted', { time })
+      const restoredAlarms =
+        options.restoredAlarms ?? (this.alarms ? this.alarms.list(false).length : 0)
+      if (restoredAlarms > 0) {
+        content += tr('startup.alarms_restored', { count: restoredAlarms })
+      }
+      for (const change of [environment, localeChange]) {
+        if (change) content += tr('startup.environment_fragment', { changes: change })
+      }
+    } else {
+      const changes = [environment, localeChange].filter((change): change is string =>
+        Boolean(change),
+      )
+      if (changes.length === 0) return false
+      content = tr('startup.system_started', {
+        time,
+        environment: changes.join(tr('startup.env_separator')),
+      })
+    }
+    this.inboxWatcher.push(
+      { participant_id: 'system', content, source: 'system' },
+      { wake: !this.state.passive_mode },
+    )
+    return true
+  }
+
+  /**
+   * Writes the hand-over marker for the new and the old process
+   * (`application.py:1226-1243`). Safe to call right after start-up.
+   */
+  writeInstanceStatus(
+    statusPath: string,
+    options: { startupReason?: 'bootstrap' | 'restart' | 'start' } = {},
+  ): void {
+    const isRestart = this.snapshotRestored
+    atomicWriteJsonSync(statusPath, {
+      pid: process.pid,
+      started_at: this.startedAt,
+      is_restart: isRestart,
+      startup_reason: options.startupReason ?? (isRestart ? 'restart' : 'start'),
+      setup_mode: this.state.setup_mode,
+      agent_loop_started: !this.state.setup_mode,
+      messages_restored: this.shortTerm.all().length,
+      alarms_restored: this.alarms ? this.alarms.list(false).length : 0,
+    })
   }
 
   get isThinking(): boolean {
@@ -754,6 +916,15 @@ export class AgentRuntime {
     this.brain.resumeMainCalls()
     this.syncTaskPins()
     const reinjectedPins = this.shortTerm.reinjectMissingPins()
+    if (reinjectedPins.length > 0) {
+      this.interactionLog?.logPinReinjected(
+        reinjectedPins.map((item) => ({
+          pin_id: item.pin_id,
+          label: item.label,
+          content: item.content,
+        })),
+      )
+    }
 
     const pending = this.inboxWatcher.getPending()
     const batch = pending.slice(0, this.inboxBatchMax)
@@ -1164,7 +1335,9 @@ export class AgentRuntime {
     this.state.is_sleeping = true
     try {
       if (this.state.passive_mode) {
-        await this.inboxWatcher.waitForMessage(undefined, signal)
+        // Passive mode only wakes for a real external event. Notices queued
+        // without a wake signal (context budget, start-up) wait for it.
+        await this.inboxWatcher.waitForSignal(signal)
       } else {
         await this.inboxWatcher.waitForMessage(this.state.idle_sleep_seconds * 1000, signal)
       }

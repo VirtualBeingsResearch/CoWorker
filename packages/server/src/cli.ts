@@ -791,6 +791,8 @@ export async function createRuntimeFromConfig(
     bubbles,
     interactionLog,
     startupEnvironment: envSnapshot.environmentFragment,
+    startupEnvironmentDiff: envSnapshot.envDiff,
+    startupLocaleDiff: envSnapshot.localeDiff,
     // A bootstrap clean start has no snapshot to resume, so it is not reported as a restart.
     startupReason: startupIntent ? 'start' : cliOverrides.startupReason,
     concurrencyHint: {
@@ -815,6 +817,11 @@ export async function createRuntimeFromConfig(
     activeToolCallId: runtime.activeToolCallId,
   }))
   runtime.setOnActivityInterrupted((evt) => eventCollector.notifyInterrupted(evt))
+  // Tell the agent that it restarted or that its environment changed, write the
+  // hand-over marker, and reshape a restored memory tree for the current budget.
+  runtime.emitStartupNotice()
+  runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'))
+  runtime.scheduleTreeRebalance()
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
@@ -1582,16 +1589,6 @@ async function main(): Promise<void> {
   void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
   void relayClient.start()
   runtime.startLoop()
-
-  if (
-    runtime.startupReason === 'restart' &&
-    runtime.shortTerm.treeEnabled &&
-    runtime.shortTerm.tree.needsRebalance()
-  ) {
-    void runtime.shortTerm.rebalanceTreeIfNeeded(runtime.brain).catch((err) => {
-      console.warn('[memory] Post-restart tree rebalance failed:', err)
-    })
-  }
 
   let terminating = false
   const terminate = async (opts: { restart: boolean; exitCode: number }) => {

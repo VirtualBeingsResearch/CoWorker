@@ -1018,6 +1018,8 @@ export interface LlmUsageEvent {
   thinkingEffort?: string | null
   /** Vision role: a caller-supplied label, for example the analyzed file path. */
   label?: string
+  /** Set when a bubble's cloned brain made the call and forwarded it to this brain. */
+  origin?: 'bubble'
 }
 
 export type UsageListener = (event: LlmUsageEvent) => void
@@ -1519,7 +1521,7 @@ export class Brain implements MemoryFactExtractor {
     clone.onUsage((evt) => {
       for (const listener of this.usageListeners) {
         try {
-          listener(evt)
+          listener({ ...evt, origin: 'bubble' })
         } catch {
           // ignore listener error
         }

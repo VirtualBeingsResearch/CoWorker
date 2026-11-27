@@ -334,6 +334,35 @@ export class InboxWatcher {
   }
 
   /**
+   * Waits until `wake()` is called, ignoring events queued without a wake
+   * signal (Python `message_event.wait()` without a timeout). Resolves when
+   * `signal` aborts.
+   */
+  waitForSignal(signal?: AbortSignal): Promise<void> {
+    if (this.messageSignaled) {
+      this.messageSignaled = false
+      return Promise.resolve()
+    }
+    if (signal?.aborted) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        this.waiters.delete(onWake)
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }
+      const onWake = () => finish()
+      const onAbort = () => finish()
+      this.waiters.add(onWake)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /**
    * Waits until a message arrives or `wake()` is called, or until `timeoutMs`
    * elapses / `signal` aborts. Returns `true` if woken by an event, `false` on
    * timeout or abort.

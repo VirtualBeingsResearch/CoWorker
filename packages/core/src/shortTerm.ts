@@ -180,6 +180,12 @@ export class ShortTermMemory {
   readonly maxTokens: number
   readonly compressRatio: number
   readonly treeEnabled: boolean
+  /**
+   * A valid snapshot file was found and read at construction: this process
+   * continues an earlier one (Python `is_restart = snapshot_valid`), whatever
+   * the reason of the restart was.
+   */
+  readonly loadedFromSnapshot: boolean = false
 
   constructor(
     filePath?: string,
@@ -229,6 +235,7 @@ export class ShortTermMemory {
     if (this.filePath) {
       const data = readJsonFileSync<Record<string, unknown>>(this.filePath)
       if (data && typeof data === 'object' && !Array.isArray(data)) {
+        this.loadedFromSnapshot = true
         if (Array.isArray(data['primary'])) {
           for (const rawMsg of data['primary']) {
             if (!rawMsg || typeof rawMsg !== 'object' || Array.isArray(rawMsg)) continue

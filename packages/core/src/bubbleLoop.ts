@@ -178,6 +178,7 @@ export class BubbleMiniLoop {
   protected jobRunner: CodeJobRunner | null = null
   /** State seen by the bubble's scoped system tools; never the main thread's. */
   protected bubbleState: AgentState | null = null
+  private unsubscribeUsage: (() => void) | null = null
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -303,6 +304,32 @@ export class BubbleMiniLoop {
     mkdirSync(path.dirname(logFile), { recursive: true })
     const ilog = new InteractionLogger(logFile)
     this.ilog = ilog
+    // Summary and vision calls made for this bubble go to its own log, as the
+    // parent's listeners are notified with a bubble origin and skip them.
+    this.unsubscribeUsage = this.brain.onUsage((evt) => {
+      if (evt.origin === 'bubble') return
+      if (evt.scope === 'summary') {
+        ilog.logSummaryLlmResponse({
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          contextHint: evt.contextHint,
+          reasoningContent: evt.reasoningContent ?? null,
+          thinking: evt.thinking ?? null,
+          thinkingEffort: evt.thinkingEffort ?? null,
+        })
+      } else if (evt.scope === 'vision') {
+        ilog.logVisionLlmResponse({
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          label: evt.label,
+          reasoningContent: evt.reasoningContent ?? null,
+          thinking: evt.thinking ?? null,
+          thinkingEffort: evt.thinkingEffort ?? null,
+        })
+      }
+    })
 
     ilog.logMessageIn({
       participant_id: 'system',
@@ -600,6 +627,8 @@ export class BubbleMiniLoop {
   protected cleanupScope(): void {
     this.jobRunner?.killAll()
     this.jobRunner = null
+    this.unsubscribeUsage?.()
+    this.unsubscribeUsage = null
   }
 
   private handleSend(target: string, messageText: string): string {
