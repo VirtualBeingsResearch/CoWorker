@@ -138,3 +138,100 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     ])
   })
 })
+
+describe('setup-mode redirect is always wired', () => {
+  const cleanups: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()?.()
+  })
+
+  it('redirects every non-setup route to /admin and answers /v1 with setup_required', async () => {
+    const harness = await createHarness({ setupMode: true })
+    cleanups.push(() => harness.close())
+    // No `enforceSetupRedirect` style opt-in: production wiring is the default.
+    const app = createApp({
+      config: harness.config,
+      runtime: harness.runtime,
+      tokens: harness.tokens,
+      streamHub: harness.streamHub,
+      channels: harness.channels,
+      trafficStore: harness.traffic,
+    })
+    const auth = { authorization: 'Bearer comm-tok' }
+
+    for (const [method, pathname] of [
+      ['GET', '/status'],
+      ['GET', '/profile'],
+      ['POST', '/messages'],
+      ['GET', '/api/admin/config'],
+      ['GET', '/'],
+    ] as const) {
+      const res = await app.request(pathname, {
+        method,
+        headers: method === 'POST' ? { ...jsonHeaders, ...auth } : auth,
+        ...(method === 'POST' ? { body: JSON.stringify({ sender_id: 'a', content: 'b' }) } : {}),
+      })
+      expect(res.status, `${method} ${pathname}`).toBe(303)
+      expect(res.headers.get('location'), `${method} ${pathname}`).toBe('/admin')
+      expect(res.headers.get('cache-control'), `${method} ${pathname}`).toBe('no-store')
+    }
+
+    for (const [method, pathname, body] of [
+      ['GET', '/v1/models', undefined],
+      [
+        'POST',
+        '/v1/chat/completions',
+        { model: 'coworker', messages: [{ role: 'user', content: 'hi' }] },
+      ],
+    ] as const) {
+      const res = await app.request(pathname, {
+        method,
+        headers: { ...jsonHeaders, ...auth },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      expect(res.status, `${method} ${pathname}`).toBe(503)
+      const payload = (await res.json()) as { error: { code: string; message: string } }
+      expect(payload.error.code, `${method} ${pathname}`).toBe('setup_required')
+    }
+
+    // CORS preflights still pass through so the console can probe the API.
+    const preflight = await app.request('/v1/models', { method: 'OPTIONS' })
+    expect(preflight.status).not.toBe(503)
+
+    // Setup endpoints stay reachable.
+    const verify = await app.request('/api/admin/session/verify', { method: 'POST' })
+    expect(verify.status).toBe(200)
+    const bootstrap = await app.request('/api/admin/bootstrap')
+    expect(bootstrap.status).toBe(200)
+    expect(((await bootstrap.json()) as { required: boolean }).required).toBe(true)
+    const reconnect = await app.request('/api/bootstrap/reconnect')
+    expect(reconnect.status).toBe(404)
+    const health = await app.request('/health')
+    expect(health.status).toBe(200)
+    for (const pathname of ['/admin', '/admin/', '/favicon.png', '/assets/app.js']) {
+      const res = await app.request(pathname)
+      expect(res.status, pathname).not.toBe(303)
+    }
+  })
+
+  it('leaves routes alone and serves /v1/models once setup is complete', async () => {
+    const harness = await createHarness()
+    cleanups.push(() => harness.close())
+    const app = createApp({
+      config: harness.config,
+      runtime: harness.runtime,
+      tokens: harness.tokens,
+      streamHub: harness.streamHub,
+      channels: harness.channels,
+      trafficStore: harness.traffic,
+      openaiChannel: harness.openaiChannel,
+    })
+    const status = await app.request('/status')
+    expect(status.status).toBe(200)
+    const models = await app.request('/v1/models', {
+      headers: { authorization: 'Bearer comm-tok' },
+    })
+    expect(models.status).toBe(200)
+    expect(((await models.json()) as { data: Array<{ id: string }> }).data[0]?.id).toBe('coworker')
+  })
+})

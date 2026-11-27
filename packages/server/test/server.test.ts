@@ -276,7 +276,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       tokens,
       adminToken: 'admin-secret-xyz',
       webDistDir: webDir,
-      enforceSetupRedirect: true,
     })
 
     const server = await new Promise<Server>((resolve) => {
@@ -902,6 +901,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
     const booted = await createRuntimeFromConfig(config)
+    // This suite drives an already-configured instance (a provider is registered below),
+    // so leave setup mode; otherwise every non-setup route redirects to /admin.
+    booted.runtime.state.setup_mode = false
     const app = createApp({
       config,
       runtime: booted.runtime,

@@ -167,6 +167,9 @@ export function createOpenAICompatRouter(options: {
   app.get('/models', (c) => {
     const auth = authorize(c.req.header('authorization'))
     if (!auth.ok) return c.json(auth.body, auth.status)
+    if (runtime.state.setup_mode) {
+      return c.json(openaiError(tr('api.openai.setup_required'), 'setup_required'), 503)
+    }
     return c.json({
       object: 'list',
       data: [

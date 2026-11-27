@@ -134,7 +134,6 @@ export interface ServerAppOptions {
   workspaceRoot?: string
   adminToken?: string
   webDistDir?: string
-  enforceSetupRedirect?: boolean
   corsOrigins?: string[]
   resolvedDirs?: {
     identityDir?: string
@@ -206,32 +205,32 @@ export function createApp(options: ServerAppOptions): Hono {
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
 
-  if (options.enforceSetupRedirect) {
-    app.use('*', async (c, next) => {
-      if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+  // Until the first model connection is configured, every route outside the setup
+  // allow-list redirects to the console (Python `set_setup_required` is unconditional).
+  app.use('*', async (c, next) => {
+    if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+      await next()
+      return
+    }
+    if (c.req.path.startsWith('/v1')) {
+      if (c.req.method === 'OPTIONS') {
         await next()
         return
       }
-      if (c.req.path.startsWith('/v1')) {
-        if (c.req.method === 'OPTIONS') {
-          await next()
-          return
-        }
-        return c.json(
-          {
-            error: {
-              message: tr('api.openai.setup_required'),
-              type: 'invalid_request_error',
-              code: 'setup_required',
-            },
+      return c.json(
+        {
+          error: {
+            message: tr('api.openai.setup_required'),
+            type: 'invalid_request_error',
+            code: 'setup_required',
           },
-          503,
-        )
-      }
-      c.header('Cache-Control', 'no-store')
-      return c.redirect('/admin', 303)
-    })
-  }
+        },
+        503,
+      )
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.redirect('/admin', 303)
+  })
 
   const corsOrigins = options.corsOrigins ?? config.api.corsOrigins
   if (corsOrigins.length > 0) {
