@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
   createPinnedContextTool,
@@ -13,6 +14,7 @@ import {
   ShortTermMemory,
   type AgentState,
 } from '../src/index.js'
+import type { SystemToolsOptions } from '../src/tools/systemTools.js'
 import type { Tool } from '../src/tools/registry.js'
 
 const dirs: string[] = []
@@ -193,5 +195,169 @@ describe('manage_pinned_context lists pins with a one-line preview (T13)', () =>
       tr('tool_result.common.unknown_action', { action: 'nope' }),
     )
     expect(text(await pin.execute({ action: 'list' }, {}))).toBe(tr('tool_result.pin.none'))
+  })
+})
+
+describe('clear_short_term_memory compresses in the background (T10)', () => {
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+  /** How long the mock summary model takes; the tool must not wait that long. */
+  const SUMMARY_DELAY_MS = 250
+  type PreCompressCall = [compressing: WireMessage[], fullSnapshot: WireMessage[]]
+
+  // The subconscious hook receives the harness's brain and memory, so it is built by a factory.
+  function compressionHarness(
+    makeOnPreCompress?: (ctx: {
+      brain: Brain
+      shortTerm: ShortTermMemory
+    }) => SystemToolsOptions['onPreCompress'],
+  ): {
+    brain: Brain
+    shortTerm: ShortTermMemory
+    inbox: InboxWatcher
+    clear: Tool
+  } {
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', async () => {
+        await sleep(SUMMARY_DELAY_MS)
+        return 'A summary of the earlier conversation.'
+      }),
+    )
+    const shortTerm = new ShortTermMemory()
+    const inbox = new InboxWatcher()
+    const state: AgentState = {
+      is_running: true,
+      is_sleeping: false,
+      paused: false,
+      passive_mode: false,
+      tick: true,
+      idle_sleep_seconds: 30,
+      current_provider: 'mock',
+      current_model: 'm1',
+      cycle_count: 0,
+      setup_mode: false,
+      restart_requested: false,
+    }
+    const onPreCompress = makeOnPreCompress?.({ brain, shortTerm })
+    const clear = createSystemTools({ brain, shortTerm, state, inbox, onPreCompress }).find(
+      (tool) => tool.definition.name === 'clear_short_term_memory',
+    )!
+    return { brain, shortTerm, inbox, clear }
+  }
+
+  /** The assistant tool call that is asking for the compression; it must survive it. */
+  const openTail: WireMessage = {
+    role: 'assistant',
+    content: '',
+    tool_calls: [
+      {
+        id: 'c1',
+        type: 'function',
+        function: { name: 'clear_short_term_memory', arguments: '{}' },
+      },
+    ],
+  }
+  const earlier = (index: number): WireMessage => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: `message ${index}`,
+  })
+  const fill = (shortTerm: ShortTermMemory, count: number): void => {
+    for (let index = 0; index < count; index += 1) shortTerm.append(earlier(index))
+    shortTerm.append(openTail)
+  }
+
+  async function waitForCompression(shortTerm: ShortTermMemory): Promise<void> {
+    await vi.waitFor(
+      () => {
+        expect(shortTerm.compressionInProgress).toBe(false)
+      },
+      { timeout: 10_000, interval: 20 },
+    )
+  }
+
+  /** The completion notice for `count` messages, with its timing relaxed. */
+  function completionNotice(count: number): RegExp {
+    const literal = tr('notification.full_compression_done', { count, seconds: 'SECONDS' })
+    return new RegExp(
+      `^${literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('SECONDS', '\\d+\\.\\d')}$`,
+    )
+  }
+
+  it('reports nothing to compress before busy, without notifying the subconscious', async () => {
+    const calls: PreCompressCall[] = []
+    const { clear, shortTerm } = compressionHarness(() => async (...args) => {
+      calls.push(args)
+    })
+
+    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_empty'))
+    // The tool's own open tool call is kept, so on its own there is nothing to compress.
+    shortTerm.append(openTail)
+    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_empty'))
+    expect(calls).toEqual([])
+  })
+
+  it('returns compress_started at once, then reports the finished pass to the inbox', async () => {
+    const calls: PreCompressCall[] = []
+    const { clear, shortTerm, inbox } = compressionHarness(() => async (...args) => {
+      calls.push(args)
+    })
+    fill(shortTerm, 4)
+
+    const started = Date.now()
+    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_started'))
+    // The summary model needs 250 ms, so the tool must not have waited for it.
+    expect(Date.now() - started).toBeLessThan(SUMMARY_DELAY_MS)
+    expect(shortTerm.compressionInProgress).toBe(true)
+    expect(shortTerm.all()).toHaveLength(5)
+    expect(inbox.size).toBe(0)
+
+    // The stable prefix goes to the subconscious; the full snapshot includes the open tail.
+    expect(calls).toHaveLength(1)
+    const [compressing, fullSnapshot] = calls[0]!
+    expect(compressing.map((message) => message.content)).toEqual([
+      'message 0',
+      'message 1',
+      'message 2',
+      'message 3',
+    ])
+    expect(fullSnapshot).toHaveLength(5)
+    expect(fullSnapshot.at(-1)).toBe(shortTerm.all().at(-1))
+
+    // Asking again while the pass runs is refused.
+    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_busy'))
+
+    await waitForCompression(shortTerm)
+    // Only the open tool-call tail is left; the result of this call is appended after it.
+    expect(shortTerm.all()).toHaveLength(1)
+    expect(shortTerm.all()[0]).toMatchObject({ role: 'assistant', tool_calls: openTail.tool_calls })
+    const events = inbox.getPending()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ participant_id: 'system', source: 'memory_compression' })
+    expect(events[0]?.content).toMatch(completionNotice(4))
+  })
+
+  it('still compresses when the subconscious notification fails', async () => {
+    const { clear, shortTerm, inbox } = compressionHarness(() => async () => {
+      throw new Error('subconscious offline')
+    })
+    fill(shortTerm, 3)
+
+    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_started'))
+    await waitForCompression(shortTerm)
+    expect(shortTerm.all()).toHaveLength(1)
+    expect(inbox.getPending()[0]?.content).toMatch(completionNotice(3))
+  })
+
+  it('gives way when the notification itself already compressed everything', async () => {
+    const { clear, shortTerm, inbox } = compressionHarness(({ brain, shortTerm }) => async () => {
+      // A subconscious mode that starts its own pass while being notified.
+      await shortTerm.compressMessages(brain, { trigger: 'automatic' })
+    })
+    fill(shortTerm, 3)
+
+    const out = text(await clear.execute({}, {}))
+    expect(out).toBe(tr('tool_result.system.compress_empty'))
+    expect(inbox.size).toBe(0)
+    await waitForCompression(shortTerm)
   })
 })

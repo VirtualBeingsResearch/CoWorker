@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
@@ -30,6 +31,14 @@ export interface SystemToolsOptions {
   validateBeforeRestart?: () => Promise<RestartCheckResult>
   onRestartRequested?: () => void
   onModelSwitched?: (provider: string, model: string) => void
+  /**
+   * Lets the subconscious prepare before `clear_short_term_memory` compresses,
+   * like Python's `subconscious.notify_pre_compress`. `compressing` holds the
+   * messages about to be summarized (without the open tool-call tail) and
+   * `fullSnapshot` the whole primary list. A rejection never blocks the
+   * compression.
+   */
+  onPreCompress?: (compressing: WireMessage[], fullSnapshot: WireMessage[]) => Promise<void>
 }
 
 function nowFormatted(): string {
@@ -44,6 +53,18 @@ function shortLocalTime(value: string): string {
   if (Number.isNaN(parsed.getTime())) return value
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+}
+
+/**
+ * The live prefix a full compression would summarize. While a tool runs, the
+ * primary list ends with that tool's own open tool call; it is left alone so
+ * the tool result appended below it stays structurally valid.
+ */
+function messagesToCompress(shortTerm: ShortTermMemory): WireMessage[] {
+  const all = [...shortTerm.all()]
+  const last = all.at(-1)
+  const hasOpenToolTail = last?.role === 'assistant' && Boolean(last.tool_calls?.length)
+  return hasOpenToolTail ? all.slice(0, -1) : all
 }
 
 /**
@@ -323,14 +344,61 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       parameters: { type: 'object', properties: {}, required: [] },
     },
     async execute() {
+      // "Nothing to compress" is decided before "already compressing", as in Python.
+      const toSummarize = messagesToCompress(shortTerm)
+      if (toSummarize.length === 0) {
+        return tr('tool_result.system.compress_empty')
+      }
       if (shortTerm.compressionInProgress) {
         return tr('tool_result.system.compress_busy')
       }
-      const compressed = await shortTerm.compressMessages(brain, { trigger: 'tool' })
-      if (compressed === 0) {
-        return tr('tool_result.system.compress_empty')
+
+      if (options.onPreCompress) {
+        try {
+          await options.onPreCompress(toSummarize, [...shortTerm.all()])
+        } catch {
+          // The subconscious must never keep the compression from happening.
+        }
+        // The notification can take a while; another pass may have started meanwhile.
+        if (shortTerm.compressionInProgress) {
+          return tr('tool_result.system.compress_busy')
+        }
       }
-      return tr('tool_result.system.compressed', { count: compressed })
+
+      // Half in the background: the tool returns at once, the next model request
+      // already sees the compressed context, and the inbox learns when it is done.
+      const startedAt = Date.now()
+      const pass = shortTerm.compressMessages(brain, { trigger: 'tool' })
+      // compressMessages marks the pass as running before its first await, or
+      // resolves at once when it found nothing to do.
+      if (!shortTerm.compressionInProgress) {
+        // A pass that ran during the notification already took everything.
+        return messagesToCompress(shortTerm).length === 0
+          ? tr('tool_result.system.compress_empty')
+          : tr('tool_result.system.compress_busy')
+      }
+      void pass.then(
+        (count) => {
+          inbox.push({
+            participant_id: 'system',
+            source: 'memory_compression',
+            content: tr('notification.full_compression_done', {
+              count,
+              seconds: ((Date.now() - startedAt) / 1000).toFixed(1),
+            }),
+          })
+        },
+        (err: unknown) => {
+          inbox.push({
+            participant_id: 'system',
+            source: 'memory_compression',
+            content: tr('memory.full_compression_failed', {
+              error: `${err instanceof Error ? err.name : 'Error'}: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`,
+            }),
+          })
+        },
+      )
+      return tr('tool_result.system.compress_started')
     },
   }
 
