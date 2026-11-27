@@ -1344,14 +1344,14 @@ function computeRuntimeKey(
   return JSON.stringify([...base, source.base_url])
 }
 
-interface SourceAsset {
+export interface SourceAsset {
   asset_id: string
   name: string
   size: number
   digest: string | null
 }
 
-interface SourceRelease {
+export interface SourceRelease {
   release_id: string
   version: ParsedSemVer
   tag_name: string
@@ -1364,7 +1364,7 @@ interface SourceRelease {
   assets: Record<string, SourceAsset>
 }
 
-interface ReleasePage {
+export interface ReleasePage {
   releases: SourceRelease[]
   etag: string | null
   not_modified: boolean
@@ -2328,6 +2328,8 @@ export class DesktopUpdateSyncService {
   private currentRunId: string | null = null
   private currentAbort: AbortController | null = null
   private schedulerTimer: NodeJS.Timeout | null = null
+  /** Bumped whenever scheduling is (re)armed or stopped, to drop stale async arming. */
+  private scheduleGeneration = 0
   private activeStatus: SyncStatus | null = null
   onReleasePublished?: (version: string) => Promise<void> | void
 
@@ -2377,19 +2379,50 @@ export class DesktopUpdateSyncService {
     this.initialized = true
   }
 
+  /**
+   * Arm the next scheduled run the way Python's `_scheduler` loop does: honour the
+   * `next_run_at` a previous run (or a previous process) left behind — a rate-limit
+   * back-off survives restarts this way — and otherwise record `now + interval`.
+   */
   private scheduleNextTimer(): void {
+    const generation = ++this.scheduleGeneration
     if (this.schedulerTimer) {
       clearTimeout(this.schedulerTimer)
       this.schedulerTimer = null
     }
     if (this.closed || !this.enabled || !this.ready || !this.source) return
-    const delayMs = Math.max(100, Math.round(this.intervalSeconds * 1000))
-    this.schedulerTimer = setTimeout(() => {
-      this.schedulerTimer = null
-      if (this.closed || !this.enabled || !this.ready) return
-      void this.requestSync('scheduled').catch(() => {})
-    }, delayMs)
-    this.schedulerTimer.unref?.()
+    const stillCurrent = (): boolean =>
+      generation === this.scheduleGeneration &&
+      !this.closed &&
+      this.enabled &&
+      this.ready &&
+      this.source !== null
+    void (async () => {
+      const status = await this.store.readSyncState()
+      if (!stillCurrent()) return
+      const now = Date.now()
+      const stored = status.next_run_at ? Date.parse(status.next_run_at) : Number.NaN
+      let nextRunAt = Number.isFinite(stored) ? stored : Number.NaN
+      if (!Number.isFinite(nextRunAt) || nextRunAt <= now) {
+        nextRunAt = now + this.intervalSeconds * 1000
+        await this.store.writeSyncState({
+          ...status,
+          next_run_at: new Date(nextRunAt).toISOString(),
+        })
+        if (!stillCurrent()) return
+      }
+      this.schedulerTimer = setTimeout(
+        () => {
+          this.schedulerTimer = null
+          if (!stillCurrent()) return
+          void this.requestSync('scheduled').catch(() => {})
+        },
+        Math.max(0, nextRunAt - Date.now()),
+      )
+      this.schedulerTimer.unref?.()
+    })().catch(() => {
+      // A failed state read leaves nothing armed; the next trigger re-arms the timer.
+    })
   }
 
   async start(opts: { runImmediately?: boolean } = {}): Promise<void> {
@@ -2516,6 +2549,8 @@ export class DesktopUpdateSyncService {
   async stop(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    // Invalidate an arming that is still awaiting its state read.
+    this.scheduleGeneration += 1
     if (this.schedulerTimer) {
       clearTimeout(this.schedulerTimer)
       this.schedulerTimer = null
@@ -2528,14 +2563,19 @@ export class DesktopUpdateSyncService {
     }
     if (this.initialized) {
       const cur = await this.store.readSyncState()
-      if (cur.outcome === 'running') {
+      // Python `stop()`: a stopped service holds no planned next run.
+      if (cur.outcome === 'running' || cur.next_run_at !== null) {
         await this.store.writeSyncState({
           ...cur,
-          outcome: 'interrupted',
-          phase: 'interrupted',
-          finished_at: new Date().toISOString(),
+          ...(cur.outcome === 'running'
+            ? {
+                outcome: 'interrupted' as const,
+                phase: 'interrupted',
+                finished_at: new Date().toISOString(),
+                last_error: 'synchronization stopped',
+              }
+            : {}),
           next_run_at: null,
-          last_error: 'synchronization stopped',
         })
       }
     }
