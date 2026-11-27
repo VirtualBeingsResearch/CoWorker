@@ -4,7 +4,6 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
-  FALLBACK_RECOVERY_MAX_DELAY_SECONDS,
   FALLBACK_RECOVERY_MIN_DELAY_SECONDS,
   MockLLMProvider,
   ModelCallInterruptedError,
@@ -187,9 +186,8 @@ describe('fallback recovery probing', () => {
   it('waits at least 60 seconds before probing the primary again after a failed probe', async () => {
     let now = 1_000_000_000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    let primaryDown = true
     const brain = new Brain('primary', 'p1', { fallbackRecoverySeconds: 0, retryBackoffMs: 0 })
-    const primaryCalls = degraded(brain, () => primaryDown)
+    const primaryCalls = degraded(brain, () => true)
 
     expect((await brain.think([{ role: 'user', content: '1' }])).content).toBe('from backup')
     expect(primaryCalls()).toBe(3)

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WireMessage } from '@coworker/contracts'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
@@ -19,8 +20,9 @@ import {
   type LLMCompleteRequest,
   type MemoryTreeNode,
   type SubconsciousScheduler,
-  type WireMessage,
 } from '../src/index.js'
+
+type MockResponder = ConstructorParameters<typeof MockLLMProvider>[2]
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -63,7 +65,7 @@ function llmResponse(content: string, usage: Record<string, number>) {
   }
 }
 
-function brainWith(responder: (req: LLMCompleteRequest) => unknown): Brain {
+function brainWith(responder: MockResponder): Brain {
   const brain = new Brain('mock', 'm1', { messageTimePrefix: false, retryBackoffMs: 0 })
   brain.registerProvider(new MockLLMProvider('mock', 'm1', responder))
   return brain
@@ -408,7 +410,7 @@ describe('compression slice selection', () => {
 
     await runtime.stepOnce()
 
-    const remaining = runtime.shortTerm.all().map((m) => String(m.content).split(' ')[0])
+    const remaining = runtime.shortTerm.all().map((m) => String(m.content).split(' ')[0] ?? '')
     expect(runtime.shortTerm.compressGeneration).toBe(1)
     // Only the previewed oldest message was compressed; everything else,
     // including all three late arrivals, is still in the tail.
