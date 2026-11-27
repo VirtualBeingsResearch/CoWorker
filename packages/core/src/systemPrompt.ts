@@ -274,6 +274,15 @@ export class SystemPromptBuilder {
     })
   }
 
+  /**
+   * Skill load problems found by the most recent prompt build(es), each
+   * reported once (`prompts/system_prompt.py:consume_skill_load_warnings`).
+   * The main loop injects them so the model knows a listed skill is unusable.
+   */
+  consumeSkillLoadWarnings(): string[] {
+    return this.skills ? this.skills.consumeLoadWarnings() : []
+  }
+
   sectionPreviews(): Array<{
     name: string
     variable: string

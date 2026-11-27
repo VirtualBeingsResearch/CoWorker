@@ -807,6 +807,21 @@ export class AgentRuntime {
     }
     const systemPrompt = this.systemPromptBuilder?.build() ?? ''
     this.contextBudget?.onCycle()
+    // Skills that failed to load are still listed nowhere, but the model may
+    // remember them from earlier cycles; say so once instead of letting it
+    // assume they are available (`loop.py:405-415`).
+    const skillWarnings = this.systemPromptBuilder?.consumeSkillLoadWarnings() ?? []
+    if (skillWarnings.length > 0) {
+      this.shortTerm.append({
+        role: 'user',
+        content: [
+          tr('loop.skill_warning_title'),
+          ...skillWarnings.map((warning) => `- ${warning}`),
+          tr('loop.skill_warning_tail'),
+        ].join('\n'),
+        source: 'skill_warning',
+      })
+    }
 
     // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
     const allMsgs = this.shortTerm.all()
