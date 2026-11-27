@@ -586,6 +586,12 @@ system_started = "系统启动。当前时间：{{time}}。{{environment}}。"
 
 [system]
 memory_backend_missing_deps = "无法启动：配置的长期记忆后端 \"{{backend}}\" 缺少必要依赖（{{missing}}）。请执行 `uv sync --extra mem0` 安装。"
+memory_backend_pinned = "检测到 Python 版遗留的 Chroma 长期记忆数据，已将记忆后端显式设置为 mem0 并写入 {{file}}。"
+memory_chroma_unavailable = "无法启动本地 Chroma：{{error}}。容器部署已内置 Chroma；本机运行可执行 `uv sync --extra chroma`、设置 COWORKER_CHROMA_URL 指向正在运行的 Chroma，或将 MEMORY__BACKEND 设为 file。"
+embedder_unavailable = "本地 embedding 运行时不可用，长期记忆检索退回到词法匹配：{{reason}}"
+memory_backend_warning = "长期记忆后端请求失败，本次检索跳过了对应的数据源：{{detail}}"
+embedder_ready = "本地 embedding 已就绪（{{model}}，{{dimension}} 维）"
+chroma_dimension_mismatch = "当前 embedding 与 Chroma 中已有记忆的向量维度不一致，已有记忆改用词法匹配检索：{{detail}}"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL 不是有效的地址"
@@ -594,3 +600,11 @@ public_url_origin_only = "TUNNEL__PUBLIC_URL 只能包含协议、主机和端�
 token_required = "TUNNEL__MODE=named 时必须设置 TUNNEL__TOKEN"
 public_url_required = "TUNNEL__MODE=named 时必须设置 TUNNEL__PUBLIC_URL"
 allowed_email_invalid = "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{email}}"
+
+[migrate]
+legacy_chroma_title = "发现 {{count}} 条 Python 版遗留的 Chroma 长期记忆"
+legacy_chroma_reason = "首次启动时会把记忆后端显式设置为 mem0，并继续使用这个 Chroma 数据目录，无需额外操作。"
+legacy_chroma_keep = "继续使用 Chroma（推荐）"
+legacy_chroma_keep_desc = "在同一个数据目录上启动本地 Chroma，已有记忆保持可检索。"
+legacy_chroma_import = "复制到内嵌 SQLite"
+legacy_chroma_import_desc = "把 chroma.sqlite3 中的记录导入 memory/coworker.sqlite；只有 MEMORY__STORE=sqlite 时运行时才读取它。"

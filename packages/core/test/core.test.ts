@@ -46,6 +46,17 @@ describe('@coworker/core', () => {
     })
     expect(containerChroma.memory.backend).toBe('mem0')
     expect(containerChroma.memory.store).toBe('chroma')
+    // The Chroma backend embeds through the bundled sentence-transformers runtime,
+    // while file-backed memory needs no embedder at all.
+    expect(containerChroma.memory.embedder).toBe('local')
+    expect(containerChroma.memory.localEmbedModel).toBe(
+      'sentence-transformers/paraphrase-multilingual-mpnet-base-v2',
+    )
+    expect(loadConfig({ MEMORY__EMBEDDER: 'local_onnx' }).memory.embedder).toBe('local')
+    expect(loadConfig({}).memory.embedder).toBe('noop')
+    expect(loadConfig({ MEMORY__BACKEND: 'mem0', MEMORY__EMBEDDER: 'noop' }).memory.embedder).toBe(
+      'noop',
+    )
 
     const server = loadConfig({
       COWORKER_PROFILE: 'server',
@@ -53,7 +64,11 @@ describe('@coworker/core', () => {
       MEMORY__EMBED_BASE_URL: 'http://tei:8080/v1',
     })
     expect(server.profile).toBe('server')
-    expect(server.api.host).toBe('0.0.0.0')
+    // Both profiles bind to loopback unless API__HOST says otherwise.
+    expect(server.api.host).toBe('127.0.0.1')
+    expect(loadConfig({ COWORKER_PROFILE: 'server', API__HOST: '0.0.0.0' }).api.host).toBe(
+      '0.0.0.0',
+    )
     expect(server.memory.store).toBe('chroma')
     expect(server.memory.chromaUrl).toBe('http://chroma:8001')
     expect(server.memory.embedder).toBe('openai_compat')

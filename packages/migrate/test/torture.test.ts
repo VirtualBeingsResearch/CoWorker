@@ -20,7 +20,7 @@ describe('@coworker/migrate torture & edge cases', () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-mig-empty-'))
     dirs.push(tmp)
 
-    const report = runMigrationPreflight({ dataDir: path.join(tmp, 'does-not-exist'), env: {} })
+    const report = runMigrationPreflight({ dataDir: path.join(tmp, 'does-not-exist') })
     expect(report.alreadyMigrated).toBe(false)
     expect(report.chromaRecordCount).toBe(0)
     expect(report.seamlessAssets).toEqual([])
@@ -58,7 +58,7 @@ describe('@coworker/migrate torture & edge cases', () => {
     db.close()
 
     const originalBytes = readFileSync(chromaPath)
-    const report = runMigrationPreflight({ dataDir: tmp, env: {} })
+    const report = runMigrationPreflight({ dataDir: tmp })
     expect(report.chromaRecordCount).toBe(1)
 
     const first = await applyMigration(report, { memory_chroma_transition: 'sqlite_import' })

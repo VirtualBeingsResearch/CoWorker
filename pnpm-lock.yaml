@@ -129,6 +129,9 @@ importers:
       '@coworker/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../i18n
       '@coworker/memory':
         specifier: workspace:*
         version: link:../memory

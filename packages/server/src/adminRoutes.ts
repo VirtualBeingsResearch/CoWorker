@@ -14,7 +14,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { WireMessage } from '@coworker/contracts'
+import { AGENT_USER_ID, type WireMessage } from '@coworker/contracts'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -1208,7 +1208,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/overview', async (c) => {
-    const memories = await runtime.memory.list('coworker', 1000)
+    const memories = await runtime.memory.list(AGENT_USER_ID, 1000)
     const activeAlarms = alarms.list(false)
     const activeBubbleCount = bubbles.activeCount()
     const allTasks = runtime.tasks?.list() ?? []
@@ -1765,7 +1765,7 @@ export function createAdminRouter(options: {
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
     const items = q
       ? await runtime.memory.search({ query: q, category, top_k: limit, threshold: 0.05 })
-      : await runtime.memory.list('coworker', limit)
+      : await runtime.memory.list(AGENT_USER_ID, limit)
     return c.json({ memories: items, items, total: items.length })
   })
 

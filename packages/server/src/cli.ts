@@ -78,19 +78,17 @@ import {
   type RuntimeConfig,
   type WebSearchProviderConfig,
 } from '@coworker/core'
-import { configureLocale } from '@coworker/i18n'
-import { runMigrationPreflight } from '@coworker/migrate'
+import { configureLocale, tr } from '@coworker/i18n'
+import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
+import { MemoryEngine } from '@coworker/memory'
 import {
-  ChromaHttpMemoryStore,
-  FileMemoryStore,
-  ManagedChromaProcess,
-  MemoryEngine,
-  NoopEmbedder,
-  OpenAICompatEmbedder,
-  SqliteMemoryStore,
-  type Embedder,
-  type MemoryStore,
-} from '@coworker/memory'
+  createEmbedder,
+  createMemoryStore,
+  describeMemorySetupIssue,
+  pinLegacyMemoryBackend,
+  resolveEmbedderKind,
+  resolveMemoryBackend,
+} from './memorySetup.js'
 import { buildEffectiveConfig, webSearchConfigFromSection } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
@@ -262,7 +260,7 @@ export function runConfigCheck(config: RuntimeConfig): {
   embedderName: string
   providers: string[]
 } {
-  const { effective } = buildEffectiveConfig(config, '')
+  const { overrides, effective } = buildEffectiveConfig(config, '')
   const effI18n = asRec(effective['i18n'])
   const effLlm = asRec(effective['llm'])
   const effMemory = asRec(effective['memory'])
@@ -276,19 +274,19 @@ export function runConfigCheck(config: RuntimeConfig): {
 
   const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
 
-  const memoryBackend = String(effMemory['backend'] || config.memory.backend)
-    .trim()
-    .toLowerCase()
+  // Read-only: an instance upgraded from Python's default mem0 backend is
+  // reported as mem0 here and pinned explicitly on the next real start.
+  const memoryBackend = resolveMemoryBackend(config, overrides).backend
   const storeName =
-    memoryBackend === 'file' || config.memory.store === 'file'
-      ? 'file'
-      : config.memory.store === 'chroma'
-        ? 'chroma'
-        : 'sqlite'
-  const embedderName =
-    config.memory.embedder === 'openai_compat' && config.memory.embedBaseUrl
-      ? 'openai_compat'
-      : 'noop'
+    memoryBackend === 'file' ? 'file' : config.memory.store === 'sqlite' ? 'sqlite' : 'chroma'
+  const embedderName = resolveEmbedderKind(config, memoryBackend)
+  const setupIssue = describeMemorySetupIssue(config, {
+    ...effMemory,
+    backend: memoryBackend,
+  })
+  if (setupIssue) {
+    throw new Error(tr('system.memory_chroma_unavailable', { error: setupIssue }))
+  }
 
   const identityDir =
     String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
@@ -356,6 +354,9 @@ export async function createRuntimeFromConfig(
   close: () => Promise<void>
 }> {
   const inheritedConfig = structuredClone(config)
+  pinLegacyMemoryBackend(config, process.env, (message) => {
+    console.log(`[memory] ${message}`)
+  })
   const { overrides, effective } = buildEffectiveConfig(config, '')
   const effI18n = asRec(effective['i18n'])
   const effLlm = asRec(effective['llm'])
@@ -417,51 +418,34 @@ export async function createRuntimeFromConfig(
 
   const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
 
-  const memoryBackend = String(effMemory['backend'] || config.memory.backend)
-    .trim()
-    .toLowerCase()
+  // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
-  const effectiveSqlitePath =
-    memoryDbPath !== config.memory.chromaDataPath
-      ? path.join(memoryDbPath, 'coworker.sqlite')
-      : config.memory.sqlitePath
-  let store: MemoryStore
-  let managedChroma: ManagedChromaProcess | null = null
-  if (memoryBackend === 'file') {
-    store = new FileMemoryStore(path.join(memoryDbPath, 'long_term'))
-  } else if (config.memory.store === 'sqlite') {
-    store = new SqliteMemoryStore(effectiveSqlitePath)
-  } else {
-    let chromaUrl = config.memory.chromaUrl
-    if (!chromaUrl) {
-      managedChroma = new ManagedChromaProcess({ dataPath: memoryDbPath })
-      try {
-        chromaUrl = await managedChroma.start()
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        throw new Error(
-          `${msg}\n[memory] Hint: Container deployments include Chroma automatically (WITH_MEM0=true). ` +
-            `For local runs, install chromadb (\`uv tool install chromadb\` or \`pip install chromadb\`), ` +
-            `set COWORKER_CHROMA_URL to a running Chroma instance, or switch MEMORY__BACKEND=file.`,
-          { cause: err },
+
+  const { store, managedChroma } = await createMemoryStore(config, effMemory, {
+    onWarning: (warning) =>
+      console.warn(
+        tr(
+          warning.code === 'embedding_dimension_mismatch'
+            ? 'system.chroma_dimension_mismatch'
+            : 'system.memory_backend_warning',
+          { detail: warning.detail },
+        ),
+      ),
+  })
+  const embedder = createEmbedder(config, effMemory, {
+    onEmbedderStatus: (status) => {
+      if (status.state === 'unavailable') {
+        console.warn(tr('system.embedder_unavailable', { reason: status.reason }))
+      } else if (status.state === 'ready') {
+        console.log(
+          tr('system.embedder_ready', {
+            model: config.memory.localEmbedModel,
+            dimension: status.dimension,
+          }),
         )
       }
-    }
-    store = new ChromaHttpMemoryStore({ baseUrl: chromaUrl })
-  }
-
-  const embedModel =
-    String(effMemory['mem0_embedder_model'] || '').trim() || config.memory.embedModel
-  let embedder: Embedder
-  if (config.memory.embedder === 'openai_compat' && config.memory.embedBaseUrl) {
-    embedder = new OpenAICompatEmbedder({
-      baseUrl: config.memory.embedBaseUrl,
-      apiKey: config.memory.embedApiKey,
-      model: embedModel,
-    })
-  } else {
-    embedder = new NoopEmbedder()
-  }
+    },
+  })
 
   const memory = new MemoryEngine({ store, embedder, extractor: brain })
   await memory.init()
@@ -1306,6 +1290,9 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
   const migrateCheckOnly = args.includes('--migrate-check')
+  // Applies the recommended migration steps: back up inherited files and, with
+  // --import-chroma, copy legacy Chroma memories into embedded SQLite.
+  const migrateApply = args.includes('--migrate')
   const profileIdx = args.indexOf('--profile')
   if (profileIdx >= 0 && args[profileIdx + 1]) {
     process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
@@ -1328,9 +1315,16 @@ async function main(): Promise<void> {
 
   const config = loadConfig(process.env)
 
-  if (migrateCheckOnly) {
+  if (migrateCheckOnly || migrateApply) {
     const report = runMigrationPreflight({ dataDir: config.dataDir })
-    console.log(JSON.stringify(report, null, 2))
+    if (migrateCheckOnly) {
+      console.log(JSON.stringify(report, null, 2))
+      return
+    }
+    const result = await applyMigration(report, {
+      ...(args.includes('--import-chroma') ? { memory_chroma_transition: 'sqlite_import' } : {}),
+    })
+    console.log(JSON.stringify(result, null, 2))
     return
   }
 

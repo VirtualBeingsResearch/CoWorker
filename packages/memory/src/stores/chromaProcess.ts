@@ -16,10 +16,15 @@ export interface ManagedChromaOptions {
   commandPrefixArgs?: string[]
   /** Max time to wait for heartbeat (default 15_000ms). */
   startupTimeoutMs?: number
+  /** Reports server exits and restart attempts. */
+  onStatus?: (status: ManagedChromaStatus) => void
 }
 
+export type ManagedChromaStatus =
+  { state: 'restarting'; attempt: number; reason: string } | { state: 'stopped'; reason: string }
+
 async function allocatePort(host: string): Promise<number> {
-  return new Promise((resolve, reject) => {
+  return await new Promise((resolve, reject) => {
     const srv = net.createServer()
     srv.unref()
     srv.on('error', reject)
@@ -74,17 +79,43 @@ function killTree(pid: number | undefined): void {
   }
 }
 
+/**
+ * Locates the `chroma` executable without starting anything. Returns the
+ * command, or the reason it cannot be found so callers can report it.
+ */
+export function resolveChromaCommand(
+  options: Pick<ManagedChromaOptions, 'command'>,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): { command: string } | { error: string } {
+  const explicitCmd = options.command ?? env['COWORKER_CHROMA_BIN']?.trim()
+  const venvChromaCandidates = [
+    path.resolve(cwd, '.venv/bin/chroma'),
+    path.resolve(cwd, '.venv/Scripts/chroma.exe'),
+    '/opt/venv/bin/chroma',
+  ]
+  const venvCmd = venvChromaCandidates.find((candidate) => existsSync(candidate)) ?? null
+  const command = explicitCmd || whichBinary('chroma') || venvCmd
+  if (!command) {
+    return {
+      error:
+        'Cannot auto-start Chroma: `chroma` CLI was not found on PATH (and COWORKER_CHROMA_BIN is unset).',
+    }
+  }
+  return { command }
+}
+
 async function waitForChromaHeartbeat(
   baseUrl: string,
   proc: ChildProcess,
-  stderrChunks: string[],
+  outputTail: string[],
   timeoutMs: number,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (proc.exitCode !== null) {
       throw new Error(
-        `Managed Chroma exited early (code=${proc.exitCode}):\n${stderrChunks.join('')}`,
+        `Managed Chroma exited early (code=${proc.exitCode}):\n${outputTail.join('')}`,
       )
     }
     for (const endpoint of ['/api/v2/heartbeat', '/api/v1/heartbeat']) {
@@ -100,18 +131,30 @@ async function waitForChromaHeartbeat(
     await new Promise((r) => setTimeout(r, 150))
   }
   throw new Error(
-    `Timed out waiting for managed Chroma at ${baseUrl} after ${timeoutMs}ms:\n${stderrChunks.join('')}`,
+    `Timed out waiting for managed Chroma at ${baseUrl} after ${timeoutMs}ms:\n${outputTail.join('')}`,
   )
 }
 
+const MAX_RESTARTS = 3
+const RESTART_BASE_DELAY_MS = 1_000
+const OUTPUT_TAIL_CHARS = 8_192
+
 /**
  * Supervises a local Chroma HTTP server child process spawned by the TS runtime
- * so users choosing `MEMORY__STORE=chroma` without an external `COWORKER_CHROMA_URL`
+ * so users choosing the Chroma store without an external `COWORKER_CHROMA_URL`
  * get a single-command zero-orphan experience.
+ *
+ * The server keeps the port it was first started on, so a restart after an
+ * unexpected exit is transparent to clients holding the earlier URL.
  */
 export class ManagedChromaProcess {
   private proc: ChildProcess | null = null
   private boundUrl = ''
+  private port: number | null = null
+  private stopped = false
+  private restarts = 0
+  private outputTail = ''
+  private exitHookInstalled = false
 
   constructor(private readonly options: ManagedChromaOptions) {}
 
@@ -123,27 +166,24 @@ export class ManagedChromaProcess {
     return this.proc !== null && this.proc.exitCode === null
   }
 
+  /** Read-only check used by `--check`; never spawns the server. */
+  describeAvailability(): string | null {
+    const resolved = resolveChromaCommand(this.options)
+    return 'error' in resolved ? resolved.error : null
+  }
+
   async start(): Promise<string> {
     if (this.isRunning && this.boundUrl) return this.boundUrl
 
     const host = this.options.host ?? '127.0.0.1'
-    const port = this.options.port ?? (await allocatePort(host))
+    this.port = this.options.port ?? this.port ?? (await allocatePort(host))
     const dataPath = path.resolve(this.options.dataPath)
     mkdirSync(dataPath, { recursive: true })
 
-    const explicitCmd = this.options.command ?? process.env['COWORKER_CHROMA_BIN']?.trim()
-    const venvChromaCandidates = [
-      path.resolve('.venv/bin/chroma'),
-      path.resolve('.venv/Scripts/chroma.exe'),
-      '/opt/venv/bin/chroma',
-    ]
-    const venvCmd = venvChromaCandidates.find((candidate) => existsSync(candidate)) ?? null
-    const command = explicitCmd || whichBinary('chroma') || venvCmd
-    if (!command) {
+    const resolved = resolveChromaCommand(this.options)
+    if ('error' in resolved) {
       throw new Error(
-        'Cannot auto-start Chroma: `chroma` CLI was not found on PATH (and COWORKER_CHROMA_BIN is unset). ' +
-          'When running locally with MEMORY__BACKEND=mem0, install chromadb (`uv tool install chromadb` or `pip install chromadb`), ' +
-          'set COWORKER_CHROMA_URL to an external Chroma server, or set MEMORY__BACKEND=file.',
+        `${resolved.error} When running locally with MEMORY__BACKEND=mem0, install chromadb (\`uv tool install chromadb\` or \`pip install chromadb\`), set COWORKER_CHROMA_URL to an external Chroma server, or set MEMORY__BACKEND=file.`,
       )
     }
 
@@ -155,49 +195,106 @@ export class ManagedChromaProcess {
       '--host',
       host,
       '--port',
-      String(port),
+      String(this.port),
     ]
 
-    const proc = spawn(command, args, {
+    this.stopped = false
+    const proc = spawn(resolved.command, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
     this.proc = proc
+    this.outputTail = ''
 
-    const stderrChunks: string[] = []
-    proc.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk.toString('utf8')))
+    // Both pipes are drained: an unread pipe would block the server once its
+    // buffer fills. A bounded tail is kept for startup diagnostics.
+    const startupOutput: string[] = []
+    const collect = (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
+      startupOutput.push(text)
+      this.outputTail = (this.outputTail + text).slice(-OUTPUT_TAIL_CHARS)
+    }
+    proc.stdout?.on('data', collect)
+    proc.stderr?.on('data', collect)
+    // A crash of this process must not leave the server behind as an orphan.
+    if (!this.exitHookInstalled) {
+      this.exitHookInstalled = true
+      process.once('exit', this.killChild)
+    }
 
-    const baseUrl = `http://${host}:${port}`
+    const baseUrl = `http://${host}:${this.port}`
     try {
       await waitForChromaHeartbeat(
         baseUrl,
         proc,
-        stderrChunks,
+        startupOutput,
         this.options.startupTimeoutMs ?? 15_000,
       )
     } catch (err) {
-      killTree(proc.pid)
+      this.killChild()
       this.proc = null
       throw err
     }
 
+    proc.on('exit', (code) => this.handleExit(code))
     this.boundUrl = baseUrl
+    this.restarts = 0
     return baseUrl
   }
 
+  private readonly killChild = (): void => {
+    const proc = this.proc
+    if (proc && proc.exitCode === null) killTree(proc.pid)
+  }
+
+  private handleExit(code: number | null): void {
+    const proc = this.proc
+    if (!proc) return
+    const wasCurrent = true
+    this.proc = null
+    if (this.stopped || !wasCurrent) return
+    const reason = `code=${code ?? 'signal'} ${this.lastOutputLine()}`.trim()
+    if (this.restarts >= MAX_RESTARTS) {
+      this.options.onStatus?.({ state: 'stopped', reason: `gave up after exit (${reason})` })
+      return
+    }
+    const attempt = this.restarts + 1
+    this.restarts = attempt
+    this.options.onStatus?.({ state: 'restarting', attempt, reason })
+    const delay = RESTART_BASE_DELAY_MS * 2 ** (attempt - 1)
+    setTimeout(() => {
+      if (this.stopped) return
+      this.start().catch((err: unknown) => {
+        this.options.onStatus?.({
+          state: 'stopped',
+          reason: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }, delay).unref?.()
+  }
+
+  private lastOutputLine(): string {
+    return this.outputTail.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? ''
+  }
+
   async stop(): Promise<void> {
+    this.stopped = true
     const proc = this.proc
     this.proc = null
     this.boundUrl = ''
+    if (this.exitHookInstalled) {
+      this.exitHookInstalled = false
+      process.removeListener('exit', this.killChild)
+    }
     if (!proc || proc.exitCode !== null) return
-    killTree(proc.pid)
-    await new Promise<void>((resolve) => {
+    return await new Promise<void>((resolve) => {
       const t = setTimeout(resolve, 1000)
       t.unref()
       proc.once('exit', () => {
         clearTimeout(t)
         resolve()
       })
+      killTree(proc.pid)
     })
   }
 }

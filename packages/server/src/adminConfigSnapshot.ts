@@ -325,7 +325,7 @@ export function buildInheritedConfig(
       mem0_llm_provider: config.memory.mem0LlmProvider,
       mem0_llm_model: config.memory.mem0LlmModel,
       mem0_llm_thinking: config.memory.mem0LlmThinking,
-      mem0_embedder_model: config.memory.embedModel,
+      mem0_embedder_model: config.memory.localEmbedModel,
       persona_enabled: config.memory.personaEnabled,
       persona_store_path: config.memory.personaStorePath,
     },

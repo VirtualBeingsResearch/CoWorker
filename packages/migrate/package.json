@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@coworker/contracts": "workspace:*",
+    "@coworker/i18n": "workspace:*",
     "@coworker/memory": "workspace:*",
     "zod": "^4.6.7"
   }

@@ -1,4 +1,6 @@
 export * from './interfaces.js'
+export * from './users.js'
+export * from './lexical.js'
 export * from './embedders.js'
 export * from './engine.js'
 export * from './stores/sqlite.js'

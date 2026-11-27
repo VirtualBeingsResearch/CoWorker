@@ -137,8 +137,21 @@ export type MemoryStoreKind = z.infer<typeof MemoryStoreKindSchema>
 export const MemoryBackendSchema = z.enum(['mem0', 'file'])
 export type MemoryBackend = z.infer<typeof MemoryBackendSchema>
 
-export const EmbedderKindSchema = z.enum(['noop', 'openai_compat', 'local_onnx'])
+/**
+ * Owner id written on every memory the agent keeps about itself. Python used
+ * `agent`; early TypeScript builds used `coworker`. Stores treat both as the
+ * same owner and new writes always use the canonical id.
+ */
+export const AGENT_USER_ID = 'agent'
+export const AGENT_USER_ALIASES = ['agent', 'coworker'] as const
+
+/** `local` runs the bundled sentence-transformers runtime through Python. */
+export const EmbedderKindSchema = z.enum(['noop', 'openai_compat', 'local'])
 export type EmbedderKind = z.infer<typeof EmbedderKindSchema>
+/** Accepted as a deprecated alias of `local` by the configuration loader. */
+export const LEGACY_EMBEDDER_ALIASES: Readonly<Record<string, EmbedderKind>> = {
+  local_onnx: 'local',
+}
 
 export const MemoryRecordSchema = z.object({
   id: z.string(),
@@ -156,11 +169,14 @@ export type MemoryRecord = z.infer<typeof MemoryRecordSchema>
 
 export const MemoryQuerySchema = z.object({
   query: z.string(),
-  user_id: z.string().default('coworker'),
+  user_id: z.string().default(AGENT_USER_ID),
   top_k: z.number().int().positive().max(100).default(8),
   threshold: z.number().min(0).max(1).default(0.1),
   category: z.string().optional(),
   tags: z.array(z.string()).optional(),
+  /** Inclusive bounds on the memory creation time, as ISO timestamps. */
+  start: z.string().optional(),
+  end: z.string().optional(),
 })
 export type MemoryQuery = z.infer<typeof MemoryQuerySchema>
 

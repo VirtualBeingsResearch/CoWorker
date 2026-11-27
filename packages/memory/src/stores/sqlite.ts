@@ -3,6 +3,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { MemoryRecord } from '@coworker/contracts'
 import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import { canonicalUserId, userIdsEquivalentTo } from '../users.js'
 
 interface MemoryRow {
   id: string
@@ -83,6 +84,7 @@ function rowToRecord(row: MemoryRow, score?: number): MemoryRecord {
  */
 export class SqliteMemoryStore implements MemoryStore {
   readonly name = 'sqlite'
+  readonly usesVectors = true
   private db: DatabaseSync | null = null
 
   constructor(private readonly dbPath: string) {}
@@ -160,21 +162,29 @@ export class SqliteMemoryStore implements MemoryStore {
 
   async findByHash(userId: string, hash: string): Promise<MemoryRecord | null> {
     const db = this.requireDb()
+    const user = this.userPredicate(userId)
     const row = db
-      .prepare('SELECT * FROM memories WHERE user_id = ? AND hash = ? LIMIT 1')
-      .get(userId, hash) as MemoryRow | undefined
+      .prepare(`SELECT * FROM memories WHERE ${user.sql} AND hash = ? LIMIT 1`)
+      .get(...user.params, hash) as MemoryRow | undefined
     return row ? rowToRecord(row) : null
+  }
+
+  /** `user_id IN (…)` covering every historical spelling of the requested owner. */
+  private userPredicate(userId: string): { sql: string; params: string[] } {
+    const ids = userIdsEquivalentTo(userId)
+    return { sql: `user_id IN (${ids.map(() => '?').join(', ')})`, params: ids }
   }
 
   async search(options: MemorySearchOptions): Promise<MemoryRecord[]> {
     const db = this.requireDb()
+    const user = this.userPredicate(canonicalUserId(options.user_id))
     const rows = (options.category
       ? db
-          .prepare('SELECT * FROM memories WHERE user_id = ? AND category = ?')
-          .all(options.user_id, options.category)
+          .prepare(`SELECT * FROM memories WHERE ${user.sql} AND category = ?`)
+          .all(...user.params, options.category)
       : db
-          .prepare('SELECT * FROM memories WHERE user_id = ?')
-          .all(options.user_id)) as unknown as MemoryRow[]
+          .prepare(`SELECT * FROM memories WHERE ${user.sql}`)
+          .all(...user.params)) as unknown as MemoryRow[]
 
     const queryVec = options.queryVector ?? null
     const filterTags = options.tags && options.tags.length > 0 ? options.tags : null
@@ -195,7 +205,7 @@ export class SqliteMemoryStore implements MemoryStore {
       } else {
         score = lex
       }
-      if (score >= options.threshold) {
+      if (score >= (options.threshold ?? 0.1)) {
         scored.push({
           record: { ...record, score: Number(score.toFixed(4)) },
           score,
@@ -215,9 +225,10 @@ export class SqliteMemoryStore implements MemoryStore {
 
   async list(userId: string, limit = 100): Promise<MemoryRecord[]> {
     const db = this.requireDb()
+    const user = this.userPredicate(userId)
     const rows = db
-      .prepare('SELECT * FROM memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?')
-      .all(userId, limit) as unknown as MemoryRow[]
+      .prepare(`SELECT * FROM memories WHERE ${user.sql} ORDER BY updated_at DESC LIMIT ?`)
+      .all(...user.params, limit) as unknown as MemoryRow[]
     return rows.map((row) => rowToRecord(row))
   }
 

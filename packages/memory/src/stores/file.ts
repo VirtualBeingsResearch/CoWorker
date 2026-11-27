@@ -2,69 +2,11 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord } from '@coworker/contracts'
+import { tokenizeMemoryText } from '../lexical.js'
 import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import { canonicalUserId, isSameMemoryUser } from '../users.js'
 
-const LATIN_WORD = /[a-z0-9]+/g
-const CJK_RUN = /[\u4e00-\u9fff]+/g
-const STEM_SUFFIXES = [
-  'ational',
-  'tional',
-  'ization',
-  'fulness',
-  'ousness',
-  'iveness',
-  'ingly',
-  'edly',
-  'ally',
-  'ation',
-  'ment',
-  'ness',
-  'able',
-  'ible',
-  'ical',
-  'ing',
-  'ers',
-  'ied',
-  'ies',
-  'ed',
-  'ly',
-  'es',
-  's',
-  'ic',
-  'al',
-  'y',
-] as const
-
-function stemWord(word: string): string {
-  if (word.length < 5) return word
-  for (const suffix of STEM_SUFFIXES) {
-    if (word.endsWith(suffix) && word.length - suffix.length >= 3) {
-      return word.slice(0, -suffix.length)
-    }
-  }
-  return word
-}
-
-export function tokenizeMemoryText(text: string): Set<string> {
-  const folded = text.toLowerCase()
-  const terms = new Set<string>()
-  for (const match of folded.matchAll(LATIN_WORD)) {
-    const word = match[0]
-    terms.add(word)
-    const stemmed = stemWord(word)
-    if (stemmed !== word) terms.add(stemmed)
-  }
-  for (const match of folded.matchAll(CJK_RUN)) {
-    const run = match[0]
-    for (let i = 0; i < run.length; i += 1) {
-      terms.add(run[i]!)
-      if (i + 1 < run.length) {
-        terms.add(run.slice(i, i + 2))
-      }
-    }
-  }
-  return terms
-}
+export { tokenizeMemoryText }
 
 function contentSha256(content: string): string {
   return createHash('sha256').update(content.trim(), 'utf8').digest('hex')
@@ -83,6 +25,7 @@ function parseIsoMillis(value: string | undefined): number | null {
  */
 export class FileMemoryStore implements MemoryStore {
   readonly name = 'file'
+  readonly usesVectors = false
   private readonly records = new Map<string, MemoryRecord>()
   private readonly postings = new Map<string, Set<string>>()
   private readonly docTerms = new Map<string, Set<string>>()
@@ -125,8 +68,7 @@ export class FileMemoryStore implements MemoryStore {
           : []
         const record: MemoryRecord = {
           id,
-          user_id:
-            typeof raw['user_id'] === 'string' && raw['user_id'] ? raw['user_id'] : 'coworker',
+          user_id: canonicalUserId(raw['user_id']),
           content,
           category:
             typeof raw['category'] === 'string' && raw['category'] ? raw['category'] : 'general',
@@ -211,7 +153,7 @@ export class FileMemoryStore implements MemoryStore {
 
   async findByHash(userId: string, hash: string): Promise<MemoryRecord | null> {
     for (const record of this.records.values()) {
-      if (record.user_id === userId && record.hash === hash) {
+      if (isSameMemoryUser(record.user_id, userId) && record.hash === hash) {
         return record
       }
     }
@@ -219,7 +161,7 @@ export class FileMemoryStore implements MemoryStore {
   }
 
   private matchesFilters(record: MemoryRecord, options: MemorySearchOptions): boolean {
-    if (options.user_id && record.user_id !== options.user_id) return false
+    if (options.user_id && !isSameMemoryUser(record.user_id, options.user_id)) return false
     if (options.category && record.category !== options.category) return false
     if (options.tags && options.tags.length > 0) {
       const tagSet = new Set(record.tags)
@@ -300,7 +242,7 @@ export class FileMemoryStore implements MemoryStore {
   async list(userId: string, limit = 100): Promise<MemoryRecord[]> {
     const out: MemoryRecord[] = []
     for (const record of this.records.values()) {
-      if (record.user_id === userId) out.push(record)
+      if (isSameMemoryUser(record.user_id, userId)) out.push(record)
     }
     out.sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return out.slice(0, limit)

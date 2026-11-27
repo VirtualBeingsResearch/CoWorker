@@ -23,6 +23,15 @@ interface MetadataRow {
  */
 export function readChromaSqliteMemories(chromaSqlitePath: string): MemoryRecord[] {
   if (!existsSync(chromaSqlitePath)) return []
+  try {
+    return readChromaSqliteMemoriesUnchecked(chromaSqlitePath)
+  } catch {
+    // A truncated, locked, or foreign file simply holds nothing to import.
+    return []
+  }
+}
+
+function readChromaSqliteMemoriesUnchecked(chromaSqlitePath: string): MemoryRecord[] {
   const db = new DatabaseSync(chromaSqlitePath, { open: true, readOnly: true })
   try {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{

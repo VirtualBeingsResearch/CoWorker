@@ -42,7 +42,9 @@ export async function applyMigration(
   let importedMemoryCount = 0
   let targetSqlitePath: string | null = null
 
-  const memoryChoice = decisions['memory_chroma_transition'] ?? 'sqlite_import'
+  // Chroma keeps being the live store unless the operator explicitly asks
+  // for a copy into embedded SQLite.
+  const memoryChoice = decisions['memory_chroma_transition'] ?? 'keep_chroma'
   if (report.chromaSqlitePath && memoryChoice === 'sqlite_import') {
     const records = readChromaSqliteMemories(report.chromaSqlitePath)
     targetSqlitePath = path.join(dataDir, 'memory', 'coworker.sqlite')

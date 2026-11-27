@@ -60,27 +60,23 @@ describe('@coworker/migrate', () => {
     expect(rawRecords).toHaveLength(2)
     expect(rawRecords[0]?.content).toContain('dark mode')
 
-    // 2. Preflight surfaces DDGS removal + Chroma migration choices
-    const report = runMigrationPreflight({ dataDir, env: {} })
+    // 2. Preflight reports the legacy Chroma memories and recommends keeping Chroma
+    const report = runMigrationPreflight({ dataDir })
     expect(report.alreadyMigrated).toBe(false)
     expect(report.seamlessAssets).toContain('providers.json')
     expect(report.chromaRecordCount).toBe(2)
-    const decisionIds = report.decisionsRequired.map((d) => d.id)
-    expect(decisionIds).toContain('web_search_ddgs_removed')
-    expect(decisionIds).toContain('memory_chroma_transition')
+    expect(report.decisionsRequired.map((d) => d.id)).toEqual(['memory_chroma_transition'])
+    expect(report.decisionsRequired[0]?.defaultOptionId).toBe('keep_chroma')
 
-    // When a search key IS configured, DDGS warning is not surfaced
-    const reportWithSearch = runMigrationPreflight({
-      dataDir,
-      env: { WEB_SEARCH__TAVILY_API_KEY: 'tvly-test' },
-    })
-    expect(reportWithSearch.decisionsRequired.map((d) => d.id)).not.toContain(
-      'web_search_ddgs_removed',
-    )
+    // Without an explicit choice nothing is copied; Chroma keeps serving the memories.
+    const kept = await applyMigration(report, {})
+    expect(kept.importedMemoryCount).toBe(0)
+    expect(kept.targetSqlitePath).toBeNull()
+    rmSync(kept.backupDir, { recursive: true, force: true })
 
-    // 3. Apply creates backup, imports all memories into coworker.sqlite, writes marker
+    // 3. An explicit import creates a backup, copies every memory into
+    // coworker.sqlite, and writes the marker
     const result = await applyMigration(report, {
-      web_search_ddgs_removed: 'disable_search',
       memory_chroma_transition: 'sqlite_import',
     })
     expect(existsSync(result.backupDir)).toBe(true)
@@ -102,6 +98,6 @@ describe('@coworker/migrate', () => {
     await store.close()
 
     // Re-running preflight marks alreadyMigrated = true
-    expect(runMigrationPreflight({ dataDir, env: {} }).alreadyMigrated).toBe(true)
+    expect(runMigrationPreflight({ dataDir }).alreadyMigrated).toBe(true)
   })
 })

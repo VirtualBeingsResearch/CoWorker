@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { MemoryQuerySchema, type MemoryQuery, type MemoryRecord } from '@coworker/contracts'
+import {
+  AGENT_USER_ID,
+  MemoryQuerySchema,
+  type MemoryQuery,
+  type MemoryRecord,
+} from '@coworker/contracts'
 import type {
   Embedder,
   MemoryFactExtractor,
@@ -63,7 +68,7 @@ export class MemoryEngine {
     this.store = options.store
     this.embedder = options.embedder
     this.extractor = options.extractor ?? null
-    this.defaultUserId = options.defaultUserId ?? 'coworker'
+    this.defaultUserId = options.defaultUserId ?? AGENT_USER_ID
     this.defaultInfer = options.defaultInfer ?? false
   }
 
@@ -136,7 +141,7 @@ export class MemoryEngine {
                 continue
               }
               mutated = true
-              const vector = await this.embedder.embed(text, options.signal)
+              const vector = await this.embed(text, options.signal)
               const record: MemoryRecord = {
                 id: randomUUID(),
                 user_id: userId,
@@ -216,7 +221,7 @@ export class MemoryEngine {
         continue
       }
       allDuplicate = false
-      const vector = await this.embedder.embed(item.content, options.signal)
+      const vector = await this.embed(item.content, options.signal)
       const record: MemoryRecord = {
         id: randomUUID(),
         user_id: userId,
@@ -247,7 +252,9 @@ export class MemoryEngine {
       user_id: this.defaultUserId,
       ...input,
     })
-    const queryVector = await this.embedder.embed(parsed.query, signal)
+    const queryVector = this.store.usesVectors
+      ? await this.embedder.embed(parsed.query, signal)
+      : null
     return this.store.search({ ...parsed, queryVector })
   }
 
@@ -266,7 +273,7 @@ export class MemoryEngine {
     if (!trimmed) {
       throw new Error('Memory content cannot be empty')
     }
-    const vector = await this.embedder.embed(trimmed, options.signal)
+    const vector = await this.embed(trimmed, options.signal)
     const updated: MemoryRecord = {
       ...existing,
       content: trimmed,
@@ -283,7 +290,7 @@ export class MemoryEngine {
     const existing = await this.store.get(id)
     if (!existing) return null
     const merged = normalizeTags([...existing.tags, ...tags])
-    const vector = await this.embedder.embed(existing.content, signal)
+    const vector = await this.embed(existing.content, signal)
     const updated: MemoryRecord = {
       ...existing,
       tags: merged,
@@ -301,7 +308,14 @@ export class MemoryEngine {
     return this.store.delete(id)
   }
 
+  /** Stores that rank lexically never need a vector, so the embedder is left idle. */
+  private async embed(text: string, signal?: AbortSignal): Promise<number[] | null> {
+    if (!this.store.usesVectors) return null
+    return this.embedder.embed(text, signal)
+  }
+
   async close(): Promise<void> {
     await this.store.close()
+    await this.embedder.close?.()
   }
 }

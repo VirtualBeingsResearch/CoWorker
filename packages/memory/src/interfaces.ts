@@ -5,17 +5,20 @@ export interface Embedder {
   readonly dimension: number | null
   embed(text: string, signal?: AbortSignal): Promise<number[] | null>
   embedBatch(texts: string[], signal?: AbortSignal): Promise<Array<number[] | null>>
+  /** Releases any background runtime the embedder owns. */
+  close?(): Promise<void>
 }
 
-export interface MemorySearchOptions extends MemoryQuery {
+/** Stores accept a raw query; defaults for `top_k` and `threshold` are applied by each store. */
+export interface MemorySearchOptions extends Partial<MemoryQuery> {
+  query: string
   queryVector?: number[] | null
-  tags?: string[]
-  start?: string
-  end?: string
 }
 
 export interface MemoryStore {
   readonly name: string
+  /** False when the store ranks lexically and never consumes vectors. */
+  readonly usesVectors: boolean
   init(): Promise<void>
   upsert(record: MemoryRecord, vector?: number[] | null): Promise<void>
   findByHash(userId: string, hash: string): Promise<MemoryRecord | null>

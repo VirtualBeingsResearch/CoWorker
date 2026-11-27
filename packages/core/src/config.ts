@@ -3,6 +3,7 @@ import path from 'node:path'
 import {
   DeploymentProfileSchema,
   EmbedderKindSchema,
+  LEGACY_EMBEDDER_ALIASES,
   MemoryBackendSchema,
   MemoryStoreKindSchema,
   SupportedLocaleSchema,
@@ -116,9 +117,15 @@ export interface RuntimeConfig {
     chromaUrl: string
     chromaDataPath: string
     embedder: EmbedderKind
+    /** True when MEMORY__EMBEDDER was set; otherwise the embedder follows the backend. */
+    embedderExplicit: boolean
     embedBaseUrl: string
     embedApiKey: string
     embedModel: string
+    /** sentence-transformers model used by the `local` embedder. */
+    localEmbedModel: string
+    /** Optional Python interpreter override for the `local` embedder. */
+    embedPython: string
     shortTermMaxTokens: number
     compressRatio: number
     treeEnabled: boolean
@@ -530,10 +537,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   )
 
   const embedBaseUrl = env['MEMORY__EMBED_BASE_URL']?.trim() ?? ''
-  const defaultEmbedder: EmbedderKind = embedBaseUrl ? 'openai_compat' : 'noop'
-  const embedder = EmbedderKindSchema.parse(
-    (env['MEMORY__EMBEDDER'] ?? defaultEmbedder).trim().toLowerCase(),
-  )
+  // The Chroma backend has always embedded locally through the bundled
+  // sentence-transformers runtime; file-backed memory never needs vectors.
+  const defaultEmbedder: EmbedderKind = embedBaseUrl
+    ? 'openai_compat'
+    : memoryBackend === 'mem0'
+      ? 'local'
+      : 'noop'
+  const rawEmbedder = (env['MEMORY__EMBEDDER'] ?? defaultEmbedder).trim().toLowerCase()
+  const embedder = EmbedderKindSchema.parse(LEGACY_EMBEDDER_ALIASES[rawEmbedder] ?? rawEmbedder)
 
   const rawCommToken = env['API__COMMUNICATION_TOKEN']?.trim() ?? ''
   const corsOrigins = parseCorsOrigins(env['API__CORS_ORIGINS'])
@@ -555,7 +567,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     locale,
     dataDir,
     api: {
-      host: env['API__HOST']?.trim() || (profile === 'desktop' ? '127.0.0.1' : '0.0.0.0'),
+      // Both profiles bind to loopback unless API__HOST says otherwise; the
+      // container images and Compose pass API__HOST=0.0.0.0 explicitly.
+      host: env['API__HOST']?.trim() || '127.0.0.1',
       port,
       publicUrl: env['API__PUBLIC_URL']?.trim().replace(/\/+$/, '') || '',
       corsOrigins,
@@ -600,7 +614,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       chromaUrl,
       chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
       embedder,
+      embedderExplicit: Boolean(env['MEMORY__EMBEDDER']?.trim()),
       embedBaseUrl,
+      localEmbedModel:
+        env['MEMORY__LOCAL_EMBEDDER_MODEL']?.trim() ||
+        env['MEMORY__MEM0_EMBEDDER_MODEL']?.trim() ||
+        'sentence-transformers/paraphrase-multilingual-mpnet-base-v2',
+      embedPython: env['COWORKER_EMBED_PYTHON']?.trim() || '',
       embedApiKey: env['MEMORY__EMBED_API_KEY']?.trim() || env['LLM__API_KEY']?.trim() || '',
       embedModel: env['MEMORY__EMBED_MODEL']?.trim() || 'text-embedding-3-small',
       shortTermMaxTokens: parseOptionalInt(env['MEMORY__SHORT_TERM_MAX_TOKENS'], 120000, 1024),
