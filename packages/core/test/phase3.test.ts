@@ -56,10 +56,9 @@ function makeTempDir(prefix: string): string {
 }
 
 const TINY_PNG = Buffer.from([
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
-  0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
-  0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180,
-  0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
+  0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45,
+  180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ])
 
 describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Relay', () => {
@@ -106,9 +105,8 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
           },
         }
       },
-      async evaluate(script) {
-        return `eval:${script}`
-      },
+      evaluate: ((script: string) =>
+        Promise.resolve(`eval:${script}`)) as unknown as BrowserPage['evaluate'],
       async innerText() {
         return 'A'.repeat(3500)
       },
@@ -226,10 +224,21 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
           return JSON.stringify({
             ops: [
               ...(existingCoffee
-                ? [{ action: 'UPDATE', id: existingCoffee.id, content: 'User drinks espresso daily' }]
+                ? [
+                    {
+                      action: 'UPDATE',
+                      id: existingCoffee.id,
+                      content: 'User drinks espresso daily',
+                    },
+                  ]
                 : []),
               ...(existingCity ? [{ action: 'DELETE', id: existingCity.id }] : []),
-              { action: 'ADD', content: 'User prefers dark themes', category: 'preference', tags: ['ui'] },
+              {
+                action: 'ADD',
+                content: 'User prefers dark themes',
+                category: 'preference',
+                tags: ['ui'],
+              },
               { action: 'NONE' },
             ],
           })
@@ -252,9 +261,12 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     expect(coffee.ids).toHaveLength(1)
     expect(city.ids).toHaveLength(1)
 
-    const res = await memory.write('User drinks espresso instead of latte, moved out, and likes dark mode.', {
-      infer: true,
-    })
+    const res = await memory.write(
+      'User drinks espresso instead of latte, moved out, and likes dark mode.',
+      {
+        infer: true,
+      },
+    )
     expect(res.status).toBe('stored')
     expect(res.updatedIds).toContain(coffee.ids[0])
     expect(res.deletedIds).toContain(city.ids[0])
@@ -287,7 +299,12 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
   it('supervises TunnelManager quick & named modes, redacts tokens, probes URL, and stops cleanly', async () => {
     const tmp = makeTempDir('tunnel')
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp })
-    const spawned: Array<{ bin: string; args: string[]; env: Record<string, string | undefined>; killed: boolean }> = []
+    const spawned: Array<{
+      bin: string
+      args: string[]
+      env: Record<string, string | undefined>
+      killed: boolean
+    }> = []
 
     const mgr = new TunnelManager({
       config: cfg,
@@ -304,7 +321,9 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
         setTimeout(() => {
           for (const cb of stderrCbs) {
             cb('INF Requesting new quick Tunnel on trycloudflare.com https://api.trycloudflare.com')
-            cb('INF Your quick Tunnel has been created! Visit it at https://bright-otter-1234.trycloudflare.com')
+            cb(
+              'INF Your quick Tunnel has been created! Visit it at https://bright-otter-1234.trycloudflare.com',
+            )
             cb('INF Registered tunnel connection connIndex=0')
           }
         }, 10)
@@ -368,8 +387,8 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
         this.sent.push(data)
         this.emit('sent', data)
       }
-      addEventListener(type: string, listener: (evt: unknown) => void): void {
-        this.on(type, listener)
+      addEventListener(type: string, listener: (evt: never) => void): void {
+        this.on(type, listener as (evt: unknown) => void)
       }
     }
 
@@ -385,7 +404,8 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     const sockets: FakeWs[] = []
     const client = new RelayClient({
       config: cfg,
-      dispatchRequest: async (req) => new Response(JSON.stringify({ url: req.url }), { status: 200 }),
+      dispatchRequest: async (req) =>
+        new Response(JSON.stringify({ url: req.url }), { status: 200 }),
       createWebSocket: (url) => {
         const ws = new FakeWs()
         sockets.push(ws)
@@ -394,7 +414,11 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
             ws.emit('open')
             const nonce = 'pairnonce'
             ws.on('sent', (raw: string) => {
-              const msg = JSON.parse(raw) as { type: string; instance_public_key: string; proof: string }
+              const msg = JSON.parse(raw) as {
+                type: string
+                instance_public_key: string
+                proof: string
+              }
               if (msg.type === 'pair_proof') {
                 const expectedProof = createHmac('sha256', Buffer.from(pairingSecret, 'utf8'))
                   .update(relayPairPayload(pairingId, nonce, msg.instance_public_key), 'utf8')
@@ -440,7 +464,9 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
               if (msg.type === 'control_proof') {
                 ws.emit('message', { data: JSON.stringify({ type: 'control_ready' }) })
               } else if (msg.type === 'auth_key') {
-                ws.emit('message', { data: JSON.stringify({ type: 'auth_key_ack', epoch: msg.epoch }) })
+                ws.emit('message', {
+                  data: JSON.stringify({ type: 'auth_key_ack', epoch: msg.epoch }),
+                })
                 queueMicrotask(() => {
                   ws.emit('message', {
                     data: JSON.stringify({ type: 'ping', sent_at: Date.now() * 1_000_000 }),
@@ -467,7 +493,10 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     })
     cleanups.push(() => client.stop())
 
-    const enrolled = await client.enroll('https://relay.example.com', `pair_${pairingId}.${pairingSecret}`)
+    const enrolled = await client.enroll(
+      'https://relay.example.com',
+      `pair_${pairingId}.${pairingSecret}`,
+    )
     expect(enrolled['enabled']).toBe(true)
     expect(enrolled['instance_id']).toBe(instanceId)
 
@@ -482,9 +511,14 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
 
     await client.disconnect()
     expect(client.snapshot()['status']).toBe('disabled')
-    expect(encodeRelayFrame({ kind: RelayFrameType.PING, streamId: 0, payload: Buffer.alloc(0) }).byteLength).toBe(10)
+    expect(
+      encodeRelayFrame({ kind: RelayFrameType.PING, streamId: 0, payload: Buffer.alloc(0) })
+        .byteLength,
+    ).toBe(10)
     expect(new RelayFrameDecoder()).toBeTruthy()
     expect(typeof createHash).toBe('function')
-    expect(typeof relaySessionPayload('session-open', 'a', 'b', 'c', '127.0.0.1', 'https://x')).toBe('string')
+    expect(
+      typeof relaySessionPayload('session-open', 'a', 'b', 'c', '127.0.0.1', 'https://x'),
+    ).toBe('string')
   })
 })

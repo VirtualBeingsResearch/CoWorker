@@ -139,7 +139,11 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
           return {
             content: '',
             toolCalls: [
-              { id: 'c1', name: 'bubble_done', arguments: { result: 'phase 1 ok', checkpoint: true } },
+              {
+                id: 'c1',
+                name: 'bubble_done',
+                arguments: { result: 'phase 1 ok', checkpoint: true },
+              },
             ],
             stopReason: 'tool_use',
             model: 'm1',
@@ -150,7 +154,9 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
         }
         return {
           content: '',
-          toolCalls: [{ id: 'c2', name: 'bubble_done', arguments: { result: 'final ops summary' } }],
+          toolCalls: [
+            { id: 'c2', name: 'bubble_done', arguments: { result: 'final ops summary' } },
+          ],
           stopReason: 'tool_use',
           model: 'm1',
           provider: 'mock',
@@ -238,9 +244,7 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
 
     const afterMemories = await memory.list('coworker', 20)
     expect(
-      afterMemories.some(
-        (m) => m.category === 'experience' && m.content === 'final ops summary',
-      ),
+      afterMemories.some((m) => m.category === 'experience' && m.content === 'final ops summary'),
     ).toBe(true)
   })
 })
@@ -253,7 +257,9 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     const loader = new SubconsciousModeLoader(repoSubconscious, 'zh-CN')
     loader.loadAll()
     const names = loader.listNames()
-    expect(names).toEqual(expect.arrayContaining(['audit', 'explore', 'garden', 'introspect', 'meta', 'summarize']))
+    expect(names).toEqual(
+      expect.arrayContaining(['audit', 'explore', 'garden', 'introspect', 'meta', 'summarize']),
+    )
     expect(loader.get('summarize')?.pre_compress).toBe(true)
     expect(loader.get('garden')?.trigger).toBe('garden')
 
@@ -315,11 +321,16 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
       new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
         callIdx += 1
         // Main loop returns plain reply; subconscious calls bubble_done (and skips intercepted write_file)
-        if (req.systemPrompt?.includes('主线') || !req.tools?.some((t) => t.name === 'bubble_done')) {
+        if (
+          req.systemPrompt?.includes('主线') ||
+          !req.tools?.some((t) => t.name === 'bubble_done')
+        ) {
           return 'main reply'
         }
         const inMode = req.messages.some(
-          (m) => typeof m.content === 'string' && (m.content.includes('Summarize ') || m.content.includes('Meta ')),
+          (m) =>
+            typeof m.content === 'string' &&
+            (m.content.includes('Summarize ') || m.content.includes('Meta ')),
         )
         if (inMode) {
           expect(req.tools.some((t) => t.name === 'write_file')).toBe(false)
@@ -350,7 +361,11 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     const taskStore = new TaskStore(':memory:')
     cleanups.push(() => taskStore.close())
     tools.register({
-      definition: { name: 'write_file', description: 'write', parameters: { type: 'object', properties: {} } },
+      definition: {
+        name: 'write_file',
+        description: 'write',
+        parameters: { type: 'object', properties: {} },
+      },
       async execute() {
         return 'wrote'
       },
@@ -415,8 +430,12 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
         .split('\n')
         .join(',')}]`,
     ) as Array<{ type: string; mode?: string }>
-    expect(allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'summarize')).toBe(true)
-    expect(allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'meta')).toBe(true)
+    expect(
+      allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'summarize'),
+    ).toBe(true)
+    expect(
+      allInteractions.some((e) => e.type === 'subconscious_spawned' && e.mode === 'meta'),
+    ).toBe(true)
     expect(allInteractions.some((e) => e.type === 'subconscious_done')).toBe(true)
 
     const subBubbleLogDir = path.join(logsDir, 'subconscious', 'bubbles')

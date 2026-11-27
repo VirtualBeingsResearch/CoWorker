@@ -51,7 +51,9 @@ describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON pers
     expect(runConfigCheck(cfg).providers).toContain('mock')
 
     const booted = await createRuntimeFromConfig(cfg)
-    booted.runtime.brain.upsertProvider(new MockLLMProvider('mock', 'mock-model', () => 'summary ok'))
+    booted.runtime.brain.upsertProvider(
+      new MockLLMProvider('mock', 'mock-model', () => 'summary ok'),
+    )
     const app = createApp({
       config: cfg,
       inheritedConfig: booted.inheritedConfig,

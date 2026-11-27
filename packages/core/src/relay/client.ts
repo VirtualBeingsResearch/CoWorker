@@ -14,7 +14,6 @@ import {
   isRelaySafeToken,
   loadRelayPrivateKey,
   loadRelayPublicKey,
-  relayB64Decode,
   relayB64Encode,
   relayChallengePayload,
   relayClientProofPayload,
@@ -485,7 +484,9 @@ async function wsConnect(
   })
 
   ws.addEventListener('close', (evt) => {
-    const err = new RelayConnectionError(evt.reason || `WebSocket closed (${evt.code ?? 'unknown'})`)
+    const err = new RelayConnectionError(
+      evt.reason || `WebSocket closed (${evt.code ?? 'unknown'})`,
+    )
     closedError = err
     while (waiters.length > 0) {
       waiters.shift()!.reject(err)
@@ -494,9 +495,7 @@ async function wsConnect(
 
   ws.addEventListener('error', (evt) => {
     const err =
-      evt instanceof Error
-        ? evt
-        : new RelayConnectionError('Relay WebSocket connection failed')
+      evt instanceof Error ? evt : new RelayConnectionError('Relay WebSocket connection failed')
     closedError = err
     while (waiters.length > 0) {
       waiters.shift()!.reject(err)
@@ -519,9 +518,7 @@ async function wsConnect(
     ws.addEventListener('error', (evt) => {
       clearTimeout(timer)
       reject(
-        evt instanceof Error
-          ? evt
-          : new RelayConnectionError('Relay WebSocket connection failed'),
+        evt instanceof Error ? evt : new RelayConnectionError('Relay WebSocket connection failed'),
       )
     })
     ws.addEventListener('close', (evt) => {
@@ -563,7 +560,10 @@ export class RelayClient {
   private readonly config: RuntimeConfig
   private dispatchRequest: (request: Request) => Promise<Response>
   private readonly onCommunicationTokenUpdated?: (token: string) => void
-  private readonly onPersist?: (relayConfig: RuntimeConfig['relay'], communicationToken: string) => void
+  private readonly onPersist?: (
+    relayConfig: RuntimeConfig['relay'],
+    communicationToken: string,
+  ) => void
   private readonly createWebSocket: (url: string) => RelayWebSocketLike
 
   private supervisorPromise: Promise<void> | null = null
@@ -589,7 +589,8 @@ export class RelayClient {
     this.config = options.config
     this.dispatchRequest =
       options.dispatchRequest ??
-      (async () => new Response(JSON.stringify({ error: 'dispatcher_unavailable' }), { status: 503 }))
+      (async () =>
+        new Response(JSON.stringify({ error: 'dispatcher_unavailable' }), { status: 503 }))
     this.onCommunicationTokenUpdated = options.onCommunicationTokenUpdated
     this.onPersist = options.onPersist
     this.createWebSocket = options.createWebSocket ?? defaultCreateWebSocket
@@ -615,8 +616,7 @@ export class RelayClient {
       status: this._status,
       relay_url: relay.url,
       instance_id: relay.instanceId,
-      public_base_url:
-        relay.url && relay.instanceId ? `${relay.url}/i/${relay.instanceId}` : '',
+      public_base_url: relay.url && relay.instanceId ? `${relay.url}/i/${relay.instanceId}` : '',
       connected_at: this._connectedAt,
       last_heartbeat: this._lastHeartbeat,
       latency_ms: this._latencyMs,
@@ -764,11 +764,12 @@ export class RelayClient {
     this.ensureRelayToken()
     const pairingId = match[1]!
     const pairingSecret = match[2]!
-    const { privateKey: instanceKey, publicKeyText: instancePublic } = generateRelayInstanceKeyPair()
+    const { privateKey: instanceKey, publicKeyText: instancePublic } =
+      generateRelayInstanceKeyPair()
 
     let pairResult: Record<string, unknown>
-    let challengeNonce = ''
-    let relayPublic = ''
+    let challengeNonce: string
+    let relayPublic: string
     let conn: Awaited<ReturnType<typeof wsConnect>> | null = null
     try {
       conn = await wsConnect(this.createWebSocket, websocketUrl(normalizedUrl, '/_relay/v1/pair'))
@@ -1043,10 +1044,7 @@ export class RelayClient {
     this.persist()
   }
 
-  private async listen(
-    conn: Awaited<ReturnType<typeof wsConnect>>,
-    token: string,
-  ): Promise<void> {
+  private async listen(conn: Awaited<ReturnType<typeof wsConnect>>, token: string): Promise<void> {
     while (!this.stopping && this.currentSocket === conn) {
       const raw = await conn.nextMessage()
       this._lastHeartbeat = nowIso()

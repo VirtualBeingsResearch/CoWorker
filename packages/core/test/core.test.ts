@@ -40,7 +40,10 @@ describe('@coworker/core', () => {
     expect(desktop.memory.store).toBe('file')
     expect(desktop.memory.embedder).toBe('noop')
 
-    const containerChroma = loadConfig({ COWORKER_PROFILE: 'desktop', MEMORY_DEFAULT_BACKEND: 'mem0' })
+    const containerChroma = loadConfig({
+      COWORKER_PROFILE: 'desktop',
+      MEMORY_DEFAULT_BACKEND: 'mem0',
+    })
     expect(containerChroma.memory.backend).toBe('mem0')
     expect(containerChroma.memory.store).toBe('chroma')
 
@@ -236,7 +239,9 @@ describe('@coworker/core', () => {
     })
     await runtime.stepOnce()
     expect(sent).toHaveLength(0)
-    expect(seenUserContents[0]).toMatch(/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} .+\] \[来自Telegram\]\[tg:default:42\]\[conversation:chat-42\]的消息:\n在吗？$/)
+    expect(seenUserContents[0]).toMatch(
+      /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} .+\] \[来自Telegram\]\[tg:default:42\]\[conversation:chat-42\]的消息:\n在吗？$/,
+    )
     // No tool call -> loop.tool_required system_reminder injected
     expect(runtime.shortTerm.all().some((m) => m.source === 'system_reminder')).toBe(true)
 
@@ -312,7 +317,10 @@ describe('@coworker/core', () => {
       expect(cfg.memory.contextBudgetWarnThreshold).toBe(0.19)
       expect(cfg.llm.visionThinking).toBe(true)
 
-      const providers = loadExternalProviders(loadedEnv, path.join(tmpDir, 'missing-providers.json'))
+      const providers = loadExternalProviders(
+        loadedEnv,
+        path.join(tmpDir, 'missing-providers.json'),
+      )
       expect(providers).toHaveLength(1)
       expect(providers[0]).toMatchObject({
         name: 'deepseek',
@@ -335,9 +343,20 @@ describe('@coworker/core', () => {
     })
     const merged = mergeConfigLayers(
       { wecom: baseWecom, agent: { idle_sleep_seconds: 30, passive_mode: false } },
-      { wecom: { bots: { default: { enabled: true, bot_id: 'bot-1', secret: '' }, corp2: { enabled: true, bot_id: 'bot-2', secret: 'sec-2' } } }, agent: { idle_sleep_seconds: 30, passive_mode: true } },
+      {
+        wecom: {
+          bots: {
+            default: { enabled: true, bot_id: 'bot-1', secret: '' },
+            corp2: { enabled: true, bot_id: 'bot-2', secret: 'sec-2' },
+          },
+        },
+        agent: { idle_sleep_seconds: 30, passive_mode: true },
+      },
     )
-    const bots = (merged['wecom'] as Record<string, unknown>)['bots'] as Record<string, Record<string, unknown>>
+    const bots = (merged['wecom'] as Record<string, unknown>)['bots'] as Record<
+      string,
+      Record<string, unknown>
+    >
     expect(bots['default']?.['secret']).toBe('sec-1')
     expect(bots['corp2']?.['bot_id']).toBe('bot-2')
 
@@ -396,11 +415,15 @@ describe('@coworker/core', () => {
         {
           role: 'assistant',
           content: '',
-          tool_calls: [{ id: 'tc0', type: 'function', function: { name: 'get_context', arguments: '{}' } }],
+          tool_calls: [
+            { id: 'tc0', type: 'function', function: { name: 'get_context', arguments: '{}' } },
+          ],
         },
         { role: 'tool', content: 'ok', tool_call_id: 'tc0' },
       ],
-      tools: [{ name: 'breathe', description: 'rest', parameters: { type: 'object', properties: {} } }],
+      tools: [
+        { name: 'breathe', description: 'rest', parameters: { type: 'object', properties: {} } },
+      ],
       thinkingEffort: 'high',
     })
     expect(capturedUrl).toBe('https://api.anthropic.com/v1/messages')
@@ -464,13 +487,25 @@ describe('@coworker/core', () => {
 
     // Sticky fallback on main + immediate recovery when cooldown elapsed (0s)
     primaryShouldFail = true
-    const fbRes = await brain.think([{ role: 'user', content: 'hi' }], '', undefined, undefined, 'main')
+    const fbRes = await brain.think(
+      [{ role: 'user', content: 'hi' }],
+      '',
+      undefined,
+      undefined,
+      'main',
+    )
     expect(fbRes.provider).toBe('backup')
     expect(brain.currentProvider).toBe('backup')
     expect(brain.currentModel).toBe('b-alt')
 
     primaryShouldFail = false
-    const recRes = await brain.think([{ role: 'user', content: 'hi2' }], '', undefined, undefined, 'main')
+    const recRes = await brain.think(
+      [{ role: 'user', content: 'hi2' }],
+      '',
+      undefined,
+      undefined,
+      'main',
+    )
     expect(recRes.provider).toBe('primary')
     expect(brain.currentProvider).toBe('primary')
     expect(brain.currentModel).toBe('p-main')
@@ -554,12 +589,22 @@ describe('@coworker/core', () => {
     expect(blockedSleep.content).toContain('sleep(0)')
     expect(blockedSleep.content).toContain('不会进入等待')
     runtime.state.passive_mode = true
-    runtime.enqueue({ sender_id: 'tg:default:1', content: 'wake1', conversation_id: 'c1', source: 'telegram' })
+    runtime.enqueue({
+      sender_id: 'tg:default:1',
+      content: 'wake1',
+      conversation_id: 'c1',
+      source: 'telegram',
+    })
     const wokenSleep = await tools.invoke('s2', 'sleep', { seconds: 0 })
     expect(wokenSleep.content).not.toContain('不会进入等待')
 
     // Enqueue 2nd distinct conversation to cross concurrency_hint_threshold=2
-    runtime.enqueue({ sender_id: 'tg:default:2', content: 'wake2', conversation_id: 'c2', source: 'telegram' })
+    runtime.enqueue({
+      sender_id: 'tg:default:2',
+      content: 'wake2',
+      conversation_id: 'c2',
+      source: 'telegram',
+    })
     await runtime.stepOnce()
 
     // Concurrency hint injected + auto-compression triggered with treeEnabled=false
@@ -622,7 +667,11 @@ describe('@coworker/core', () => {
 
       logger.logSystemPrompt('SYS_PROMPT')
       logger.logSystemPrompt('SYS_PROMPT') // deduplicated by md5
-      logger.logMessageIn({ participant_id: 'tg:default:1', content: 'hello world', source: 'telegram' })
+      logger.logMessageIn({
+        participant_id: 'tg:default:1',
+        content: 'hello world',
+        source: 'telegram',
+      })
       logger.logThinkingStart(0, true, 'medium')
       logger.logToolCall('tc_1', 'read_file', { path: '/tmp/secret.txt', extra_ignored: 'x' })
       logger.logToolResult('tc_1', 'read_file', 'file body', false)
@@ -637,12 +686,18 @@ describe('@coworker/core', () => {
 
       // system_prompt filtered from live feed; other 5 mapped
       expect(pushed).toHaveLength(5)
-      expect(pushed.find((e) => e['type'] === 'tool_call')?.['arguments']).toEqual({ path: '/tmp/secret.txt' })
+      expect(pushed.find((e) => e['type'] === 'tool_call')?.['arguments']).toEqual({
+        path: '/tmp/secret.txt',
+      })
 
       // Re-instantiate logger to verify seq persistence across restarts
       const logger2 = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), 450)
       expect(logger2.lastSeq()).toBe(logger.lastSeq())
-      logger2.logMessageIn({ participant_id: 'tg:default:2', content: 'second', source: 'telegram' })
+      logger2.logMessageIn({
+        participant_id: 'tg:default:2',
+        content: 'second',
+        source: 'telegram',
+      })
 
       const seqSummary = store.sequenceSummary()
       expect(seqSummary).toEqual({ first: 0, latest: 6, total: 7 })
@@ -749,13 +804,26 @@ describe('@coworker/core', () => {
               output_tokens: 60,
               cached_tokens: 100,
               reasoning_tokens: 15,
-              by_model: { 'py-model': { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } },
+              by_model: {
+                'py-model': {
+                  llm_calls: 3,
+                  tracked_calls: 3,
+                  input_tokens: 300,
+                  output_tokens: 60,
+                },
+              },
             },
           },
           hours: {},
           hours_by_scope: {},
-          lifetime_by_scope: { main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } },
-          days_by_scope: { '2026-10-29': { main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } } },
+          lifetime_by_scope: {
+            main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 },
+          },
+          days_by_scope: {
+            '2026-10-29': {
+              main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 },
+            },
+          },
         }),
         'utf8',
       )

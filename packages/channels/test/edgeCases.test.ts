@@ -73,7 +73,9 @@ describe('@coworker/channels edge cases', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-att-'))
     tempDirs.push(dir)
 
-    expect(parseContentDispositionFilename('attachment; filename="report%20v2.pdf"')).toBe('report v2.pdf')
+    expect(parseContentDispositionFilename('attachment; filename="report%20v2.pdf"')).toBe(
+      'report v2.pdf',
+    )
     expect(
       parseContentDispositionFilename("attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.txt"),
     ).toBe('测试.txt')
@@ -102,7 +104,9 @@ describe('@coworker/channels edge cases', () => {
     expect(resolveOutboundAttachmentPath('docs/a.txt', dir)).toBe(path.resolve(dir, 'docs/a.txt'))
     expect(rejectionDetails([['f1', 'too large']])).toBe('f1 (too large)')
     expect(safeUploadError(new AttachmentValidationError('bad path'))).toBe('bad path')
-    expect(safeUploadError(new Error('secret https://internal:pass@host/file'))).not.toContain('pass')
+    expect(safeUploadError(new Error('secret https://internal:pass@host/file'))).not.toContain(
+      'pass',
+    )
 
     const tracker = new UploadTracker()
     let finished = false

@@ -107,9 +107,9 @@ describe('@coworker/core torture & edge cases', () => {
     await expect(readTool!.execute({ path: '../work2/secret.txt' }, {})).rejects.toThrow(
       /escapes workspace root/,
     )
-    await expect(
-      readTool!.execute({ path: path.join(work2, 'secret.txt') }, {}),
-    ).rejects.toThrow(/escapes workspace root/)
+    await expect(readTool!.execute({ path: path.join(work2, 'secret.txt') }, {})).rejects.toThrow(
+      /escapes workspace root/,
+    )
   })
 
   it('CodeJobRunner kills timed-out and manually-killed jobs cleanly', async () => {

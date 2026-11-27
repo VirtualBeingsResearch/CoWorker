@@ -79,8 +79,7 @@ export class ChannelProgressCoordinator {
           ? Math.trunc(options.config.replyReminderSeconds)
           : 60,
       timeoutSeconds:
-        typeof options.config?.timeoutSeconds === 'number' &&
-        options.config.timeoutSeconds >= 0
+        typeof options.config?.timeoutSeconds === 'number' && options.config.timeoutSeconds >= 0
           ? Math.trunc(options.config.timeoutSeconds)
           : 600,
     }
@@ -197,7 +196,7 @@ export class ChannelProgressCoordinator {
     }
 
     const text = tr('channel.progress.thinking')
-    let transport: ProgressTransport | null = null
+    let transport: ProgressTransport | null
     try {
       transport = await withTimeout(
         target.openProgress({ ...event, participant_id: canonical }, text),

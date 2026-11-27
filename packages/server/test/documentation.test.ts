@@ -38,10 +38,14 @@ describe('Bilingual documentation integrity', () => {
     for (const file of docFiles) {
       if (file.endsWith('.en.md')) {
         const zh = file.slice(0, -'.en.md'.length) + '.md'
-        expect(existsSync(zh), `Missing Chinese companion for ${path.relative(ROOT, file)}`).toBe(true)
+        expect(existsSync(zh), `Missing Chinese companion for ${path.relative(ROOT, file)}`).toBe(
+          true,
+        )
       } else {
         const en = file.slice(0, -'.md'.length) + '.en.md'
-        expect(existsSync(en), `Missing English companion for ${path.relative(ROOT, file)}`).toBe(true)
+        expect(existsSync(en), `Missing English companion for ${path.relative(ROOT, file)}`).toBe(
+          true,
+        )
       }
     }
   })
@@ -77,7 +81,9 @@ describe('Bilingual documentation integrity', () => {
       const relFile = path.relative(ROOT, file).replaceAll('\\', '/')
       const raw = readFileSync(file, 'utf8')
       for (const banned of bannedPatterns) {
-        expect(raw, `${relFile} still references deleted path/command: ${banned}`).not.toContain(banned)
+        expect(raw, `${relFile} still references deleted path/command: ${banned}`).not.toContain(
+          banned,
+        )
       }
 
       const prose = stripCode(raw)

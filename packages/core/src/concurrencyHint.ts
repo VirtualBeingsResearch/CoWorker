@@ -61,15 +61,19 @@ export class ConcurrencyHintTracker {
     this.clock = options.clock ?? (() => Date.now() / 1000)
   }
 
-  configure(patch: {
-    windowSeconds?: number
-    threshold?: number
-    cooldownSeconds?: number
-  }): void {
-    if (typeof patch.windowSeconds === 'number' && Number.isFinite(patch.windowSeconds) && patch.windowSeconds > 0) {
+  configure(patch: { windowSeconds?: number; threshold?: number; cooldownSeconds?: number }): void {
+    if (
+      typeof patch.windowSeconds === 'number' &&
+      Number.isFinite(patch.windowSeconds) &&
+      patch.windowSeconds > 0
+    ) {
       this.windowSeconds = patch.windowSeconds
     }
-    if (typeof patch.threshold === 'number' && Number.isFinite(patch.threshold) && patch.threshold >= 1) {
+    if (
+      typeof patch.threshold === 'number' &&
+      Number.isFinite(patch.threshold) &&
+      patch.threshold >= 1
+    ) {
       this.threshold = Math.trunc(patch.threshold)
     }
     if (

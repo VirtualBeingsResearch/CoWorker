@@ -79,7 +79,8 @@ function resolveProviderAlias(type: string, explicitBaseUrl?: string): AliasReso
   const cleanExplicitUrl = explicitBaseUrl?.trim().replace(/\/+$/, '') || ''
 
   if (normalized === 'zhipu') {
-    const defaultBaseUrl = DEFAULT_PROVIDER_BASE_URLS['zhipu'] || 'https://open.bigmodel.cn/api/paas/v4'
+    const defaultBaseUrl =
+      DEFAULT_PROVIDER_BASE_URLS['zhipu'] || 'https://open.bigmodel.cn/api/paas/v4'
     return {
       catalogProviderId: 'zai',
       forceBaseUrl: cleanExplicitUrl || defaultBaseUrl,
@@ -256,7 +257,11 @@ function describeProviderType(
   const catalogId = ALIAS_CATALOG_PROVIDER[type] ?? type
   const builtin = BUILTIN_PROVIDERS_BY_ID.get(catalogId)
   const catalogModels = builtin ? [...builtin.getModels()] : []
-  if (category !== 'generic' && catalogModels.length === 0 && !PROVIDER_CURATED_DEFAULT_MODELS[type]) {
+  if (
+    category !== 'generic' &&
+    catalogModels.length === 0 &&
+    !PROVIDER_CURATED_DEFAULT_MODELS[type]
+  ) {
     return null
   }
   const modelIds = [...new Set(catalogModels.map((m) => m.id))].sort()
@@ -264,7 +269,9 @@ function describeProviderType(
   const resolution = resolveProviderAlias(type)
   const curated = PROVIDER_CURATED_DEFAULT_MODELS[type] ?? ''
   const defaultModel =
-    curated && (modelIds.length === 0 || modelIds.includes(curated)) ? curated : (modelIds[0] ?? curated)
+    curated && (modelIds.length === 0 || modelIds.includes(curated))
+      ? curated
+      : (modelIds[0] ?? curated)
   const genericApi =
     type === 'anthropic_compatible'
       ? 'anthropic-messages'
@@ -387,7 +394,11 @@ function replaceSentinelsDeep(node: unknown, replacements: Map<string, unknown>)
   }
   if (node && typeof node === 'object') {
     const rec = node as Record<string, unknown>
-    if (rec['type'] === 'text' && typeof rec['text'] === 'string' && replacements.has(rec['text'])) {
+    if (
+      rec['type'] === 'text' &&
+      typeof rec['text'] === 'string' &&
+      replacements.has(rec['text'])
+    ) {
       return replacements.get(rec['text'])
     }
     const out: Record<string, unknown> = {}
@@ -478,7 +489,10 @@ export class PiAIProvider implements LLMProvider {
           }),
         },
       },
-      models: catalogModels.length > 0 ? catalogModels : [this.buildSyntheticModel(this.defaultModel || 'default')],
+      models:
+        catalogModels.length > 0
+          ? catalogModels
+          : [this.buildSyntheticModel(this.defaultModel || 'default')],
       api: {
         'openai-completions': wrapStreams(openAICompletionsApi()),
         'openai-responses': wrapStreams(openAIResponsesApi()),
@@ -520,9 +534,21 @@ export class PiAIProvider implements LLMProvider {
     if (!key) return
     const prev = this.declaredCapabilities.get(key) ?? {}
     this.declaredCapabilities.set(key, {
-      ...(caps.tools !== undefined ? { tools: Boolean(caps.tools) } : prev.tools !== undefined ? { tools: prev.tools } : {}),
-      ...(caps.vision !== undefined ? { vision: Boolean(caps.vision) } : prev.vision !== undefined ? { vision: prev.vision } : {}),
-      ...(caps.video !== undefined ? { video: Boolean(caps.video) } : prev.video !== undefined ? { video: prev.video } : {}),
+      ...(caps.tools !== undefined
+        ? { tools: Boolean(caps.tools) }
+        : prev.tools !== undefined
+          ? { tools: prev.tools }
+          : {}),
+      ...(caps.vision !== undefined
+        ? { vision: Boolean(caps.vision) }
+        : prev.vision !== undefined
+          ? { vision: prev.vision }
+          : {}),
+      ...(caps.video !== undefined
+        ? { video: Boolean(caps.video) }
+        : prev.video !== undefined
+          ? { video: prev.video }
+          : {}),
     })
   }
 
@@ -731,7 +757,9 @@ export class PiAIProvider implements LLMProvider {
           } else {
             const filename = String(block['_filename'] ?? tr('attachment_fallback.document_name'))
             const savedPath = String(block['_saved_path'] ?? '')
-            const saved = savedPath ? tr('attachment_fallback.document_saved', { path: savedPath }) : ''
+            const saved = savedPath
+              ? tr('attachment_fallback.document_saved', { path: savedPath })
+              : ''
             blocks.push({
               type: 'text',
               text: tr('attachment_fallback.pdf', {
@@ -855,7 +883,10 @@ export class PiAIProvider implements LLMProvider {
     return { piMessages, payloadReplacements }
   }
 
-  private resolveThinkingLevel(requestEffort: string | null | undefined, model: Model<Api>): ThinkingLevel | undefined {
+  private resolveThinkingLevel(
+    requestEffort: string | null | undefined,
+    model: Model<Api>,
+  ): ThinkingLevel | undefined {
     const effort = requestEffort?.trim().toLowerCase() || ''
     if (effort === 'none' || effort === 'off') {
       return undefined
@@ -941,7 +972,9 @@ export class PiAIProvider implements LLMProvider {
       } else if (block.type === 'toolCall') {
         const args = block.argumentsError
           ? { __parse_error__: block.argumentsError }
-          : block.arguments && typeof block.arguments === 'object' && !Array.isArray(block.arguments)
+          : block.arguments &&
+              typeof block.arguments === 'object' &&
+              !Array.isArray(block.arguments)
             ? (block.arguments as Record<string, unknown>)
             : {}
         toolCalls.push({
@@ -967,11 +1000,7 @@ export class PiAIProvider implements LLMProvider {
       content: textParts.join(''),
       toolCalls,
       stopReason:
-        toolCalls.length > 0
-          ? 'tool_use'
-          : res.stopReason === 'length'
-            ? 'max_tokens'
-            : 'end_turn',
+        toolCalls.length > 0 ? 'tool_use' : res.stopReason === 'length' ? 'max_tokens' : 'end_turn',
       model: res.responseModel || res.model || modelId,
       provider: this.name,
       usage,

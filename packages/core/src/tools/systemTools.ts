@@ -67,7 +67,9 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
         for (const item of items) {
           const tokens = Math.max(1, Math.ceil(item.content.length / 4))
           totalTokens += tokens
-          const source = item.file_path ? tr('tool_result.pin.source', { path: item.file_path }) : ''
+          const source = item.file_path
+            ? tr('tool_result.pin.source', { path: item.file_path })
+            : ''
           const suffix = item.system_managed ? tr('tool_result.pin.system_suffix') : ''
           lines.push(
             tr('tool_result.pin.list_item', {
@@ -94,7 +96,9 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
         if (!content && filePath) {
           const resolved = path.resolve(filePath)
           if (!existsSync(resolved)) {
-            throw new Error(tr('tool_result.pin.read_failed', { error: `File not found: ${filePath}` }))
+            throw new Error(
+              tr('tool_result.pin.read_failed', { error: `File not found: ${filePath}` }),
+            )
           }
           content = readFileSync(resolved, 'utf8')
         }
@@ -317,7 +321,11 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       if (!skills) throw new Error(`Skill loader not configured`)
       const asset = skills.get(name) ?? skills.loadAll().find((s) => s.name === name)
       if (!asset) {
-        const avail = skills.list().map((s) => s.name).join(', ') || '(none)'
+        const avail =
+          skills
+            .list()
+            .map((s) => s.name)
+            .join(', ') || '(none)'
         throw new Error(`Skill '${name}' not found. Available: ${avail}`)
       }
       return asset.body

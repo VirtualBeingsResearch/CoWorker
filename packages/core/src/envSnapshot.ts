@@ -68,7 +68,13 @@ export function diffEnvSnapshot(
   for (const [key, labelKey] of ENV_LABELS) {
     const ov = oldSnap[key]
     const nv = newSnap[key]
-    if (ov !== undefined && ov !== null && nv !== undefined && nv !== null && String(ov) !== String(nv)) {
+    if (
+      ov !== undefined &&
+      ov !== null &&
+      nv !== undefined &&
+      nv !== null &&
+      String(ov) !== String(nv)
+    ) {
       changes.push(
         tr('startup.env_item', {
           label: tr(labelKey),

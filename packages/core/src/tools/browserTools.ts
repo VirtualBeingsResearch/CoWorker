@@ -19,7 +19,10 @@ export interface BrowserLocator {
 
 export interface BrowserPage {
   readonly url: string
-  goto(url: string, options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number }): Promise<unknown>
+  goto(
+    url: string,
+    options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number },
+  ): Promise<unknown>
   title(): Promise<string>
   screenshot(options?: { path?: string; fullPage?: boolean }): Promise<Buffer>
   locator(selector: string): BrowserLocator
@@ -246,7 +249,11 @@ function sanitizeScreenshotFilename(raw: string, fallbackName: string): string {
   return cleaned.toLowerCase().endsWith('.png') ? cleaned : `${cleaned}.png`
 }
 
-async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T> {
+async function runWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => Error,
+): Promise<T> {
   let timer: NodeJS.Timeout | null = null
   try {
     return await Promise.race([
@@ -278,13 +285,32 @@ export function createBrowserTools(store: BrowserSessionStore): Tool[] {
             description: '是否无头模式（默认 true）',
             default: true,
           },
-          viewport_width: { type: 'integer', description: '窗口宽度（像素，默认 1280）', default: 1280 },
-          viewport_height: { type: 'integer', description: '窗口高度（像素，默认 720）', default: 720 },
-          timeout_ms: { type: 'integer', description: '页面加载超时毫秒数（默认 30000）', default: 30000 },
+          viewport_width: {
+            type: 'integer',
+            description: '窗口宽度（像素，默认 1280）',
+            default: 1280,
+          },
+          viewport_height: {
+            type: 'integer',
+            description: '窗口高度（像素，默认 720）',
+            default: 720,
+          },
+          timeout_ms: {
+            type: 'integer',
+            description: '页面加载超时毫秒数（默认 30000）',
+            default: 30000,
+          },
           locale: { type: 'string', description: '浏览器语言区域，如 zh-CN、en-US' },
-          timezone_id: { type: 'string', description: '时区 ID，如 Asia/Shanghai、America/New_York' },
+          timezone_id: {
+            type: 'string',
+            description: '时区 ID，如 Asia/Shanghai、America/New_York',
+          },
           user_agent: { type: 'string', description: '自定义 User-Agent 字符串' },
-          ignore_https_errors: { type: 'boolean', description: '是否忽略 HTTPS 证书错误（默认 false）', default: false },
+          ignore_https_errors: {
+            type: 'boolean',
+            description: '是否忽略 HTTPS 证书错误（默认 false）',
+            default: false,
+          },
           extra_http_headers: { type: 'object', description: '附加到每个请求的 HTTP 头' },
           cookies: {
             type: 'array',
@@ -370,9 +396,23 @@ export function createBrowserTools(store: BrowserSessionStore): Tool[] {
           session_id: { type: 'string', description: 'browser_open 返回的 session_id' },
           action: {
             type: 'string',
-            enum: ['click', 'type', 'fill', 'select', 'hover', 'press_key', 'navigate', 'scroll', 'wait', 'evaluate'],
+            enum: [
+              'click',
+              'type',
+              'fill',
+              'select',
+              'hover',
+              'press_key',
+              'navigate',
+              'scroll',
+              'wait',
+              'evaluate',
+            ],
           },
-          selector: { type: 'string', description: '目标元素选择器（navigate 操作时也可填写 URL）' },
+          selector: {
+            type: 'string',
+            description: '目标元素选择器（navigate 操作时也可填写 URL）',
+          },
           value: { type: 'string', description: '输入文本 / 选项值 / 按键名 / 滚动方向' },
           url: { type: 'string', description: 'navigate 目标 URL' },
           script: { type: 'string', description: 'evaluate 执行的 JS 代码' },

@@ -1,5 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -23,11 +30,10 @@ import {
   type WeixinChannelManager,
 } from '@coworker/channels'
 import type { WireMessage } from '@coworker/contracts'
+import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
 import {
-  AgentRuntime,
   type AlarmStore,
   type BubbleManager,
-  CommunicationTokenRegistry,
   Identity,
   type IncomingAttachment,
   InteractionLogStore,
@@ -64,11 +70,7 @@ import {
 import { createOpenAICompatRouter } from './openaiCompat.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
-import {
-  RegistrationActiveError,
-  RegistrationNotFoundError,
-  StreamHub,
-} from './streamHub.js'
+import { RegistrationActiveError, RegistrationNotFoundError, StreamHub } from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
 
@@ -228,7 +230,9 @@ export function createApp(options: ServerAppOptions): Hono {
     )
   }
 
-  function requireCommunicationAuth(authHeader: string | undefined): { ok: true } | { ok: false; status: 401 | 503; detail: string } {
+  function requireCommunicationAuth(
+    authHeader: string | undefined,
+  ): { ok: true } | { ok: false; status: 401 | 503; detail: string } {
     const res = tokens.resolveTokenName(authHeader)
     if (res.ok) return { ok: true }
     if (res.status === 503) {
@@ -361,8 +365,8 @@ export function createApp(options: ServerAppOptions): Hono {
     const message = parsed.data
     const isDesktop =
       message.sender_id.startsWith('coworker-desktop:') ||
-      message.message_id !== undefined && message.message_id !== null ||
-      message.type !== undefined && message.type !== null
+      (message.message_id !== undefined && message.message_id !== null) ||
+      (message.type !== undefined && message.type !== null)
 
     if (isDesktop || tokens.isExplicit) {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
@@ -420,7 +424,10 @@ export function createApp(options: ServerAppOptions): Hono {
           duplicate: true,
         })
       }
-    } else if (options.channels && !options.channels.access.allows('rest', 'inbound', message.sender_id)) {
+    } else if (
+      options.channels &&
+      !options.channels.access.allows('rest', 'inbound', message.sender_id)
+    ) {
       trafficStore?.record({
         direction: 'inbound',
         channel: 'rest',
@@ -593,7 +600,7 @@ export function createApp(options: ServerAppOptions): Hono {
     const rawMax =
       rawBody && typeof rawBody['max_leaves'] === 'number'
         ? rawBody['max_leaves']
-        : config.memory.treeBackfillMaxLeaves ?? 64
+        : (config.memory.treeBackfillMaxLeaves ?? 64)
     const maxLeaves = Number.isFinite(rawMax) ? Math.max(1, Math.min(512, Math.trunc(rawMax))) : 64
     if (runtime.shortTerm.backfillProgress.running) {
       return c.json({ detail: tr('api.backfill.already_running') }, 409)
@@ -662,7 +669,12 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     const body = rawBody as Record<string, unknown>
     const filename = typeof body['filename'] === 'string' ? body['filename'].trim() : ''
-    const mode = body['mode'] === 'summarize' ? 'summarize' : body['mode'] === undefined || body['mode'] === 'full' ? 'full' : null
+    const mode =
+      body['mode'] === 'summarize'
+        ? 'summarize'
+        : body['mode'] === undefined || body['mode'] === 'full'
+          ? 'full'
+          : null
     if (!filename || mode === null) {
       return c.json({ detail: 'filename and valid mode are required' }, 422)
     }
@@ -671,9 +683,7 @@ export function createApp(options: ServerAppOptions): Hono {
       return c.json(
         {
           detail:
-            resolved.status === 400
-              ? tr('api.backup.invalid_filename')
-              : tr('api.backup.missing'),
+            resolved.status === 400 ? tr('api.backup.invalid_filename') : tr('api.backup.missing'),
         },
         resolved.status,
       )
@@ -1003,7 +1013,10 @@ export function createApp(options: ServerAppOptions): Hono {
     return { ok: true }
   }
 
-  function desktopStoreErrorResponse(err: unknown): { status: 400 | 404 | 409 | 422; detail: string } {
+  function desktopStoreErrorResponse(err: unknown): {
+    status: 400 | 404 | 409 | 422
+    detail: string
+  } {
     if (err instanceof ReleaseNotFoundError) return { status: 404, detail: err.message }
     if (err instanceof ReleaseExistsError) return { status: 409, detail: err.message }
     if (err instanceof UnsafePathError) return { status: 400, detail: err.message }
@@ -1014,7 +1027,11 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   }
 
-  function desktopAssetUrl(c: { req: { url: string; header: (k: string) => string | undefined } }, version: string, filename: string): string {
+  function desktopAssetUrl(
+    c: { req: { url: string; header: (k: string) => string | undefined } },
+    version: string,
+    filename: string,
+  ): string {
     const parsed = new URL(c.req.url)
     const fwdProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim()
     const fwdHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim()
@@ -1324,7 +1341,11 @@ export function createApp(options: ServerAppOptions): Hono {
 
   app.get('/api/desktop-updates/:target/:arch/:current_version', async (c) => {
     const latest = await desktopReleaseStore.readLatest().catch(() => null)
-    if (!latest || !latest.version || !isNewerVersion(latest.version, c.req.param('current_version'))) {
+    if (
+      !latest ||
+      !latest.version ||
+      !isNewerVersion(latest.version, c.req.param('current_version'))
+    ) {
       return new Response(null, { status: 204 })
     }
     const platform = `${c.req.param('target')}-${c.req.param('arch')}`

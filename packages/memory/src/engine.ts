@@ -239,7 +239,10 @@ export class MemoryEngine {
     }
   }
 
-  async search(input: Partial<MemoryQuery> & { query: string }, signal?: AbortSignal): Promise<MemoryRecord[]> {
+  async search(
+    input: Partial<MemoryQuery> & { query: string },
+    signal?: AbortSignal,
+  ): Promise<MemoryRecord[]> {
     const parsed = MemoryQuerySchema.parse({
       user_id: this.defaultUserId,
       ...input,
@@ -276,11 +279,7 @@ export class MemoryEngine {
     return updated
   }
 
-  async associateTags(
-    id: string,
-    tags: string[],
-    signal?: AbortSignal,
-  ): Promise<string[] | null> {
+  async associateTags(id: string, tags: string[], signal?: AbortSignal): Promise<string[] | null> {
     const existing = await this.store.get(id)
     if (!existing) return null
     const merged = normalizeTags([...existing.tags, ...tags])

@@ -88,7 +88,9 @@ export function parseSemVer(value: string): ParsedSemVer {
   }
   const m = SEMVER_RE.exec(value)
   if (!m) {
-    throw new InvalidReleaseDataError(`invalid Semantic Version 2.0 value: ${JSON.stringify(value)}`)
+    throw new InvalidReleaseDataError(
+      `invalid Semantic Version 2.0 value: ${JSON.stringify(value)}`,
+    )
   }
   const major = Number(m[2])
   const minor = Number(m[3])
@@ -157,7 +159,12 @@ export interface CanonicalAssetSpec {
 }
 
 export const CANONICAL_ASSET_SPECS: readonly CanonicalAssetSpec[] = [
-  { suffix: '_x64-setup.exe', platform: 'windows-x86_64', kind: 'updater', signatureSuffix: '_x64-setup.exe.sig' },
+  {
+    suffix: '_x64-setup.exe',
+    platform: 'windows-x86_64',
+    kind: 'updater',
+    signatureSuffix: '_x64-setup.exe.sig',
+  },
   { suffix: '_aarch64.dmg', platform: 'darwin-aarch64', kind: 'installer' },
   {
     suffix: '_aarch64.app.tar.gz',
@@ -185,7 +192,10 @@ export function canonicalAssetFilename(spec: CanonicalAssetSpec, version: string
   return `${PRODUCT_NAME}_${normalizeVersion(version)}${spec.suffix}`
 }
 
-export function canonicalSignatureFilename(spec: CanonicalAssetSpec, version: string): string | null {
+export function canonicalSignatureFilename(
+  spec: CanonicalAssetSpec,
+  version: string,
+): string | null {
   if (!spec.signatureSuffix) return null
   return `${PRODUCT_NAME}_${normalizeVersion(version)}${spec.signatureSuffix}`
 }
@@ -208,7 +218,11 @@ export function validateFilename(filename: string): string {
   if (filename !== path.basename(filename) || filename.includes('/') || filename.includes('\\')) {
     throw new UnsafePathError('asset filename must be a single path component')
   }
-  if (filename === '.' || filename === '..' || filename.replace(/^[ .]+|[ .]+$/g, '') !== filename) {
+  if (
+    filename === '.' ||
+    filename === '..' ||
+    filename.replace(/^[ .]+|[ .]+$/g, '') !== filename
+  ) {
     throw new UnsafePathError('asset filename has unsafe leading or trailing characters')
   }
   if (!SAFE_FILENAME_RE.test(filename)) {
@@ -218,7 +232,12 @@ export function validateFilename(filename: string): string {
 }
 
 export function sanitizeFilename(filename: string): string {
-  const leaf = filename.replace(/\\/g, '/').split('/').pop()?.replace(/^[ .]+|[ .]+$/g, '') ?? ''
+  const leaf =
+    filename
+      .replace(/\\/g, '/')
+      .split('/')
+      .pop()
+      ?.replace(/^[ .]+|[ .]+$/g, '') ?? ''
   const safe = leaf.replace(SANITIZE_FILENAME_RE, '-').replace(/^[ .-]+|[ .-]+$/g, '')
   if (!safe) throw new UnsafePathError('asset filename must not be empty')
   return validateFilename(safe)
@@ -251,11 +270,13 @@ export function parseSha256Sums(
   version: string,
   expectedNames?: Set<string>,
 ): Record<string, string> {
-  const expected = expectedNames ?? (() => {
-    const s = canonicalAssetNames(version)
-    s.delete(CHECKSUM_FILENAME)
-    return s
-  })()
+  const expected =
+    expectedNames ??
+    (() => {
+      const s = canonicalAssetNames(version)
+      s.delete(CHECKSUM_FILENAME)
+      return s
+    })()
   if (!content.endsWith('\n')) {
     throw new InvalidReleaseDataError('SHA256SUMS.txt must end with a newline')
   }
@@ -265,7 +286,9 @@ export function parseSha256Sums(
     const line = lines[i]!
     const sepIdx = line.indexOf('  ')
     if (sepIdx < 0) {
-      throw new InvalidReleaseDataError(`invalid SHA256SUMS.txt line ${i + 1}: expected two-space separator`)
+      throw new InvalidReleaseDataError(
+        `invalid SHA256SUMS.txt line ${i + 1}: expected two-space separator`,
+      )
     }
     const digest = line.slice(0, sepIdx)
     const filename = line.slice(sepIdx + 2)
@@ -281,7 +304,9 @@ export function parseSha256Sums(
     checksums[filename] = digest.toLowerCase()
   }
   const missing = [...expected].filter((name) => !(name in checksums)).sort()
-  const unexpected = Object.keys(checksums).filter((name) => !expected.has(name)).sort()
+  const unexpected = Object.keys(checksums)
+    .filter((name) => !expected.has(name))
+    .sort()
   if (missing.length > 0 || unexpected.length > 0) {
     const details: string[] = []
     if (missing.length > 0) details.push(`missing: ${missing.join(', ')}`)
@@ -294,7 +319,10 @@ export function parseSha256Sums(
 function atomicWriteBytes(filePath: string, content: Uint8Array): void {
   const dir = path.dirname(filePath)
   mkdirSync(dir, { recursive: true })
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${randomBytes(6).toString('hex')}.tmp`)
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${randomBytes(6).toString('hex')}.tmp`,
+  )
   try {
     writeFileSync(tmpPath, content)
     renameSync(tmpPath, filePath)
@@ -596,7 +624,9 @@ export class DesktopReleaseStore {
   }
 
   async readRelease(version: string): Promise<DesktopReleaseRecord> {
-    return await this.withLock(() => readJsonObject(this.releasePath(version)) as DesktopReleaseRecord)
+    return await this.withLock(
+      () => readJsonObject(this.releasePath(version)) as DesktopReleaseRecord,
+    )
   }
 
   async readReleaseOrNone(version: string): Promise<DesktopReleaseRecord | null> {
@@ -654,7 +684,10 @@ export class DesktopReleaseStore {
       atomicWriteBytes(dest, opts.content)
       const collectionName = opts.kind === 'updater' ? 'platforms' : 'installers'
       const rawCollection = release[collectionName]
-      if (rawCollection !== undefined && (!rawCollection || typeof rawCollection !== 'object' || Array.isArray(rawCollection))) {
+      if (
+        rawCollection !== undefined &&
+        (!rawCollection || typeof rawCollection !== 'object' || Array.isArray(rawCollection))
+      ) {
         throw new InvalidReleaseDataError(`${collectionName} must be an object`)
       }
       const collection = (rawCollection ?? {}) as Record<string, DesktopAssetRecord>
@@ -828,10 +861,8 @@ export class DesktopReleaseStore {
       notes: String(release['notes'] ?? ''),
       pub_date: String(release['pub_date'] ?? now),
       published: false,
-      platforms:
-        (release['platforms'] as Record<string, DesktopAssetRecord> | undefined) ?? {},
-      installers:
-        (release['installers'] as Record<string, DesktopAssetRecord> | undefined) ?? {},
+      platforms: (release['platforms'] as Record<string, DesktopAssetRecord> | undefined) ?? {},
+      installers: (release['installers'] as Record<string, DesktopAssetRecord> | undefined) ?? {},
       created_at: String(release['created_at'] ?? now),
       updated_at: now,
     }
@@ -950,7 +981,9 @@ export function parseDesktopUpdatesConfig(
       const s = asRec(rawSrc)
       const id = String(s['id'] ?? '').trim()
       const name = String(s['name'] ?? '').trim()
-      const type = String(s['type'] ?? 'github').trim().toLowerCase()
+      const type = String(s['type'] ?? 'github')
+        .trim()
+        .toLowerCase()
       const token = typeof s['token'] === 'string' ? s['token'].trim() : ''
       const includePrereleases = Boolean(s['include_prereleases'])
       const autoPublish = Boolean(s['auto_publish'])
@@ -960,7 +993,9 @@ export function parseDesktopUpdatesConfig(
           id,
           name: name || 'Coworker Feed',
           type: 'coworker',
-          base_url: String(s['base_url'] ?? '').trim().replace(/\/+$/, ''),
+          base_url: String(s['base_url'] ?? '')
+            .trim()
+            .replace(/\/+$/, ''),
           token,
           include_prereleases: includePrereleases,
           auto_publish: autoPublish,
@@ -971,8 +1006,9 @@ export function parseDesktopUpdatesConfig(
           name: name || 'GitHub Releases',
           type: 'github',
           api_base_url:
-            String(s['api_base_url'] ?? 'https://api.github.com').trim().replace(/\/+$/, '') ||
-            'https://api.github.com',
+            String(s['api_base_url'] ?? 'https://api.github.com')
+              .trim()
+              .replace(/\/+$/, '') || 'https://api.github.com',
           repository: String(s['repository'] ?? '').trim(),
           token,
           include_drafts: Boolean(s['include_drafts']),
@@ -1295,11 +1331,15 @@ async function downloadVerifiedFile(
         size += value.byteLength
         if (size > opts.maxAssetBytes) {
           await reader.cancel().catch(() => {})
-          throw new InvalidReleaseDataError(`asset exceeds size limit while downloading: ${opts.name}`)
+          throw new InvalidReleaseDataError(
+            `asset exceeds size limit while downloading: ${opts.name}`,
+          )
         }
         if (opts.runBytesBefore + size > opts.maxRunBytes) {
           await reader.cancel().catch(() => {})
-          throw new InvalidReleaseDataError('release exceeds configured run limit while downloading')
+          throw new InvalidReleaseDataError(
+            'release exceeds configured run limit while downloading',
+          )
         }
         hash.update(value)
         chunks.push(value)
@@ -1415,7 +1455,13 @@ export class GitHubReleaseSource implements ReleaseSource {
     const responseEtag = res.headers.get('etag') || etag
     if (res.status === 304) {
       await res.body?.cancel().catch(() => {})
-      return { releases: [], etag: responseEtag, not_modified: true, rate_limit: rateLimit, skipped: [] }
+      return {
+        releases: [],
+        etag: responseEtag,
+        not_modified: true,
+        rate_limit: rateLimit,
+        skipped: [],
+      }
     }
     const ok = res.status >= 200 && res.status < 300
     const body = await readLimitedBytes(
@@ -1552,7 +1598,9 @@ export class GitHubReleaseSource implements ReleaseSource {
     }
     const totalDeclared = assetList.reduce((acc, a) => acc + a.size, 0)
     if (totalDeclared > this.maxRunBytes) {
-      throw new InvalidReleaseDataError(`release exceeds configured run limit: ${totalDeclared} bytes`)
+      throw new InvalidReleaseDataError(
+        `release exceeds configured run limit: ${totalDeclared} bytes`,
+      )
     }
     const oversized = assetList.find((a) => a.size > this.maxAssetBytes)
     if (oversized) {
@@ -1562,9 +1610,13 @@ export class GitHubReleaseSource implements ReleaseSource {
     if (checksumAsset && checksumAsset.size > CHECKSUM_MAX_BYTES) {
       throw new InvalidReleaseDataError('SHA256SUMS.txt exceeds the checksum size limit')
     }
-    const oversizedSig = assetList.find((a) => a.name.endsWith('.sig') && a.size > SIGNATURE_MAX_BYTES)
+    const oversizedSig = assetList.find(
+      (a) => a.name.endsWith('.sig') && a.size > SIGNATURE_MAX_BYTES,
+    )
     if (oversizedSig) {
-      throw new InvalidReleaseDataError(`signature exceeds the signature size limit: ${oversizedSig.name}`)
+      throw new InvalidReleaseDataError(
+        `signature exceeds the signature size limit: ${oversizedSig.name}`,
+      )
     }
 
     let downloaded = 0
@@ -1608,7 +1660,11 @@ export class GitHubReleaseSource implements ReleaseSource {
       const checksumContent = readFileSync(staging.assetPath(CHECKSUM_FILENAME), 'utf8')
       const expectedSet = new Set(Object.keys(release.assets))
       expectedSet.delete(CHECKSUM_FILENAME)
-      manifestChecksums = parseSha256Sums(checksumContent, release.version.rawNormalized, expectedSet)
+      manifestChecksums = parseSha256Sums(
+        checksumContent,
+        release.version.rawNormalized,
+        expectedSet,
+      )
     }
 
     const restNames = Object.keys(release.assets)
@@ -1723,7 +1779,10 @@ export class CoworkerReleaseSource implements ReleaseSource {
   async fetchReleases(etag: string | null, signal?: AbortSignal): Promise<ReleasePage> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (etag) headers['If-None-Match'] = etag
-    const url = new URL('api/desktop-updates/feed/v1/releases?limit=20', `${this.baseUrl}/`).toString()
+    const url = new URL(
+      'api/desktop-updates/feed/v1/releases?limit=20',
+      `${this.baseUrl}/`,
+    ).toString()
     const res = await openUpstreamStream(url, {
       headers,
       token: this.spec.token,
@@ -1733,7 +1792,13 @@ export class CoworkerReleaseSource implements ReleaseSource {
     const responseEtag = res.headers.get('etag') || etag
     if (res.status === 304) {
       await res.body?.cancel().catch(() => {})
-      return { releases: [], etag: responseEtag, not_modified: true, rate_limit: emptyRateLimit(), skipped: [] }
+      return {
+        releases: [],
+        etag: responseEtag,
+        not_modified: true,
+        rate_limit: emptyRateLimit(),
+        skipped: [],
+      }
     }
     const ok = res.status >= 200 && res.status < 300
     const body = await readLimitedBytes(
@@ -1788,7 +1853,13 @@ export class CoworkerReleaseSource implements ReleaseSource {
         assets: {},
       })
     }
-    return { releases, etag: responseEtag, not_modified: false, rate_limit: emptyRateLimit(), skipped }
+    return {
+      releases,
+      etag: responseEtag,
+      not_modified: false,
+      rate_limit: emptyRateLimit(),
+      skipped,
+    }
   }
 
   fingerprintRelease(): string | null {
@@ -1811,10 +1882,15 @@ export class CoworkerReleaseSource implements ReleaseSource {
       signal: opts.signal,
     })
     const mOk = manifestRes.status >= 200 && manifestRes.status < 300
-    const mBody = await readLimitedBytes(manifestRes, mOk ? MANIFEST_MAX_BYTES : ERROR_RESPONSE_MAX_BYTES, !mOk)
+    const mBody = await readLimitedBytes(
+      manifestRes,
+      mOk ? MANIFEST_MAX_BYTES : ERROR_RESPONSE_MAX_BYTES,
+      !mOk,
+    )
     if (!mOk) throw new Error(errorMessageFromResponse(manifestRes, mBody))
     const manifest = asRec(JSON.parse(Buffer.from(mBody).toString('utf8')))
-    if (manifest['schema_version'] !== 1) throw new Error('unsupported Coworker manifest schema version')
+    if (manifest['schema_version'] !== 1)
+      throw new Error('unsupported Coworker manifest schema version')
     const item = asRec(manifest['release'])
     if (String(item['version'] ?? '') !== release.version.rawNormalized) {
       throw new InvalidReleaseDataError('Coworker manifest version does not match feed list')
@@ -1822,7 +1898,9 @@ export class CoworkerReleaseSource implements ReleaseSource {
     const rawAssets = Array.isArray(item['assets']) ? item['assets'].map(asRec) : []
     const totalDeclared = rawAssets.reduce((acc, a) => acc + Number(a['size'] ?? 0), 0)
     if (totalDeclared > this.maxRunBytes) {
-      throw new InvalidReleaseDataError(`release exceeds configured run limit: ${totalDeclared} bytes`)
+      throw new InvalidReleaseDataError(
+        `release exceeds configured run limit: ${totalDeclared} bytes`,
+      )
     }
 
     const seen = new Set<string>()
@@ -1841,12 +1919,17 @@ export class CoworkerReleaseSource implements ReleaseSource {
       const sig = String(a['signature'] ?? '').trim()
       const downloadUrl = new URL(String(a['download_url'] ?? ''), `${this.baseUrl}/`).toString()
       const key = `${kind}:${platform}`
-      if (seen.has(key)) throw new InvalidReleaseDataError(`duplicate Coworker feed asset for ${platform}/${kind}`)
+      if (seen.has(key))
+        throw new InvalidReleaseDataError(`duplicate Coworker feed asset for ${platform}/${kind}`)
       seen.add(key)
-      if (kind !== 'updater' && kind !== 'installer') throw new InvalidReleaseDataError('asset kind must be updater or installer')
-      if (!SHA256_RE.test(sha256)) throw new InvalidReleaseDataError('sha256 must be a hex SHA-256 digest')
-      if (kind === 'updater' && !sig) throw new InvalidReleaseDataError(`updater signature is missing for ${platform}`)
-      if (size > this.maxAssetBytes) throw new InvalidReleaseDataError(`asset exceeds configured size limit: ${file}`)
+      if (kind !== 'updater' && kind !== 'installer')
+        throw new InvalidReleaseDataError('asset kind must be updater or installer')
+      if (!SHA256_RE.test(sha256))
+        throw new InvalidReleaseDataError('sha256 must be a hex SHA-256 digest')
+      if (kind === 'updater' && !sig)
+        throw new InvalidReleaseDataError(`updater signature is missing for ${platform}`)
+      if (size > this.maxAssetBytes)
+        throw new InvalidReleaseDataError(`asset exceeds configured size limit: ${file}`)
 
       await opts.onProgress?.({
         phase: 'downloading',
@@ -2303,7 +2386,8 @@ export class DesktopUpdateSyncService {
       }
       const version = candidate.version.rawNormalized
       for (const rel of page.releases) {
-        if (rel !== candidate) skipped.push(`${rel.version.rawNormalized}: lower-priority eligible release`)
+        if (rel !== candidate)
+          skipped.push(`${rel.version.rawNormalized}: lower-priority eligible release`)
       }
       running = { ...running, phase: 'selecting', version }
       this.activeStatus = running
@@ -2313,7 +2397,17 @@ export class DesktopUpdateSyncService {
       if (existing) {
         const fp = source.fingerprintRelease(candidate)
         if (fp) {
-          return await this.finishExisting(running, runId, version, existing, fp, page.etag, checked, skipped, page.rate_limit)
+          return await this.finishExisting(
+            running,
+            runId,
+            version,
+            existing,
+            fp,
+            page.etag,
+            checked,
+            skipped,
+            page.rate_limit,
+          )
         }
       }
       if (!existing && latest && latest.version) {
@@ -2352,7 +2446,17 @@ export class DesktopUpdateSyncService {
         const metaSrc = asRec(metadata['source'])
         const fp = typeof metaSrc['fingerprint'] === 'string' ? metaSrc['fingerprint'] : ''
         if (existing) {
-          return await this.finishExisting(running, runId, version, existing, fp, page.etag, checked, skipped, page.rate_limit)
+          return await this.finishExisting(
+            running,
+            runId,
+            version,
+            existing,
+            fp,
+            page.etag,
+            checked,
+            skipped,
+            page.rate_limit,
+          )
         }
         running = { ...running, phase: 'committing', asset: null }
         this.activeStatus = running
@@ -2362,7 +2466,17 @@ export class DesktopUpdateSyncService {
         } catch (err) {
           if (err instanceof ReleaseExistsError) {
             const raced = await this.store.readRelease(version)
-            return await this.finishExisting(running, runId, version, raced, fp, page.etag, checked, skipped, page.rate_limit)
+            return await this.finishExisting(
+              running,
+              runId,
+              version,
+              raced,
+              fp,
+              page.etag,
+              checked,
+              skipped,
+              page.rate_limit,
+            )
           }
           throw err
         }
@@ -2435,7 +2549,8 @@ export class DesktopUpdateSyncService {
     rateLimit: RateLimitInfo,
   ): Promise<SyncStatus> {
     const existingSrc = asRec(existing['source'])
-    const existingFp = typeof existingSrc['fingerprint'] === 'string' ? existingSrc['fingerprint'] : ''
+    const existingFp =
+      typeof existingSrc['fingerprint'] === 'string' ? existingSrc['fingerprint'] : ''
     let outcome: SyncOutcome
     let error = ''
     if (existingFp && existingFp === fingerprint) {
@@ -2486,7 +2601,9 @@ export class DesktopUpdateSyncService {
       skipped_releases: opts.skipped ?? [],
       ...(opts.etag !== undefined ? { etag: opts.etag } : {}),
       ...(opts.rateLimit !== undefined ? { rate_limit: opts.rateLimit } : {}),
-      ...(opts.outcome === 'succeeded' || opts.outcome === 'not_modified' || opts.outcome === 'no_updates'
+      ...(opts.outcome === 'succeeded' ||
+      opts.outcome === 'not_modified' ||
+      opts.outcome === 'no_updates'
         ? { last_success_at: finishedAt }
         : {}),
     }
@@ -2551,8 +2668,7 @@ export async function buildPublishedReleaseManifest(
     for (const platform of Object.keys(col).sort()) {
       const asset = col[platform]
       if (!asset || !asset.file) continue
-      const sha256 =
-        asset.sha256?.toLowerCase() || (await store.assetSha256(version, asset.file))
+      const sha256 = asset.sha256?.toLowerCase() || (await store.assetSha256(version, asset.file))
       const size = asset.size || statSync(store.assetPath(version, asset.file)).size
       assets.push({
         platform,
@@ -2614,8 +2730,8 @@ function desktopIdFromRegistration(reg: CommunicateRegistration): string {
 function compareVersionsDesc(left: string | null, right: string | null): number {
   if (left === null) return right === null ? 0 : 1
   if (right === null) return -1
-  let leftSv: ParsedSemVer | null = null
-  let rightSv: ParsedSemVer | null = null
+  let leftSv: ParsedSemVer | null
+  let rightSv: ParsedSemVer | null
   try {
     leftSv = parseSemVer(left)
   } catch {

@@ -162,13 +162,22 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
     const dispatcher = new DesktopDispatcher(new DesktopRegistry(new ShortTermMemory(), dir))
 
     expect(
-      dispatcher.route(envelope('desktop.command.result', { request_id: 'r-1', ok: true }), PARTICIPANT),
+      dispatcher.route(
+        envelope('desktop.command.result', { request_id: 'r-1', ok: true }),
+        PARTICIPANT,
+      ),
     ).toBeNull()
     expect(
-      dispatcher.route(envelope('desktop.server_request.resolved', { server_request_id: '0' }), PARTICIPANT),
+      dispatcher.route(
+        envelope('desktop.server_request.resolved', { server_request_id: '0' }),
+        PARTICIPANT,
+      ),
     ).toBeNull()
     expect(
-      dispatcher.route(envelope('desktop.command.result', { ok: true }, { protocolVersion: 99 }), PARTICIPANT),
+      dispatcher.route(
+        envelope('desktop.command.result', { ok: true }, { protocolVersion: 99 }),
+        PARTICIPANT,
+      ),
     ).toBeNull()
     expect(renderDesktopInbound({ not: 'an-envelope' }, PARTICIPANT, dispatcher)).toBeNull()
     expect(parseDesktopEnvelope({ type: 'desktop.error', protocol_version: 'bad' })).toBeNull()

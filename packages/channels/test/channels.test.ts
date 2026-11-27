@@ -54,7 +54,14 @@ describe('@coworker/channels', () => {
   it('manages multiple Telegram bots and hot-reconfigures them in TelegramChannelManager', async () => {
     const sent: Array<{ instanceId: string; chatId: number | string; text: string }> = []
     const stopped: string[] = []
-    const handlers = new Map<string, (ctx: { chat: { id: number }; from?: { id: number }; message: { text: string } }) => Promise<void> | void>()
+    const handlers = new Map<
+      string,
+      (ctx: {
+        chat: { id: number }
+        from?: { id: number }
+        message: { text: string }
+      }) => Promise<void> | void
+    >()
 
     const manager = new TelegramChannelManager({
       bots: {
@@ -104,9 +111,16 @@ describe('@coworker/channels', () => {
     const aesKey = randomBytes(32)
     const aesKeyB64 = aesKey.toString('base64').replace(/=+$/, '')
     const cipher = createCipheriv('aes-256-cbc', aesKey, aesKey.subarray(0, 16))
-    const encrypted = Buffer.concat([cipher.update(Buffer.from('wecom-media-payload')), cipher.final()])
+    const encrypted = Buffer.concat([
+      cipher.update(Buffer.from('wecom-media-payload')),
+      cipher.final(),
+    ])
     expect(decryptWeComFile(encrypted, aesKeyB64).toString('utf8')).toBe('wecom-media-payload')
-    expect(splitWeComMarkdown('a'.repeat(30), 12)).toEqual(['aaaaaaaaaaaa', 'aaaaaaaaaaaa', 'aaaaaa'])
+    expect(splitWeComMarkdown('a'.repeat(30), 12)).toEqual([
+      'aaaaaaaaaaaa',
+      'aaaaaaaaaaaa',
+      'aaaaaa',
+    ])
 
     // 2) Fake WebSocket server side for WeComChannelManager
     class FakeWS implements WeComWebSocketLike {
@@ -127,8 +141,15 @@ describe('@coworker/channels', () => {
         const headers = frame['headers'] as Record<string, unknown>
         const reqId = String(headers?.['req_id'] ?? '')
         const cmd = String(frame['cmd'] ?? '')
-        if (cmd === 'aibot_subscribe' || cmd === 'aibot_respond_msg' || cmd === 'aibot_send_msg' || cmd === 'ping') {
-          this.emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, errmsg: 'ok' }) })
+        if (
+          cmd === 'aibot_subscribe' ||
+          cmd === 'aibot_respond_msg' ||
+          cmd === 'aibot_send_msg' ||
+          cmd === 'ping'
+        ) {
+          this.emit('message', {
+            data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, errmsg: 'ok' }),
+          })
         }
       }
       close(code = 1000, reason = ''): void {
@@ -155,13 +176,22 @@ describe('@coworker/channels', () => {
       const inbound: Array<{ pid: string; conv: string | null; text: string }> = []
       const ac = new AbortController()
       await mgr.start((msg) => {
-        inbound.push({ pid: msg.participant_id, conv: msg.conversation_id ?? null, text: msg.content })
+        inbound.push({
+          pid: msg.participant_id,
+          conv: msg.conversation_id ?? null,
+          text: msg.content,
+        })
       }, ac.signal)
 
       const ws1 = sockets.get('corp1')!
       ws1.emit('open', {})
       expect(ws1.sentFrames[0]?.['cmd']).toBe('aibot_subscribe')
-      expect(mgr.status().details).toMatchObject({ accounts: 1, active: 1, authenticated: 1, instances: ['corp1'] })
+      expect(mgr.status().details).toMatchObject({
+        accounts: 1,
+        active: 1,
+        authenticated: 1,
+        instances: ['corp1'],
+      })
 
       // Simulate single inbound frame
       ws1.emit('message', {
@@ -178,7 +208,9 @@ describe('@coworker/channels', () => {
         }),
       })
       await new Promise((r) => setTimeout(r, 20))
-      expect(inbound).toEqual([{ pid: 'wecom:corp1:single:zhangsan', conv: null, text: '你好企微' }])
+      expect(inbound).toEqual([
+        { pid: 'wecom:corp1:single:zhangsan', conv: null, text: '你好企微' },
+      ])
 
       // First reply consumes cached inbound frame -> aibot_respond_msg
       await mgr.send({ participant_id: 'wecom:corp1:single:zhangsan', content: '收到，你好！' })
@@ -193,7 +225,12 @@ describe('@coworker/channels', () => {
       expect(ws1.readyState).toBe(3)
       const ws2 = sockets.get('corp2')!
       ws2.emit('open', {})
-      expect(mgr.status().details).toMatchObject({ accounts: 1, active: 1, authenticated: 1, instances: ['corp2'] })
+      expect(mgr.status().details).toMatchObject({
+        accounts: 1,
+        active: 1,
+        authenticated: 1,
+        instances: ['corp2'],
+      })
       await mgr.stop()
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })
@@ -292,9 +329,7 @@ describe('@coworker/channels', () => {
           return new Response(
             JSON.stringify({
               get_updates_buf: 'cursor-2',
-              msgs: [
-                { from_user_id: 'wx-u1', content: 'hi weixin', context_token: 'ctx-tok-99' },
-              ],
+              msgs: [{ from_user_id: 'wx-u1', content: 'hi weixin', context_token: 'ctx-tok-99' }],
             }),
             { status: 200 },
           )
@@ -477,19 +512,29 @@ describe('@coworker/channels', () => {
         data: JSON.stringify({
           cmd: 'aibot_msg_callback',
           headers: { req_id: 'wc-req-1' },
-          body: { msgid: 'm1', chattype: 'single', from: { userid: 'u1' }, msgtype: 'text', text: { content: 'hi' } },
+          body: {
+            msgid: 'm1',
+            chattype: 'single',
+            from: { userid: 'u1' },
+            msgtype: 'text',
+            text: { content: 'hi' },
+          },
         }),
       })
       await new Promise((r) => setTimeout(r, 20))
       const openFrame = ws.sentFrames.find(
-        (f) => f['cmd'] === 'aibot_respond_msg' && (f['body'] as { stream?: { finish?: boolean } })?.stream?.finish === false,
+        (f) =>
+          f['cmd'] === 'aibot_respond_msg' &&
+          (f['body'] as { stream?: { finish?: boolean } })?.stream?.finish === false,
       )
       expect(openFrame).toBeDefined()
 
       await reg.dispatch({ participant_id: 'wecom:corp:single:u1', message: 'final answer' })
       const finishFrame = ws.sentFrames.at(-1)
       expect(finishFrame?.['cmd']).toBe('aibot_respond_msg')
-      expect((finishFrame?.['body'] as { stream?: { finish?: boolean; content?: string } })?.stream).toMatchObject({
+      expect(
+        (finishFrame?.['body'] as { stream?: { finish?: boolean; content?: string } })?.stream,
+      ).toMatchObject({
         finish: true,
         content: 'final answer',
       })
@@ -557,7 +602,11 @@ describe('@coworker/channels', () => {
       const edited: Array<{ chatId: number | string; messageId: number; text: string }> = []
       let msgId = 200
       let tgHandler:
-        | ((ctx: { chat: { id: number }; from?: { id: number }; message: { text: string } }) => Promise<void> | void)
+        | ((ctx: {
+            chat: { id: number }
+            from?: { id: number }
+            message: { text: string }
+          }) => Promise<void> | void)
         | null = null
 
       const slowBot: TelegramBotLike = {
@@ -620,9 +669,27 @@ describe('@coworker/channels', () => {
       ).rejects.toThrow(ChannelAccessDeniedError)
 
       const entries = traffic.recent(10)
-      expect(entries.some((e) => e.direction === 'inbound' && e.status === 'received' && e.participant_id === 'tg:default:55')).toBe(true)
-      expect(entries.some((e) => e.direction === 'outbound' && e.status === 'sent' && e.participant_id === 'tg:default:55')).toBe(true)
-      expect(entries.some((e) => e.direction === 'inbound' && e.status === 'denied' && e.reason === 'policy')).toBe(true)
+      expect(
+        entries.some(
+          (e) =>
+            e.direction === 'inbound' &&
+            e.status === 'received' &&
+            e.participant_id === 'tg:default:55',
+        ),
+      ).toBe(true)
+      expect(
+        entries.some(
+          (e) =>
+            e.direction === 'outbound' &&
+            e.status === 'sent' &&
+            e.participant_id === 'tg:default:55',
+        ),
+      ).toBe(true)
+      expect(
+        entries.some(
+          (e) => e.direction === 'inbound' && e.status === 'denied' && e.reason === 'policy',
+        ),
+      ).toBe(true)
 
       await registry.stopAll()
     } finally {
@@ -633,7 +700,11 @@ describe('@coworker/channels', () => {
   it('uploads WeCom outbound media in chunks, caches by path/mtime/size, and delivers via reply/proactive/progress frames', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-wecom-media-'))
     try {
-      const sentFrames: Array<{ cmd: string; headers?: { req_id?: string }; body?: Record<string, unknown> }> = []
+      const sentFrames: Array<{
+        cmd: string
+        headers?: { req_id?: string }
+        body?: Record<string, unknown>
+      }> = []
       const listeners = new Map<string, Array<(evt: unknown) => void>>()
       const emit = (type: string, evt: unknown) => {
         for (const fn of listeners.get(type) ?? []) fn(evt)
@@ -642,12 +713,13 @@ describe('@coworker/channels', () => {
 
       const mockWs: WeComWebSocketLike = {
         readyState: 1,
-        addEventListener(type: string, listener: (evt: unknown) => void) {
+        addEventListener(type: string, listener: (evt: never) => void) {
+          const handler = listener as (evt: unknown) => void
           const list = listeners.get(type) ?? []
-          list.push(listener)
+          list.push(handler)
           listeners.set(type, list)
           if (type === 'open') {
-            queueMicrotask(() => listener(undefined))
+            queueMicrotask(() => handler(undefined))
           }
         },
         send(raw: string) {
@@ -659,7 +731,11 @@ describe('@coworker/channels', () => {
           sentFrames.push(frame)
           const reqId = frame.headers?.req_id ?? ''
           queueMicrotask(() => {
-            if (frame.cmd === 'aibot_subscribe' || frame.cmd === 'aibot_respond_msg' || frame.cmd === 'aibot_send_msg') {
+            if (
+              frame.cmd === 'aibot_subscribe' ||
+              frame.cmd === 'aibot_respond_msg' ||
+              frame.cmd === 'aibot_send_msg'
+            ) {
               emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
             } else if (frame.cmd === 'aibot_upload_media_init') {
               uploadSeq += 1
@@ -695,7 +771,11 @@ describe('@coworker/channels', () => {
         createWebSocket: () => mockWs,
       })
       const ac = new AbortController()
-      const inboundEvents: Array<{ participant_id: string; conversation_id: string | null; content: string }> = []
+      const inboundEvents: Array<{
+        participant_id: string
+        conversation_id: string | null
+        content: string
+      }> = []
       await mgr.start(async (msg) => {
         inboundEvents.push(msg)
       }, ac.signal)
@@ -794,7 +874,9 @@ describe('@coworker/channels', () => {
     try {
       // 1) Pure helper checks
       expect(
-        parseContentDispositionFilename("attachment; filename*=UTF-8''%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.pdf"),
+        parseContentDispositionFilename(
+          "attachment; filename*=UTF-8''%E6%B5%8B%E8%AF%95%E6%8A%A5%E5%91%8A.pdf",
+        ),
       ).toBe('测试报告.pdf')
       expect(parseContentDispositionFilename('inline; filename="quarterly report.pdf"')).toBe(
         'quarterly report.pdf',
@@ -822,22 +904,32 @@ describe('@coworker/channels', () => {
       const emit = (type: string, evt: unknown) => {
         for (const fn of listeners.get(type) ?? []) fn(evt)
       }
-      const wecomInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string; data?: string | null }> }> = []
+      const wecomInbound: Array<{
+        attachments?: Array<{
+          filename: string
+          media_type: string
+          saved_path: string
+          data?: string | null
+        }>
+      }> = []
       const wecomMgr = new WeComChannelManager({
         dataDir: tmp,
         bots: { default: { enabled: true, bot_id: 'bot1', secret: 'sec1' } },
         createWebSocket: () => ({
           readyState: 1,
-          addEventListener(type, listener) {
+          addEventListener(type: string, listener: (evt: never) => void) {
+            const handler = listener as (evt: unknown) => void
             const list = listeners.get(type) ?? []
-            list.push(listener)
+            list.push(handler)
             listeners.set(type, list)
-            if (type === 'open') queueMicrotask(() => listener(undefined))
+            if (type === 'open') queueMicrotask(() => handler(undefined))
           },
           send(raw) {
             const f = JSON.parse(raw) as { headers?: { req_id?: string } }
             queueMicrotask(() => {
-              emit('message', { data: JSON.stringify({ headers: { req_id: f.headers?.req_id }, errcode: 0 }) })
+              emit('message', {
+                data: JSON.stringify({ headers: { req_id: f.headers?.req_id }, errcode: 0 }),
+              })
             })
           },
           close() {},
@@ -928,7 +1020,9 @@ describe('@coworker/channels', () => {
       const mediaAesKeyB64 = Buffer.from(aesKey.toString('hex'), 'ascii').toString('base64')
       const encPdf = encryptWeixinMedia(pdfBytes, aesKey)
       let pollCount = 0
-      const wxInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string }> }> = []
+      const wxInbound: Array<{
+        attachments?: Array<{ filename: string; media_type: string; saved_path: string }>
+      }> = []
       const wxMgr = new WeixinChannelManager({
         dataDir: tmp,
         enabled: true,
@@ -988,10 +1082,14 @@ describe('@coworker/channels', () => {
 
       // 4) Telegram inbound document PDF without .pdf suffix on remote path
       let tgHandler: ((ctx: unknown) => Promise<void> | void) | null = null
-      const tgInbound: Array<{ attachments?: Array<{ filename: string; media_type: string; saved_path: string }> }> = []
+      const tgInbound: Array<{
+        attachments?: Array<{ filename: string; media_type: string; saved_path: string }>
+      }> = []
       const tgMgr = new TelegramChannelManager({
         dataDir: tmp,
-        bots: { default: { enabled: true, bot_token: 'tg_tok', api_base_url: 'https://tg.invalid' } },
+        bots: {
+          default: { enabled: true, bot_token: 'tg_tok', api_base_url: 'https://tg.invalid' },
+        },
         fetchImpl: (async () =>
           new Response(pdfBytes, {
             status: 200,
@@ -1054,11 +1152,27 @@ describe('@coworker/channels', () => {
       writeFileSync(path.join(sendDir, 'channel-test.mp4'), Buffer.from('MP4-BYTES'))
       writeFileSync(path.join(sendDir, 'oversize.bin'), Buffer.alloc(2 * 1024 * 1024 + 1))
 
-      const messages: Array<{ chatId: number | string; text: string; other?: Record<string, unknown> }> = []
+      const messages: Array<{
+        chatId: number | string
+        text: string
+        other?: Record<string, unknown>
+      }> = []
       const edited: Array<{ chatId: number | string; messageId: number; text: string }> = []
-      const photos: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
-      const docs: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
-      const videos: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
+      const photos: Array<{
+        chatId: number | string
+        file: InputFile | string
+        other?: Record<string, unknown>
+      }> = []
+      const docs: Array<{
+        chatId: number | string
+        file: InputFile | string
+        other?: Record<string, unknown>
+      }> = []
+      const videos: Array<{
+        chatId: number | string
+        file: InputFile | string
+        other?: Record<string, unknown>
+      }> = []
       let failNextDoc = false
       let msgSeq = 500
       let tgHandler: ((ctx: unknown) => Promise<void> | void) | null = null
@@ -1139,8 +1253,16 @@ describe('@coworker/channels', () => {
         participant_id: 'tg:default:8905877830',
         message: 'Three files attached',
         attachments: [
-          { type: 'image', path: '.coworker/scratch/send/channel-test.png', filename: 'channel-test.png' },
-          { type: 'file', path: '.coworker/scratch/send/channel-report.md', filename: 'channel-report.md' },
+          {
+            type: 'image',
+            path: '.coworker/scratch/send/channel-test.png',
+            filename: 'channel-test.png',
+          },
+          {
+            type: 'file',
+            path: '.coworker/scratch/send/channel-report.md',
+            filename: 'channel-report.md',
+          },
           {
             type: 'file',
             path: '.coworker/scratch/send/channel-test.mp4',
@@ -1369,7 +1491,12 @@ describe('@coworker/channels', () => {
       expect(cdnCallCount).toBe(4) // 1 retry on 500 + 3 successful uploads
       expect(cdnBodies).toHaveLength(3)
 
-      const items = sentMsgs.map((m) => ((m['msg'] as Record<string, unknown>)['item_list'] as Array<Record<string, unknown>>)[0]!)
+      const items = sentMsgs.map(
+        (m) =>
+          (
+            (m['msg'] as Record<string, unknown>)['item_list'] as Array<Record<string, unknown>>
+          )[0]!,
+      )
       expect(items[0]).toEqual({ type: 1, text_item: { text: 'see attached' } })
       const imgItem = items[1]!['image_item'] as Record<string, unknown>
       const vidItem = items[2]!['video_item'] as Record<string, unknown>
@@ -1414,7 +1541,11 @@ describe('@coworker/channels', () => {
       })
       await wxMgr.drainUploads()
       expect(cdnCallCount - beforeFailCalls).toBe(1)
-      const lastItem = ((sentMsgs.at(-1)!['msg'] as Record<string, unknown>)['item_list'] as Array<Record<string, unknown>>)[0]!
+      const lastItem = (
+        (sentMsgs.at(-1)!['msg'] as Record<string, unknown>)['item_list'] as Array<
+          Record<string, unknown>
+        >
+      )[0]!
       const failText = String((lastItem['text_item'] as Record<string, unknown>)?.['text'] ?? '')
       expect(failText).toContain('report.pdf')
       expect(failText).not.toContain('cdn.invalid')
@@ -1440,11 +1571,12 @@ describe('@coworker/channels', () => {
       }
       const mockWs: WeComWebSocketLike = {
         readyState: 1,
-        addEventListener(type, listener) {
+        addEventListener(type: string, listener: (evt: never) => void) {
+          const handler = listener as (evt: unknown) => void
           const list = listeners.get(type) ?? []
-          list.push(listener)
+          list.push(handler)
           listeners.set(type, list)
-          if (type === 'open') queueMicrotask(() => listener(undefined))
+          if (type === 'open') queueMicrotask(() => handler(undefined))
         },
         send(raw) {
           const frame = JSON.parse(raw) as {
@@ -1456,9 +1588,21 @@ describe('@coworker/channels', () => {
           const reqId = frame.headers?.req_id ?? ''
           queueMicrotask(() => {
             if (frame.cmd === 'aibot_upload_media_init') {
-              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, body: { upload_id: 'u1' } }) })
+              emit('message', {
+                data: JSON.stringify({
+                  headers: { req_id: reqId },
+                  errcode: 0,
+                  body: { upload_id: 'u1' },
+                }),
+              })
             } else if (frame.cmd === 'aibot_upload_media_finish') {
-              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, body: { type: 'video', media_id: 'm_vid' } }) })
+              emit('message', {
+                data: JSON.stringify({
+                  headers: { req_id: reqId },
+                  errcode: 0,
+                  body: { type: 'video', media_id: 'm_vid' },
+                }),
+              })
             } else {
               emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
             }
@@ -1493,7 +1637,9 @@ describe('@coworker/channels', () => {
       const init = sentFrames.find((f) => f.cmd === 'aibot_upload_media_init')
       expect(init?.body?.['type']).toBe('video')
       expect(init?.body?.['filename']).toBe('demo-clip.mp4')
-      const mediaMsg = sentFrames.find((f) => f.cmd === 'aibot_send_msg' && f.body?.['msgtype'] === 'video')
+      const mediaMsg = sentFrames.find(
+        (f) => f.cmd === 'aibot_send_msg' && f.body?.['msgtype'] === 'video',
+      )
       expect(mediaMsg?.body?.['video']).toEqual({ media_id: 'm_vid', title: 'demo-clip.mp4' })
 
       ac.abort()

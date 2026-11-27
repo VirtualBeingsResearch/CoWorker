@@ -1,11 +1,7 @@
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import {
-  tr,
-  type ConnectionSummary,
-  type IncomingAttachment,
-} from '@coworker/core'
+import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import {
   resolveAttachmentMeta,
   safeAttachmentFilename,
@@ -361,7 +357,9 @@ export class WeComWsConnection {
     socket.addEventListener('error', (evt) => {
       if (this.ws !== socket) return
       const err =
-        evt instanceof Error ? evt : new Error(`WeCom WebSocket error (instance=${this.instanceId})`)
+        evt instanceof Error
+          ? evt
+          : new Error(`WeCom WebSocket error (instance=${this.instanceId})`)
       this.options.onError?.(err)
     })
 
@@ -583,7 +581,11 @@ export class WeComWsConnection {
     })
   }
 
-  async replyStream(inboundFrame: WeComWsFrame, content: string, finish = true): Promise<WeComWsFrame> {
+  async replyStream(
+    inboundFrame: WeComWsFrame,
+    content: string,
+    finish = true,
+  ): Promise<WeComWsFrame> {
     return this.replyStreamWithId(inboundFrame, generateWeComReqId('stream'), content, finish)
   }
 
@@ -683,9 +685,7 @@ export class WeComWsConnection {
       clearTimeout(pending.timer)
       const errcode = frame.errcode ?? -1
       if (errcode !== 0) {
-        pending.reject(
-          new Error(`WeCom ack error (code=${errcode}): ${frame.errmsg ?? 'unknown'}`),
-        )
+        pending.reject(new Error(`WeCom ack error (code=${errcode}): ${frame.errmsg ?? 'unknown'}`))
       } else {
         pending.resolve(frame)
       }
@@ -742,25 +742,16 @@ export class WeComWsConnection {
         )
         return
       }
-      delayMs = Math.min(
-        this.reconnectBaseDelayMs * 2 ** (this.authFailureAttempts - 1),
-        30_000,
-      )
+      delayMs = Math.min(this.reconnectBaseDelayMs * 2 ** (this.authFailureAttempts - 1), 30_000)
     } else {
       this.reconnectAttempts += 1
-      if (
-        this.maxReconnectAttempts !== -1 &&
-        this.reconnectAttempts > this.maxReconnectAttempts
-      ) {
+      if (this.maxReconnectAttempts !== -1 && this.reconnectAttempts > this.maxReconnectAttempts) {
         this.options.onError?.(
           new Error(`WeCom max reconnect attempts (${this.maxReconnectAttempts}) reached`),
         )
         return
       }
-      delayMs = Math.min(
-        this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1),
-        30_000,
-      )
+      delayMs = Math.min(this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1), 30_000)
     }
 
     this.reconnectTimer = setTimeout(() => {
@@ -991,6 +982,8 @@ export class WeComChannelManager implements ChannelAdapter {
     const frameCache = new Map<string, CachedFrame>()
     const mediaCache = new Map<string, CachedMediaUpload>()
 
+    // Assigned after the connection object whose handlers close over it.
+    // eslint-disable-next-line prefer-const
     let inst: ManagedWeComInstance
     const conn = new WeComWsConnection({
       instanceId,
@@ -1056,10 +1049,7 @@ export class WeComChannelManager implements ChannelAdapter {
         ? (body['from'] as Record<string, unknown>)
         : {}
     const fromUserId = String(fromRec['userid'] ?? '').trim()
-    const chatId =
-      chattype === 'group'
-        ? String(body['chatid'] ?? fromUserId).trim()
-        : fromUserId
+    const chatId = chattype === 'group' ? String(body['chatid'] ?? fromUserId).trim() : fromUserId
     if (!chatId) return
 
     const participantId = `wecom:${inst.instanceId}:${chattype}:${chatId}`
@@ -1161,7 +1151,9 @@ export class WeComChannelManager implements ChannelAdapter {
 
       if (msgtype === 'image' || msgtype === 'file' || msgtype === 'video') {
         const rec =
-          payload[msgtype] && typeof payload[msgtype] === 'object' && !Array.isArray(payload[msgtype])
+          payload[msgtype] &&
+          typeof payload[msgtype] === 'object' &&
+          !Array.isArray(payload[msgtype])
             ? (payload[msgtype] as Record<string, unknown>)
             : null
         if (rec) {
@@ -1176,7 +1168,9 @@ export class WeComChannelManager implements ChannelAdapter {
         }
       } else if (msgtype === 'mixed') {
         const mixed =
-          payload['mixed'] && typeof payload['mixed'] === 'object' && !Array.isArray(payload['mixed'])
+          payload['mixed'] &&
+          typeof payload['mixed'] === 'object' &&
+          !Array.isArray(payload['mixed'])
             ? (payload['mixed'] as Record<string, unknown>)
             : null
         const items = Array.isArray(mixed?.['msg_item'])
@@ -1185,7 +1179,12 @@ export class WeComChannelManager implements ChannelAdapter {
         for (let idx = 0; idx < items.length; idx += 1) {
           const item = items[idx]
           if (item?.['msgtype'] === 'image' && item['image'] && typeof item['image'] === 'object') {
-            await tryDownload(item['image'] as Record<string, unknown>, 'jpg', 'image/jpeg', `_${idx}`)
+            await tryDownload(
+              item['image'] as Record<string, unknown>,
+              'jpg',
+              'image/jpeg',
+              `_${idx}`,
+            )
           }
         }
       }
@@ -1296,9 +1295,7 @@ export class WeComChannelManager implements ChannelAdapter {
 
     const convId = message.conversation_id ?? null
     let frame =
-      chatType === 'single' || convId !== null
-        ? this.takeFreshFrame(inst, chatId, convId)
-        : null
+      chatType === 'single' || convId !== null ? this.takeFreshFrame(inst, chatId, convId) : null
 
     const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
     for (const chunk of chunks) {
@@ -1311,7 +1308,7 @@ export class WeComChannelManager implements ChannelAdapter {
     }
 
     if (message.attachments && message.attachments.length > 0) {
-      frame = await this.deliverAttachments(inst, chatId, frame, message.attachments)
+      await this.deliverAttachments(inst, chatId, frame, message.attachments)
     }
 
     const nowIso = new Date().toISOString()
@@ -1333,11 +1330,12 @@ export class WeComChannelManager implements ChannelAdapter {
     const rawBase64 = String(attachment['data_base64'] ?? '').trim()
     const explicitType = attachment['type']
     const explicitMime = attachment['media_type']
-    const title = typeof attachment['filename'] === 'string' && attachment['filename'].trim()
-      ? safeAttachmentFilename(attachment['filename'].trim(), 'attachment.bin')
-      : rawPath
-        ? path.basename(rawPath)
-        : 'attachment.bin'
+    const title =
+      typeof attachment['filename'] === 'string' && attachment['filename'].trim()
+        ? safeAttachmentFilename(attachment['filename'].trim(), 'attachment.bin')
+        : rawPath
+          ? path.basename(rawPath)
+          : 'attachment.bin'
 
     if (rawPath) {
       const absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
@@ -1412,7 +1410,10 @@ export class WeComChannelManager implements ChannelAdapter {
     return activeFrame
   }
 
-  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+  async openProgress(
+    event: InboundChannelMessage,
+    text: string,
+  ): Promise<ProgressTransport | null> {
     if (!this.capabilitiesFor(event.participant_id).progress) return null
     let parsed: { instanceId: string; chatType: 'single' | 'group'; chatId: string }
     try {
@@ -1487,7 +1488,7 @@ export class WeComChannelManager implements ChannelAdapter {
 
   async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
     if (!transport.frame || !transport.stream_id) return
-    let instanceId = 'default'
+    let instanceId: string
     try {
       instanceId = parseWeComParticipant(transport.participant_id).instanceId
     } catch {
@@ -1537,9 +1538,9 @@ function frameCacheKey(chatId: string, conversationId: string | null): string {
 function isBotConfigured(entry: WeComBotEntry | undefined): boolean {
   return Boolean(
     entry &&
-      entry.enabled !== false &&
-      String(entry.bot_id ?? '').trim() &&
-      String(entry.secret ?? '').trim(),
+    entry.enabled !== false &&
+    String(entry.bot_id ?? '').trim() &&
+    String(entry.secret ?? '').trim(),
   )
 }
 

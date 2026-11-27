@@ -112,14 +112,9 @@ export function relayKeySyncPayload(
   publicKey: string,
   epoch: number,
 ): string {
-  return [
-    'coworker-relay-v1',
-    'auth-key',
-    instanceId,
-    connectionId,
-    String(epoch),
-    publicKey,
-  ].join('\n')
+  return ['coworker-relay-v1', 'auth-key', instanceId, connectionId, String(epoch), publicKey].join(
+    '\n',
+  )
 }
 
 export function relaySessionPayload(
@@ -130,15 +125,9 @@ export function relaySessionPayload(
   sourceIp: string,
   origin: string,
 ): string {
-  return [
-    'coworker-relay-v1',
-    kind,
-    instanceId,
-    connectionId,
-    sessionId,
-    sourceIp,
-    origin,
-  ].join('\n')
+  return ['coworker-relay-v1', kind, instanceId, connectionId, sessionId, sourceIp, origin].join(
+    '\n',
+  )
 }
 
 export function relayPairPayload(
@@ -146,13 +135,7 @@ export function relayPairPayload(
   nonce: string,
   instancePublicKey: string,
 ): string {
-  return [
-    'coworker-relay-v1',
-    'pair',
-    pairingId,
-    nonce,
-    instancePublicKey,
-  ].join('\n')
+  return ['coworker-relay-v1', 'pair', pairingId, nonce, instancePublicKey].join('\n')
 }
 
 export function relayPairOkPayload(
@@ -176,13 +159,7 @@ export function relayClientProofPayload(
   sessionId: string,
   nonce: string,
 ): string {
-  return [
-    'coworker-relay-v1',
-    'inner-client',
-    instanceId,
-    sessionId,
-    nonce,
-  ].join('\n')
+  return ['coworker-relay-v1', 'inner-client', instanceId, sessionId, nonce].join('\n')
 }
 
 export function generateRelayInstanceKeyPair(): { privateKey: KeyObject; publicKeyText: string } {
@@ -258,7 +235,12 @@ export function deriveRelayServerCertificate(
 
   // Serial: int.from_bytes(sha256(...)[0..20], "big") >> 1
   const serialDigest = createHash('sha256')
-    .update(Buffer.concat([Buffer.from('coworker-relay-cert-v1\0', 'ascii'), relayB64Decode(publicKeyPin)]))
+    .update(
+      Buffer.concat([
+        Buffer.from('coworker-relay-cert-v1\0', 'ascii'),
+        relayB64Decode(publicKeyPin),
+      ]),
+    )
     .digest()
     .subarray(0, 20)
   const shifted = Buffer.alloc(20)
@@ -283,7 +265,10 @@ export function deriveRelayServerCertificate(
   const basicConstraintsOid = Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x13])
   const criticalTrue = Buffer.from([0x01, 0x01, 0xff])
   const basicConstraintsVal = derTlv(0x04, derSequence())
-  const extensions = derTlv(0xa3, derSequence(derSequence(basicConstraintsOid, criticalTrue, basicConstraintsVal)))
+  const extensions = derTlv(
+    0xa3,
+    derSequence(derSequence(basicConstraintsOid, criticalTrue, basicConstraintsVal)),
+  )
 
   const versionV3 = derTlv(0xa0, Buffer.from([0x02, 0x01, 0x02]))
   const tbsCertificate = derSequence(

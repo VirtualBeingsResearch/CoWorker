@@ -29,9 +29,7 @@ export interface ToolContext {
   signal?: AbortSignal
 }
 
-export type ToolExecuteOutput =
-  | string
-  | { content: string; content_blocks?: ContentBlock[] }
+export type ToolExecuteOutput = string | { content: string; content_blocks?: ContentBlock[] }
 
 export interface Tool {
   readonly definition: ToolDefinition
@@ -72,7 +70,9 @@ export class ToolRegistry {
       .map((t) => t.definition)
   }
 
-  scoped(options: { replacements?: Tool[]; intercepts?: Record<string, string> } = {}): ToolRegistry {
+  scoped(
+    options: { replacements?: Tool[]; intercepts?: Record<string, string> } = {},
+  ): ToolRegistry {
     const view = new ToolRegistry(options.intercepts)
     for (const tool of this.tools.values()) {
       view.register(tool)

@@ -136,15 +136,21 @@ export class ShortTermMemory {
             })
           }
         }
-        if (data['threads'] && typeof data['threads'] === 'object' && !Array.isArray(data['threads'])) {
+        if (
+          data['threads'] &&
+          typeof data['threads'] === 'object' &&
+          !Array.isArray(data['threads'])
+        ) {
           this.threads = { ...(data['threads'] as Record<string, unknown>) }
         }
-        if (typeof data['active_provider'] === 'string') this.activeProvider = data['active_provider']
+        if (typeof data['active_provider'] === 'string')
+          this.activeProvider = data['active_provider']
         if (typeof data['active_model'] === 'string') this.activeModel = data['active_model']
         if (typeof data['preferred_provider'] === 'string') {
           this.preferredProvider = data['preferred_provider']
         }
-        if (typeof data['preferred_model'] === 'string') this.preferredModel = data['preferred_model']
+        if (typeof data['preferred_model'] === 'string')
+          this.preferredModel = data['preferred_model']
         const rawTree = data['tree']
         if (rawTree && typeof rawTree === 'object' && !Array.isArray(rawTree)) {
           this.tree.load(rawTree as { nodes?: unknown[] })

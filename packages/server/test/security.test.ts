@@ -32,7 +32,10 @@ describe('@coworker/server adversarial security & boundary torture tests', () =>
     writeFileSync(path.join(webDir, 'assets', 'ok.js'), 'export {}')
     writeFileSync(path.join(tmp, 'secret.txt'), 'DO_NOT_LEAK')
 
-    const config = loadConfig({ COWORKER_PROFILE: 'server', COWORKER_DATA_DIR: path.join(tmp, 'data') })
+    const config = loadConfig({
+      COWORKER_PROFILE: 'server',
+      COWORKER_DATA_DIR: path.join(tmp, 'data'),
+    })
     const store = new SqliteMemoryStore(':memory:')
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
@@ -99,12 +102,60 @@ describe('@coworker/server adversarial security & boundary torture tests', () =>
       authorization: 'Bearer adm-12345678',
     }
 
-    expect((await fetch(`${baseUrl}/messages`, { method: 'POST', headers: badJsonHeaders, body: '{bad' })).status).toBe(422)
-    expect((await fetch(`${baseUrl}/switch_model`, { method: 'POST', headers: badJsonHeaders, body: '{bad' })).status).toBe(422)
-    expect((await fetch(`${baseUrl}/model_config`, { method: 'PATCH', headers: badJsonHeaders, body: '{bad' })).status).toBe(422)
-    expect((await fetch(`${baseUrl}/v1/chat/completions`, { method: 'POST', headers: badJsonHeaders, body: '{bad' })).status).toBe(400)
-    expect((await fetch(`${baseUrl}/api/admin/config`, { method: 'PATCH', headers: adminHeaders, body: '{bad' })).status).toBe(422)
-    expect((await fetch(`${baseUrl}/api/admin/tokens/primary`, { method: 'POST', headers: adminHeaders, body: '{bad' })).status).toBe(422)
+    expect(
+      (
+        await fetch(`${baseUrl}/messages`, {
+          method: 'POST',
+          headers: badJsonHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(422)
+    expect(
+      (
+        await fetch(`${baseUrl}/switch_model`, {
+          method: 'POST',
+          headers: badJsonHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(422)
+    expect(
+      (
+        await fetch(`${baseUrl}/model_config`, {
+          method: 'PATCH',
+          headers: badJsonHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(422)
+    expect(
+      (
+        await fetch(`${baseUrl}/v1/chat/completions`, {
+          method: 'POST',
+          headers: badJsonHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await fetch(`${baseUrl}/api/admin/config`, {
+          method: 'PATCH',
+          headers: adminHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(422)
+    expect(
+      (
+        await fetch(`${baseUrl}/api/admin/tokens/primary`, {
+          method: 'POST',
+          headers: adminHeaders,
+          body: '{bad',
+        })
+      ).status,
+    ).toBe(422)
   })
 
   it('returns 503 unconfigured on /v1/models when no token is configured and rejects unauthorized WS upgrades', async () => {

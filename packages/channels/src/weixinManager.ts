@@ -520,10 +520,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     return out
   }
 
-  private async runAccountPoller(
-    conn: WeixinConnectionRecord,
-    signal: AbortSignal,
-  ): Promise<void> {
+  private async runAccountPoller(conn: WeixinConnectionRecord, signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
         const st = this.getState(conn.bot_instance_id)
@@ -666,7 +663,9 @@ export class WeixinChannelManager implements ChannelAdapter {
       rawFilename || path.basename(absPath),
       'weixin-attachment',
     )
-    const mediaType = String(attachment['media_type'] ?? '').trim().toLowerCase()
+    const mediaType = String(attachment['media_type'] ?? '')
+      .trim()
+      .toLowerCase()
     return { absPath, filename, declared, mediaType }
   }
 
@@ -928,9 +927,7 @@ export class WeixinChannelManager implements ChannelAdapter {
               } catch (deliveryErr) {
                 const errorType =
                   deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
-                console.warn(
-                  tr('channel.upload.status_delivery_failed', { error_type: errorType }),
-                )
+                console.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
               }
             }
             await pushUploadStatus(this.onInbound, {
@@ -1011,13 +1008,18 @@ export class WeixinChannelManager implements ChannelAdapter {
     if (command === 'verify_pairing') {
       const sessionId = String(payload['session_id'] ?? '').trim()
       const verifyCode = String(payload['verify_code'] ?? '').trim()
-      if (!sessionId) throw new Error(tr('channel.management.field_required', { field: 'session_id' }))
+      if (!sessionId)
+        throw new Error(tr('channel.management.field_required', { field: 'session_id' }))
       if (!verifyCode) throw new Error(tr('channel.weixin.verify_code_required'))
-      return (await this.pollPairingOnce(sessionId, verifyCode)) as unknown as Record<string, unknown>
+      return (await this.pollPairingOnce(sessionId, verifyCode)) as unknown as Record<
+        string,
+        unknown
+      >
     }
     if (command === 'update_connection') {
       const botId = String(payload['bot_instance_id'] ?? '').trim()
-      if (!botId) throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
+      if (!botId)
+        throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
       const conn = this.connections.get(botId)
       if (!conn) throw new Error(tr('channel.weixin.connection_missing', { instance: botId }))
       if (payload['display_name'] !== undefined && payload['display_name'] !== null) {
@@ -1032,7 +1034,8 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
     if (command === 'remove_connection') {
       const botId = String(payload['bot_instance_id'] ?? '').trim()
-      if (!botId) throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
+      if (!botId)
+        throw new Error(tr('channel.management.field_required', { field: 'bot_instance_id' }))
       if (payload['confirm'] !== true) {
         throw new Error(tr('channel.weixin.remove_confirm', { instance: botId }))
       }
@@ -1137,7 +1140,9 @@ export class WeixinChannelManager implements ChannelAdapter {
     const status = String(data.status || 'wait')
     session.status = status
     if (status === 'scaned_but_redirect' && data.redirect_host) {
-      const host = String(data.redirect_host).replace(/^https?:\/\//, '').replace(/\/+$/, '')
+      const host = String(data.redirect_host)
+        .replace(/^https?:\/\//, '')
+        .replace(/\/+$/, '')
       if (host) session.baseUrl = `https://${host}`
     }
     if (status === 'confirmed' && data.ilink_bot_id && data.bot_token) {

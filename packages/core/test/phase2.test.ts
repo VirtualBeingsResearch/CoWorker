@@ -39,10 +39,9 @@ function makeTempDir(prefix: string): string {
 }
 
 const TINY_PNG = Buffer.from([
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
-  0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
-  0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180,
-  0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
+  0, 31, 21, 196, 137, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45,
+  180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ])
 
 describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update', () => {
@@ -102,9 +101,7 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
         // Vision sub-call receives base64 image block
         if (
           req.messages.some(
-            (m) =>
-              Array.isArray(m.content) &&
-              m.content.some((b) => b['type'] === 'image'),
+            (m) => Array.isArray(m.content) && m.content.some((b) => b['type'] === 'image'),
           )
         ) {
           return 'red pixel detected'
@@ -144,11 +141,18 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
       tools.register(t)
     }
 
-    runtime.enqueue({ sender_id: 'u1', content: 'inspect shot.png', conversation_id: null, source: 'rest' })
+    runtime.enqueue({
+      sender_id: 'u1',
+      content: 'inspect shot.png',
+      conversation_id: null,
+      source: 'rest',
+    })
     await runtime.stepOnce()
 
     // Short-term stores structured image + text blocks for view_image tool result
-    const toolMsg = runtime.shortTerm.all().find((m) => m.role === 'tool' && m.tool_call_id === 'v1')
+    const toolMsg = runtime.shortTerm
+      .all()
+      .find((m) => m.role === 'tool' && m.tool_call_id === 'v1')
     expect(Array.isArray(toolMsg?.content)).toBe(true)
     if (Array.isArray(toolMsg?.content)) {
       expect(toolMsg.content.some((b) => b['type'] === 'image')).toBe(true)
@@ -198,7 +202,10 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
     await sqliteEngine.init()
     cleanups.push(() => sqliteEngine.close())
 
-    const w1 = await sqliteEngine.write('initial sqlite fact', { category: 'fact', tags: ['alpha'] })
+    const w1 = await sqliteEngine.write('initial sqlite fact', {
+      category: 'fact',
+      tags: ['alpha'],
+    })
     const id1 = w1.ids[0]!
     const u1 = await sqliteEngine.update(id1, 'updated sqlite fact', { tags: ['beta', 'beta'] })
     expect(u1?.content).toBe('updated sqlite fact')
@@ -235,12 +242,19 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
           seenToolsPerTurn.push((req.tools ?? []).map((t) => t.name))
           return 'ok'
         },
-        { supportsVision: (m) => m.startsWith('vis'), supportsVideo: (m) => m === 'vid-1', models: ['vis-1', 'txt-1', 'vid-1'] },
+        {
+          supportsVision: (m) => m.startsWith('vis'),
+          supportsVideo: (m) => m === 'vid-1',
+          models: ['vis-1', 'txt-1', 'vid-1'],
+        },
       ),
     )
 
     const tools = new ToolRegistry()
-    const memory = new MemoryEngine({ store: new SqliteMemoryStore(':memory:'), embedder: new NoopEmbedder() })
+    const memory = new MemoryEngine({
+      store: new SqliteMemoryStore(':memory:'),
+      embedder: new NoopEmbedder(),
+    })
     await memory.init()
     cleanups.push(() => memory.close())
 

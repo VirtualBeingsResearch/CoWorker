@@ -84,7 +84,9 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('git tag --annotate "$RELEASE_TAG"')
     expect(workflow).toContain('-f tag_name="$RELEASE_TAG"')
     expect(workflow).toContain('-F draft=false')
-    expect(workflow).toContain('--method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$CANDIDATE_TAG"')
+    expect(workflow).toContain(
+      '--method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$CANDIDATE_TAG"',
+    )
     expect(workflow).toContain('pnpm exec tsx scripts/finalize_changelog.ts')
     expect(workflow).toContain('gh workflow run container-release.yml')
     expect(workflow).toContain('--ref "$RELEASE_TAG"')

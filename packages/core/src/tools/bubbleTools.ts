@@ -208,7 +208,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         properties: {
           goal: {
             type: 'string',
-            description: '新建泡泡的具体目标；未传 bubble_id 时必填。传入 bubble_id 续跑时作为可选续跑指令。',
+            description:
+              '新建泡泡的具体目标；未传 bubble_id 时必填。传入 bubble_id 续跑时作为可选续跑指令。',
           },
           bubble_id: {
             type: 'string',
@@ -260,8 +261,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       const rawMaxCycles = args['max_cycles']
 
       if (bubbleId) {
-        const parsedCycles =
-          rawMaxCycles === undefined ? 10 : Number(rawMaxCycles)
+        const parsedCycles = rawMaxCycles === undefined ? 10 : Number(rawMaxCycles)
         if (!Number.isInteger(parsedCycles)) {
           throw new Error(tr('tool_result.bubble.max_cycles_integer'))
         }
@@ -304,7 +304,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             error: err instanceof Error ? err.message : String(err),
           })
           store.markDone(resumed)
-          throw new Error(resumed.error)
+          throw new Error(resumed.error, { cause: err })
         }
         const added = resumed.max_cycles - prevMax
         const instruction = goal.trim() ? tr('tool_result.bubble.resume_instruction') : ''
@@ -334,10 +334,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         typeof options.defaultThinking === 'function'
           ? options.defaultThinking()
           : (options.defaultThinking ?? true)
-      const thinking =
-        typeof args['thinking'] === 'boolean'
-          ? args['thinking']
-          : defaultThinking
+      const thinking = typeof args['thinking'] === 'boolean' ? args['thinking'] : defaultThinking
       const maxCycles = Math.max(
         1,
         Math.min(
@@ -357,9 +354,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         throw new Error(tr('tool_result.bubble.unknown_provider', { provider: resolved.provider }))
       }
       if (!resolved.model) {
-        throw new Error(
-          tr('tool_result.bubble.provider_no_model', { provider: resolved.provider }),
-        )
+        throw new Error(tr('tool_result.bubble.provider_no_model', { provider: resolved.provider }))
       }
 
       const rawPalaces = Array.isArray(args['palaces'])
@@ -379,9 +374,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
                 .list()
                 .map((p) => p.name)
                 .join(', ') || tr('tool_result.bubble.none')
-            throw new Error(
-              tr('tool_result.bubble.palace_missing', { name: pname, available }),
-            )
+            throw new Error(tr('tool_result.bubble.palace_missing', { name: pname, available }))
           }
           resolvedPalaces.push(palace)
         }
@@ -530,7 +523,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }),
       ]
       if (bubble.participant_id) {
-        lines.push(tr('tool_result.bubble.check_participant', { participant: bubble.participant_id }))
+        lines.push(
+          tr('tool_result.bubble.check_participant', { participant: bubble.participant_id }),
+        )
       }
       if (bubble.conversation_id) {
         lines.push(
@@ -541,9 +536,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         lines.push(tr('tool_result.bubble.check_transparency'))
       }
       if (bubble.palaces.length > 0) {
-        lines.push(
-          tr('tool_result.bubble.check_palaces', { palaces: bubble.palaces.join(', ') }),
-        )
+        lines.push(tr('tool_result.bubble.check_palaces', { palaces: bubble.palaces.join(', ') }))
       }
       if (bubble.provider || bubble.model) {
         lines.push(
@@ -561,8 +554,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       }
       if (bubble.status === 'timeout' && bubble.finished_at) {
         const win = store.timeoutResumeSeconds
-        const remaining =
-          win - Math.max(0, (Date.now() - bubble.finished_at.getTime()) / 1000)
+        const remaining = win - Math.max(0, (Date.now() - bubble.finished_at.getTime()) / 1000)
         if (win <= 0) {
           lines.push(tr('tool_result.bubble.check_resume_disabled'))
         } else if (remaining > 0) {
@@ -620,9 +612,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         throw new Error(tr('tool_result.bubble.missing', { id: target }))
       }
       if (bubble.isTerminal()) {
-        throw new Error(
-          tr('tool_result.bubble.terminal', { id: target, status: bubble.status }),
-        )
+        throw new Error(tr('tool_result.bubble.terminal', { id: target, status: bubble.status }))
       }
       bubble.inbox.push({
         kind: 'bubble_message',

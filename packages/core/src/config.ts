@@ -219,14 +219,13 @@ export function parseModelPrices(raw: unknown): ModelPriceSpec[] {
     const rec = item as Record<string, unknown>
     const provider = typeof rec['provider'] === 'string' ? rec['provider'].trim() : ''
     const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
-    const currencyRaw = typeof rec['currency'] === 'string' ? rec['currency'].trim().toUpperCase() : ''
+    const currencyRaw =
+      typeof rec['currency'] === 'string' ? rec['currency'].trim().toUpperCase() : ''
     const inputPerMillion = Number(rec['input_per_million'])
     const outputPerMillion = Number(rec['output_per_million'])
     const rawCached = rec['cached_input_per_million']
     const cachedPerMillion =
-      rawCached === null || rawCached === undefined || rawCached === ''
-        ? null
-        : Number(rawCached)
+      rawCached === null || rawCached === undefined || rawCached === '' ? null : Number(rawCached)
     if (!provider || !model || !/^[A-Z]{3}$/.test(currencyRaw)) continue
     if (!Number.isFinite(inputPerMillion) || inputPerMillion < 0) continue
     if (!Number.isFinite(outputPerMillion) || outputPerMillion < 0) continue
@@ -242,7 +241,9 @@ export function parseModelPrices(raw: unknown): ModelPriceSpec[] {
       currency: currencyRaw,
       input_per_million: inputPerMillion,
       output_per_million: outputPerMillion,
-      ...(cachedPerMillion !== null ? { cached_input_per_million: cachedPerMillion } : { cached_input_per_million: null }),
+      ...(cachedPerMillion !== null
+        ? { cached_input_per_million: cachedPerMillion }
+        : { cached_input_per_million: null }),
     })
   }
   return out
@@ -360,7 +361,12 @@ function parseOptionalBool(raw: string | undefined, fallback: boolean): boolean 
   return fallback
 }
 
-function parseOptionalInt(raw: string | undefined, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+function parseOptionalInt(
+  raw: string | undefined,
+  fallback: number,
+  min = 0,
+  max = Number.MAX_SAFE_INTEGER,
+): number {
   if (!raw?.trim()) return fallback
   const n = Number(raw.trim())
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback
@@ -392,26 +398,25 @@ export function loadExternalProviders(
   providersFile?: string,
 ): ExternalProviderSpec[] {
   const byName = new Map<string, ExternalProviderSpec>()
-  const flatDefs: Array<{ name: string; keyEnv: string; fallbackKeyEnv?: string; urlEnv: string }> = [
-    { name: 'openai', keyEnv: 'LLM__OPENAI_API_KEY', urlEnv: 'LLM__OPENAI_BASE_URL' },
-    { name: 'anthropic', keyEnv: 'LLM__ANTHROPIC_API_KEY', urlEnv: 'LLM__ANTHROPIC_BASE_URL' },
-    { name: 'deepseek', keyEnv: 'LLM__DEEPSEEK_API_KEY', urlEnv: 'LLM__DEEPSEEK_BASE_URL' },
-    { name: 'qwen', keyEnv: 'LLM__QWEN_API_KEY', urlEnv: 'LLM__QWEN_BASE_URL' },
-    { name: 'zhipu', keyEnv: 'LLM__ZHIPU_API_KEY', urlEnv: 'LLM__ZHIPU_BASE_URL' },
-    { name: 'minimax', keyEnv: 'LLM__MINIMAX_API_KEY', urlEnv: 'LLM__MINIMAX_BASE_URL' },
-    {
-      name: 'opencode-go',
-      keyEnv: 'LLM__OPENCODE_GO_API_KEY',
-      fallbackKeyEnv: 'OPENCODE_API_KEY',
-      urlEnv: 'LLM__OPENCODE_GO_BASE_URL',
-    },
-  ]
+  const flatDefs: Array<{ name: string; keyEnv: string; fallbackKeyEnv?: string; urlEnv: string }> =
+    [
+      { name: 'openai', keyEnv: 'LLM__OPENAI_API_KEY', urlEnv: 'LLM__OPENAI_BASE_URL' },
+      { name: 'anthropic', keyEnv: 'LLM__ANTHROPIC_API_KEY', urlEnv: 'LLM__ANTHROPIC_BASE_URL' },
+      { name: 'deepseek', keyEnv: 'LLM__DEEPSEEK_API_KEY', urlEnv: 'LLM__DEEPSEEK_BASE_URL' },
+      { name: 'qwen', keyEnv: 'LLM__QWEN_API_KEY', urlEnv: 'LLM__QWEN_BASE_URL' },
+      { name: 'zhipu', keyEnv: 'LLM__ZHIPU_API_KEY', urlEnv: 'LLM__ZHIPU_BASE_URL' },
+      { name: 'minimax', keyEnv: 'LLM__MINIMAX_API_KEY', urlEnv: 'LLM__MINIMAX_BASE_URL' },
+      {
+        name: 'opencode-go',
+        keyEnv: 'LLM__OPENCODE_GO_API_KEY',
+        fallbackKeyEnv: 'OPENCODE_API_KEY',
+        urlEnv: 'LLM__OPENCODE_GO_BASE_URL',
+      },
+    ]
 
   for (const def of flatDefs) {
     const apiKey =
-      env[def.keyEnv]?.trim() ||
-      (def.fallbackKeyEnv ? env[def.fallbackKeyEnv]?.trim() : '') ||
-      ''
+      env[def.keyEnv]?.trim() || (def.fallbackKeyEnv ? env[def.fallbackKeyEnv]?.trim() : '') || ''
     if (!apiKey) continue
     const baseUrl =
       env[def.urlEnv]?.trim() ||
@@ -450,7 +455,9 @@ export function loadExternalProviders(
       const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
       const list = Array.isArray(parsed)
         ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { providers?: unknown[] }).providers)
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { providers?: unknown[] }).providers)
           ? (parsed as { providers: unknown[] }).providers
           : []
       for (const item of list) {
@@ -472,7 +479,9 @@ export function loadExternalProviders(
         if (!name || !apiKey || (!baseUrl && needsExplicitUrl) || !defaultModel) continue
         const rawCaps = Array.isArray(rec['model_capabilities']) ? rec['model_capabilities'] : []
         const modelCapabilities = rawCaps
-          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && !Array.isArray(c)))
+          .filter((c): c is Record<string, unknown> =>
+            Boolean(c && typeof c === 'object' && !Array.isArray(c)),
+          )
           .map((c) => ({
             model: String(c['model'] ?? '').trim(),
             ...(typeof c['tools'] === 'boolean' ? { tools: c['tools'] } : {}),
@@ -534,10 +543,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     throw new Error(`Invalid API__PORT: ${env['API__PORT']}`)
   }
 
-  const rawTunnelMode = (env['TUNNEL__MODE']?.trim().toLowerCase() ?? 'off')
+  const rawTunnelMode = env['TUNNEL__MODE']?.trim().toLowerCase() ?? 'off'
   const tunnelMode: 'off' | 'quick' | 'named' =
     rawTunnelMode === 'quick' || rawTunnelMode === 'named' ? rawTunnelMode : 'off'
-  const rawTunnelProto = (env['TUNNEL__PROTOCOL']?.trim().toLowerCase() ?? 'http2')
+  const rawTunnelProto = env['TUNNEL__PROTOCOL']?.trim().toLowerCase() ?? 'http2'
   const tunnelProto: 'auto' | 'http2' | 'quic' =
     rawTunnelProto === 'auto' || rawTunnelProto === 'quic' ? rawTunnelProto : 'http2'
 
@@ -586,7 +595,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     memory: {
       backend: memoryBackend,
       store,
-      sqlitePath: env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
+      sqlitePath:
+        env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
       chromaUrl,
       chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
       embedder,

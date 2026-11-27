@@ -439,7 +439,9 @@ export class MemoryBlockTree {
   }
 
   async promoteLeaf(node: MemoryTreeNode, summarize: SummarizeFn): Promise<void> {
-    const normalized = this.clampNodeSummaryToBudget(normalizeMemoryTreeNode(node as unknown as Record<string, unknown>))
+    const normalized = this.clampNodeSummaryToBudget(
+      normalizeMemoryTreeNode(node as unknown as Record<string, unknown>),
+    )
     this.nodes.push(normalized)
     await this.fibCarry(summarize)
   }
@@ -621,7 +623,14 @@ export class MemoryBlockTree {
         this._spineCapTokens,
         this._leafBudgetOverride,
         this._leafBudget,
-        this.nodes.map((n) => [n.level, n.msg_count, n.t_start, n.t_end, n.token_estimate, n.summary]),
+        this.nodes.map((n) => [
+          n.level,
+          n.msg_count,
+          n.t_start,
+          n.t_end,
+          n.token_estimate,
+          n.summary,
+        ]),
       ])
     const beforeSig = snapshotSig()
     this.setBudget(options.spineCapTokens, options.leafBudgetTokens)
@@ -664,7 +673,9 @@ export class MemoryBlockTree {
   load(data: { nodes?: unknown[] }): void {
     const rawNodes = Array.isArray(data?.nodes) ? data.nodes : []
     this.nodes = rawNodes
-      .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object' && !Array.isArray(n)))
+      .filter((n): n is Record<string, unknown> =>
+        Boolean(n && typeof n === 'object' && !Array.isArray(n)),
+      )
       .map((n) => normalizeMemoryTreeNode(n))
   }
 }

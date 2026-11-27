@@ -254,7 +254,7 @@ export class InteractionLogger {
 
   private rotateBeforeWrite(incomingBytes: number): void {
     if (this.rotationBytes <= 0 || !existsSync(this.filePath)) return
-    let size = 0
+    let size: number
     try {
       size = statSync(this.filePath).size
     } catch {
@@ -363,7 +363,8 @@ export class InteractionLogger {
     }
     if (typeof params.thinking === 'boolean') entry['thinking'] = params.thinking
     if (params.thinking_effort) entry['thinking_effort'] = params.thinking_effort
-    if (typeof params.duration_ms === 'number') entry['duration_ms'] = Math.max(0, params.duration_ms)
+    if (typeof params.duration_ms === 'number')
+      entry['duration_ms'] = Math.max(0, params.duration_ms)
     this.write(entry)
   }
 
@@ -380,7 +381,12 @@ export class InteractionLogger {
     tags: string[]
     critical_skills: string[]
     related_skills: string[]
-    recalled: Array<{ id: string; category: string; content: string; metadata?: Record<string, unknown> }>
+    recalled: Array<{
+      id: string
+      category: string
+      content: string
+      metadata?: Record<string, unknown>
+    }>
   }): void {
     this.write({
       type: 'palace_injection',
@@ -429,7 +435,12 @@ export class InteractionLogger {
 
   logAutoRecall(
     query: string,
-    memories: Array<{ id: string; category: string; content: string; metadata?: Record<string, unknown> }>,
+    memories: Array<{
+      id: string
+      category: string
+      content: string
+      metadata?: Record<string, unknown>
+    }>,
   ): void {
     this.write({
       type: 'auto_recall',
@@ -512,9 +523,7 @@ export class InteractionLogStore {
     archives.sort((a, b) => b.num - a.num)
 
     const ordered = [
-      ...(hasActive
-        ? [{ name: activeName, filePath: path.join(this.logsDir, activeName) }]
-        : []),
+      ...(hasActive ? [{ name: activeName, filePath: path.join(this.logsDir, activeName) }] : []),
       ...archives.map((a) => ({ name: a.name, filePath: a.filePath })),
     ]
 
@@ -554,9 +563,7 @@ export class InteractionLogStore {
       const need = maxLines - collected.length
       if (need <= 0) break
       const rawLines = readTailLinesFromFile(shard.filePath, need)
-      const parsed = rawLines
-        .map(parseLogLine)
-        .filter((e): e is InteractionLogEntry => e !== null)
+      const parsed = rawLines.map(parseLogLine).filter((e): e is InteractionLogEntry => e !== null)
       collected.unshift(...parsed)
     }
     return collected.slice(-maxLines)
@@ -656,9 +663,13 @@ export class InteractionLogStore {
 
     if (parsedCursor) {
       const exactIdx = shards.findIndex((s) => s.name === parsedCursor.p)
-      if (exactIdx >= 0 && (parsedCursor.s === null || parsedCursor.s >= shards[exactIdx]!.seqMin)) {
+      if (
+        exactIdx >= 0 &&
+        (parsedCursor.s === null || parsedCursor.s >= shards[exactIdx]!.seqMin)
+      ) {
         startIndex = exactIdx
-        startOffset = parsedCursor.o <= shards[exactIdx]!.size ? parsedCursor.o : shards[exactIdx]!.size
+        startOffset =
+          parsedCursor.o <= shards[exactIdx]!.size ? parsedCursor.o : shards[exactIdx]!.size
         beforeSeq = parsedCursor.s
       } else if (parsedCursor.s !== null) {
         const byRange = shards.findIndex(
@@ -666,7 +677,8 @@ export class InteractionLogStore {
         )
         if (byRange >= 0) {
           startIndex = byRange
-          startOffset = parsedCursor.o <= shards[byRange]!.size ? parsedCursor.o : shards[byRange]!.size
+          startOffset =
+            parsedCursor.o <= shards[byRange]!.size ? parsedCursor.o : shards[byRange]!.size
           beforeSeq = parsedCursor.s
         } else {
           const older = shards.findIndex((s) => s.seqMax < parsedCursor.s!)
@@ -777,11 +789,13 @@ export class InteractionLogStore {
     return lines.join('\n')
   }
 
-  backfillChunks(options: {
-    before?: string | null
-    targetChars?: number
-    maxChunks?: number
-  } = {}): InteractionLogEntry[][] {
+  backfillChunks(
+    options: {
+      before?: string | null
+      targetChars?: number
+      maxChunks?: number
+    } = {},
+  ): InteractionLogEntry[][] {
     const targetChars = Math.max(1, Math.trunc(options.targetChars ?? 4000))
     const maxChunks = Math.max(1, Math.trunc(options.maxChunks ?? 64))
     const cutoff = options.before ?? null
@@ -1057,8 +1071,7 @@ export interface LiveActivityState {
 }
 
 export type InterruptedActivityEvent =
-  | { kind: 'thinking' }
-  | { kind: 'tool_call'; id: string; name: string }
+  { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }
 
 /**
  * Runtime live-feed event collector tapping `InteractionLogger` and feeding `/logs/stream` SSE,
@@ -1120,7 +1133,11 @@ export class RuntimeEventCollector {
     this.emit(mapped)
   }
 
-  recent(limit: number, days?: number | null, tailLines?: number | null): Array<Record<string, unknown>> {
+  recent(
+    limit: number,
+    days?: number | null,
+    tailLines?: number | null,
+  ): Array<Record<string, unknown>> {
     if (limit <= 0) return []
     let raw: InteractionLogEntry[]
     if (typeof tailLines === 'number' && tailLines >= 0) {
@@ -1162,7 +1179,11 @@ export class RuntimeEventCollector {
     }
 
     const settled: Array<Record<string, unknown>> = []
-    if (lastThinkIdx !== -1 && (lastLlmIdx === -1 || lastLlmIdx < lastThinkIdx) && !live.isThinking) {
+    if (
+      lastThinkIdx !== -1 &&
+      (lastLlmIdx === -1 || lastLlmIdx < lastThinkIdx) &&
+      !live.isThinking
+    ) {
       settled.push({
         ts: String(out[lastThinkIdx]!['ts'] ?? new Date().toISOString()),
         type: 'llm_response',

@@ -25,9 +25,9 @@ export function readChromaSqliteMemories(chromaSqlitePath: string): MemoryRecord
   if (!existsSync(chromaSqlitePath)) return []
   const db = new DatabaseSync(chromaSqlitePath, { open: true, readOnly: true })
   try {
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table'")
-      .all() as Array<{ name: string }>
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+      name: string
+    }>
     const tableSet = new Set(tables.map((t) => t.name))
     if (!tableSet.has('embeddings') || !tableSet.has('embedding_metadata')) {
       return []

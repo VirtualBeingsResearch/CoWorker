@@ -55,7 +55,9 @@ export class CodeJobRunner {
 
   constructor(options: { hardTimeoutMs?: number } = {}) {
     this._hardTimeoutMs =
-      typeof options.hardTimeoutMs === 'number' && Number.isFinite(options.hardTimeoutMs) && options.hardTimeoutMs >= 1000
+      typeof options.hardTimeoutMs === 'number' &&
+      Number.isFinite(options.hardTimeoutMs) &&
+      options.hardTimeoutMs >= 1000
         ? Math.trunc(options.hardTimeoutMs)
         : 300_000
   }
@@ -88,7 +90,8 @@ export class CodeJobRunner {
         detached: process.platform !== 'win32',
       })
     } else if (options.language === 'python') {
-      const py = process.env['PYTHON_EXECUTABLE'] || (process.platform === 'win32' ? 'python' : 'python3')
+      const py =
+        process.env['PYTHON_EXECUTABLE'] || (process.platform === 'win32' ? 'python' : 'python3')
       proc = spawn(py, ['-c', options.code], {
         cwd: options.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -155,7 +158,11 @@ export class CodeJobRunner {
     return id
   }
 
-  async waitFor(id: string, maxWaitMs: number, signal?: AbortSignal): Promise<CodeJobSnapshot | null> {
+  async waitFor(
+    id: string,
+    maxWaitMs: number,
+    signal?: AbortSignal,
+  ): Promise<CodeJobSnapshot | null> {
     const job = this.jobs.get(id)
     if (!job) return null
     if (job.status === 'running' && maxWaitMs > 0) {

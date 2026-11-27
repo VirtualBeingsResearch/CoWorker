@@ -9,7 +9,10 @@
   },
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.tests.json",
+    "lint": "eslint .",
+    "format": "prettier --write \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "conformance": "vitest run --config packages/conformance/vitest.config.ts",
@@ -25,9 +28,15 @@
     "desktop:prepare-release": "tsx scripts/prepare_desktop_release.ts"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^3.1.1"
   }
 }

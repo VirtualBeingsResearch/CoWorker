@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { RuntimeConfig } from './config.js'
@@ -341,8 +341,8 @@ export class TunnelManager {
 
   async refreshBinary(force = false): Promise<{ found: boolean; path: string; version: string }> {
     const configured = this.config.tunnel.binary.trim()
-    let resolvedPath = ''
-    let missingHint = 'cloudflared'
+    let resolvedPath: string
+    let missingHint: string
     if (configured) {
       resolvedPath = existsSync(configured) ? configured : ''
       missingHint = configured
@@ -422,7 +422,8 @@ export class TunnelManager {
     if (options.mode === 'named') {
       const resolvedToken = (options.token ?? '').trim() || settings.token.trim()
       const resolvedUrl =
-        (options.publicUrl ?? '').trim().replace(/\/+$/, '') || settings.publicUrl.trim().replace(/\/+$/, '')
+        (options.publicUrl ?? '').trim().replace(/\/+$/, '') ||
+        settings.publicUrl.trim().replace(/\/+$/, '')
       if (!resolvedToken) {
         throw new TunnelError(tr('tunnel.named_token_required'))
       }
@@ -459,10 +460,7 @@ export class TunnelManager {
   }
 
   async test(): Promise<Record<string, unknown>> {
-    const url =
-      this._url ||
-      this._target?.public_url ||
-      this.config.tunnel.publicUrl.trim()
+    const url = this._url || this._target?.public_url || this.config.tunnel.publicUrl.trim()
     if (!url) {
       throw new TunnelError(tr('tunnel.no_url'))
     }
@@ -509,7 +507,10 @@ export class TunnelManager {
       void proc
     } catch (err) {
       if (generation !== this._generation || this._stopping) return
-      const message = err instanceof TunnelError ? err.message : this.failureDetail(err instanceof Error ? err.message : String(err))
+      const message =
+        err instanceof TunnelError
+          ? err.message
+          : this.failureDetail(err instanceof Error ? err.message : String(err))
       this.failGeneration(message, generation)
     }
   }

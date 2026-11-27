@@ -111,8 +111,7 @@ export function tr(key: string, params: Record<string, unknown> = {}): string {
     loadCatalogs()
   }
   const locale = currentLocale()
-  const template =
-    catalogs.get(locale)?.get(key) ?? catalogs.get(DEFAULT_LOCALE)?.get(key) ?? key
+  const template = catalogs.get(locale)?.get(key) ?? catalogs.get(DEFAULT_LOCALE)?.get(key) ?? key
   return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
     if (Object.prototype.hasOwnProperty.call(params, name)) {
       return String(params[name] ?? '')

@@ -74,8 +74,9 @@ export class BubbleHandoffMatcher {
   private readonly streamTransports: Set<string>
 
   constructor(options: { participantMatches?: string[]; streamTransports?: string[] } = {}) {
-    const rawPatterns =
-      options.participantMatches ?? [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES]
+    const rawPatterns = options.participantMatches ?? [
+      ...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
+    ]
     const normalized: string[] = []
     for (const v of rawPatterns) {
       if (typeof v !== 'string') continue
@@ -84,8 +85,9 @@ export class BubbleHandoffMatcher {
     }
     this.participantPatterns = normalized
 
-    const rawTransports =
-      options.streamTransports ?? [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+    const rawTransports = options.streamTransports ?? [
+      ...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
+    ]
     this.streamTransports = new Set(rawTransports.filter((t) => SUPPORTED_STREAM_TRANSPORTS.has(t)))
   }
 

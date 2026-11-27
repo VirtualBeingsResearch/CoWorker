@@ -209,7 +209,11 @@ export function renderQrMatrix(text: string): boolean[][] {
   const pos = ALIGN_POS[version]!
   for (let i = 0; i < pos.length; i += 1) {
     for (let j = 0; j < pos.length; j += 1) {
-      if ((i === 0 && j === 0) || (i === 0 && j === pos.length - 1) || (i === pos.length - 1 && j === 0)) {
+      if (
+        (i === 0 && j === 0) ||
+        (i === 0 && j === pos.length - 1) ||
+        (i === pos.length - 1 && j === 0)
+      ) {
         continue
       }
       const cr = pos[i]!

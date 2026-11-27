@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import type { IncomingMessage, Server } from 'node:http'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
+import type { DesktopRegistry } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
-  DesktopRegistry,
   resolveOutboundAttachmentPath,
   type ChannelAdapter,
   type ChannelCapabilities,
@@ -84,12 +92,16 @@ export class StreamHub {
           const parsed = JSON.parse(readFileSync(this.registrationsPath, 'utf8')) as unknown
           if (Array.isArray(parsed)) {
             this.registrationsCache = parsed
-              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+              .filter((x): x is Record<string, unknown> =>
+                Boolean(x && typeof x === 'object' && !Array.isArray(x)),
+              )
               .map((item) => {
                 const now = new Date().toISOString()
                 const meta = item['metadata']
                 return {
-                  registration_id: String(item['registration_id'] || randomBytes(16).toString('hex')),
+                  registration_id: String(
+                    item['registration_id'] || randomBytes(16).toString('hex'),
+                  ),
                   participant_id: String(item['participant_id'] || ''),
                   kind: String(item['kind'] || ''),
                   client_id: String(item['client_id'] || ''),
@@ -149,9 +161,7 @@ export class StreamHub {
     const liveIds = new Set(this.connectedParticipants())
     const reusable = registrations.find(
       (item) =>
-        item.kind === kind &&
-        item.client_id === clientId &&
-        !liveIds.has(item.participant_id),
+        item.kind === kind && item.client_id === clientId && !liveIds.has(item.participant_id),
     )
     if (reusable) {
       if (displayName) reusable.display_name = displayName

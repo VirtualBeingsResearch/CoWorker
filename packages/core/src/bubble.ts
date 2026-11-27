@@ -122,7 +122,8 @@ export class BubbleStore {
         ? Math.trunc(options.maxConcurrent)
         : 10
     this._timeoutResumeSeconds =
-      typeof options.timeoutResumeSeconds === 'number' && Number.isFinite(options.timeoutResumeSeconds)
+      typeof options.timeoutResumeSeconds === 'number' &&
+      Number.isFinite(options.timeoutResumeSeconds)
         ? Math.max(0, Math.trunc(options.timeoutResumeSeconds))
         : 300
   }

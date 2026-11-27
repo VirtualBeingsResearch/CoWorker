@@ -4,8 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-export const SEMVER_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
+export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
 const PR_SUBJECT_RE = /^Pull request #\d+:\s*(.+)$/i
 const RELEASE_SUBJECT_RE =
   /^(?:(?:build|chore|ci|docs)(?:\([^)]+\))?:\s*)?(?:bump(?: product)? version|prepare release|release|update changelog)\b/i
@@ -61,7 +60,10 @@ export function updateCargoLock(filePath: string, version: string): void {
   for (const pkg of ['coworker-desktop-app', 'coworker-desktop-core']) {
     replaceText(
       filePath,
-      new RegExp(`(\\[\\[package\\]\\]\\r?\\nname = "${escapeRegex(pkg)}"\\r?\\nversion = )"[^"]+"`, 'm'),
+      new RegExp(
+        `(\\[\\[package\\]\\]\\r?\\nname = "${escapeRegex(pkg)}"\\r?\\nversion = )"[^"]+"`,
+        'm',
+      ),
       `$1"${version}"`,
     )
   }
@@ -211,11 +213,7 @@ export function finalizeChangelogSection(
   throw new Error(`no unreleased changelog section found for ${version}`)
 }
 
-export function ensureChangelog(
-  version: string,
-  root: string = ROOT,
-  deps: BumpDeps = {},
-): void {
+export function ensureChangelog(version: string, root: string = ROOT, deps: BumpDeps = {}): void {
   const changelogPath = path.join(root, 'CHANGELOG.md')
   if (!existsSync(changelogPath)) {
     writeFileSync(changelogPath, '# Changelog\n', 'utf8')

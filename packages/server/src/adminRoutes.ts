@@ -26,6 +26,7 @@ import type {
   WeComChannelManager,
   WeixinChannelManager,
 } from '@coworker/channels'
+import type { RelayClient, TunnelManager } from '@coworker/core'
 import {
   AlarmStore,
   applyPricingToWindow,
@@ -35,7 +36,6 @@ import {
   buildSystemPrompt,
   completedBubbleSummaries,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
-  deepMerge,
   effectiveCommunicationToken,
   estimateMessageTokens,
   extractBearerToken,
@@ -47,11 +47,9 @@ import {
   loadIdentityDocument,
   loadMarkdownAsset,
   localDateKey,
-  MarkdownAssetLoader,
   parseModelCapabilities,
   parseUsageDateKey,
   readBubbleLog,
-  RelayClient,
   RelayConnectionError,
   renderQrPng,
   resolveSystemPromptTemplate,
@@ -61,11 +59,9 @@ import {
   SYSTEM_PROMPT_VARIABLES,
   tr,
   TunnelError,
-  TunnelManager,
   type AgentRuntime,
   type CommunicationTokenRegistry,
   type InteractionLogEntry,
-  type JsonObject,
   type ModelPriceSpec,
   type RuntimeConfig,
   type SubconsciousScheduler,
@@ -138,7 +134,10 @@ const EDITABLE_CONTENT_SUFFIXES = new Set([
   '.cfg',
   '.env',
 ])
-const CONTENT_FILENAME: Record<'skills' | 'palaces' | 'subconscious', 'SKILL.md' | 'PALACE.md' | 'MODE.md'> = {
+const CONTENT_FILENAME: Record<
+  'skills' | 'palaces' | 'subconscious',
+  'SKILL.md' | 'PALACE.md' | 'MODE.md'
+> = {
   skills: 'SKILL.md',
   palaces: 'PALACE.md',
   subconscious: 'MODE.md',
@@ -168,9 +167,22 @@ function interactionText(value: unknown, limit = INTERACTION_PREVIEW_CHARS): str
 }
 
 function interactionPreview(entry: InteractionLogEntry): string {
-  for (const key of ['content', 'reasoning_content', 'result', 'goal', 'message', 'query', 'label']) {
+  for (const key of [
+    'content',
+    'reasoning_content',
+    'result',
+    'goal',
+    'message',
+    'query',
+    'label',
+  ]) {
     const val = entry[key]
-    if (val !== undefined && val !== null && val !== '' && (!Array.isArray(val) || val.length > 0)) {
+    if (
+      val !== undefined &&
+      val !== null &&
+      val !== '' &&
+      (!Array.isArray(val) || val.length > 0)
+    ) {
       if (typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0) continue
       return interactionText(val)
     }
@@ -218,7 +230,9 @@ function interactionBubbleReference(entry: InteractionLogEntry): Record<string, 
   return { id: bubbleId, bubble_id: bubbleId, scope: 'bubbles' }
 }
 
-function formatInteractionContextItems(entries: InteractionLogEntry[]): Array<Record<string, unknown>> {
+function formatInteractionContextItems(
+  entries: InteractionLogEntry[],
+): Array<Record<string, unknown>> {
   const metaKeys = [
     'name',
     'source',
@@ -338,12 +352,7 @@ function sanitizeAdminMessageContent(content: unknown, messageIndex?: number): u
     if (Object.keys(item).length === 0) item['type'] = blockType
 
     const source = rec['source']
-    if (
-      blockType === 'image' &&
-      source &&
-      typeof source === 'object' &&
-      !Array.isArray(source)
-    ) {
+    if (blockType === 'image' && source && typeof source === 'object' && !Array.isArray(source)) {
       const srcRec = source as Record<string, unknown>
       const mediaType = String(srcRec['media_type'] ?? '')
       if (ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType)) {
@@ -388,10 +397,7 @@ function findBootstrapManagedPath(
     }
   }
   for (const dotPath of Object.keys(secrets)) {
-    if (
-      BOOTSTRAP_MANAGED_PATHS.has(dotPath) ||
-      /^llm\.[^.]*(_api_key|_base_url)$/.test(dotPath)
-    ) {
+    if (BOOTSTRAP_MANAGED_PATHS.has(dotPath) || /^llm\.[^.]*(_api_key|_base_url)$/.test(dotPath)) {
       return dotPath
     }
   }
@@ -490,7 +496,13 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
   const toolsCount: Record<string, number> = {}
   const toolOutcomes: Record<
     string,
-    { calls: number; successes: number; errors: number; incomplete: number; success_rate: number | null }
+    {
+      calls: number
+      successes: number
+      errors: number
+      incomplete: number
+      success_rate: number | null
+    }
   > = {}
   const byDate = new Map<
     string,
@@ -734,10 +746,12 @@ export function createAdminRouter(options: {
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const subconscious = options.subconscious ?? runtime.subconscious ?? undefined
-  const workspaceRoot = options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
+  const workspaceRoot =
+    options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
-  const auditStore = options.auditStore ?? new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
+  const auditStore =
+    options.auditStore ?? new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
   const trafficStore = options.trafficStore ?? channels?.traffic
   const interactionLogStore = options.interactionLogStore ?? new InteractionLogStore(logsDir)
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
@@ -759,7 +773,10 @@ export function createAdminRouter(options: {
     const expected = expectedConfirmationName()
     const got = typeof rawConfirm === 'string' ? rawConfirm.trim() : ''
     if (!got || got.toLowerCase() !== expected.toLowerCase()) {
-      return tr('api.admin.confirm_mismatch', { name: expected }) || `Confirmation name must match '${expected}'`
+      return (
+        tr('api.admin.confirm_mismatch', { name: expected }) ||
+        `Confirmation name must match '${expected}'`
+      )
     }
     return null
   }
@@ -769,7 +786,9 @@ export function createAdminRouter(options: {
     const memExtract = runtime.brain.getMemoryExtractConfig()
     const { effective } = buildEffectiveConfig(inheritedConfig, adminToken)
     const effMem =
-      effective['memory'] && typeof effective['memory'] === 'object' && !Array.isArray(effective['memory'])
+      effective['memory'] &&
+      typeof effective['memory'] === 'object' &&
+      !Array.isArray(effective['memory'])
         ? (effective['memory'] as Record<string, unknown>)
         : {}
     const effBackend = effMem['backend'] === 'file' ? 'file' : config.memory.backend
@@ -849,9 +868,7 @@ export function createAdminRouter(options: {
 
   const resolveBackupFile = (name: string) => resolveBackupInDir(backupDir, name)
 
-  const parseContentKind = (
-    kind: string,
-  ): 'skills' | 'palaces' | 'subconscious' | null => {
+  const parseContentKind = (kind: string): 'skills' | 'palaces' | 'subconscious' | null => {
     if (kind === 'skills' || kind === 'palaces' || kind === 'subconscious') return kind
     return null
   }
@@ -886,7 +903,9 @@ export function createAdminRouter(options: {
   const resolveContentSubFile = (
     slugDir: string,
     relRaw: string,
-  ): { ok: true; filePath: string; relative: string } | { ok: false; status: 400 | 415; detail: string } => {
+  ):
+    | { ok: true; filePath: string; relative: string }
+    | { ok: false; status: 400 | 415; detail: string } => {
     const normalized = relRaw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     const parts = normalized ? normalized.split('/') : []
     if (parts.length === 0 || parts.some((p) => !p || p === '.' || p === '..')) {
@@ -1085,7 +1104,9 @@ export function createAdminRouter(options: {
       return c.json({ detail: tr('api.admin.api_key_required') }, 422)
     }
     const rawCaps =
-      body.model_capabilities && typeof body.model_capabilities === 'object' && !Array.isArray(body.model_capabilities)
+      body.model_capabilities &&
+      typeof body.model_capabilities === 'object' &&
+      !Array.isArray(body.model_capabilities)
         ? (body.model_capabilities as Record<string, unknown>)
         : null
     if (rawCaps && rawCaps['tools'] === false) {
@@ -1095,7 +1116,9 @@ export function createAdminRouter(options: {
       )
     }
     const configuration =
-      body.configuration && typeof body.configuration === 'object' && !Array.isArray(body.configuration)
+      body.configuration &&
+      typeof body.configuration === 'object' &&
+      !Array.isArray(body.configuration)
         ? (body.configuration as Record<string, unknown>)
         : {}
     const secrets =
@@ -1104,18 +1127,15 @@ export function createAdminRouter(options: {
         : {}
     const managedPath = findBootstrapManagedPath(configuration, secrets)
     if (managedPath) {
-      return c.json(
-        { detail: tr('api.admin.bootstrap_field_managed', { path: managedPath }) },
-        422,
-      )
+      return c.json({ detail: tr('api.admin.bootstrap_field_managed', { path: managedPath }) }, 422)
     }
     const existingLlm =
-      configuration['llm'] && typeof configuration['llm'] === 'object' && !Array.isArray(configuration['llm'])
+      configuration['llm'] &&
+      typeof configuration['llm'] === 'object' &&
+      !Array.isArray(configuration['llm'])
         ? (configuration['llm'] as Record<string, unknown>)
         : {}
-    const declaredCapabilities = rawCaps
-      ? parseModelCapabilities([{ model, ...rawCaps }])
-      : []
+    const declaredCapabilities = rawCaps ? parseModelCapabilities([{ model, ...rawCaps }]) : []
     const mergedChanges: Record<string, unknown> = {
       ...configuration,
       llm: {
@@ -1157,7 +1177,9 @@ export function createAdminRouter(options: {
       )
       if (coworkerName) {
         const agentCfg =
-          configuration['agent'] && typeof configuration['agent'] === 'object' && !Array.isArray(configuration['agent'])
+          configuration['agent'] &&
+          typeof configuration['agent'] === 'object' &&
+          !Array.isArray(configuration['agent'])
             ? (configuration['agent'] as Record<string, unknown>)
             : {}
         const nextIdentityDir =
@@ -1436,9 +1458,7 @@ export function createAdminRouter(options: {
     }
     audit(c, 'communication_token.read', `api.communication_tokens.${rawName}`)
     const token =
-      tokens.getExtraToken(rawName) ||
-      config.api.extraCommunicationTokens[rawName]?.trim() ||
-      ''
+      tokens.getExtraToken(rawName) || config.api.extraCommunicationTokens[rawName]?.trim() || ''
     if (!token) {
       return c.json({ detail: tr('api.admin.extra_token_missing', { name: rawName }) }, 404)
     }
@@ -1461,26 +1481,31 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
     try {
-      const result = await applyAdminConfigPatch(inheritedConfig, runtime, body as Record<string, unknown>, {
-        liveConfig: config,
-        adminToken,
-        tokens,
-        channels,
-        bubbles,
-        progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-        telegramManager,
-        wecomManager,
-        onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-        onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
-        onWebSearchChange: options.onWebSearchChange,
-        onBubbleThinkingChange: options.onBubbleThinkingChange,
-        onDesktopUpdatesChange: options.onDesktopUpdatesChange,
-        onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
-        onRestartReasons: (reasons) => {
-          pendingRestartReasons.clear()
-          for (const r of reasons) pendingRestartReasons.add(r)
+      const result = await applyAdminConfigPatch(
+        inheritedConfig,
+        runtime,
+        body as Record<string, unknown>,
+        {
+          liveConfig: config,
+          adminToken,
+          tokens,
+          channels,
+          bubbles,
+          progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+          telegramManager,
+          wecomManager,
+          onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+          onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
+          onWebSearchChange: options.onWebSearchChange,
+          onBubbleThinkingChange: options.onBubbleThinkingChange,
+          onDesktopUpdatesChange: options.onDesktopUpdatesChange,
+          onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+          onRestartReasons: (reasons) => {
+            pendingRestartReasons.clear()
+            for (const r of reasons) pendingRestartReasons.add(r)
+          },
         },
-      })
+      )
       const changedDetail = [...result.applied_now, ...result.requires_restart].join(', ')
       audit(c, 'config.update', 'admin_config', 'ok', changedDetail)
       return c.json(result)
@@ -1639,7 +1664,12 @@ export function createAdminRouter(options: {
     const apiKey = body?.api_key?.trim() ?? ''
     const baseUrl = body?.base_url?.trim() || undefined
     let remoteModels: string[] = []
-    let detectedCapabilities: Array<{ model: string; vision?: boolean; video?: boolean; tools?: boolean }> = []
+    let detectedCapabilities: Array<{
+      model: string
+      vision?: boolean
+      video?: boolean
+      tools?: boolean
+    }> = []
     let remoteError: string | null = null
     try {
       const detailed = await fetchProviderRemoteModelsDetailed({
@@ -1824,12 +1854,8 @@ export function createAdminRouter(options: {
   })
 
   app.post('/memory/backfill', (c) => {
-    const rawMax = Number(
-      c.req.query('max_leaves') ?? config.memory.treeBackfillMaxLeaves ?? 64,
-    )
-    const maxLeaves = Number.isFinite(rawMax)
-      ? Math.max(1, Math.min(512, Math.trunc(rawMax)))
-      : 64
+    const rawMax = Number(c.req.query('max_leaves') ?? config.memory.treeBackfillMaxLeaves ?? 64)
+    const maxLeaves = Number.isFinite(rawMax) ? Math.max(1, Math.min(512, Math.trunc(rawMax))) : 64
     if (runtime.shortTerm.backfillProgress.running) {
       return c.json({ detail: tr('api.admin.backfill_running') }, 409)
     }
@@ -2171,9 +2197,7 @@ export function createAdminRouter(options: {
       String(b['created_at'] ?? '').localeCompare(String(a['created_at'] ?? '')),
     )
     if (targetBubbleId !== undefined) {
-      items = items.filter(
-        (item) => String(item['log_id'] ?? item['id'] ?? '') === targetBubbleId,
-      )
+      items = items.filter((item) => String(item['log_id'] ?? item['id'] ?? '') === targetBubbleId)
     }
     return c.json({
       bubbles: items.slice(offset, offset + limit),
@@ -2369,7 +2393,9 @@ export function createAdminRouter(options: {
 
   app.get('/channel-traffic', (c) => {
     const rawLimit = Number(c.req.query('limit') ?? '300')
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 300
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(1000, Math.trunc(rawLimit)))
+      : 300
     const rawDir = c.req.query('direction')
     const direction: TrafficDirection | null =
       rawDir === 'inbound' || rawDir === 'outbound' ? rawDir : null
@@ -2394,7 +2420,12 @@ export function createAdminRouter(options: {
     const body = (await c.req.json().catch(() => null)) as {
       display_name?: string
       notes?: string[]
-      aliases?: Array<{ participant_id: string; conversation_id?: string | null; channel?: string; notes?: string[] }>
+      aliases?: Array<{
+        participant_id: string
+        conversation_id?: string | null
+        channel?: string
+        notes?: string[]
+      }>
     } | null
     if (!body || typeof body !== 'object') return c.json({ detail: 'Invalid JSON body' }, 422)
     const person = runtime.persons.create({
@@ -2419,7 +2450,12 @@ export function createAdminRouter(options: {
     const body = (await c.req.json().catch(() => null)) as {
       display_name?: string | null
       notes?: string[] | null
-      aliases?: Array<{ participant_id: string; conversation_id?: string | null; channel?: string; notes?: string[] }> | null
+      aliases?: Array<{
+        participant_id: string
+        conversation_id?: string | null
+        channel?: string
+        notes?: string[]
+      }> | null
     } | null
     if (!body || typeof body !== 'object') return c.json({ detail: 'Invalid JSON body' }, 422)
     const updated = runtime.persons.update(personId, body)
@@ -2491,7 +2527,10 @@ export function createAdminRouter(options: {
           } else {
             summary = String(asset.frontMatter['purpose'] ?? asset.frontMatter['goal'] ?? '')
             metadata = {
-              enabled: asset.frontMatter['enabled'] !== undefined ? Boolean(asset.frontMatter['enabled']) : true,
+              enabled:
+                asset.frontMatter['enabled'] !== undefined
+                  ? Boolean(asset.frontMatter['enabled'])
+                  : true,
               protected: Boolean(asset.frontMatter['protected']),
               trigger: String(asset.frontMatter['trigger'] ?? 'periodic'),
             }
@@ -2817,7 +2856,9 @@ export function createAdminRouter(options: {
   }) => {
     const overrides = loadAdminOverrides(config.admin.configFile)
     const current =
-      overrides['tunnel'] && typeof overrides['tunnel'] === 'object' && !Array.isArray(overrides['tunnel'])
+      overrides['tunnel'] &&
+      typeof overrides['tunnel'] === 'object' &&
+      !Array.isArray(overrides['tunnel'])
         ? ({ ...(overrides['tunnel'] as Record<string, unknown>) } as Record<string, unknown>)
         : {}
     const emails = (opts.allowed_emails ?? []).map((s) => String(s).trim()).filter(Boolean)
@@ -2846,7 +2887,15 @@ export function createAdminRouter(options: {
 
   app.get('/relay', (c) => {
     if (!relayClient) {
-      return c.json({ enabled: false, status: 'disabled', connected: false, configured: false, url: '', relay_url: '', instance_id: '' })
+      return c.json({
+        enabled: false,
+        status: 'disabled',
+        connected: false,
+        configured: false,
+        url: '',
+        relay_url: '',
+        instance_id: '',
+      })
     }
     return c.json(relayClient.snapshot())
   })

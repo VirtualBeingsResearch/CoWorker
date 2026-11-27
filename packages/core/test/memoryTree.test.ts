@@ -85,7 +85,9 @@ describe('tokenUtils & MemoryBlockTree', () => {
 
     const rendered = tree.render()
     expect(rendered[0]?.role).toBe('system')
-    expect(rendered[0]?.content).toContain(formatSpanLabel('2026-11-26T00:00:00.000Z', '2026-11-26T01:30:00.000Z'))
+    expect(rendered[0]?.content).toContain(
+      formatSpanLabel('2026-11-26T00:00:00.000Z', '2026-11-26T01:30:00.000Z'),
+    )
   })
 
   it('loads Python-compatible short_term_snapshot.json and supports Fibonacci compress + reload', async () => {
@@ -161,11 +163,18 @@ describe('tokenUtils & MemoryBlockTree', () => {
     )
 
     stm.append({ role: 'user', content: 'hello new turn', timestamp: '2026-11-26T13:00:00.000Z' })
-    stm.append({ role: 'assistant', content: 'reply new turn', timestamp: '2026-11-26T13:01:00.000Z' })
+    stm.append({
+      role: 'assistant',
+      content: 'reply new turn',
+      timestamp: '2026-11-26T13:01:00.000Z',
+    })
     const compressed = await stm.compressMessages(brain, { trigger: 'admin' })
     expect(compressed).toBe(3)
 
-    const reloaded = new ShortTermMemory(jsonPath, { maxTokens: 16_000, treeSpineCapFraction: 0.25 })
+    const reloaded = new ShortTermMemory(jsonPath, {
+      maxTokens: 16_000,
+      treeSpineCapFraction: 0.25,
+    })
     cleanups.push(() => reloaded.close())
     expect(reloaded.listTreeNodes()).toHaveLength(2)
     expect(reloaded.listTreeNodes()[1]).toMatchObject({
@@ -233,7 +242,9 @@ describe('tokenUtils & MemoryBlockTree', () => {
     expect(built).toBeGreaterThanOrEqual(2)
     expect(stm.backfillProgress.running).toBe(false)
     expect(stm.listTreeNodes().some((n) => n.id === 'post_node')).toBe(true)
-    expect(stm.listTreeNodes().every((n) => n.t_start.length > 0 && n.token_estimate > 0)).toBe(true)
+    expect(stm.listTreeNodes().every((n) => n.t_start.length > 0 && n.token_estimate > 0)).toBe(
+      true,
+    )
   })
 
   it('detects budget shrinkage with needsRebalance and rebalances + persists tree across restart', async () => {

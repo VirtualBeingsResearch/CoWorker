@@ -10,11 +10,7 @@ function isValidIsoDate(raw: string): boolean {
   const [y, m, d] = raw.split('-').map((n) => Number.parseInt(n, 10))
   if (!y || !m || !d) return false
   const dt = new Date(Date.UTC(y, m - 1, d))
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  )
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
 }
 
 export function main(argv: string[] = process.argv.slice(2), root: string = ROOT): number {
@@ -56,7 +52,11 @@ export function main(argv: string[] = process.argv.slice(2), root: string = ROOT
 
   const changelogPath = path.join(root, 'CHANGELOG.md')
   try {
-    const updated = finalizeChangelogSection(readFileSync(changelogPath, 'utf8'), version, releasedOn)
+    const updated = finalizeChangelogSection(
+      readFileSync(changelogPath, 'utf8'),
+      version,
+      releasedOn,
+    )
     writeFileSync(changelogPath, updated, 'utf8')
   } catch (err) {
     console.error(`error: ${err instanceof Error ? err.message : String(err)}`)

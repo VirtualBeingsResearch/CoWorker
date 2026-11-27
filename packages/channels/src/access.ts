@@ -142,11 +142,19 @@ export class ChannelAccessPolicy {
     return true
   }
 
-  isAllowed(channel: string, participantId: string, direction: AccessDirection = 'outbound'): boolean {
+  isAllowed(
+    channel: string,
+    participantId: string,
+    direction: AccessDirection = 'outbound',
+  ): boolean {
     return this.allows(channel, direction, participantId)
   }
 
-  assertAllowed(channel: string, participantId: string, direction: AccessDirection = 'inbound'): void {
+  assertAllowed(
+    channel: string,
+    participantId: string,
+    direction: AccessDirection = 'inbound',
+  ): void {
     if (!this.allows(channel, direction, participantId)) {
       throw new ChannelAccessDeniedError(channel, participantId)
     }

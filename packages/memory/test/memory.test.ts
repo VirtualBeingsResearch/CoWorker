@@ -102,7 +102,9 @@ describe('@coworker/memory', () => {
           JSON.stringify({
             ids: [['m-1']],
             documents: [['Server memory']],
-            metadatas: [[{ data: 'Server memory', user_id: 'coworker', category: 'general', tags: '[]' }]],
+            metadatas: [
+              [{ data: 'Server memory', user_id: 'coworker', category: 'general', tags: '[]' }],
+            ],
             distances: [[0.25]],
           }),
           { status: 200 },
@@ -137,10 +139,14 @@ describe('@coworker/memory', () => {
         return new Response(JSON.stringify({ 'nanosecond heartbeat': 1 }), { status: 200 })
       }
       if (url.endsWith('/collections')) {
-        return new Response(JSON.stringify({ id: 'col-fallback', name: 'memories' }), { status: 200 })
+        return new Response(JSON.stringify({ id: 'col-fallback', name: 'memories' }), {
+          status: 200,
+        })
       }
       if (url.endsWith('/get')) {
-        return new Response(JSON.stringify({ ids: [], documents: [], metadatas: [] }), { status: 200 })
+        return new Response(JSON.stringify({ ids: [], documents: [], metadatas: [] }), {
+          status: 200,
+        })
       }
       if (url.endsWith('/upsert')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { embeddings?: number[][] }
@@ -154,7 +160,16 @@ describe('@coworker/memory', () => {
           JSON.stringify({
             ids: [['m-fb']],
             documents: [['Offline chroma memory']],
-            metadatas: [[{ data: 'Offline chroma memory', user_id: 'coworker', category: 'general', tags: '[]' }]],
+            metadatas: [
+              [
+                {
+                  data: 'Offline chroma memory',
+                  user_id: 'coworker',
+                  category: 'general',
+                  tags: '[]',
+                },
+              ],
+            ],
             distances: [[0.1]],
           }),
           { status: 200 },

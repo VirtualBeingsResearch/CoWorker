@@ -163,7 +163,11 @@ describe('scripts/bump_version.ts', () => {
       '{"name":"@coworker/core","version":"0.4.9"}\n',
       'utf8',
     )
-    writeFileSync(path.join(dir, 'pyproject.toml'), '[project]\nname = "coworker"\nversion = "0.4.9"\n', 'utf8')
+    writeFileSync(
+      path.join(dir, 'pyproject.toml'),
+      '[project]\nname = "coworker"\nversion = "0.4.9"\n',
+      'utf8',
+    )
     writeFileSync(path.join(dir, 'Cargo.toml'), '[workspace.package]\nversion = "0.4.9"\n', 'utf8')
     writeFileSync(
       path.join(dir, 'Cargo.lock'),
@@ -198,8 +202,12 @@ describe('scripts/bump_version.ts', () => {
     bumpVersion('0.5.0', dir, { gitOutput: () => 'feat(ts): full parity' })
 
     expect(readFileSync(path.join(dir, 'VERSION'), 'utf8')).toBe('0.5.0\n')
-    expect(JSON.parse(readFileSync(path.join(dir, 'packages/core/package.json'), 'utf8')).version).toBe('0.5.0')
+    expect(
+      JSON.parse(readFileSync(path.join(dir, 'packages/core/package.json'), 'utf8')).version,
+    ).toBe('0.5.0')
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain('## 0.5.0 - Unreleased')
-    expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain('- feat(ts): full parity')
+    expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain(
+      '- feat(ts): full parity',
+    )
   })
 })

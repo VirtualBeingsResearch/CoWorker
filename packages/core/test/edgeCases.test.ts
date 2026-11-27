@@ -40,22 +40,30 @@ describe('@coworker/core edge cases', () => {
 
     // Second distinct external conversation triggers rising-edge hint
     expect(
-      tracker.observe([{ participant_id: 'tg:2', content: 'yo', source: 'telegram', conversation_id: 'c2' }]),
+      tracker.observe([
+        { participant_id: 'tg:2', content: 'yo', source: 'telegram', conversation_id: 'c2' },
+      ]),
     ).toEqual({ count: 2 })
 
     // Cooldown suppresses repeated hints even after dropping below & rising again
     now = 1070
     expect(
-      tracker.observe([{ participant_id: 'tg:3', content: 'hey', source: 'telegram', conversation_id: 'c3' }]),
+      tracker.observe([
+        { participant_id: 'tg:3', content: 'hey', source: 'telegram', conversation_id: 'c3' },
+      ]),
     ).toBeNull()
 
     // Advance past cooldown and window, re-trigger with 2 fresh conversations
     now = 1200
     expect(
-      tracker.observe([{ participant_id: 'tg:4', content: 'a', source: 'telegram', conversation_id: 'c4' }]),
+      tracker.observe([
+        { participant_id: 'tg:4', content: 'a', source: 'telegram', conversation_id: 'c4' },
+      ]),
     ).toBeNull()
     expect(
-      tracker.observe([{ participant_id: 'tg:5', content: 'b', source: 'telegram', conversation_id: 'c5' }]),
+      tracker.observe([
+        { participant_id: 'tg:5', content: 'b', source: 'telegram', conversation_id: 'c5' },
+      ]),
     ).toEqual({ count: 2 })
   })
 

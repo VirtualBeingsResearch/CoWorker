@@ -33,11 +33,13 @@ export class CommunicationTokenRegistry {
   private extraTokens: Record<string, string>
   private readonly listeners = new Set<TokenChangeListener>()
 
-  constructor(init: {
-    primaryToken?: string
-    explicit?: boolean
-    extraTokens?: Record<string, string>
-  } = {}) {
+  constructor(
+    init: {
+      primaryToken?: string
+      explicit?: boolean
+      extraTokens?: Record<string, string>
+    } = {},
+  ) {
     this.primaryToken = init.primaryToken?.trim() ?? ''
     this.primaryExplicit = init.explicit ?? this.primaryToken.length > 0
     this.extraTokens = { ...(init.extraTokens ?? {}) }
@@ -87,7 +89,9 @@ export class CommunicationTokenRegistry {
     }
   }
 
-  resolveTokenName(authorization: string | undefined | null): { ok: true; name: string } | { ok: false; status: 401 | 503 } {
+  resolveTokenName(
+    authorization: string | undefined | null,
+  ): { ok: true; name: string } | { ok: false; status: 401 | 503 } {
     const provided = extractBearerToken(authorization)
     if (!provided) return { ok: false, status: 401 }
     if (!this.hasAnyToken) return { ok: false, status: 503 }

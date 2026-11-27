@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -167,7 +167,9 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
     const adminHeaders = { authorization: 'Bearer adm-secret-123' }
 
     // 1. /api/admin/desktop-updates/providers & /sync reflect configured upstream immediately
-    const provRes = await app.request('/api/admin/desktop-updates/providers', { headers: adminHeaders })
+    const provRes = await app.request('/api/admin/desktop-updates/providers', {
+      headers: adminHeaders,
+    })
     expect(provRes.status).toBe(200)
     const provJson = (await provRes.json()) as { providers: Array<{ type: string; label: string }> }
     expect(provJson.providers.map((p) => p.type)).toEqual(['github', 'coworker'])
@@ -232,7 +234,11 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
       headers: adminHeaders,
     })
     expect(trigRes.status).toBe(202)
-    const trigJson = (await trigRes.json()) as { accepted: boolean; run_id: string; coalesced: boolean }
+    const trigJson = (await trigRes.json()) as {
+      accepted: boolean
+      run_id: string
+      coalesced: boolean
+    }
     expect(trigJson.accepted).toBe(true)
     expect(trigJson.run_id).toBeTruthy()
     expect(trigJson.coalesced).toBe(false)
@@ -244,23 +250,26 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
       if (latestSync['outcome'] !== 'running') break
       await new Promise((r) => setTimeout(r, 25))
     }
-    expect(latestSync['outcome'], `last_error=${String(latestSync['last_error'])}`).toBe('succeeded')
+    expect(latestSync['outcome'], `last_error=${String(latestSync['last_error'])}`).toBe(
+      'succeeded',
+    )
     expect(mockHitCount).toBe(1)
     expect(latestSync['imported_versions']).toEqual(['0.4.0'])
 
     // Imported draft shows up in /api/desktop-updates/releases, unpublished until manual publish
     const relList = (await (
       await app.request('/api/desktop-updates/releases', { headers: adminHeaders })
-    ).json()) as { latest_version: string | null; releases: Array<{ version: string; published: boolean }> }
+    ).json()) as {
+      latest_version: string | null
+      releases: Array<{ version: string; published: boolean }>
+    }
     expect(relList.latest_version).toBeNull()
     expect(relList.releases).toHaveLength(1)
     expect(relList.releases[0]?.version).toBe('0.4.0')
     expect(relList.releases[0]?.published).toBe(false)
 
     // Draft asset blocked for anonymous, allowed for admin
-    expect(
-      (await app.request(`/api/desktop-updates/assets/0.4.0/${exeName}`)).status,
-    ).toBe(404)
+    expect((await app.request(`/api/desktop-updates/assets/0.4.0/${exeName}`)).status).toBe(404)
 
     // Publish 0.4.0 -> latest.json updated, updater + asset + feed work
     const pubRes = await app.request('/api/desktop-updates/releases/0.4.0/publish', {
@@ -357,7 +366,10 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
       desktopReleaseStore: rt.desktopReleaseStore,
       desktopUpdateSync: rt.desktopUpdateSync,
     })
-    const commHeaders = { authorization: 'Bearer cwct_v1_comm_secret_reg', 'content-type': 'application/json' }
+    const commHeaders = {
+      authorization: 'Bearer cwct_v1_comm_secret_reg',
+      'content-type': 'application/json',
+    }
     const adminHeaders = { authorization: 'Bearer adm-reg-123', 'content-type': 'application/json' }
 
     // 1. Validation & auth on POST /api/communicate/register
@@ -507,7 +519,10 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
     form.set('platform', 'windows-x86_64')
     form.set('kind', 'updater')
     form.set('signature', 'sig-0.3.0')
-    form.set('file', new File([Buffer.from('updater-bin', 'utf8')], `${PRODUCT_NAME}_0.3.0_x64-setup.exe`))
+    form.set(
+      'file',
+      new File([Buffer.from('updater-bin', 'utf8')], `${PRODUCT_NAME}_0.3.0_x64-setup.exe`),
+    )
     const upRes = await app.request('/api/desktop-updates/releases/0.3.0/assets', {
       method: 'POST',
       headers: { authorization: 'Bearer adm-reg-123' },

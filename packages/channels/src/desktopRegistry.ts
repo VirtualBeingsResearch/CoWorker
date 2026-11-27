@@ -28,9 +28,8 @@ export interface DesktopActorState {
 
 function asDictList(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value)) return []
-  return value.filter(
-    (item): item is Record<string, unknown> =>
-      Boolean(item && typeof item === 'object' && !Array.isArray(item)),
+  return value.filter((item): item is Record<string, unknown> =>
+    Boolean(item && typeof item === 'object' && !Array.isArray(item)),
   )
 }
 
@@ -98,10 +97,16 @@ function recentProjects(
   ])
 }
 
-function projectSummary(project: Record<string, unknown>, visibleConversationCount: number): string {
+function projectSummary(
+  project: Record<string, unknown>,
+  visibleConversationCount: number,
+): string {
   const available = asDictList(project['recent_conversations']).length
   const matched = project['matched_conversation_count']
-  const total = typeof matched === 'number' && Number.isInteger(matched) ? Math.max(matched, available) : available
+  const total =
+    typeof matched === 'number' && Number.isInteger(matched)
+      ? Math.max(matched, available)
+      : available
   if (total > visibleConversationCount) {
     return tr('channel.desktop.project_partial', {
       shown: visibleConversationCount,

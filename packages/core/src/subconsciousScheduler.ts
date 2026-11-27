@@ -238,7 +238,11 @@ export class SubconsciousScheduler {
     if (typeof patch.summarizeBeforeCompress === 'boolean') {
       this.summarizeBeforeCompress = patch.summarizeBeforeCompress
     }
-    if (typeof patch.maxCycles === 'number' && Number.isFinite(patch.maxCycles) && patch.maxCycles >= 1) {
+    if (
+      typeof patch.maxCycles === 'number' &&
+      Number.isFinite(patch.maxCycles) &&
+      patch.maxCycles >= 1
+    ) {
       this.defaultMaxCycles = Math.trunc(patch.maxCycles)
     }
   }
@@ -535,7 +539,8 @@ export class SubconsciousScheduler {
       const idx = (this.gardenIndex + i) % n
       const p = palaces[idx]!
       const last = this.palaceLastGardenTime.get(p.name)
-      const isStale = garden.every_seconds > 0 && (last === undefined || nowSec - last >= garden.every_seconds)
+      const isStale =
+        garden.every_seconds > 0 && (last === undefined || nowSec - last >= garden.every_seconds)
       if (isStale && !inCooldown(p)) {
         this.gardenIndex = (idx + 1) % n
         return p
@@ -562,7 +567,7 @@ export class SubconsciousScheduler {
       },
     ]
     if (palace.memoryTags.length > 0) {
-      let mems: MemoryRecord[] = []
+      let mems: MemoryRecord[]
       try {
         mems = await this.memory.search({
           query: palace.whenToAttach || palace.name,
@@ -865,10 +870,7 @@ export class SubconsciousScheduler {
         this.modeLastRunWall.set(modeName, md['last_run_wall'])
       }
       if (Array.isArray(md['recent_results'])) {
-        this.modeRecentResults.set(
-          modeName,
-          md['recent_results'].map((r) => String(r)).slice(-5),
-        )
+        this.modeRecentResults.set(modeName, md['recent_results'].map((r) => String(r)).slice(-5))
       }
       if (typeof md['content_hash'] === 'string' && md['content_hash']) {
         this.modeContentHash.set(modeName, md['content_hash'])

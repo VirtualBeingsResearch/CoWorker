@@ -10,7 +10,6 @@ import type {
 } from '@coworker/channels'
 import {
   createLLMProvider,
-  effectiveAdminToken,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   loadAdminOverrides,
@@ -664,7 +663,9 @@ export function buildAdminConfigSnapshot(
         api_key: '',
         base_url: String(entry['base_url'] || ''),
         default_model: String(entry['default_model'] || ''),
-        model_capabilities: Array.isArray(entry['model_capabilities']) ? entry['model_capabilities'] : [],
+        model_capabilities: Array.isArray(entry['model_capabilities'])
+          ? entry['model_capabilities']
+          : [],
         managed: true,
       })
     }
@@ -767,10 +768,7 @@ function isHotPath(p: string): boolean {
   )
 }
 
-function sanitizeIncomingChanges(
-  rawChanges: JsonObject,
-  currentOverrides: JsonObject,
-): JsonObject {
+function sanitizeIncomingChanges(rawChanges: JsonObject, currentOverrides: JsonObject): JsonObject {
   const safeChanges = deepClone(rawChanges)
 
   // Strip empty masked values on top-level secrets so inherited or stored secrets aren't wiped
@@ -788,7 +786,11 @@ function sanitizeIncomingChanges(
     for (const [k, v] of Object.entries(changedExtraTokens)) {
       const str = typeof v === 'string' ? v.trim() : ''
       if (!str) {
-        if (isRecord(prevExtraTokens) && typeof prevExtraTokens[k] === 'string' && prevExtraTokens[k]) {
+        if (
+          isRecord(prevExtraTokens) &&
+          typeof prevExtraTokens[k] === 'string' &&
+          prevExtraTokens[k]
+        ) {
           changedExtraTokens[k] = prevExtraTokens[k]
         } else {
           delete changedExtraTokens[k]
@@ -828,7 +830,10 @@ function sanitizeIncomingChanges(
       if (!tok) {
         delete bot['bot_token']
         if (isRecord(prevTgBots) && isRecord(prevTgBots[id])) {
-          const prevTok = typeof prevTgBots[id]['bot_token'] === 'string' ? prevTgBots[id]['bot_token'].trim() : ''
+          const prevTok =
+            typeof prevTgBots[id]['bot_token'] === 'string'
+              ? prevTgBots[id]['bot_token'].trim()
+              : ''
           if (prevTok) bot['bot_token'] = prevTok
         }
       }
@@ -845,7 +850,10 @@ function sanitizeIncomingChanges(
       if (!sec) {
         delete bot['secret']
         if (isRecord(prevWeComBots) && isRecord(prevWeComBots[id])) {
-          const prevSec = typeof prevWeComBots[id]['secret'] === 'string' ? prevWeComBots[id]['secret'].trim() : ''
+          const prevSec =
+            typeof prevWeComBots[id]['secret'] === 'string'
+              ? prevWeComBots[id]['secret'].trim()
+              : ''
           if (prevSec) bot['secret'] = prevSec
         }
       }
@@ -935,13 +943,19 @@ export async function applyAdminConfigPatch(
     if (secretPath.startsWith('api.communication_tokens.')) {
       if (val) setPath(next, secretPath, val)
       else deletePath(next, secretPath)
-    } else if (secretPath.startsWith('desktop_updates.sync_sources.') && secretPath.endsWith('.token')) {
+    } else if (
+      secretPath.startsWith('desktop_updates.sync_sources.') &&
+      secretPath.endsWith('.token')
+    ) {
       const match = /^desktop_updates\.sync_sources\.([^.]+)\.token$/i.exec(secretPath)
       if (match) {
         const list = getPath(next, 'desktop_updates.sync_sources')
         if (Array.isArray(list)) {
           for (const item of list) {
-            if (isRecord(item) && String(item['id'] ?? '').toLowerCase() === match[1]!.toLowerCase()) {
+            if (
+              isRecord(item) &&
+              String(item['id'] ?? '').toLowerCase() === match[1]!.toLowerCase()
+            ) {
               item['token'] = val
             }
           }
@@ -994,9 +1008,10 @@ export async function applyAdminConfigPatch(
     appliedNow.push('llm.model_prices')
   }
   if ([...changedPaths].some((p) => p.startsWith('llm.managed_providers'))) {
-    const beforeManaged = isRecord(beforeEffective['llm']) && Array.isArray(beforeEffective['llm']['managed_providers'])
-      ? beforeEffective['llm']['managed_providers'].filter(isRecord)
-      : []
+    const beforeManaged =
+      isRecord(beforeEffective['llm']) && Array.isArray(beforeEffective['llm']['managed_providers'])
+        ? beforeEffective['llm']['managed_providers'].filter(isRecord)
+        : []
     const desiredManaged = Array.isArray(desiredLlm['managed_providers'])
       ? desiredLlm['managed_providers'].filter(isRecord)
       : []
@@ -1180,13 +1195,19 @@ export async function applyAdminConfigPatch(
   const desiredMemory = isRecord(desiredEffective['memory']) ? desiredEffective['memory'] : {}
   if (changedPaths.has('memory.mem0_llm_provider')) {
     runtime.brain.setMemoryExtractConfig({
-      provider: typeof desiredMemory['mem0_llm_provider'] === 'string' ? desiredMemory['mem0_llm_provider'] : null,
+      provider:
+        typeof desiredMemory['mem0_llm_provider'] === 'string'
+          ? desiredMemory['mem0_llm_provider']
+          : null,
     })
     appliedNow.push('memory.mem0_llm_provider')
   }
   if (changedPaths.has('memory.mem0_llm_model')) {
     runtime.brain.setMemoryExtractConfig({
-      model: typeof desiredMemory['mem0_llm_model'] === 'string' ? desiredMemory['mem0_llm_model'] : null,
+      model:
+        typeof desiredMemory['mem0_llm_model'] === 'string'
+          ? desiredMemory['mem0_llm_model']
+          : null,
     })
     appliedNow.push('memory.mem0_llm_model')
   }
@@ -1243,7 +1264,11 @@ export async function applyAdminConfigPatch(
     }
     appliedNow.push('api.communication_token')
   }
-  if ([...changedPaths].some((p) => p === 'api.communication_tokens' || p.startsWith('api.communication_tokens.'))) {
+  if (
+    [...changedPaths].some(
+      (p) => p === 'api.communication_tokens' || p.startsWith('api.communication_tokens.'),
+    )
+  ) {
     if (hooks.tokens && isRecord(desiredApi['communication_tokens'])) {
       const nextExtra: Record<string, string> = {}
       for (const [k, v] of Object.entries(desiredApi['communication_tokens'])) {

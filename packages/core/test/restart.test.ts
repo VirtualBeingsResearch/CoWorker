@@ -114,7 +114,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
       })),
     )
 
-    let restartedHook = false
+    let restartedHook: boolean
     const tools1 = new ToolRegistry()
     const runtime1 = new AgentRuntime({
       brain: brain1,
@@ -143,7 +143,12 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     restartedHook = false
     runtime1.state.restart_requested = false
 
-    runtime1.enqueue({ sender_id: 'u1', content: 'please restart', conversation_id: null, source: 'rest' })
+    runtime1.enqueue({
+      sender_id: 'u1',
+      content: 'please restart',
+      conversation_id: null,
+      source: 'rest',
+    })
     runtime1.startLoop()
 
     // Wait for loop to execute cycle and exit cleanly on RestartRequestedError
@@ -202,8 +207,12 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
       await new Promise((r) => setTimeout(r, 25))
     }
     await runtime2.stopLoop()
-    expect(seenRestartToolResult.includes('重启') || seenRestartToolResult.includes('Restart')).toBe(true)
-    expect(runtime2.shortTerm.all().some((m) => m.content === 'Back online after restart!')).toBe(true)
+    expect(
+      seenRestartToolResult.includes('重启') || seenRestartToolResult.includes('Restart'),
+    ).toBe(true)
+    expect(runtime2.shortTerm.all().some((m) => m.content === 'Back online after restart!')).toBe(
+      true,
+    )
   })
 
   it('diffs env_snapshot.json, mirrors recovered tool results to InteractionLogger, and restores active/fallback models', async () => {
@@ -252,7 +261,11 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
       content: '',
       tool_calls: [
         { id: 'call_r1', type: 'function', function: { name: 'restart_self', arguments: '{}' } },
-        { id: 'call_s1', type: 'function', function: { name: 'sleep', arguments: '{"seconds":30}' } },
+        {
+          id: 'call_s1',
+          type: 'function',
+          function: { name: 'sleep', arguments: '{"seconds":30}' },
+        },
       ],
     })
     rt1.close()

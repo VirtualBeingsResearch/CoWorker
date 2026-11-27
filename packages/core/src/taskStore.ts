@@ -29,8 +29,10 @@ function parseRawTask(raw: unknown): TaskRecord | null {
     description: String(rec['description'] ?? '').trim(),
     details: String(rec['details'] ?? ''),
     status,
-    created_at: typeof rec['created_at'] === 'string' && rec['created_at'] ? rec['created_at'] : now,
-    updated_at: typeof rec['updated_at'] === 'string' && rec['updated_at'] ? rec['updated_at'] : now,
+    created_at:
+      typeof rec['created_at'] === 'string' && rec['created_at'] ? rec['created_at'] : now,
+    updated_at:
+      typeof rec['updated_at'] === 'string' && rec['updated_at'] ? rec['updated_at'] : now,
   }
 }
 
@@ -48,7 +50,9 @@ export class TaskStore {
       const parsed = readJsonFileSync<unknown>(this.filePath)
       const listRaw = Array.isArray(parsed)
         ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { tasks?: unknown[] }).tasks)
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { tasks?: unknown[] }).tasks)
           ? (parsed as { tasks: unknown[] }).tasks
           : []
       for (const item of listRaw) {
@@ -238,7 +242,8 @@ export function createTaskTools(store: TaskStore): Tool[] {
     },
     async execute(args) {
       const id = String(args['task_id'] ?? '').trim()
-      const mode = typeof args['details_update_mode'] === 'string' ? args['details_update_mode'] : 'replace'
+      const mode =
+        typeof args['details_update_mode'] === 'string' ? args['details_update_mode'] : 'replace'
       if (mode !== 'replace' && mode !== 'append') {
         throw new Error(tr('tool_result.task.unknown_details_mode', { mode }))
       }

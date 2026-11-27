@@ -189,7 +189,8 @@ export class TelegramChannelManager implements ChannelAdapter {
       const desiredBase = String(desired.api_base_url ?? 'https://api.telegram.org').trim()
       const desiredDisplay = String(desired.display_name ?? '').trim()
       const desiredLocal = Boolean(desired.local_mode)
-      const desiredMaxDl = typeof desired.max_download_mb === 'number' ? desired.max_download_mb : 20
+      const desiredMaxDl =
+        typeof desired.max_download_mb === 'number' ? desired.max_download_mb : 20
       const desiredMaxUl = typeof desired.max_upload_mb === 'number' ? desired.max_upload_mb : 50
       const desiredUlTimeout =
         typeof desired.upload_timeout_seconds === 'number' ? desired.upload_timeout_seconds : 60
@@ -266,7 +267,10 @@ export class TelegramChannelManager implements ChannelAdapter {
     return inst.channel.send(message)
   }
 
-  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+  async openProgress(
+    event: InboundChannelMessage,
+    text: string,
+  ): Promise<ProgressTransport | null> {
     const inst = this.resolveTargetInstance(event.participant_id)
     if (!inst) return null
     return inst.channel.openProgress(event, text)

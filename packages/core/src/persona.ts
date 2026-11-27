@@ -31,7 +31,9 @@ export function inferChannelFromParticipantId(participantId: string): string {
   return idx > 0 ? id.slice(0, idx) : ''
 }
 
-function normalizeAlias(raw: Partial<PersonAlias> & { participant_id?: string }): PersonAlias | null {
+function normalizeAlias(
+  raw: Partial<PersonAlias> & { participant_id?: string },
+): PersonAlias | null {
   const participantId = String(raw.participant_id ?? '').trim()
   if (!participantId) return null
   const channel = String(raw.channel ?? '').trim() || inferChannelFromParticipantId(participantId)
@@ -87,7 +89,9 @@ export class PersonStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown
       const list = Array.isArray(parsed)
         ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { persons?: unknown[] }).persons)
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { persons?: unknown[] }).persons)
           ? (parsed as { persons: unknown[] }).persons
           : []
       for (const item of list) {
@@ -103,7 +107,11 @@ export class PersonStore {
   private save(): void {
     if (!this.filePath) return
     mkdirSync(path.dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify({ persons: [...this.persons.values()] }, null, 2), 'utf8')
+    writeFileSync(
+      this.filePath,
+      JSON.stringify({ persons: [...this.persons.values()] }, null, 2),
+      'utf8',
+    )
   }
 
   list(): PersonRecord[] {
@@ -280,7 +288,9 @@ export class PersonStore {
   }
 
   renderCard(person: PersonRecord): string {
-    const hasContent = Boolean(person.display_name || person.notes.length > 0 || person.aliases.length > 0)
+    const hasContent = Boolean(
+      person.display_name || person.notes.length > 0 || person.aliases.length > 0,
+    )
     if (!hasContent) return ''
     const lines: string[] = [
       tr('persona.card_header', {
@@ -352,22 +362,27 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         }
         const { person, created } = store.bind({
           participantId,
-          conversationId: typeof args['conversation_id'] === 'string' ? args['conversation_id'] : null,
+          conversationId:
+            typeof args['conversation_id'] === 'string' ? args['conversation_id'] : null,
           personId: typeof args['person_id'] === 'string' ? args['person_id'] : undefined,
           name: typeof args['name'] === 'string' ? args['name'] : undefined,
           note: typeof args['note'] === 'string' ? args['note'] : undefined,
         })
-        return tr(created ? 'tool_result.persona.bind_created' : 'tool_result.persona.bind_attached', {
-          name: person.display_name || person.person_id,
-          person_id: person.person_id,
-          participant_id: participantId,
-        })
+        return tr(
+          created ? 'tool_result.persona.bind_created' : 'tool_result.persona.bind_attached',
+          {
+            name: person.display_name || person.person_id,
+            person_id: person.person_id,
+            participant_id: participantId,
+          },
+        )
       }
       if (action === 'card') {
         const personId = String(args['person_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.card_needs_person'))
         const person = store.get(personId)
-        if (!person) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
+        if (!person)
+          throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         const card = store.renderCard(person)
         return (
           card ||
@@ -384,7 +399,8 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         if (!note) throw new Error(tr('tool_result.persona.note_needs_content'))
         if (note.includes('\n')) throw new Error(tr('tool_result.persona.note_must_be_single_line'))
         const person = store.get(personId)
-        if (!person) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
+        if (!person)
+          throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         store.addNote(personId, note)
         return tr('tool_result.persona.note_added', {
           name: person.display_name || person.person_id,
@@ -398,9 +414,12 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         if (!personId) throw new Error(tr('tool_result.persona.unbind_needs_person'))
         if (!participantId) throw new Error(tr('tool_result.persona.unbind_needs_address'))
         const person = store.get(personId)
-        if (!person) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
+        if (!person)
+          throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         if (!store.unbind(personId, participantId)) {
-          throw new Error(tr('tool_result.persona.unbind_not_found', { participant_id: participantId }))
+          throw new Error(
+            tr('tool_result.persona.unbind_not_found', { participant_id: participantId }),
+          )
         }
         return tr('tool_result.persona.unbound', {
           name: person.display_name || person.person_id,
@@ -412,7 +431,8 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         const personId = String(args['person_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.delete_needs_person'))
         const deleted = store.delete(personId)
-        if (!deleted) throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
+        if (!deleted)
+          throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         return tr('tool_result.persona.deleted', {
           name: deleted.display_name || deleted.person_id,
           person_id: deleted.person_id,

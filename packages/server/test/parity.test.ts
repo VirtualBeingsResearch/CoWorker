@@ -79,7 +79,9 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
           usage: { input_tokens: 10 },
           stop_reason: 'tool_use',
           duration_ms: 120,
-          tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'breathe', arguments: '{}' } }],
+          tool_calls: [
+            { id: 'tc1', type: 'function', function: { name: 'breathe', arguments: '{}' } },
+          ],
         },
       ],
       'SYS',
@@ -127,7 +129,9 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     })
 
     const res = await provider.complete({
-      messages: [{ role: 'user', content: 'hello', source: 'rest', timestamp: '2026-11-25T00:00:00Z' }],
+      messages: [
+        { role: 'user', content: 'hello', source: 'rest', timestamp: '2026-11-25T00:00:00Z' },
+      ],
       thinkingEffort: 'high',
     })
     expect(sentBody['reasoning_effort']).toBe('high')
@@ -256,12 +260,17 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
         model: 'coworker',
         conversation_id: 'win-ct',
         messages: [{ role: 'user', content: 'USE_CLIENT_TOOL' }],
-        tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } }],
+        tools: [
+          { type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } },
+        ],
       }),
     })
     expect(ctRes.status).toBe(200)
     const ctJson = (await ctRes.json()) as {
-      choices: Array<{ finish_reason: string; message: { tool_calls: Array<{ function: { name: string } }> } }>
+      choices: Array<{
+        finish_reason: string
+        message: { tool_calls: Array<{ function: { name: string } }> }
+      }>
       usage: { prompt_tokens: number; completion_tokens: number }
     }
     expect(ctJson.choices[0]?.finish_reason).toBe('tool_calls')
@@ -312,7 +321,11 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
       stop() {},
     }
     const registry = new ChannelRegistry()
-    const tg = new TelegramChannel({ botToken: 'tok', instanceId: 'main', createBot: () => fakeBot })
+    const tg = new TelegramChannel({
+      botToken: 'tok',
+      instanceId: 'main',
+      createBot: () => fakeBot,
+    })
     registry.register(tg)
     await registry.startAll(() => {})
     cleanups.push(() => registry.stopAll())
@@ -343,7 +356,9 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     st1.append({
       role: 'assistant',
       content: '',
-      tool_calls: [{ id: 'dangling-1', type: 'function', function: { name: 'read_file', arguments: '{}' } }],
+      tool_calls: [
+        { id: 'dangling-1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+      ],
     })
     st1.close()
 
@@ -421,12 +436,24 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
       name: 'Alice',
       note: 'Prefers concise answers',
     })
-    runtime.enqueue({ sender_id: 'tg:default:77', content: 'hi', conversation_id: null, source: 'telegram' })
+    runtime.enqueue({
+      sender_id: 'tg:default:77',
+      content: 'hi',
+      conversation_id: null,
+      source: 'telegram',
+    })
     await runtime.stepOnce()
-    expect(runtime.shortTerm.all().some((m) => m.source === 'persona' && String(m.content).includes('Alice'))).toBe(true)
+    expect(
+      runtime.shortTerm
+        .all()
+        .some((m) => m.source === 'persona' && String(m.content).includes('Alice')),
+    ).toBe(true)
 
     // Task tools + pinned context + get_skill + breathe + find_files + grep_files
-    const tc = await tools.invoke('t1', 'task_create', { description: 'Finish parity', details: 'All 12 items' })
+    const tc = await tools.invoke('t1', 'task_create', {
+      description: 'Finish parity',
+      details: 'All 12 items',
+    })
     expect(tc.is_error).toBe(false)
     const tl = await tools.invoke('t2', 'task_list', {})
     expect(tl.content).toContain('Finish parity')

@@ -95,7 +95,7 @@ export class FileMemoryStore implements MemoryStore {
     this.postings.clear()
     this.docTerms.clear()
 
-    let files: string[] = []
+    let files: string[]
     try {
       files = readdirSync(this.directory).filter((name) => name.endsWith('.json'))
     } catch {
@@ -106,7 +106,8 @@ export class FileMemoryStore implements MemoryStore {
       const fullPath = path.join(this.directory, file)
       try {
         const raw = JSON.parse(readFileSync(fullPath, 'utf8')) as Record<string, unknown>
-        const id = typeof raw['id'] === 'string' && raw['id'] ? raw['id'] : path.basename(file, '.json')
+        const id =
+          typeof raw['id'] === 'string' && raw['id'] ? raw['id'] : path.basename(file, '.json')
         const content = typeof raw['content'] === 'string' ? raw['content'] : ''
         if (!content) continue
         const fallbackTs =
@@ -114,7 +115,9 @@ export class FileMemoryStore implements MemoryStore {
             ? raw['timestamp']
             : new Date().toISOString()
         const createdAt =
-          typeof raw['created_at'] === 'string' && raw['created_at'] ? raw['created_at'] : fallbackTs
+          typeof raw['created_at'] === 'string' && raw['created_at']
+            ? raw['created_at']
+            : fallbackTs
         const updatedAt =
           typeof raw['updated_at'] === 'string' && raw['updated_at'] ? raw['updated_at'] : createdAt
         const tags = Array.isArray(raw['tags'])
@@ -122,7 +125,8 @@ export class FileMemoryStore implements MemoryStore {
           : []
         const record: MemoryRecord = {
           id,
-          user_id: typeof raw['user_id'] === 'string' && raw['user_id'] ? raw['user_id'] : 'coworker',
+          user_id:
+            typeof raw['user_id'] === 'string' && raw['user_id'] ? raw['user_id'] : 'coworker',
           content,
           category:
             typeof raw['category'] === 'string' && raw['category'] ? raw['category'] : 'general',
@@ -132,7 +136,9 @@ export class FileMemoryStore implements MemoryStore {
           created_at: createdAt,
           updated_at: updatedAt,
           metadata:
-            raw['metadata'] && typeof raw['metadata'] === 'object' && !Array.isArray(raw['metadata'])
+            raw['metadata'] &&
+            typeof raw['metadata'] === 'object' &&
+            !Array.isArray(raw['metadata'])
               ? (raw['metadata'] as Record<string, unknown>)
               : {},
         }
@@ -281,7 +287,9 @@ export class FileMemoryStore implements MemoryStore {
       scored.push({ ...record, score })
     }
 
-    scored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.updated_at.localeCompare(a.updated_at))
+    scored.sort(
+      (a, b) => (b.score ?? 0) - (a.score ?? 0) || b.updated_at.localeCompare(a.updated_at),
+    )
     return scored.slice(0, options.top_k ?? 8)
   }
 

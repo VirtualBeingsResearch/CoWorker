@@ -55,8 +55,8 @@ function extractQuestions(payload: Record<string, unknown>): Array<Record<string
     if (container && typeof container === 'object' && !Array.isArray(container)) {
       const rawQuestions = (container as Record<string, unknown>)['questions']
       if (Array.isArray(rawQuestions)) {
-        return rawQuestions.filter(
-          (q): q is Record<string, unknown> => Boolean(q && typeof q === 'object' && !Array.isArray(q)),
+        return rawQuestions.filter((q): q is Record<string, unknown> =>
+          Boolean(q && typeof q === 'object' && !Array.isArray(q)),
         )
       }
     }
@@ -104,7 +104,10 @@ export function parseDesktopEnvelope(raw: unknown): DesktopEnvelope | null {
   let protocolVersion: number | null | undefined
   if (rec['protocol_version'] === null || rec['protocol_version'] === undefined) {
     protocolVersion = rec['protocol_version']
-  } else if (typeof rec['protocol_version'] === 'number' && Number.isInteger(rec['protocol_version'])) {
+  } else if (
+    typeof rec['protocol_version'] === 'number' &&
+    Number.isInteger(rec['protocol_version'])
+  ) {
     protocolVersion = rec['protocol_version']
   } else {
     return null
@@ -197,9 +200,7 @@ export class DesktopDispatcher {
 
   private renderError(envelope: DesktopEnvelope, fallback: string): string {
     const payload = envelope.payload ?? {}
-    const message = String(
-      payload['message'] || payload['error'] || payload['reason'] || fallback,
-    )
+    const message = String(payload['message'] || payload['error'] || payload['reason'] || fallback)
     const context = this.contextLine(envelope)
     const text = tr('channel.desktop.error', { context, message })
     return this.maybeFold(text, detailKey(envelope))
@@ -250,18 +251,14 @@ export class DesktopDispatcher {
         tr('channel.desktop.answer_each'),
       ]
       const replyLines = this.userInputReplyLines(participantId, conversationId, idField, idValue)
-      const fullText = [
-        ...header,
-        ...renderQuestionLines(questions, true),
-        ...replyLines,
-      ].join('\n')
+      const fullText = [...header, ...renderQuestionLines(questions, true), ...replyLines].join(
+        '\n',
+      )
       if (fullText.length <= FOLD_THRESHOLD) return fullText
       const filePath = this.registry.writeDetail(detailKey(envelope), fullText)
-      const compactText = [
-        ...header,
-        ...renderQuestionLines(questions, false),
-        ...replyLines,
-      ].join('\n')
+      const compactText = [...header, ...renderQuestionLines(questions, false), ...replyLines].join(
+        '\n',
+      )
       return `${compactText}\n${tr('channel.desktop.questions_folded', { path: filePath })}`
     }
 
@@ -287,9 +284,7 @@ export class DesktopDispatcher {
     const answers = jsonExtra({
       [idField]: idValue,
       answers: {
-        [tr('channel.desktop.answer_question_example')]: tr(
-          'channel.desktop.answer_value_example',
-        ),
+        [tr('channel.desktop.answer_question_example')]: tr('channel.desktop.answer_value_example'),
       },
     })
     const decline = jsonExtra({ [idField]: idValue, decision: 'decline' })

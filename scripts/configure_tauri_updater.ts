@@ -59,7 +59,10 @@ export function normalizeEndpoint(rawEndpoint: string): string {
   return `${parsed.origin}${basePath}${ENDPOINT_SUFFIX}`
 }
 
-export function main(env: NodeJS.ProcessEnv = process.env, configPath: string = TAURI_CONFIG): number {
+export function main(
+  env: NodeJS.ProcessEnv = process.env,
+  configPath: string = TAURI_CONFIG,
+): number {
   const pubkey = (env['TAURI_UPDATER_PUBLIC_KEY'] ?? '').trim()
   const rawEndpoint = (env['TAURI_UPDATER_ENDPOINT'] ?? '').trim()
   if (!pubkey) {

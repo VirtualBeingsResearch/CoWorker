@@ -94,7 +94,11 @@ export interface TelegramBotLike {
     }) => Promise<void> | void,
   ): void
   api: {
-    sendMessage(chatId: number | string, text: string, other?: Record<string, unknown>): Promise<unknown>
+    sendMessage(
+      chatId: number | string,
+      text: string,
+      other?: Record<string, unknown>,
+    ): Promise<unknown>
     sendPhoto?(
       chatId: number | string,
       photo: InputFile | string,
@@ -229,7 +233,9 @@ export class TelegramChannel implements ChannelAdapter {
         ? {
             client: {
               ...(apiRoot ? { apiRoot } : {}),
-              ...(clientTimeoutSeconds !== undefined ? { timeoutSeconds: clientTimeoutSeconds } : {}),
+              ...(clientTimeoutSeconds !== undefined
+                ? { timeoutSeconds: clientTimeoutSeconds }
+                : {}),
             },
           }
         : undefined
@@ -262,10 +268,7 @@ export class TelegramChannel implements ChannelAdapter {
       const attachments = await this.collectMessageAttachments(bot, ctx.message, signal)
       const text = String(ctx.message.text ?? ctx.message.caption ?? '')
       const content =
-        text ||
-        (attachments.length > 0
-          ? attachments.map((a) => `[${a.filename}]`).join(' ')
-          : '')
+        text || (attachments.length > 0 ? attachments.map((a) => `[${a.filename}]`).join(' ') : '')
       if (!content && attachments.length === 0) return
 
       await onInbound({
@@ -322,7 +325,10 @@ export class TelegramChannel implements ChannelAdapter {
       if (typeof fileInfo.file_size === 'number' && fileInfo.file_size > maxBytes) {
         return []
       }
-      const baseRoot = (this.options.apiBaseUrl?.trim() || 'https://api.telegram.org').replace(/\/+$/, '')
+      const baseRoot = (this.options.apiBaseUrl?.trim() || 'https://api.telegram.org').replace(
+        /\/+$/,
+        '',
+      )
       const fileUrl = `${baseRoot}/file/bot${this.options.botToken}/${filePath.replace(/^\/+/, '')}`
       const fetchFn = this.options.fetchImpl ?? globalThis.fetch
       const timeoutMs = Math.max(10_000, (this.options.uploadTimeoutSeconds ?? 60) * 1000)
@@ -430,7 +436,9 @@ export class TelegramChannel implements ChannelAdapter {
     }
     const rawFilename = String(attachment['filename'] ?? '').trim()
     const filename = path.basename(rawFilename || path.basename(absPath))
-    const mediaType = String(attachment['media_type'] ?? '').trim().toLowerCase()
+    const mediaType = String(attachment['media_type'] ?? '')
+      .trim()
+      .toLowerCase()
     const ext = path.extname(filename).toLowerCase()
     const kind: PreparedTelegramAttachment['kind'] =
       attachmentType === 'image'
@@ -587,7 +595,10 @@ export class TelegramChannel implements ChannelAdapter {
     return tr('tool_result.communicate.telegram_sent', { participant: message.participant_id })
   }
 
-  async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
+  async openProgress(
+    event: InboundChannelMessage,
+    text: string,
+  ): Promise<ProgressTransport | null> {
     if (!this.bot) return null
     const chatId = this.parseChatId(event.participant_id)
     const other = this.parseThreadOptions(event.conversation_id)
@@ -596,8 +607,10 @@ export class TelegramChannel implements ChannelAdapter {
         ? await this.bot.api.sendMessage(chatId, text, other)
         : await this.bot.api.sendMessage(chatId, text)
     const msgId =
-      res && typeof res === 'object' && typeof (res as { message_id?: unknown }).message_id === 'number'
-        ? ((res as { message_id: number }).message_id)
+      res &&
+      typeof res === 'object' &&
+      typeof (res as { message_id?: unknown }).message_id === 'number'
+        ? (res as { message_id: number }).message_id
         : null
     if (msgId === null) return null
     return {

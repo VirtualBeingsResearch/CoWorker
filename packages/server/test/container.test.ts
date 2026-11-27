@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -80,7 +88,11 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     mkdirSync(workspace)
     const revFile = path.join(tmp, 'repository.revision')
     writeFileSync(revFile, 'trusted-image-revision\n', 'utf8')
-    writeFileSync(path.join(workspace, '.coworker-image-workspace'), readFileSync(revFile, 'utf8'), 'utf8')
+    writeFileSync(
+      path.join(workspace, '.coworker-image-workspace'),
+      readFileSync(revFile, 'utf8'),
+      'utf8',
+    )
     writeFileSync(path.join(workspace, '.gitignore'), '/data\n', 'utf8')
     writeFileSync(path.join(workspace, 'app.txt'), 'image source\n', 'utf8')
     writeFileSync(path.join(workspace, 'stale.txt'), 'stale\n', 'utf8')
@@ -88,17 +100,21 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     const state = path.join(tmp, 'state')
     const output = path.join(tmp, 'cwd.txt')
 
-    const res = spawnSync(ENTRYPOINT, ['/bin/sh', '-c', 'printf "%s" "$PWD" > "$COWORKER_TEST_OUTPUT"'], {
-      env: {
-        ...process.env,
-        COWORKER_WORKSPACE_PATH: workspace,
-        COWORKER_STATE_PATH: state,
-        COWORKER_TEST_OUTPUT: output,
-        COWORKER_REPOSITORY_BUNDLE: bundle,
-        COWORKER_IMAGE_REVISION_FILE: revFile,
+    const res = spawnSync(
+      ENTRYPOINT,
+      ['/bin/sh', '-c', 'printf "%s" "$PWD" > "$COWORKER_TEST_OUTPUT"'],
+      {
+        env: {
+          ...process.env,
+          COWORKER_WORKSPACE_PATH: workspace,
+          COWORKER_STATE_PATH: state,
+          COWORKER_TEST_OUTPUT: output,
+          COWORKER_REPOSITORY_BUNDLE: bundle,
+          COWORKER_IMAGE_REVISION_FILE: revFile,
+        },
+        encoding: 'utf8',
       },
-      encoding: 'utf8',
-    })
+    )
 
     expect(res.status, res.stderr).toBe(0)
     expect(existsSync(path.join(workspace, '.git'))).toBe(true)

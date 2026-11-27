@@ -358,10 +358,7 @@ export function createOpenAICompatRouter(options: {
         await stream.writeSSE({ data: '[DONE]' })
       } finally {
         untrack()
-        const comp = await Promise.race([
-          turn.completion,
-          Promise.resolve(undefined),
-        ])
+        const comp = await Promise.race([turn.completion, Promise.resolve(undefined)])
         channel.settleTurn(turn, comp)
       }
     })

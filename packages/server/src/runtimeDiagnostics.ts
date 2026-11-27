@@ -19,7 +19,15 @@ export function buildRuntimeDiagnostics(options: {
   tunnelManager?: TunnelManager
   currentRequestName?: string
 }): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
-  const { runtime, channels, progressCoordinator, bubbles, relayClient, tunnelManager, currentRequestName } = options
+  const {
+    runtime,
+    channels,
+    progressCoordinator,
+    bubbles,
+    relayClient,
+    tunnelManager,
+    currentRequestName,
+  } = options
   const tasks: DiagnosticTaskSnapshot[] = []
 
   const s = runtime.state
@@ -77,9 +85,7 @@ export function buildRuntimeDiagnostics(options: {
       done: !ch.running,
       cancelled: false,
       current: false,
-      waiting_at: ch.running
-        ? `active (${JSON.stringify(ch.details ?? {})})`
-        : 'stopped',
+      waiting_at: ch.running ? `active (${JSON.stringify(ch.details ?? {})})` : 'stopped',
       ...(ch.details ? { details: ch.details } : {}),
     })
   }
@@ -95,9 +101,7 @@ export function buildRuntimeDiagnostics(options: {
       done: !active,
       cancelled: false,
       current: false,
-      waiting_at: active
-        ? `${status} (${String(snap['relay_url'] ?? '')})`
-        : 'disabled',
+      waiting_at: active ? `${status} (${String(snap['relay_url'] ?? '')})` : 'disabled',
       details: snap,
     })
   }
@@ -112,9 +116,7 @@ export function buildRuntimeDiagnostics(options: {
       done: !active,
       cancelled: false,
       current: false,
-      waiting_at: active
-        ? `${phase} (${String(snap['url'] || snap['mode'] || '')})`
-        : 'stopped',
+      waiting_at: active ? `${phase} (${String(snap['url'] || snap['mode'] || '')})` : 'stopped',
       details: snap,
     })
   }

@@ -6,11 +6,7 @@ import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import {
-  ChannelRegistry,
-  DesktopDispatcher,
-  DesktopRegistry,
-} from '@coworker/channels'
+import { ChannelRegistry, DesktopDispatcher, DesktopRegistry } from '@coworker/channels'
 import {
   AgentRuntime,
   Brain,
@@ -46,7 +42,9 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0.05,
       setupMode: false,
     })
@@ -55,7 +53,7 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
     const origEnqueue = runtime.enqueue.bind(runtime)
     runtime.enqueue = (evt) => {
       enqueued.push(evt.content)
-      origEnqueue(evt)
+      return origEnqueue(evt)
     }
 
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'bridge-tok', explicit: true })
@@ -131,12 +129,19 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
         protocol_version: 1,
         message_id: 'snap-1',
         type: 'desktop.actor.snapshot',
-        payload: { desktop_id: 'desk-e2e-1', actor_id: 'claude', display_name: 'E2E Desktop', projects: [] },
+        payload: {
+          desktop_id: 'desk-e2e-1',
+          actor_id: 'claude',
+          display_name: 'E2E Desktop',
+          projects: [],
+        },
       }),
     })
     expect(snapRes.status).toBe(200)
     expect(enqueued).toHaveLength(0)
-    expect(runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry')).toBe(true)
+    expect(
+      runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry'),
+    ).toBe(true)
 
     // 4. Delete active registration is rejected 409 while connected
     const delActive = await fetch(
@@ -184,7 +189,9 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
 
     // 6. Send outbound desktop response over WS -> injects request_id
     const wsFramePromise = new Promise<Record<string, unknown>>((resolve) => {
-      ws.once('message', (buf) => resolve(JSON.parse(buf.toString('utf8')) as Record<string, unknown>))
+      ws.once('message', (buf) =>
+        resolve(JSON.parse(buf.toString('utf8')) as Record<string, unknown>),
+      )
     })
     await adapter.send({
       participant_id: regJson.participant_id,
@@ -200,10 +207,17 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
     const wsClosed = new Promise<void>((resolve) => ws.once('close', () => resolve()))
     ws.close()
     await wsClosed
-    for (let i = 0; i < 20 && runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry'); i += 1) {
+    for (
+      let i = 0;
+      i < 20 &&
+      runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry');
+      i += 1
+    ) {
       await new Promise((r) => setTimeout(r, 15))
     }
-    expect(runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry')).toBe(false)
+    expect(
+      runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry'),
+    ).toBe(false)
 
     const delAfterClose = await fetch(
       `${baseUrl}/api/communicate/register/${encodeURIComponent(regJson.registration_id)}`,

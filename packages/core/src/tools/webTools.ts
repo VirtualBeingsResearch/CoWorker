@@ -9,7 +9,10 @@ const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fen
  * Extracts main article content from HTML using Mozilla Readability + linkedom
  * and converts it to clean Markdown via Turndown.
  */
-export function extractReadableMarkdown(html: string, url = 'https://example.com'): {
+export function extractReadableMarkdown(
+  html: string,
+  url = 'https://example.com',
+): {
   title: string
   markdown: string
 } {
@@ -94,7 +97,11 @@ function resolveSearchKey(explicit?: string, useLlmKey?: boolean, llmKey?: strin
 function parseMcpResponseText(raw: string, contentType: string): Record<string, unknown> | null {
   const text = raw.trim()
   const messages: unknown[] = []
-  if (contentType.includes('text/event-stream') || text.startsWith('data:') || text.includes('\ndata:')) {
+  if (
+    contentType.includes('text/event-stream') ||
+    text.startsWith('data:') ||
+    text.includes('\ndata:')
+  ) {
     for (const line of text.split(/\r?\n/)) {
       const stripped = line.trim()
       if (!stripped.startsWith('data:')) continue
@@ -132,7 +139,11 @@ function extractPrimeHits(result: unknown): SearchHit[] {
     }
     if (Array.isArray(rec['content'])) {
       for (const part of rec['content']) {
-        if (part && typeof part === 'object' && typeof (part as Record<string, unknown>)['text'] === 'string') {
+        if (
+          part &&
+          typeof part === 'object' &&
+          typeof (part as Record<string, unknown>)['text'] === 'string'
+        ) {
           const txt = String((part as Record<string, unknown>)['text']).trim()
           if (txt) {
             try {
@@ -262,7 +273,11 @@ async function searchWithProvider(
     }
   }
 
-  const zhipuKey = resolveSearchKey(config.zhipuApiKey, config.zhipuUseLlmKey, config.llmZhipuApiKey)
+  const zhipuKey = resolveSearchKey(
+    config.zhipuApiKey,
+    config.zhipuUseLlmKey,
+    config.llmZhipuApiKey,
+  )
   if (name === 'zhipu' && zhipuKey) {
     const base = (config.zhipuApiBase?.trim() || 'https://open.bigmodel.cn/api/paas/v4').replace(
       /\/+$/,
@@ -289,7 +304,13 @@ async function searchWithProvider(
     })
     if (!res.ok) throw new Error(`Zhipu search failed (${res.status})`)
     const data = (await res.json()) as {
-      search_result?: Array<{ title?: string; link?: string; url?: string; content?: string; snippet?: string }>
+      search_result?: Array<{
+        title?: string
+        link?: string
+        url?: string
+        content?: string
+        snippet?: string
+      }>
     }
     return {
       provider: 'zhipu',
@@ -352,7 +373,8 @@ async function searchWithProvider(
       search_query: query.slice(0, 70),
       search_recency_filter: 'noLimit',
     }
-    if (config.zhipuPrimeContentSize?.trim()) args['content_size'] = config.zhipuPrimeContentSize.trim()
+    if (config.zhipuPrimeContentSize?.trim())
+      args['content_size'] = config.zhipuPrimeContentSize.trim()
     if (config.zhipuPrimeLocation?.trim()) args['location'] = config.zhipuPrimeLocation.trim()
 
     const callRes = await fetchImpl(endpoint, {
@@ -411,7 +433,10 @@ async function searchWithProvider(
   }
 
   if (name === 'qianfan' && config.qianfanApiKey) {
-    const base = (config.qianfanApiBase?.trim() || 'https://qianfan.baidubce.com/v2').replace(/\/+$/, '')
+    const base = (config.qianfanApiBase?.trim() || 'https://qianfan.baidubce.com/v2').replace(
+      /\/+$/,
+      '',
+    )
     const res = await fetchImpl(`${base}/ai_search/web_search`, {
       method: 'POST',
       headers: {
@@ -470,10 +495,11 @@ async function searchWithProvider(
     }
     const pages =
       payload && typeof payload === 'object'
-        ? (
-            (payload as { webPages?: { value?: Array<{ name?: string; url?: string; snippet?: string }> } })
-              .webPages?.value ?? []
-          )
+        ? ((
+            payload as {
+              webPages?: { value?: Array<{ name?: string; url?: string; snippet?: string }> }
+            }
+          ).webPages?.value ?? [])
         : []
     return {
       provider: 'linkai',
@@ -508,7 +534,9 @@ async function searchWithProvider(
     const data = (await res.json()) as {
       code?: number
       message?: string
-      data?: { results?: Array<{ title?: string; url?: string; snippet?: string; content?: string }> }
+      data?: {
+        results?: Array<{ title?: string; url?: string; snippet?: string; content?: string }>
+      }
     }
     if (typeof data.code === 'number' && data.code !== 0) {
       throw new Error(`AnySearch error: ${data.message ?? data.code}`)
@@ -642,7 +670,10 @@ export async function executeWebSearch(
   const candidates =
     config.strategy === 'fixed' && config.provider
       ? [config.provider.trim().toLowerCase()]
-      : (config.providerOrder && config.providerOrder.length > 0 ? config.providerOrder : defaultOrder)
+      : (config.providerOrder && config.providerOrder.length > 0
+          ? config.providerOrder
+          : defaultOrder
+        )
           .map((p) => p.trim().toLowerCase())
           .filter((p) => !disabled.has(p))
 
@@ -660,8 +691,7 @@ export function createWebTools(
   searchConfig: WebSearchProviderConfig | (() => WebSearchProviderConfig),
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Tool[] {
-  const resolveConfig =
-    typeof searchConfig === 'function' ? searchConfig : () => searchConfig
+  const resolveConfig = typeof searchConfig === 'function' ? searchConfig : () => searchConfig
 
   const fetchUrlTool: Tool = {
     definition: {
@@ -691,9 +721,7 @@ export function createWebTools(
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`.trim())
       const contentType = res.headers.get('content-type') ?? ''
       const body = await res.text()
-      const text = contentType.includes('html')
-        ? extractReadableMarkdown(body, url).markdown
-        : body
+      const text = contentType.includes('html') ? extractReadableMarkdown(body, url).markdown : body
       return text.length > maxChars ? `${text.slice(0, maxChars)}\n\n[truncated]` : text
     },
   }
@@ -720,9 +748,7 @@ export function createWebTools(
         fetchImpl,
       })
       if (hits.length === 0) return `No results from ${provider}.`
-      return hits
-        .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)
-        .join('\n\n')
+      return hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join('\n\n')
     },
   }
 

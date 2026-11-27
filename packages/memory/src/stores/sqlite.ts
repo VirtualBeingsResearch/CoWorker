@@ -125,7 +125,8 @@ export class SqliteMemoryStore implements MemoryStore {
   async upsert(record: MemoryRecord, vector?: number[] | null): Promise<void> {
     const db = this.requireDb()
     const encoded = encodeVector(vector)
-    db.prepare(`
+    db.prepare(
+      `
       INSERT INTO memories (id, user_id, content, category, tags_json, hash, created_at, updated_at, metadata_json, vector)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -136,7 +137,8 @@ export class SqliteMemoryStore implements MemoryStore {
         updated_at = excluded.updated_at,
         metadata_json = excluded.metadata_json,
         vector = excluded.vector
-    `).run(
+    `,
+    ).run(
       record.id,
       record.user_id,
       record.content,
@@ -166,13 +168,13 @@ export class SqliteMemoryStore implements MemoryStore {
 
   async search(options: MemorySearchOptions): Promise<MemoryRecord[]> {
     const db = this.requireDb()
-    const rows = (
-      options.category
-        ? db
-            .prepare('SELECT * FROM memories WHERE user_id = ? AND category = ?')
-            .all(options.user_id, options.category)
-        : db.prepare('SELECT * FROM memories WHERE user_id = ?').all(options.user_id)
-    ) as unknown as MemoryRow[]
+    const rows = (options.category
+      ? db
+          .prepare('SELECT * FROM memories WHERE user_id = ? AND category = ?')
+          .all(options.user_id, options.category)
+      : db
+          .prepare('SELECT * FROM memories WHERE user_id = ?')
+          .all(options.user_id)) as unknown as MemoryRow[]
 
     const queryVec = options.queryVector ?? null
     const filterTags = options.tags && options.tags.length > 0 ? options.tags : null

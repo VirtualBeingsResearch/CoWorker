@@ -94,7 +94,9 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
         : undefined
       if (
         args['extra'] !== undefined &&
-        (typeof args['extra'] !== 'object' || args['extra'] === null || Array.isArray(args['extra']))
+        (typeof args['extra'] !== 'object' ||
+          args['extra'] === null ||
+          Array.isArray(args['extra']))
       ) {
         throw new Error(tr('tool_result.communicate.extra_object'))
       }
@@ -115,7 +117,8 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
   const listConnectionsTool: Tool = {
     definition: {
       name: 'list_connections',
-      description: '列出所有信道的在线连接与已知通信对象（WS/SSE 在线流、企微群聊/用户、Telegram、微信、OpenAI、Desktop actor）',
+      description:
+        '列出所有信道的在线连接与已知通信对象（WS/SSE 在线流、企微群聊/用户、Telegram、微信、OpenAI、Desktop actor）',
       parameters: {
         type: 'object',
         properties: {},

@@ -374,10 +374,7 @@ function diffDaysInclusive(startKey: string, endKey: string): number {
   return Math.max(1, Math.round((endUtc - startUtc) / 86_400_000) + 1)
 }
 
-function localHourBoundsIso(
-  dateKey: string,
-  hour: number,
-): { startTime: string; endTime: string } {
+function localHourBoundsIso(dateKey: string, hour: number): { startTime: string; endTime: string } {
   const [y, m, d] = dateKey.split('-').map(Number)
   const start = new Date(y!, m! - 1, d!, hour, 0, 0, 0)
   const next = new Date(y!, m! - 1, d!, hour + 1, 0, 0, 0)
@@ -494,15 +491,12 @@ function mergeRawBucket(dst: RawUsageBucket, src: unknown): void {
   const rawTriggers = rec['memory_compression_triggers']
   if (rawTriggers && typeof rawTriggers === 'object' && !Array.isArray(rawTriggers)) {
     for (const [trig, count] of Object.entries(rawTriggers as Record<string, unknown>)) {
-      const name =
-        trig === 'automatic' || trig === 'admin' || trig === 'tool' ? trig : 'other'
+      const name = trig === 'automatic' || trig === 'admin' || trig === 'tool' ? trig : 'other'
       dst.memory_compression_triggers[name] += intVal(count)
     }
   }
   const lastCompressionAt =
-    typeof rec['last_memory_compression_at'] === 'string'
-      ? rec['last_memory_compression_at']
-      : ''
+    typeof rec['last_memory_compression_at'] === 'string' ? rec['last_memory_compression_at'] : ''
   if (lastCompressionAt && lastCompressionAt > (dst.last_memory_compression_at ?? '')) {
     dst.last_memory_compression_at = lastCompressionAt
   }
@@ -557,8 +551,7 @@ function mergeRawBucket(dst: RawUsageBucket, src: unknown): void {
       const oRec = rawOutcome as Record<string, unknown>
       const name = normPart(rawTool, 'unknown')
       const dstOut =
-        dst.tool_outcomes[name] ??
-        (dst.tool_outcomes[name] = { calls: 0, successes: 0, errors: 0 })
+        dst.tool_outcomes[name] ?? (dst.tool_outcomes[name] = { calls: 0, successes: 0, errors: 0 })
       dstOut.calls += intVal(oRec['calls'])
       dstOut.successes += intVal(oRec['successes'])
       dstOut.errors += intVal(oRec['errors'])
@@ -644,8 +637,7 @@ function finalizeModelBucket(src: RawModelBucket): UsageModelStats {
     reasoning_tokens: reasoningTokens,
     content_output_tokens: Math.max(0, outputTokens - reasoningTokens),
     reasoning_tracked_calls: reasoningTrackedCalls,
-    reasoning_tracking_coverage:
-      trackedCalls > 0 ? reasoningTrackedCalls / trackedCalls : null,
+    reasoning_tracking_coverage: trackedCalls > 0 ? reasoningTrackedCalls / trackedCalls : null,
     reasoning_output_share:
       reasoningTrackedOutputTokens > 0
         ? Math.min(1, reasoningTokens / reasoningTrackedOutputTokens)
@@ -772,7 +764,9 @@ function finalizeBucket(
   const skills: Record<string, SkillUsageStats> = {}
   for (const [name, item] of Object.entries(bucket.skills).sort((a, b) => {
     const diff =
-      b[1].explicit_attempts + b[1].automatic_loads - (a[1].explicit_attempts + a[1].automatic_loads)
+      b[1].explicit_attempts +
+      b[1].automatic_loads -
+      (a[1].explicit_attempts + a[1].automatic_loads)
     return diff !== 0 ? diff : a[0].localeCompare(b[0])
   })) {
     const attempts = intVal(item.explicit_attempts)
@@ -953,7 +947,11 @@ export class UsageStatsStore {
     if (typeof data['compression_tracking_since'] === 'string') {
       this.compressionTrackingSince = parseUsageDateKey(data['compression_tracking_since'])
     }
-    if (data['checkpoint'] && typeof data['checkpoint'] === 'object' && !Array.isArray(data['checkpoint'])) {
+    if (
+      data['checkpoint'] &&
+      typeof data['checkpoint'] === 'object' &&
+      !Array.isArray(data['checkpoint'])
+    ) {
       this.checkpoint = { ...(data['checkpoint'] as Record<string, unknown>) }
     }
     if (
@@ -968,7 +966,9 @@ export class UsageStatsStore {
       typeof data['pending_thinking_starts'] === 'object' &&
       !Array.isArray(data['pending_thinking_starts'])
     ) {
-      this.pendingThinkingStarts = { ...(data['pending_thinking_starts'] as Record<string, unknown>) }
+      this.pendingThinkingStarts = {
+        ...(data['pending_thinking_starts'] as Record<string, unknown>),
+      }
     }
     if (
       data['pending_tool_calls'] &&
@@ -1270,8 +1270,7 @@ export class UsageStatsStore {
       intVal(entry.summaryReasoningTokens),
     )
     const summaryCachedTokens = intVal(entry.summaryCachedTokens)
-    const summaryTrackedCalls =
-      summaryInputTokens > 0 || summaryOutputTokens > 0 ? summaryCalls : 0
+    const summaryTrackedCalls = summaryInputTokens > 0 || summaryOutputTokens > 0 ? summaryCalls : 0
     const summaryContentOutputTokens = Math.max(0, summaryOutputTokens - summaryReasoningTokens)
 
     const { dayKey, targets } = this.eventBuckets(ts, 'summary')
@@ -1380,10 +1379,7 @@ export class UsageStatsStore {
     return out
   }
 
-  private intradayRange(
-    dateKey: string,
-    prices: readonly ModelPriceSpec[],
-  ): IntradayUsageBucket[] {
+  private intradayRange(dateKey: string, prices: readonly ModelPriceSpec[]): IntradayUsageBucket[] {
     const out: IntradayUsageBucket[] = []
     for (let hour = 0; hour < 24; hour += 1) {
       const hourKey = `${dateKey}T${String(hour).padStart(2, '0')}:00:00`
@@ -1445,9 +1441,7 @@ export class UsageStatsStore {
         stats: this.summarizeDateRange(parsedStart, parsedEnd, prices),
         previous: this.summarizeDateRange(prevStart, prevEnd, prices),
         daily: this.dailyRange(parsedStart, parsedEnd, prices),
-        ...(parsedStart === parsedEnd
-          ? { intraday: this.intradayRange(parsedStart, prices) }
-          : {}),
+        ...(parsedStart === parsedEnd ? { intraday: this.intradayRange(parsedStart, prices) } : {}),
       }
     }
 

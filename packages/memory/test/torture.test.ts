@@ -8,7 +8,6 @@ import {
   NoopEmbedder,
   OpenAICompatEmbedder,
   SqliteMemoryStore,
-  type Embedder,
 } from '../src/index.js'
 
 describe('@coworker/memory torture & edge cases', () => {

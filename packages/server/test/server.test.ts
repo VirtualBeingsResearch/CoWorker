@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
+import type { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
@@ -221,7 +222,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
   it('delivers real-time messages over StreamHub WebSocket and replaces duplicate clients', async () => {
     const { port, streamHub } = await bootTestServer()
 
-    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`)
+    const ws1 = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`,
+    )
     await new Promise<void>((resolve, reject) => {
       ws1.once('open', () => resolve())
       ws1.once('error', reject)
@@ -241,7 +244,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const ws1Closed = new Promise<number>((resolve) => {
       ws1.once('close', (code) => resolve(code))
     })
-    const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`)
+    const ws2 = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`,
+    )
     await new Promise<void>((resolve, reject) => {
       ws2.once('open', () => resolve())
       ws2.once('error', reject)
@@ -474,14 +479,13 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(channels.access.allows('telegram', 'inbound', 'tg:default:99')).toBe(false)
 
     // Sparse persistence: unchanged agent.idle_sleep_seconds=30 omitted; env bot_token NOT copied to file
-    const savedRaw = JSON.parse(readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8')) as Record<
-      string,
-      Record<string, unknown>
-    >
+    const savedRaw = JSON.parse(
+      readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8'),
+    ) as Record<string, Record<string, unknown>>
     expect(savedRaw['agent']).toEqual({ paused: true })
-    const savedTgDefault = (savedRaw['telegram']?.['bots'] as Record<string, Record<string, unknown>>)[
-      'default'
-    ]
+    const savedTgDefault = (
+      savedRaw['telegram']?.['bots'] as Record<string, Record<string, unknown>>
+    )['default']
     expect(savedTgDefault?.['display_name']).toBe('MyRenamedBot')
     expect(savedTgDefault?.['bot_token']).toBeUndefined()
   })
@@ -566,10 +570,16 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(addRes.status).toBe(200)
     const added = (await addRes.json()) as { applied_now: string[] }
     expect(added.applied_now).toContain('wecom')
-    expect(wecomManager.status().details).toMatchObject({ accounts: 1, active: 1, instances: ['corp'] })
+    expect(wecomManager.status().details).toMatchObject({
+      accounts: 1,
+      active: 1,
+      instances: ['corp'],
+    })
 
     // Verify admin.token was NOT stripped by sparseAdminOverrides
-    const savedAfterAdd = JSON.parse(readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8')) as {
+    const savedAfterAdd = JSON.parse(
+      readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8'),
+    ) as {
       admin?: { token?: string }
     }
     expect(savedAfterAdd.admin?.token).toBe('persisted-admin-token')
@@ -581,7 +591,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const snap = (await snapRes.json()) as {
       secret_status: Record<string, { configured: boolean; last4: string }>
     }
-    expect(snap.secret_status['wecom.bots.corp.secret']).toEqual({ configured: true, last4: '5678' })
+    expect(snap.secret_status['wecom.bots.corp.secret']).toEqual({
+      configured: true,
+      last4: '5678',
+    })
 
     // 3) Remove bot atomically via PATCH { changes: { wecom: { bots: {} } } }
     const rmRes = await fetch(`${baseUrl}/api/admin/config`, {
@@ -724,7 +737,11 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       timeoutSeconds: 120,
     })
     expect(bubbles.maxConcurrent).toBe(3)
-    expect(brain.getMemoryExtractConfig()).toEqual({ provider: 'mock', model: 'm1', thinking: true })
+    expect(brain.getMemoryExtractConfig()).toEqual({
+      provider: 'mock',
+      model: 'm1',
+      thinking: true,
+    })
     expect(usageStats.getModelPrices()).toHaveLength(1)
     expect(weixinManager.status().details).toMatchObject({
       enabled: false,
@@ -947,8 +964,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const auditRes = (await (
       await app.request('/api/admin/audit?limit=10', { headers: authHeaders })
     ).json()) as { entries: Array<{ action: string; result: string }> }
-    expect(auditRes.entries.some((e) => e.action === 'runtime.pause' && e.result === 'ok')).toBe(true)
-    expect(auditRes.entries.some((e) => e.action === 'config.update' && e.result === 'failed')).toBe(true)
+    expect(auditRes.entries.some((e) => e.action === 'runtime.pause' && e.result === 'ok')).toBe(
+      true,
+    )
+    expect(
+      auditRes.entries.some((e) => e.action === 'config.update' && e.result === 'failed'),
+    ).toBe(true)
 
     // 3) Diagnostics returns runtime event-loop task structure expected by Admin UI
     const diagRes = (await (
@@ -1034,9 +1055,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       await app.request('/api/admin/subconscious', { headers: authHeaders })
     ).json()) as { bubbles: Array<{ id: string; log_id: string; mode: string }>; total: number }
     expect(subListRes.total).toBeGreaterThanOrEqual(1)
-    expect(subListRes.bubbles.some((b) => b.log_id === 'bbl_261126_audit' && b.mode === 'audit')).toBe(
-      true,
-    )
+    expect(
+      subListRes.bubbles.some((b) => b.log_id === 'bbl_261126_audit' && b.mode === 'audit'),
+    ).toBe(true)
 
     const subHistRes = (await (
       await app.request('/api/admin/subconscious/bbl_261126_audit/history', {
@@ -1123,9 +1144,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const backupsList = (await (
       await app.request('/api/admin/backups', { headers: authHeaders })
     ).json()) as { backups: Array<{ filename: string; message_count: number }> }
-    expect(backupsList.backups.some((b) => b.filename === backupName && b.message_count === 1)).toBe(
-      true,
-    )
+    expect(
+      backupsList.backups.some((b) => b.filename === backupName && b.message_count === 1),
+    ).toBe(true)
 
     const identName = booted.runtime.identity.name || 'Coworker'
     const compressBad = await app.request('/api/admin/memory/compress', {
@@ -1228,11 +1249,14 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(putSkill.status).toBe(200)
 
-    const putSubFile = await app.request('/api/admin/content/skills/custom_skill/files/notes/ref.txt', {
-      method: 'PUT',
-      headers: { ...authHeaders, 'content-type': 'application/json' },
-      body: JSON.stringify({ content: 'helper ref' }),
-    })
+    const putSubFile = await app.request(
+      '/api/admin/content/skills/custom_skill/files/notes/ref.txt',
+      {
+        method: 'PUT',
+        headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ content: 'helper ref' }),
+      },
+    )
     expect(putSubFile.status).toBe(200)
 
     const readSubFile = (await (
@@ -1339,7 +1363,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0,
       setupMode: false,
     })
@@ -1495,7 +1521,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0,
       setupMode: false,
     })
@@ -1560,7 +1588,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0,
       setupMode: false,
     })
@@ -1627,7 +1657,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const cfgRes = await app.request('/api/admin/config', {
       headers: { authorization: 'Bearer adm-tok' },
     })
-    const cfgBody = (await cfgRes.json()) as { provider_types: Array<{ type: string; models: string[] }> }
+    const cfgBody = (await cfgRes.json()) as {
+      provider_types: Array<{ type: string; models: string[] }>
+    }
     expect(cfgBody.provider_types.length).toBeGreaterThan(20)
     expect(cfgBody.provider_types.every((p) => p.models.length === 0)).toBe(true)
   })
@@ -1663,7 +1695,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0,
       setupMode: false,
       shortTermMaxTokens: 12000,
@@ -1765,7 +1799,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       identityName: 'Coworker',
       idleSleepSeconds: 0,
       setupMode: false,
@@ -1808,11 +1844,13 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(restartHookFired).toBe(true)
     expect(runtime.state.restart_requested).toBe(true)
 
-    const distCli = path.resolve(process.cwd(), 'packages/server/dist/cli.js')
-    if (existsSync(distCli)) {
-      const checkRes = await runCliValidationCheck(distCli, { COWORKER_DATA_DIR: tmp })
-      expect(checkRes.ok).toBe(true)
-    }
+    // Run the CLI from source so the preflight is exercised even without a build.
+    const srcCli = path.resolve(process.cwd(), 'packages/server/src/cli.ts')
+    const checkRes = await runCliValidationCheck(srcCli, {
+      COWORKER_DATA_DIR: tmp,
+      NODE_OPTIONS: '--import tsx',
+    })
+    expect(checkRes.ok).toBe(true)
   })
 
   it('aligns restart strategy with Python: process.execve on POSIX and IPC supervisor on Windows', () => {
@@ -1829,19 +1867,36 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       resolveRestartStrategy({ platform: 'linux', hasExecve: false, rawArgs: [], workerEnv: '' }),
     ).toEqual({ useSupervisor: true, inPlaceStrategy: 'spawn' })
     expect(
-      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: ['--check'], workerEnv: '' }),
+      resolveRestartStrategy({
+        platform: 'win32',
+        hasExecve: true,
+        rawArgs: ['--check'],
+        workerEnv: '',
+      }),
     ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
     expect(
-      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: ['--no-supervisor'], workerEnv: '' }),
+      resolveRestartStrategy({
+        platform: 'win32',
+        hasExecve: true,
+        rawArgs: ['--no-supervisor'],
+        workerEnv: '',
+      }),
     ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
     expect(
       resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: [], workerEnv: '1' }),
     ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
     expect(
-      resolveRestartStrategy({ platform: 'win32', hasExecve: true, rawArgs: [], workerEnv: '', hasParentPort: true }),
+      resolveRestartStrategy({
+        platform: 'win32',
+        hasExecve: true,
+        rawArgs: [],
+        workerEnv: '',
+        hasParentPort: true,
+      }),
     ).toEqual({ useSupervisor: false, inPlaceStrategy: 'spawn' })
 
-    let execveCall: { file: string; args?: readonly string[]; env?: NodeJS.ProcessEnv } | null = null
+    let execveCall: { file: string; args?: readonly string[]; env?: NodeJS.ProcessEnv } | null =
+      null
     performInPlaceRestart({
       platform: 'linux',
       execPath: '/usr/bin/node',
@@ -1876,7 +1931,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
             unrefCalled = true
           },
         }
-      }) as unknown as typeof import('node:child_process').spawn,
+      }) as unknown as typeof spawn,
     })
     expect(spawnedArgs).toEqual(['C:\\cli.js'])
     expect(unrefCalled).toBe(true)
@@ -1886,11 +1941,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const okStep = await runTeardownStep('fast', async () => 'done', 500)
     expect(okStep).toBe(true)
 
-    const slowStep = await runTeardownStep(
-      'hung',
-      () => new Promise(() => {}),
-      25,
-    )
+    const slowStep = await runTeardownStep('hung', () => new Promise(() => {}), 25)
     expect(slowStep).toBe(false)
 
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-overview-restart-'))
@@ -1907,7 +1958,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       startupReason: 'restart',
       idleSleepSeconds: 0,
       setupMode: false,
@@ -1965,7 +2018,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       durationMs: 1200,
     })
     usageStats.recordToolCall({ toolName: 'get_skill', isError: false, scope: 'main' })
-    usageStats.recordSkillLoad({ skillName: 'web-check', mode: 'explicit', isError: false, scope: 'main' })
+    usageStats.recordSkillLoad({
+      skillName: 'web-check',
+      mode: 'explicit',
+      isError: false,
+      scope: 'main',
+    })
     usageStats.recordBubbleOutcome({
       scope: 'bubble',
       status: 'done',
@@ -1986,7 +2044,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       brain,
       memory,
       tools: new ToolRegistry(),
-      identity: ident,
+      identityName: ident.name,
       systemPromptBuilder: new SystemPromptBuilder({ identity: ident }),
       usageStats,
       idleSleepSeconds: 0,
@@ -2099,7 +2157,8 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       participant_id: 'openai:cursor',
     })
     expect(
-      (await app.request('/api/admin/communication-tokens/missing', { headers: adminHeaders })).status,
+      (await app.request('/api/admin/communication-tokens/missing', { headers: adminHeaders }))
+        .status,
     ).toBe(404)
     expect(
       (await app.request('/api/admin/communication-tokens/api', { headers: adminHeaders })).status,
@@ -2189,9 +2248,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(usageBody.selected_range?.start_date).toBe(todayStr)
     expect(usageBody.selected_range?.intraday).toHaveLength(24)
 
-    const badRange = await app.request('/api/admin/usage?start_date=2026-11-28&end_date=2026-11-27', {
-      headers: adminHeaders,
-    })
+    const badRange = await app.request(
+      '/api/admin/usage?start_date=2026-11-28&end_date=2026-11-27',
+      {
+        headers: adminHeaders,
+      },
+    )
     expect(badRange.status).toBe(422)
 
     // 7. Desktop updates statistics shape (requires admin auth when admin token is configured)
@@ -2260,7 +2322,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       })
     ).json()) as {
       required: boolean
-      defaults: { configuration: { llm?: Record<string, unknown> }; secret_status: Record<string, unknown> }
+      defaults: {
+        configuration: { llm?: Record<string, unknown> }
+        secret_status: Record<string, unknown>
+      }
     }
     expect(bootGet.required).toBe(true)
     expect(bootGet.defaults.configuration.llm).toBeDefined()
@@ -2526,7 +2591,8 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rawReplay += dec.decode(value)
       if (
         rawReplay.includes('"type":"tool_result"') &&
-        rawReplay.lastIndexOf('"type":"llm_response"') > rawReplay.lastIndexOf('"type":"thinking_start"')
+        rawReplay.lastIndexOf('"type":"llm_response"') >
+          rawReplay.lastIndexOf('"type":"thinking_start"')
       ) {
         break
       }
@@ -2537,14 +2603,26 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const replayedEvents = rawReplay
       .split(/\r?\n/)
       .filter((line) => line.startsWith('data:'))
-      .map((line) => JSON.parse(line.slice(5).trim()) as { type: string; id?: string; name?: string; is_error?: boolean })
+      .map(
+        (line) =>
+          JSON.parse(line.slice(5).trim()) as {
+            type: string
+            id?: string
+            name?: string
+            is_error?: boolean
+          },
+      )
     const lastThinkIdx = replayedEvents.map((e) => e.type).lastIndexOf('thinking_start')
     const lastLlmIdx = replayedEvents.map((e) => e.type).lastIndexOf('llm_response')
     expect(lastThinkIdx).toBeGreaterThanOrEqual(0)
     expect(lastLlmIdx).toBeGreaterThan(lastThinkIdx)
     expect(
       replayedEvents.some(
-        (e) => e.type === 'tool_result' && e.id === 'call_stale_sleep' && e.name === 'sleep' && e.is_error === false,
+        (e) =>
+          e.type === 'tool_result' &&
+          e.id === 'call_stale_sleep' &&
+          e.name === 'sleep' &&
+          e.is_error === false,
       ),
     ).toBe(true)
 
@@ -2603,7 +2681,11 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       participant_id: 'w:demo',
       content: 'image attached',
       attachments: [
-        { type: 'image', path: '.coworker/scratch/send/channel-test.png', filename: 'channel-test.png' },
+        {
+          type: 'image',
+          path: '.coworker/scratch/send/channel-test.png',
+          filename: 'channel-test.png',
+        },
       ],
     })
     unsub()
@@ -2617,9 +2699,9 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       },
     ])
 
-    expect(() =>
-      encodeStreamAttachments([{ type: 'file', path: 'missing.txt' }], tmp),
-    ).toThrow(/missing\.txt/)
+    expect(() => encodeStreamAttachments([{ type: 'file', path: 'missing.txt' }], tmp)).toThrow(
+      /missing\.txt/,
+    )
     expect(() =>
       encodeStreamAttachments(
         Array.from({ length: 6 }, () => ({ path: '.coworker/scratch/send/channel-test.png' })),
@@ -2690,14 +2772,13 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(inProcCheck.profile).toBe('desktop')
     expect(inProcCheck.providers).toContain('mock')
 
-    const distCli = path.resolve(process.cwd(), 'packages/server/dist/cli.js')
-    if (existsSync(distCli)) {
-      const checkRes = await runCliValidationCheck(distCli, {
-        COWORKER_DATA_DIR: tmp,
-        COWORKER_ENABLE_MOCK_PROVIDER: '1',
-      })
-      expect(checkRes.ok).toBe(true)
-    }
+    const srcCli = path.resolve(process.cwd(), 'packages/server/src/cli.ts')
+    const checkRes = await runCliValidationCheck(srcCli, {
+      COWORKER_DATA_DIR: tmp,
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      NODE_OPTIONS: '--import tsx',
+    })
+    expect(checkRes.ok).toBe(true)
 
     // Preflight --check must leave short_term_snapshot.json, interactions.jsonl, and env_snapshot.json untouched
     const inspectAfterCheck = new ShortTermMemory(stmDbPath)
@@ -2778,14 +2859,20 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'Restored summary OK'))
     const logDir = path.join(tmp, 'logs')
     const interactionLog = new InteractionLogger(path.join(logDir, 'interactions.jsonl'))
-    interactionLog.logMessageIn({ participant_id: 'u1', content: 'early history', source: 'telegram' })
+    interactionLog.logMessageIn({
+      participant_id: 'u1',
+      content: 'early history',
+      source: 'telegram',
+    })
     const logStore = new InteractionLogStore(logDir)
 
     const runtime = new AgentRuntime({
       brain,
       memory,
       tools: new ToolRegistry(),
-      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'id')),
+      }),
       idleSleepSeconds: 0,
       setupMode: false,
       backupDir: path.join(tmp, 'backups'),
@@ -2822,7 +2909,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       adminToken: 'admin-secret',
     })
 
-    const enqueued: Array<{ sender_id: string; content: string; source?: string; attachments?: unknown[] }> = []
+    const enqueued: Array<{
+      sender_id: string
+      content: string
+      source?: string
+      attachments?: unknown[]
+    }> = []
     const origEnqueue = runtime.enqueue.bind(runtime)
     runtime.enqueue = (evt) => {
       enqueued.push({
@@ -2831,11 +2923,14 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         source: evt.source,
         attachments: evt.attachments,
       })
-      origEnqueue(evt)
+      return origEnqueue(evt)
     }
 
     const desktopPid = 'coworker-desktop:desk-1:claude:cw:s1'
-    const authHeaders = { authorization: 'Bearer comm-secret-1', 'content-type': 'application/json' }
+    const authHeaders = {
+      authorization: 'Bearer comm-secret-1',
+      'content-type': 'application/json',
+    }
 
     // 1. Desktop actor snapshot -> consumed (no agent wake), populates system_managed pin
     const snapRes = await app.request('/messages', {
@@ -2846,17 +2941,35 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         protocol_version: 1,
         message_id: 'm-snap-1',
         type: 'desktop.actor.snapshot',
-        payload: { desktop_id: 'desk-1', actor_id: 'claude', display_name: 'Desk One', projects: [] },
+        payload: {
+          desktop_id: 'desk-1',
+          actor_id: 'claude',
+          display_name: 'Desk One',
+          projects: [],
+        },
       }),
     })
     expect(snapRes.status).toBe(200)
-    expect(await snapRes.json()).toEqual({ message_id: 'm-snap-1', accepted: true, duplicate: false })
+    expect(await snapRes.json()).toEqual({
+      message_id: 'm-snap-1',
+      accepted: true,
+      duplicate: false,
+    })
     expect(enqueued).toHaveLength(0)
-    expect(runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry')).toBe(true)
+    expect(
+      runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry'),
+    ).toBe(true)
 
     // StreamChannelAdapter lists desktop actor under channel='desktop'
     const listed = streamAdapter.listConnections()
-    expect(listed.some((c) => c.participant_id === desktopPid && c.channel === 'desktop' && c.kind === 'desktop:actor:claude')).toBe(true)
+    expect(
+      listed.some(
+        (c) =>
+          c.participant_id === desktopPid &&
+          c.channel === 'desktop' &&
+          c.kind === 'desktop:actor:claude',
+      ),
+    ).toBe(true)
 
     // 2. Desktop approval request -> enqueues rendered communicate template
     const appRes = await app.request('/messages', {
@@ -2868,7 +2981,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         message_id: 'm-app-1',
         conversation_id: 'conv-1',
         type: 'desktop.approval.requested',
-        payload: { actor_id: 'claude', request_id: 'req-42', tool_name: 'Bash', input: { command: 'ls' } },
+        payload: {
+          actor_id: 'claude',
+          request_id: 'req-42',
+          tool_name: 'Bash',
+          input: { command: 'ls' },
+        },
       }),
     })
     expect(appRes.status).toBe(200)
@@ -2887,7 +3005,11 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         payload: {
           message: 'check log',
           attachments: [
-            { filename: 'note.txt', media_type: 'text/plain', data: Buffer.from('hi').toString('base64') },
+            {
+              filename: 'note.txt',
+              media_type: 'text/plain',
+              data: Buffer.from('hi').toString('base64'),
+            },
           ],
         },
       }),

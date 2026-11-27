@@ -74,11 +74,15 @@ export function createFileTools(workspaceRoot: string): Tool[] {
   const findFilesTool: Tool = {
     definition: {
       name: 'find_files',
-      description: 'Recursively find files matching a substring or glob-like pattern inside the workspace.',
+      description:
+        'Recursively find files matching a substring or glob-like pattern inside the workspace.',
       parameters: {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: 'Filename substring or wildcard pattern (e.g. *.ts)' },
+          pattern: {
+            type: 'string',
+            description: 'Filename substring or wildcard pattern (e.g. *.ts)',
+          },
           path: { type: 'string', default: '.' },
           max_results: { type: 'integer', default: 100 },
         },
@@ -88,10 +92,14 @@ export function createFileTools(workspaceRoot: string): Tool[] {
     async execute(args) {
       const rel = String(args['path'] ?? '.')
       const pattern = String(args['pattern'] ?? '').trim()
-      const maxResults = typeof args['max_results'] === 'number' ? Math.max(1, args['max_results']) : 100
+      const maxResults =
+        typeof args['max_results'] === 'number' ? Math.max(1, args['max_results']) : 100
       const base = resolveInside(workspaceRoot, rel)
       const regex = new RegExp(
-        pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.'),
+        pattern
+          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*/g, '.*')
+          .replace(/\?/g, '.'),
         'i',
       )
       const matches: string[] = []
@@ -137,16 +145,22 @@ export function createFileTools(workspaceRoot: string): Tool[] {
       try {
         re = new RegExp(rawPattern)
       } catch (err) {
-        throw new Error(`Invalid regex: ${err instanceof Error ? err.message : String(err)}`)
+        throw new Error(`Invalid regex: ${err instanceof Error ? err.message : String(err)}`, {
+          cause: err,
+        })
       }
       const filePat = typeof args['file_pattern'] === 'string' ? args['file_pattern'].trim() : ''
       const fileRe = filePat
         ? new RegExp(
-            `^${filePat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`,
+            `^${filePat
+              .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+              .replace(/\*/g, '.*')
+              .replace(/\?/g, '.')}$`,
             'i',
           )
         : null
-      const maxMatches = typeof args['max_matches'] === 'number' ? Math.max(1, args['max_matches']) : 50
+      const maxMatches =
+        typeof args['max_matches'] === 'number' ? Math.max(1, args['max_matches']) : 50
       const base = resolveInside(workspaceRoot, rel)
       const hits: string[] = []
       const walk = async (dir: string) => {
@@ -281,7 +295,10 @@ export function createMemoryTools(memory: MemoryEngine): Tool[] {
           ? args['tags'].map((t) => String(t).trim()).filter(Boolean)
           : undefined
         const res = await memory.write(content, {
-          category: typeof args['category'] === 'string' && args['category'].trim() ? args['category'].trim() : 'general',
+          category:
+            typeof args['category'] === 'string' && args['category'].trim()
+              ? args['category'].trim()
+              : 'general',
           ...(tags ? { tags } : {}),
           ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
           signal: ctx.signal,
@@ -324,7 +341,9 @@ export function createMemoryTools(memory: MemoryEngine): Tool[] {
         const memoryId = String(args['memory_id'] ?? '').trim()
         if (!memoryId) throw new Error(tr('memory.query.delete_needs_id'))
         const ok = await memory.delete(memoryId)
-        return ok ? tr('memory.query.deleted', { id: memoryId }) : tr('memory.manage.missing', { id: memoryId })
+        return ok
+          ? tr('memory.query.deleted', { id: memoryId })
+          : tr('memory.manage.missing', { id: memoryId })
       }
       throw new Error(tr('tool_result.common.unknown_action', { action }))
     },

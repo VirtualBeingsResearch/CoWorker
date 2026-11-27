@@ -142,11 +142,7 @@ function writeCompletedIndex(
   const target = path.join(logsRoot, BUBBLE_INDEX_FILENAME)
   const tmp = path.join(logsRoot, `.${BUBBLE_INDEX_FILENAME}.${randomBytes(6).toString('hex')}.tmp`)
   try {
-    writeFileSync(
-      tmp,
-      JSON.stringify({ version: BUBBLE_INDEX_VERSION, records }),
-      'utf8',
-    )
+    writeFileSync(tmp, JSON.stringify({ version: BUBBLE_INDEX_VERSION, records }), 'utf8')
     renameSync(tmp, target)
   } catch (err) {
     try {
@@ -158,10 +154,7 @@ function writeCompletedIndex(
   }
 }
 
-export function upsertCompletedBubbleIndex(
-  logsRoot: string,
-  record: CompletedBubbleSummary,
-): void {
+export function upsertCompletedBubbleIndex(logsRoot: string, record: CompletedBubbleSummary): void {
   if (!record.log_id) return
   const existing = loadCompletedBubbleIndex(logsRoot) ?? []
   const byLogId: Record<string, CompletedBubbleSummary> = {}

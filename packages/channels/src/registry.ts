@@ -1,8 +1,4 @@
-import {
-  tr,
-  type CommunicateDispatchRequest,
-  type ConnectionSummary,
-} from '@coworker/core'
+import { tr, type CommunicateDispatchRequest, type ConnectionSummary } from '@coworker/core'
 import { ChannelAccessPolicy } from './access.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator } from './progress.js'
@@ -256,7 +252,9 @@ export class ChannelRegistry {
     }
 
     const outboundAccessChannel =
-      target.name === 'stream' && canonical.startsWith('coworker-desktop:') ? 'desktop' : target.name
+      target.name === 'stream' && canonical.startsWith('coworker-desktop:')
+        ? 'desktop'
+        : target.name
     if (!this.access.allows(outboundAccessChannel, 'outbound', canonical)) {
       this.traffic.record({
         direction: 'outbound',
@@ -307,9 +305,7 @@ export class ChannelRegistry {
       source: 'agent',
     })
     const baseText =
-      typeof res === 'string' && res
-        ? res
-        : `Message sent to ${canonical} via ${target.name}.`
+      typeof res === 'string' && res ? res : `Message sent to ${canonical} via ${target.name}.`
 
     if (omitted.length === 0) return baseText
     const onlyMessage =

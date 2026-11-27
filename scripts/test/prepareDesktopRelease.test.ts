@@ -36,7 +36,8 @@ function createArtifactTree(root: string): void {
     'coworker-desktop-macos-x86_64/target/macos/CoWorker Desktop.app.tar.gz': 'x64-upd',
     'coworker-desktop-macos-x86_64/target/macos/CoWorker Desktop.app.tar.gz.sig': 'x64-sig',
     'coworker-desktop-linux/target/appimage/CoWorker Desktop_0.3.2_amd64.AppImage': 'appimage',
-    'coworker-desktop-linux/target/appimage/CoWorker Desktop_0.3.2_amd64.AppImage.sig': 'appimg-sig',
+    'coworker-desktop-linux/target/appimage/CoWorker Desktop_0.3.2_amd64.AppImage.sig':
+      'appimg-sig',
     'coworker-desktop-linux/target/deb/CoWorker Desktop_0.3.2_amd64.deb': 'deb',
   }
   for (const [rel, body] of Object.entries(files)) {
@@ -70,9 +71,7 @@ describe('scripts/prepare_desktop_release.ts', () => {
       ]),
     )
 
-    const lines = readFileSync(path.join(outputDir, 'SHA256SUMS.txt'), 'utf8')
-      .trim()
-      .split('\n')
+    const lines = readFileSync(path.join(outputDir, 'SHA256SUMS.txt'), 'utf8').trim().split('\n')
     expect(lines).toHaveLength(11)
     for (const line of lines) {
       const [digest, filename] = line.split('  ')
@@ -114,9 +113,9 @@ describe('scripts/prepare_desktop_release.ts', () => {
     )
 
     for (const badVer of ['v0.3.2', '0.3.2+build.1', '0.3']) {
-      expect(() =>
-        prepareReleaseAssets(badVer, a3, path.join(tmp3, `out-${badVer}`)),
-      ).toThrow(ReleaseAssetError)
+      expect(() => prepareReleaseAssets(badVer, a3, path.join(tmp3, `out-${badVer}`))).toThrow(
+        ReleaseAssetError,
+      )
     }
   })
 })

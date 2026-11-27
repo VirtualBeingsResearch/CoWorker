@@ -144,14 +144,15 @@ function createConfiguredBrain(
     brain.updateModelConfig({ thinking_effort: effectiveThinking })
   }
   if (Array.isArray(effLlm['fallbacks'])) {
-    brain.updateModelConfig({ fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean) })
+    brain.updateModelConfig({
+      fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean),
+    })
   }
   brain.updateModelConfig({
     summary: {
       provider: String(effLlm['summary_provider'] || '').trim() || null,
       model: String(effLlm['summary_model'] || '').trim() || null,
-      thinking:
-        typeof effLlm['summary_thinking'] === 'boolean' ? effLlm['summary_thinking'] : null,
+      thinking: typeof effLlm['summary_thinking'] === 'boolean' ? effLlm['summary_thinking'] : null,
       thinking_effort: String(effLlm['summary_thinking_effort'] || '').trim() || null,
     },
     vision: {
@@ -275,7 +276,9 @@ export function runConfigCheck(config: RuntimeConfig): {
 
   const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
 
-  const memoryBackend = String(effMemory['backend'] || config.memory.backend).trim().toLowerCase()
+  const memoryBackend = String(effMemory['backend'] || config.memory.backend)
+    .trim()
+    .toLowerCase()
   const storeName =
     memoryBackend === 'file' || config.memory.store === 'file'
       ? 'file'
@@ -369,8 +372,10 @@ export async function createRuntimeFromConfig(
   const effTunnel = asRec(effective['tunnel'])
 
   if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
-  if (typeof effRelay['url'] === 'string') config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
-  if (typeof effRelay['instance_id'] === 'string') config.relay.instanceId = effRelay['instance_id'].trim()
+  if (typeof effRelay['url'] === 'string')
+    config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
+  if (typeof effRelay['instance_id'] === 'string')
+    config.relay.instanceId = effRelay['instance_id'].trim()
   if (typeof effRelay['instance_private_key'] === 'string') {
     config.relay.instancePrivateKey = effRelay['instance_private_key'].trim()
   }
@@ -381,7 +386,9 @@ export async function createRuntimeFromConfig(
     config.relay.authEpoch = effRelay['auth_epoch']
   }
 
-  const effTunnelMode = String(effTunnel['mode'] ?? '').trim().toLowerCase()
+  const effTunnelMode = String(effTunnel['mode'] ?? '')
+    .trim()
+    .toLowerCase()
   if (effTunnelMode === 'off' || effTunnelMode === 'quick' || effTunnelMode === 'named') {
     config.tunnel.mode = effTunnelMode
   }
@@ -389,13 +396,17 @@ export async function createRuntimeFromConfig(
   if (typeof effTunnel['public_url'] === 'string') {
     config.tunnel.publicUrl = effTunnel['public_url'].trim().replace(/\/+$/, '')
   }
-  const effTunnelProto = String(effTunnel['protocol'] ?? '').trim().toLowerCase()
+  const effTunnelProto = String(effTunnel['protocol'] ?? '')
+    .trim()
+    .toLowerCase()
   if (effTunnelProto === 'auto' || effTunnelProto === 'http2' || effTunnelProto === 'quic') {
     config.tunnel.protocol = effTunnelProto
   }
   if (typeof effTunnel['binary'] === 'string') config.tunnel.binary = effTunnel['binary'].trim()
   if (Array.isArray(effTunnel['quick_allowed_emails'])) {
-    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails'].map((x) => String(x).trim()).filter(Boolean)
+    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails']
+      .map((x) => String(x).trim())
+      .filter(Boolean)
   }
 
   const effectiveLocale =
@@ -406,7 +417,9 @@ export async function createRuntimeFromConfig(
 
   const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
 
-  const memoryBackend = String(effMemory['backend'] || config.memory.backend).trim().toLowerCase()
+  const memoryBackend = String(effMemory['backend'] || config.memory.backend)
+    .trim()
+    .toLowerCase()
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
   const effectiveSqlitePath =
     memoryDbPath !== config.memory.chromaDataPath
@@ -430,6 +443,7 @@ export async function createRuntimeFromConfig(
           `${msg}\n[memory] Hint: Container deployments include Chroma automatically (WITH_MEM0=true). ` +
             `For local runs, install chromadb (\`uv tool install chromadb\` or \`pip install chromadb\`), ` +
             `set COWORKER_CHROMA_URL to a running Chroma instance, or switch MEMORY__BACKEND=file.`,
+          { cause: err },
         )
       }
     }
@@ -495,14 +509,19 @@ export async function createRuntimeFromConfig(
     effAgent['interaction_log_rotation_bytes'] >= 0
       ? effAgent['interaction_log_rotation_bytes']
       : 50 * 1024 * 1024
-  const interactionLog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'), rotationBytes)
+  const interactionLog = new InteractionLogger(
+    path.join(logsDir, 'interactions.jsonl'),
+    rotationBytes,
+  )
   const interactionLogStore = new InteractionLogStore(logsDir)
   const eventCollector = new RuntimeEventCollector(interactionLogStore)
   interactionLog.addListener(eventCollector.onEntry)
   const auditStore = new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
   const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
 
-  const accessPolicy = new ChannelAccessPolicy(effChannelAccess as Record<string, ChannelAccessRule>)
+  const accessPolicy = new ChannelAccessPolicy(
+    effChannelAccess as Record<string, ChannelAccessRule>,
+  )
   const channels = new ChannelRegistry(accessPolicy, trafficStore)
 
   const compatTimeoutSec =
@@ -566,23 +585,27 @@ export async function createRuntimeFromConfig(
         close(code, reason) {
           socket.close(code, reason)
         },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (evt: any) => void) {
+        // `never` keeps the handler assignable to every overload of the interface.
+        addEventListener(
+          type: 'open' | 'message' | 'close' | 'error',
+          listener: (evt: never) => void,
+        ) {
+          const emit = listener as (evt: unknown) => void
           if (type === 'open') {
-            socket.on('open', () => listener(undefined))
+            socket.on('open', () => emit(undefined))
           } else if (type === 'message') {
             socket.on('message', (data) =>
-              listener({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
+              emit({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
             )
           } else if (type === 'close') {
             socket.on('close', (code, reason) =>
-              listener({
+              emit({
                 code,
                 reason: Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''),
               }),
             )
           } else if (type === 'error') {
-            socket.on('error', (err) => listener(err))
+            socket.on('error', (err) => emit(err))
           }
         },
       }
@@ -611,7 +634,10 @@ export async function createRuntimeFromConfig(
 
   const skillsLoader = new MarkdownAssetLoader(resolvedSkillsDir, 'SKILL.md')
   const palacesLoader = new MarkdownAssetLoader(resolvedPalacesDir, 'PALACE.md')
-  const subconsciousModeLoader = new SubconsciousModeLoader(resolvedSubconsciousDir, effectiveLocale)
+  const subconsciousModeLoader = new SubconsciousModeLoader(
+    resolvedSubconsciousDir,
+    effectiveLocale,
+  )
   subconsciousModeLoader.loadAll()
 
   const identityDir =
@@ -900,7 +926,9 @@ export async function createRuntimeFromConfig(
       },
     }
     writeAdminOverrides(config.admin.configFile, updatedOverrides)
-    console.log(`[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}`)
+    console.log(
+      `[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}`,
+    )
   }
 
   const rawApiCommToken = String(effApi['communication_token'] ?? '').trim()
@@ -1031,7 +1059,11 @@ export async function createRuntimeFromConfig(
     },
     close: async () => {
       progressCoordinator.stop()
-      await runTeardownStep('close_placeholders', () => progressCoordinator.closeAllPlaceholders(), 5_000)
+      await runTeardownStep(
+        'close_placeholders',
+        () => progressCoordinator.closeAllPlaceholders(),
+        5_000,
+      )
       await runTeardownStep('channels', () => channels.stopAll(), 5_000)
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
@@ -1394,7 +1426,12 @@ async function main(): Promise<void> {
       const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
       const url = `http://${host}:${info.port}`
       console.log(
-        `COWORKER_READY url=${url} profile=${config.profile} provider=${runtime.brain.currentProvider || 'none'}/${runtime.brain.currentModel || 'none'} channels=${channels.listStatus().map((c) => c.name).join(',') || 'none'}`,
+        `COWORKER_READY url=${url} profile=${config.profile} provider=${runtime.brain.currentProvider || 'none'}/${runtime.brain.currentModel || 'none'} channels=${
+          channels
+            .listStatus()
+            .map((c) => c.name)
+            .join(',') || 'none'
+        }`,
       )
       const parentPort = (
         process as NodeJS.Process & {
@@ -1413,7 +1450,9 @@ async function main(): Promise<void> {
   streamHub.attach(server as unknown as Server, {
     tokens,
     onInbound(participantId, raw) {
-      const source = participantId.startsWith('coworker-desktop:') ? 'coworker_desktop' : 'websocket'
+      const source = participantId.startsWith('coworker-desktop:')
+        ? 'coworker_desktop'
+        : 'websocket'
       trafficStore.record({
         direction: 'inbound',
         channel: 'stream',
@@ -1498,8 +1537,7 @@ async function main(): Promise<void> {
   }
 }
 
-const isEntrypoint =
-  process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
+const isEntrypoint = process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
 if (isEntrypoint) {
   const { useSupervisor } = resolveRestartStrategy()
   if (useSupervisor) {

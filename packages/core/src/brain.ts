@@ -159,7 +159,10 @@ function adaptOpenAIContent(
   const result: Array<Record<string, unknown>> = []
   for (const block of content) {
     const blockType = block['type']
-    if (!canUseVision && (blockType === 'image' || blockType === 'document' || blockType === 'video')) {
+    if (
+      !canUseVision &&
+      (blockType === 'image' || blockType === 'document' || blockType === 'video')
+    ) {
       const fallback = adaptNonVisionBlock(block)
       if (fallback) result.push(fallback)
       continue
@@ -172,7 +175,9 @@ function adaptOpenAIContent(
       if (source?.['type'] === 'base64' && source['media_type'] && source['data']) {
         result.push({
           type: 'image_url',
-          image_url: { url: `data:${String(source['media_type'])};base64,${String(source['data'])}` },
+          image_url: {
+            url: `data:${String(source['media_type'])};base64,${String(source['data'])}`,
+          },
         })
       } else {
         result.push({ type: 'text', text: tr('attachment_fallback.unsupported_image') })
@@ -185,7 +190,9 @@ function adaptOpenAIContent(
       if (canUseVideo && source?.['type'] === 'base64' && source['media_type'] && source['data']) {
         result.push({
           type: 'video_url',
-          video_url: { url: `data:${String(source['media_type'])};base64,${String(source['data'])}` },
+          video_url: {
+            url: `data:${String(source['media_type'])};base64,${String(source['data'])}`,
+          },
         })
       } else {
         result.push({ type: 'text', text: tr('attachment_fallback.unsupported_video') })
@@ -264,11 +271,13 @@ export interface MockLLMProviderOptions {
   models?: string[]
 }
 
+type MaybePromise<T> = T | Promise<T>
+
 export class MockLLMProvider implements LLMProvider {
   readonly name: string
   readonly type: string
   readonly defaultModel: string
-  private readonly responder: (req: LLMCompleteRequest) => string | LLMResponse
+  private readonly responder: (req: LLMCompleteRequest) => MaybePromise<string | LLMResponse>
   private readonly supportsVisionFn: (modelId: string) => boolean
   private readonly supportsVideoFn: (modelId: string) => boolean
   private readonly supportsToolsFn: (modelId: string) => boolean
@@ -281,7 +290,8 @@ export class MockLLMProvider implements LLMProvider {
   constructor(
     name = 'mock',
     defaultModel = 'mock-model',
-    responder: (req: LLMCompleteRequest) => string | LLMResponse = () => 'mock response',
+    responder: (req: LLMCompleteRequest) => MaybePromise<string | LLMResponse> = () =>
+      'mock response',
     options: MockLLMProviderOptions = {},
   ) {
     this.name = name
@@ -329,16 +339,16 @@ export class MockLLMProvider implements LLMProvider {
   }
 
   listModels(): string[] {
-    return [...new Set([this.defaultModel, ...this.staticModels, ...this.declaredCapabilities.keys()])].filter(
-      Boolean,
-    )
+    return [
+      ...new Set([this.defaultModel, ...this.staticModels, ...this.declaredCapabilities.keys()]),
+    ].filter(Boolean)
   }
 
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
     if (request.signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError')
     }
-    const out = this.responder(request)
+    const out = await this.responder(request)
     if (typeof out !== 'string') return out
     return {
       content: out,
@@ -859,7 +869,8 @@ export async function fetchProviderRemoteModelsDetailed(options: {
 }): Promise<{ models: string[]; capabilities: ModelCapabilityDeclaration[] }> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
   const type = options.providerType.trim().toLowerCase()
-  const rawBase = resolveProviderBaseUrl(type, options.baseUrl) || DEFAULT_PROVIDER_BASE_URLS[type] || ''
+  const rawBase =
+    resolveProviderBaseUrl(type, options.baseUrl) || DEFAULT_PROVIDER_BASE_URLS[type] || ''
   if (!rawBase) {
     throw new Error(`Missing base URL for provider '${options.providerType}'`)
   }
@@ -911,7 +922,8 @@ export async function fetchProviderRemoteModelsDetailed(options: {
             : null
         const modalitiesRaw =
           (Array.isArray(arch?.['input_modalities']) ? arch['input_modalities'] : null) ??
-          (item['modalities'] && typeof item['modalities'] === 'object' &&
+          (item['modalities'] &&
+          typeof item['modalities'] === 'object' &&
           Array.isArray((item['modalities'] as Record<string, unknown>)['input'])
             ? ((item['modalities'] as Record<string, unknown>)['input'] as unknown[])
             : null)
@@ -1042,7 +1054,9 @@ export class Brain implements MemoryFactExtractor {
 
   setMemoryExtractConfig(patch: Partial<MemoryExtractConfig>): MemoryExtractConfig {
     if (patch.provider !== undefined) {
-      this.memoryExtractConfig.provider = patch.provider ? String(patch.provider).trim() || null : null
+      this.memoryExtractConfig.provider = patch.provider
+        ? String(patch.provider).trim() || null
+        : null
     }
     if (patch.model !== undefined) {
       this.memoryExtractConfig.model = patch.model ? String(patch.model).trim() || null : null
@@ -1154,7 +1168,10 @@ export class Brain implements MemoryFactExtractor {
       }
       this.updateModelConfig({
         ...(rec['thinking_effort'] !== undefined
-          ? { thinking_effort: rec['thinking_effort'] === null ? null : String(rec['thinking_effort']) }
+          ? {
+              thinking_effort:
+                rec['thinking_effort'] === null ? null : String(rec['thinking_effort']),
+            }
           : {}),
         ...(Array.isArray(rec['fallbacks'])
           ? { fallbacks: rec['fallbacks'].map((x) => String(x)).filter(Boolean) }
@@ -1376,10 +1393,7 @@ export class Brain implements MemoryFactExtractor {
       const resolvedModel =
         cfgModel ||
         (preferredProv === this.activeProvider ? this.activeModel : provObj?.defaultModel || '')
-      const effort =
-        cfgThinking === false
-          ? 'none'
-          : cfgEffort || this.thinkingEffort
+      const effort = cfgThinking === false ? 'none' : cfgEffort || this.thinkingEffort
       const list: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }> = [
         { provider: preferredProv, model: resolvedModel },
       ]
@@ -1465,9 +1479,7 @@ export class Brain implements MemoryFactExtractor {
       if (scope === 'main') {
         this.inflightController = controller
       }
-      const combined = signal
-        ? AbortSignal.any([signal, controller.signal])
-        : controller.signal
+      const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
       const started = Date.now()
       try {
         const resolvedModel = candidate.model || provider.defaultModel
@@ -1490,7 +1502,10 @@ export class Brain implements MemoryFactExtractor {
           } else if (
             !candidate.isRecoveryProbe &&
             (candidate.provider !== primaryBefore.provider ||
-              resolvedModel !== (primaryBefore.model || this.providers.get(primaryBefore.provider)?.defaultModel || ''))
+              resolvedModel !==
+                (primaryBefore.model ||
+                  this.providers.get(primaryBefore.provider)?.defaultModel ||
+                  ''))
           ) {
             if (!this.recoveryTarget && primaryBefore.provider) {
               this.recoveryTarget = { ...primaryBefore }
@@ -1562,7 +1577,9 @@ export class Brain implements MemoryFactExtractor {
       const parsed = JSON.parse(cleaned) as unknown
       const rawItems = Array.isArray(parsed)
         ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { facts?: unknown[] }).facts)
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { facts?: unknown[] }).facts)
           ? (parsed as { facts: unknown[] }).facts
           : []
       for (const item of rawItems) {
@@ -1644,7 +1661,9 @@ export class Brain implements MemoryFactExtractor {
       for (const item of rawOps) {
         if (!item || typeof item !== 'object') continue
         const rec = item as Record<string, unknown>
-        const action = String(rec['action'] ?? rec['event'] ?? '').trim().toUpperCase()
+        const action = String(rec['action'] ?? rec['event'] ?? '')
+          .trim()
+          .toUpperCase()
         const id = typeof rec['id'] === 'string' ? rec['id'].trim() : undefined
         const content =
           typeof rec['content'] === 'string'

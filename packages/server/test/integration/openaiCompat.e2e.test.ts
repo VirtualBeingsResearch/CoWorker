@@ -1,3 +1,4 @@
+import type { Server as HttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -81,7 +82,7 @@ async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: stri
   cleanups.push(async () => {
     await channels.stopAll()
     await runtime.stopLoop()
-    server.closeAllConnections?.()
+    ;(server as HttpServer).closeAllConnections?.()
     await new Promise<void>((resolve) => server.close(() => resolve()))
     runtime.close()
     await memory.close()
@@ -117,6 +118,8 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
             ],
             stopReason: 'tool_use',
             model: 'm1',
+            provider: 'mock',
+            reasoningContent: null,
             usage: { input_tokens: 10, output_tokens: 5 },
           }
         }
@@ -137,6 +140,8 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
             ],
             stopReason: 'tool_use',
             model: 'm1',
+            provider: 'mock',
+            reasoningContent: null,
             usage: { input_tokens: 10, output_tokens: 5 },
           }
         }
@@ -157,6 +162,8 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
             ],
             stopReason: 'tool_use',
             model: 'm1',
+            provider: 'mock',
+            reasoningContent: null,
             usage: { input_tokens: 10, output_tokens: 5 },
           }
         }
@@ -168,7 +175,11 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
     // 1. Models endpoint requires valid bearer
     expect((await fetch(`${baseUrl}/v1/models`)).status).toBe(401)
     expect(
-      (await fetch(`${baseUrl}/v1/models`, { headers: { authorization: 'Bearer e2e-primary-token' } })).status,
+      (
+        await fetch(`${baseUrl}/v1/models`, {
+          headers: { authorization: 'Bearer e2e-primary-token' },
+        })
+      ).status,
     ).toBe(200)
 
     // 2. Sync chat completion
@@ -197,7 +208,9 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
         model: 'coworker',
         stream: true,
         messages: [{ role: 'user', content: 'weather?' }],
-        tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } }],
+        tools: [
+          { type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } },
+        ],
       }),
     })
     expect(toolRound1.status).toBe(200)
@@ -224,7 +237,9 @@ describe('E2E: /v1/chat/completions over real HTTP server', () => {
       }),
     })
     expect(toolRound2.status).toBe(200)
-    const finalJson = (await toolRound2.json()) as { choices: Array<{ message: { content: string } }> }
+    const finalJson = (await toolRound2.json()) as {
+      choices: Array<{ message: { content: string } }>
+    }
     expect(finalJson.choices[0]?.message.content).toBe('26C Sunny')
   })
 

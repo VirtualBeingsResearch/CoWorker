@@ -6,12 +6,7 @@ import type { Brain } from '../brain.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import type { Tool } from './registry.js'
 
-const SUPPORTED_IMAGE_MEDIA_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-])
+const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 
 const SUPPORTED_VIDEO_MEDIA_TYPES = new Set([
   'video/mp4',
@@ -42,16 +37,27 @@ const VIDEO_BASE64_LIMIT = 10 * 1024 * 1024
 const VIDEO_SOURCE_LIMIT = 100 * 1024 * 1024
 
 function sniffImageMediaType(buf: Buffer): string | null {
-  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+  if (
+    buf.length >= 8 &&
+    buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  ) {
     return 'image/png'
   }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return 'image/jpeg'
   }
-  if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+  if (
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+  ) {
     return 'image/gif'
   }
-  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
     return 'image/webp'
   }
   return null
@@ -59,10 +65,13 @@ function sniffImageMediaType(buf: Buffer): string | null {
 
 function detectMediaType(buf: Buffer, source: string, declared = ''): string | null {
   const baseDeclared = (declared.split(';')[0] ?? '').trim().toLowerCase()
-  if (SUPPORTED_IMAGE_MEDIA_TYPES.has(baseDeclared) || SUPPORTED_VIDEO_MEDIA_TYPES.has(baseDeclared)) {
+  if (
+    SUPPORTED_IMAGE_MEDIA_TYPES.has(baseDeclared) ||
+    SUPPORTED_VIDEO_MEDIA_TYPES.has(baseDeclared)
+  ) {
     return baseDeclared
   }
-  let ext = ''
+  let ext: string
   try {
     ext = path.extname(source.startsWith('http') ? new URL(source).pathname : source).toLowerCase()
   } catch {
@@ -98,6 +107,7 @@ async function loadMedia(
     } catch (err) {
       throw new Error(
         tr('vision.download_failed', { error: err instanceof Error ? err.message : String(err) }),
+        { cause: err },
       )
     } finally {
       clearTimeout(timer)

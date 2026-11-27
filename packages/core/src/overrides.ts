@@ -19,7 +19,9 @@ function deepEqualJson(a: unknown, b: unknown): boolean {
     const keysA = Object.keys(a)
     const keysB = Object.keys(b)
     if (keysA.length !== keysB.length) return false
-    return keysA.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqualJson(a[k], b[k]))
+    return keysA.every(
+      (k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqualJson(a[k], b[k]),
+    )
   }
   return false
 }
@@ -40,7 +42,10 @@ export function deepMerge(base: JsonObject, patch: JsonObject): JsonObject {
 function mergeLegacyDefaultWecom(flat: JsonObject, entry: JsonObject): JsonObject {
   const merged: JsonObject = { ...flat }
   for (const [k, v] of Object.entries(entry)) {
-    if ((LEGACY_WECOM_FLAT_FIELDS as readonly string[]).includes(k) && (v === '' || v === null || v === undefined)) {
+    if (
+      (LEGACY_WECOM_FLAT_FIELDS as readonly string[]).includes(k) &&
+      (v === '' || v === null || v === undefined)
+    ) {
       continue
     }
     merged[k] = v
@@ -81,12 +86,20 @@ export function mergeConfigLayers(base: JsonObject, overrides: JsonObject): Json
   return merged
 }
 
-function removeInheritedValues(overrides: JsonObject, inherited: JsonObject, prefix = ''): JsonObject {
+function removeInheritedValues(
+  overrides: JsonObject,
+  inherited: JsonObject,
+  prefix = '',
+): JsonObject {
   const sparse: JsonObject = {}
   for (const [key, value] of Object.entries(overrides)) {
     const dotPath = prefix ? `${prefix}.${key}` : key
     const inheritedValue = inherited[key]
-    if (isPlainObject(value) && isPlainObject(inheritedValue) && !ATOMIC_BOT_MAP_PATHS.has(dotPath)) {
+    if (
+      isPlainObject(value) &&
+      isPlainObject(inheritedValue) &&
+      !ATOMIC_BOT_MAP_PATHS.has(dotPath)
+    ) {
       const nested = removeInheritedValues(value, inheritedValue, dotPath)
       if (Object.keys(nested).length > 0) {
         sparse[key] = nested
@@ -121,7 +134,10 @@ export function writeAdminOverrides(filePath: string, overrides: JsonObject): vo
 export function loadAdminOverrides(dataDirOrPath: string): JsonObject {
   const candidates = dataDirOrPath.toLowerCase().endsWith('.json')
     ? [dataDirOrPath]
-    : [path.join(dataDirOrPath, 'admin_config.json'), path.join(dataDirOrPath, 'admin_overrides.json')]
+    : [
+        path.join(dataDirOrPath, 'admin_config.json'),
+        path.join(dataDirOrPath, 'admin_overrides.json'),
+      ]
   for (const filePath of candidates) {
     if (!existsSync(filePath)) continue
     try {

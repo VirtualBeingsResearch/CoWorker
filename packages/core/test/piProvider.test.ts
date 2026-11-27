@@ -69,9 +69,14 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
   })
 
   it('routes OpenCode Go chat completions via pi-ai, splits toolResult images, preserves usage totals, and degrades images on non-vision models', async () => {
-    const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = []
+    const calls: Array<{
+      url: string
+      headers: Record<string, string>
+      body: Record<string, unknown>
+    }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const hdrs: Record<string, string> = {}
       if (init?.headers) {
         new Headers(init.headers).forEach((v, k) => {
@@ -158,7 +163,11 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           role: 'assistant',
           content: '',
           tool_calls: [
-            { id: 'tc1', type: 'function', function: { name: 'view_image', arguments: '{"image_path":"shot.png"}' } },
+            {
+              id: 'tc1',
+              type: 'function',
+              function: { name: 'view_image', arguments: '{"image_path":"shot.png"}' },
+            },
           ],
         },
         {
@@ -174,7 +183,9 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           ],
         },
       ],
-      tools: [{ name: 'view_image', description: 'view', parameters: { type: 'object', properties: {} } }],
+      tools: [
+        { name: 'view_image', description: 'view', parameters: { type: 'object', properties: {} } },
+      ],
       model: 'deepseek-v4.1-flash',
       thinkingEffort: 'high',
     })
@@ -222,7 +233,8 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
     const urls: string[] = []
     let failResponses = false
     const fetchImpl: typeof fetch = async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const pathname = new URL(url).pathname
       urls.push(pathname)
       if (pathname.endsWith('/responses')) {
@@ -242,7 +254,13 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
             data: {
               type: 'response.output_item.added',
               output_index: 0,
-              item: { id: 'msg_1', type: 'message', role: 'assistant', status: 'in_progress', content: [] },
+              item: {
+                id: 'msg_1',
+                type: 'message',
+                role: 'assistant',
+                status: 'in_progress',
+                content: [],
+              },
             },
           },
           {
@@ -311,11 +329,19 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           },
           {
             event: 'content_block_start',
-            data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+            data: {
+              type: 'content_block_start',
+              index: 0,
+              content_block: { type: 'text', text: '' },
+            },
           },
           {
             event: 'content_block_delta',
-            data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'from anthropic' } },
+            data: {
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'text_delta', text: 'from anthropic' },
+            },
           },
           {
             event: 'content_block_stop',
@@ -323,7 +349,11 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           },
           {
             event: 'message_delta',
-            data: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } },
+            data: {
+              type: 'message_delta',
+              delta: { stop_reason: 'end_turn' },
+              usage: { output_tokens: 6 },
+            },
           },
           { event: 'message_stop', data: { type: 'message_stop' } },
         ])
@@ -351,12 +381,24 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
     brain.registerProvider(anthropic)
     brain.updateModelConfig({ fallbacks: ['anthropic/claude-sonnet-4-6'] })
 
-    const r1 = await brain.think([{ role: 'user', content: 'hi' }], '', undefined, undefined, 'main')
+    const r1 = await brain.think(
+      [{ role: 'user', content: 'hi' }],
+      '',
+      undefined,
+      undefined,
+      'main',
+    )
     expect(r1.content).toBe('from responses api')
     expect(urls[0]).toBe('/inference/go/openai/v1/responses')
 
     failResponses = true
-    const r2 = await brain.think([{ role: 'user', content: 'fallback please' }], '', undefined, undefined, 'main')
+    const r2 = await brain.think(
+      [{ role: 'user', content: 'fallback please' }],
+      '',
+      undefined,
+      undefined,
+      'main',
+    )
     expect(r2.provider).toBe('anthropic')
     expect(r2.content).toBe('from anthropic')
     expect(r2.usage.input_tokens).toBe(12)
@@ -390,7 +432,8 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
   it('routes anthropic_compatible and openai_responses_compatible custom endpoints', async () => {
     const urls: string[] = []
     const fetchImpl: typeof fetch = async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const parsed = new URL(url)
       urls.push(`${parsed.origin}${parsed.pathname}`)
       if (parsed.pathname.endsWith('/messages')) {
@@ -413,16 +456,28 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           },
           {
             event: 'content_block_start',
-            data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+            data: {
+              type: 'content_block_start',
+              index: 0,
+              content_block: { type: 'text', text: '' },
+            },
           },
           {
             event: 'content_block_delta',
-            data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'anthropic-ok' } },
+            data: {
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'text_delta', text: 'anthropic-ok' },
+            },
           },
           { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
           {
             event: 'message_delta',
-            data: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+            data: {
+              type: 'message_delta',
+              delta: { stop_reason: 'end_turn' },
+              usage: { output_tokens: 2 },
+            },
           },
           { event: 'message_stop', data: { type: 'message_stop' } },
         ])
@@ -437,12 +492,23 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
           data: {
             type: 'response.output_item.added',
             output_index: 0,
-            item: { id: 'i1', type: 'message', role: 'assistant', status: 'in_progress', content: [] },
+            item: {
+              id: 'i1',
+              type: 'message',
+              role: 'assistant',
+              status: 'in_progress',
+              content: [],
+            },
           },
         },
         {
           event: 'response.output_text.delta',
-          data: { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'responses-ok' },
+          data: {
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'responses-ok',
+          },
         },
         {
           event: 'response.output_item.done',
@@ -499,8 +565,12 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
     })
     expect(anth.canUseVision?.('my-claude')).toBe(true)
     expect(resp.canUseVision?.('my-gpt')).toBe(false)
-    expect((await anth.complete({ messages: [{ role: 'user', content: 'hi' }] })).content).toBe('anthropic-ok')
-    expect((await resp.complete({ messages: [{ role: 'user', content: 'hi' }] })).content).toBe('responses-ok')
+    expect((await anth.complete({ messages: [{ role: 'user', content: 'hi' }] })).content).toBe(
+      'anthropic-ok',
+    )
+    expect((await resp.complete({ messages: [{ role: 'user', content: 'hi' }] })).content).toBe(
+      'responses-ok',
+    )
     expect(urls).toEqual([
       'https://relay.example.test/anthropic/v1/messages',
       'https://relay.example.test/openai/v1/responses',
@@ -510,16 +580,20 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
   it('discovers remote models per vendor protocol and merges detected modalities', async () => {
     const seen: Array<{ url: string; headers: Record<string, string> }> = []
     const fetchImpl: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const headers: Record<string, string> = {}
       new Headers(init?.headers).forEach((v, k) => {
         headers[k.toLowerCase()] = v
       })
       seen.push({ url, headers })
       if (url.includes('generativelanguage')) {
-        return new Response(JSON.stringify({ models: [{ name: 'models/gemini-x' }, { name: 'models/gemini-y' }] }), {
-          status: 200,
-        })
+        return new Response(
+          JSON.stringify({ models: [{ name: 'models/gemini-x' }, { name: 'models/gemini-y' }] }),
+          {
+            status: 200,
+          },
+        )
       }
       return new Response(
         JSON.stringify({
@@ -567,4 +641,5 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
     // Admin-declared capability still wins over discovery
     provider.declareModelCapabilities?.('vendor/vis', { vision: false })
     expect(provider.canUseVision?.('vendor/vis')).toBe(false)
-  })})
+  })
+})

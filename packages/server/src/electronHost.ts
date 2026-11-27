@@ -68,11 +68,7 @@ export async function launchCoworkerInElectron(options: {
     })
 
     child.on('message', (msg) => {
-      if (
-        msg &&
-        typeof msg === 'object' &&
-        (msg as { type?: unknown }).type === 'coworker:ready'
-      ) {
+      if (msg && typeof msg === 'object' && (msg as { type?: unknown }).type === 'coworker:ready') {
         clearTimeout(timer)
         const payload = msg as { url: string; port: number }
         resolve({

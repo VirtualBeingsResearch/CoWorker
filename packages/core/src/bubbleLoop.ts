@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
@@ -337,7 +337,11 @@ export class BubbleMiniLoop {
       const toolDefs = scopedTools.definitions({ modelHasVision: this.brain.currentModelHasVision })
       const brainSnap = this.brain.modelConfigSnapshot()
       const thinkingEffort = brainSnap.thinking_effort
-      ilog.logThinkingStart(cycle, thinkingEffort !== 'none' && thinkingEffort !== null, thinkingEffort)
+      ilog.logThinkingStart(
+        cycle,
+        thinkingEffort !== 'none' && thinkingEffort !== null,
+        thinkingEffort,
+      )
 
       const startedAt = Date.now()
       const response = await this.brain.think(
@@ -457,7 +461,7 @@ export class BubbleMiniLoop {
     const bubble = this.bubble
     for (const tc of toolCalls) {
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
-      let content = ''
+      let content: string
       let contentBlocks: ContentBlock[] | undefined
       let isError = false
 
@@ -467,8 +471,11 @@ export class BubbleMiniLoop {
         })
         isError = true
       } else if (tc.name === 'bubble_done') {
-        const resultText = typeof tc.arguments['result'] === 'string' ? tc.arguments['result'] : String(tc.arguments['result'] ?? '')
-        if (Boolean(tc.arguments['checkpoint'])) {
+        const resultText =
+          typeof tc.arguments['result'] === 'string'
+            ? tc.arguments['result']
+            : String(tc.arguments['result'] ?? '')
+        if (tc.arguments['checkpoint']) {
           bubble.partial_results.push(resultText)
           bubble.checkpoint_count += 1
           const checkpointMsg = tr('bubble.checkpoint_message', {

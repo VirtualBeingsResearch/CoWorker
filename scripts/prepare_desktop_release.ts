@@ -12,8 +12,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const VERSION_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
+export const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
 export const PRODUCT_NAME = 'CoWorker.Desktop'
 
 export class ReleaseAssetError extends Error {

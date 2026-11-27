@@ -2,12 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {
-  tr,
-  type ConnectionSummary,
-  type IncomingAttachment,
-  type Tool,
-} from '@coworker/core'
+import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -273,9 +268,7 @@ export class OpenAISessionTable {
   }
 
   inFlightFor(participantId: string): OpenAITurn[] {
-    return [...this.turns.values()].filter(
-      (t) => t.participantId === participantId && t.inFlight,
-    )
+    return [...this.turns.values()].filter((t) => t.participantId === participantId && t.inFlight)
   }
 
   allInFlight(): OpenAITurn[] {
@@ -315,9 +308,7 @@ export function extractTextFromContent(content: unknown): string {
   return ''
 }
 
-export function extractTurnUserText(
-  messages: Array<{ role: string; content?: unknown }>,
-): string {
+export function extractTurnUserText(messages: Array<{ role: string; content?: unknown }>): string {
   return extractTurnUserMessages(messages)
     .map((m) => extractTextFromContent(m.content))
     .filter(Boolean)
@@ -358,7 +349,11 @@ export function extractTurnUserImages(
         if (b['type'] === 'image_url') {
           const iu = b['image_url']
           if (typeof iu === 'string') parseUrl(iu)
-          else if (iu && typeof iu === 'object' && typeof (iu as Record<string, unknown>)['url'] === 'string') {
+          else if (
+            iu &&
+            typeof iu === 'object' &&
+            typeof (iu as Record<string, unknown>)['url'] === 'string'
+          ) {
             parseUrl(String((iu as Record<string, unknown>)['url']))
           }
         }
@@ -717,7 +712,8 @@ export function createClientTool(
   return {
     definition: {
       name: 'call_client_tool',
-      description: '调用 OpenAI 兼容请求中客户端提供的工具。结果将在下一轮 HTTP 请求作为入站消息到达。',
+      description:
+        '调用 OpenAI 兼容请求中客户端提供的工具。结果将在下一轮 HTTP 请求作为入站消息到达。',
       parameters: {
         type: 'object',
         properties: {
@@ -739,7 +735,8 @@ export function createClientTool(
       if (nativeToolNames().has(name)) {
         throw new Error(tr('tool_result.client_tool.native_name', { name }))
       }
-      let conversationId = typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
+      let conversationId =
+        typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
       if (!conversationId) {
         const active = channel.sessions.inFlightFor(participantId)
         if (active.length === 1 && active[0]) {
@@ -755,7 +752,9 @@ export function createClientTool(
         throw new Error(tr('tool_result.client_tool.no_waiter'))
       }
       const toolArgs =
-        args['arguments'] && typeof args['arguments'] === 'object' && !Array.isArray(args['arguments'])
+        args['arguments'] &&
+        typeof args['arguments'] === 'object' &&
+        !Array.isArray(args['arguments'])
           ? (args['arguments'] as Record<string, unknown>)
           : {}
       const call = turn.registerClientCall(name, toolArgs)

@@ -33,7 +33,10 @@ function isInside(child: string, parent: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
-export function collectTargets(dataDir: string, backupsDir = path.join(dataDir, '_backups')): string[] {
+export function collectTargets(
+  dataDir: string,
+  backupsDir = path.join(dataDir, '_backups'),
+): string[] {
   if (!existsSync(dataDir)) return []
   const out: string[] = []
   const walk = (dir: string) => {
@@ -151,7 +154,9 @@ export function doDelete(
       })
       console.log('完成。')
     } catch (err) {
-      console.log(`git restore 跳过或失败，如有需要请手动运行 \`git restore data/\`: ${err instanceof Error ? err.message : String(err)}`)
+      console.log(
+        `git restore 跳过或失败，如有需要请手动运行 \`git restore data/\`: ${err instanceof Error ? err.message : String(err)}`,
+      )
     }
   }
 }
@@ -202,14 +207,16 @@ async function promptConfirm(rl: readline.Interface, prompt: string): Promise<bo
   return ans === 'y' || ans === 'yes'
 }
 
-export async function runCleanup(options: {
-  action?: CleanupAction
-  yes?: boolean
-  backupName?: string
-  dataDir?: string
-  root?: string
-  restoreGit?: boolean
-} = {}): Promise<number> {
+export async function runCleanup(
+  options: {
+    action?: CleanupAction
+    yes?: boolean
+    backupName?: string
+    dataDir?: string
+    root?: string
+    restoreGit?: boolean
+  } = {},
+): Promise<number> {
   const root = options.root ?? ROOT
   const dataDir = options.dataDir ?? path.join(root, 'data')
   const backupsDir = path.join(dataDir, '_backups')
@@ -311,7 +318,9 @@ export async function runCleanup(options: {
         backups.forEach((b, idx) => {
           const files = collectAllFiles(b)
           const total = files.reduce((s, f) => s + statSync(f).size, 0)
-          console.log(`  ${idx + 1}. ${path.basename(b)}  (${files.length} 个文件，${humanSize(total)})`)
+          console.log(
+            `  ${idx + 1}. ${path.basename(b)}  (${files.length} 个文件，${humanSize(total)})`,
+          )
         })
         const raw = (await rl!.question(`\n请选择备份 [1-${backups.length}，0 取消]: `)).trim()
         const idx = Number.parseInt(raw, 10) - 1
@@ -321,11 +330,18 @@ export async function runCleanup(options: {
         }
         backupDir = backups[idx]!
       }
-      if (!skipConfirm && !(await promptConfirm(rl!, `确认从 ${path.basename(backupDir)} 恢复？`))) {
+      if (
+        !skipConfirm &&
+        !(await promptConfirm(rl!, `确认从 ${path.basename(backupDir)} 恢复？`))
+      ) {
         console.log('已取消。')
         return 0
       }
-      if (targets.length > 0 && !skipConfirm && (await promptConfirm(rl!, '是否先备份当前内容？'))) {
+      if (
+        targets.length > 0 &&
+        !skipConfirm &&
+        (await promptConfirm(rl!, '是否先备份当前内容？'))
+      ) {
         doBackup(targets, dataDir, backupsDir, timestamp)
       }
       doRestore(backupDir, dataDir, backupsDir, targets, { skipConfirm })
@@ -358,7 +374,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     } else if (arg.startsWith('--from=')) {
       backupName = arg.slice('--from='.length)
     } else if (arg === '-h' || arg === '--help') {
-      console.log('Usage: tsx scripts/cleanup.ts [status|backup|delete|backup-delete|restore] [--yes|-y] [--from TIMESTAMP]')
+      console.log(
+        'Usage: tsx scripts/cleanup.ts [status|backup|delete|backup-delete|restore] [--yes|-y] [--from TIMESTAMP]',
+      )
       return 0
     } else if (validActions.has(arg as CleanupAction) && !action) {
       action = arg as CleanupAction

@@ -29,7 +29,9 @@ export function asStringList(value: unknown): string[] {
   return []
 }
 
-function splitFrontMatter(raw: string): { frontMatter: Record<string, unknown>; body: string } | null {
+function splitFrontMatter(
+  raw: string,
+): { frontMatter: Record<string, unknown>; body: string } | null {
   if (!raw.startsWith('---')) return null
   const first = raw.indexOf('---')
   const second = raw.indexOf('---', first + 3)
@@ -62,14 +64,14 @@ export function loadMarkdownAsset(
 
   if (locale === 'en') {
     const ext = path.extname(filePath)
-    const companion = path.join(
-      path.dirname(filePath),
-      `${path.basename(filePath, ext)}.en${ext}`,
-    )
+    const companion = path.join(path.dirname(filePath), `${path.basename(filePath, ext)}.en${ext}`)
     if (existsSync(companion)) {
       const comp = splitFrontMatter(readFileSync(companion, 'utf8'))
       if (comp) {
-        if (typeof comp.frontMatter['description'] === 'string' && comp.frontMatter['description']) {
+        if (
+          typeof comp.frontMatter['description'] === 'string' &&
+          comp.frontMatter['description']
+        ) {
           description = comp.frontMatter['description']
         }
         if (
@@ -172,14 +174,12 @@ export function buildSystemPrompt(options: {
   if (options.location?.trim()) sections.push(`Current location: ${options.location.trim()}`)
   if (options.skills && options.skills.length > 0) {
     sections.push(
-      'Available skills:\n' +
-        options.skills.map((s) => `- ${s.name}: ${s.description}`).join('\n'),
+      'Available skills:\n' + options.skills.map((s) => `- ${s.name}: ${s.description}`).join('\n'),
     )
   }
   if (options.palaces && options.palaces.length > 0) {
     sections.push(
-      'Memory palaces:\n' +
-        options.palaces.map((p) => `- ${p.name}: ${p.description}`).join('\n'),
+      'Memory palaces:\n' + options.palaces.map((p) => `- ${p.name}: ${p.description}`).join('\n'),
     )
   }
   if (options.pinned && options.pinned.length > 0) {

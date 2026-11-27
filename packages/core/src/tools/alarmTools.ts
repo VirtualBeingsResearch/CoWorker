@@ -13,9 +13,7 @@ export interface AlarmRecord {
 }
 
 function normalizeRepeat(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.trunc(value)
-    : null
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
 }
 
 function parseRawAlarm(raw: unknown): AlarmRecord | null {

@@ -3,10 +3,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-export const SEMVER_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
-const RELEASE_TAG_RE =
-  /^v(?<version>(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?)$/
+export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
+const RELEASE_TAG_RE = /^v(?<version>(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?)$/
 
 function readJson(filePath: string): Record<string, unknown> {
   return JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
@@ -50,10 +48,12 @@ export function matchCargoLockVersion(filePath: string, pkg: string): string {
   return match[1]
 }
 
-export function checkVersions(options: {
-  root?: string
-  env?: NodeJS.ProcessEnv
-} = {}): { ok: boolean; version: string; errors: string[] } {
+export function checkVersions(
+  options: {
+    root?: string
+    env?: NodeJS.ProcessEnv
+  } = {},
+): { ok: boolean; version: string; errors: string[] } {
   const root = options.root ?? ROOT
   const env = options.env ?? process.env
   const expected = readFileSync(path.join(root, 'VERSION'), 'utf8').trim()
@@ -106,7 +106,10 @@ export function checkVersions(options: {
   )
 
   for (const pkg of ['apps/coworker-desktop/desktop', 'web']) {
-    check(`${pkg}/package.json`, String(readJson(path.join(root, pkg, 'package.json'))['version'] ?? ''))
+    check(
+      `${pkg}/package.json`,
+      String(readJson(path.join(root, pkg, 'package.json'))['version'] ?? ''),
+    )
     const lock = readJson(path.join(root, pkg, 'package-lock.json'))
     check(`${pkg}/package-lock.json`, String(lock['version'] ?? ''))
     const pkgs = lock['packages'] as Record<string, Record<string, unknown>> | undefined

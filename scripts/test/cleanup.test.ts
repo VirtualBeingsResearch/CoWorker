@@ -25,7 +25,9 @@ describe('scripts/cleanup.ts', () => {
 
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
-      expect(await runCleanup({ action: 'backup-delete', yes: true, dataDir, root, restoreGit: false })).toBe(0)
+      expect(
+        await runCleanup({ action: 'backup-delete', yes: true, dataDir, root, restoreGit: false }),
+      ).toBe(0)
       expect(collectTargets(dataDir)).toEqual([])
       const backupsDir = path.join(dataDir, '_backups')
       expect(existsSync(backupsDir)).toBe(true)
@@ -43,7 +45,9 @@ describe('scripts/cleanup.ts', () => {
           restoreGit: false,
         }),
       ).toBe(0)
-      expect(readFileSync(path.join(dataDir, 'logs', 'interactions.jsonl'), 'utf8')).toBe('{"seq":1}\n')
+      expect(readFileSync(path.join(dataDir, 'logs', 'interactions.jsonl'), 'utf8')).toBe(
+        '{"seq":1}\n',
+      )
       expect(readFileSync(path.join(dataDir, 'memory', 'alarms.json'), 'utf8')).toBe('[]')
     } finally {
       logSpy.mockRestore()

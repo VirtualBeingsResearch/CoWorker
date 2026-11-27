@@ -105,7 +105,10 @@ export function parseContentDispositionFilename(header?: string | null): string 
 
   const unquotedMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header)
   if (unquotedMatch?.[1]) {
-    const raw = unquotedMatch[1].trim().replace(/^['"]|['"]$/g, '').trim()
+    const raw = unquotedMatch[1]
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim()
     const decoded = /%[0-9a-f]{2}/i.test(raw) ? safeDecodeURIComponent(raw) : raw
     if (decoded.trim()) return decoded.trim()
   }
@@ -120,7 +123,10 @@ export function sniffMediaFromBuffer(buf: Buffer): { mime: string; ext: string }
   if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
     return { mime: 'application/pdf', ext: '.pdf' }
   }
-  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+  if (
+    buf.length >= 8 &&
+    buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  ) {
     return { mime: 'image/png', ext: '.png' }
   }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
@@ -128,7 +134,8 @@ export function sniffMediaFromBuffer(buf: Buffer): { mime: string; ext: string }
   }
   if (
     buf.length >= 6 &&
-    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      buf.subarray(0, 6).toString('ascii') === 'GIF89a')
   ) {
     return { mime: 'image/gif', ext: '.gif' }
   }
@@ -206,6 +213,7 @@ export function sniffMediaFromBuffer(buf: Buffer): { mime: string; ext: string }
 export function safeAttachmentFilename(value: string, fallback = 'attachment'): string {
   const leaf = value.split(/[\\/]+/).pop() ?? ''
   const cleaned = leaf
+    // eslint-disable-next-line no-control-regex -- control bytes must never reach a filename
     .replace(/[\x00-\x1f]/g, '')
     .replace(/[<>:"/\\|?*]/g, '-')
     .replace(/^[\s.]+|[\s.]+$/g, '')

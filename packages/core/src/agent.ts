@@ -130,8 +130,8 @@ export class AgentRuntime {
   private _isThinking = false
   private _activeToolCallId: string | null = null
   private onActivityInterruptedCallback:
-    | ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void)
-    | null = null
+    ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void) | null =
+    null
   readonly recoveredFromRestartTool: boolean
   readonly startupReason: 'start' | 'restart'
 
@@ -330,7 +330,9 @@ export class AgentRuntime {
   }
 
   setOnActivityInterrupted(
-    fn: ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void) | null,
+    fn:
+      | ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void)
+      | null,
   ): void {
     this.onActivityInterruptedCallback = fn
   }
@@ -869,7 +871,10 @@ export class AgentRuntime {
     if (recent.length === 0) return
     const text = recent
       .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => `[${m.role}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`)
+      .map(
+        (m) =>
+          `[${m.role}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`,
+      )
       .join('\n')
       .slice(0, 4000)
     if (!text.trim()) return
@@ -882,7 +887,8 @@ export class AgentRuntime {
 
   private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
     this.consecutiveErrors += 1
-    const errText = err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
+    const errText =
+      err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
     if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
       let backupStatus = tr('loop.backup_empty')
       if (this.shortTerm.all().length > 0 && this.backupDir) {

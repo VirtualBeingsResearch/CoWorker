@@ -35,8 +35,7 @@ export class UploadTracker {
 
   schedule(operation: (signal: AbortSignal) => Promise<void>): void {
     const signal = this.controller.signal
-    let task!: Promise<void>
-    task = Promise.resolve()
+    const task: Promise<void> = Promise.resolve()
       .then(() => operation(signal))
       .catch((err) => {
         if (!signal.aborted) {

@@ -35,7 +35,9 @@ describe('Wire Protocol & Format Conformance', () => {
       7,
       1900000000,
     )
-    expect(payload).toBe('coworker-relay-v1\nserver\ncw_interop_01\nconn-9\nnonce-xyz\n7\n1900000000')
+    expect(payload).toBe(
+      'coworker-relay-v1\nserver\ncw_interop_01\nconn-9\nnonce-xyz\n7\n1900000000',
+    )
 
     const sig = signRelayText(priv1, payload)
     const loadedPub = loadRelayPublicKey(pubText)

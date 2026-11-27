@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { ToolExecuteOutput } from '../src/tools/registry.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AlarmStore,
@@ -13,6 +14,11 @@ import {
   extractReadableMarkdown,
   renderQrPng,
 } from '../src/index.js'
+
+/** Tools return either plain text or a content object; tests parse the text either way. */
+function parseTool(out: ToolExecuteOutput): unknown {
+  return JSON.parse(typeof out === 'string' ? out : out.content)
+}
 
 describe('Slice 2B tools, QR, and BubbleManager', () => {
   const runner = new CodeJobRunner()
@@ -68,7 +74,7 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
       { language: 'node', code: 'console.log(21 * 2)', timeout_seconds: 10 },
       {},
     )
-    const snap = JSON.parse(raw) as { status: string; stdout: string; exit_code: number }
+    const snap = parseTool(raw) as { status: string; stdout: string; exit_code: number }
     expect(snap.status).toBe('done')
     expect(snap.exit_code).toBe(0)
     expect(snap.stdout.trim()).toBe('42')
@@ -130,13 +136,13 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     const [setAlarm, listAlarms, cancelAlarm] = createAlarmTools(store)
 
     const pastIso = new Date(Date.now() - 1000).toISOString()
-    const created = JSON.parse(
+    const created = parseTool(
       await setAlarm!.execute({ message: 'stand up', trigger_at: pastIso }, {}),
     ) as { id: string; trigger_at: string; fire_at: string; repeat_seconds: number | null }
     expect(created.trigger_at).toBe(created.fire_at)
     expect(created.repeat_seconds).toBeNull()
 
-    const active = JSON.parse(await listAlarms!.execute({}, {})) as Array<{
+    const active = parseTool(await listAlarms!.execute({}, {})) as Array<{
       id: string
       trigger_at: string
       repeat_seconds: number | null
@@ -149,7 +155,7 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     expect(due[0]?.message).toBe('stand up')
     expect(store.claimDue()).toHaveLength(0)
 
-    const repeatCreated = JSON.parse(
+    const repeatCreated = parseTool(
       await setAlarm!.execute({ message: 'hourly', trigger_at: pastIso, repeat_seconds: 3600 }, {}),
     ) as { id: string; repeat_seconds: number | null }
     expect(repeatCreated.repeat_seconds).toBe(3600)
@@ -230,7 +236,9 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
           zhipuAuth = String((init?.headers as Record<string, string>)['authorization'] ?? '')
           zhipuBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
           return new Response(
-            JSON.stringify({ search_result: [{ title: 'ZP', link: 'https://zp.test', content: 'ok' }] }),
+            JSON.stringify({
+              search_result: [{ title: 'ZP', link: 'https://zp.test', content: 'ok' }],
+            }),
             { status: 200 },
           )
         },
@@ -281,12 +289,20 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     // DeepSeek, Qianfan, AnySearch anonymous, Keenable anonymous, Serply, DDGS
     const ds = await executeWebSearch(
       'ds',
-      { strategy: 'fixed', provider: 'deepseek', deepseekUseLlmKey: true, llmDeepseekApiKey: 'ds-llm' },
+      {
+        strategy: 'fixed',
+        provider: 'deepseek',
+        deepseekUseLlmKey: true,
+        llmDeepseekApiKey: 'ds-llm',
+      },
       {
         fetchImpl: async () =>
-          new Response(JSON.stringify({ results: [{ title: 'DS', url: 'https://ds.test', snippet: 's' }] }), {
-            status: 200,
-          }),
+          new Response(
+            JSON.stringify({ results: [{ title: 'DS', url: 'https://ds.test', snippet: 's' }] }),
+            {
+              status: 200,
+            },
+          ),
       },
     )
     expect(ds.hits[0]?.title).toBe('DS')
@@ -302,6 +318,10 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
           ),
       },
     )
-    expect(ddgs.hits[0]).toEqual({ title: 'DDG Title', url: 'https://ddg.test', snippet: 'DDG Snippet' })
+    expect(ddgs.hits[0]).toEqual({
+      title: 'DDG Title',
+      url: 'https://ddg.test',
+      snippet: 'DDG Snippet',
+    })
   })
 })
