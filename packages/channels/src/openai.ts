@@ -1,8 +1,31 @@
-import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
+import { DetailStore } from './detailStore.js'
+import {
+  imageAttachmentsFromMessages,
+  inlineAttachment,
+  isImageUserFollowup,
+  isInlineAttachment,
+  lastUserMessage,
+  persistInlineAttachment,
+  toolCallIdsFromMessages,
+  trailingToolMessages,
+  turnUserMessages,
+  type OpenAIMessageLike,
+} from './openaiImages.js'
+import {
+  OpenAIConversationResolver,
+  openAIMessageText,
+  type ResolverTurnLike,
+} from './openaiConversation.js'
+import {
+  OpenAIPromptPins,
+  foldKey,
+  headLines,
+  type OpenAIShortTermLike,
+} from './openaiPromptPins.js'
 import {
   CONTROL_PARTICIPANT_ID,
   PRIMARY_PARTICIPANT_ID,
@@ -326,38 +349,43 @@ export class OpenAISessionTable {
   allInFlight(): OpenAITurn[] {
     return [...this.turns.values()].filter((t) => t.inFlight)
   }
+
+  /** Live turns (in flight or waiting for client tool results) as the conversation resolver sees them. */
+  allActive(): ResolverTurnLike[] {
+    const seen = new Set<OpenAITurn>()
+    const turns = [...this.turns.values(), ...this.awaitingTools.values()]
+    return turns
+      .filter((turn) => {
+        if (seen.has(turn)) return false
+        seen.add(turn)
+        return true
+      })
+      .map((turn) => ({
+        participantId: turn.participantId,
+        conversationId: turn.conversationId,
+        pendingCallIds: turn.pendingCalls.map((call) => call.id),
+        inFlight: turn.inFlight,
+      }))
+  }
 }
 
+/**
+ * User messages that belong to the current inbound turn.
+ *
+ * After any assistant/tool history, only the trailing user messages are new.
+ * On the first request (no assistant/tool yet), every user message is new;
+ * clients such as ZCode often put harness context in extra opening user
+ * messages before the actual question.
+ */
 export function extractTurnUserMessages(
   messages: Array<{ role: string; content?: unknown }>,
 ): Array<{ role: string; content?: unknown }> {
-  let start = 0
-  for (let i = 0; i < messages.length; i += 1) {
-    const role = messages[i]?.role
-    if (role === 'assistant' || role === 'tool') start = i + 1
-  }
-  return messages.slice(start).filter((m) => m.role === 'user')
+  return turnUserMessages(messages)
 }
 
+/** Text of a message's `text` parts. A bare data-URL image has no text. */
 export function extractTextFromContent(content: unknown): string {
-  if (typeof content === 'string') {
-    const trimmed = content.trim()
-    if (/^data:image\/(jpeg|png|gif|webp);base64,/i.test(trimmed)) return ''
-    return trimmed
-  }
-  if (Array.isArray(content)) {
-    const parts: string[] = []
-    for (const block of content) {
-      if (!block || typeof block !== 'object') continue
-      const b = block as Record<string, unknown>
-      if (b['type'] === 'text' || ('text' in b && b['type'] !== 'image_url')) {
-        const text = String(b['text'] ?? '')
-        if (text) parts.push(text)
-      }
-    }
-    return parts.join('\n').trim()
-  }
-  return ''
+  return openAIMessageText({ role: 'user', content })
 }
 
 export function extractTurnUserText(messages: Array<{ role: string; content?: unknown }>): string {
@@ -367,52 +395,45 @@ export function extractTurnUserText(messages: Array<{ role: string; content?: un
     .join('\n\n')
 }
 
-export function extractTurnUserImages(
-  messages: Array<{ role: string; content?: unknown }>,
-): IncomingAttachment[] {
-  const out: IncomingAttachment[] = []
-  const dataUrlRe = /^data:(image\/(?:jpeg|png|gif|webp))(?:;charset=[^;]+)?;base64,(.+)$/i
-  const extMap: Record<string, string> = {
-    'image/jpeg': '.jpg',
-    'image/png': '.png',
-    'image/gif': '.gif',
-    'image/webp': '.webp',
-  }
-  const parseUrl = (url: string) => {
-    const m = dataUrlRe.exec(url.trim())
-    if (!m) return
-    const mediaType = m[1]!.toLowerCase()
-    const data = m[2]!.replace(/\s+/g, '')
-    const idx = out.length + 1
-    out.push({
-      filename: `image-${idx}${extMap[mediaType] ?? '.png'}`,
-      media_type: mediaType,
-      saved_path: `inline://image-${idx}${extMap[mediaType] ?? '.png'}`,
-      data,
-    })
-  }
-  for (const msg of extractTurnUserMessages(messages)) {
-    if (typeof msg.content === 'string') {
-      parseUrl(msg.content)
-    } else if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        if (!block || typeof block !== 'object') continue
-        const b = block as Record<string, unknown>
-        if (b['type'] === 'image_url') {
-          const iu = b['image_url']
-          if (typeof iu === 'string') parseUrl(iu)
-          else if (
-            iu &&
-            typeof iu === 'object' &&
-            typeof (iu as Record<string, unknown>)['url'] === 'string'
-          ) {
-            parseUrl(String((iu as Record<string, unknown>)['url']))
-          }
-        }
-      }
-    }
-  }
-  return out
+/** Text of the last user message, if any. */
+export function lastUserText(messages: OpenAIMessageLike[]): string {
+  const last = lastUserMessage(messages)
+  return last ? openAIMessageText(last) : ''
+}
+
+/**
+ * Images of the current turn's user messages, validated (Python
+ * `turn_user_image_attachments`): at most 5 per request, at most 20 MiB each,
+ * JPEG/PNG/GIF/WebP only, and the Base64 must be well formed. They are not on
+ * disk yet; the channel writes them when the turn starts.
+ */
+export function extractTurnUserImages(messages: OpenAIMessageLike[]): IncomingAttachment[] {
+  return imageAttachmentsFromMessages(turnUserMessages(messages)).map(inlineAttachment)
+}
+
+/** Images carried by the trailing `tool` messages of a tool follow-up request. */
+export function extractToolMessageImages(messages: OpenAIMessageLike[]): IncomingAttachment[] {
+  return imageAttachmentsFromMessages(trailingToolMessages(messages)).map(inlineAttachment)
+}
+
+/** Every `tool_call_id` and assistant `tool_calls[].id` mentioned by the messages. */
+export function toolCallIds(messages: OpenAIMessageLike[]): Set<string> {
+  return toolCallIdsFromMessages(messages)
+}
+
+/**
+ * Window id for a request that omitted `conversation_id`, for callers that
+ * cannot reach the channel: the first request hashes its system text plus
+ * every user message, and later turns of the same chat keep that id.
+ *
+ * The origins live in this module, so callers that only have the messages keep
+ * continuity. The channel method `resolveImplicitConversationId` additionally
+ * matches a request to its in-flight turn.
+ */
+const legacyResolver = new OpenAIConversationResolver()
+
+export function fingerprintOpenAIConversation(messages: OpenAIMessageLike[]): string {
+  return legacyResolver.resolve('', messages)
 }
 
 export function catalogFromOpenAITools(
@@ -430,19 +451,6 @@ export function catalogFromOpenAITools(
   return map
 }
 
-export function fingerprintOpenAIConversation(
-  messages: Array<{ role: string; content?: unknown }>,
-): string {
-  const sys = messages.find((m) => m.role === 'system')
-  const sysText = sys ? extractTextFromContent(sys.content) : ''
-  const firstUser = messages.find((m) => m.role === 'user')
-  const userText = firstUser ? extractTextFromContent(firstUser.content) : ''
-  return createHash('sha256')
-    .update(`${sysText}\n---\n${userText}`, 'utf8')
-    .digest('hex')
-    .slice(0, 16)
-}
-
 export interface OpenAIChannelOptions {
   timeoutMs?: number
   toolResultFoldChars?: number
@@ -456,6 +464,13 @@ export interface OpenAIChannelOptions {
   extraTokens?: ExtraTokenStore
   /** Persona store used when an issued token names a `person_id` or `person` to bind. */
   personStore?: OpenAIPersonStoreLike
+  /**
+   * Short-term memory that carries each window's `system` and `tools` as
+   * system-managed pins. Without it they are rendered into the inbound text.
+   */
+  shortTerm?: OpenAIShortTermLike | null
+  /** Where images sent as Base64 are written; defaults to a folder in the OS temp dir. */
+  attachmentsDir?: string
 }
 
 /** The part of core's `PersonStore` the control address needs for binding. */
@@ -482,9 +497,13 @@ export class OpenAIChannel implements ChannelAdapter {
   timeoutMs: number
   toolResultFoldChars: number
 
-  private readonly detailsDir: string
+  private readonly details: DetailStore
+  private attachmentsDir: string
   private extras: ExtraTokenStore
   private personStore: OpenAIPersonStoreLike | null
+  private shortTerm: OpenAIShortTermLike | null
+  private readonly resolver = new OpenAIConversationResolver()
+  private readonly promptPins: OpenAIPromptPins
   private inboundHandler: InboundHandler | null = null
   private running = true
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
@@ -497,10 +516,38 @@ export class OpenAIChannel implements ChannelAdapter {
       typeof options.toolResultFoldChars === 'number' && options.toolResultFoldChars >= 1
         ? Math.trunc(options.toolResultFoldChars)
         : 2000
-    this.detailsDir = options.detailsDir ?? path.join(os.tmpdir(), 'coworker-openai-details')
+    this.details = new DetailStore(
+      options.detailsDir ?? path.join(os.tmpdir(), 'coworker-openai-details'),
+    )
+    this.attachmentsDir =
+      options.attachmentsDir ?? path.join(os.tmpdir(), 'coworker-openai-attachments')
     this.inboundHandler = options.onInbound ?? null
     this.extras = options.extraTokens ?? new InMemoryExtraTokenStore()
     this.personStore = options.personStore ?? null
+    this.shortTerm = options.shortTerm ?? null
+    this.promptPins = new OpenAIPromptPins({
+      shortTerm: () => this.shortTerm,
+      details: this.details,
+    })
+  }
+
+  /** Carry each window's `system` and `tools` as pins in this short-term memory. */
+  setShortTerm(store: OpenAIShortTermLike | null): void {
+    this.promptPins.releaseAll()
+    this.shortTerm = store
+  }
+
+  /** Folder where request images are written. */
+  setAttachmentsDir(dir: string): void {
+    this.attachmentsDir = dir
+  }
+
+  /** Pin ids of the request slices some window currently holds (diagnostics, tests). */
+  livePromptPins(): { slices: string[]; pointers: string[] } {
+    return {
+      slices: this.promptPins.liveSlicePinIds(),
+      pointers: this.promptPins.livePointerPinIds(),
+    }
   }
 
   /** Link the extra-token store (normally the live communication-token registry). */
@@ -641,6 +688,7 @@ export class OpenAIChannel implements ChannelAdapter {
     for (const turn of this.sessions.allInFlight()) {
       turn.expire()
     }
+    this.promptPins.releaseAll()
   }
 
   status(): ChannelStatusSnapshot {
@@ -891,16 +939,27 @@ export class OpenAIChannel implements ChannelAdapter {
     this.sessions.beginUserTurn(turn)
     this.noteParticipant(options.participantId)
 
+    // With short-term memory the request's `system` and `tools` live on pins
+    // that are injected once and shared across windows; otherwise they are
+    // rendered into the inbound text on every turn.
+    const pinned = this.promptPins.syncWindow(
+      options.participantId,
+      options.conversationId,
+      (options.systemText ?? '').trim(),
+      options.catalog ?? new Map(),
+    )
     const bodyParts: string[] = []
-    if (options.systemText?.trim()) {
-      bodyParts.push(tr('channel.openai.request_system', { text: options.systemText.trim() }))
-    }
-    if (options.catalog && options.catalog.size > 0) {
-      bodyParts.push(
-        tr('channel.openai.client_tools', {
-          tools: JSON.stringify([...options.catalog.values()], null, 2),
-        }),
-      )
+    if (!pinned) {
+      if (options.systemText?.trim()) {
+        bodyParts.push(tr('channel.openai.request_system', { text: options.systemText.trim() }))
+      }
+      if (options.catalog && options.catalog.size > 0) {
+        bodyParts.push(
+          tr('channel.openai.client_tools', {
+            tools: JSON.stringify([...options.catalog.values()], null, 2),
+          }),
+        )
+      }
     }
     if (options.userText) bodyParts.push(options.userText)
 
@@ -910,7 +969,7 @@ export class OpenAIChannel implements ChannelAdapter {
       participant_id: options.participantId,
       conversation_id: options.conversationId,
       content: bodyParts.join('\n\n'),
-      attachments: options.attachments,
+      attachments: this.persistAttachments(options.attachments),
     })
     return turn
   }
@@ -928,11 +987,24 @@ export class OpenAIChannel implements ChannelAdapter {
     return this.awaitTurn(turn, options.signal)
   }
 
+  /**
+   * Continue a window with the results of its client tool calls (Python
+   * `start_tool_followup`).
+   *
+   * Final signature, for the HTTP layer:
+   * `startToolFollowup({ participantId, conversationId, results, stream, attachments? })`.
+   *
+   * `results` maps each pending call id to its result text; `attachments`
+   * carries images the client sent along (in `tool` messages, or in the user
+   * message of an image follow-up) and they reach the agent with the results.
+   * Images that are still only Base64 are written to the attachments folder.
+   */
   async startToolFollowup(options: {
     participantId: string
     conversationId: string
     results: Record<string, string>
     stream: boolean
+    attachments?: IncomingAttachment[]
   }): Promise<OpenAITurn> {
     const prev = this.sessions.pendingToolTurn(options.participantId, options.conversationId)
     const turn = new OpenAITurn({
@@ -954,17 +1026,18 @@ export class OpenAIChannel implements ChannelAdapter {
             content,
           })
         }
-        const safeName = call.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'tool'
-        const digest = createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 12)
-        mkdirSync(this.detailsDir, { recursive: true })
-        const detailPath = path.join(this.detailsDir, `tool-result-${safeName}-${digest}.txt`)
-        writeFileSync(detailPath, content, 'utf8')
+        // The full result goes to a detail file the agent can read on demand;
+        // the store bounds the folder to 200 files and 7 days.
+        const detailPath = this.details.writeDetail(
+          foldKey(`tool-result-${call.name}`, content),
+          content,
+        )
         return tr('channel.openai.tool_result_item_folded', {
           call_id: call.id,
           name: call.name,
           limit: this.toolResultFoldChars,
           path: detailPath,
-          head: content.slice(0, 400),
+          head: headLines(content, 400),
         })
       })
       .join('\n\n')
@@ -974,6 +1047,7 @@ export class OpenAIChannel implements ChannelAdapter {
       participant_id: options.participantId,
       conversation_id: options.conversationId,
       content: tr('channel.openai.tool_results', { items }),
+      attachments: this.persistAttachments(options.attachments),
     })
     return turn
   }
@@ -983,9 +1057,55 @@ export class OpenAIChannel implements ChannelAdapter {
     conversationId: string
     results: Record<string, string>
     signal?: AbortSignal
+    attachments?: IncomingAttachment[]
   }): Promise<OpenAICompletion> {
     const turn = await this.startToolFollowup({ ...options, stream: false })
     return this.awaitTurn(turn, options.signal)
+  }
+
+  /**
+   * Results for a client that answered the pending client-tool round with a
+   * user message carrying images (Python `_is_image_user_followup`), or `null`
+   * when the request is not such a follow-up. The HTTP layer feeds the result
+   * to `startToolFollowup` instead of starting a new turn (which would be busy).
+   */
+  imageUserFollowup(
+    participantId: string,
+    conversationId: string,
+    messages: OpenAIMessageLike[],
+  ): { results: Record<string, string>; attachments: IncomingAttachment[] } | null {
+    const pending = this.sessions.pendingToolTurn(participantId, conversationId)
+    if (!pending) return null
+    const pendingIds = new Set(pending.pendingCalls.map((call) => call.id))
+    if (!isImageUserFollowup(messages, pendingIds)) return null
+    const text = lastUserText(messages)
+    const results: Record<string, string> = {}
+    for (const call of pending.pendingCalls) results[call.id] = text
+    const last = lastUserMessage(messages)
+    if (Object.keys(results).length === 0 || !last) return null
+    return {
+      results,
+      attachments: imageAttachmentsFromMessages([last]).map(inlineAttachment),
+    }
+  }
+
+  /**
+   * Window id for a request that omitted `conversation_id`
+   * (Python `resolve_implicit_conversation_id`).
+   */
+  resolveImplicitConversationId(participantId: string, messages: OpenAIMessageLike[]): string {
+    return this.resolver.resolve(participantId, messages, this.sessions.allActive())
+  }
+
+  /** Write request images that are still only Base64 to the attachments folder. */
+  private persistAttachments(attachments?: IncomingAttachment[]): IncomingAttachment[] | undefined {
+    if (!attachments || attachments.length === 0) return attachments
+    const out = attachments.map((attachment) =>
+      isInlineAttachment(attachment)
+        ? persistInlineAttachment(attachment, this.attachmentsDir)
+        : attachment,
+    )
+    return out
   }
 
   settleTurn(turn: OpenAITurn, completion?: OpenAICompletion): void {
@@ -993,6 +1113,9 @@ export class OpenAIChannel implements ChannelAdapter {
       this.sessions.markAwaitingTools(turn)
     } else {
       this.sessions.discard(turn)
+      // The HTTP turn ended: drop the window's pins, unless a tool round-trip
+      // of another window still needs the same slices.
+      this.promptPins.releaseWindow(turn.participantId, turn.conversationId)
     }
   }
 
