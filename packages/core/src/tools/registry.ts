@@ -1,4 +1,5 @@
 import type { ContentBlock } from '@coworker/contracts'
+import { localizeToolDefinition } from './schema.js'
 
 /**
  * Thrown by `restart_self` to abort the current tool loop cleanly before a premature
@@ -73,7 +74,7 @@ export class ToolRegistry {
         if (t.visionModelOnly && !modelHasVision) return false
         return true
       })
-      .map((t) => t.definition)
+      .map((t) => localizeToolDefinition(t.definition))
   }
 
   scoped(
