@@ -96,6 +96,7 @@ import {
   buildRuntimeSpec,
   DesktopReleaseStore,
   DesktopUpdateSyncService,
+  enqueueDesktopUpdateChecks,
   parseDesktopUpdatesConfig,
 } from './desktopUpdates.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
@@ -470,7 +471,9 @@ export async function createRuntimeFromConfig(
     maxConcurrent: bubbleMaxConcurrent,
     timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
   })
-  const streamHub = new StreamHub()
+  const streamHub = new StreamHub({
+    registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
+  })
 
   const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
   const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
@@ -935,6 +938,11 @@ export async function createRuntimeFromConfig(
   const desktopUpdateSync = new DesktopUpdateSyncService(
     desktopReleaseStore,
     buildRuntimeSpec(duCfg),
+    {
+      onReleasePublished: (version) => {
+        enqueueDesktopUpdateChecks(streamHub, version)
+      },
+    },
   )
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])

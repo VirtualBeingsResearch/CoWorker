@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -309,5 +309,243 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
       body: JSON.stringify({ version: '0.5.0', notes: 'Dup' }),
     })
     expect(dupRes.status).toBe(409)
+  })
+
+  it('supports POST/GET/DELETE /api/communicate/register, live desktop statistics, and update push on publish', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-desktop-reg-'))
+    const prevMockEnv = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    cleanups.push(async () => {
+      if (prevMockEnv === undefined) {
+        delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      } else {
+        process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMockEnv
+      }
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    writeFileSync(
+      path.join(tmp, 'admin_config.json'),
+      JSON.stringify(
+        {
+          admin: { token: 'adm-reg-123' },
+          api: { communication_token: 'cwct_v1_comm_secret_reg' },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+
+    const cfg = loadConfig({
+      COWORKER_DATA_DIR: tmp,
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+    })
+    const rt = await createRuntimeFromConfig(cfg)
+    cleanups.push(async () => {
+      await rt.close()
+    })
+
+    const app = createApp({
+      config: cfg,
+      inheritedConfig: rt.inheritedConfig,
+      runtime: rt.runtime,
+      tokens: rt.tokens,
+      streamHub: rt.streamHub,
+      adminToken: rt.adminToken,
+      desktopReleaseStore: rt.desktopReleaseStore,
+      desktopUpdateSync: rt.desktopUpdateSync,
+    })
+    const commHeaders = { authorization: 'Bearer cwct_v1_comm_secret_reg', 'content-type': 'application/json' }
+    const adminHeaders = { authorization: 'Bearer adm-reg-123', 'content-type': 'application/json' }
+
+    // 1. Validation & auth on POST /api/communicate/register
+    const unauth = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'coworker-desktop',
+        client_id: 'desk-1:alice:cw',
+        metadata: { protocol_versions: [1] },
+      }),
+    })
+    expect(unauth.status).toBe(401)
+
+    const badKind = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'web-client',
+        client_id: 'c1',
+        metadata: { protocol_versions: [1] },
+      }),
+    })
+    expect(badKind.status).toBe(422)
+
+    const badProto = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'coworker-desktop',
+        client_id: 'desk-1:alice:cw',
+        metadata: { protocol_versions: [99] },
+      }),
+    })
+    expect(badProto.status).toBe(422)
+
+    // 2. Register desktop clients (two entries sharing desktop_id 'desk-a', plus 'desk-b' without version)
+    const regA1 = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'coworker-desktop',
+        client_id: 'desk-a:local:cw',
+        display_name: 'Desk A Local',
+        metadata: {
+          protocol_versions: [1],
+          desktop_id: 'desk-a',
+          desktop_version: '0.2.0',
+          capabilities: ['desktop_update_push'],
+        },
+      }),
+    })
+    expect(regA1.status).toBe(200)
+    const bodyA1 = (await regA1.json()) as {
+      registration_id: string
+      participant_id: string
+      negotiated_protocol_version: number
+      active: boolean
+    }
+    expect(bodyA1.negotiated_protocol_version).toBe(1)
+    expect(bodyA1.participant_id).toMatch(/^coworker-desktop:d:local:/)
+    expect(bodyA1.active).toBe(false)
+
+    // Persistence check
+    const regFile = path.join(tmp, 'communicate_registrations.json')
+    expect(existsSync(regFile)).toBe(true)
+    expect(readFileSync(regFile, 'utf8')).toContain(bodyA1.participant_id)
+
+    const regA2 = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'coworker-desktop',
+        client_id: 'desk-a:work:cw',
+        display_name: 'Desk A Work',
+        metadata: {
+          protocol_versions: [1],
+          desktop_id: 'desk-a',
+          desktop_version: '0.2.0',
+          capabilities: ['desktop_update_push'],
+        },
+      }),
+    })
+    const bodyA2 = (await regA2.json()) as { registration_id: string; participant_id: string }
+
+    const regB = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'coworker-desktop',
+        client_id: 'desk-b:local:cw',
+        display_name: 'Desk B',
+        metadata: { protocol_versions: [1], desktop_id: 'desk-b' },
+      }),
+    })
+    const bodyB = (await regB.json()) as { registration_id: string; participant_id: string }
+
+    // Connect bodyA1 and bodyB via SSE to simulate live desktops
+    const pushedA1: Array<Record<string, unknown>> = []
+    const pushedB: Array<Record<string, unknown>> = []
+    const unsubA1 = rt.streamHub.registerSse(bodyA1.participant_id, (p) => {
+      pushedA1.push(p as unknown as Record<string, unknown>)
+    })
+    const unsubB = rt.streamHub.registerSse(bodyB.participant_id, (p) => {
+      pushedB.push(p as unknown as Record<string, unknown>)
+    })
+    cleanups.push(async () => {
+      unsubA1()
+      unsubB()
+    })
+
+    // GET /api/communicate/register shows active=true for live streams
+    const listRes = (await (
+      await app.request('/api/communicate/register', { headers: commHeaders })
+    ).json()) as { registrations: Array<{ registration_id: string; active: boolean }> }
+    const activeMap = new Map(listRes.registrations.map((r) => [r.registration_id, r.active]))
+    expect(activeMap.get(bodyA1.registration_id)).toBe(true)
+    expect(activeMap.get(bodyA2.registration_id)).toBe(false)
+    expect(activeMap.get(bodyB.registration_id)).toBe(true)
+
+    // Deleting an active registration returns 409
+    const delActive = await app.request(`/api/communicate/register/${bodyA1.registration_id}`, {
+      method: 'DELETE',
+      headers: commHeaders,
+    })
+    expect(delActive.status).toBe(409)
+
+    // Deleting an inactive registration succeeds, missing returns 404
+    const delInactive = await app.request(`/api/communicate/register/${bodyA2.registration_id}`, {
+      method: 'DELETE',
+      headers: commHeaders,
+    })
+    expect(delInactive.status).toBe(200)
+    const delMissing = await app.request('/api/communicate/register/does-not-exist', {
+      method: 'DELETE',
+      headers: commHeaders,
+    })
+    expect(delMissing.status).toBe(404)
+
+    // 3. Create & publish 0.3.0 release -> verify real statistics and publish push
+    await app.request('/api/desktop-updates/releases', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ version: '0.3.0', notes: 'Release 0.3.0' }),
+    })
+    const form = new FormData()
+    form.set('platform', 'windows-x86_64')
+    form.set('kind', 'updater')
+    form.set('signature', 'sig-0.3.0')
+    form.set('file', new File([Buffer.from('updater-bin', 'utf8')], `${PRODUCT_NAME}_0.3.0_x64-setup.exe`))
+    const upRes = await app.request('/api/desktop-updates/releases/0.3.0/assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-reg-123' },
+      body: form,
+    })
+    expect(upRes.status).toBe(200)
+
+    const pubRes = await app.request('/api/desktop-updates/releases/0.3.0/publish', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ platforms: ['windows-x86_64'] }),
+    })
+    expect(pubRes.status).toBe(200)
+    const pubJson = (await pubRes.json()) as { push: { eligible: number; enqueued: number } }
+    expect(pubJson.push).toEqual({ eligible: 1, enqueued: 1 })
+    expect(pushedA1).toHaveLength(1)
+    expect(pushedA1[0]?.['extra']).toMatchObject({
+      operation: 'check_desktop_update',
+      published_version: '0.3.0',
+    })
+    // desk-b did not advertise desktop_update_push capability, so no push sent
+    expect(pushedB).toHaveLength(0)
+
+    // Statistics reflect desk-a (v0.2.0, active, outdated) + desk-b (null, active)
+    const statsRes = await app.request('/api/desktop-updates/statistics', {
+      headers: adminHeaders,
+    })
+    expect(statsRes.status).toBe(200)
+    expect(await statsRes.json()).toEqual({
+      latest_version: '0.3.0',
+      total_desktops: 2,
+      active_desktops: 2,
+      outdated_desktops: 1,
+      unknown_version_desktops: 1,
+      versions: [
+        { version: '0.2.0', desktops: 1, active_desktops: 1, outdated: true },
+        { version: null, desktops: 1, active_desktops: 1, outdated: null },
+      ],
+    })
   })
 })

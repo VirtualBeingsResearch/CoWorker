@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import type { CommunicateRegistration, StreamHub } from './streamHub.js'
 
 export const PRODUCT_NAME = 'CoWorker.Desktop'
 export const CHECKSUM_FILENAME = 'SHA256SUMS.txt'
@@ -2586,4 +2587,161 @@ export async function buildPublishedReleaseManifest(
       assets,
     },
   }
+}
+
+export interface DesktopVersionCount {
+  version: string | null
+  desktops: number
+  active_desktops: number
+  outdated: boolean | null
+}
+
+export interface DesktopVersionStatistics {
+  latest_version: string | null
+  total_desktops: number
+  active_desktops: number
+  outdated_desktops: number
+  unknown_version_desktops: number
+  versions: DesktopVersionCount[]
+}
+
+function desktopIdFromRegistration(reg: CommunicateRegistration): string {
+  const metaId = String(reg.metadata['desktop_id'] ?? '').trim()
+  if (metaId) return metaId
+  return reg.client_id.split(':')[0]?.trim() ?? ''
+}
+
+function compareVersionsDesc(left: string | null, right: string | null): number {
+  if (left === null) return right === null ? 0 : 1
+  if (right === null) return -1
+  let leftSv: ParsedSemVer | null = null
+  let rightSv: ParsedSemVer | null = null
+  try {
+    leftSv = parseSemVer(left)
+  } catch {
+    leftSv = null
+  }
+  try {
+    rightSv = parseSemVer(right)
+  } catch {
+    rightSv = null
+  }
+  if (leftSv && rightSv) return compareSemVer(rightSv, leftSv)
+  if (leftSv) return -1
+  if (rightSv) return 1
+  return left === right ? 0 : right > left ? 1 : -1
+}
+
+function isVersionOutdated(version: string | null, latestVersion: string | null): boolean | null {
+  if (!version || !latestVersion) return null
+  try {
+    return compareSemVer(parseSemVer(version), parseSemVer(latestVersion)) < 0
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Computes deduplicated CoWorker Desktop installation version distribution
+ * matching Python `build_desktop_version_statistics`.
+ */
+export function buildDesktopVersionStatistics(
+  registrations: readonly CommunicateRegistration[],
+  liveParticipantIds: Set<string>,
+  latestVersion: string | null,
+): DesktopVersionStatistics {
+  const byDesktop = new Map<string, CommunicateRegistration[]>()
+  for (const reg of registrations) {
+    if (reg.kind !== 'coworker-desktop') continue
+    const desktopId = desktopIdFromRegistration(reg)
+    if (!desktopId) continue
+    const list = byDesktop.get(desktopId) ?? []
+    list.push(reg)
+    byDesktop.set(desktopId, list)
+  }
+
+  const installations: Array<{ version: string | null; active: boolean }> = []
+  for (const group of byDesktop.values()) {
+    const activeRegs = group.filter((r) => liveParticipantIds.has(r.participant_id))
+    const pool = activeRegs.length > 0 ? activeRegs : group
+    let rep = pool[0]!
+    for (const candidate of pool.slice(1)) {
+      if (candidate.last_registered_at > rep.last_registered_at) rep = candidate
+    }
+    const ver = String(rep.metadata['desktop_version'] ?? '').trim() || null
+    installations.push({ version: ver, active: activeRegs.length > 0 })
+  }
+
+  const counts = new Map<string | null, DesktopVersionCount>()
+  for (const inst of installations) {
+    let entry = counts.get(inst.version)
+    if (!entry) {
+      entry = {
+        version: inst.version,
+        desktops: 0,
+        active_desktops: 0,
+        outdated: isVersionOutdated(inst.version, latestVersion),
+      }
+      counts.set(inst.version, entry)
+    }
+    entry.desktops += 1
+    if (inst.active) entry.active_desktops += 1
+  }
+
+  const versions = [...counts.values()].sort((a, b) => compareVersionsDesc(a.version, b.version))
+  return {
+    latest_version: latestVersion,
+    total_desktops: installations.length,
+    active_desktops: installations.filter((i) => i.active).length,
+    outdated_desktops: versions
+      .filter((v) => v.outdated === true)
+      .reduce((acc, v) => acc + v.desktops, 0),
+    unknown_version_desktops: versions
+      .filter((v) => v.version === null)
+      .reduce((acc, v) => acc + v.desktops, 0),
+    versions,
+  }
+}
+
+/**
+ * Pushes a `check_desktop_update` event to each online desktop that supports
+ * `desktop_update_push` and is running an older (or unspecified) version than `version`.
+ */
+export function enqueueDesktopUpdateChecks(
+  streamHub: StreamHub,
+  version: string,
+): { eligible: number; enqueued: number } {
+  const liveIds = new Set(streamHub.connectedParticipants())
+  const desktops = new Map<string, string>()
+  for (const reg of streamHub.registrationRecords()) {
+    if (reg.kind !== 'coworker-desktop') continue
+    const capabilities = reg.metadata['capabilities']
+    if (!Array.isArray(capabilities) || !capabilities.includes('desktop_update_push')) {
+      continue
+    }
+    if (!liveIds.has(reg.participant_id)) continue
+    const desktopId = desktopIdFromRegistration(reg)
+    const currentVersion = String(reg.metadata['desktop_version'] ?? '').trim()
+    if (!desktopId || (currentVersion && !isNewerVersion(version, currentVersion))) {
+      continue
+    }
+    if (!desktops.has(desktopId)) {
+      desktops.set(desktopId, reg.participant_id)
+    }
+  }
+
+  let enqueued = 0
+  for (const participantId of desktops.values()) {
+    const ok = streamHub.send(participantId, {
+      type: 'chat.reply',
+      content: '',
+      extra: {
+        operation: 'check_desktop_update',
+        request_id: `req_${randomBytes(9).toString('base64url')}`,
+        published_version: version,
+      },
+    })
+    if (ok) enqueued += 1
+  }
+  return { eligible: desktops.size, enqueued }
 }

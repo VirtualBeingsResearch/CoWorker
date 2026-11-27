@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, Server } from 'node:http'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -28,6 +29,30 @@ export interface StreamOutboundPayload {
   timestamp: string
 }
 
+export interface CommunicateRegistration {
+  registration_id: string
+  participant_id: string
+  kind: string
+  client_id: string
+  display_name: string
+  created_at: string
+  last_registered_at: string
+  metadata: Record<string, unknown>
+}
+
+export interface CommunicateRegistrationView extends CommunicateRegistration {
+  active: boolean
+}
+
+export class RegistrationNotFoundError extends Error {}
+export class RegistrationActiveError extends Error {}
+
+const SAFE_PARTICIPANT_CHARS_RE = /[^a-zA-Z0-9_.:-]+/g
+
+function sanitizeParticipantSegment(raw: string): string {
+  return raw.replace(SAFE_PARTICIPANT_CHARS_RE, '-').replace(/^[.:-]+|[.:-]+$/g, '') || 'unknown'
+}
+
 /**
  * Multi-client WebSocket hub serving both:
  * - Server Profile: multiple concurrent remote Desktop/Electron clients
@@ -37,7 +62,162 @@ export class StreamHub {
   private readonly connections = new Map<string, WebSocket>()
   private readonly sseConnections = new Map<string, Set<(payload: StreamOutboundPayload) => void>>()
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
+  private readonly registrationsPath: string | null
+  private registrationsCache: CommunicateRegistration[] = []
+  private registrationsLoaded = false
   private wss: WebSocketServer | null = null
+
+  constructor(options: { registrationsPath?: string } = {}) {
+    this.registrationsPath = options.registrationsPath ?? null
+  }
+
+  private loadRegistrations(): CommunicateRegistration[] {
+    if (!this.registrationsPath) {
+      return this.registrationsCache
+    }
+    if (!this.registrationsLoaded) {
+      this.registrationsLoaded = true
+      if (existsSync(this.registrationsPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(this.registrationsPath, 'utf8')) as unknown
+          if (Array.isArray(parsed)) {
+            this.registrationsCache = parsed
+              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+              .map((item) => {
+                const now = new Date().toISOString()
+                const meta = item['metadata']
+                return {
+                  registration_id: String(item['registration_id'] || randomBytes(16).toString('hex')),
+                  participant_id: String(item['participant_id'] || ''),
+                  kind: String(item['kind'] || ''),
+                  client_id: String(item['client_id'] || ''),
+                  display_name: String(item['display_name'] || ''),
+                  created_at: String(item['created_at'] || now),
+                  last_registered_at: String(item['last_registered_at'] || now),
+                  metadata:
+                    meta && typeof meta === 'object' && !Array.isArray(meta)
+                      ? (meta as Record<string, unknown>)
+                      : {},
+                }
+              })
+          }
+        } catch {
+          this.registrationsCache = []
+        }
+      }
+    }
+    return this.registrationsCache
+  }
+
+  private saveRegistrations(registrations: CommunicateRegistration[]): void {
+    this.registrationsCache = registrations
+    this.registrationsLoaded = true
+    if (!this.registrationsPath) return
+    mkdirSync(path.dirname(this.registrationsPath), { recursive: true })
+    const serialized = registrations
+      .filter((r) => Boolean(r.participant_id))
+      .map((r) => ({ ...r, active: false }))
+    const tmp = path.join(
+      path.dirname(this.registrationsPath),
+      `.${path.basename(this.registrationsPath)}.${randomBytes(6).toString('hex')}.tmp`,
+    )
+    try {
+      writeFileSync(tmp, JSON.stringify(serialized, null, 2), 'utf8')
+      renameSync(tmp, this.registrationsPath)
+    } catch (err) {
+      rmSync(tmp, { force: true })
+      throw err
+    }
+  }
+
+  registerParticipant(options: {
+    kind: string
+    client_id: string
+    display_name?: string
+    metadata?: Record<string, unknown>
+  }): CommunicateRegistrationView {
+    const kind = options.kind.trim()
+    const clientId = options.client_id.trim()
+    const displayName = (options.display_name ?? '').trim()
+    const metadata = options.metadata ?? {}
+    if (!kind) throw new Error('kind is required')
+    if (!clientId) throw new Error('client_id is required')
+
+    const registrations = [...this.loadRegistrations()]
+    const liveIds = new Set(this.connectedParticipants())
+    const reusable = registrations.find(
+      (item) =>
+        item.kind === kind &&
+        item.client_id === clientId &&
+        !liveIds.has(item.participant_id),
+    )
+    if (reusable) {
+      if (displayName) reusable.display_name = displayName
+      reusable.last_registered_at = new Date().toISOString()
+      if (Object.keys(metadata).length > 0) reusable.metadata = { ...metadata }
+      this.saveRegistrations(registrations)
+      return { ...reusable, active: false }
+    }
+
+    const used = new Set(registrations.map((r) => r.participant_id))
+    const prefix = sanitizeParticipantSegment(kind)
+    const clientSegment = sanitizeParticipantSegment(clientId)
+    let base = prefix
+    if (prefix === 'coworker-desktop') {
+      const parts = clientSegment.split(':')
+      const actorSegment = parts[1] || 'unknown'
+      base = `${prefix}:d:${actorSegment}`
+    }
+    let participantId = ''
+    while (!participantId || used.has(participantId) || liveIds.has(participantId)) {
+      participantId = `${base}:${randomBytes(6).toString('base64url')}`
+    }
+
+    const now = new Date().toISOString()
+    const registration: CommunicateRegistration = {
+      registration_id: randomBytes(16).toString('hex'),
+      participant_id: participantId,
+      kind,
+      client_id: clientId,
+      display_name: displayName || clientId,
+      created_at: now,
+      last_registered_at: now,
+      metadata: { ...metadata },
+    }
+    registrations.push(registration)
+    this.saveRegistrations(registrations)
+    return { ...registration, active: false }
+  }
+
+  listRegistrations(): CommunicateRegistrationView[] {
+    const liveIds = new Set(this.connectedParticipants())
+    return this.loadRegistrations().map((item) => ({
+      ...item,
+      active: liveIds.has(item.participant_id),
+    }))
+  }
+
+  registrationRecords(): CommunicateRegistration[] {
+    return [...this.loadRegistrations()]
+  }
+
+  deleteRegistration(registrationId: string): CommunicateRegistrationView {
+    const registrations = [...this.loadRegistrations()]
+    const liveIds = new Set(this.connectedParticipants())
+    const idx = registrations.findIndex((item) => item.registration_id === registrationId)
+    if (idx < 0) {
+      throw new RegistrationNotFoundError(registrationId)
+    }
+    const target = registrations[idx]!
+    if (liveIds.has(target.participant_id)) {
+      throw new RegistrationActiveError(
+        'registration is active; stop the connection before deleting it',
+      )
+    }
+    registrations.splice(idx, 1)
+    this.saveRegistrations(registrations)
+    return { ...target, active: false }
+  }
 
   attach(
     server: Server,
@@ -278,13 +458,24 @@ export class StreamChannelAdapter implements ChannelAdapter {
   }
 
   listConnections(): ConnectionSummary[] {
-    return this.hub.connectedParticipants().map((pid) => {
+    const liveIds = new Set(this.hub.connectedParticipants())
+    const regByPid = new Map<string, CommunicateRegistration>()
+    for (const reg of this.hub.registrationRecords()) {
+      if (reg.participant_id) regByPid.set(reg.participant_id, reg)
+    }
+    const orderedIds = [...regByPid.keys()]
+    for (const pid of [...liveIds].sort()) {
+      if (!regByPid.has(pid)) orderedIds.push(pid)
+    }
+    return orderedIds.map((pid) => {
+      const reg = regByPid.get(pid)
       const act = this.hub.activityFor(pid)
       return {
         participant_id: pid,
         channel: this.name,
-        kind: this.hub.hasWebsocket(pid) ? 'websocket' : 'sse',
-        active: true,
+        kind: reg?.kind || (this.hub.hasWebsocket(pid) ? 'websocket' : 'sse'),
+        ...(reg?.display_name ? { display_name: reg.display_name } : {}),
+        active: liveIds.has(pid),
         last_sent_at: act.sent,
         last_received_at: act.received,
       }

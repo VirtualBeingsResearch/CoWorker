@@ -40,11 +40,13 @@ import { buildEffectiveConfig } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
+  buildDesktopVersionStatistics,
   buildPublishedReleaseManifest,
   buildRuntimeSpec,
   DesktopReleaseStore,
   DesktopReleaseStoreError,
   DesktopUpdateSyncService,
+  enqueueDesktopUpdateChecks,
   InvalidReleaseDataError,
   isNewerVersion,
   normalizeVersion,
@@ -57,7 +59,11 @@ import {
 import { createOpenAICompatRouter } from './openaiCompat.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
-import { StreamHub } from './streamHub.js'
+import {
+  RegistrationActiveError,
+  RegistrationNotFoundError,
+  StreamHub,
+} from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
 
@@ -143,7 +149,11 @@ function setupRequestAllowed(method: string, pathname: string): boolean {
 
 export function createApp(options: ServerAppOptions): Hono {
   const { config, runtime, tokens } = options
-  const streamHub = options.streamHub ?? new StreamHub()
+  const streamHub =
+    options.streamHub ??
+    new StreamHub({
+      registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
+    })
   const trafficStore = options.trafficStore ?? options.channels?.traffic
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
@@ -673,6 +683,9 @@ export function createApp(options: ServerAppOptions): Hono {
   const desktopUpdateSync =
     options.desktopUpdateSync ??
     new DesktopUpdateSyncService(desktopReleaseStore, buildRuntimeSpec(liveDuCfg))
+  desktopUpdateSync.onReleasePublished ??= (version) => {
+    enqueueDesktopUpdateChecks(streamHub, version)
+  }
 
   const handleDesktopUpdatesChange = async (section: Record<string, unknown>) => {
     liveDuCfg = parseDesktopUpdatesConfig(section, liveDuCfg.dir)
@@ -748,6 +761,64 @@ export function createApp(options: ServerAppOptions): Hono {
     const base = `${proto}://${host}`
     return `${base}/api/desktop-updates/assets/${encodeURIComponent(version)}/${encodeURIComponent(filename)}`
   }
+
+  app.post('/api/communicate/register', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const kind = typeof body?.['kind'] === 'string' ? body['kind'] : ''
+    const clientId = typeof body?.['client_id'] === 'string' ? body['client_id'] : ''
+    if (!kind || !clientId) {
+      return c.json({ detail: 'kind and client_id are required' }, 422)
+    }
+    if (kind !== 'coworker-desktop') {
+      return c.json({ detail: tr('api.desktop.registration_kind_unsupported') }, 422)
+    }
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    const rawMeta = body?.['metadata']
+    const metadata =
+      rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+        ? (rawMeta as Record<string, unknown>)
+        : {}
+    const versions = metadata['protocol_versions']
+    if (!Array.isArray(versions) || !versions.includes(1)) {
+      return c.json({ detail: tr('api.desktop.protocol_incompatible') }, 422)
+    }
+    try {
+      const displayName = typeof body?.['display_name'] === 'string' ? body['display_name'] : ''
+      const result = streamHub.registerParticipant({
+        kind,
+        client_id: clientId,
+        display_name: displayName,
+        metadata,
+      })
+      return c.json({ ...result, negotiated_protocol_version: 1 })
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 422)
+    }
+  })
+
+  app.get('/api/communicate/register', (c) => {
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    return c.json({ registrations: streamHub.listRegistrations() })
+  })
+
+  app.delete('/api/communicate/register/:registration_id', (c) => {
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    try {
+      const deleted = streamHub.deleteRegistration(c.req.param('registration_id'))
+      return c.json({ deleted })
+    } catch (err) {
+      if (err instanceof RegistrationNotFoundError) {
+        return c.json({ detail: tr('api.desktop.registration_missing') }, 404)
+      }
+      if (err instanceof RegistrationActiveError) {
+        return c.json({ detail: err.message }, 409)
+      }
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
 
   app.post('/api/desktop-updates/releases', async (c) => {
     const auth = requireDesktopAdminAuth(c.req.header('authorization'))
@@ -856,7 +927,7 @@ export function createApp(options: ServerAppOptions): Hono {
         notes: result.latest.notes,
         pub_date: result.latest.pub_date,
         platforms: latestPlatforms,
-        push: { eligible: 0, enqueued: 0 },
+        push: enqueueDesktopUpdateChecks(streamHub, result.latest.version),
       })
     } catch (err) {
       const mapped = desktopStoreErrorResponse(err)
@@ -980,14 +1051,13 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     const latest = await desktopReleaseStore.readLatest().catch(() => null)
     const latestVersion = latest?.version ? String(latest.version).trim() || null : null
-    return c.json({
-      latest_version: latestVersion,
-      total_desktops: 0,
-      active_desktops: 0,
-      outdated_desktops: 0,
-      unknown_version_desktops: 0,
-      versions: [],
-    })
+    return c.json(
+      buildDesktopVersionStatistics(
+        streamHub.registrationRecords(),
+        new Set(streamHub.connectedParticipants()),
+        latestVersion,
+      ),
+    )
   })
 
   app.get('/api/desktop-updates/:target/:arch/:current_version', async (c) => {
