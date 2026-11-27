@@ -10,13 +10,16 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list \
     && npm install -g pnpm@10.19.0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# Same pin as the runtime image; Dependabot proposes updates.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
+    /uv /uvx /usr/local/bin/
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:${PATH}" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     HF_HOME=/home/vscode/.cache/huggingface \
-    COWORKER_CHROMA_BIN=/opt/venv/bin/chroma
+    COWORKER_CHROMA_BIN=/opt/venv/bin/chroma \
+    COWORKER_EMBED_PYTHON=/opt/venv/bin/python
 
 # Cache optional Chroma/mem0 Python dependencies and Chromium browser deps.
 WORKDIR /tmp/coworker-dependencies

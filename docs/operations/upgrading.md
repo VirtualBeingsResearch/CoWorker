@@ -137,6 +137,12 @@ Git bundle 快进它；本地修改、提交、其他分支和分叉历史都会
 与备份构成回滚路径，在新容器验证通过前是仅有的回退手段；两个容器共用同一状态卷，
 旧镜像回退的前提是数据格式兼容，必要时恢复升级前备份。
 
+工作区源码发生变化后（快进到新镜像、显式仓库重置或容器内的修改），入口脚本会在启动前
+执行 `pnpm install --frozen-lockfile` 与 `pnpm run build`，让运行时与工作区源码保持一致；
+构建失败时容器拒绝启动。构建状态记录在状态卷的 `.ts-build-stamp`，`package.json`、
+`pnpm-lock.yaml`、`packages/`、`scripts/` 未变化时不会重复构建。挂载宿主机 checkout 的
+部署仍在宿主机完成构建。
+
 ### 从直接 Docker 迁移到 Compose
 
 迁移前先用备份文档中的命令生成 `workspace.tgz` 和 `state.tgz`。将工作区

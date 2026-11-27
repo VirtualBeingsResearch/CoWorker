@@ -48,7 +48,7 @@ docker compose logs --tail 100 coworker
 入口脚本会拒绝覆盖；需先按[升级与迁移](upgrading.md#迁移-checkout-中现有的-data)
 将其转移到 `coworker-state` 卷。
 
-修改 TypeScript 源码后在宿主机执行 `pnpm run build` 并重启容器即可（若使用 `COWORKER_WORKSPACE_SOURCE=coworker-workspace` 命名卷，容器内工作区使用镜像内置构建）。只有修改 `package.json`、`pnpm-lock.yaml`、`pyproject.toml`、`uv.lock` 或镜像中的系统依赖时，
+修改 TypeScript 源码后在宿主机执行 `pnpm run build` 并重启容器即可（若使用 `COWORKER_WORKSPACE_SOURCE=coworker-workspace` 命名卷，入口脚本会在源码变化后于启动前自动重新构建）。只有修改 `package.json`、`pnpm-lock.yaml`、`pyproject.toml`、`uv.lock` 或镜像中的系统依赖时，
 才需要按[开发指南](../development/development.md#使用-offline-镜像开发)重建执行环境。
 常见做法是将 `.env` 权限限制为运行账户可读。长期运行可继续使用默认的 `offline`
 发布标签；要求可重现升级或精确回滚的部署会将 `COWORKER_IMAGE` 固定到版本标签或

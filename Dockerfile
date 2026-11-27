@@ -77,7 +77,10 @@ RUN set -eux; \
       "https://github.com/cloudflare/cloudflared/raw/${CLOUDFLARED_VERSION}/LICENSE"; \
     cloudflared --version
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Pinned by version and multi-arch index digest so image builds stay
+# reproducible; Dependabot proposes updates.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
+    /uv /usr/local/bin/uv
 
 WORKDIR /app
 
@@ -87,6 +90,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     HF_HOME=/opt/huggingface \
     MEMORY_DEFAULT_BACKEND=mem0 \
     COWORKER_CHROMA_BIN=/opt/venv/bin/chroma \
+    COWORKER_EMBED_PYTHON=/opt/venv/bin/python \
     COWORKER_BUNDLED_REPOSITORY_URL=${COWORKER_BUNDLE_REPOSITORY_URL} \
     COWORKER_BUNDLED_REPOSITORY_REF=${COWORKER_BUNDLE_REPOSITORY_REF} \
     COWORKER_WORKSPACE_PATH=/app \

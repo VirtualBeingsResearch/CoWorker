@@ -154,6 +154,13 @@ backup form the rollback path and are the only fallback until the replacement is
 containers share the same state volume, however, so returning to the old image presumes
 data-format compatibility, and the pre-upgrade backup is restored when required.
 
+After the workspace source changes (a fast-forward to a new image, an explicit repository
+reset, or edits made inside the container), the entrypoint runs `pnpm install --frozen-lockfile`
+and `pnpm run build` before starting so the runtime matches the workspace source; the container
+refuses to start when the build fails. The build state is kept in `.ts-build-stamp` on the state
+volume, and nothing is rebuilt while `package.json`, `pnpm-lock.yaml`, `packages/`, and
+`scripts/` stay unchanged. Deployments that mount a host checkout keep building on the host.
+
 ### Migrate from direct Docker to Compose
 
 First use the backup procedure to create `workspace.tgz` and `state.tgz`. Extract the workspace to

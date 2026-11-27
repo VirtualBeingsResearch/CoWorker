@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -46,6 +47,10 @@ describe('Container image & compose definitions', () => {
     expect(dockerfile).toContain('FROM base AS lite-offline')
     expect(dockerfile).toContain('MEMORY_DEFAULT_BACKEND=file')
     expect(dockerfile).not.toContain('CMD ["uv", "run", "coworker"]')
+    // The build must stay reproducible: uv is pinned by digest, not by a moving tag.
+    expect(dockerfile).not.toContain('astral-sh/uv:latest')
+    expect(dockerfile).toMatch(/astral-sh\/uv:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}/)
+    expect(dockerfile).toContain('COWORKER_EMBED_PYTHON=/opt/venv/bin/python')
 
     expect(pyproject).toContain('package = false')
     expect(pyproject).toContain('dependencies = []')
@@ -123,5 +128,172 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     expect(existsSync(path.join(workspace, 'stale.txt'))).toBe(false)
     expect(realpathSync(path.join(workspace, 'data'))).toBe(realpathSync(state))
     expect(readFileSync(output, 'utf8')).toBe(workspace)
+  })
+
+  it('rebuilds the TypeScript runtime of a managed workspace when its source changes', () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-ctr-build-'))
+    tmpDirs.push(tmp)
+
+    // A source repository with two revisions and the TypeScript package layout.
+    const repo = path.join(tmp, 'repo')
+    const write = (rel: string, text: string) => {
+      mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true })
+      writeFileSync(path.join(repo, rel), text, 'utf8')
+    }
+    mkdirSync(repo)
+    git(repo, 'init', '--initial-branch=main')
+    git(repo, 'config', 'user.name', 'Container Test')
+    git(repo, 'config', 'user.email', 'container-test@example.com')
+    git(repo, 'config', 'core.autocrlf', 'false')
+    write('package.json', '{"name":"@coworker/workspace"}\n')
+    write('pnpm-lock.yaml', 'lockfileVersion: 9\n')
+    write('.gitignore', '/data\nnode_modules/\ndist/\n')
+    write('packages/server/src/cli.ts', 'v1\n')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-m', 'first')
+    const first = git(repo, 'rev-parse', 'HEAD')
+    write('packages/server/src/cli.ts', 'v2\n')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-m', 'second')
+    const second = git(repo, 'rev-parse', 'HEAD')
+    const bundle = path.join(tmp, 'repository.bundle')
+    git(repo, 'bundle', 'create', bundle, '--all')
+    const branchFile = path.join(tmp, 'repository.branch')
+    writeFileSync(branchFile, 'main\n', 'utf8')
+    const revisionFile = path.join(tmp, 'repository.revision')
+    writeFileSync(revisionFile, first + '\n', 'utf8')
+
+    // A stub pnpm records invocations and produces the compiled entry point.
+    const stubDir = path.join(tmp, 'stub')
+    mkdirSync(stubDir)
+    const pnpmLog = path.join(tmp, 'pnpm.log')
+    writeFileSync(
+      path.join(stubDir, 'pnpm'),
+      [
+        '#!/bin/sh',
+        'echo "pnpm $*" >> "$STUB_PNPM_LOG"',
+        'case "$*" in',
+        '  *install*) mkdir -p node_modules ;;',
+        '  *build*) mkdir -p packages/server/dist && echo built > packages/server/dist/cli.js ;;',
+        'esac',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    chmodSync(path.join(stubDir, 'pnpm'), 0o755)
+
+    // A named volume as a release image seeds it: the tree of the first
+    // revision plus the build output the image produced for it.
+    const workspace = path.join(tmp, 'workspace')
+    const state = path.join(tmp, 'state')
+    mkdirSync(workspace)
+    mkdirSync(state)
+    execFileSync(
+      'git',
+      [
+        '--git-dir=' + path.join(repo, '.git'),
+        '--work-tree=' + workspace,
+        'checkout',
+        first,
+        '--',
+        '.',
+      ],
+      { stdio: 'ignore' },
+    )
+    git(workspace, 'config', 'core.autocrlf', 'false')
+    writeFileSync(path.join(workspace, '.coworker-image-workspace'), first + '\n', 'utf8')
+    mkdirSync(path.join(workspace, 'node_modules'))
+    mkdirSync(path.join(workspace, 'packages/server/dist'), { recursive: true })
+    writeFileSync(path.join(workspace, 'packages/server/dist/cli.js'), 'built\n', 'utf8')
+
+    const run = () =>
+      spawnSync(ENTRYPOINT, ['/bin/sh', '-c', 'true'], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: stubDir + path.delimiter + (process.env['PATH'] ?? ''),
+          STUB_PNPM_LOG: pnpmLog,
+          COWORKER_WORKSPACE_PATH: workspace,
+          COWORKER_STATE_PATH: state,
+          COWORKER_BUNDLED_REPOSITORY_PATH: bundle,
+          COWORKER_IMAGE_REVISION_FILE: revisionFile,
+          COWORKER_IMAGE_BRANCH_FILE: branchFile,
+        },
+      })
+    const builds = () =>
+      existsSync(pnpmLog)
+        ? readFileSync(pnpmLog, 'utf8')
+            .split('\n')
+            .filter((line) => line.includes('run build')).length
+        : 0
+
+    // The image already built exactly this tree: nothing to do.
+    const seeded = run()
+    expect(seeded.status, seeded.stderr).toBe(0)
+    expect(builds()).toBe(0)
+    expect(existsSync(path.join(state, '.ts-build-stamp'))).toBe(true)
+
+    // A newer image fast-forwards the workspace; the runtime is rebuilt once.
+    writeFileSync(revisionFile, second + '\n', 'utf8')
+    const upgraded = run()
+    expect(upgraded.status, upgraded.stderr).toBe(0)
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(second)
+    expect(builds()).toBe(1)
+
+    // An unchanged restart does not build again.
+    const restarted = run()
+    expect(restarted.status, restarted.stderr).toBe(0)
+    expect(builds()).toBe(1)
+  })
+
+  it('refuses to start a managed workspace whose TypeScript build fails', () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-ctr-fail-'))
+    tmpDirs.push(tmp)
+
+    const repo = path.join(tmp, 'repo')
+    mkdirSync(repo)
+    git(repo, 'init', '--initial-branch=main')
+    git(repo, 'config', 'user.name', 'Container Test')
+    git(repo, 'config', 'user.email', 'container-test@example.com')
+    writeFileSync(path.join(repo, 'package.json'), '{"name":"@coworker/workspace"}\n', 'utf8')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-m', 'initial')
+    const bundle = path.join(tmp, 'repository.bundle')
+    git(repo, 'bundle', 'create', bundle, '--all')
+    const revisionFile = path.join(tmp, 'repository.revision')
+    writeFileSync(revisionFile, git(repo, 'rev-parse', 'HEAD') + '\n', 'utf8')
+    const branchFile = path.join(tmp, 'repository.branch')
+    writeFileSync(branchFile, 'main\n', 'utf8')
+
+    const stubDir = path.join(tmp, 'stub')
+    mkdirSync(stubDir)
+    writeFileSync(
+      path.join(stubDir, 'pnpm'),
+      '#!/bin/sh\necho "dependency failure" >&2\nexit 7\n',
+      'utf8',
+    )
+    chmodSync(path.join(stubDir, 'pnpm'), 0o755)
+
+    const workspace = path.join(tmp, 'workspace')
+    const state = path.join(tmp, 'state')
+    mkdirSync(workspace)
+    mkdirSync(state)
+
+    const res = spawnSync(ENTRYPOINT, ['/bin/sh', '-c', 'echo STARTED'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: stubDir + path.delimiter + (process.env['PATH'] ?? ''),
+        COWORKER_WORKSPACE_PATH: workspace,
+        COWORKER_STATE_PATH: state,
+        COWORKER_BUNDLED_REPOSITORY_PATH: bundle,
+        COWORKER_IMAGE_REVISION_FILE: revisionFile,
+        COWORKER_IMAGE_BRANCH_FILE: branchFile,
+      },
+    })
+    expect(res.status).not.toBe(0)
+    expect(res.stdout).not.toContain('STARTED')
+    expect(res.stderr).toContain('TypeScript build failed')
+    expect(existsSync(path.join(state, '.ts-build-stamp'))).toBe(false)
   })
 })

@@ -51,7 +51,7 @@ On the first start, if `data/` in the checkout is a non-empty directory left by 
 entrypoint refuses to overwrite it; transfer it into the `coworker-state` volume first via
 [Upgrading and Migration](upgrading.en.md#migrate-an-existing-checkout-data-directory).
 
-Rebuild locally (`pnpm run build`) and restart the container after TypeScript source changes (or set `COWORKER_WORKSPACE_SOURCE=coworker-workspace` to run from the image-seeded volume). Rebuild the image only after changing
+Rebuild locally (`pnpm run build`) and restart the container after TypeScript source changes (or set `COWORKER_WORKSPACE_SOURCE=coworker-workspace` to run from the image-seeded volume, which the entrypoint rebuilds automatically after its source changes). Rebuild the image only after changing
 `package.json`, `pnpm-lock.yaml`, `pyproject.toml`, `uv.lock`, or image-level system dependencies; see
 [Develop with the offline image](../development/development.en.md#develop-with-the-offline-image).
 The usual practice is to restrict `.env` to the runtime account. A long-running deployment may keep
