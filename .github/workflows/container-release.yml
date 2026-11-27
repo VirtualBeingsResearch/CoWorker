@@ -35,8 +35,23 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install TypeScript dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Check project version
-        run: python scripts/check_version.py
+        run: pnpm run version:check
 
       - name: Resolve release image tags
         id: release

@@ -12,9 +12,17 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
-    "conformance:python": "CONFORMANCE_TARGET=python vitest run --config packages/conformance/vitest.config.ts",
-    "conformance:ts": "CONFORMANCE_TARGET=ts vitest run --config packages/conformance/vitest.config.ts",
-    "check": "pnpm --filter @coworker/server run check"
+    "conformance": "vitest run --config packages/conformance/vitest.config.ts",
+    "conformance:ts": "vitest run --config packages/conformance/vitest.config.ts",
+    "start": "node packages/server/dist/cli.js",
+    "check": "pnpm --filter @coworker/server run check",
+    "web:build": "npm --prefix web run build",
+    "version:check": "tsx scripts/check_version.ts",
+    "version:bump": "tsx scripts/bump_version.ts",
+    "changelog:finalize": "tsx scripts/finalize_changelog.ts",
+    "cleanup": "tsx scripts/cleanup.ts",
+    "desktop:configure-updater": "tsx scripts/configure_tauri_updater.ts",
+    "desktop:prepare-release": "tsx scripts/prepare_desktop_release.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

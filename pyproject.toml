@@ -1,72 +1,35 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
 name = "coworker"
 version = "0.4.9"
-description = "An autonomous AI coworker with memory, identity, and tools"
+description = "Container and optional local Chroma/embedding runtime dependencies for CoWorker"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
-dependencies = [
-    "anthropic>=1.9.0",
-    "openai>=3.22.1",
-    "pydantic>=2.13.5",
-    "pydantic-settings>=2.15.0",
-    "ddgs>=9.16.0",
-    "fastapi>=0.142.2",
-    "httpx>=0.27,<1",
-    "cryptography>=50.0.1",
-    "uvicorn[standard]>=0.54.0",
-    "loguru>=0.7",
-    "playwright>=1.63.0",
-    "psutil>=6.0",
-    "wecom-aibot-sdk==1.0.8",
-    "pyyaml>=6.0",
-    "mcp2cli>=3.7.0",
-    "pillow>=12.3.0",
-    "requests>=2.34.2",
-    "python-jenkins>=1.8",
-    "python-multipart>=0.0.32",
-    "python-telegram-bot>=22.8,<23",
-    "websockets>=17.1",
-    "qrcode[pil]>=8.2",
-]
+dependencies = []
 
 [project.optional-dependencies]
-# mem0 语义记忆后端（默认后端配置）所需的重依赖栈。默认 `uv sync` 为精简安装，
-# 使用 `file` 后端即可运行；要启用 mem0 后端需显式安装本 extra：
+# Lightweight local Chroma CLI stack for host users who want local vector memory:
+#   uv sync --extra chroma
+chroma = [
+    "chromadb>=0.5",
+]
+
+# Full container stack (Chroma + optional Hugging Face embedding model preloading).
+# Container builds install this via `WITH_MEM0=true`:
 #   uv sync --extra mem0
 mem0 = [
-    "mem0ai[nlp]>=2.2.1",
     "chromadb>=0.5",
     "sentence-transformers>=6.1.0",
     "torch==2.14.0",
-    "spacy==3.8.13",
-    "en-core-web-sm>=3.8.0",
 ]
 
-[dependency-groups]
-dev = [
-    "pytest>=9.1.1",
-    "pytest-asyncio>=1.4.0",
-    "pytest-mock>=3.16.0",
-    "ruff>=0.16.9",
-    "mypy>=2.3.1",
-]
-
-[project.scripts]
-coworker = "coworker.__main__:main_sync"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/coworker"]
+[tool.uv]
+package = false
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu"}
+torch = { index = "pytorch-cpu" }
 # uncomment it when you want to use Nvidia GPU
 # torch = { index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }
-en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [[tool.uv.index]]
 name = "pytorch-cu130"
@@ -77,35 +40,3 @@ explicit = true
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-testpaths = ["tests"]
-# 独立 skill 脚本的导入路径
-pythonpath = [".coworker/skills/jira-bug-create", ".coworker/skills/jenkins"]
-
-[tool.ruff]
-src = ["src"]
-line-length = 100
-target-version = "py313"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
-extend-select = ["B005", "B023", "B904", "B905", "RUF006"]
-# Prompt text and user-facing Chinese prose are intentionally kept readable in source.
-ignore = ["E501"]
-
-[tool.mypy]
-python_version = "3.13"
-check_untyped_defs = true
-# Some optional integrations do not publish py.typed markers or stubs; do not
-# let missing external type metadata block checks of first-party code.
-ignore_missing_imports = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-
-[[tool.mypy.overrides]]
-# Tool implementations expose typed keyword arguments while the registry invokes
-# them through the generic Tool.execute(**kwargs) boundary.
-module = "coworker.tools.*"
-disable_error_code = ["override"]

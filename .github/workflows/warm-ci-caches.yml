@@ -16,39 +16,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  python:
-    name: Python ${{ matrix.python }} cache
+  ts_workspace:
+    name: TypeScript workspace cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Populate pnpm store cache
+        run: pnpm install --frozen-lockfile
+      - name: Warm TypeScript build cache
+        run: pnpm run build
+
+  container_python:
+    name: Container Python ${{ matrix.python }} cache
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - python: "3.13"
-            mypy: true
           - python: "3.14"
-            mypy: false
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
-      - name: Sync Python workspace
-        run: uv sync --locked --dev --extra mem0 --python ${{ matrix.python }}
-      # Pull request and merge queue caches are isolated by ref. A cache
-      # created on main provides the shared baseline both can restore.
-      - name: Restore mypy state
-        if: matrix.mypy
-        uses: actions/cache@v6
-        with:
-          path: .mypy_cache
-          key: mypy-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ hashFiles('src/**/*.py') }}
-          restore-keys: |
-            mypy-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
-      - name: Type-check Python
-        if: matrix.mypy
-        run: uv run --frozen mypy src
+      - name: Sync container Chroma dependencies
+        run: uv sync --locked --no-install-project --extra chroma --python ${{ matrix.python }}
 
   node:
     name: Node cache (${{ matrix.name }})

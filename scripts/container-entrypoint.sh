@@ -200,7 +200,7 @@ fi
 
 mkdir -p "$workspace_path/.coworker/skills"
 
-# uv resolves pyproject.toml and the editable project from the current working
-# directory, so the default "uv run coworker" naturally executes /app's source.
+# Run the default TypeScript server CLI (or any passed command) from /app so
+# relative workspace and data paths resolve against the managed workspace.
 cd "$workspace_path"
 exec "$@"

@@ -47,16 +47,16 @@ jobs:
           artifact_dir="$RUNNER_TEMP/dependabot-web-bundle"
           mkdir -p "$artifact_dir"
 
-          git add -- src/coworker/web
-          if git diff --cached --quiet -- src/coworker/web; then
+          git add -- packages/server/public
+          if git diff --cached --quiet -- packages/server/public; then
             stale=false
           else
             stale=true
-            git diff --cached --stat -- src/coworker/web
+            git diff --cached --stat -- packages/server/public
           fi
           echo "stale=$stale" >> "$GITHUB_OUTPUT"
 
-          git diff --cached --binary --full-index -- src/coworker/web \
+          git diff --cached --binary --full-index -- packages/server/public \
             > "$artifact_dir/web-bundle.patch"
       - name: Upload Dependabot bundle patch
         if: >-
@@ -73,7 +73,7 @@ jobs:
       - name: Reject stale committed bundle
         if: steps.bundle.outputs.stale == 'true'
         run: |
-          echo "::error::Committed web bundle is stale. Run 'npm ci && npm run build' in web/ and commit src/coworker/web/."
+          echo "::error::Committed web bundle is stale. Run 'npm ci && npm run build' in web/ and commit packages/server/public/."
           exit 1
 
   update_dependabot_bundle:
@@ -155,9 +155,9 @@ jobs:
 
           for path in "${changed_paths[@]}"; do
             case "$path" in
-              src/coworker/web/*) ;;
+              packages/server/public/*) ;;
               *)
-                echo "Refusing generated change outside src/coworker/web: $path" >&2
+                echo "Refusing generated change outside packages/server/public: $path" >&2
                 exit 1
                 ;;
             esac
@@ -198,51 +198,38 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: gh workflow run ci.yml --ref "$HEAD_REF"
 
-  python:
-    name: Python
+  ts_runtime:
+    name: TypeScript Runtime (Build, Typecheck, Tests & Conformance)
     needs: web_bundle
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: pnpm/action-setup@v4
         with:
-          python-version: "3.13"
-          enable-cache: true
-          # Merge-group refs are short-lived. Restore the shared cache from
-          # main without uploading another copy to the temporary queue ref.
-          save-cache: ${{ github.event_name != 'merge_group' }}
-      - name: Sync Python workspace
-        run: uv sync --locked --dev --extra mem0 --python 3.13
-      - name: Restore mypy state
-        id: mypy-cache
-        uses: actions/cache/restore@v6
+          version: 10.19.0
+      - uses: actions/setup-node@v7
         with:
-          path: .mypy_cache
-          key: mypy-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ hashFiles('src/**/*.py') }}
-          restore-keys: |
-            mypy-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install TypeScript workspace
+        run: pnpm install --frozen-lockfile
       - name: Check versions
-        run: uv run --frozen python scripts/check_version.py
-      - name: Lint Python
-        run: uv run --frozen ruff check src tests scripts
-      - name: Type-check Python
-        run: uv run --frozen mypy src
+        run: pnpm run version:check
+      - name: Build packages
+        run: pnpm run build
+      - name: Type-check workspace
+        run: pnpm run typecheck
       - name: Install Chromium
-        run: uv run --frozen playwright install --with-deps chromium
-      - name: Test Coworker
-        run: uv run --frozen pytest -q
-      - name: Save mypy state
-        if: >-
-          github.event_name != 'merge_group' &&
-          steps.mypy-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .mypy_cache
-          key: mypy-${{ runner.os }}-py3.13-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ hashFiles('src/**/*.py') }}
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Test CoWorker
+        run: pnpm test
+      - name: Run conformance suite
+        run: pnpm run conformance
 
-  python_latest:
-    name: Python install (3.14)
+  container_lock:
+    name: Container Chroma Lockfile (Python 3.14)
     needs: web_bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -253,8 +240,10 @@ jobs:
           python-version: "3.14"
           enable-cache: true
           save-cache: ${{ github.event_name != 'merge_group' }}
-      - name: Sync Python workspace
-        run: uv sync --locked --dev --extra mem0 --python 3.14
+      - name: Check uv lockfile
+        run: uv lock --check
+      - name: Sync container Chroma dependencies
+        run: uv sync --locked --no-install-project --extra chroma --python 3.14
 
   rust:
     name: Rust
@@ -364,28 +353,3 @@ jobs:
         working-directory: ${{ matrix.directory }}
       - run: npm run build
         working-directory: ${{ matrix.directory }}
-
-  ts_runtime:
-    name: TypeScript Runtime (Monorepo & Conformance)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.19.0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: ts/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-        working-directory: ts
-      - run: pnpm build
-        working-directory: ts
-      - run: pnpm typecheck
-        working-directory: ts
-      - run: pnpm test
-        working-directory: ts
-      - run: pnpm conformance:ts
-        working-directory: ts
