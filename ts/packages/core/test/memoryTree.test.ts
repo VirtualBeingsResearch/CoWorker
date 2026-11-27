@@ -235,4 +235,86 @@ describe('tokenUtils & MemoryBlockTree', () => {
     expect(stm.listTreeNodes().some((n) => n.id === 'post_node')).toBe(true)
     expect(stm.listTreeNodes().every((n) => n.t_start.length > 0 && n.token_estimate > 0)).toBe(true)
   })
+
+  it('detects budget shrinkage with needsRebalance and rebalances + persists tree across restart', async () => {
+    const tmp = makeTempDir('rebalance')
+    const dbPath = path.join(tmp, 'short_term.sqlite')
+
+    const stm = new ShortTermMemory(dbPath, { maxTokens: 3200, treeSpineCapFraction: 0.3 })
+    cleanups.push(() => stm.close())
+    stm.setTreeNodes([
+      {
+        id: 'n1',
+        level: 0,
+        t_start: '2026-11-26T00:00:00.000Z',
+        t_end: '2026-11-26T01:00:00.000Z',
+        msg_count: 10,
+        summary: '长'.repeat(600),
+        token_estimate: 600,
+        token_count_source: 'estimated',
+        raw_available: true,
+        children: [],
+      },
+      {
+        id: 'n2',
+        level: 0,
+        t_start: '2026-11-26T01:00:00.000Z',
+        t_end: '2026-11-26T02:00:00.000Z',
+        msg_count: 10,
+        summary: 'second node summary',
+        token_estimate: 40,
+        token_count_source: 'estimated',
+        raw_available: true,
+        children: [],
+      },
+      {
+        id: 'n3',
+        level: 0,
+        t_start: '2026-11-26T02:00:00.000Z',
+        t_end: '2026-11-26T03:00:00.000Z',
+        msg_count: 10,
+        summary: 'third node summary',
+        token_estimate: 40,
+        token_count_source: 'estimated',
+        raw_available: true,
+        children: [],
+      },
+      {
+        id: 'n4',
+        level: 0,
+        t_start: '2026-11-26T03:00:00.000Z',
+        t_end: '2026-11-26T04:00:00.000Z',
+        msg_count: 10,
+        summary: 'fourth node summary',
+        token_estimate: 40,
+        token_count_source: 'estimated',
+        raw_available: true,
+        children: [],
+      },
+    ])
+    expect(stm.tree.needsRebalance()).toBe(true)
+
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => ({
+        content: 'Compact rebalanced summary',
+        toolCalls: [],
+        stopReason: 'end_turn',
+        model: 'm1',
+        provider: 'mock',
+        usage: { input_tokens: 40, output_tokens: 18 },
+        reasoningContent: null,
+      })),
+    )
+
+    const changed = await stm.rebalanceTreeIfNeeded(brain)
+    expect(changed).toBe(true)
+    expect(stm.listTreeNodes().length).toBeLessThan(4)
+    expect(stm.tree.needsRebalance()).toBe(false)
+
+    const reloaded = new ShortTermMemory(dbPath, { maxTokens: 3200, treeSpineCapFraction: 0.3 })
+    cleanups.push(() => reloaded.close())
+    expect(reloaded.listTreeNodes().length).toBe(stm.listTreeNodes().length)
+    expect(reloaded.tree.needsRebalance()).toBe(false)
+  })
 })

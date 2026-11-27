@@ -1317,6 +1317,19 @@ export class Brain implements MemoryFactExtractor {
     this.inflightController?.abort(new Error('model switched'))
   }
 
+  getRecoveryTarget(): { provider: string; model: string } | null {
+    return this.recoveryTarget ? { ...this.recoveryTarget } : null
+  }
+
+  restoreFallbackState(provider: string, model: string): void {
+    const p = provider.trim()
+    const m = model.trim()
+    if (!p || !m) return
+    this.recoveryTarget = { provider: p, model: m }
+    this.recoveryNotBeforeMs = 0
+    this.recoveryAttempts = 0
+  }
+
   updateModelConfig(patch: {
     thinking_effort?: string | null
     fallbacks?: string[] | null

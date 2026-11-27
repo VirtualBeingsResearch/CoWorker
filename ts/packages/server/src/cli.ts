@@ -51,6 +51,7 @@ import {
   Identity,
   InteractionLogger,
   InteractionLogStore,
+  loadAndUpdateEnvSnapshot,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
@@ -103,6 +104,7 @@ export async function createRuntimeFromConfig(
   cliOverrides: {
     cliHost?: string
     cliPort?: number
+    startupReason?: 'start' | 'restart'
     validateBeforeRestart?: () => Promise<RestartCheckResult>
     onRestartRequested?: () => void
   } = {},
@@ -546,6 +548,14 @@ export async function createRuntimeFromConfig(
     channelProgressEnabled,
   })
 
+  const envSnapshotPath = path.join(config.dataDir, 'memory', 'env_snapshot.json')
+  const envSnapshot = loadAndUpdateEnvSnapshot(envSnapshotPath, {
+    runtimeLocale: effectiveLocale,
+  })
+  if (envSnapshot.envDiff) {
+    console.log(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
+  }
+
   const runtime = new AgentRuntime({
     brain,
     memory,
@@ -606,6 +616,8 @@ export async function createRuntimeFromConfig(
     usageStats,
     bubbles,
     interactionLog,
+    startupEnvironment: envSnapshot.environmentFragment,
+    startupReason: cliOverrides.startupReason,
     concurrencyHint: {
       windowSeconds:
         typeof effAgent['concurrency_hint_window_seconds'] === 'number'
@@ -695,6 +707,7 @@ export async function createRuntimeFromConfig(
       skills: skillsLoader,
       validateBeforeRestart: cliOverrides.validateBeforeRestart,
       onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
+      onModelSwitched: () => runtime.syncModelState(),
     }),
     ...createCodeTools(codeRunner, workspaceRoot),
     ...createWebTools(() => liveWebSearchConfig),
@@ -886,19 +899,23 @@ export async function createRuntimeFromConfig(
     },
     close: async () => {
       progressCoordinator.stop()
-      await relayClient.stop()
-      await tunnelManager.stop()
-      await browserSessions.stop()
-      await runtime.stopLoop()
-      await channels.stopAll()
+      await runTeardownStep('close_placeholders', () => progressCoordinator.closeAllPlaceholders(), 5_000)
+      await runTeardownStep('channels', () => channels.stopAll(), 5_000)
+      await runTeardownStep('relay', () => relayClient.stop(), 3_000)
+      await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
+      await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
+      await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
+      runtime.syncModelState()
       codeRunner.killAll()
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
       usageStats.close()
       runtime.close()
-      await memory.close()
-      await managedChroma?.stop()
+      await runTeardownStep('memory', () => memory.close(), 5_000)
+      if (managedChroma) {
+        await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
+      }
     },
   }
 }
@@ -908,7 +925,39 @@ function isRecObject(v: unknown): v is Record<string, unknown> {
 }
 
 const WORKER_ENV = 'COWORKER_INTERNAL_WORKER'
+const STARTUP_REASON_ENV = 'COWORKER_STARTUP_REASON'
 const CLI_ENTRY_PATH = fileURLToPath(import.meta.url)
+
+export async function runTeardownStep(
+  name: string,
+  fn: () => Promise<unknown> | unknown,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const task = Promise.resolve().then(() => fn())
+    if (timeoutMs <= 0) {
+      await task
+      return true
+    }
+    const completed = await Promise.race([
+      task.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs)
+        timer.unref?.()
+      }),
+    ])
+    if (!completed) {
+      console.warn(`[teardown] Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
+    }
+    return completed
+  } catch (err) {
+    console.warn(`[teardown] Step "${name}" failed:`, err)
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 type ProcessWithExecve = NodeJS.Process & {
   execve?: (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never
@@ -972,6 +1021,7 @@ export function performInPlaceRestart(
 
   const cleanEnv: NodeJS.ProcessEnv = { ...(options.env ?? proc.env) }
   delete cleanEnv[WORKER_ENV]
+  cleanEnv[STARTUP_REASON_ENV] = 'restart'
 
   if (platform !== 'win32' && typeof execveFn === 'function') {
     console.log('[coworker] Replacing process via process.execve...')
@@ -1035,11 +1085,18 @@ async function runSupervisor(): Promise<void> {
   process.on('SIGINT', () => forwardSignal('SIGINT'))
   process.on('SIGTERM', () => forwardSignal('SIGTERM'))
 
+  let nextStartupReason: 'start' | 'restart' = 'start'
   while (!stopping) {
     let restartRequested = false
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, [WORKER_ENV]: '1' }
+    if (nextStartupReason === 'restart') {
+      childEnv[STARTUP_REASON_ENV] = 'restart'
+    } else {
+      delete childEnv[STARTUP_REASON_ENV]
+    }
     const child = spawn(process.execPath, args, {
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
-      env: { ...process.env, [WORKER_ENV]: '1' },
+      env: childEnv,
     })
     activeChild = child
     child.on('message', (msg) => {
@@ -1062,6 +1119,7 @@ async function runSupervisor(): Promise<void> {
     if (stopping || !restartRequested) {
       process.exit(exitCode)
     }
+    nextStartupReason = 'restart'
     console.log('[supervisor] Restarting CoWorker worker...')
   }
 }
@@ -1072,6 +1130,9 @@ async function main(): Promise<void> {
   if (workerRole) {
     process.env[WORKER_ENV] = 'descendant'
   }
+  const envStartupReason: 'start' | 'restart' =
+    process.env[STARTUP_REASON_ENV] === 'restart' ? 'restart' : 'start'
+  delete process.env[STARTUP_REASON_ENV]
   // .env overrides existing OS env (matching Python _EnvSettings), CLI flags override both
   loadDotEnvFile()
   const args = process.argv.slice(2)
@@ -1135,6 +1196,7 @@ async function main(): Promise<void> {
   } = await createRuntimeFromConfig(config, {
     cliHost,
     cliPort,
+    startupReason: envStartupReason,
     validateBeforeRestart: () => runCliValidationCheck(),
   })
 
@@ -1225,6 +1287,16 @@ async function main(): Promise<void> {
   void tunnelManager.startFromConfig()
   void relayClient.start()
   runtime.startLoop()
+
+  if (
+    runtime.startupReason === 'restart' &&
+    runtime.shortTerm.treeEnabled &&
+    runtime.shortTerm.tree.needsRebalance()
+  ) {
+    void runtime.shortTerm.rebalanceTreeIfNeeded(runtime.brain).catch((err) => {
+      console.warn('[memory] Post-restart tree rebalance failed:', err)
+    })
+  }
 
   let terminating = false
   const terminate = async (opts: { restart: boolean; exitCode: number }) => {

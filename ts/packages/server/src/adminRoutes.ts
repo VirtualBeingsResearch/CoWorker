@@ -908,7 +908,7 @@ export function createAdminRouter(options: {
         model: runtime.state.current_model,
         cycle_count: runtime.state.cycle_count,
         started_at: startedAt,
-        startup_reason: 'start',
+        startup_reason: runtime.startupReason,
         passive_mode: runtime.state.passive_mode,
         paused: runtime.state.paused,
         idle_sleep_seconds: runtime.state.idle_sleep_seconds,

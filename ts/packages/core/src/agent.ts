@@ -82,6 +82,8 @@ export interface AgentRuntimeOptions {
   backupDir?: string
   subconsciousIntervalCycles?: number
   contextBudgetWarnThreshold?: number
+  startupEnvironment?: string
+  startupReason?: 'start' | 'restart'
   onRestartRequested?: () => void
 }
 
@@ -126,6 +128,7 @@ export class AgentRuntime {
   private unsubscribeBrainUsage: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
   readonly recoveredFromRestartTool: boolean
+  readonly startupReason: 'start' | 'restart'
 
   constructor(options: AgentRuntimeOptions) {
     this.brain = options.brain
@@ -141,8 +144,17 @@ export class AgentRuntime {
     this.inboxWatcher = new InboxWatcher()
     this.identity = { name: options.identityName ?? '' }
     this.alarms = options.alarms ?? null
+    this.interactionLog = options.interactionLog ?? null
     const alarmCount = this.alarms ? this.alarms.list(false).length : 0
-    this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({ alarmCount })
+    this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({
+      alarmCount,
+      environment: options.startupEnvironment ?? '',
+      onRecovered: ({ id, toolName, content }) => {
+        this.interactionLog?.logToolResult(id, toolName, content, false)
+      },
+    })
+    this.startupReason =
+      options.startupReason === 'restart' || this.recoveredFromRestartTool ? 'restart' : 'start'
     this.shortTerm.cleanupIncompleteToolCalls()
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
@@ -151,7 +163,24 @@ export class AgentRuntime {
     this.usageStats = options.usageStats ?? null
     this.bubbles = options.bubbles ?? null
     this._subconscious = options.subconscious ?? null
-    this.interactionLog = options.interactionLog ?? null
+    if (this.startupReason === 'restart') {
+      const saved = this.shortTerm.getModelState()
+      if (saved.activeProvider && saved.activeModel) {
+        if (
+          saved.activeProvider !== this.brain.currentProvider ||
+          saved.activeModel !== this.brain.currentModel
+        ) {
+          try {
+            this.brain.switchModel(saved.activeProvider, saved.activeModel)
+          } catch {
+            // Provider may no longer be registered after config edit
+          }
+        }
+        if (saved.preferredProvider && saved.preferredModel) {
+          this.brain.restoreFallbackState(saved.preferredProvider, saved.preferredModel)
+        }
+      }
+    }
     if (this.bubbles?.store) {
       this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
     }
@@ -285,6 +314,16 @@ export class AgentRuntime {
 
   setOnRestartRequested(fn: (() => void) | null): void {
     this.onRestartRequestedCallback = fn
+  }
+
+  syncModelState(): void {
+    const recovery = this.brain.getRecoveryTarget()
+    this.shortTerm.saveModelState({
+      activeProvider: this.brain.currentProvider,
+      activeModel: this.brain.currentModel,
+      preferredProvider: recovery?.provider ?? '',
+      preferredModel: recovery?.model ?? '',
+    })
   }
 
   requestRestart(): void {
@@ -722,6 +761,8 @@ export class AgentRuntime {
       }
     }
 
+    this.syncModelState()
+
     return {
       content: response.content,
       hadToolCalls,
@@ -876,6 +917,7 @@ export class AgentRuntime {
       this.loopAbort = null
     }
     this.bubbles?.cancelAll()
+    this.syncModelState()
     this.shortTerm.close()
   }
 }

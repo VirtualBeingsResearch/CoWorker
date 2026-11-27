@@ -545,6 +545,102 @@ export class MemoryBlockTree {
     })
   }
 
+  setBudget(spineCapTokens?: number | null, leafBudgetTokens?: number | null): void {
+    if (spineCapTokens !== undefined && spineCapTokens !== null) {
+      this._spineCapTokens = spineCapTokens
+    }
+    if (leafBudgetTokens !== undefined) {
+      this._leafBudgetOverride = leafBudgetTokens
+    }
+    this._leafBudget =
+      this._leafBudgetOverride !== null
+        ? this._leafBudgetOverride
+        : MemoryBlockTree.deriveLeafBudget(this._spineCapTokens)
+  }
+
+  private async resummarizeNodeToBudget(
+    node: MemoryTreeNode,
+    summarize: SummarizeFn,
+  ): Promise<MemoryTreeNode> {
+    const budget = this.nodeBudget()
+    const target = MemoryBlockTree.summaryTargetTokens(budget)
+    const inputs = (
+      node.children.length > 0 ? this.descendSummaries(node, this._reachDepth) : [node.summary]
+    ).filter((t) => t.trim().length > 0)
+    if (inputs.length === 0) {
+      const summary = tr('memory.tree.empty_fallback')
+      return {
+        ...cloneMemoryTreeNode(node),
+        summary,
+        token_estimate: estimateTextTokens(summary),
+        token_count_source: 'estimated',
+      }
+    }
+    const combined = inputs
+      .map((text, idx) => tr('memory.tree.memory_piece', { index: idx + 1, text }))
+      .join('\n\n')
+    const hint = tr('memory.tree.resummarize_hint', { target, budget })
+    const { summary, tokenEstimate, tokenCountSource } = await this.summarizeWithBudget(
+      combined,
+      hint,
+      budget,
+      summarize,
+    )
+    return {
+      ...cloneMemoryTreeNode(node),
+      summary,
+      token_estimate: tokenEstimate,
+      token_count_source: tokenCountSource,
+    }
+  }
+
+  needsRebalance(): boolean {
+    if (this.spineTokens() > this._spineCapTokens) return true
+    const limit = this.budgetLimit(this.nodeBudget())
+    for (const n of this.nodes) {
+      if (!n.summary.trim()) return true
+      if (n.token_estimate > limit) return true
+    }
+    const K = this.levelCap()
+    if (this.nodes.length < 2) {
+      return this.nodes.some((n) => n.level > K)
+    }
+    const levels = this.nodes.map((n) => Math.min(n.level, K))
+    for (let i = 0; i < levels.length; i += 1) {
+      if (levels[i] !== this.nodes[i]!.level) return true
+    }
+    return this.nextCarry(levels, K) !== null
+  }
+
+  async rebalanceForBudget(
+    summarize: SummarizeFn,
+    options: { spineCapTokens?: number | null; leafBudgetTokens?: number | null } = {},
+  ): Promise<boolean> {
+    const snapshotSig = () =>
+      JSON.stringify([
+        this._spineCapTokens,
+        this._leafBudgetOverride,
+        this._leafBudget,
+        this.nodes.map((n) => [n.level, n.msg_count, n.t_start, n.t_end, n.token_estimate, n.summary]),
+      ])
+    const beforeSig = snapshotSig()
+    this.setBudget(options.spineCapTokens, options.leafBudgetTokens)
+
+    const K = this.levelCap()
+    for (const n of this.nodes) {
+      if (n.level > K) n.level = K
+    }
+    await this.fibCarry(summarize)
+    const limit = this.budgetLimit(this.nodeBudget())
+    for (let i = 0; i < this.nodes.length; i += 1) {
+      const n = this.nodes[i]!
+      if (n.token_estimate > limit || !n.summary.trim()) {
+        this.nodes[i] = await this.resummarizeNodeToBudget(n, summarize)
+      }
+    }
+    return snapshotSig() !== beforeSig
+  }
+
   reset(): void {
     this.nodes = []
   }

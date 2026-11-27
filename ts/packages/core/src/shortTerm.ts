@@ -11,6 +11,7 @@ import {
   type MemoryTreeNode,
   type SummarizeFn,
   type TokenCountSource,
+  cloneMemoryTreeNode,
   extractContentOutputTokens,
   normalizeMemoryTreeNode,
 } from './memoryTree.js'
@@ -57,6 +58,10 @@ export class ShortTermMemory {
   private messages: WireMessage[] = []
   private pinned: PinnedItem[] = []
   readonly tree: MemoryBlockTree
+  private activeProvider = ''
+  private activeModel = ''
+  private preferredProvider = ''
+  private preferredModel = ''
   private earliestTs: string | null = null
   private db: DatabaseSync | null = null
   private _compressGeneration = 0
@@ -129,6 +134,10 @@ export class ShortTermMemory {
           token_estimate INTEGER NOT NULL DEFAULT 0,
           token_count_source TEXT NOT NULL DEFAULT 'estimated',
           children_json TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE TABLE IF NOT EXISTS short_term_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
         );
       `)
       const treeCols = new Set(
@@ -224,6 +233,15 @@ export class ShortTermMemory {
           }),
         )
       }
+      const metaRows = this.db
+        .prepare('SELECT key, value FROM short_term_meta')
+        .all() as Array<{ key: string; value: string }>
+      for (const row of metaRows) {
+        if (row.key === 'active_provider') this.activeProvider = row.value
+        else if (row.key === 'active_model') this.activeModel = row.value
+        else if (row.key === 'preferred_provider') this.preferredProvider = row.value
+        else if (row.key === 'preferred_model') this.preferredModel = row.value
+      }
     }
   }
 
@@ -280,6 +298,40 @@ export class ShortTermMemory {
       normalizeMemoryTreeNode(n as unknown as Record<string, unknown>),
     )
     this.persistAllTreeNodes()
+  }
+
+  saveModelState(state: {
+    activeProvider: string
+    activeModel: string
+    preferredProvider?: string
+    preferredModel?: string
+  }): void {
+    this.activeProvider = state.activeProvider.trim()
+    this.activeModel = state.activeModel.trim()
+    this.preferredProvider = (state.preferredProvider ?? '').trim()
+    this.preferredModel = (state.preferredModel ?? '').trim()
+    if (!this.db) return
+    const stmt = this.db.prepare(
+      'INSERT OR REPLACE INTO short_term_meta (key, value) VALUES (?, ?)',
+    )
+    stmt.run('active_provider', this.activeProvider)
+    stmt.run('active_model', this.activeModel)
+    stmt.run('preferred_provider', this.preferredProvider)
+    stmt.run('preferred_model', this.preferredModel)
+  }
+
+  getModelState(): {
+    activeProvider: string
+    activeModel: string
+    preferredProvider: string
+    preferredModel: string
+  } {
+    return {
+      activeProvider: this.activeProvider,
+      activeModel: this.activeModel,
+      preferredProvider: this.preferredProvider,
+      preferredModel: this.preferredModel,
+    }
   }
 
   setPinnedItems(items: PinnedItem[]): void {
@@ -426,7 +478,16 @@ export class ShortTermMemory {
    * Returns `true` if a pending `restart_self` call was recovered.
    */
   recoverPendingRestartToolCalls(
-    options: { alarmCount?: number; nowStr?: string; environment?: string } = {},
+    options: {
+      alarmCount?: number
+      nowStr?: string
+      environment?: string
+      onRecovered?: (entry: {
+        id: string
+        toolName: 'restart_self' | 'sleep'
+        content: string
+      }) => void
+    } = {},
   ): boolean {
     if (this.messages.length === 0) return false
     const d = new Date()
@@ -456,26 +517,30 @@ export class ShortTermMemory {
               ? String((fn as Record<string, unknown>)['name'] ?? '')
               : ''
           if (fnName === 'restart_self') {
+            const content = tr('startup.restart_tool_result', {
+              time: nowStr,
+              messages: this.messages.length,
+              alarms: alarmCount > 0 ? tr('startup.alarm_fragment', { count: alarmCount }) : '',
+              environment: options.environment ?? '',
+            })
             this.append({
               role: 'tool',
               tool_call_id: id,
-              content: tr('startup.restart_tool_result', {
-                time: nowStr,
-                messages: this.messages.length,
-                alarms: alarmCount > 0 ? tr('startup.alarm_fragment', { count: alarmCount }) : '',
-                environment: options.environment ?? '',
-              }),
+              content,
               source: 'tool',
             })
+            options.onRecovered?.({ id, toolName: 'restart_self', content })
             returnedIds.add(id)
             recoveredRestart = true
           } else if (fnName === 'sleep') {
+            const content = tr('startup.sleep_interrupted', { time: nowStr })
             this.append({
               role: 'tool',
               tool_call_id: id,
-              content: tr('startup.sleep_interrupted', { time: nowStr }),
+              content,
               source: 'tool',
             })
+            options.onRecovered?.({ id, toolName: 'sleep', content })
             returnedIds.add(id)
           }
         }
@@ -801,6 +866,46 @@ export class ShortTermMemory {
     } finally {
       this.backfillProgress.running = false
     }
+  }
+
+  /**
+   * Rebalances the persisted memory block tree if the configured budget shrunk
+   * or any node exceeds current budget limits, matching Python `rebalance_tree_if_needed`.
+   */
+  async rebalanceTreeIfNeeded(brain: Brain): Promise<boolean> {
+    if (!this.treeEnabled || !this.tree.needsRebalance()) return false
+    const safeSummarize: SummarizeFn = async (text, hint) => {
+      try {
+        const res = await brain.think(
+          [{ role: 'user', content: text }],
+          hint,
+          undefined,
+          undefined,
+          'summary',
+        )
+        return {
+          content: res.content.trim(),
+          contentOutputTokens: extractContentOutputTokens(res.usage),
+        }
+      } catch {
+        return MemoryBlockTree.clampSummaryToEstimate(text, this.tree.nodeBudget())
+      }
+    }
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!this.treeEnabled || !this.tree.needsRebalance()) return false
+      const generation = this._compressGeneration
+      const temp = this.tree.cloneEmpty()
+      temp.nodes = this.tree.nodes.map((n) => cloneMemoryTreeNode(n))
+      const changed = await temp.rebalanceForBudget(safeSummarize)
+      if (!changed) return false
+      if (this._compressGeneration !== generation) continue
+      this.tree.nodes = temp.nodes
+      this.persistAllTreeNodes()
+      this._compressGeneration += 1
+      return true
+    }
+    return false
   }
 
   saveBackup(backupPath: string): void {

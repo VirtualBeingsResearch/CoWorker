@@ -42,6 +42,7 @@ import {
   performInPlaceRestart,
   resolveRestartStrategy,
   runCliValidationCheck,
+  runTeardownStep,
   StreamHub,
 } from '../src/index.js'
 
@@ -1775,7 +1776,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(execveCall).toEqual({
       file: '/usr/bin/node',
       args: ['/usr/bin/node', '--enable-source-maps', '/app/cli.js', '--port', '8000'],
-      env: { FOO: 'bar' },
+      env: { FOO: 'bar', COWORKER_STARTUP_REASON: 'restart' },
     })
 
     let unrefCalled = false
@@ -1800,5 +1801,54 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(spawnedArgs).toEqual(['C:\\cli.js'])
     expect(unrefCalled).toBe(true)
+  })
+
+  it('reports startup_reason=restart in /api/admin/overview and bounds teardown steps cleanly', async () => {
+    const okStep = await runTeardownStep('fast', async () => 'done', 500)
+    expect(okStep).toBe(true)
+
+    const slowStep = await runTeardownStep(
+      'hung',
+      () => new Promise(() => {}),
+      25,
+    )
+    expect(slowStep).toBe(false)
+
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-overview-restart-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      startupReason: 'restart',
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens: new CommunicationTokenRegistry({ primaryToken: 'tok', explicit: true }),
+      adminToken: 'adm-tok',
+    })
+    const res = await app.request('/api/admin/overview', {
+      headers: { authorization: 'Bearer adm-tok' },
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { status: { startup_reason: string } }
+    expect(body.status.startup_reason).toBe('restart')
   })
 })

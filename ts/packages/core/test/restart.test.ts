@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,6 +7,9 @@ import {
   AgentRuntime,
   Brain,
   createSystemTools,
+  InteractionLogger,
+  InteractionLogStore,
+  loadAndUpdateEnvSnapshot,
   MockLLMProvider,
   RestartRequestedError,
   ToolRegistry,
@@ -201,5 +204,95 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     await runtime2.stopLoop()
     expect(seenRestartToolResult.includes('重启') || seenRestartToolResult.includes('Restart')).toBe(true)
     expect(runtime2.shortTerm.all().some((m) => m.content === 'Back online after restart!')).toBe(true)
+  })
+
+  it('diffs env_snapshot.json, mirrors recovered tool results to InteractionLogger, and restores active/fallback models', async () => {
+    const tmp = makeTempDir('parity')
+    const stDb = path.join(tmp, 'short_term.sqlite')
+    const logsDir = path.join(tmp, 'logs')
+    const envSnapPath = path.join(tmp, 'env_snapshot.json')
+
+    writeFileSync(
+      envSnapPath,
+      JSON.stringify({
+        python_version: '3.14.4',
+        os: 'LegacyOS 1.0',
+        cwd: '/previous/workspace',
+        runtime_locale: 'en',
+      }),
+      'utf8',
+    )
+    const snap = loadAndUpdateEnvSnapshot(envSnapPath, { runtimeLocale: 'zh-CN', cwd: tmp })
+    expect(snap.envDiff).toContain('LegacyOS 1.0')
+    expect(snap.localeDiff).toContain('en')
+    expect(snap.environmentFragment.length).toBeGreaterThan(0)
+
+    const store1 = new SqliteMemoryStore(':memory:')
+    const mem1 = new MemoryEngine({ store: store1, embedder: new NoopEmbedder() })
+    await mem1.init()
+    cleanups.push(() => mem1.close())
+
+    const brain1 = new Brain('mock', 'm1')
+    brain1.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    brain1.registerProvider(new MockLLMProvider('backup', 'b1', () => 'ok'))
+
+    const rt1 = new AgentRuntime({
+      brain: brain1,
+      memory: mem1,
+      tools: new ToolRegistry(),
+      shortTermDbPath: stDb,
+      idleSleepSeconds: 0,
+    })
+    brain1.switchModel('backup', 'b1')
+    brain1.restoreFallbackState('mock', 'm1')
+    rt1.syncModelState()
+
+    rt1.shortTerm.append({
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: 'call_r1', type: 'function', function: { name: 'restart_self', arguments: '{}' } },
+        { id: 'call_s1', type: 'function', function: { name: 'sleep', arguments: '{"seconds":30}' } },
+      ],
+    })
+    rt1.close()
+
+    const store2 = new SqliteMemoryStore(':memory:')
+    const mem2 = new MemoryEngine({ store: store2, embedder: new NoopEmbedder() })
+    await mem2.init()
+    cleanups.push(() => mem2.close())
+
+    const brain2 = new Brain('mock', 'm1')
+    brain2.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    brain2.registerProvider(new MockLLMProvider('backup', 'b1', () => 'ok'))
+    const ilog2 = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+
+    const rt2 = new AgentRuntime({
+      brain: brain2,
+      memory: mem2,
+      tools: new ToolRegistry(),
+      shortTermDbPath: stDb,
+      interactionLog: ilog2,
+      startupEnvironment: snap.environmentFragment,
+      idleSleepSeconds: 0,
+    })
+    cleanups.push(() => rt2.close())
+
+    expect(rt2.startupReason).toBe('restart')
+    expect(rt2.recoveredFromRestartTool).toBe(true)
+    expect(brain2.currentProvider).toBe('backup')
+    expect(brain2.currentModel).toBe('b1')
+    expect(brain2.getRecoveryTarget()).toEqual({ provider: 'mock', model: 'm1' })
+
+    const restartToolMsg = rt2.shortTerm.all().find((m) => m.tool_call_id === 'call_r1')
+    expect(typeof restartToolMsg?.content === 'string' ? restartToolMsg.content : '').toContain(
+      'LegacyOS 1.0',
+    )
+
+    const logged = new InteractionLogStore(logsDir)
+      .readAll()
+      .filter((e) => e.type === 'tool_result')
+    expect(logged.some((e) => e['id'] === 'call_r1' && e['name'] === 'restart_self')).toBe(true)
+    expect(logged.some((e) => e['id'] === 'call_s1' && e['name'] === 'sleep')).toBe(true)
   })
 })
