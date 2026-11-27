@@ -812,16 +812,11 @@ export function createAdminRouter(options: {
     return (ident.name || runtime.identity.name || 'Coworker').trim() || 'Coworker'
   }
 
+  /** Python `_require_name_confirmation`: the trimmed name must match exactly. */
   const checkConfirmName = (rawConfirm: unknown): string | null => {
     const expected = expectedConfirmationName()
     const got = typeof rawConfirm === 'string' ? rawConfirm.trim() : ''
-    if (!got || got.toLowerCase() !== expected.toLowerCase()) {
-      return (
-        tr('api.admin.confirm_mismatch', { name: expected }) ||
-        `Confirmation name must match '${expected}'`
-      )
-    }
-    return null
+    return got === expected ? null : tr('api.admin.confirm_name', { name: expected })
   }
 
   const buildModelResponse = (): Record<string, unknown> => {
