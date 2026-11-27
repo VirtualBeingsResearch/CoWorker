@@ -13,10 +13,34 @@ import {
   type OpenAITurn,
 } from '@coworker/channels'
 import { OpenAIChatCompletionRequestSchema } from '@coworker/contracts'
-import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
+import type { AgentRuntime, CommunicationTokenRegistry, IncomingAttachment } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 
 const MODEL_ID = 'coworker'
+const MAX_IMAGE_COUNT = 5
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+const IMAGE_DATA_URL_RE = /^data:(image\/(?:jpeg|png|gif|webp))(?:;charset=[^;]+)?;base64,(.+)$/is
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+}
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
+
+type ChatMessageLike = { role: string; content?: unknown; tool_call_id?: string | null }
+
+/**
+ * `startToolFollowup` gains an optional `attachments` field alongside the channel
+ * work; the intersection keeps this router compiling against either signature.
+ */
+type ToolFollowupOptions = Parameters<OpenAIChannel['startToolFollowup']>[0] & {
+  attachments?: IncomingAttachment[]
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
 
 function openaiError(message: string, code?: string) {
   return {
@@ -33,16 +57,172 @@ function firstSystemText(messages: Array<{ role: string; content?: unknown }>): 
   return sys ? extractTextFromContent(sys.content) : ''
 }
 
-function trailingToolMessages(
-  messages: Array<{ role: string; content?: unknown; tool_call_id?: string | null }>,
-): Array<{ role: string; content?: unknown; tool_call_id?: string | null }> {
-  const out: Array<{ role: string; content?: unknown; tool_call_id?: string | null }> = []
+function trailingToolMessages(messages: ChatMessageLike[]): ChatMessageLike[] {
+  const out: ChatMessageLike[] = []
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i]
     if (!m || m.role !== 'tool') break
     out.push(m)
   }
   return out.reverse()
+}
+
+function lastUserMessage(messages: ChatMessageLike[]): ChatMessageLike | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i]
+    if (m && m.role === 'user') return m
+  }
+  return null
+}
+
+/** Collect assistant `tool_calls[].id` and tool `tool_call_id` values across the history. */
+function toolCallIdsFromMessages(messages: ChatMessageLike[]): Set<string> {
+  const ids = new Set<string>()
+  for (const item of messages) {
+    const callId = String(item.tool_call_id ?? '').trim()
+    if (callId) ids.add(callId)
+    const rawCalls = (item as { tool_calls?: unknown }).tool_calls
+    if (!Array.isArray(rawCalls)) continue
+    for (const call of rawCalls) {
+      if (!isRecord(call)) continue
+      const found = String(call['id'] ?? '').trim()
+      if (found) ids.add(found)
+    }
+  }
+  return ids
+}
+
+function imageUrlFromBlock(block: Record<string, unknown>): string | null {
+  const blockType = String(block['type'] ?? '')
+  if (blockType === 'image_url') {
+    const imageUrl = block['image_url']
+    if (typeof imageUrl === 'string') return imageUrl.trim() || null
+    if (isRecord(imageUrl)) {
+      const url = String(imageUrl['url'] ?? '').trim()
+      return url || null
+    }
+    return null
+  }
+  if (blockType === 'image') {
+    const source = block['source']
+    if (!isRecord(source) || source['type'] !== 'base64') return null
+    const mediaType = String(source['media_type'] ?? '')
+      .trim()
+      .toLowerCase()
+    const data = String(source['data'] ?? '').replace(/\s+/g, '')
+    if (!mediaType || !data) return null
+    return `data:${mediaType};base64,${data}`
+  }
+  return null
+}
+
+function imageAttachmentFromUrl(url: string, index: number): IncomingAttachment {
+  const match = IMAGE_DATA_URL_RE.exec(url.trim())
+  if (!match) throw new Error(tr('api.openai.image_data_url_required'))
+  const mediaType = match[1]!.toLowerCase()
+  const extension = IMAGE_EXTENSIONS[mediaType]
+  if (!extension) {
+    throw new Error(tr('api.openai.image_unsupported_media', { media_type: mediaType }))
+  }
+  const encoded = match[2]!.replace(/\s+/g, '')
+  if (encoded.length % 4 !== 0 || !STRICT_BASE64_RE.test(encoded)) {
+    throw new Error(tr('api.openai.image_invalid_data'))
+  }
+  const raw = Buffer.from(encoded, 'base64')
+  if (raw.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error(
+      tr('api.attachment.too_large', {
+        name: `image-${index}`,
+        size: raw.byteLength,
+        limit: MAX_IMAGE_BYTES,
+      }),
+    )
+  }
+  const filename = `image-${index}${extension}`
+  return {
+    filename,
+    media_type: mediaType,
+    saved_path: `inline://${filename}`,
+    data: encoded,
+  }
+}
+
+/** Parse data-URL images from OpenAI-style messages (user or tool), like Python `image_attachments_from_messages`. */
+export function imageAttachmentsFromMessages(
+  messages: ChatMessageLike[],
+  startIndex = 1,
+): IncomingAttachment[] {
+  const attachments: IncomingAttachment[] = []
+  const push = (url: string) => {
+    attachments.push(imageAttachmentFromUrl(url, startIndex + attachments.length))
+    if (attachments.length > MAX_IMAGE_COUNT) {
+      throw new Error(tr('api.attachment.count_exceeded', { limit: MAX_IMAGE_COUNT }))
+    }
+  }
+  for (const message of messages) {
+    const content = message.content
+    if (typeof content === 'string') {
+      if (content.trim().toLowerCase().startsWith('data:image/')) push(content)
+      continue
+    }
+    if (!Array.isArray(content)) continue
+    for (const block of content) {
+      if (!isRecord(block)) continue
+      const imageUrl = imageUrlFromBlock(block)
+      if (imageUrl !== null) push(imageUrl)
+    }
+  }
+  return attachments
+}
+
+function isImageUserFollowup(messages: ChatMessageLike[], pending: OpenAITurn | null): boolean {
+  if (!pending || messages.length === 0) return false
+  const last = messages[messages.length - 1]!
+  if (last.role !== 'user') return false
+  const pendingIds = new Set(pending.pendingCalls.map((call) => call.id))
+  if (pendingIds.size === 0) return false
+  const historyIds = toolCallIdsFromMessages(messages)
+  if (![...pendingIds].some((id) => historyIds.has(id))) return false
+  return imageAttachmentsFromMessages([last]).length > 0
+}
+
+function toolResults(messages: ChatMessageLike[]): Record<string, string> {
+  const results: Record<string, string> = {}
+  for (const item of trailingToolMessages(messages)) {
+    const callId = String(item.tool_call_id ?? '').trim()
+    if (!callId) continue
+    results[callId] = extractTextFromContent(item.content)
+  }
+  if (Object.keys(results).length === 0) {
+    throw new Error(tr('api.openai.tool_results_missing'))
+  }
+  return results
+}
+
+function followupResults(
+  messages: ChatMessageLike[],
+  pending: OpenAITurn | null,
+): { results: Record<string, string>; attachments: IncomingAttachment[] } {
+  const last = messages[messages.length - 1]
+  if (last && last.role === 'tool') {
+    const trailing = trailingToolMessages(messages)
+    return {
+      results: toolResults(trailing),
+      attachments: imageAttachmentsFromMessages(trailing),
+    }
+  }
+  if (!pending) throw new Error(tr('api.openai.tool_followup_unexpected'))
+  const lastUser = lastUserMessage(messages)
+  const text = lastUser ? extractTextFromContent(lastUser.content) : ''
+  const results: Record<string, string> = {}
+  for (const call of pending.pendingCalls) results[call.id] = text
+  if (Object.keys(results).length === 0) {
+    throw new Error(tr('api.openai.tool_results_missing'))
+  }
+  return {
+    results,
+    attachments: lastUser ? imageAttachmentsFromMessages([lastUser]) : [],
+  }
 }
 
 function completionBody(model: string, completion: OpenAICompletion) {
@@ -212,26 +392,23 @@ export function createOpenAICompatRouter(options: {
 
     const lastMsg = req.messages.at(-1)
     const isToolFollowup = lastMsg?.role === 'tool'
+    const pendingTurn = channel.sessions.pendingToolTurn(auth.participantId, convId)
+    // An image sent as a user message while client tools are still pending is
+    // the client's answer to those tool calls, not a new turn.
+    const imageUserFollowup = isImageUserFollowup(req.messages, pendingTurn)
 
     let turn: OpenAITurn
     try {
-      if (isToolFollowup) {
-        const results: Record<string, string> = {}
-        for (const item of trailingToolMessages(req.messages)) {
-          const callId = (item.tool_call_id ?? '').trim()
-          if (callId) {
-            results[callId] = extractTextFromContent(item.content)
-          }
-        }
-        if (Object.keys(results).length === 0) {
-          return c.json(openaiError(tr('api.openai.tool_results_missing')), 400)
-        }
-        turn = await channel.startToolFollowup({
+      if (isToolFollowup || imageUserFollowup) {
+        const followup = followupResults(req.messages, pendingTurn)
+        const followupOptions: ToolFollowupOptions = {
           participantId: auth.participantId,
           conversationId: convId,
-          results,
+          results: followup.results,
           stream: req.stream,
-        })
+          attachments: followup.attachments,
+        }
+        turn = await channel.startToolFollowup(followupOptions)
       } else {
         const userText = extractTurnUserText(req.messages)
         const attachments = extractTurnUserImages(req.messages)
@@ -272,6 +449,8 @@ export function createOpenAICompatRouter(options: {
     const completionId = `chatcmpl-${randomBytes(8).toString('hex')}`
     const created = Math.floor(Date.now() / 1000)
 
+    // Disable proxy buffering (nginx `X-Accel-Buffering`) so chunks reach the client as written.
+    c.header('X-Accel-Buffering', 'no')
     return streamSSE(c, async (stream) => {
       let roleSent = false
       try {
