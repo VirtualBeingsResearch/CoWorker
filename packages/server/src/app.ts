@@ -79,6 +79,24 @@ import {
 } from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
+/** How long a model-authored `/profile` readme stays fresh (Python `_PROFILE_README_INTERVAL`). */
+const PROFILE_README_INTERVAL_DAYS = 14
+const PROFILE_README_INTERVAL_MS = PROFILE_README_INTERVAL_DAYS * 24 * 60 * 60 * 1000
+const PROFILE_README_MAX_CHARS = 200
+
+/** Read the model-authored profile readme and decide whether it is due for a refresh. */
+function readProfileReadme(readmePath: string): { readme: string | null; needsUpdate: boolean } {
+  try {
+    const stats = statSync(readmePath)
+    const text = readFileSync(readmePath, 'utf8').trim()
+    return {
+      readme: text || null,
+      needsUpdate: !text || Date.now() - stats.mtimeMs >= PROFILE_README_INTERVAL_MS,
+    }
+  } catch {
+    return { readme: null, needsUpdate: true }
+  }
+}
 
 /**
  * Whether a request was dispatched by the end-to-end encrypted Relay client.
@@ -204,6 +222,7 @@ export function createApp(options: ServerAppOptions): Hono {
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
+  let profileReadmeLastRemindedAt: number | null = null
 
   // Until the first model connection is configured, every route outside the setup
   // allow-list redirects to the console (Python `set_setup_required` is unconditional).
@@ -343,14 +362,34 @@ export function createApp(options: ServerAppOptions): Hono {
     const ident = new Identity(identityDir)
     ident.load()
     const readmePath = path.join(identityDir, 'profile.md')
-    let readme: string | null = null
-    if (existsSync(readmePath)) {
-      try {
-        readme = readFileSync(readmePath, 'utf8').trim() || null
-      } catch {
-        readme = null
-      }
+    const { readme, needsUpdate: readmeNeedsUpdate } = readProfileReadme(readmePath)
+
+    // The identity page loads this endpoint right away. During first-run setup
+    // there is no model to write the profile, so only remind an instance that
+    // has already run at least one cycle, at most once per interval.
+    const now = Date.now()
+    const reminderDue =
+      profileReadmeLastRemindedAt === null ||
+      now - profileReadmeLastRemindedAt >= PROFILE_README_INTERVAL_MS
+    if (
+      !runtime.state.setup_mode &&
+      runtime.state.cycle_count > 0 &&
+      readmeNeedsUpdate &&
+      reminderDue
+    ) {
+      runtime.enqueue({
+        sender_id: 'system',
+        content: tr('notification.profile_reminder', {
+          path: readmePath.split(path.sep).join('/'),
+          max_chars: PROFILE_README_MAX_CHARS,
+          days: PROFILE_README_INTERVAL_DAYS,
+        }),
+        conversation_id: null,
+        source: 'system',
+      })
+      profileReadmeLastRemindedAt = now
     }
+
     const earliestLogTs =
       interactionLogStore.earliestTimestamp() ?? runtime.shortTerm.earliestTimestamp
     const resolvedName = (ident.name || runtime.identity.name || '').trim() || null
