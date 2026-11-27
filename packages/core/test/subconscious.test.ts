@@ -133,8 +133,8 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
     brain.registerProvider(
       new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
         bubbleCallCount += 1
-        // Verify sleep is intercepted out of schema
-        expect(req.tools?.some((t) => t.name === 'sleep')).toBe(false)
+        // Intercepts act on execution only (Python parity): sleep stays visible to the bubble.
+        expect(req.tools?.some((t) => t.name === 'sleep')).toBe(true)
         if (bubbleCallCount === 1) {
           return {
             content: '',
@@ -333,7 +333,8 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
             (m.content.includes('Summarize ') || m.content.includes('Meta ')),
         )
         if (inMode) {
-          expect(req.tools.some((t) => t.name === 'write_file')).toBe(false)
+          // Intercepts act on execution only (Python parity): write_file stays visible here.
+          expect(req.tools.some((t) => t.name === 'write_file')).toBe(true)
           return {
             content: '',
             toolCalls: [

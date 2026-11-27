@@ -1,4 +1,5 @@
 import type { ContentBlock } from '@coworker/contracts'
+import { tr } from '@coworker/i18n'
 import { localizeToolDefinition } from './schema.js'
 
 /**
@@ -45,6 +46,38 @@ export interface Tool {
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
 }
 
+/**
+ * Raised when one or more tools cannot be registered. Every issue found in the
+ * batch is reported and nothing is committed (mirrors Python's `RegistrationError`).
+ * The text is developer-facing wiring diagnostics, not model-visible output.
+ */
+export class ToolRegistrationError extends Error {
+  readonly subject: string
+  readonly issues: readonly string[]
+
+  constructor(subject: string, issues: readonly string[]) {
+    const list = [...issues]
+    super(
+      `${subject} registration failed with ${list.length} ${
+        list.length === 1 ? 'issue' : 'issues'
+      }:\n${list.map((issue) => `  - ${issue}`).join('\n')}`,
+    )
+    this.name = 'ToolRegistrationError'
+    this.subject = subject
+    this.issues = list
+  }
+}
+
+function isToolLike(value: unknown): value is Tool {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<Tool>
+  return (
+    typeof candidate.definition === 'object' &&
+    candidate.definition !== null &&
+    typeof candidate.execute === 'function'
+  )
+}
+
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>()
   private readonly intercepts = new Map<string, string>()
@@ -58,18 +91,30 @@ export class ToolRegistry {
   }
 
   register(tool: Tool): void {
-    this.tools.set(tool.definition.name, tool)
+    this.commit(this.validatedEntries([tool], 'tool'))
+  }
+
+  /** Registers several tools atomically: a problem in any of them registers none. */
+  registerMany(tools: Iterable<Tool>): void {
+    this.commit(this.validatedEntries([...tools], 'tool batch'))
   }
 
   get(name: string): Tool | undefined {
     return this.tools.get(name)
   }
 
+  /**
+   * Schemas offered to the model, with descriptions localized from the
+   * `tool_schema` catalog of the active locale.
+   *
+   * Intercepts do not hide tools: like Python's `registry.get_schemas`, an
+   * intercepted tool stays visible and only its execution is blocked (with the
+   * intercept reason returned to the model).
+   */
   definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
     const modelHasVision = options?.modelHasVision ?? true
     return [...this.tools.values()]
       .filter((t) => {
-        if (this.intercepts.has(t.definition.name)) return false
         if (t.textModelOnly && modelHasVision) return false
         if (t.visionModelOnly && !modelHasVision) return false
         return true
@@ -77,15 +122,29 @@ export class ToolRegistry {
       .map((t) => localizeToolDefinition(t.definition))
   }
 
+  /**
+   * Returns a scoped view sharing this registry's tool instances. Same-named
+   * `replacements` take the place of the inherited tools (extra replacements are
+   * added). The view inherits this registry's intercepts; `options.intercepts` are
+   * merged on top.
+   */
   scoped(
     options: { replacements?: Tool[]; intercepts?: Record<string, string> } = {},
   ): ToolRegistry {
-    const view = new ToolRegistry(options.intercepts)
+    const view = new ToolRegistry(Object.fromEntries(this.intercepts))
     for (const tool of this.tools.values()) {
-      view.register(tool)
+      view.tools.set(tool.definition.name, tool)
     }
-    for (const replacement of options.replacements ?? []) {
-      view.register(replacement)
+    for (const [name, reason] of Object.entries(options.intercepts ?? {})) {
+      view.intercepts.set(name, reason)
+    }
+    for (const [name, tool] of this.validatedEntries(
+      options.replacements ?? [],
+      'tool replacements',
+      // Replacing an inherited tool of the same name is the point of `scoped()`.
+      true,
+    )) {
+      view.tools.set(name, tool)
     }
     return view
   }
@@ -108,7 +167,7 @@ export class ToolRegistry {
     if (!tool) {
       return {
         tool_call_id: toolCallId,
-        content: `Unknown tool: ${name}`,
+        content: tr('tools.framework.unknown', { name }),
         is_error: true,
       }
     }
@@ -129,9 +188,68 @@ export class ToolRegistry {
       }
       return {
         tool_call_id: toolCallId,
-        content: err instanceof Error ? err.message : String(err),
+        content: tr('tools.framework.execution_error', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
         is_error: true,
       }
+    }
+  }
+
+  /**
+   * Validates a batch of tools and returns `(name, tool)` pairs without touching
+   * the registry: names must be non-empty strings without surrounding whitespace
+   * and must be unique within the batch. Unless `allowExisting` is set, a name
+   * that is already registered is reported as well.
+   */
+  private validatedEntries(
+    tools: Tool[],
+    subject: string,
+    allowExisting = false,
+  ): Array<[string, Tool]> {
+    const issues: string[] = []
+    const entries: Array<[string, Tool]> = []
+    const pendingNames = new Map<string, number>()
+    tools.forEach((tool, idx) => {
+      const index = idx + 1
+      const label = `item ${index}`
+      if (!isToolLike(tool)) {
+        issues.push(`${label} must be a Tool with a definition and an execute() function`)
+        return
+      }
+      const name = tool.definition.name
+      if (typeof name !== 'string') {
+        issues.push(`${label} name must be a string`)
+        return
+      }
+      if (!name.trim()) {
+        issues.push(`${label} name is required`)
+        return
+      }
+      if (name !== name.trim()) {
+        issues.push(`${label} name must not have surrounding whitespace`)
+        return
+      }
+      if (!allowExisting && this.tools.has(name)) {
+        issues.push(`${label} name '${name}' is already registered`)
+      }
+      const firstIndex = pendingNames.get(name)
+      if (firstIndex !== undefined) {
+        issues.push(`${label} name '${name}' duplicates item ${firstIndex}`)
+      } else {
+        pendingNames.set(name, index)
+      }
+      entries.push([name, tool])
+    })
+    if (issues.length > 0) {
+      throw new ToolRegistrationError(subject, issues)
+    }
+    return entries
+  }
+
+  private commit(entries: Array<[string, Tool]>): void {
+    for (const [name, tool] of entries) {
+      this.tools.set(name, tool)
     }
   }
 }
