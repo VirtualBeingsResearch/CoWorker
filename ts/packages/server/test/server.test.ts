@@ -29,6 +29,7 @@ import {
   loadConfig,
   MockLLMProvider,
   RelayClient,
+  ShortTermMemory,
   SystemPromptBuilder,
   ToolRegistry,
   TunnelManager,
@@ -43,6 +44,7 @@ import {
   performInPlaceRestart,
   resolveRestartStrategy,
   runCliValidationCheck,
+  runConfigCheck,
   runTeardownStep,
   StreamChannelAdapter,
   StreamHub,
@@ -1782,7 +1784,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const distCli = path.resolve(process.cwd(), 'packages/server/dist/cli.js')
     if (existsSync(distCli)) {
-      const checkRes = await runCliValidationCheck(distCli)
+      const checkRes = await runCliValidationCheck(distCli, { COWORKER_DATA_DIR: tmp })
       expect(checkRes.ok).toBe(true)
     }
   })
@@ -2597,5 +2599,141 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
         tmp,
       ),
     ).toThrow(/5/)
+  })
+
+  it('keeps --check read-only so passive_mode resumes immediately after restart_self without consuming pending recovery or env_snapshot', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-passive-restart-'))
+    const prevMockEnv = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    cleanups.push(async () => {
+      if (prevMockEnv === undefined) {
+        delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      } else {
+        process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMockEnv
+      }
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    mkdirSync(path.join(tmp, 'memory'), { recursive: true })
+    writeFileSync(
+      path.join(tmp, 'admin_config.json'),
+      JSON.stringify({ agent: { passive_mode: true } }, null, 2),
+      'utf8',
+    )
+    const initialEnvSnap = JSON.stringify(
+      {
+        runtime_version: process.version,
+        runtime_executable: process.execPath,
+        os: `${os.type()} ${os.release()}`,
+        machine: os.arch(),
+        cwd: process.cwd(),
+        git_commit: '0000000',
+        runtime_locale: 'zh-CN',
+      },
+      null,
+      2,
+    )
+    const envSnapPath = path.join(tmp, 'memory', 'env_snapshot.json')
+    writeFileSync(envSnapPath, initialEnvSnap, 'utf8')
+
+    const stmDbPath = path.join(tmp, 'memory', 'short_term.sqlite')
+    const seedStm = new ShortTermMemory(stmDbPath)
+    seedStm.append({ role: 'user', content: '请重启并在重启后继续报告结果', source: 'weixin' })
+    seedStm.append({
+      role: 'assistant',
+      content: '',
+      stop_reason: 'tool_use',
+      tool_calls: [
+        {
+          id: 'call_restart_1',
+          type: 'function',
+          function: { name: 'restart_self', arguments: '{}' },
+        },
+      ],
+    })
+    seedStm.close()
+
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    const cfg = loadConfig({
+      COWORKER_DATA_DIR: tmp,
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+    })
+
+    const inProcCheck = runConfigCheck(cfg)
+    expect(inProcCheck.profile).toBe('desktop')
+    expect(inProcCheck.providers).toContain('mock')
+
+    const distCli = path.resolve(process.cwd(), 'packages/server/dist/cli.js')
+    if (existsSync(distCli)) {
+      const checkRes = await runCliValidationCheck(distCli, {
+        COWORKER_DATA_DIR: tmp,
+        COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      })
+      expect(checkRes.ok).toBe(true)
+    }
+
+    // Preflight --check must leave short_term.sqlite, interactions.jsonl, and env_snapshot.json untouched
+    const inspectAfterCheck = new ShortTermMemory(stmDbPath)
+    expect(inspectAfterCheck.all()).toHaveLength(2)
+    expect(inspectAfterCheck.all().at(-1)?.role).toBe('assistant')
+    inspectAfterCheck.close()
+    expect(existsSync(path.join(tmp, 'logs', 'interactions.jsonl'))).toBe(false)
+    expect(readFileSync(envSnapPath, 'utf8')).toBe(initialEnvSnap)
+
+    // Real restarted worker picks up the dangling restart_self tool call and resumes immediately in passive_mode
+    const rt1 = await createRuntimeFromConfig(cfg, { startupReason: 'restart' })
+    try {
+      expect(rt1.runtime.recoveredFromRestartTool).toBe(true)
+      expect(rt1.runtime.startupReason).toBe('restart')
+      expect(rt1.runtime.state.passive_mode).toBe(true)
+
+      const ilogText = readFileSync(path.join(tmp, 'logs', 'interactions.jsonl'), 'utf8')
+      expect(ilogText).toContain('"type":"tool_result"')
+      expect(ilogText).toContain('"id":"call_restart_1"')
+      expect(ilogText).toContain('"name":"restart_self"')
+
+      let thinkCalls1 = 0
+      rt1.runtime.brain.upsertProvider(
+        new MockLLMProvider('mock', 'mock-model', () => {
+          thinkCalls1 += 1
+          return '已重启完成，继续处理当前任务。'
+        }),
+      )
+
+      rt1.runtime.startLoop()
+      for (let i = 0; i < 80 && thinkCalls1 < 1; i += 1) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(thinkCalls1).toBeGreaterThanOrEqual(1)
+    } finally {
+      await rt1.runtime.stopLoop()
+      await rt1.close()
+    }
+
+    // Subsequent admin/cold restart with no pending restart_self stays asleep in passive_mode
+    const rt2 = await createRuntimeFromConfig(cfg, { startupReason: 'restart' })
+    try {
+      expect(rt2.runtime.recoveredFromRestartTool).toBe(false)
+      expect(rt2.runtime.state.passive_mode).toBe(true)
+
+      let thinkCalls2 = 0
+      rt2.runtime.brain.upsertProvider(
+        new MockLLMProvider('mock', 'mock-model', () => {
+          thinkCalls2 += 1
+          return 'unexpected wake'
+        }),
+      )
+
+      rt2.runtime.startLoop()
+      for (let i = 0; i < 40 && !rt2.runtime.state.is_sleeping; i += 1) {
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      await new Promise((r) => setTimeout(r, 100))
+      expect(rt2.runtime.state.is_sleeping).toBe(true)
+      expect(thinkCalls2).toBe(0)
+    } finally {
+      await rt2.runtime.stopLoop()
+      await rt2.close()
+    }
   })
 })

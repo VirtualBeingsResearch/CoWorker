@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,103 +100,12 @@ function asRec(val: unknown): Record<string, unknown> {
     : {}
 }
 
-export async function createRuntimeFromConfig(
+function createConfiguredBrain(
   config: RuntimeConfig,
-  cliOverrides: {
-    cliHost?: string
-    cliPort?: number
-    startupReason?: 'start' | 'restart'
-    validateBeforeRestart?: () => Promise<RestartCheckResult>
-    onRestartRequested?: () => void
-  } = {},
-): Promise<{
-  runtime: AgentRuntime
-  inheritedConfig: RuntimeConfig
-  tokens: CommunicationTokenRegistry
-  channels: ChannelRegistry
-  progressCoordinator: ChannelProgressCoordinator
-  openaiChannel: OpenAIChannel
-  telegramManager: TelegramChannelManager
-  wecomManager: WeComChannelManager
-  weixinManager: WeixinChannelManager
-  streamHub: StreamHub
-  alarms: AlarmStore
-  bubbles: BubbleManager
-  subconscious: SubconsciousScheduler
-  browserSessions: BrowserSessionStore
-  relayClient: RelayClient
-  tunnelManager: TunnelManager
-  auditStore: AdminAuditStore
-  trafficStore: ChannelTrafficStore
-  interactionLogStore: InteractionLogStore
-  eventCollector: RuntimeEventCollector
-  workspaceRoot: string
-  adminToken: string
-  effectiveApi: { host: string; port: number; corsOrigins: string[] }
-  resolvedDirs: {
-    identityDir: string
-    skillsDir: string
-    palacesDir: string
-    subconsciousDir: string
-    logsDir: string
-  }
-  startChannels: () => Promise<void>
-  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
-  onBubbleThinkingChange: (thinking: boolean) => void
-  close: () => Promise<void>
-}> {
-  const inheritedConfig = structuredClone(config)
-  const { overrides, effective } = buildEffectiveConfig(config, '')
-  const effI18n = asRec(effective['i18n'])
-  const effLlm = asRec(effective['llm'])
-  const effMemory = asRec(effective['memory'])
-  const effAgent = asRec(effective['agent'])
-  const effApi = asRec(effective['api'])
-  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
-  const effWeixin = asRec(effective['weixin'])
-  const effTelegram = asRec(effective['telegram'])
-  const effDesktopUpdates = asRec(effective['desktop_updates'])
-  const effAdmin = asRec(effective['admin'])
-  const effChannelAccess = asRec(effective['channel_access'])
-  const effRelay = asRec(effective['relay'])
-  const effTunnel = asRec(effective['tunnel'])
-
-  if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
-  if (typeof effRelay['url'] === 'string') config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
-  if (typeof effRelay['instance_id'] === 'string') config.relay.instanceId = effRelay['instance_id'].trim()
-  if (typeof effRelay['instance_private_key'] === 'string') {
-    config.relay.instancePrivateKey = effRelay['instance_private_key'].trim()
-  }
-  if (typeof effRelay['relay_public_key'] === 'string') {
-    config.relay.relayPublicKey = effRelay['relay_public_key'].trim()
-  }
-  if (typeof effRelay['auth_epoch'] === 'number' && Number.isInteger(effRelay['auth_epoch'])) {
-    config.relay.authEpoch = effRelay['auth_epoch']
-  }
-
-  const effTunnelMode = String(effTunnel['mode'] ?? '').trim().toLowerCase()
-  if (effTunnelMode === 'off' || effTunnelMode === 'quick' || effTunnelMode === 'named') {
-    config.tunnel.mode = effTunnelMode
-  }
-  if (typeof effTunnel['token'] === 'string') config.tunnel.token = effTunnel['token'].trim()
-  if (typeof effTunnel['public_url'] === 'string') {
-    config.tunnel.publicUrl = effTunnel['public_url'].trim().replace(/\/+$/, '')
-  }
-  const effTunnelProto = String(effTunnel['protocol'] ?? '').trim().toLowerCase()
-  if (effTunnelProto === 'auto' || effTunnelProto === 'http2' || effTunnelProto === 'quic') {
-    config.tunnel.protocol = effTunnelProto
-  }
-  if (typeof effTunnel['binary'] === 'string') config.tunnel.binary = effTunnel['binary'].trim()
-  if (Array.isArray(effTunnel['quick_allowed_emails'])) {
-    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails'].map((x) => String(x).trim()).filter(Boolean)
-  }
-
-  const effectiveLocale =
-    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
-      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
-      : config.locale
-  configureLocale(effectiveLocale)
-
+  effLlm: Record<string, unknown>,
+  effMemory: Record<string, unknown>,
+  effAgent: Record<string, unknown>,
+): Brain {
   const messageTimePrefix =
     typeof effAgent['message_time_prefix'] === 'boolean'
       ? effAgent['message_time_prefix']
@@ -326,6 +236,161 @@ export async function createRuntimeFromConfig(
       brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
     }
   }
+
+  return brain
+}
+
+/**
+ * Strictly read-only preflight check matching Python `--check` (`application.py:_run_check`):
+ * validates effective config, locale, providers/model selection, and optional identity
+ * without opening mutable SQLite/short-term stores, writing `env_snapshot.json`, or consuming
+ * pending `restart_self` / `sleep` tool recovery.
+ */
+export function runConfigCheck(config: RuntimeConfig): {
+  profile: string
+  storeName: string
+  embedderName: string
+  providers: string[]
+} {
+  const { effective } = buildEffectiveConfig(config, '')
+  const effI18n = asRec(effective['i18n'])
+  const effLlm = asRec(effective['llm'])
+  const effMemory = asRec(effective['memory'])
+  const effAgent = asRec(effective['agent'])
+
+  const effectiveLocale =
+    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
+      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
+      : config.locale
+  configureLocale(effectiveLocale)
+
+  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
+
+  const memoryBackend = String(effMemory['backend'] || config.memory.backend).trim().toLowerCase()
+  const storeName =
+    memoryBackend === 'file' || config.memory.store === 'file'
+      ? 'file'
+      : config.memory.store === 'chroma'
+        ? 'chroma'
+        : 'sqlite'
+  const embedderName =
+    config.memory.embedder === 'openai_compat' && config.memory.embedBaseUrl
+      ? 'openai_compat'
+      : 'noop'
+
+  const identityDir =
+    String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
+  if (existsSync(identityDir)) {
+    const identity = new Identity(identityDir)
+    identity.load()
+  }
+
+  return {
+    profile: config.profile,
+    storeName,
+    embedderName,
+    providers: brain.listProviders(),
+  }
+}
+
+export async function createRuntimeFromConfig(
+  config: RuntimeConfig,
+  cliOverrides: {
+    cliHost?: string
+    cliPort?: number
+    startupReason?: 'start' | 'restart'
+    validateBeforeRestart?: () => Promise<RestartCheckResult>
+    onRestartRequested?: () => void
+  } = {},
+): Promise<{
+  runtime: AgentRuntime
+  inheritedConfig: RuntimeConfig
+  tokens: CommunicationTokenRegistry
+  channels: ChannelRegistry
+  progressCoordinator: ChannelProgressCoordinator
+  openaiChannel: OpenAIChannel
+  telegramManager: TelegramChannelManager
+  wecomManager: WeComChannelManager
+  weixinManager: WeixinChannelManager
+  streamHub: StreamHub
+  alarms: AlarmStore
+  bubbles: BubbleManager
+  subconscious: SubconsciousScheduler
+  browserSessions: BrowserSessionStore
+  relayClient: RelayClient
+  tunnelManager: TunnelManager
+  auditStore: AdminAuditStore
+  trafficStore: ChannelTrafficStore
+  interactionLogStore: InteractionLogStore
+  eventCollector: RuntimeEventCollector
+  workspaceRoot: string
+  adminToken: string
+  effectiveApi: { host: string; port: number; corsOrigins: string[] }
+  resolvedDirs: {
+    identityDir: string
+    skillsDir: string
+    palacesDir: string
+    subconsciousDir: string
+    logsDir: string
+  }
+  startChannels: () => Promise<void>
+  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
+  onBubbleThinkingChange: (thinking: boolean) => void
+  close: () => Promise<void>
+}> {
+  const inheritedConfig = structuredClone(config)
+  const { overrides, effective } = buildEffectiveConfig(config, '')
+  const effI18n = asRec(effective['i18n'])
+  const effLlm = asRec(effective['llm'])
+  const effMemory = asRec(effective['memory'])
+  const effAgent = asRec(effective['agent'])
+  const effApi = asRec(effective['api'])
+  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
+  const effWeixin = asRec(effective['weixin'])
+  const effTelegram = asRec(effective['telegram'])
+  const effDesktopUpdates = asRec(effective['desktop_updates'])
+  const effAdmin = asRec(effective['admin'])
+  const effChannelAccess = asRec(effective['channel_access'])
+  const effRelay = asRec(effective['relay'])
+  const effTunnel = asRec(effective['tunnel'])
+
+  if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
+  if (typeof effRelay['url'] === 'string') config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
+  if (typeof effRelay['instance_id'] === 'string') config.relay.instanceId = effRelay['instance_id'].trim()
+  if (typeof effRelay['instance_private_key'] === 'string') {
+    config.relay.instancePrivateKey = effRelay['instance_private_key'].trim()
+  }
+  if (typeof effRelay['relay_public_key'] === 'string') {
+    config.relay.relayPublicKey = effRelay['relay_public_key'].trim()
+  }
+  if (typeof effRelay['auth_epoch'] === 'number' && Number.isInteger(effRelay['auth_epoch'])) {
+    config.relay.authEpoch = effRelay['auth_epoch']
+  }
+
+  const effTunnelMode = String(effTunnel['mode'] ?? '').trim().toLowerCase()
+  if (effTunnelMode === 'off' || effTunnelMode === 'quick' || effTunnelMode === 'named') {
+    config.tunnel.mode = effTunnelMode
+  }
+  if (typeof effTunnel['token'] === 'string') config.tunnel.token = effTunnel['token'].trim()
+  if (typeof effTunnel['public_url'] === 'string') {
+    config.tunnel.publicUrl = effTunnel['public_url'].trim().replace(/\/+$/, '')
+  }
+  const effTunnelProto = String(effTunnel['protocol'] ?? '').trim().toLowerCase()
+  if (effTunnelProto === 'auto' || effTunnelProto === 'http2' || effTunnelProto === 'quic') {
+    config.tunnel.protocol = effTunnelProto
+  }
+  if (typeof effTunnel['binary'] === 'string') config.tunnel.binary = effTunnel['binary'].trim()
+  if (Array.isArray(effTunnel['quick_allowed_emails'])) {
+    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails'].map((x) => String(x).trim()).filter(Boolean)
+  }
+
+  const effectiveLocale =
+    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
+      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
+      : config.locale
+  configureLocale(effectiveLocale)
+
+  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
 
   const memoryBackend = String(effMemory['backend'] || config.memory.backend).trim().toLowerCase()
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
@@ -1054,13 +1119,16 @@ export function performInPlaceRestart(
   replacement.unref()
 }
 
-export async function runCliValidationCheck(entryPath = CLI_ENTRY_PATH): Promise<RestartCheckResult> {
+export async function runCliValidationCheck(
+  entryPath = CLI_ENTRY_PATH,
+  extraEnv?: NodeJS.ProcessEnv,
+): Promise<RestartCheckResult> {
   return await new Promise<RestartCheckResult>((resolve) => {
     execFile(
       process.execPath,
       [...process.execArgv, entryPath, '--check'],
       {
-        env: { ...process.env, [WORKER_ENV]: 'descendant' },
+        env: { ...process.env, ...extraEnv, [WORKER_ENV]: 'descendant' },
         timeout: 30_000,
       },
       (err, stdout, stderr) => {
@@ -1179,6 +1247,14 @@ async function main(): Promise<void> {
     return
   }
 
+  if (checkOnly) {
+    const check = runConfigCheck(config)
+    console.log(
+      `[check] OK profile=${check.profile} store=${check.storeName} embedder=${check.embedderName} providers=${check.providers.join(',') || 'none'}`,
+    )
+    return
+  }
+
   const {
     runtime,
     inheritedConfig,
@@ -1213,14 +1289,6 @@ async function main(): Promise<void> {
     startupReason: envStartupReason,
     validateBeforeRestart: () => runCliValidationCheck(),
   })
-
-  if (checkOnly) {
-    console.log(
-      `[check] OK profile=${config.profile} store=${runtime.memory.storeName} embedder=${runtime.memory.embedderName} providers=${runtime.brain.listProviders().join(',') || 'none'}`,
-    )
-    await close()
-    return
-  }
 
   const app = createApp({
     config,
