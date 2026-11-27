@@ -58,6 +58,7 @@ export class OpenAITurn {
   private readonly eventQueue: OpenAIStreamEvent[] = []
   private readonly eventWaiters: Array<() => void> = []
   private readonly deadlineMs: number
+  private expectedClientCallCount = 0
   private promptTokens = 0
   private completionTokens = 0
 
@@ -83,8 +84,32 @@ export class OpenAITurn {
     return !this.completed && !this.closed
   }
 
+  /** Client calls the current agent batch still has to register before the turn is returned. */
+  get expectedClientCalls(): number {
+    return this.expectedClientCallCount
+  }
+
   get pendingCalls(): readonly ClientToolCall[] {
     return this.pendingClientCalls
+  }
+
+  /**
+   * Announce how many client calls one agent batch will register on this turn
+   * (Python `prepare_client_calls`). The turn is only returned once that many
+   * calls are registered, so a batch of `call_client_tool` is dispatched whole.
+   */
+  prepareClientCalls(count: number): void {
+    this.expectedClientCallCount = Math.max(0, Math.trunc(count))
+  }
+
+  /**
+   * One call of the announced batch could not be registered (unknown client
+   * tool, a native name). Stop waiting for it so the turn cannot hang.
+   */
+  abandonExpectedClientCall(): void {
+    if (this.expectedClientCallCount <= 0) return
+    this.expectedClientCallCount -= 1
+    if (this.pendingClientCalls.length >= this.expectedClientCallCount) this.flushToolCalls()
   }
 
   addUsage(inputTokens: number, outputTokens: number): void {
@@ -145,11 +170,19 @@ export class OpenAITurn {
       arguments: JSON.stringify(args),
     }
     this.pendingClientCalls.push(call)
+    // Hold the turn until the whole announced batch is registered.
+    if (
+      this.expectedClientCallCount > 0 &&
+      this.pendingClientCalls.length >= this.expectedClientCallCount
+    ) {
+      this.flushToolCalls()
+    }
     return call
   }
 
   flushToolCalls(): void {
     if (this.completed || this.closed || this.pendingClientCalls.length === 0) return
+    this.expectedClientCallCount = 0
     this.completed = true
     const calls = [...this.pendingClientCalls]
     this.resolveCompletion({
@@ -689,6 +722,27 @@ export class OpenAIChannel implements ChannelAdapter {
     }
   }
 
+  /**
+   * Announce a batch of client calls for one window (Python `prepare_client_tool_batch`).
+   *
+   * Without a window id the single in-flight turn of the participant is used;
+   * with zero or several candidates nothing is announced and calls keep the
+   * immediate-flush behavior.
+   */
+  prepareClientToolBatch(participantId: string, conversationId: string, count: number): void {
+    let resolved = conversationId.trim()
+    if (!resolved) {
+      const active = this.sessions.inFlightFor(participantId)
+      if (active.length === 1 && active[0]) {
+        resolved = active[0].conversationId
+      } else {
+        return
+      }
+    }
+    const turn = this.sessions.getActive(participantId, resolved)
+    if (turn?.inFlight) turn.prepareClientCalls(count)
+  }
+
   async awaitTurn(turn: OpenAITurn, signal?: AbortSignal): Promise<OpenAICompletion> {
     let timer: NodeJS.Timeout | null = null
     const onAbort = () => turn.expire()
@@ -705,25 +759,108 @@ export class OpenAIChannel implements ChannelAdapter {
   }
 }
 
+/** One tool call as the agent loop hands a batch to `prepareBatch`. */
+export interface BatchToolCallLike {
+  name: string
+  arguments?: Record<string, unknown>
+}
+
+/**
+ * A `Tool` that is told how many calls the agent loop is about to execute in
+ * one batch, before any of them runs (Python `Tool.prepare_batch`).
+ *
+ * It is a structural extension: the core `Tool` interface stays untouched and
+ * the hook is optional.
+ */
+export interface BatchAwareTool extends Tool {
+  prepareBatch?(calls: ReadonlyArray<BatchToolCallLike>): void
+}
+
+/**
+ * Offer a batch of tool calls to every tool in `tools` that defines
+ * `prepareBatch` (Python `ToolRegistry.prepare_batch`). Call it right before
+ * the batch is executed.
+ */
+export function prepareToolBatch(
+  tools: { get(name: string): unknown },
+  calls: ReadonlyArray<BatchToolCallLike>,
+): void {
+  const visited = new Set<string>()
+  for (const call of calls) {
+    if (visited.has(call.name)) continue
+    visited.add(call.name)
+    const tool = tools.get(call.name) as BatchAwareTool | undefined
+    tool?.prepareBatch?.(calls)
+  }
+}
+
+function clientToolBatchTargets(calls: ReadonlyArray<BatchToolCallLike>): Array<{
+  participantId: string
+  conversationId: string
+  count: number
+}> {
+  const targets = new Map<
+    string,
+    { participantId: string; conversationId: string; count: number }
+  >()
+  for (const call of calls) {
+    if (call.name !== 'call_client_tool') continue
+    const args = call.arguments ?? {}
+    const participantId = String(args['participant_id'] ?? '').trim()
+    const conversationId = String(args['conversation_id'] ?? '').trim()
+    const key = `${participantId}\0${conversationId}`
+    const target = targets.get(key)
+    if (target) {
+      target.count += 1
+    } else {
+      targets.set(key, { participantId, conversationId, count: 1 })
+    }
+  }
+  return [...targets.values()]
+}
+
 export function createClientTool(
   channel: OpenAIChannel,
   nativeToolNames: () => Set<string> = () => new Set(),
-): Tool {
+): BatchAwareTool {
   return {
-    definition: {
-      name: 'call_client_tool',
-      description:
-        '调用 OpenAI 兼容请求中客户端提供的工具。结果将在下一轮 HTTP 请求作为入站消息到达。',
-      parameters: {
-        type: 'object',
-        properties: {
-          participant_id: { type: 'string', description: 'OpenAI 通信对象 ID（openai:...）' },
-          conversation_id: { type: 'string', description: '会话窗口 ID' },
-          name: { type: 'string', description: '客户端工具名' },
-          arguments: { type: 'object', description: '工具参数对象' },
+    // A getter, like Python's `@property`: the schema follows the live locale.
+    get definition(): Tool['definition'] {
+      return {
+        name: 'call_client_tool',
+        description: tr('tool_schema.description.call_client_tool'),
+        parameters: {
+          type: 'object',
+          properties: {
+            participant_id: {
+              type: 'string',
+              description: tr('tool_schema.parameter.call_client_tool.participant_id'),
+            },
+            conversation_id: {
+              type: 'string',
+              description: tr('tool_schema.parameter.call_client_tool.conversation_id'),
+            },
+            name: {
+              type: 'string',
+              description: tr('tool_schema.parameter.call_client_tool.name'),
+            },
+            arguments: {
+              type: 'object',
+              description: tr('tool_schema.parameter.call_client_tool.arguments'),
+            },
+          },
+          required: ['participant_id', 'name'],
         },
-        required: ['participant_id', 'name'],
-      },
+      }
+    },
+    /**
+     * Tell each targeted window how many client calls this batch will register,
+     * so its HTTP turn is returned once with every call of the batch.
+     */
+    prepareBatch(calls) {
+      for (const target of clientToolBatchTargets(calls)) {
+        channel.prepareClientToolBatch(target.participantId, target.conversationId, target.count)
+      }
     },
     async execute(args) {
       const name = String(args['name'] ?? '').trim()
@@ -731,9 +868,6 @@ export function createClientTool(
       const participantId = String(args['participant_id'] ?? '').trim()
       if (!participantId.startsWith('openai:')) {
         throw new Error(tr('tool_result.client_tool.not_openai', { participant: participantId }))
-      }
-      if (nativeToolNames().has(name)) {
-        throw new Error(tr('tool_result.client_tool.native_name', { name }))
       }
       let conversationId =
         typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
@@ -757,8 +891,21 @@ export function createClientTool(
         !Array.isArray(args['arguments'])
           ? (args['arguments'] as Record<string, unknown>)
           : {}
-      const call = turn.registerClientCall(name, toolArgs)
-      turn.flushToolCalls()
+      let call: ClientToolCall
+      try {
+        if (nativeToolNames().has(name)) {
+          throw new Error(tr('tool_result.client_tool.native_name', { name }))
+        }
+        call = turn.registerClientCall(name, toolArgs)
+      } catch (err) {
+        // This call will not count towards the announced batch; the rest must
+        // not wait for it.
+        turn.abandonExpectedClientCall()
+        throw err
+      }
+      // Without a prepared batch (the caller is not wired to `prepareBatch`)
+      // the call is dispatched immediately, as before.
+      if (turn.expectedClientCalls <= 0) turn.flushToolCalls()
       return tr('tool_result.client_tool.dispatched', { name, call_id: call.id })
     },
   }
