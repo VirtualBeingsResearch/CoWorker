@@ -106,6 +106,8 @@ missing = "Task [{{id}}] not found"
 empty = "(task list is empty)"
 list_title = "{{count}} task(s):"
 unknown_details_mode = "Unknown details_update_mode: {{mode}}"
+invalid_status = "Invalid task status: {{status}}"
+description_required = "description must not be empty."
 
 [tool_result.pin]
 needs_id = "The pin action requires pin_id"

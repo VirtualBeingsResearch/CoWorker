@@ -106,6 +106,8 @@ missing = "未找到任务 [{{id}}]"
 empty = "（任务列表为空）"
 list_title = "共 {{count}} 个任务："
 unknown_details_mode = "未知 details_update_mode: {{mode}}"
+invalid_status = "非法的任务状态: {{status}}"
+description_required = "description 不能为空。"
 
 [tool_result.pin]
 needs_id = "pin 操作需要提供 pin_id"
