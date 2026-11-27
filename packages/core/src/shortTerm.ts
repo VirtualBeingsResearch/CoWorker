@@ -8,7 +8,10 @@ import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import {
   MemoryBlockTree,
   type MemoryTreeNode,
+  type MessageSummarizeFn,
   type SummarizeFn,
+  type SummaryResult,
+  type SummarizeOutcome,
   type TokenCountSource,
   cloneMemoryTreeNode,
   extractContentOutputTokens,
@@ -37,10 +40,109 @@ export interface ContextBudgetSnapshotLike {
   over_budget: boolean
 }
 
+/** Token usage of the summary calls made by one compression (`short_term.py:_CompressionUsage`). */
+export interface CompressionUsage {
+  summaryCalls: number
+  summaryTrackedCalls: number
+  inputTokens: number
+  outputTokens: number
+  reasoningTokens: number
+  reasoningTrackedCalls: number
+  cachedTokens: number
+}
+
+export function createCompressionUsage(): CompressionUsage {
+  return {
+    summaryCalls: 0,
+    summaryTrackedCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    reasoningTrackedCalls: 0,
+    cachedTokens: 0,
+  }
+}
+
+function tokenValue(value: unknown): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+}
+
+/** Adds one summary call to a compression's usage. */
+export function recordCompressionUsage(usage: CompressionUsage, result: SummaryResult): void {
+  usage.summaryCalls += 1
+  const callUsage = result.usage
+  if (!callUsage) return
+  if (
+    callUsage['input_tokens'] !== undefined ||
+    callUsage['output_tokens'] !== undefined ||
+    callUsage['cached_tokens'] !== undefined
+  ) {
+    usage.summaryTrackedCalls += 1
+  }
+  const outputTokens = tokenValue(callUsage['output_tokens'])
+  const reasoningTokens = tokenValue(callUsage['reasoning_tokens'])
+  usage.inputTokens += tokenValue(callUsage['input_tokens'])
+  usage.outputTokens += outputTokens
+  // Reasoning tokens are part of output tokens; never let the two contradict.
+  usage.reasoningTokens += Math.min(outputTokens, reasoningTokens)
+  if (callUsage['reasoning_tokens'] !== undefined) {
+    usage.reasoningTrackedCalls += 1
+  }
+  usage.cachedTokens += tokenValue(callUsage['cached_tokens'])
+}
+
+/** Log-field form of a compression's usage (`_CompressionUsage` → `log_memory_compression`). */
+export function compressionUsageFields(usage: CompressionUsage): {
+  summary_calls: number
+  summary_tracked_calls: number
+  summary_input_tokens: number
+  summary_output_tokens: number
+  summary_reasoning_tokens: number
+  summary_reasoning_tracked_calls: number
+  summary_content_output_tokens: number
+  summary_cached_tokens: number
+} {
+  return {
+    summary_calls: usage.summaryCalls,
+    summary_tracked_calls: usage.summaryTrackedCalls,
+    summary_input_tokens: usage.inputTokens,
+    summary_output_tokens: usage.outputTokens,
+    summary_reasoning_tokens: usage.reasoningTokens,
+    summary_reasoning_tracked_calls: usage.reasoningTrackedCalls,
+    summary_content_output_tokens: Math.max(0, usage.outputTokens - usage.reasoningTokens),
+    summary_cached_tokens: usage.cachedTokens,
+  }
+}
+
 export function estimateMessageTokens(msg: WireMessage): number {
   const contentTokens = estimateContentTokens(msg.content as string | unknown[])
   const toolTokens = msg.tool_calls ? estimateTextTokens(JSON.stringify(msg.tool_calls)) : 0
   return Math.max(1, contentTokens + toolTokens)
+}
+
+/** First index whose value is not less than `x` in an ascending numeric array. */
+function lowerBound(values: readonly number[], x: number): number {
+  let lo = 0
+  let hi = values.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (values[mid]! < x) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** First index whose value is greater than `x` in an ascending numeric array. */
+function upperBound(values: readonly number[], x: number): number {
+  let lo = 0
+  let hi = values.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (values[mid]! <= x) lo = mid + 1
+    else hi = mid
+  }
+  return lo
 }
 
 /**
@@ -67,6 +169,8 @@ export class ShortTermMemory {
   private readonly filePath: string | null
   private _compressGeneration = 0
   private _compressing = false
+  private treeLock: Promise<unknown> = Promise.resolve()
+  private readonly logStore: InteractionLogStore | null
   contextBudget: ContextBudgetSnapshotLike | null = null
   backfillProgress: { running: boolean; done: number; total: number } = {
     running: false,
@@ -84,6 +188,14 @@ export class ShortTermMemory {
       compressRatio?: number
       treeEnabled?: boolean
       treeSpineCapFraction?: number
+      /** How many levels a merge may reach down for finer material (`MEMORY__TREE_MERGE_REACH_DEPTH`). */
+      treeMergeReachDepth?: number
+      /** Extra summary attempts while over budget (`MEMORY__SUMMARY_BUDGET_RETRIES`). */
+      summaryBudgetRetries?: number
+      /** Accepted overshoot of a node budget (`MEMORY__SUMMARY_BUDGET_TOLERANCE`). */
+      summaryBudgetTolerance?: number
+      /** Raw interaction logs, for repairing legacy tree nodes on load. */
+      logStore?: InteractionLogStore
     } = {},
   ) {
     this.maxTokens = options.maxTokens ?? 128_000
@@ -102,7 +214,17 @@ export class ShortTermMemory {
         : 0.3
     this.tree = new MemoryBlockTree({
       spineCapTokens: Math.max(1024, Math.floor(this.maxTokens * spineCapFraction)),
+      ...(options.treeMergeReachDepth !== undefined
+        ? { reachDepth: options.treeMergeReachDepth }
+        : {}),
+      ...(options.summaryBudgetRetries !== undefined
+        ? { summaryBudgetRetries: options.summaryBudgetRetries }
+        : {}),
+      ...(options.summaryBudgetTolerance !== undefined
+        ? { summaryBudgetTolerance: options.summaryBudgetTolerance }
+        : {}),
     })
+    this.logStore = options.logStore ?? null
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     if (this.filePath) {
       const data = readJsonFileSync<Record<string, unknown>>(this.filePath)
@@ -159,6 +281,54 @@ export class ShortTermMemory {
         }
       }
     }
+    this.healLegacyTreeNodes()
+  }
+
+  /**
+   * Repairs tree nodes written by older (buggy) versions, matching Python
+   * `_heal_legacy_tree_nodes`:
+   *  - reversed spans (`t_start > t_end`) are swapped;
+   *  - nodes marked `raw_available = false` are flipped back when the raw log
+   *    still holds drill-down-able entries for their span, so the "cannot be
+   *    re-summarized" flag stops spreading to their parents.
+   * Idempotent; returns the number of repaired nodes.
+   */
+  healLegacyTreeNodes(logStore: InteractionLogStore | null = this.logStore): number {
+    const nodes = this.tree.nodes
+    if (nodes.length === 0) return 0
+    let healed = 0
+    for (const node of nodes) {
+      if (node.t_start > node.t_end) {
+        const swap = node.t_start
+        node.t_start = node.t_end
+        node.t_end = swap
+        healed += 1
+      }
+    }
+    const stale = nodes.filter((n) => !n.raw_available)
+    if (stale.length > 0 && logStore) {
+      const entries = logStore.readAll()
+      if (entries.length > 0) {
+        const stamped = entries
+          .map((entry) => ({ entry, ms: Date.parse(entry.ts) }))
+          .filter((item) => Number.isFinite(item.ms))
+          .sort((a, b) => a.ms - b.ms)
+        const stamps = stamped.map((item) => item.ms)
+        for (const node of stale) {
+          const startMs = Date.parse(node.t_start)
+          const endMs = Date.parse(node.t_end)
+          if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue
+          const lo = lowerBound(stamps, startMs)
+          const hi = upperBound(stamps, endMs)
+          if (hi > lo && logStore.digestEntries(stamped.slice(lo, hi).map((item) => item.entry))) {
+            node.raw_available = true
+            healed += 1
+          }
+        }
+      }
+    }
+    if (healed > 0) this.persist()
+    return healed
   }
 
   serialize(): {
@@ -296,21 +466,68 @@ export class ShortTermMemory {
     return tokens >= this.maxTokens
   }
 
-  compressPreview(keepTailCount?: number): WireMessage[] {
+  /** Token estimate of the primary messages only (the tree spine lives outside them). */
+  private primaryTokens(): number {
+    let total = 0
+    for (const m of this.messages) total += estimateContentTokens(m.content)
+    return total
+  }
+
+  /**
+   * Index such that `messages[:cutoff]` is what a compression would consume; 0
+   * means nothing is compressible (`short_term.py:_compress_cutoff`).
+   *
+   * Proportional selection walks forward over the oldest messages while they
+   * fit in `compressRatio` of the primary tokens, so freshly appended messages
+   * always stay in the tail. Unlike Python, the oldest message is selected even
+   * when it alone exceeds that share: leaving an over-budget context untouched
+   * because one large message does not fit would only push it further over.
+   * An explicit `keepTailCount` keeps that many trailing messages instead
+   * (0 = everything, the "full" compression).
+   */
+  compressionCutoff(keepTailCount?: number): number {
     const total = this.messages.length
-    if (total <= 1) return []
-    const tailTarget =
-      keepTailCount !== undefined
-        ? Math.max(0, Math.trunc(keepTailCount))
-        : Math.max(1, total - Math.max(1, Math.floor(total * this.compressRatio)))
+    let cutoff: number
+    if (keepTailCount === undefined) {
+      const last = this.messages.at(-1)
+      const hasOpenToolTail =
+        last?.role === 'assistant' && Boolean(last.tool_calls && last.tool_calls.length > 0)
+      // An open `assistant[tool_calls]` tail must stay: its results are pending.
+      const limit = hasOpenToolTail ? Math.max(0, total - 1) : total
+      const budget = Math.trunc(this.primaryTokens() * this.compressRatio)
+      let accumulated = 0
+      cutoff = 0
+      for (let i = 0; i < limit; i += 1) {
+        const tokens = estimateContentTokens(this.messages[i]!.content)
+        if (accumulated + tokens > budget) break
+        accumulated += tokens
+        cutoff = i + 1
+      }
+      cutoff = Math.max(cutoff, Math.min(1, limit))
+      // Extend over the whole trailing tool-result run: never split an
+      // assistant[tool_calls] message from part of its results.
+      while (cutoff < limit && this.messages[cutoff]?.role === 'tool') cutoff += 1
+      return cutoff
+    }
     const last = this.messages.at(-1)
     const hasOpenToolTail =
       last?.role === 'assistant' && Boolean(last.tool_calls && last.tool_calls.length > 0)
-    const minKeep = Math.max(tailTarget, hasOpenToolTail ? 1 : 0)
-    let cutoff = total - minKeep
+    const minKeep = Math.max(Math.max(0, Math.trunc(keepTailCount)), hasOpenToolTail ? 1 : 0)
+    cutoff = total - minKeep
+    // Do not split an assistant[tool_calls] from its tool results
     while (cutoff > 0 && this.messages[cutoff]?.role === 'tool') {
       cutoff -= 1
     }
+    return cutoff
+  }
+
+  /**
+   * Best-effort preview of the messages the next compression would compress.
+   * Without `keepTailCount` the slice is chosen by token share, so a preview
+   * taken before an `await` never grows to include messages appended after it.
+   */
+  compressPreview(keepTailCount?: number): WireMessage[] {
+    const cutoff = this.compressionCutoff(keepTailCount)
     return cutoff > 0 ? this.messages.slice(0, cutoff) : []
   }
 
@@ -536,129 +753,248 @@ export class ShortTermMemory {
   }
 
   /**
-   * Compresses older messages into a `MemoryTreeNode` using `brain` (or falls
-   * back to a compact digest if no LLM provider is available), keeping the
-   * recent tail intact and incrementing `compressGeneration`.
+   * Serializes tree mutations (compression, online backfill, rebalance) the way
+   * Python's `_compress_lock` does, so a leaf promoted while a long backfill or
+   * rebalance runs is never overwritten by a stale tree.
+   */
+  private withTreeLock<T>(fn: () => Promise<T> | T): Promise<T> {
+    const run = this.treeLock.then(fn, fn)
+    this.treeLock = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  /**
+   * Whether primary still starts with exactly the messages that were selected
+   * for compression (`short_term.py:_promoted_slice_intact`).
+   *
+   * A compression summarizes across `await`s, during which the main loop may
+   * clear, truncate or rewrite the head of primary. The splice works by index,
+   * so it is only allowed while the summarized objects are still in place.
+   */
+  private promotedSliceIntact(slice: readonly WireMessage[]): boolean {
+    if (this.messages.length < slice.length) return false
+    for (let i = 0; i < slice.length; i += 1) {
+      if (this.messages[i] !== slice[i]) return false
+    }
+    return true
+  }
+
+  /** Summary adapter for tree merges (`_make_summarize_fn`): the input is a summary and needs no spine. */
+  private makeSummarizeFn(
+    brain: Brain,
+    agentSystemPrompt: string,
+    usage?: CompressionUsage,
+  ): SummarizeFn {
+    return async (text, hint) => {
+      const result = await brain.summarizeDetailed([{ role: 'user', content: text }], {
+        contextHint: hint,
+        agentSystemPrompt,
+      })
+      if (usage) recordCompressionUsage(usage, result)
+      return {
+        content: result.content.trim(),
+        contentOutputTokens: extractContentOutputTokens(result.usage),
+        usage: result.usage,
+      }
+    }
+  }
+
+  /** Summary adapter for raw message slices; the spine is given as context in subjective mode. */
+  private makeMessageSummarizeFn(
+    brain: Brain,
+    agentSystemPrompt: string,
+    stmContext: WireMessage[] | undefined,
+    usage?: CompressionUsage,
+  ): MessageSummarizeFn {
+    return async (messages, hint) => {
+      const result = await brain.summarizeDetailed(messages, {
+        contextHint: hint,
+        agentSystemPrompt,
+        stmContext,
+      })
+      if (usage) recordCompressionUsage(usage, result)
+      return {
+        content: result.content,
+        contentOutputTokens: extractContentOutputTokens(result.usage),
+        usage: result.usage,
+      }
+    }
+  }
+
+  /** min/max time envelope of a slice (insertion order is not timestamp order). */
+  private sliceSpan(slice: readonly WireMessage[]): { tStart: string; tEnd: string } {
+    let tStart = slice[0]?.timestamp ?? new Date().toISOString()
+    let startMs = Date.parse(tStart)
+    if (!Number.isFinite(startMs)) {
+      tStart = new Date().toISOString()
+      startMs = Date.parse(tStart)
+    }
+    let endMs = startMs
+    let tEnd = tStart
+    for (const m of slice) {
+      const ms = Date.parse(m.timestamp ?? '')
+      if (!Number.isFinite(ms)) continue
+      if (ms < startMs) {
+        startMs = ms
+        tStart = m.timestamp as string
+      }
+      if (ms > endMs) {
+        endMs = ms
+        tEnd = m.timestamp as string
+      }
+    }
+    return { tStart, tEnd }
+  }
+
+  /**
+   * Compresses the oldest primary messages, keeping the recent tail intact and
+   * bumping `compressGeneration` (`short_term.py:_do_compress`).
+   *
+   * With the memory tree enabled the slice becomes a leaf. Without it the slice
+   * is replaced by a single `memory_summary` anchor message.
+   *
+   * The slice is selected when this call runs, never from a tail count computed
+   * earlier by the caller: messages that arrived in between must stay in the
+   * tail. Before anything is removed the slice is verified to still be the head
+   * of primary; otherwise the pass is abandoned and reported as 0.
+   *
+   * A failing summary call propagates: nothing is removed, so the caller can
+   * retry later instead of losing the messages behind a truncated transcript.
    */
   async compressMessages(
     brain: Brain,
-    options: { keepTailCount?: number; trigger?: 'automatic' | 'tool' | 'admin' } = {},
+    options: {
+      keepTailCount?: number
+      trigger?: 'automatic' | 'tool' | 'admin' | 'other'
+      /** Select the oldest messages by token share instead of `keepTailCount`. */
+      proportional?: boolean
+      /**
+       * Compress exactly this prefix of primary (typically an earlier
+       * `compressPreview()`), instead of selecting a slice now. The pass is
+       * abandoned when primary no longer starts with these messages.
+       */
+      expectedSlice?: readonly WireMessage[]
+      /** The agent's own system prompt: makes the summary first-person. */
+      agentSystemPrompt?: string
+      /** Filled with the token usage of the summary calls when supplied. */
+      usage?: CompressionUsage
+    } = {},
   ): Promise<number> {
+    // The latch is set before any await, so a second caller cannot start
+    // another pass while this one waits for the lock.
     if (this._compressing) return 0
-    const keepTailCount = options.keepTailCount ?? 0
-    const last = this.messages.at(-1)
-    const hasOpenToolTail =
-      last?.role === 'assistant' && Boolean(last.tool_calls && last.tool_calls.length > 0)
-    const minKeep = Math.max(keepTailCount, hasOpenToolTail ? 1 : 0)
-    let cutoff = this.messages.length - minKeep
-    // Do not split an assistant[tool_calls] from its tool results
-    while (cutoff > 0 && this.messages[cutoff]?.role === 'tool') {
-      cutoff -= 1
-    }
-    if (cutoff <= 0) return 0
-
     this._compressing = true
     try {
-      const slice = this.messages.slice(0, cutoff)
-      const transcript = slice
-        .map((m) => {
-          const txt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-          return `[${m.role}] ${txt.slice(0, 600)}`
-        })
-        .join('\n')
-
-      const summarize: SummarizeFn = async (text, hint) => {
-        const res = await brain.think(
-          [{ role: 'user', content: text }],
-          hint,
-          undefined,
-          undefined,
-          'summary',
-        )
-        return {
-          content: res.content.trim(),
-          contentOutputTokens: extractContentOutputTokens(res.usage),
-        }
-      }
-
-      if (this.treeEnabled) {
-        const timestamps = slice
-          .map((m) => m.timestamp)
-          .filter((ts): ts is string => typeof ts === 'string' && Number.isFinite(Date.parse(ts)))
-        let tStart = timestamps[0] ?? slice[0]?.timestamp ?? new Date().toISOString()
-        let tEnd = tStart
-        for (const ts of timestamps) {
-          if (Date.parse(ts) < Date.parse(tStart)) tStart = ts
-          if (Date.parse(ts) > Date.parse(tEnd)) tEnd = ts
-        }
-        const budget = this.tree.nodeBudget()
-        const target = MemoryBlockTree.summaryTargetTokens(budget)
-        const context =
-          options.trigger === 'admin'
-            ? tr('memory.manual_context')
-            : tr('memory.autonomous_context')
-        const hint = tr('memory.leaf_hint', { context, target, budget })
-        let summaryResult: {
-          summary: string
-          tokenEstimate: number
-          tokenCountSource: TokenCountSource
-        }
-        try {
-          summaryResult = await this.tree.summarizeWithBudget(transcript, hint, budget, summarize)
-        } catch {
-          const fallback = transcript.slice(0, 800).trim() || tr('memory.empty_messages')
-          summaryResult = {
-            summary: fallback,
-            tokenEstimate: estimateTextTokens(fallback),
-            tokenCountSource: 'estimated',
-          }
-        }
-        const leaf: MemoryTreeNode = {
-          id: `node_${randomBytes(4).toString('hex')}`,
-          level: 0,
-          t_start: tStart,
-          t_end: tEnd,
-          msg_count: slice.length,
-          summary: summaryResult.summary,
-          token_estimate: summaryResult.tokenEstimate,
-          token_count_source: summaryResult.tokenCountSource,
-          raw_available: true,
-          children: [],
-        }
-        const safeMergeSummarize: SummarizeFn = async (text, mergeHint) => {
-          try {
-            return await summarize(text, mergeHint)
-          } catch {
-            return MemoryBlockTree.clampSummaryToEstimate(text, this.tree.nodeBudget())
-          }
-        }
-        await this.tree.promoteLeaf(leaf, safeMergeSummarize)
-      } else {
-        try {
-          await brain.think(
-            [{ role: 'user', content: transcript }],
-            tr('brain.summary.objective_prompt'),
-            undefined,
-            undefined,
-            'summary',
-          )
-        } catch {
-          // Best-effort legacy compression
-        }
-      }
-      this.messages = this.messages.slice(cutoff)
-      this.persist()
-      this._compressGeneration += 1
-      return slice.length
+      return await this.withTreeLock(() => this.compressLocked(brain, options))
     } finally {
       this._compressing = false
     }
+  }
+
+  private async compressLocked(
+    brain: Brain,
+    options: {
+      keepTailCount?: number
+      trigger?: 'automatic' | 'tool' | 'admin' | 'other'
+      proportional?: boolean
+      expectedSlice?: readonly WireMessage[]
+      agentSystemPrompt?: string
+      usage?: CompressionUsage
+    },
+  ): Promise<number> {
+    let cutoff: number
+    if (options.expectedSlice) {
+      // Exactly the previewed prefix is compressed, so messages that arrived
+      // since the preview can never be swept into the summary.
+      if (!this.promotedSliceIntact(options.expectedSlice)) return 0
+      cutoff = options.expectedSlice.length
+    } else {
+      cutoff = this.compressionCutoff(
+        options.proportional ? undefined : (options.keepTailCount ?? 0),
+      )
+      if (cutoff <= 0) return 0
+    }
+    const slice = this.messages.slice(0, cutoff)
+    const usage = options.usage
+    const agentSystemPrompt = options.agentSystemPrompt ?? ''
+    const context = tr(
+      options.trigger === 'automatic' ? 'memory.autonomous_context' : 'memory.manual_context',
+    )
+
+    if (!this.treeEnabled) {
+      // Legacy single-anchor path (tree_enabled=False).
+      const summary = await brain.summarizeDetailed(slice, {
+        contextHint: context,
+        agentSystemPrompt,
+      })
+      if (usage) recordCompressionUsage(usage, summary)
+      if (!this.promotedSliceIntact(slice)) return 0
+      this.messages.splice(0, cutoff, {
+        role: 'user',
+        content: tr('memory.legacy_anchor', { summary: summary.content }),
+        source: 'memory_summary',
+      })
+      this.persist()
+      this._compressGeneration += 1
+      return slice.length
+    }
+
+    // The leaf is summarized from the live slice; in subjective mode the
+    // rendered spine is injected first so old material can be placed against
+    // what the agent already knows.
+    const budget = this.tree.nodeBudget()
+    const leafSummary: SummarizeOutcome = await this.tree.summarizeMessagesWithBudget(
+      slice,
+      context,
+      budget,
+      this.makeMessageSummarizeFn(
+        brain,
+        agentSystemPrompt,
+        agentSystemPrompt ? this.tree.render() : undefined,
+        usage,
+      ),
+    )
+    // The main loop may have changed the head of primary while summarizing:
+    // abandon the pass rather than splicing by a stale index.
+    if (!this.promotedSliceIntact(slice)) return 0
+    const { tStart, tEnd } = this.sliceSpan(slice)
+    const leaf: MemoryTreeNode = {
+      id: `node_${randomBytes(4).toString('hex')}`,
+      level: 0,
+      t_start: tStart,
+      t_end: tEnd,
+      msg_count: slice.length,
+      summary: leafSummary.summary,
+      token_estimate: leafSummary.tokenEstimate,
+      token_count_source: leafSummary.tokenCountSource,
+      raw_available: true,
+      children: [],
+    }
+    // Carry on a temporary tree: the live tree never shows an intermediate
+    // state, and a failed merge leaves it untouched.
+    const temp = this.tree.cloneEmpty()
+    temp.nodes.push(...this.tree.nodes)
+    await temp.promoteLeaf(leaf, this.makeSummarizeFn(brain, agentSystemPrompt, usage))
+    if (!this.promotedSliceIntact(slice)) return 0
+    // Atomic replace: there is no await between here and the splice.
+    this.tree.nodes = temp.nodes
+    this.messages.splice(0, cutoff)
+    this.persist()
+    this._compressGeneration += 1
+    return slice.length
   }
 
   /**
    * Rebuilds the memory block tree online from persistent interaction logs
    * up to `before = earliest primary message timestamp`, preserving any newer
    * spine nodes added while backfill runs.
+   *
+   * The tree is built in a temporary and swapped in under the tree lock, so a
+   * compression that finished meanwhile is kept instead of overwritten. A
+   * failing summary call aborts the backfill and leaves the live tree as is.
    */
   async backfillTreeOnline(
     brain: Brain,
@@ -679,20 +1015,7 @@ export class ShortTermMemory {
       const target = MemoryBlockTree.summaryTargetTokens(budget)
       const hint = tr('memory.backfill_hint', { target, budget })
       const limit = Math.max(1, Math.trunc(concurrency))
-
-      const summarize: SummarizeFn = async (text, promptHint) => {
-        const res = await brain.think(
-          [{ role: 'user', content: text }],
-          promptHint,
-          undefined,
-          undefined,
-          'summary',
-        )
-        return {
-          content: res.content.trim(),
-          contentOutputTokens: extractContentOutputTokens(res.usage),
-        }
-      }
+      const summarize = this.makeSummarizeFn(brain, '')
 
       const chunkSpan = (chunk: InteractionLogEntry[]): { tStart: string; tEnd: string } => {
         let minIso = chunk[0]?.ts ?? new Date().toISOString()
@@ -724,21 +1047,7 @@ export class ShortTermMemory {
           const chunk = chunks[idx]!
           const digest = logStore.digestEntries(chunk)
           if (digest) {
-            let summaryResult: {
-              summary: string
-              tokenEstimate: number
-              tokenCountSource: TokenCountSource
-            }
-            try {
-              summaryResult = await temp.summarizeWithBudget(digest, hint, budget, summarize)
-            } catch {
-              const fallback = digest.slice(0, 800).trim() || tr('memory.empty_logs')
-              summaryResult = {
-                summary: fallback,
-                tokenEstimate: estimateTextTokens(fallback),
-                tokenCountSource: 'estimated',
-              }
-            }
+            const summaryResult = await temp.summarizeWithBudget(digest, hint, budget, summarize)
             const { tStart, tEnd } = chunkSpan(chunk)
             leaves[idx] = {
               id: `node_${randomBytes(4).toString('hex')}`,
@@ -763,31 +1072,26 @@ export class ShortTermMemory {
       const builtLeaves = leaves.filter((n): n is MemoryTreeNode => n !== null)
       if (builtLeaves.length === 0) return 0
 
-      const safeMergeSummarize: SummarizeFn = async (text, mergeHint) => {
-        try {
-          return await summarize(text, mergeHint)
-        } catch {
-          return MemoryBlockTree.clampSummaryToEstimate(text, temp.nodeBudget())
-        }
-      }
-      await temp.buildBalanced(builtLeaves, safeMergeSummarize, limit)
+      await temp.buildBalanced(builtLeaves, summarize, limit)
 
-      if (before !== null) {
-        const beforeMs = Date.parse(before)
-        for (const existing of this.tree.nodes) {
-          const endMs = Date.parse(existing.t_end)
-          const isPostCutoff =
-            Number.isFinite(beforeMs) && Number.isFinite(endMs)
-              ? endMs >= beforeMs
-              : existing.t_end >= before
-          if (isPostCutoff) {
-            temp.nodes.push(existing)
+      await this.withTreeLock(() => {
+        if (before !== null) {
+          const beforeMs = Date.parse(before)
+          for (const existing of this.tree.nodes) {
+            const endMs = Date.parse(existing.t_end)
+            const isPostCutoff =
+              Number.isFinite(beforeMs) && Number.isFinite(endMs)
+                ? endMs >= beforeMs
+                : existing.t_end >= before
+            if (isPostCutoff) {
+              temp.nodes.push(existing)
+            }
           }
         }
-      }
-      this.tree.nodes = temp.nodes
-      this.persist()
-      this._compressGeneration += 1
+        this.tree.nodes = temp.nodes
+        this.persist()
+        this._compressGeneration += 1
+      })
       return builtLeaves.length
     } finally {
       this.backfillProgress.running = false
@@ -796,40 +1100,33 @@ export class ShortTermMemory {
 
   /**
    * Rebalances the persisted memory block tree if the configured budget shrunk
-   * or any node exceeds current budget limits, matching Python `rebalance_tree_if_needed`.
+   * or any node exceeds current budget limits, matching Python
+   * `rebalance_tree_if_needed`: the shape is inspected and the result swapped
+   * in under the tree lock, and a tree that changed meanwhile is retried on its
+   * latest shape. A failing summary call propagates and changes nothing.
    */
   async rebalanceTreeIfNeeded(brain: Brain): Promise<boolean> {
     if (!this.treeEnabled || !this.tree.needsRebalance()) return false
-    const safeSummarize: SummarizeFn = async (text, hint) => {
-      try {
-        const res = await brain.think(
-          [{ role: 'user', content: text }],
-          hint,
-          undefined,
-          undefined,
-          'summary',
-        )
-        return {
-          content: res.content.trim(),
-          contentOutputTokens: extractContentOutputTokens(res.usage),
-        }
-      } catch {
-        return MemoryBlockTree.clampSummaryToEstimate(text, this.tree.nodeBudget())
-      }
-    }
+    const summarize = this.makeSummarizeFn(brain, '')
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (!this.treeEnabled || !this.tree.needsRebalance()) return false
-      const generation = this._compressGeneration
-      const temp = this.tree.cloneEmpty()
-      temp.nodes = this.tree.nodes.map((n) => cloneMemoryTreeNode(n))
-      const changed = await temp.rebalanceForBudget(safeSummarize)
+      const snapshot = await this.withTreeLock(() => {
+        if (!this.treeEnabled || !this.tree.needsRebalance()) return null
+        const temp = this.tree.cloneEmpty()
+        temp.nodes = this.tree.nodes.map((n) => cloneMemoryTreeNode(n))
+        return { generation: this._compressGeneration, temp }
+      })
+      if (!snapshot) return false
+      const changed = await snapshot.temp.rebalanceForBudget(summarize)
       if (!changed) return false
-      if (this._compressGeneration !== generation) continue
-      this.tree.nodes = temp.nodes
-      this.persist()
-      this._compressGeneration += 1
-      return true
+      const applied = await this.withTreeLock(() => {
+        if (this._compressGeneration !== snapshot.generation) return false
+        this.tree.nodes = snapshot.temp.nodes
+        this.persist()
+        this._compressGeneration += 1
+        return true
+      })
+      if (applied) return true
     }
     return false
   }

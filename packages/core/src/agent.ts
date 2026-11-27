@@ -8,8 +8,8 @@ import { ContextBudgetMonitor } from './contextBudget.js'
 import { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
-import type { InteractionLogger } from './interactionLog.js'
-import { ShortTermMemory } from './shortTerm.js'
+import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
+import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
 import { createBubbleMessageRouter } from './bubble.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
@@ -59,6 +59,14 @@ export interface AgentRuntimeOptions {
   compressRatio?: number
   treeEnabled?: boolean
   treeSpineCapFraction?: number
+  /** `MEMORY__TREE_MERGE_REACH_DEPTH` */
+  treeMergeReachDepth?: number
+  /** `MEMORY__SUMMARY_BUDGET_RETRIES` */
+  summaryBudgetRetries?: number
+  /** `MEMORY__SUMMARY_BUDGET_TOLERANCE` */
+  summaryBudgetTolerance?: number
+  /** Raw interaction logs; lets the restored memory tree repair legacy nodes. */
+  logStore?: InteractionLogStore
   identityName?: string
   setupMode?: boolean
   maxToolRounds?: number
@@ -145,6 +153,10 @@ export class AgentRuntime {
       compressRatio: options.compressRatio,
       treeEnabled: options.treeEnabled,
       treeSpineCapFraction: options.treeSpineCapFraction,
+      treeMergeReachDepth: options.treeMergeReachDepth,
+      summaryBudgetRetries: options.summaryBudgetRetries,
+      summaryBudgetTolerance: options.summaryBudgetTolerance,
+      logStore: options.logStore,
     })
     this.inboxWatcher = new InboxWatcher()
     this.identity = { name: options.identityName ?? '' }
@@ -457,6 +469,10 @@ export class AgentRuntime {
   /**
    * Executes one inbound turn (serialized across concurrent callers), running
    * multi-round tool calls up to `maxToolRounds` until the model finishes.
+   *
+   * A compression the turn scheduled is background work in the continuous
+   * loop; here the turn waits for it, so it returns with the context the next
+   * request would see.
    */
   async stepOnce(signal?: AbortSignal): Promise<string | null> {
     return this.runSerialized(async () => {
@@ -466,6 +482,9 @@ export class AgentRuntime {
         const outcome = await this.executeSingleCycle(signal, false)
         lastContent = outcome.content
         if (!outcome.hadToolCalls) break
+      }
+      if (this.compressPromise) {
+        await this.compressPromise.catch(() => {})
       }
       return lastContent
     })
@@ -787,7 +806,7 @@ export class AgentRuntime {
     this.state.cycle_count += 1
 
     const observedInputTokens = response.usage['input_tokens'] ?? 0
-    this.maybeScheduleCompression(observedInputTokens)
+    this.maybeScheduleCompression(observedInputTokens, systemPrompt)
 
     if (this._subconscious) {
       await this._subconscious.notifyCycleComplete(
@@ -821,17 +840,21 @@ export class AgentRuntime {
     }
   }
 
-  private maybeScheduleCompression(observedInputTokens: number): void {
+  private maybeScheduleCompression(observedInputTokens: number, systemPrompt: string): void {
     if (this.compressPromise !== null) return
     if (Date.now() < this.compressRetryAtMs) return
     if (this.shortTerm.compressionInProgress) return
     if (!this.shortTerm.compressionBudgetReached(observedInputTokens)) return
 
+    // The preview is the exact slice the pass will compress and the one the
+    // subconscious gets to see. Selecting it here and not re-selecting later
+    // means messages that arrive in between stay in the tail instead of being
+    // swept into the summary before the agent has answered them.
     const preview = this.shortTerm.compressPreview()
     if (preview.length === 0) return
 
     const fullSnapshot = [...this.shortTerm.all()]
-    const keepTailCount = Math.max(1, fullSnapshot.length - preview.length)
+    const usage = createCompressionUsage()
     const startedAt = Date.now()
     this.compressPromise = (async () => {
       try {
@@ -839,25 +862,36 @@ export class AgentRuntime {
           await this._subconscious.notifyPreCompress(preview, fullSnapshot)
         }
         const compressed = await this.shortTerm.compressMessages(this.brain, {
-          keepTailCount,
+          expectedSlice: preview,
           trigger: 'automatic',
+          // The agent's own prompt turns the leaf into a first-person memory.
+          agentSystemPrompt: systemPrompt,
+          usage,
         })
         if (compressed > 0) {
           const durationMs = Date.now() - startedAt
+          const usageFields = compressionUsageFields(usage)
           this.interactionLog?.logMemoryCompression({
             trigger: 'automatic',
             mode: 'incremental',
             storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
             messages_compressed: compressed,
             duration_ms: durationMs,
+            ...usageFields,
           })
           this.usageStats?.recordCompression({
             trigger: 'automatic',
             messagesCompressed: compressed,
             durationMs,
+            summaryCalls: usageFields.summary_calls,
+            summaryInputTokens: usageFields.summary_input_tokens,
+            summaryOutputTokens: usageFields.summary_output_tokens,
+            summaryReasoningTokens: usageFields.summary_reasoning_tokens,
+            summaryCachedTokens: usageFields.summary_cached_tokens,
           })
         }
       } catch (err) {
+        // A failed summary leaves short-term memory untouched; retry later.
         if (err instanceof ModelCallSuspendedError) return
         this.compressRetryAtMs = Date.now() + COMPRESSION_RETRY_COOLDOWN_MS
       } finally {

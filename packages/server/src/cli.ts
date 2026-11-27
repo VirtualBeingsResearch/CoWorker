@@ -727,6 +727,20 @@ export async function createRuntimeFromConfig(
       typeof effMemory['tree_spine_cap_fraction'] === 'number'
         ? effMemory['tree_spine_cap_fraction']
         : config.memory.treeSpineCapFraction,
+    treeMergeReachDepth:
+      typeof effMemory['tree_merge_reach_depth'] === 'number'
+        ? effMemory['tree_merge_reach_depth']
+        : config.memory.treeMergeReachDepth,
+    summaryBudgetRetries:
+      typeof effMemory['summary_budget_retries'] === 'number'
+        ? effMemory['summary_budget_retries']
+        : config.memory.summaryBudgetRetries,
+    summaryBudgetTolerance:
+      typeof effMemory['summary_budget_tolerance'] === 'number'
+        ? effMemory['summary_budget_tolerance']
+        : config.memory.summaryBudgetTolerance,
+    // Lets a restored memory tree repair nodes written by older versions.
+    logStore: interactionLogStore,
     autoRecallEnabled:
       typeof effMemory['auto_recall_enabled'] === 'boolean'
         ? effMemory['auto_recall_enabled']

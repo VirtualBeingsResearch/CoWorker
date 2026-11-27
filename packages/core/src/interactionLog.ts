@@ -465,11 +465,19 @@ export class InteractionLogger {
     summary_input_tokens?: number
     summary_output_tokens?: number
     summary_cached_tokens?: number
+    summary_reasoning_tokens?: number
+    summary_reasoning_tracked_calls?: number
+    summary_content_output_tokens?: number
   }): void {
     const nonneg = (n: number | undefined) =>
       typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
     const inp = nonneg(params.summary_input_tokens)
     const out = nonneg(params.summary_output_tokens)
+    const reasoning = Math.min(out, nonneg(params.summary_reasoning_tokens))
+    const contentOutput =
+      params.summary_content_output_tokens === undefined
+        ? Math.max(0, out - reasoning)
+        : nonneg(params.summary_content_output_tokens)
     this.write({
       type: 'memory_compression',
       trigger: ['automatic', 'admin', 'tool'].includes(params.trigger) ? params.trigger : 'other',
@@ -481,10 +489,102 @@ export class InteractionLogger {
       summary_tracked_calls: nonneg(params.summary_tracked_calls),
       summary_input_tokens: inp,
       summary_output_tokens: out,
+      summary_reasoning_tokens: reasoning,
+      summary_reasoning_tracked_calls: Math.min(
+        nonneg(params.summary_calls),
+        nonneg(params.summary_reasoning_tracked_calls),
+      ),
+      summary_content_output_tokens: contentOutput,
       summary_cached_tokens: nonneg(params.summary_cached_tokens),
       summary_total_tokens: inp + out,
     })
   }
+
+  /** Usage of a summary-model call (`log_summary_llm_response`). */
+  logSummaryLlmResponse(params: {
+    provider: string
+    model: string
+    usage: Record<string, number>
+    contextHint?: string
+    reasoningContent?: string | null
+    thinking?: boolean | null
+    thinkingEffort?: string | null
+  }): void {
+    const entry: Record<string, unknown> = {
+      type: 'summary_llm_response',
+      provider: params.provider,
+      model: params.model,
+      usage: params.usage,
+    }
+    if (params.contextHint) entry['context_hint'] = params.contextHint.slice(0, 200)
+    const reasoning = reasoningText(params.reasoningContent)
+    if (reasoning !== null) entry['reasoning_content'] = reasoning
+    if (typeof params.thinking === 'boolean') entry['thinking'] = params.thinking
+    if (params.thinkingEffort) entry['thinking_effort'] = params.thinkingEffort
+    this.write(entry)
+  }
+
+  /** Usage of a vision-model call (`log_vision_llm_response`). */
+  logVisionLlmResponse(params: {
+    provider: string
+    model: string
+    usage: Record<string, number>
+    label?: string
+    reasoningContent?: string | null
+    thinking?: boolean | null
+    thinkingEffort?: string | null
+  }): void {
+    const entry: Record<string, unknown> = {
+      type: 'vision_llm_response',
+      provider: params.provider,
+      model: params.model,
+      usage: params.usage,
+    }
+    if (params.label) entry['label'] = params.label.slice(0, 200)
+    const reasoning = reasoningText(params.reasoningContent)
+    if (reasoning !== null) entry['reasoning_content'] = reasoning
+    if (typeof params.thinking === 'boolean') entry['thinking'] = params.thinking
+    if (params.thinkingEffort) entry['thinking_effort'] = params.thinkingEffort
+    this.write(entry)
+  }
+
+  /** Usage of a long-term-memory extraction call (`log_long_term_llm_response`). */
+  logLongTermLlmResponse(params: {
+    provider: string
+    model: string
+    usage: Record<string, number>
+    usageSource?: string
+    operation?: string
+    reasoningContent?: string | null
+  }): void {
+    const entry: Record<string, unknown> = {
+      type: 'long_term_llm_response',
+      provider: params.provider,
+      model: params.model,
+      usage: params.usage,
+    }
+    if (params.usageSource) entry['usage_source'] = params.usageSource.slice(0, 40)
+    if (params.operation) entry['operation'] = params.operation.slice(0, 80)
+    const reasoning = reasoningText(params.reasoningContent)
+    if (reasoning !== null) entry['reasoning_content'] = reasoning
+    this.write(entry)
+  }
+
+  logTaskReminder(
+    tasks: Array<Record<string, unknown>>,
+    source: 'cycle' | 'sleep_interrupt' | string,
+  ): void {
+    this.write({ type: 'task_reminder', source, tasks })
+  }
+
+  logPinReinjected(pins: Array<Record<string, unknown>>): void {
+    this.write({ type: 'pin_reinjected', pins })
+  }
+}
+
+/** Non-empty thinking text, or `null` when the provider returned none. */
+function reasoningText(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value ? value : null
 }
 
 /**

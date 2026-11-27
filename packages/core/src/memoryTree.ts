@@ -7,10 +7,22 @@ export type TokenCountSource = 'estimated' | 'exact'
 export interface SummaryResult {
   content: string
   contentOutputTokens?: number
+  /** Provider usage of the summary call, for compression accounting. */
+  usage?: Record<string, number>
 }
 
 export type SummaryLike = string | SummaryResult
 export type SummarizeFn = (text: string, contextHint: string) => Promise<SummaryLike>
+export type MessageSummarizeFn = (
+  messages: WireMessage[],
+  contextHint: string,
+) => Promise<SummaryLike>
+
+export interface SummarizeOutcome {
+  summary: string
+  tokenEstimate: number
+  tokenCountSource: TokenCountSource
+}
 
 export interface MemoryTreeNode {
   id?: string
@@ -233,6 +245,16 @@ export class MemoryBlockTree {
     return this._summaryBudgetRetries
   }
 
+  /** Accepted overshoot of a node budget before a summary is retried. */
+  get summaryBudgetTolerance(): number {
+    return this._summaryBudgetTolerance
+  }
+
+  /** How many levels a merge reaches down for finer material. */
+  get reachDepth(): number {
+    return this._reachDepth
+  }
+
   nodeBudget(): number {
     return this._leafBudget
   }
@@ -383,6 +405,77 @@ export class MemoryBlockTree {
       }
     }
     return { summary: clamped, tokenEstimate: lastTokens, tokenCountSource: lastSource }
+  }
+
+  /** Retry instruction after a summary came back empty or over budget. */
+  private budgetRetryHint(
+    context: string,
+    lastTokens: number,
+    budget: number,
+    empty: boolean,
+  ): string {
+    if (empty) {
+      return tr('memory.retry_empty', {
+        context,
+        target: MemoryBlockTree.summaryTargetTokens(budget),
+        budget,
+      })
+    }
+    return tr('memory.retry_over', {
+      context,
+      last_tokens: lastTokens,
+      budget,
+      target: MemoryBlockTree.summaryTargetTokens(budget),
+    })
+  }
+
+  /**
+   * Summarizes raw messages into one node-sized summary, retrying with a
+   * corrective hint while the result is empty or over budget
+   * (`short_term.py:_summarize_messages_to_tree_budget`).
+   *
+   * Unlike the text variant, a summary that is still over budget after the last
+   * retry is returned unchanged: `promoteLeaf` clamps it when it enters the tree.
+   */
+  async summarizeMessagesWithBudget(
+    messages: WireMessage[],
+    contextHint: string,
+    budget: number,
+    summarize: MessageSummarizeFn,
+    onSummary?: (result: SummaryLike) => void,
+  ): Promise<SummarizeOutcome> {
+    const limit = this.budgetLimit(budget)
+    let prompt = tr('memory.leaf_hint', {
+      context: contextHint,
+      target: MemoryBlockTree.summaryTargetTokens(budget),
+      budget,
+    })
+    let last = ''
+    let lastTokens = 0
+    let lastSource: TokenCountSource = 'estimated'
+
+    for (let attempt = 0; attempt < 1 + this._summaryBudgetRetries; attempt += 1) {
+      const result = await summarize(messages, prompt)
+      onSummary?.(result)
+      const parsed = summaryTextTokensAndSource(result)
+      last = parsed.text
+      lastTokens = parsed.tokens
+      lastSource = parsed.source
+      if (last.trim().length > 0 && lastTokens <= limit) {
+        return { summary: last, tokenEstimate: lastTokens, tokenCountSource: lastSource }
+      }
+      prompt = this.budgetRetryHint(contextHint, lastTokens, budget, !last.trim())
+    }
+
+    if (!last.trim()) {
+      const fallback = tr('memory.empty_messages')
+      return {
+        summary: fallback,
+        tokenEstimate: estimateTextTokens(fallback),
+        tokenCountSource: 'estimated',
+      }
+    }
+    return { summary: last, tokenEstimate: lastTokens, tokenCountSource: lastSource }
   }
 
   private clampNodeSummaryToBudget(node: MemoryTreeNode): MemoryTreeNode {
