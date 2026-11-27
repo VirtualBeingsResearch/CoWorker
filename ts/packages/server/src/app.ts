@@ -67,6 +67,7 @@ class LruIdSet {
 
 export interface ServerAppOptions {
   config: RuntimeConfig
+  inheritedConfig?: RuntimeConfig
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
@@ -657,6 +658,7 @@ export function createApp(options: ServerAppOptions): Hono {
     '/api/admin',
     createAdminRouter({
       config,
+      inheritedConfig: options.inheritedConfig,
       runtime,
       tokens,
       streamHub,

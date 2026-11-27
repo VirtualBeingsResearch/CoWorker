@@ -676,6 +676,7 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
 
 export function createAdminRouter(options: {
   config: RuntimeConfig
+  inheritedConfig?: RuntimeConfig
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub: StreamHub
@@ -720,6 +721,7 @@ export function createAdminRouter(options: {
     relayClient,
     tunnelManager,
   } = options
+  const inheritedConfig = structuredClone(options.inheritedConfig ?? config)
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const subconscious = options.subconscious ?? runtime.subconscious ?? undefined
@@ -756,7 +758,7 @@ export function createAdminRouter(options: {
   const buildModelResponse = (): Record<string, unknown> => {
     const snap = runtime.brain.modelConfigSnapshot()
     const memExtract = runtime.brain.getMemoryExtractConfig()
-    const { effective } = buildEffectiveConfig(config, adminToken)
+    const { effective } = buildEffectiveConfig(inheritedConfig, adminToken)
     const effMem =
       effective['memory'] && typeof effective['memory'] === 'object' && !Array.isArray(effective['memory'])
         ? (effective['memory'] as Record<string, unknown>)
@@ -1028,7 +1030,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/bootstrap', (c) => {
-    const configSnap = buildAdminConfigSnapshot(config, runtime, adminToken, {
+    const configSnap = buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {
       pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
     })
     return c.json({
@@ -1144,10 +1146,11 @@ export function createAdminRouter(options: {
     }
     try {
       await applyAdminConfigPatch(
-        config,
+        inheritedConfig,
         runtime,
         { changes: mergedChanges, secrets },
         {
+          liveConfig: config,
           adminToken,
           tokens,
           channels,
@@ -1409,7 +1412,7 @@ export function createAdminRouter(options: {
 
   app.get('/config', (c) => {
     return c.json(
-      buildAdminConfigSnapshot(config, runtime, adminToken, {
+      buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {
         pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
       }),
     )
@@ -1418,13 +1421,14 @@ export function createAdminRouter(options: {
   app.get('/communication-token', (c) => {
     audit(c, 'communication_token.read', 'admin')
     const desktopToken = (process.env['DESKTOP_UPDATES__ADMIN_TOKEN'] ?? '').trim()
-    const explicit = tokens.isExplicit || Boolean(config.api.communicationToken.trim())
-    const primaryComm = tokens.primary || config.api.communicationToken.trim()
+    const explicit = tokens.isExplicit
+    const primaryComm = tokens.primary
+    const explicitToken = primaryComm || config.api.communicationToken.trim()
     const resolvedToken = explicit
-      ? primaryComm
+      ? explicitToken
       : effectiveCommunicationToken(primaryComm, adminToken || config.admin.token, desktopToken)
     let source = ''
-    if (explicit && primaryComm) source = 'api.communication_token'
+    if (explicit && explicitToken) source = 'api.communication_token'
     else if (adminToken || config.admin.token.trim()) source = 'admin.token'
     else if (desktopToken) source = 'desktop_updates.admin_token'
     c.header('Cache-Control', 'no-store')
@@ -1467,7 +1471,8 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Expected JSON object' }, 422)
     }
     try {
-      const result = await applyAdminConfigPatch(config, runtime, body as Record<string, unknown>, {
+      const result = await applyAdminConfigPatch(inheritedConfig, runtime, body as Record<string, unknown>, {
+        liveConfig: config,
         adminToken,
         tokens,
         channels,
@@ -1578,10 +1583,10 @@ export function createAdminRouter(options: {
       }
       if (Object.keys(memChanges).length > 0) {
         await applyAdminConfigPatch(
-          config,
+          inheritedConfig,
           runtime,
           { changes: { memory: memChanges } },
-          { adminToken, tokens, channels, bubbles },
+          { liveConfig: config, adminToken, tokens, channels, bubbles },
         )
       }
     }
@@ -2767,7 +2772,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/system-prompt', (c) => {
-    const snap = buildAdminConfigSnapshot(config, runtime, adminToken)
+    const snap = buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken)
     const snapCfg =
       snap['config'] && typeof snap['config'] === 'object'
         ? (snap['config'] as Record<string, unknown>)
@@ -3102,6 +3107,7 @@ export function createAdminRouter(options: {
       return c.json({ detail: parsed.error.issues }, 422)
     }
     tokens.setPrimary(parsed.data.token, parsed.data.explicit)
+    config.api.communicationToken = tokens.isExplicit ? parsed.data.token : ''
     audit(c, 'communication_token.rotate', 'api.communication_token')
     return c.json({ status: 'updated', explicit: tokens.isExplicit })
   })

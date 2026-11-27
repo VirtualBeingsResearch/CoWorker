@@ -110,6 +110,7 @@ export async function createRuntimeFromConfig(
   } = {},
 ): Promise<{
   runtime: AgentRuntime
+  inheritedConfig: RuntimeConfig
   tokens: CommunicationTokenRegistry
   channels: ChannelRegistry
   progressCoordinator: ChannelProgressCoordinator
@@ -143,6 +144,7 @@ export async function createRuntimeFromConfig(
   onBubbleThinkingChange: (thinking: boolean) => void
   close: () => Promise<void>
 }> {
+  const inheritedConfig = structuredClone(config)
   const { overrides, effective } = buildEffectiveConfig(config, '')
   const effI18n = asRec(effective['i18n'])
   const effLlm = asRec(effective['llm'])
@@ -849,6 +851,7 @@ export async function createRuntimeFromConfig(
 
   return {
     runtime,
+    inheritedConfig,
     tokens,
     channels,
     progressCoordinator,
@@ -1170,6 +1173,7 @@ async function main(): Promise<void> {
 
   const {
     runtime,
+    inheritedConfig,
     tokens,
     channels,
     progressCoordinator,
@@ -1212,6 +1216,7 @@ async function main(): Promise<void> {
 
   const app = createApp({
     config,
+    inheritedConfig,
     runtime,
     tokens,
     streamHub,

@@ -2238,4 +2238,147 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     await new Promise((r) => setTimeout(r, 600))
     expect(restartTriggered).toBe(true)
   })
+
+  it('preserves api.communication_token, tunnel, and relay overrides across unrelated admin patches', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-preserve-overrides-'))
+    const dataDir = path.join(tmp, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    writeFileSync(
+      path.join(dataDir, 'admin_config.json'),
+      JSON.stringify(
+        {
+          admin: { token: 'adm-preserve-tok' },
+          api: { communication_token: 'cwct_v1_persisted_comm_token_12345' },
+          llm: {
+            openai_api_key: 'sk-test-oa',
+            default_provider: 'openai',
+            default_model: 'gpt-4o-mini',
+          },
+          tunnel: {
+            mode: 'named',
+            public_url: 'https://coworker.example.com',
+            token: 'cf-tunnel-secret-token',
+          },
+          relay: {
+            enabled: false,
+            url: 'https://relay.example.com',
+            instance_id: 'cw_testinstance1234',
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
+    const booted = await createRuntimeFromConfig(config)
+    cleanups.push(async () => {
+      await booted.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const app = createApp({
+      config,
+      inheritedConfig: booted.inheritedConfig,
+      runtime: booted.runtime,
+      tokens: booted.tokens,
+      streamHub: booted.streamHub,
+      channels: booted.channels,
+      progressCoordinator: booted.progressCoordinator,
+      openaiChannel: booted.openaiChannel,
+      telegramManager: booted.telegramManager,
+      wecomManager: booted.wecomManager,
+      weixinManager: booted.weixinManager,
+      alarms: booted.alarms,
+      bubbles: booted.bubbles,
+      subconscious: booted.subconscious,
+      relayClient: booted.relayClient,
+      tunnelManager: booted.tunnelManager,
+      auditStore: booted.auditStore,
+      trafficStore: booted.trafficStore,
+      interactionLogStore: booted.interactionLogStore,
+      eventCollector: booted.eventCollector,
+      workspaceRoot: booted.workspaceRoot,
+      adminToken: booted.adminToken,
+      resolvedDirs: booted.resolvedDirs,
+    })
+    const adminHeaders = { authorization: 'Bearer adm-preserve-tok' }
+
+    const initialTunnel = (await (
+      await app.request('/api/admin/tunnel', { headers: adminHeaders })
+    ).json()) as { prerequisites: { communication_token: boolean; setup_complete: boolean } }
+    expect(initialTunnel.prerequisites).toEqual({
+      communication_token: true,
+      setup_complete: true,
+    })
+
+    const patchRes = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { ...adminHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ changes: { agent: { idle_sleep_seconds: 15 } } }),
+    })
+    expect(patchRes.status).toBe(200)
+
+    const diskAfterPatch = JSON.parse(
+      readFileSync(path.join(dataDir, 'admin_config.json'), 'utf8'),
+    ) as {
+      api?: { communication_token?: string }
+      tunnel?: { mode?: string; public_url?: string; token?: string }
+      relay?: { url?: string; instance_id?: string }
+      agent?: { idle_sleep_seconds?: number }
+    }
+    expect(diskAfterPatch.agent?.idle_sleep_seconds).toBe(15)
+    expect(diskAfterPatch.api?.communication_token).toBe('cwct_v1_persisted_comm_token_12345')
+    expect(diskAfterPatch.tunnel).toMatchObject({
+      mode: 'named',
+      public_url: 'https://coworker.example.com',
+      token: 'cf-tunnel-secret-token',
+    })
+    expect(diskAfterPatch.relay).toMatchObject({
+      url: 'https://relay.example.com',
+      instance_id: 'cw_testinstance1234',
+    })
+
+    const tunnelAfter = (await (
+      await app.request('/api/admin/tunnel', { headers: adminHeaders })
+    ).json()) as { prerequisites: { communication_token: boolean; setup_complete: boolean } }
+    expect(tunnelAfter.prerequisites.communication_token).toBe(true)
+
+    const tokAfter = (await (
+      await app.request('/api/admin/communication-token', { headers: adminHeaders })
+    ).json()) as { communication_token: string; source: string; explicit: boolean }
+    expect(tokAfter).toEqual({
+      communication_token: 'cwct_v1_persisted_comm_token_12345',
+      source: 'api.communication_token',
+      explicit: true,
+    })
+
+    const cfgAfter = (await (
+      await app.request('/api/admin/config', { headers: adminHeaders })
+    ).json()) as { secret_status: Record<string, { configured: boolean; last4: string }> }
+    expect(cfgAfter.secret_status['api.communication_token']?.configured).toBe(true)
+    expect(cfgAfter.secret_status['tunnel.token']?.configured).toBe(true)
+
+    const clearRes = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { ...adminHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ clear_overrides: ['api.communication_token'] }),
+    })
+    expect(clearRes.status).toBe(200)
+
+    const tokCleared = (await (
+      await app.request('/api/admin/communication-token', { headers: adminHeaders })
+    ).json()) as { communication_token: string; source: string; explicit: boolean }
+    expect(tokCleared).toEqual({
+      communication_token: 'adm-preserve-tok',
+      source: 'admin.token',
+      explicit: false,
+    })
+
+    const tunnelCleared = (await (
+      await app.request('/api/admin/tunnel', { headers: adminHeaders })
+    ).json()) as { prerequisites: { communication_token: boolean } }
+    expect(tunnelCleared.prerequisites.communication_token).toBe(false)
+  })
 })

@@ -724,6 +724,7 @@ export function buildAdminConfigSnapshot(
 }
 
 export interface AdminConfigHotHooks {
+  liveConfig?: RuntimeConfig
   adminToken?: string
   tokens?: CommunicationTokenRegistry
   channels?: ChannelRegistry
@@ -1233,6 +1234,9 @@ export async function applyAdminConfigPatch(
           String(desiredDesktopUpdates['admin_token'] ?? ''),
         )
     hooks.tokens.setPrimary(primary, explicit)
+    if (hooks.liveConfig) {
+      hooks.liveConfig.api.communicationToken = rawPrimary
+    }
     appliedNow.push('api.communication_token')
   }
   if ([...changedPaths].some((p) => p === 'api.communication_tokens' || p.startsWith('api.communication_tokens.'))) {
