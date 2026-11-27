@@ -541,7 +541,12 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     })
     const polls: Array<{ get_updates_buf: string }> = []
     const sentMessages: Array<Record<string, unknown>> = []
-    let pollCount = 0
+    // What the server returns for each cursor it is asked about.
+    const batches: Record<string, { get_updates_buf: string; msgs: unknown[] }> = {
+      '': { get_updates_buf: 'cur-1', msgs: [inboundMessage('m-denied', 'who dis')] },
+      'cur-1': { get_updates_buf: 'cur-2', msgs: [inboundMessage('m-fail', 'boom')] },
+      'cur-2': { get_updates_buf: 'cur-3', msgs: [inboundMessage('m-ok', 'still here')] },
+    }
     const manager = new WeixinChannelManager({
       dataDir: dir,
       enabled: true,
@@ -549,15 +554,12 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       fetchImpl: (async (input: string | URL, init?: RequestInit) => {
         const url = String(input)
         if (url.endsWith('/ilink/bot/getupdates')) {
-          polls.push(JSON.parse(String(init?.body ?? '{}')) as { get_updates_buf: string })
+          const request = JSON.parse(String(init?.body ?? '{}')) as {
+            get_updates_buf: string
+          }
+          polls.push(request)
           await new Promise((r) => setTimeout(r, 15))
-          pollCount += 1
-          const batches = [
-            { get_updates_buf: 'cur-1', msgs: [inboundMessage('m-denied', 'who dis')] },
-            { get_updates_buf: 'cur-2', msgs: [inboundMessage('m-fail', 'boom')] },
-            { get_updates_buf: 'cur-3', msgs: [inboundMessage('m-ok', 'still here')] },
-          ]
-          return new Response(JSON.stringify(batches[pollCount - 1] ?? { msgs: [] }), {
+          return new Response(JSON.stringify(batches[request.get_updates_buf] ?? { msgs: [] }), {
             status: 200,
           })
         }
@@ -589,16 +591,20 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       expect(JSON.parse(readFileSync(statePath, 'utf8'))).toMatchObject({
         connections: { 'wx-bot-1': { cursor: 'cur-1', context_tokens: {} } },
       })
-      // Admit the account again: the next message reaches the agent, whose handler fails once.
+      // Admit the account again: the next message reaches the agent, whose handler
+      // fails once. The cursor does not move past a batch that was not delivered, so
+      // the batch is fetched again and the message arrives a second time.
       registry.access.setRule('weixin', {})
-      await waitFor(() => received.length === 2)
+      await waitFor(() => received.length === 3)
     })
 
     const notice = sentMessages[0]!['msg'] as Record<string, unknown>
     expect(notice['to_user_id']).toBe('stranger')
     expect(notice['context_token']).toBe('ctx-stranger')
     expect(notice['item_list']).toEqual([{ type: 1, text_item: { text: DENIED_REPLY } }])
-    expect(received).toEqual(['boom', 'still here'])
+    expect(received).toEqual(['boom', 'boom', 'still here'])
+    expect(polls.slice(0, 3).map((p) => p.get_updates_buf)).toEqual(['', 'cur-1', 'cur-1'])
+    expect(polls[3]?.get_updates_buf).toBe('cur-2')
     expect(
       traffic
         .recent(10)

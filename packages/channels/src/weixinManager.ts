@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -182,6 +183,48 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** A Weixin CDN media payload exceeded the download limit. */
+class WeixinMediaTooLargeError extends Error {
+  constructor(
+    readonly size: number,
+    readonly limit: number,
+  ) {
+    super(`Weixin CDN media size ${size} bytes exceeds limit ${limit} bytes`)
+    this.name = 'WeixinMediaTooLargeError'
+  }
+}
+
+/** Render a byte count for notes to the model, e.g. `250.5 MB` or `2 GB` (Python `format_size`). */
+export function formatByteSize(numBytes: number): string {
+  if (numBytes >= 1024 * 1024 * 1024) {
+    return `${trimDecimal(Math.round((numBytes / (1024 * 1024 * 1024)) * 10) / 10)} GB`
+  }
+  return `${trimDecimal(Math.round((numBytes / (1024 * 1024)) * 10) / 10)} MB`
+}
+
+function trimDecimal(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+/** The one user an account has heard from, when there is exactly one (Python `_only_user_id`). */
+function onlyUserId(state: WeixinAccountState): string {
+  const ids = Object.keys(state.context_tokens)
+  return ids.length === 1 ? (ids[0] ?? '') : ''
+}
+
+/** Write JSON through a temporary file so a crash never leaves a half-written state behind. */
+function writeJsonAtomic(filePath: string, payload: unknown): void {
+  mkdirSync(path.dirname(filePath), { recursive: true })
+  const temporary = path.join(path.dirname(filePath), `.${path.basename(filePath)}.tmp`)
+  try {
+    writeFileSync(temporary, JSON.stringify(payload, null, 2), 'utf8')
+    renameSync(temporary, filePath)
+  } catch (err) {
+    rmSync(temporary, { force: true })
+    throw err
+  }
+}
+
 /** A connection that can send and receive (Python `_connection_is_available`). */
 function isConnectionAvailable(connection: WeixinConnectionRecord): boolean {
   return Boolean(connection.enabled && connection.bot_instance_id && connection.token)
@@ -238,6 +281,8 @@ export class WeixinChannelManager implements ChannelAdapter {
   private access: ChannelAccessController | null = null
   /** Accounts whose last long poll failed; each failure streak is logged once. */
   private readonly pollingDegraded = new Set<string>()
+  /** Accounts whose cursor or context tokens changed since the state file was written. */
+  private readonly dirtyAccounts = new Set<string>()
 
   private onInbound: InboundHandler | null = null
   private accountAborts = new Map<string, AbortController>()
@@ -294,18 +339,17 @@ export class WeixinChannelManager implements ChannelAdapter {
           enabled: c.enabled !== false,
         })
       }
-    } catch {
-      // ignore corrupted file
+    } catch (err) {
+      console.warn(tr('channel.weixin.connections_load_failed', { error: describeError(err) }))
     }
   }
 
   private saveConnections(): void {
-    mkdirSync(path.dirname(this.connectionsPath), { recursive: true })
-    writeFileSync(
-      this.connectionsPath,
-      JSON.stringify({ connections: [...this.connections.values()] }, null, 2),
-      'utf8',
-    )
+    try {
+      writeJsonAtomic(this.connectionsPath, { connections: [...this.connections.values()] })
+    } catch (err) {
+      console.warn(tr('channel.weixin.connections_save_failed', { error: describeError(err) }))
+    }
   }
 
   private loadStates(): void {
@@ -325,18 +369,21 @@ export class WeixinChannelManager implements ChannelAdapter {
           })
         }
       }
-    } catch {
-      // ignore corrupted file
+    } catch (err) {
+      console.warn(tr('channel.weixin.state_load_failed', { error: describeError(err) }))
     }
   }
 
   private saveStates(): void {
-    mkdirSync(path.dirname(this.statePath), { recursive: true })
-    const out: Record<string, WeixinAccountState> = {}
-    for (const [id, st] of this.states.entries()) {
-      out[id] = st
+    try {
+      const out: Record<string, WeixinAccountState> = {}
+      for (const [id, st] of this.states.entries()) {
+        out[id] = st
+      }
+      writeJsonAtomic(this.statePath, { connections: out })
+    } catch (err) {
+      console.warn(tr('channel.weixin.state_save_failed', { error: describeError(err) }))
     }
-    writeFileSync(this.statePath, JSON.stringify({ connections: out }, null, 2), 'utf8')
   }
 
   private getState(botInstanceId: string): WeixinAccountState {
@@ -486,14 +533,23 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
   }
 
+  /**
+   * Download the media items of one message (Python `_media_refs` + `_download_media`).
+   *
+   * An item that exceeds `max_download_mb` or cannot be fetched does not
+   * vanish: it comes back as a notice to append to the text.
+   */
   private async collectInboundAttachments(
     msg: Record<string, unknown>,
     signal: AbortSignal,
-  ): Promise<IncomingAttachment[]> {
+    account: string,
+  ): Promise<{ attachments: IncomingAttachment[]; notices: string[] }> {
     const items = Array.isArray(msg['item_list']) ? msg['item_list'] : []
-    const out: IncomingAttachment[] = []
+    const attachments: IncomingAttachment[] = []
+    const notices: string[] = []
     const maxBytes = this.maxDownloadMb * 1024 * 1024
     const timeoutMs = Math.max(10_000, this.uploadTimeoutSeconds * 1000)
+    const msgId = String(msg['message_id'] ?? msg['msg_id'] ?? randomBytes(4).toString('hex'))
 
     for (let idx = 0; idx < items.length; idx += 1) {
       const rawItem = items[idx]
@@ -533,6 +589,18 @@ export class WeixinChannelManager implements ChannelAdapter {
         continue
       }
 
+      const declaredFilename =
+        itemType === FILE_ITEM_TYPE && typeof payload['file_name'] === 'string'
+          ? payload['file_name'].trim()
+          : ''
+      const basename =
+        itemType === IMAGE_ITEM_TYPE
+          ? `weixin-image-${msgId}`
+          : itemType === VIDEO_ITEM_TYPE
+            ? `weixin-video-${msgId}`
+            : `weixin-file-${msgId}`
+      // What the notice calls the item, like Python's `ref.filename`.
+      const label = declaredFilename || basename
       const url = fullUrl
         ? fullUrl
         : `${DEFAULT_CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(encryptQueryParam)}`
@@ -541,25 +609,20 @@ export class WeixinChannelManager implements ChannelAdapter {
         const res = await this.fetchImpl(url, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
         })
-        if (!res.ok) continue
+        if (!res.ok) {
+          throw new Error(`Weixin CDN download HTTP ${res.status}`)
+        }
         const declaredLen = Number(res.headers.get('content-length') ?? '')
-        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) continue
+        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          throw new WeixinMediaTooLargeError(declaredLen, maxBytes)
+        }
         const rawBuf = Buffer.from(await res.arrayBuffer())
-        if (rawBuf.byteLength > maxBytes) continue
+        if (rawBuf.byteLength > maxBytes) {
+          throw new WeixinMediaTooLargeError(rawBuf.byteLength, maxBytes)
+        }
 
         const key = resolveWeixinMediaKey(aeskeyHex, mediaAesKey)
         const buf = key ? decryptWeixinMedia(rawBuf, key) : rawBuf
-        const msgId = String(msg['message_id'] ?? msg['msg_id'] ?? randomBytes(4).toString('hex'))
-        const preferredFilename =
-          itemType === FILE_ITEM_TYPE && typeof payload['file_name'] === 'string'
-            ? payload['file_name']
-            : null
-        const fallbackBasename =
-          itemType === IMAGE_ITEM_TYPE
-            ? `weixin-image-${msgId}`
-            : itemType === VIDEO_ITEM_TYPE
-              ? `weixin-video-${msgId}`
-              : `weixin-file-${msgId}`
         const fallbackExt =
           itemType === IMAGE_ITEM_TYPE ? 'jpg' : itemType === VIDEO_ITEM_TYPE ? 'mp4' : 'bin'
         const fallbackMime =
@@ -571,14 +634,14 @@ export class WeixinChannelManager implements ChannelAdapter {
 
         const { filename, mediaType } = resolveAttachmentMeta({
           buffer: buf,
-          preferredFilename,
+          preferredFilename: declaredFilename || null,
           contentDisposition: res.headers.get('content-disposition'),
           contentType: res.headers.get('content-type'),
-          fallbackBasename,
+          fallbackBasename: basename,
           fallbackExt,
           fallbackMime,
         })
-        out.push(
+        attachments.push(
           saveInboundAttachment({
             dataDir: path.dirname(path.dirname(this.connectionsPath)),
             buffer: buf,
@@ -586,98 +649,47 @@ export class WeixinChannelManager implements ChannelAdapter {
             mediaType,
           }),
         )
-      } catch {
-        // best-effort attachment download; text still proceeds
+      } catch (err) {
+        // Stopping is not a download failure: the batch is fetched again on the next start.
+        if (signal.aborted) throw err
+        if (err instanceof WeixinMediaTooLargeError) {
+          notices.push(
+            tr('channel.weixin.attachment_skipped', {
+              filename: label,
+              size: formatByteSize(err.size),
+              limit: formatByteSize(err.limit),
+            }),
+          )
+        } else {
+          console.warn(
+            tr('channel.weixin.download_failed', {
+              account,
+              filename: label,
+              error: describeError(err),
+            }),
+          )
+          notices.push(tr('channel.weixin.attachment_unavailable', { filename: label }))
+        }
       }
     }
-    return out
+    return { attachments, notices }
   }
 
+  /**
+   * Long poll of one account (Python `_run_connection` + `_poll_connection`).
+   *
+   * The cursor moves only after every message of a batch was delivered. When
+   * delivering one throws, the batch is fetched again from the old cursor
+   * after the retry pause, so the rest of the batch is never lost. Each
+   * failure streak is logged once and its end is logged as a recovery.
+   */
   private async runAccountPoller(conn: WeixinConnectionRecord, signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
-        const st = this.getState(conn.bot_instance_id)
-        const res = await this.fetchImpl(`${conn.base_url}/ilink/bot/getupdates`, {
-          method: 'POST',
-          headers: authHeaders(conn.token),
-          body: JSON.stringify({
-            get_updates_buf: st.cursor,
-            base_info: baseInfo(),
-          }),
-          signal,
-        })
-        if (!res.ok) {
-          throw new Error(`Weixin getupdates HTTP ${res.status}`)
-        }
-        const data = (await res.json()) as {
-          ret?: number
-          get_updates_buf?: string
-          msgs?: Array<Record<string, unknown>>
-        }
-        const ret = data.ret
-        if (ret !== undefined && ret !== null && ret !== 0) {
-          throw new Error(tr('channel.weixin.send_rejected', { ret }))
-        }
+        await this.pollAccountOnce(conn, signal)
         if (this.pollingDegraded.delete(conn.bot_instance_id)) {
           console.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
         }
-        let stateDirty = false
-        if (typeof data.get_updates_buf === 'string' && data.get_updates_buf !== st.cursor) {
-          st.cursor = data.get_updates_buf
-          stateDirty = true
-        }
-        const msgs = Array.isArray(data.msgs) ? data.msgs : []
-        for (const msg of msgs) {
-          const msgType = Number(msg['message_type'] ?? MESSAGE_TYPE_USER)
-          if (msgType !== MESSAGE_TYPE_USER) continue
-          const fromUserId = String(msg['from_user_id'] ?? '').trim()
-          const ctxTok = String(msg['context_token'] ?? '').trim()
-          const participantId = `weixin:${conn.bot_instance_id}`
-          // The inbound policy runs before context tokens or contacts are noted,
-          // so a denied sender is never remembered (Python `_publish_message`).
-          if (
-            fromUserId &&
-            this.access &&
-            !this.access.allows(this.name, participantId, 'inbound')
-          ) {
-            await this.rejectInbound(conn, participantId, fromUserId, ctxTok)
-            continue
-          }
-          if (fromUserId && ctxTok) {
-            st.context_tokens[fromUserId] = ctxTok
-            stateDirty = true
-          }
-          if (fromUserId && !conn.weixin_user_id) {
-            conn.weixin_user_id = fromUserId
-            this.saveConnections()
-          }
-          this.lastReceivedAt.set(participantId, new Date().toISOString())
-          const text = extractMessageText(msg)
-          const attachments = await this.collectInboundAttachments(msg, signal)
-          try {
-            await this.onInbound?.({
-              channel: this.name,
-              participant_id: participantId,
-              conversation_id: null,
-              content: text,
-              ...(attachments.length > 0 ? { attachments } : {}),
-              metadata: {
-                from_user_id: fromUserId,
-                bot_instance_id: conn.bot_instance_id,
-                ...(ctxTok ? { context_token: ctxTok } : {}),
-              },
-            })
-          } catch (err) {
-            if (err instanceof ChannelAccessDeniedError) {
-              await this.rejectInbound(conn, participantId, fromUserId, ctxTok, {
-                recordInbound: false,
-              })
-              continue
-            }
-            throw err
-          }
-        }
-        if (stateDirty) this.saveStates()
       } catch (err) {
         if (signal.aborted) break
         if (!this.pollingDegraded.has(conn.bot_instance_id)) {
@@ -691,6 +703,110 @@ export class WeixinChannelManager implements ChannelAdapter {
         }
         await this.pauseBeforeRetry(signal)
       }
+    }
+  }
+
+  private async pollAccountOnce(conn: WeixinConnectionRecord, signal: AbortSignal): Promise<void> {
+    const st = this.getState(conn.bot_instance_id)
+    const previousCursor = st.cursor
+    const res = await this.fetchImpl(`${conn.base_url}/ilink/bot/getupdates`, {
+      method: 'POST',
+      headers: authHeaders(conn.token),
+      body: JSON.stringify({
+        get_updates_buf: st.cursor,
+        base_info: baseInfo(),
+      }),
+      signal,
+    })
+    if (!res.ok) {
+      throw new Error(`Weixin getupdates HTTP ${res.status}`)
+    }
+    const data = (await res.json()) as {
+      ret?: number
+      errcode?: number | string
+      errmsg?: string
+      get_updates_buf?: string
+      msgs?: Array<Record<string, unknown>>
+    }
+    const ret = data.ret
+    if (ret !== undefined && ret !== null && ret !== 0) {
+      throw new Error(
+        `Weixin getupdates ret=${String(ret)} errcode=${String(data.errcode ?? '')} errmsg=${String(data.errmsg ?? '')}`,
+      )
+    }
+    const msgs = Array.isArray(data.msgs) ? data.msgs : []
+    for (const msg of msgs) {
+      if (msg && typeof msg === 'object') {
+        await this.publishMessage(conn, st, msg, signal)
+      }
+    }
+    // Only now, with the whole batch delivered, does the cursor move.
+    if (typeof data.get_updates_buf === 'string') {
+      st.cursor = data.get_updates_buf
+    }
+    if (st.cursor !== previousCursor || this.dirtyAccounts.has(conn.bot_instance_id)) {
+      this.dirtyAccounts.delete(conn.bot_instance_id)
+      this.saveStates()
+    }
+  }
+
+  /** Deliver one polled message (Python `_publish_message`). */
+  private async publishMessage(
+    conn: WeixinConnectionRecord,
+    st: WeixinAccountState,
+    msg: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const msgType = Number(msg['message_type'] ?? MESSAGE_TYPE_USER)
+    if (msgType !== MESSAGE_TYPE_USER) return
+    const fromUserId = String(msg['from_user_id'] ?? '').trim()
+    if (!fromUserId) return
+    const participantId = `weixin:${conn.bot_instance_id}`
+    const ctxTok = String(msg['context_token'] ?? '').trim()
+
+    // The inbound policy runs before any context token is remembered, so a
+    // denied sender leaves no trace.
+    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+      await this.rejectInbound(conn, participantId, fromUserId, ctxTok)
+      return
+    }
+    if (ctxTok) {
+      st.context_tokens[fromUserId] = ctxTok
+      this.dirtyAccounts.add(conn.bot_instance_id)
+    }
+    this.lastReceivedAt.set(participantId, new Date().toISOString())
+    const inboundHandler = this.onInbound
+    if (!inboundHandler) {
+      console.warn(tr('channel.weixin.inbound_unhandled'))
+      return
+    }
+
+    const content = extractMessageText(msg)
+    const collected = await this.collectInboundAttachments(msg, signal, conn.bot_instance_id)
+    // A media item that did not arrive is explained in the text.
+    const text = collected.notices.reduce((acc, notice) => `${acc}\n${notice}`, content)
+    try {
+      await inboundHandler({
+        channel: this.name,
+        participant_id: participantId,
+        // The 1:1 session id: the human lives at session granularity.
+        conversation_id: String(msg['session_id'] ?? '').trim() || null,
+        content: text,
+        ...(collected.attachments.length > 0 ? { attachments: collected.attachments } : {}),
+        metadata: {
+          from_user_id: fromUserId,
+          bot_instance_id: conn.bot_instance_id,
+          ...(ctxTok ? { context_token: ctxTok } : {}),
+        },
+      })
+    } catch (err) {
+      if (err instanceof ChannelAccessDeniedError) {
+        await this.rejectInbound(conn, participantId, fromUserId, ctxTok, {
+          recordInbound: false,
+        })
+        return
+      }
+      throw err
     }
   }
 
@@ -1044,9 +1160,10 @@ export class WeixinChannelManager implements ChannelAdapter {
       throw new Error(tr('channel.weixin.connection_missing', { instance: botId }))
     }
     const st = this.getState(conn.bot_instance_id)
-    const userId = conn.weixin_user_id || Object.keys(st.context_tokens)[0] || ''
+    // Without a configured recipient, a single known user is unambiguous; several are not.
+    const userId = conn.weixin_user_id || onlyUserId(st)
     if (!userId) {
-      throw new Error(tr('channel.weixin.delivery_failed'))
+      throw new Error(`Weixin recipient is unavailable: ${conn.bot_instance_id}`)
     }
     const contextToken = st.context_tokens[userId] || undefined
 
