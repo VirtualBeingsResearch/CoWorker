@@ -366,6 +366,30 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
+  /**
+   * Policy namespace governing a non-Desktop REST inbound message.
+   *
+   * Python routes `/messages` through the channel that owns `sender_id` and checks
+   * that channel's rules; participants without a more specific owner fall back to
+   * the generic `stream` channel, so `{"stream": {"inbound_deny": [...]}}` applies.
+   */
+  const restInboundAccessChannel = (senderId: string): string => {
+    let owner: string | null = null
+    if (options.channels) {
+      try {
+        const { adapter } = options.channels.resolveParticipant(senderId)
+        owner = (adapter ?? options.channels.fallbackChannel)?.name ?? null
+      } catch {
+        owner = null
+      }
+    }
+    return owner && owner !== 'stream'
+      ? owner
+      : senderId.startsWith('coworker-desktop:')
+        ? 'desktop'
+        : 'stream'
+  }
+
   app.post('/messages', async (c) => {
     let rawBody: unknown
     try {
@@ -383,7 +407,10 @@ export function createApp(options: ServerAppOptions): Hono {
       (message.message_id !== undefined && message.message_id !== null) ||
       (message.type !== undefined && message.type !== null)
 
-    if (isDesktop || tokens.isExplicit) {
+    // Ordinary REST inbound is protected once a communication token is configured,
+    // and every request relayed through the end-to-end encrypted tunnel is forced
+    // through token verification even when no dedicated token is set.
+    if (isDesktop || tokens.isExplicit || isRelayRequest(c)) {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     }
@@ -439,27 +466,30 @@ export function createApp(options: ServerAppOptions): Hono {
           duplicate: true,
         })
       }
-    } else if (
-      options.channels &&
-      !options.channels.access.allows('rest', 'inbound', message.sender_id)
-    ) {
-      trafficStore?.record({
-        direction: 'inbound',
-        channel: 'rest',
-        participant_id: message.sender_id,
-        status: 'denied',
-        source: 'rest',
-        reason: 'policy',
-      })
-      return c.json(
-        {
-          detail: tr('api.message.channel_access_denied', {
-            channel: 'rest',
-            participant: message.sender_id,
-          }),
-        },
-        403,
-      )
+    } else {
+      const accessChannel = restInboundAccessChannel(message.sender_id)
+      if (
+        options.channels &&
+        !options.channels.access.allows(accessChannel, 'inbound', message.sender_id)
+      ) {
+        trafficStore?.record({
+          direction: 'inbound',
+          channel: accessChannel,
+          participant_id: message.sender_id,
+          status: 'denied',
+          source: 'rest',
+          reason: 'policy',
+        })
+        return c.json(
+          {
+            detail: tr('api.message.channel_access_denied', {
+              channel: accessChannel,
+              participant: message.sender_id,
+            }),
+          },
+          403,
+        )
+      }
     }
 
     let effectiveContent = message.content
@@ -535,7 +565,7 @@ export function createApp(options: ServerAppOptions): Hono {
     const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
     trafficStore?.record({
       direction: 'inbound',
-      channel: inboundChannel,
+      channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
       participant_id: message.sender_id,
       status: 'received',
       source: inboundChannel,

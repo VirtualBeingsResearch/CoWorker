@@ -983,7 +983,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(diagRes.tasks.some((t) => t.name === 'agent-main-loop')).toBe(true)
     expect(diagRes.tasks.some((t) => t.name === 'admin-diagnostics-tasks' && t.current)).toBe(true)
 
-    // 4) Channel traffic records REST /messages + desktop duplicates
+    // 4) Channel traffic records REST /messages (namespace `stream`) + desktop duplicates
     await app.request('/messages', {
       method: 'POST',
       headers: { ...authHeaders, 'content-type': 'application/json' },
@@ -992,11 +992,21 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const trafficRes = (await (
       await app.request('/api/admin/channel-traffic?limit=10', { headers: authHeaders })
     ).json()) as {
-      entries: Array<{ direction: string; channel: string; participant_id: string; status: string }>
+      entries: Array<{
+        direction: string
+        channel: string
+        participant_id: string
+        status: string
+        source: string
+      }>
     }
     expect(
       trafficRes.entries.some(
-        (e) => e.direction === 'inbound' && e.channel === 'rest' && e.status === 'received',
+        (e) =>
+          e.direction === 'inbound' &&
+          e.channel === 'stream' &&
+          e.source === 'rest' &&
+          e.status === 'received',
       ),
     ).toBe(true)
 
