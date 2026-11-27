@@ -1051,17 +1051,57 @@ function truncateFeedText(value: unknown, maxLen: number): string {
   return s.length <= maxLen ? s : `${s.slice(0, maxLen)}…`
 }
 
+export interface LiveActivityState {
+  isThinking: boolean
+  activeToolCallId: string | null
+}
+
+export type InterruptedActivityEvent =
+  | { kind: 'thinking' }
+  | { kind: 'tool_call'; id: string; name: string }
+
 /**
  * Runtime live-feed event collector tapping `InteractionLogger` and feeding `/logs/stream` SSE,
  * aligned with Python's `src/coworker/agent/event_collector.py`.
  */
 export class RuntimeEventCollector {
   private readonly subscribers = new Set<(ev: Record<string, unknown>) => void>()
+  private liveActivityProvider: (() => LiveActivityState) | null = null
 
   constructor(
     private readonly logStore: InteractionLogStore,
     private readonly redact: (text: string) => string = (t) => t,
   ) {}
+
+  setLiveActivityProvider(provider: (() => LiveActivityState) | null): void {
+    this.liveActivityProvider = provider
+  }
+
+  private emit(ev: Record<string, unknown>): void {
+    for (const fn of this.subscribers) {
+      try {
+        fn(ev)
+      } catch {
+        // Ignore slow/errored subscriber
+      }
+    }
+  }
+
+  notifyInterrupted(evt: InterruptedActivityEvent): void {
+    const ts = new Date().toISOString()
+    if (evt.kind === 'thinking') {
+      this.emit({ ts, type: 'llm_response', content: '' })
+      return
+    }
+    this.emit({
+      ts,
+      type: 'tool_result',
+      id: evt.id,
+      name: evt.name,
+      is_error: evt.name !== 'sleep',
+      content: '',
+    })
+  }
 
   subscribe(fn: (ev: Record<string, unknown>) => void): () => void {
     this.subscribers.add(fn)
@@ -1077,13 +1117,7 @@ export class RuntimeEventCollector {
   onEntry = (entry: InteractionLogEntry): void => {
     const mapped = this.mapEntry(entry)
     if (!mapped) return
-    for (const fn of this.subscribers) {
-      try {
-        fn(mapped)
-      } catch {
-        // Ignore slow/errored subscriber
-      }
-    }
+    this.emit(mapped)
   }
 
   recent(limit: number, days?: number | null, tailLines?: number | null): Array<Record<string, unknown>> {
@@ -1109,7 +1143,49 @@ export class RuntimeEventCollector {
       const ev = this.mapEntry(entry)
       if (ev) mapped.push(ev)
     }
-    return mapped.slice(-limit)
+    const out = mapped.slice(-limit)
+    if (!this.liveActivityProvider || out.length === 0) {
+      return out
+    }
+
+    const live = this.liveActivityProvider()
+    let lastThinkIdx = -1
+    let lastLlmIdx = -1
+    const resolvedToolIds = new Set<string>()
+    for (let i = 0; i < out.length; i += 1) {
+      const ev = out[i]!
+      if (ev['type'] === 'thinking_start') lastThinkIdx = i
+      else if (ev['type'] === 'llm_response') lastLlmIdx = i
+      else if (ev['type'] === 'tool_result' && typeof ev['id'] === 'string' && ev['id']) {
+        resolvedToolIds.add(ev['id'])
+      }
+    }
+
+    const settled: Array<Record<string, unknown>> = []
+    if (lastThinkIdx !== -1 && (lastLlmIdx === -1 || lastLlmIdx < lastThinkIdx) && !live.isThinking) {
+      settled.push({
+        ts: String(out[lastThinkIdx]!['ts'] ?? new Date().toISOString()),
+        type: 'llm_response',
+        content: '',
+      })
+    }
+    for (const ev of out) {
+      if (ev['type'] !== 'tool_call') continue
+      const id = typeof ev['id'] === 'string' ? ev['id'] : ''
+      if (!id || resolvedToolIds.has(id) || id === live.activeToolCallId) continue
+      resolvedToolIds.add(id)
+      const name = String(ev['name'] ?? '')
+      settled.push({
+        ts: String(ev['ts'] ?? new Date().toISOString()),
+        type: 'tool_result',
+        id,
+        name,
+        is_error: name !== 'sleep',
+        content: '',
+      })
+    }
+
+    return settled.length > 0 ? [...out, ...settled] : out
   }
 
   mapEntry(entry: InteractionLogEntry): Record<string, unknown> | null {

@@ -636,6 +636,11 @@ export async function createRuntimeFromConfig(
     },
     backupDir: path.join(config.dataDir, 'backups'),
   })
+  eventCollector.setLiveActivityProvider(() => ({
+    isThinking: runtime.isThinking,
+    activeToolCallId: runtime.activeToolCallId,
+  }))
+  runtime.setOnActivityInterrupted((evt) => eventCollector.notifyInterrupted(evt))
 
   const progressCoordinator = new ChannelProgressCoordinator({
     registry: channels,

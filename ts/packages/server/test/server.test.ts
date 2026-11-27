@@ -2400,4 +2400,154 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     ).json()) as { prerequisites: { communication_token: boolean } }
     expect(tunnelCleared.prerequisites.communication_token).toBe(false)
   })
+
+  it('settles orphaned historical thinking_start/tool_call on /logs/stream replay and live pause interruption', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-log-settle-'))
+    const logsDir = path.join(tmp, 'logs')
+    mkdirSync(logsDir, { recursive: true })
+    const logger = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+    logger.logThinkingStart(0, true, 'high')
+    logger.logLlmResponse({
+      reasoning_content: null,
+      content: '',
+      tool_calls: [{ id: 'call_stale_sleep', name: 'sleep', arguments: { seconds: 600 } }],
+      stop_reason: 'tool_use',
+      model: 'm1',
+      usage: {},
+      provider: 'mock',
+    })
+    logger.logToolCall('call_stale_sleep', 'sleep', { seconds: 600 })
+    logger.logThinkingStart(1, true, 'high')
+
+    const memory = new MemoryEngine({
+      store: new SqliteMemoryStore(':memory:'),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+
+    let notifyThinkEntered: (() => void) | null = null
+    const enteredThinkPromise = new Promise<void>((resolve) => {
+      notifyThinkEntered = resolve
+    })
+    const brain = new Brain('custom', 'hang-model')
+    brain.registerProvider({
+      name: 'custom',
+      type: 'custom',
+      defaultModel: 'hang-model',
+      listModels: () => ['hang-model'],
+      canUseVision: () => false,
+      canUseTools: () => true,
+      complete: (req) =>
+        new Promise((_resolve, reject) => {
+          notifyThinkEntered?.()
+          if (req.signal?.aborted) {
+            reject(new DOMException('Aborted', 'AbortError'))
+            return
+          }
+          req.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          )
+        }),
+    })
+
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'identity')),
+      }),
+      interactionLog: logger,
+      passiveMode: false,
+      idleSleepSeconds: 0.05,
+    })
+    const interactionLogStore = new InteractionLogStore(logsDir)
+    const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: tmp })
+    const app = createApp({
+      config,
+      runtime,
+      tokens: new CommunicationTokenRegistry(),
+      interactionLogStore,
+      resolvedDirs: { logsDir },
+    })
+
+    cleanups.push(async () => {
+      await runtime.stopLoop()
+      runtime.close()
+      await memory.close()
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    // 1. Replay when runtime is idle: orphaned thinking_start + orphaned sleep tool_call are settled
+    const replayAc = new AbortController()
+    const replayRes = await app.request('/logs/stream?history_limit=20', {
+      signal: replayAc.signal,
+    })
+    expect(replayRes.status).toBe(200)
+    const replayReader = replayRes.body!.getReader()
+    const dec = new TextDecoder()
+    let rawReplay = ''
+    for (let i = 0; i < 20; i += 1) {
+      const { value, done } = await replayReader.read()
+      if (done) break
+      rawReplay += dec.decode(value)
+      if (
+        rawReplay.includes('"type":"tool_result"') &&
+        rawReplay.lastIndexOf('"type":"llm_response"') > rawReplay.lastIndexOf('"type":"thinking_start"')
+      ) {
+        break
+      }
+    }
+    replayAc.abort()
+    await replayReader.cancel().catch(() => {})
+
+    const replayedEvents = rawReplay
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => JSON.parse(line.slice(5).trim()) as { type: string; id?: string; name?: string; is_error?: boolean })
+    const lastThinkIdx = replayedEvents.map((e) => e.type).lastIndexOf('thinking_start')
+    const lastLlmIdx = replayedEvents.map((e) => e.type).lastIndexOf('llm_response')
+    expect(lastThinkIdx).toBeGreaterThanOrEqual(0)
+    expect(lastLlmIdx).toBeGreaterThan(lastThinkIdx)
+    expect(
+      replayedEvents.some(
+        (e) => e.type === 'tool_result' && e.id === 'call_stale_sleep' && e.name === 'sleep' && e.is_error === false,
+      ),
+    ).toBe(true)
+
+    // 2. Live interruption: pause() mid-brain.think() pushes closing llm_response to active SSE subscriber
+    const liveAc = new AbortController()
+    const liveRes = await app.request('/logs/stream?history_limit=0', {
+      signal: liveAc.signal,
+    })
+    expect(liveRes.status).toBe(200)
+    const liveReader = liveRes.body!.getReader()
+
+    runtime.startLoop()
+    await enteredThinkPromise
+    expect(runtime.isThinking).toBe(true)
+    runtime.pause()
+
+    let rawLive = ''
+    for (let i = 0; i < 12; i += 1) {
+      const { value, done } = await liveReader.read()
+      if (done) break
+      rawLive += dec.decode(value)
+      if (rawLive.includes('"type":"llm_response"')) break
+    }
+    liveAc.abort()
+    await liveReader.cancel().catch(() => {})
+
+    const liveEvents = rawLive
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => JSON.parse(line.slice(5).trim()) as { type: string })
+    const liveThinkIdx = liveEvents.map((e) => e.type).lastIndexOf('thinking_start')
+    const liveLlmIdx = liveEvents.map((e) => e.type).lastIndexOf('llm_response')
+    expect(liveThinkIdx).toBeGreaterThanOrEqual(0)
+    expect(liveLlmIdx).toBeGreaterThan(liveThinkIdx)
+    expect(runtime.isThinking).toBe(false)
+  })
 })

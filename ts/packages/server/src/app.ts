@@ -128,7 +128,18 @@ export function createApp(options: ServerAppOptions): Hono {
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
   const interactionLogStore = options.interactionLogStore ?? new InteractionLogStore(logsDir)
-  const eventCollector = options.eventCollector ?? new RuntimeEventCollector(interactionLogStore)
+  const eventCollector =
+    options.eventCollector ??
+    (() => {
+      const collector = new RuntimeEventCollector(interactionLogStore)
+      runtime.interactionLog?.addListener(collector.onEntry)
+      collector.setLiveActivityProvider(() => ({
+        isThinking: runtime.isThinking,
+        activeToolCallId: runtime.activeToolCallId,
+      }))
+      runtime.setOnActivityInterrupted((evt) => collector.notifyInterrupted(evt))
+      return collector
+    })()
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''

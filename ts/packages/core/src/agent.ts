@@ -127,6 +127,11 @@ export class AgentRuntime {
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
+  private _isThinking = false
+  private _activeToolCallId: string | null = null
+  private onActivityInterruptedCallback:
+    | ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void)
+    | null = null
   readonly recoveredFromRestartTool: boolean
   readonly startupReason: 'start' | 'restart'
 
@@ -230,6 +235,14 @@ export class AgentRuntime {
     return this.loopPromise !== null
   }
 
+  get isThinking(): boolean {
+    return this._isThinking
+  }
+
+  get activeToolCallId(): string | null {
+    return this._activeToolCallId
+  }
+
   get subconscious(): SubconsciousScheduler | null {
     return this._subconscious
   }
@@ -314,6 +327,12 @@ export class AgentRuntime {
 
   setOnRestartRequested(fn: (() => void) | null): void {
     this.onRestartRequestedCallback = fn
+  }
+
+  setOnActivityInterrupted(
+    fn: ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void) | null,
+  ): void {
+    this.onActivityInterruptedCallback = fn
   }
 
   syncModelState(): void {
@@ -652,13 +671,22 @@ export class AgentRuntime {
       thinkingEffort,
     )
     const startedAt = Date.now()
-    const response = await this.brain.think(
-      this.shortTerm.buildContext(),
-      systemPrompt,
-      signal,
-      toolDefs.length > 0 ? toolDefs : undefined,
-      'main',
-    )
+    let response
+    this._isThinking = true
+    try {
+      response = await this.brain.think(
+        this.shortTerm.buildContext(),
+        systemPrompt,
+        signal,
+        toolDefs.length > 0 ? toolDefs : undefined,
+        'main',
+      )
+    } catch (err) {
+      this.onActivityInterruptedCallback?.({ kind: 'thinking' })
+      throw err
+    } finally {
+      this._isThinking = false
+    }
     const durationMs = Math.max(0, Date.now() - startedAt)
     this.state.current_provider = response.provider
     this.state.current_model = response.model
@@ -702,16 +730,26 @@ export class AgentRuntime {
         let resultContent: string
         let resultBlocks: ContentBlock[] | undefined
         let isError: boolean
-        if ('__parse_error__' in tc.arguments) {
-          resultContent = tr('loop.tool_parse_error', {
-            error: String(tc.arguments['__parse_error__']),
-          })
-          isError = true
-        } else {
-          const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
-          resultContent = result.content
-          resultBlocks = result.content_blocks
-          isError = result.is_error
+        this._activeToolCallId = tc.id
+        try {
+          if ('__parse_error__' in tc.arguments) {
+            resultContent = tr('loop.tool_parse_error', {
+              error: String(tc.arguments['__parse_error__']),
+            })
+            isError = true
+          } else {
+            const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+            resultContent = result.content
+            resultBlocks = result.content_blocks
+            isError = result.is_error
+          }
+        } catch (err) {
+          this.onActivityInterruptedCallback?.({ kind: 'tool_call', id: tc.id, name: tc.name })
+          throw err
+        } finally {
+          if (this._activeToolCallId === tc.id) {
+            this._activeToolCallId = null
+          }
         }
         this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
         this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: 'main' })
