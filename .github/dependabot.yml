@@ -20,6 +20,8 @@ updates:
 
   - package-ecosystem: npm
     directories:
+      # Root is the TypeScript runtime pnpm workspace.
+      - /
       - /web
       - /apps/coworker-desktop/desktop
     patterns:
