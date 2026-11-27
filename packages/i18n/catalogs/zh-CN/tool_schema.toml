@@ -129,6 +129,7 @@ timeout = "超时秒数；省略时使用系统硬超时。"
 cwd = "执行目录；默认为当前工作目录。"
 output_limit = "直接返回的输出字符上限；超出部分可用 get_code_result 分页查看。"
 block = "是否阻塞等待结束，默认 false；仅泡泡上下文会执行阻塞等待。"
+timeout_seconds = "超时秒数；省略时使用系统硬超时。也可写作 timeout。"
 
 [tool_schema.parameter.get_code_result]
 job_id = "execute_code 返回的 job_id。"

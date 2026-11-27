@@ -327,6 +327,9 @@ missing = "Job {{id}} not found"
 already = "Job {{id}} is already {{status}}"
 kill_failed = "Failed to kill: {{error}}"
 killed = "[killed] job_id={{id}} elapsed={{elapsed}}s"
+running_no_notify = '''[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}  {{environment}}
+Use get_code_result('{{id}}') to poll for the result'''
+missing_cwd = "Working directory does not exist: {{path}}"
 
 [tool_result.persona]
 bind_needs_participant = "The bind action requires participant_id"

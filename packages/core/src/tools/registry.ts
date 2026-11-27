@@ -29,7 +29,13 @@ export interface ToolContext {
   signal?: AbortSignal
 }
 
-export type ToolExecuteOutput = string | { content: string; content_blocks?: ContentBlock[] }
+/**
+ * What a tool returns. A string is always a success; an object may flag
+ * `is_error: true` to return content (for example the partial output of a timed-out
+ * job) as an error result without throwing it away.
+ */
+export type ToolExecuteOutput =
+  string | { content: string; content_blocks?: ContentBlock[]; is_error?: boolean }
 
 export interface Tool {
   readonly definition: ToolDefinition
@@ -114,7 +120,7 @@ export class ToolRegistry {
         tool_call_id: toolCallId,
         content: output.content,
         ...(output.content_blocks ? { content_blocks: output.content_blocks } : {}),
-        is_error: false,
+        is_error: output.is_error === true,
       }
     } catch (err) {
       if (err instanceof RestartRequestedError) {

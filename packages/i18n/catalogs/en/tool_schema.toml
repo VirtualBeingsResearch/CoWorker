@@ -129,6 +129,7 @@ timeout = "Timeout in seconds; the system hard timeout is used when omitted."
 cwd = "Execution directory; defaults to the current working directory."
 output_limit = "Maximum output characters returned directly; use get_code_result to page through overflow."
 block = "Whether to block until completion; defaults to false and is honored only in bubble contexts."
+timeout_seconds = "Timeout in seconds; the system hard timeout is used when omitted. Also accepted as timeout."
 
 [tool_schema.parameter.get_code_result]
 job_id = "job_id returned by execute_code."
