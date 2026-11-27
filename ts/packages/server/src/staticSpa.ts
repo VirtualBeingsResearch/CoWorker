@@ -64,7 +64,7 @@ function sendStaticFile(filePath: string, cacheControl: string): Response {
 }
 
 /**
- * Mounts the built `web/` management SPA (`/admin`, `/assets/*`, `/favicon.png`)
+ * Mounts the built `web/` SPA (`/`, `/index.html`, `/admin`, `/assets/*`, `/favicon.png`)
  * cleanly with strict path-traversal protection.
  */
 export function mountStaticSpa(app: Hono, webDistDir?: string): void {
@@ -77,6 +77,8 @@ export function mountStaticSpa(app: Hono, webDistDir?: string): void {
     return sendStaticFile(indexPath, 'no-cache')
   }
 
+  app.get('/', () => serveIndex())
+  app.get('/index.html', () => serveIndex())
   app.get('/admin', () => serveIndex())
   app.get('/admin/*', () => serveIndex())
 

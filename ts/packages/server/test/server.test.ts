@@ -286,7 +286,11 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(webDir, { recursive: true, force: true })
     })
 
-    // Setup mode redirects /status -> 303 /admin, and /v1/* -> 503 setup_required
+    // Setup mode redirects /, /status -> 303 /admin, and /v1/* -> 503 setup_required
+    const rootRedir = await fetch(`${baseUrl}/`, { redirect: 'manual' })
+    expect(rootRedir.status).toBe(303)
+    expect(rootRedir.headers.get('location')).toBe('/admin')
+
     const redir = await fetch(`${baseUrl}/status`, { redirect: 'manual' })
     expect(redir.status).toBe(303)
     expect(redir.headers.get('location')).toBe('/admin')
@@ -316,6 +320,21 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const boot = (await okAuth.json()) as { setup_required: boolean; profile: string }
     expect(boot.setup_required).toBe(true)
     expect(boot.profile).toBe('desktop')
+
+    // Once setup completes, / and /index.html serve the SPA card entry while unknown paths remain 404
+    runtime.state.setup_mode = false
+    const rootHtml = await fetch(`${baseUrl}/`)
+    expect(rootHtml.status).toBe(200)
+    expect(rootHtml.headers.get('content-type')).toContain('text/html')
+    expect(await rootHtml.text()).toContain('CoWorker Admin SPA')
+
+    const indexHtml = await fetch(`${baseUrl}/index.html`)
+    expect(indexHtml.status).toBe(200)
+    expect(indexHtml.headers.get('content-type')).toContain('text/html')
+    expect(await indexHtml.text()).toContain('CoWorker Admin SPA')
+
+    const missingPage = await fetch(`${baseUrl}/nonexistent-page`)
+    expect(missingPage.status).toBe(404)
   })
 
   it('serves all 14 admin config groups, persists sparse overrides, preserves secrets, and hot-reloads runtime', async () => {
