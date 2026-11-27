@@ -1,8 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { tr } from '@coworker/i18n'
+import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import type { Tool } from './tools/registry.js'
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
@@ -16,28 +14,55 @@ export interface TaskRecord {
   updated_at: string
 }
 
+const VALID_STATUSES = new Set<TaskStatus>(['pending', 'in_progress', 'completed', 'cancelled'])
+
+function parseRawTask(raw: unknown): TaskRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const id = String(rec['id'] ?? '').trim()
+  if (!id) return null
+  const rawStatus = String(rec['status'] ?? 'pending') as TaskStatus
+  const status: TaskStatus = VALID_STATUSES.has(rawStatus) ? rawStatus : 'pending'
+  const now = new Date().toISOString()
+  return {
+    id,
+    description: String(rec['description'] ?? '').trim(),
+    details: String(rec['details'] ?? ''),
+    status,
+    created_at: typeof rec['created_at'] === 'string' && rec['created_at'] ? rec['created_at'] : now,
+    updated_at: typeof rec['updated_at'] === 'string' && rec['updated_at'] ? rec['updated_at'] : now,
+  }
+}
+
 /**
- * Persistent SQLite-backed TaskStore matching Python's `reasoning_tools.TaskStore`.
+ * Persistent JSON-backed TaskStore matching Python's `reasoning_tools.TaskStore`
+ * (`data/tasks.json` -> `{ "tasks": [...] }`).
  */
 export class TaskStore {
-  private db: DatabaseSync
+  private readonly filePath: string | null
+  private readonly tasks = new Map<string, TaskRecord>()
 
-  constructor(dbPath = ':memory:') {
-    if (dbPath !== ':memory:') {
-      mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
+  constructor(filePath = ':memory:') {
+    this.filePath = filePath && filePath !== ':memory:' ? filePath : null
+    if (this.filePath) {
+      const parsed = readJsonFileSync<unknown>(this.filePath)
+      const listRaw = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { tasks?: unknown[] }).tasks)
+          ? (parsed as { tasks: unknown[] }).tasks
+          : []
+      for (const item of listRaw) {
+        const record = parseRawTask(item)
+        if (record) {
+          this.tasks.set(record.id, record)
+        }
+      }
     }
-    this.db = new DatabaseSync(dbPath)
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY,
-        description TEXT NOT NULL,
-        details TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-    `)
+  }
+
+  private persist(): void {
+    if (!this.filePath) return
+    atomicWriteJsonSync(this.filePath, { tasks: this.list() })
   }
 
   create(description: string, details = '', status: TaskStatus = 'pending'): TaskRecord {
@@ -50,26 +75,21 @@ export class TaskStore {
       created_at: now,
       updated_at: now,
     }
-    this.db
-      .prepare(
-        'INSERT INTO tasks (id, description, details, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .run(record.id, record.description, record.details, record.status, record.created_at, record.updated_at)
-    return record
+    this.tasks.set(record.id, record)
+    this.persist()
+    return { ...record }
   }
 
   get(id: string): TaskRecord | null {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRecord | undefined
-    return row ?? null
+    const found = this.tasks.get(id)
+    return found ? { ...found } : null
   }
 
   list(status?: TaskStatus): TaskRecord[] {
-    const rows = (
-      status
-        ? this.db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY created_at ASC').all(status)
-        : this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
-    ) as unknown as TaskRecord[]
-    return rows
+    return [...this.tasks.values()]
+      .filter((t) => !status || t.status === status)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((t) => ({ ...t }))
   }
 
   update(
@@ -81,9 +101,10 @@ export class TaskStore {
       status?: TaskStatus
     },
   ): TaskRecord | null {
-    const existing = this.get(id)
+    const existing = this.tasks.get(id)
     if (!existing) return null
-    const nextDescription = patch.description !== undefined ? patch.description.trim() : existing.description
+    const nextDescription =
+      patch.description !== undefined ? patch.description.trim() : existing.description
     let nextDetails = existing.details
     if (patch.details !== undefined) {
       nextDetails =
@@ -93,32 +114,42 @@ export class TaskStore {
     }
     const nextStatus = patch.status ?? existing.status
     const updatedAt = new Date().toISOString()
-    this.db
-      .prepare('UPDATE tasks SET description = ?, details = ?, status = ?, updated_at = ? WHERE id = ?')
-      .run(nextDescription, nextDetails, nextStatus, updatedAt, id)
-    return {
+    const updated: TaskRecord = {
       ...existing,
       description: nextDescription,
       details: nextDetails,
       status: nextStatus,
       updated_at: updatedAt,
     }
+    this.tasks.set(id, updated)
+    this.persist()
+    return { ...updated }
   }
 
   purgeCompleted(): number {
-    const res = this.db
-      .prepare("DELETE FROM tasks WHERE status IN ('completed', 'cancelled')")
-      .run()
-    return Number(res.changes)
+    let removed = 0
+    for (const [id, task] of this.tasks.entries()) {
+      if (task.status === 'completed' || task.status === 'cancelled') {
+        this.tasks.delete(id)
+        removed += 1
+      }
+    }
+    if (removed > 0) {
+      this.persist()
+    }
+    return removed
   }
 
   delete(id: string): boolean {
-    const res = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
-    return Number(res.changes) > 0
+    const deleted = this.tasks.delete(id)
+    if (deleted) {
+      this.persist()
+    }
+    return deleted
   }
 
   close(): void {
-    this.db.close()
+    // No-op: JSON file writes are committed atomically per mutation.
   }
 }
 

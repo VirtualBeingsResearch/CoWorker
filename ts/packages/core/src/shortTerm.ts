@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { existsSync, readFileSync } from 'node:fs'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { InteractionLogEntry, InteractionLogStore } from './interactionLog.js'
+import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import {
   MemoryBlockTree,
   type MemoryTreeNode,
@@ -45,11 +44,12 @@ export function estimateMessageTokens(msg: WireMessage): number {
 }
 
 /**
- * Short-term conversation memory backed by embedded SQLite (node:sqlite)
- * when a dbPath is supplied, or pure in-memory when omitted.
+ * Short-term conversation memory backed by Python-compatible atomic JSON snapshot
+ * (`short_term_snapshot.json`) when a filePath is supplied, or pure in-memory when omitted.
  * Supports:
  * - Pinned context items (reinjected across compression)
  * - Multi-resolution Fibonacci memory tree summary spine (`tree`)
+ * - Thread state round-trip compatibility (`threads`)
  * - Startup cleanup of trailing incomplete `tool_calls`
  * - Safe `clear()` preserving an in-flight `assistant[tool_calls]` tail
  * - Emergency backup dump on consecutive error recovery
@@ -57,13 +57,14 @@ export function estimateMessageTokens(msg: WireMessage): number {
 export class ShortTermMemory {
   private messages: WireMessage[] = []
   private pinned: PinnedItem[] = []
+  private threads: Record<string, unknown> = {}
   readonly tree: MemoryBlockTree
   private activeProvider = ''
   private activeModel = ''
   private preferredProvider = ''
   private preferredModel = ''
   private earliestTs: string | null = null
-  private db: DatabaseSync | null = null
+  private readonly filePath: string | null
   private _compressGeneration = 0
   private _compressing = false
   contextBudget: ContextBudgetSnapshotLike | null = null
@@ -77,7 +78,7 @@ export class ShortTermMemory {
   readonly treeEnabled: boolean
 
   constructor(
-    dbPath?: string,
+    filePath?: string,
     options: {
       maxTokens?: number
       compressRatio?: number
@@ -102,147 +103,83 @@ export class ShortTermMemory {
     this.tree = new MemoryBlockTree({
       spineCapTokens: Math.max(1024, Math.floor(this.maxTokens * spineCapFraction)),
     })
-    if (dbPath) {
-      if (dbPath !== ':memory:') {
-        mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
-      }
-      this.db = new DatabaseSync(dbPath)
-      this.db.exec(`
-        PRAGMA journal_mode = WAL;
-        CREATE TABLE IF NOT EXISTS short_term_messages (
-          seq INTEGER PRIMARY KEY AUTOINCREMENT,
-          timestamp TEXT NOT NULL,
-          payload_json TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS short_term_pins (
-          pin_id TEXT PRIMARY KEY,
-          label TEXT NOT NULL,
-          content TEXT NOT NULL,
-          file_path TEXT,
-          created_at TEXT NOT NULL,
-          system_managed INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS short_term_tree_nodes (
-          seq INTEGER PRIMARY KEY AUTOINCREMENT,
-          id TEXT NOT NULL,
-          level INTEGER NOT NULL DEFAULT 0,
-          span_start TEXT NOT NULL,
-          span_end TEXT NOT NULL,
-          msg_count INTEGER NOT NULL DEFAULT 0,
-          summary TEXT NOT NULL,
-          raw_available INTEGER NOT NULL DEFAULT 1,
-          token_estimate INTEGER NOT NULL DEFAULT 0,
-          token_count_source TEXT NOT NULL DEFAULT 'estimated',
-          children_json TEXT NOT NULL DEFAULT '[]'
-        );
-        CREATE TABLE IF NOT EXISTS short_term_meta (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL
-        );
-      `)
-      const treeCols = new Set(
-        (
-          this.db.prepare('PRAGMA table_info(short_term_tree_nodes)').all() as Array<{
-            name: string
-          }>
-        ).map((col) => col.name),
-      )
-      if (!treeCols.has('token_estimate')) {
-        this.db.exec(
-          'ALTER TABLE short_term_tree_nodes ADD COLUMN token_estimate INTEGER NOT NULL DEFAULT 0',
-        )
-      }
-      if (!treeCols.has('token_count_source')) {
-        this.db.exec(
-          "ALTER TABLE short_term_tree_nodes ADD COLUMN token_count_source TEXT NOT NULL DEFAULT 'estimated'",
-        )
-      }
-      if (!treeCols.has('children_json')) {
-        this.db.exec(
-          "ALTER TABLE short_term_tree_nodes ADD COLUMN children_json TEXT NOT NULL DEFAULT '[]'",
-        )
-      }
-
-      const rows = this.db
-        .prepare('SELECT timestamp, payload_json FROM short_term_messages ORDER BY seq ASC')
-        .all() as Array<{ timestamp: string; payload_json: string }>
-      for (const row of rows) {
-        if (!this.earliestTs) this.earliestTs = row.timestamp
-        this.messages.push(JSON.parse(row.payload_json) as WireMessage)
-      }
-      const pinRows = this.db
-        .prepare(
-          'SELECT pin_id, label, content, file_path, created_at, system_managed FROM short_term_pins ORDER BY created_at ASC',
-        )
-        .all() as Array<{
-        pin_id: string
-        label: string
-        content: string
-        file_path: string | null
-        created_at: string
-        system_managed: number
-      }>
-      for (const p of pinRows) {
-        this.pinned.push({
-          pin_id: p.pin_id,
-          label: p.label,
-          content: p.content,
-          file_path: p.file_path,
-          created_at: p.created_at,
-          system_managed: p.system_managed !== 0,
-        })
-      }
-      const nodeRows = this.db
-        .prepare(
-          'SELECT id, level, span_start, span_end, msg_count, summary, raw_available, token_estimate, token_count_source, children_json FROM short_term_tree_nodes ORDER BY seq ASC',
-        )
-        .all() as Array<{
-        id: string
-        level: number
-        span_start: string
-        span_end: string
-        msg_count: number
-        summary: string
-        raw_available: number
-        token_estimate: number
-        token_count_source: string
-        children_json: string
-      }>
-      for (const n of nodeRows) {
-        let parsedChildren: unknown[] = []
-        if (typeof n.children_json === 'string' && n.children_json.trim()) {
-          try {
-            const parsed = JSON.parse(n.children_json) as unknown
-            if (Array.isArray(parsed)) parsedChildren = parsed
-          } catch {
-            parsedChildren = []
+    this.filePath = filePath && filePath !== ':memory:' ? filePath : null
+    if (this.filePath) {
+      const data = readJsonFileSync<Record<string, unknown>>(this.filePath)
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        if (Array.isArray(data['primary'])) {
+          for (const rawMsg of data['primary']) {
+            if (!rawMsg || typeof rawMsg !== 'object' || Array.isArray(rawMsg)) continue
+            const msg = rawMsg as WireMessage
+            if (!this.earliestTs && typeof msg.timestamp === 'string' && msg.timestamp) {
+              this.earliestTs = msg.timestamp
+            }
+            this.messages.push({ ...msg })
           }
         }
-        this.tree.nodes.push(
-          normalizeMemoryTreeNode({
-            id: n.id,
-            level: n.level,
-            t_start: n.span_start,
-            t_end: n.span_end,
-            msg_count: n.msg_count,
-            summary: n.summary,
-            raw_available: n.raw_available !== 0,
-            token_estimate: n.token_estimate,
-            token_count_source: n.token_count_source,
-            children: parsedChildren,
-          }),
-        )
-      }
-      const metaRows = this.db
-        .prepare('SELECT key, value FROM short_term_meta')
-        .all() as Array<{ key: string; value: string }>
-      for (const row of metaRows) {
-        if (row.key === 'active_provider') this.activeProvider = row.value
-        else if (row.key === 'active_model') this.activeModel = row.value
-        else if (row.key === 'preferred_provider') this.preferredProvider = row.value
-        else if (row.key === 'preferred_model') this.preferredModel = row.value
+        if (Array.isArray(data['pinned_items'])) {
+          for (const rawPin of data['pinned_items']) {
+            if (!rawPin || typeof rawPin !== 'object' || Array.isArray(rawPin)) continue
+            const p = rawPin as Record<string, unknown>
+            const pinId = String(p['pin_id'] ?? '').trim()
+            if (!pinId) continue
+            this.pinned.push({
+              pin_id: pinId,
+              label: String(p['label'] ?? ''),
+              content: String(p['content'] ?? ''),
+              file_path: typeof p['file_path'] === 'string' ? p['file_path'] : null,
+              created_at:
+                typeof p['created_at'] === 'string' && p['created_at']
+                  ? p['created_at']
+                  : new Date().toISOString(),
+              system_managed: Boolean(p['system_managed']),
+            })
+          }
+        }
+        if (data['threads'] && typeof data['threads'] === 'object' && !Array.isArray(data['threads'])) {
+          this.threads = { ...(data['threads'] as Record<string, unknown>) }
+        }
+        if (typeof data['active_provider'] === 'string') this.activeProvider = data['active_provider']
+        if (typeof data['active_model'] === 'string') this.activeModel = data['active_model']
+        if (typeof data['preferred_provider'] === 'string') {
+          this.preferredProvider = data['preferred_provider']
+        }
+        if (typeof data['preferred_model'] === 'string') this.preferredModel = data['preferred_model']
+        const rawTree = data['tree']
+        if (rawTree && typeof rawTree === 'object' && !Array.isArray(rawTree)) {
+          this.tree.load(rawTree as { nodes?: unknown[] })
+        } else if (Array.isArray(data['tree_nodes'])) {
+          this.tree.load({ nodes: data['tree_nodes'] })
+        }
       }
     }
+  }
+
+  serialize(): {
+    primary: WireMessage[]
+    pinned_items: PinnedItem[]
+    threads: Record<string, unknown>
+    active_provider: string
+    active_model: string
+    preferred_provider: string
+    preferred_model: string
+    tree: { nodes: MemoryTreeNode[] }
+  } {
+    return {
+      primary: this.messages.map((m) => ({ ...m })),
+      pinned_items: this.pinned.map((p) => ({ ...p })),
+      threads: { ...this.threads },
+      active_provider: this.activeProvider,
+      active_model: this.activeModel,
+      preferred_provider: this.preferredProvider,
+      preferred_model: this.preferredModel,
+      tree: this.tree.serialize(),
+    }
+  }
+
+  private persist(): void {
+    if (!this.filePath) return
+    atomicWriteJsonSync(this.filePath, this.serialize())
   }
 
   get compressGeneration(): number {
@@ -258,11 +195,7 @@ export class ShortTermMemory {
     const record: WireMessage = { ...message, timestamp: ts }
     if (!this.earliestTs) this.earliestTs = ts
     this.messages.push(record)
-    if (this.db) {
-      this.db
-        .prepare('INSERT INTO short_term_messages (timestamp, payload_json) VALUES (?, ?)')
-        .run(ts, JSON.stringify(record))
-    }
+    this.persist()
   }
 
   replaceLast(message: WireMessage): void {
@@ -273,7 +206,7 @@ export class ShortTermMemory {
       return
     }
     this.messages[this.messages.length - 1] = record
-    this.persistAllMessages()
+    this.persist()
   }
 
   all(): readonly WireMessage[] {
@@ -290,14 +223,14 @@ export class ShortTermMemory {
 
   setMessages(messages: WireMessage[]): void {
     this.messages = [...messages]
-    this.persistAllMessages()
+    this.persist()
   }
 
   setTreeNodes(nodes: MemoryTreeNode[]): void {
     this.tree.nodes = nodes.map((n) =>
       normalizeMemoryTreeNode(n as unknown as Record<string, unknown>),
     )
-    this.persistAllTreeNodes()
+    this.persist()
   }
 
   saveModelState(state: {
@@ -310,14 +243,7 @@ export class ShortTermMemory {
     this.activeModel = state.activeModel.trim()
     this.preferredProvider = (state.preferredProvider ?? '').trim()
     this.preferredModel = (state.preferredModel ?? '').trim()
-    if (!this.db) return
-    const stmt = this.db.prepare(
-      'INSERT OR REPLACE INTO short_term_meta (key, value) VALUES (?, ?)',
-    )
-    stmt.run('active_provider', this.activeProvider)
-    stmt.run('active_model', this.activeModel)
-    stmt.run('preferred_provider', this.preferredProvider)
-    stmt.run('preferred_model', this.preferredModel)
+    this.persist()
   }
 
   getModelState(): {
@@ -336,9 +262,7 @@ export class ShortTermMemory {
 
   setPinnedItems(items: PinnedItem[]): void {
     this.pinned = items.map((item) => ({ ...item }))
-    for (const item of this.pinned) {
-      this.persistPin(item)
-    }
+    this.persist()
   }
 
   pinnedAsMessages(): WireMessage[] {
@@ -408,7 +332,7 @@ export class ShortTermMemory {
       existing.content = content
       existing.file_path = options.filePath ?? null
       existing.system_managed = options.systemManaged ?? false
-      this.persistPin(existing)
+      this.persist()
       return { created: false, item: existing }
     }
     const item: PinnedItem = {
@@ -420,7 +344,7 @@ export class ShortTermMemory {
       system_managed: options.systemManaged ?? false,
     }
     this.pinned.push(item)
-    this.persistPin(item)
+    this.persist()
     return { created: true, item }
   }
 
@@ -428,9 +352,7 @@ export class ShortTermMemory {
     const before = this.pinned.length
     this.pinned = this.pinned.filter((p) => p.pin_id !== pinId)
     if (this.pinned.length === before) return false
-    if (this.db) {
-      this.db.prepare('DELETE FROM short_term_pins WHERE pin_id = ?').run(pinId)
-    }
+    this.persist()
     return true
   }
 
@@ -445,7 +367,6 @@ export class ShortTermMemory {
         try {
           content = readFileSync(item.file_path, 'utf8')
           item.content = content
-          this.persistPin(item)
         } catch {
           // keep cached content
         }
@@ -581,7 +502,7 @@ export class ShortTermMemory {
         if (!allReturned) {
           const removed = this.messages.length - i
           this.messages = this.messages.slice(0, i)
-          this.persistAllMessages()
+          this.persist()
           return removed
         }
       } else if (msg.role === 'user' || msg.role === 'system') {
@@ -604,7 +525,7 @@ export class ShortTermMemory {
         : []
     const removed = this.messages.length - keepTail.length
     this.messages = keepTail
-    this.persistAllMessages()
+    this.persist()
     return removed
   }
 
@@ -706,7 +627,6 @@ export class ShortTermMemory {
           }
         }
         await this.tree.promoteLeaf(leaf, safeMergeSummarize)
-        this.persistAllTreeNodes()
       } else {
         try {
           await brain.think(
@@ -721,7 +641,7 @@ export class ShortTermMemory {
         }
       }
       this.messages = this.messages.slice(cutoff)
-      this.persistAllMessages()
+      this.persist()
       this._compressGeneration += 1
       return slice.length
     } finally {
@@ -860,7 +780,7 @@ export class ShortTermMemory {
         }
       }
       this.tree.nodes = temp.nodes
-      this.persistAllTreeNodes()
+      this.persist()
       this._compressGeneration += 1
       return builtLeaves.length
     } finally {
@@ -901,7 +821,7 @@ export class ShortTermMemory {
       if (!changed) return false
       if (this._compressGeneration !== generation) continue
       this.tree.nodes = temp.nodes
-      this.persistAllTreeNodes()
+      this.persist()
       this._compressGeneration += 1
       return true
     }
@@ -909,94 +829,18 @@ export class ShortTermMemory {
   }
 
   saveBackup(backupPath: string): void {
-    mkdirSync(path.dirname(path.resolve(backupPath)), { recursive: true })
-    writeFileSync(
-      backupPath,
-      JSON.stringify(
-        {
-          primary: this.messages,
-          pinned_items: this.pinned,
-          tree: this.tree.serialize(),
-          tree_nodes: this.tree.nodes,
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    )
+    atomicWriteJsonSync(backupPath, {
+      ...this.serialize(),
+      tree_nodes: this.tree.nodes,
+    })
   }
 
   resetForRecovery(): void {
     this.messages = []
-    this.persistAllMessages()
-  }
-
-  private persistPin(item: PinnedItem): void {
-    if (!this.db) return
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO short_term_pins
-         (pin_id, label, content, file_path, created_at, system_managed)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        item.pin_id,
-        item.label,
-        item.content,
-        item.file_path ?? null,
-        item.created_at,
-        item.system_managed ? 1 : 0,
-      )
-  }
-
-  private persistAllTreeNodes(): void {
-    if (!this.db) return
-    this.db.exec('BEGIN')
-    try {
-      this.db.exec('DELETE FROM short_term_tree_nodes')
-      const stmt = this.db.prepare(
-        `INSERT INTO short_term_tree_nodes
-         (id, level, span_start, span_end, msg_count, summary, raw_available, token_estimate, token_count_source, children_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      for (const node of this.tree.nodes) {
-        const nodeId = node.id ?? `node_${randomBytes(4).toString('hex')}`
-        node.id = nodeId
-        stmt.run(
-          nodeId,
-          node.level,
-          node.t_start,
-          node.t_end,
-          node.msg_count,
-          node.summary,
-          node.raw_available ? 1 : 0,
-          node.token_estimate,
-          node.token_count_source,
-          JSON.stringify(node.children),
-        )
-      }
-      this.db.exec('COMMIT')
-    } catch (err) {
-      this.db.exec('ROLLBACK')
-      throw err
-    }
-  }
-
-  private persistAllMessages(): void {
-    if (!this.db) return
-    this.db.exec('DELETE FROM short_term_messages')
-    const stmt = this.db.prepare(
-      'INSERT INTO short_term_messages (timestamp, payload_json) VALUES (?, ?)',
-    )
-    for (const msg of this.messages) {
-      stmt.run(msg.timestamp ?? new Date().toISOString(), JSON.stringify(msg))
-    }
+    this.persist()
   }
 
   close(): void {
-    if (this.db) {
-      this.db.close()
-      this.db = null
-    }
+    // No-op: JSON file writes are committed atomically per mutation.
   }
 }

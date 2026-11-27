@@ -332,12 +332,12 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     expect(res).toContain('extra')
   })
 
-  it('P1 #9 + P2 #10/#11/#12: Admin /identity refreshes prompt, /usage persists in SQLite, /pause pauses runtime, pins/cleanup/alarms/tasks/persona/file tools work', async () => {
+  it('P1 #9 + P2 #10/#11/#12: Admin /identity refreshes prompt, /usage persists in JSON, /pause pauses runtime, pins/cleanup/alarms/tasks/persona/file tools work', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-parity-'))
     dirs.push(tmp)
 
     // P2 #10: cleanupIncompleteToolCalls removes dangling assistant[tool_calls] on reload
-    const stPath = path.join(tmp, 'short_term.sqlite')
+    const stPath = path.join(tmp, 'short_term_snapshot.json')
     const st1 = new ShortTermMemory(stPath)
     st1.append({ role: 'user', content: 'hi' })
     st1.append({
@@ -376,7 +376,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     const alarms = new AlarmStore(':memory:')
     const tasks = new TaskStore(':memory:')
     const persons = new PersonStore(path.join(tmp, 'persons.json'))
-    const usageStats = new UsageStatsStore(path.join(tmp, 'usage.sqlite'))
+    const usageStats = new UsageStatsStore(path.join(tmp, 'usage_stats.json'))
     const tools = new ToolRegistry()
 
     const runtime = new AgentRuntime({

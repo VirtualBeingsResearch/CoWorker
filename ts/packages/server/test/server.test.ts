@@ -2655,7 +2655,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const envSnapPath = path.join(tmp, 'memory', 'env_snapshot.json')
     writeFileSync(envSnapPath, initialEnvSnap, 'utf8')
 
-    const stmDbPath = path.join(tmp, 'memory', 'short_term.sqlite')
+    const stmDbPath = path.join(tmp, 'memory', 'short_term_snapshot.json')
     const seedStm = new ShortTermMemory(stmDbPath)
     seedStm.append({ role: 'user', content: '请重启并在重启后继续报告结果', source: 'weixin' })
     seedStm.append({
@@ -2692,7 +2692,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       expect(checkRes.ok).toBe(true)
     }
 
-    // Preflight --check must leave short_term.sqlite, interactions.jsonl, and env_snapshot.json untouched
+    // Preflight --check must leave short_term_snapshot.json, interactions.jsonl, and env_snapshot.json untouched
     const inspectAfterCheck = new ShortTermMemory(stmDbPath)
     expect(inspectAfterCheck.all()).toHaveLength(2)
     expect(inspectAfterCheck.all().at(-1)?.role).toBe('assistant')

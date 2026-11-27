@@ -1,7 +1,6 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AlarmStore,
@@ -75,37 +74,54 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     expect(snap.stdout.trim()).toBe('42')
   })
 
-  it('AlarmStore persists alarms in SQLite, migrates legacy rows, exposes trigger_at/repeat_seconds, and reschedules repeats', async () => {
-    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-alarm-mig-'))
-    const dbPath = path.join(tmp, 'alarms.sqlite')
+  it('AlarmStore persists alarms in Python-compatible alarms.json, exposes trigger_at/repeat_seconds, and reschedules repeats', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-alarm-json-'))
+    const jsonPath = path.join(tmp, 'alarms.json')
     try {
-      const legacyDb = new DatabaseSync(dbPath)
-      legacyDb.exec(`
-        CREATE TABLE alarms (
-          id TEXT PRIMARY KEY,
-          fire_at TEXT NOT NULL,
-          message TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          fired INTEGER NOT NULL DEFAULT 0
-        );
-      `)
       const legacyIso = '2026-11-27T01:06:54.506Z'
-      legacyDb
-        .prepare('INSERT INTO alarms (id, fire_at, message, created_at, fired) VALUES (?, ?, ?, ?, 0)')
-        .run('alarm_legacy', legacyIso, 'legacy row', '2026-11-27T01:03:54.506Z')
-      legacyDb.close()
+      writeFileSync(
+        jsonPath,
+        JSON.stringify([
+          {
+            alarm_id: 'alarm_py_1',
+            next_trigger_at: legacyIso,
+            message: 'python alarm row',
+            repeat_seconds: null,
+          },
+        ]),
+        'utf8',
+      )
 
-      const migrated = new AlarmStore(dbPath)
-      const legacyList = migrated.list(false)
-      expect(legacyList).toHaveLength(1)
-      expect(legacyList[0]).toMatchObject({
-        id: 'alarm_legacy',
+      const loaded = new AlarmStore(jsonPath)
+      const list = loaded.list(false)
+      expect(list).toHaveLength(1)
+      expect(list[0]).toMatchObject({
+        id: 'alarm_py_1',
         trigger_at: legacyIso,
         fire_at: legacyIso,
         repeat_seconds: null,
         fired: false,
       })
-      migrated.close()
+
+      const futureIso = new Date(Date.now() + 60_000).toISOString()
+      const repeatAlarm = loaded.set(new Date(futureIso), 'hourly reminder', 3600)
+      loaded.close()
+
+      const reloaded = new AlarmStore(jsonPath)
+      expect(reloaded.list(false)).toHaveLength(2)
+      expect(reloaded.list(false).some((a) => a.id === repeatAlarm.id)).toBe(true)
+
+      // Claiming the due one-shot Python alarm drops it from alarms.json on disk while keeping future repeating alarm
+      const claimed = reloaded.claimDue(new Date('2026-11-27T02:00:00.000Z'))
+      expect(claimed.map((a) => a.id)).toContain('alarm_py_1')
+      const savedOnDisk = JSON.parse(readFileSync(jsonPath, 'utf8')) as Array<{
+        alarm_id: string
+        next_trigger_at: string
+        repeat_seconds: number | null
+      }>
+      expect(savedOnDisk.some((a) => a.alarm_id === 'alarm_py_1')).toBe(false)
+      expect(savedOnDisk.some((a) => a.alarm_id === repeatAlarm.id)).toBe(true)
+      reloaded.close()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

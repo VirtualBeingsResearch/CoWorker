@@ -94,7 +94,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
 
   it('propagates RestartRequestedError, preserves dangling tool_call on disk, and recovers tool_result on relaunch even in passiveMode', async () => {
     const tmp = makeTempDir('relaunch')
-    const stDb = path.join(tmp, 'short_term.sqlite')
+    const stDb = path.join(tmp, 'short_term_snapshot.json')
 
     const store1 = new SqliteMemoryStore(':memory:')
     const mem1 = new MemoryEngine({ store: store1, embedder: new NoopEmbedder() })
@@ -163,7 +163,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     expect(tailBeforeClose.some((m) => m.source === 'system_error')).toBe(false)
     runtime1.close()
 
-    // Simulate new worker process starting on the same shortTerm SQLite in passiveMode=true
+    // Simulate new worker process starting on the same shortTerm JSON snapshot in passiveMode=true
     const store2 = new SqliteMemoryStore(':memory:')
     const mem2 = new MemoryEngine({ store: store2, embedder: new NoopEmbedder() })
     await mem2.init()
@@ -208,7 +208,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
 
   it('diffs env_snapshot.json, mirrors recovered tool results to InteractionLogger, and restores active/fallback models', async () => {
     const tmp = makeTempDir('parity')
-    const stDb = path.join(tmp, 'short_term.sqlite')
+    const stDb = path.join(tmp, 'short_term_snapshot.json')
     const logsDir = path.join(tmp, 'logs')
     const envSnapPath = path.join(tmp, 'env_snapshot.json')
 

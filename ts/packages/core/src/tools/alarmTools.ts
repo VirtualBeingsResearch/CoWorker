@@ -1,7 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { atomicWriteJsonSync, readJsonFileSync } from '../jsonPersistence.js'
 import type { Tool } from './registry.js'
 
 export interface AlarmRecord {
@@ -14,135 +12,148 @@ export interface AlarmRecord {
   fired: boolean
 }
 
-interface AlarmRow {
-  id: string
-  fire_at: string
-  message: string
-  repeat_seconds: number | null
-  created_at: string
-  fired: number
+function normalizeRepeat(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.trunc(value)
+    : null
 }
 
-function rowToAlarmRecord(row: AlarmRow, firedOverride?: boolean): AlarmRecord {
-  const repeat =
-    typeof row.repeat_seconds === 'number' &&
-    Number.isFinite(row.repeat_seconds) &&
-    row.repeat_seconds > 0
-      ? Math.trunc(row.repeat_seconds)
-      : null
+function parseRawAlarm(raw: unknown): AlarmRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const id = String(rec['alarm_id'] ?? rec['id'] ?? '').trim()
+  const rawFireAt = String(
+    rec['next_trigger_at'] ?? rec['trigger_at'] ?? rec['fire_at'] ?? '',
+  ).trim()
+  if (!id || !rawFireAt) return null
+  const parsedTime = Date.parse(rawFireAt)
+  if (!Number.isFinite(parsedTime)) return null
+  const fireIso = new Date(parsedTime).toISOString()
+  const createdRaw = String(rec['created_at'] ?? '').trim()
+  const createdAt =
+    createdRaw && Number.isFinite(Date.parse(createdRaw))
+      ? new Date(Date.parse(createdRaw)).toISOString()
+      : fireIso
+  const fired =
+    typeof rec['fired'] === 'boolean'
+      ? rec['fired']
+      : typeof rec['fired'] === 'number'
+        ? rec['fired'] !== 0
+        : false
   return {
-    id: row.id,
-    trigger_at: row.fire_at,
-    fire_at: row.fire_at,
-    message: row.message,
-    repeat_seconds: repeat,
-    created_at: row.created_at,
-    fired: firedOverride !== undefined ? firedOverride : row.fired !== 0,
+    id,
+    trigger_at: fireIso,
+    fire_at: fireIso,
+    message: String(rec['message'] ?? ''),
+    repeat_seconds: normalizeRepeat(rec['repeat_seconds']),
+    created_at: createdAt,
+    fired,
   }
 }
 
 /**
- * Persistent SQLite-backed AlarmStore (node:sqlite) surviving restarts.
+ * Persistent JSON-backed AlarmStore (`alarms.json`) compatible with Python's
+ * `AlarmManager` schema (`alarm_id`, `next_trigger_at`, `message`, `repeat_seconds`).
  */
 export class AlarmStore {
-  private db: DatabaseSync
+  private readonly filePath: string | null
+  private readonly alarms = new Map<string, AlarmRecord>()
 
-  constructor(dbPath = ':memory:') {
-    if (dbPath !== ':memory:') {
-      mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
+  constructor(filePath = ':memory:') {
+    this.filePath = filePath && filePath !== ':memory:' ? filePath : null
+    if (this.filePath) {
+      const parsed = readJsonFileSync<unknown>(this.filePath)
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const record = parseRawAlarm(item)
+          if (record) {
+            this.alarms.set(record.id, record)
+          }
+        }
+      }
     }
-    this.db = new DatabaseSync(dbPath)
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS alarms (
-        id TEXT PRIMARY KEY,
-        fire_at TEXT NOT NULL,
-        message TEXT NOT NULL,
-        repeat_seconds INTEGER,
-        created_at TEXT NOT NULL,
-        fired INTEGER NOT NULL DEFAULT 0
-      );
-    `)
-    const cols = new Set(
-      (this.db.prepare('PRAGMA table_info(alarms)').all() as Array<{ name: string }>).map(
-        (c) => c.name,
-      ),
-    )
-    if (!cols.has('repeat_seconds')) {
-      this.db.exec('ALTER TABLE alarms ADD COLUMN repeat_seconds INTEGER')
-    }
+  }
+
+  private persist(): void {
+    if (!this.filePath) return
+    const active = [...this.alarms.values()]
+      .filter((a) => !a.fired)
+      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
+      .map((a) => ({
+        alarm_id: a.id,
+        next_trigger_at: a.fire_at,
+        message: a.message,
+        repeat_seconds: a.repeat_seconds,
+        created_at: a.created_at,
+      }))
+    atomicWriteJsonSync(this.filePath, active)
   }
 
   set(fireAt: Date, message: string, repeatSeconds?: number | null): AlarmRecord {
     const id = `alarm_${randomBytes(4).toString('hex')}`
     const iso = fireAt.toISOString()
-    const repeat =
-      typeof repeatSeconds === 'number' && Number.isFinite(repeatSeconds) && repeatSeconds > 0
-        ? Math.trunc(repeatSeconds)
-        : null
     const record: AlarmRecord = {
       id,
       trigger_at: iso,
       fire_at: iso,
       message,
-      repeat_seconds: repeat,
+      repeat_seconds: normalizeRepeat(repeatSeconds),
       created_at: new Date().toISOString(),
       fired: false,
     }
-    this.db
-      .prepare(
-        'INSERT INTO alarms (id, fire_at, message, repeat_seconds, created_at, fired) VALUES (?, ?, ?, ?, ?, 0)',
-      )
-      .run(record.id, record.fire_at, record.message, record.repeat_seconds, record.created_at)
-    return record
+    this.alarms.set(id, record)
+    this.persist()
+    return { ...record }
   }
 
   list(includeFired = false): AlarmRecord[] {
-    const rows = (
-      includeFired
-        ? this.db.prepare('SELECT * FROM alarms ORDER BY fire_at ASC').all()
-        : this.db.prepare('SELECT * FROM alarms WHERE fired = 0 ORDER BY fire_at ASC').all()
-    ) as unknown as AlarmRow[]
-    return rows.map((r) => rowToAlarmRecord(r))
+    return [...this.alarms.values()]
+      .filter((a) => includeFired || !a.fired)
+      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
+      .map((a) => ({ ...a }))
   }
 
   cancel(id: string): boolean {
-    const res = this.db.prepare('DELETE FROM alarms WHERE id = ?').run(id)
-    return Number(res.changes) > 0
+    const deleted = this.alarms.delete(id)
+    if (deleted) {
+      this.persist()
+    }
+    return deleted
   }
 
   claimDue(now = new Date()): AlarmRecord[] {
     const iso = now.toISOString()
     const nowMs = now.getTime()
-    const rows = this.db
-      .prepare('SELECT * FROM alarms WHERE fired = 0 AND fire_at <= ? ORDER BY fire_at ASC')
-      .all(iso) as unknown as AlarmRow[]
-    for (const row of rows) {
-      const repeat =
-        typeof row.repeat_seconds === 'number' &&
-        Number.isFinite(row.repeat_seconds) &&
-        row.repeat_seconds > 0
-          ? Math.trunc(row.repeat_seconds)
-          : null
-      if (repeat !== null) {
+    const due = [...this.alarms.values()]
+      .filter((a) => !a.fired && a.fire_at <= iso)
+      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
+    if (due.length === 0) return []
+
+    const claimed: AlarmRecord[] = []
+    for (const alarm of due) {
+      claimed.push({ ...alarm, fired: true })
+      const repeat = alarm.repeat_seconds
+      if (repeat !== null && repeat > 0) {
         const stepMs = repeat * 1000
-        const parsedBase = Date.parse(row.fire_at)
+        const parsedBase = Date.parse(alarm.fire_at)
         let nextMs = (Number.isFinite(parsedBase) ? parsedBase : nowMs) + stepMs
         while (nextMs <= nowMs) {
           nextMs += stepMs
         }
-        this.db
-          .prepare('UPDATE alarms SET fire_at = ?, fired = 0 WHERE id = ?')
-          .run(new Date(nextMs).toISOString(), row.id)
+        const nextIso = new Date(nextMs).toISOString()
+        alarm.fire_at = nextIso
+        alarm.trigger_at = nextIso
+        alarm.fired = false
       } else {
-        this.db.prepare('UPDATE alarms SET fired = 1 WHERE id = ?').run(row.id)
+        alarm.fired = true
       }
     }
-    return rows.map((r) => rowToAlarmRecord(r, true))
+    this.persist()
+    return claimed
   }
 
   close(): void {
-    this.db.close()
+    // No-op: JSON file writes are committed atomically per mutation.
   }
 }
 
@@ -150,7 +161,8 @@ export function createAlarmTools(store: AlarmStore): Tool[] {
   const setAlarm: Tool = {
     definition: {
       name: 'set_alarm',
-      description: 'Schedule a future reminder alarm by ISO timestamp (trigger_at) or delay_seconds, optionally repeating.',
+      description:
+        'Schedule a future reminder alarm by ISO timestamp (trigger_at) or delay_seconds, optionally repeating.',
       parameters: {
         type: 'object',
         properties: {

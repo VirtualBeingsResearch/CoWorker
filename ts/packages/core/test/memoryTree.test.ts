@@ -1,7 +1,6 @@
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   Brain,
@@ -89,55 +88,50 @@ describe('tokenUtils & MemoryBlockTree', () => {
     expect(rendered[0]?.content).toContain(formatSpanLabel('2026-11-26T00:00:00.000Z', '2026-11-26T01:30:00.000Z'))
   })
 
-  it('migrates legacy 8-column SQLite short_term_tree_nodes cleanly and supports Fibonacci compress + reload', async () => {
-    const tmp = makeTempDir('migrate')
-    const dbPath = path.join(tmp, 'short_term.sqlite')
+  it('loads Python-compatible short_term_snapshot.json and supports Fibonacci compress + reload', async () => {
+    const tmp = makeTempDir('snapshot')
+    const jsonPath = path.join(tmp, 'short_term_snapshot.json')
 
-    // Seed an 8-column legacy schema matching pre-upgrade live short_term.sqlite
-    const rawDb = new DatabaseSync(dbPath)
-    rawDb.exec(`
-      CREATE TABLE short_term_messages (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        payload_json TEXT NOT NULL
-      );
-      CREATE TABLE short_term_pins (
-        pin_id TEXT PRIMARY KEY,
-        label TEXT NOT NULL,
-        content TEXT NOT NULL,
-        file_path TEXT,
-        created_at TEXT NOT NULL,
-        system_managed INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE TABLE short_term_tree_nodes (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL,
-        level INTEGER NOT NULL DEFAULT 0,
-        span_start TEXT NOT NULL,
-        span_end TEXT NOT NULL,
-        msg_count INTEGER NOT NULL DEFAULT 0,
-        summary TEXT NOT NULL,
-        raw_available INTEGER NOT NULL DEFAULT 1
-      );
-    `)
-    rawDb
-      .prepare(
-        `INSERT INTO short_term_tree_nodes (id, level, span_start, span_end, msg_count, summary, raw_available)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        'node_legacy',
-        0,
-        '2026-11-25T13:33:08.000Z',
-        '2026-11-26T12:52:25.036Z',
-        318,
-        '历史记忆摘要文本内容，包含中文与 ASCII summary。',
-        1,
-      )
-    rawDb.close()
+    // Seed a Python-compatible short_term_snapshot.json (including legacy node without token_estimate)
+    writeFileSync(
+      jsonPath,
+      JSON.stringify({
+        primary: [
+          {
+            role: 'user',
+            content: 'legacy snap message',
+            timestamp: '2026-11-26T12:55:00.000Z',
+            source: 'weixin',
+          },
+        ],
+        pinned_items: [],
+        threads: {
+          'weixin:user1': { thread_id: 'th_1', participant_id: 'weixin:user1' },
+        },
+        active_provider: 'mock',
+        active_model: 'm1',
+        tree: {
+          nodes: [
+            {
+              id: 'node_legacy',
+              level: 0,
+              t_start: '2026-11-25T13:33:08.000Z',
+              t_end: '2026-11-26T12:52:25.036Z',
+              msg_count: 318,
+              summary: '历史记忆摘要文本内容，包含中文与 ASCII summary。',
+              raw_available: true,
+              children: [],
+            },
+          ],
+        },
+      }),
+      'utf8',
+    )
 
-    const stm = new ShortTermMemory(dbPath, { maxTokens: 16_000, treeSpineCapFraction: 0.25 })
+    const stm = new ShortTermMemory(jsonPath, { maxTokens: 16_000, treeSpineCapFraction: 0.25 })
     cleanups.push(() => stm.close())
+    expect(stm.all()).toHaveLength(1)
+    expect(stm.getModelState()).toMatchObject({ activeProvider: 'mock', activeModel: 'm1' })
     const loaded = stm.listTreeNodes()
     expect(loaded).toHaveLength(1)
     expect(loaded[0]).toMatchObject({
@@ -169,19 +163,25 @@ describe('tokenUtils & MemoryBlockTree', () => {
     stm.append({ role: 'user', content: 'hello new turn', timestamp: '2026-11-26T13:00:00.000Z' })
     stm.append({ role: 'assistant', content: 'reply new turn', timestamp: '2026-11-26T13:01:00.000Z' })
     const compressed = await stm.compressMessages(brain, { trigger: 'admin' })
-    expect(compressed).toBe(2)
+    expect(compressed).toBe(3)
 
-    const reloaded = new ShortTermMemory(dbPath, { maxTokens: 16_000, treeSpineCapFraction: 0.25 })
+    const reloaded = new ShortTermMemory(jsonPath, { maxTokens: 16_000, treeSpineCapFraction: 0.25 })
     cleanups.push(() => reloaded.close())
     expect(reloaded.listTreeNodes()).toHaveLength(2)
     expect(reloaded.listTreeNodes()[1]).toMatchObject({
       level: 0,
-      t_start: '2026-11-26T13:00:00.000Z',
+      t_start: '2026-11-26T12:55:00.000Z',
       t_end: '2026-11-26T13:01:00.000Z',
-      msg_count: 2,
+      msg_count: 3,
       token_estimate: 32,
       token_count_source: 'exact',
     })
+    const diskJson = JSON.parse(readFileSync(jsonPath, 'utf8')) as {
+      threads: Record<string, unknown>
+      tree: { nodes: unknown[] }
+    }
+    expect(diskJson.threads['weixin:user1']).toBeDefined()
+    expect(diskJson.tree.nodes).toHaveLength(2)
   })
 
   it('backfills balanced tree from InteractionLogStore while preserving post-cutoff nodes', async () => {
@@ -238,7 +238,7 @@ describe('tokenUtils & MemoryBlockTree', () => {
 
   it('detects budget shrinkage with needsRebalance and rebalances + persists tree across restart', async () => {
     const tmp = makeTempDir('rebalance')
-    const dbPath = path.join(tmp, 'short_term.sqlite')
+    const dbPath = path.join(tmp, 'short_term_snapshot.json')
 
     const stm = new ShortTermMemory(dbPath, { maxTokens: 3200, treeSpineCapFraction: 0.3 })
     cleanups.push(() => stm.close())

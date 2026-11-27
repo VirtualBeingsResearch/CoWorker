@@ -1,9 +1,60 @@
-import { mkdirSync } from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import type { ModelPriceSpec } from './config.js'
+import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 
-const DEFAULT_SCOPES = ['main', 'bubble', 'summary', 'vision', 'mem0'] as const
+const SCHEMA_VERSION = 11
+const DEFAULT_SCOPES = ['main', 'summary', 'vision', 'bubble', 'subconscious', 'long_term'] as const
+
+const METRIC_KEYS = [
+  'llm_calls',
+  'tracked_calls',
+  'estimated_calls',
+  'input_tokens',
+  'output_tokens',
+  'cached_tokens',
+  'reasoning_tokens',
+  'reasoning_tracked_calls',
+  'reasoning_tracked_output_tokens',
+  'tool_calls',
+  'tool_successes',
+  'tool_errors',
+  'skill_load_attempts',
+  'skill_load_successes',
+  'skill_load_errors',
+  'automatic_skill_loads',
+  'bubble_runs',
+  'bubble_done',
+  'bubble_errors',
+  'bubble_timeouts',
+  'bubble_cancelled',
+  'bubble_cycles',
+  'bubble_resumes',
+  'bubble_max_cycles_reached',
+  'thinking_calls',
+  'memory_compressions',
+  'messages_compressed',
+  'memory_compression_duration_ms',
+  'memory_compression_summary_calls',
+  'memory_compression_summary_tracked_calls',
+  'memory_compression_input_tokens',
+  'memory_compression_output_tokens',
+  'memory_compression_reasoning_tokens',
+  'memory_compression_content_output_tokens',
+  'memory_compression_reasoning_compressions',
+  'memory_compression_cached_tokens',
+] as const
+
+const MODEL_BUCKET_KEYS = [
+  'llm_calls',
+  'tracked_calls',
+  'estimated_calls',
+  'input_tokens',
+  'output_tokens',
+  'cached_tokens',
+  'reasoning_tokens',
+  'reasoning_tracked_calls',
+  'reasoning_tracked_output_tokens',
+  'thinking_calls',
+] as const
 
 export interface SkillUsageStats {
   explicit_attempts: number
@@ -150,58 +201,127 @@ export interface UsageStatsReport {
   compression_tracking_since: string | null
 }
 
-interface LlmRow {
-  timestamp: string
-  scope: string
-  provider: string
-  model: string
+interface RawModelBucket {
+  llm_calls: number
+  tracked_calls: number
+  estimated_calls: number
   input_tokens: number
   output_tokens: number
   cached_tokens: number
   reasoning_tokens: number
-  duration_ms: number
+  reasoning_tracked_calls: number
+  reasoning_tracked_output_tokens: number
+  thinking_calls?: number
+  thinking_seconds?: number
 }
 
-interface ToolRow {
-  timestamp: string
-  tool_name: string
-  is_error: number
-  scope: string
+interface RawProviderModelBucket extends RawModelBucket {
+  provider: string
+  model: string
 }
 
-interface BubbleRow {
-  timestamp: string
-  scope: string
-  status: string
-  cycles: number
-  elapsed_seconds: number
-  resumed: number
-  max_cycles_reached: number
+interface RawToolOutcomeBucket {
+  calls: number
+  successes: number
+  errors: number
 }
 
-interface CompressionRow {
-  timestamp: string
-  trigger: string
+interface RawSkillBucket {
+  explicit_attempts: number
+  explicit_successes: number
+  explicit_errors: number
+  automatic_loads: number
+}
+
+interface RawUsageBucket {
+  llm_calls: number
+  tracked_calls: number
+  estimated_calls: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  reasoning_tokens: number
+  reasoning_tracked_calls: number
+  reasoning_tracked_output_tokens: number
+  tool_calls: number
+  tool_successes: number
+  tool_errors: number
+  skill_load_attempts: number
+  skill_load_successes: number
+  skill_load_errors: number
+  automatic_skill_loads: number
+  bubble_runs: number
+  bubble_done: number
+  bubble_errors: number
+  bubble_timeouts: number
+  bubble_cancelled: number
+  bubble_cycles: number
+  bubble_elapsed_seconds: number
+  bubble_resumes: number
+  bubble_max_cycles_reached: number
+  thinking_calls: number
+  thinking_seconds: number
+  memory_compressions: number
   messages_compressed: number
-  duration_ms: number
-  summary_calls: number
-  summary_input_tokens: number
-  summary_output_tokens: number
-  summary_reasoning_tokens: number
-  summary_cached_tokens: number
+  memory_compression_duration_ms: number
+  memory_compression_summary_calls: number
+  memory_compression_summary_tracked_calls: number
+  memory_compression_input_tokens: number
+  memory_compression_output_tokens: number
+  memory_compression_reasoning_tokens: number
+  memory_compression_content_output_tokens: number
+  memory_compression_reasoning_compressions: number
+  memory_compression_cached_tokens: number
+  memory_compression_triggers: Record<'automatic' | 'admin' | 'tool' | 'other', number>
+  last_memory_compression_at: string | null
+  by_model: Record<string, RawModelBucket>
+  by_provider_model: Record<string, RawProviderModelBucket>
+  tools: Record<string, number>
+  tool_outcomes: Record<string, RawToolOutcomeBucket>
+  skills: Record<string, RawSkillBucket>
 }
 
-interface SkillRow {
-  timestamp: string
-  skill_name: string
-  mode: string
-  is_error: number
-  scope: string
+interface PersistedUsageStatsState {
+  schema_version: number
+  updated_at: string
+  checkpoint: Record<string, unknown>
+  checkpoints: Record<string, unknown>
+  pending_thinking_starts: Record<string, unknown>
+  pending_tool_calls: Record<string, unknown>
+  compression_tracking_since: string | null
+  bubble_history: Record<string, unknown>
+  lifetime: RawUsageBucket
+  days: Record<string, RawUsageBucket>
+  hours: Record<string, RawUsageBucket>
+  hours_by_scope: Record<string, Record<string, RawUsageBucket>>
+  lifetime_by_scope: Record<string, RawUsageBucket>
+  days_by_scope: Record<string, Record<string, RawUsageBucket>>
 }
 
-interface MutableModelStats extends UsageModelStats {
-  reasoningTrackedOutputTokens: number
-  thinkingMs: number
+function intVal(value: unknown): number {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num) ? Math.max(0, Math.trunc(num)) : 0
+}
+
+function floatVal(value: unknown): number {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num) ? Math.max(0, num) : 0
+}
+
+function normPart(value: unknown, fallback: string): string {
+  const text = String(value ?? '').trim()
+  return text || fallback
+}
+
+function splitProviderModelKey(key: string): { provider: string; model: string } {
+  const slash = key.indexOf('/')
+  if (slash < 0) {
+    return { provider: 'unknown', model: normPart(key, 'unknown') }
+  }
+  return {
+    provider: normPart(key.slice(0, slash), 'unknown'),
+    model: normPart(key.slice(slash + 1), 'unknown'),
+  }
 }
 
 export function localDateKey(date = new Date()): string {
@@ -209,6 +329,21 @@ export function localDateKey(date = new Date()): string {
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
+}
+
+function localHourKey(date = new Date()): string {
+  return `${localDateKey(date)}T${String(date.getHours()).padStart(2, '0')}:00:00`
+}
+
+function normalizeHourKey(raw: string): string | null {
+  const trimmed = raw.trim()
+  const localMatch = /^(\d{4}-\d{2}-\d{2})T(\d{2})/.exec(trimmed)
+  if (localMatch && !trimmed.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    return `${localMatch[1]}T${localMatch[2]}:00:00`
+  }
+  const ms = Date.parse(trimmed)
+  if (!Number.isFinite(ms)) return null
+  return localHourKey(new Date(ms))
 }
 
 export function parseUsageDateKey(raw: string): string | null {
@@ -239,18 +374,10 @@ function diffDaysInclusive(startKey: string, endKey: string): number {
   return Math.max(1, Math.round((endUtc - startUtc) / 86_400_000) + 1)
 }
 
-function localDayBoundsIso(dateKey: string): { startIso: string; endIso: string } {
-  const [y, m, d] = dateKey.split('-').map(Number)
-  return {
-    startIso: new Date(y!, m! - 1, d!, 0, 0, 0, 0).toISOString(),
-    endIso: new Date(y!, m! - 1, d! + 1, 0, 0, 0, 0).toISOString(),
-  }
-}
-
 function localHourBoundsIso(
   dateKey: string,
   hour: number,
-): { startTime: string; endTime: string; startIso: string; endIso: string } {
+): { startTime: string; endTime: string } {
   const [y, m, d] = dateKey.split('-').map(Number)
   const start = new Date(y!, m! - 1, d!, hour, 0, 0, 0)
   const next = new Date(y!, m! - 1, d!, hour + 1, 0, 0, 0)
@@ -258,95 +385,280 @@ function localHourBoundsIso(
   return {
     startTime: start.toISOString(),
     endTime: end.toISOString(),
-    startIso: start.toISOString(),
-    endIso: next.toISOString(),
   }
 }
 
-function createEmptyMutableModelStats(): MutableModelStats {
+function newModelBucket(): RawModelBucket {
   return {
     llm_calls: 0,
     tracked_calls: 0,
-    exact_calls: 0,
-    untracked_calls: 0,
     estimated_calls: 0,
-    tracking_coverage: null,
-    exact_coverage: null,
     input_tokens: 0,
     output_tokens: 0,
     cached_tokens: 0,
     reasoning_tokens: 0,
-    content_output_tokens: 0,
     reasoning_tracked_calls: 0,
-    reasoning_tracking_coverage: null,
-    reasoning_output_share: null,
-    total_tokens: 0,
-    avg_tokens_per_call: null,
-    avg_reasoning_tokens_per_call: null,
-    cache_rate: null,
+    reasoning_tracked_output_tokens: 0,
     thinking_calls: 0,
     thinking_seconds: 0,
-    avg_thinking_seconds: null,
-    reasoningTrackedOutputTokens: 0,
-    thinkingMs: 0,
   }
 }
 
-function addLlmToMutableStats(target: MutableModelStats, row: LlmRow): void {
-  target.llm_calls += 1
-  if (row.input_tokens > 0 || row.output_tokens > 0) {
-    target.tracked_calls += 1
-    target.exact_calls += 1
-  }
-  target.input_tokens += row.input_tokens
-  target.output_tokens += row.output_tokens
-  target.cached_tokens += row.cached_tokens
-  target.reasoning_tokens += row.reasoning_tokens
-  if (row.reasoning_tokens > 0) {
-    target.reasoning_tracked_calls += 1
-    target.reasoningTrackedOutputTokens += row.output_tokens
-  }
-  if (row.duration_ms > 0 || row.reasoning_tokens > 0) {
-    target.thinking_calls += 1
-    target.thinkingMs += Math.max(0, row.duration_ms)
-  }
-}
-
-function finalizeModelStats(src: MutableModelStats): UsageModelStats {
-  const total = src.input_tokens + src.output_tokens
-  const untracked = Math.max(0, src.llm_calls - src.tracked_calls)
-  const thinkingSeconds = Number((src.thinkingMs / 1000).toFixed(3))
+function newProviderModelBucket(provider: string, model: string): RawProviderModelBucket {
   return {
-    llm_calls: src.llm_calls,
-    tracked_calls: src.tracked_calls,
-    exact_calls: src.exact_calls,
-    untracked_calls: untracked,
-    estimated_calls: src.estimated_calls,
-    tracking_coverage: src.llm_calls > 0 ? src.tracked_calls / src.llm_calls : null,
-    exact_coverage: src.llm_calls > 0 ? src.exact_calls / src.llm_calls : null,
-    input_tokens: src.input_tokens,
-    output_tokens: src.output_tokens,
-    cached_tokens: src.cached_tokens,
-    reasoning_tokens: src.reasoning_tokens,
-    content_output_tokens: Math.max(0, src.output_tokens - src.reasoning_tokens),
-    reasoning_tracked_calls: src.reasoning_tracked_calls,
+    provider,
+    model,
+    ...newModelBucket(),
+  }
+}
+
+function newRawBucket(): RawUsageBucket {
+  return {
+    llm_calls: 0,
+    tracked_calls: 0,
+    estimated_calls: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cached_tokens: 0,
+    reasoning_tokens: 0,
+    reasoning_tracked_calls: 0,
+    reasoning_tracked_output_tokens: 0,
+    tool_calls: 0,
+    tool_successes: 0,
+    tool_errors: 0,
+    skill_load_attempts: 0,
+    skill_load_successes: 0,
+    skill_load_errors: 0,
+    automatic_skill_loads: 0,
+    bubble_runs: 0,
+    bubble_done: 0,
+    bubble_errors: 0,
+    bubble_timeouts: 0,
+    bubble_cancelled: 0,
+    bubble_cycles: 0,
+    bubble_elapsed_seconds: 0,
+    bubble_resumes: 0,
+    bubble_max_cycles_reached: 0,
+    thinking_calls: 0,
+    thinking_seconds: 0,
+    memory_compressions: 0,
+    messages_compressed: 0,
+    memory_compression_duration_ms: 0,
+    memory_compression_summary_calls: 0,
+    memory_compression_summary_tracked_calls: 0,
+    memory_compression_input_tokens: 0,
+    memory_compression_output_tokens: 0,
+    memory_compression_reasoning_tokens: 0,
+    memory_compression_content_output_tokens: 0,
+    memory_compression_reasoning_compressions: 0,
+    memory_compression_cached_tokens: 0,
+    memory_compression_triggers: {
+      automatic: 0,
+      admin: 0,
+      tool: 0,
+      other: 0,
+    },
+    last_memory_compression_at: null,
+    by_model: {},
+    by_provider_model: {},
+    tools: {},
+    tool_outcomes: {},
+    skills: {},
+  }
+}
+
+function newScopeBuckets(): Record<string, RawUsageBucket> {
+  const scopes: Record<string, RawUsageBucket> = {}
+  for (const scope of DEFAULT_SCOPES) {
+    scopes[scope] = newRawBucket()
+  }
+  return scopes
+}
+
+function mergeModelBucket(dst: RawModelBucket, src: Record<string, unknown>): void {
+  for (const key of MODEL_BUCKET_KEYS) {
+    dst[key] = (dst[key] ?? 0) + intVal(src[key])
+  }
+  dst.thinking_seconds = (dst.thinking_seconds ?? 0) + floatVal(src['thinking_seconds'])
+}
+
+function mergeRawBucket(dst: RawUsageBucket, src: unknown): void {
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return
+  const rec = src as Record<string, unknown>
+  for (const key of METRIC_KEYS) {
+    dst[key] += intVal(rec[key])
+  }
+  dst.thinking_seconds += floatVal(rec['thinking_seconds'])
+  dst.bubble_elapsed_seconds += floatVal(rec['bubble_elapsed_seconds'])
+
+  const rawTriggers = rec['memory_compression_triggers']
+  if (rawTriggers && typeof rawTriggers === 'object' && !Array.isArray(rawTriggers)) {
+    for (const [trig, count] of Object.entries(rawTriggers as Record<string, unknown>)) {
+      const name =
+        trig === 'automatic' || trig === 'admin' || trig === 'tool' ? trig : 'other'
+      dst.memory_compression_triggers[name] += intVal(count)
+    }
+  }
+  const lastCompressionAt =
+    typeof rec['last_memory_compression_at'] === 'string'
+      ? rec['last_memory_compression_at']
+      : ''
+  if (lastCompressionAt && lastCompressionAt > (dst.last_memory_compression_at ?? '')) {
+    dst.last_memory_compression_at = lastCompressionAt
+  }
+
+  const byModel = rec['by_model']
+  if (byModel && typeof byModel === 'object' && !Array.isArray(byModel)) {
+    for (const [rawModel, rawBucket] of Object.entries(byModel as Record<string, unknown>)) {
+      if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue
+      const model = normPart(rawModel, 'unknown')
+      const dstModel = dst.by_model[model] ?? (dst.by_model[model] = newModelBucket())
+      mergeModelBucket(dstModel, rawBucket as Record<string, unknown>)
+    }
+  }
+
+  const byPm = rec['by_provider_model']
+  if (byPm && typeof byPm === 'object' && !Array.isArray(byPm) && Object.keys(byPm).length > 0) {
+    for (const [rawKey, rawBucket] of Object.entries(byPm as Record<string, unknown>)) {
+      if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue
+      const bRec = rawBucket as Record<string, unknown>
+      const parsed = splitProviderModelKey(rawKey)
+      const provider = normPart(bRec['provider'], parsed.provider)
+      const model = normPart(bRec['model'], parsed.model)
+      const pmKey = `${provider}/${model}`
+      const dstPm =
+        dst.by_provider_model[pmKey] ??
+        (dst.by_provider_model[pmKey] = newProviderModelBucket(provider, model))
+      mergeModelBucket(dstPm, bRec)
+    }
+  } else if (byModel && typeof byModel === 'object' && !Array.isArray(byModel)) {
+    for (const [rawModel, rawBucket] of Object.entries(byModel as Record<string, unknown>)) {
+      if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue
+      const model = normPart(rawModel, 'unknown')
+      const pmKey = `unknown/${model}`
+      const dstPm =
+        dst.by_provider_model[pmKey] ??
+        (dst.by_provider_model[pmKey] = newProviderModelBucket('unknown', model))
+      mergeModelBucket(dstPm, rawBucket as Record<string, unknown>)
+    }
+  }
+
+  const tools = rec['tools']
+  if (tools && typeof tools === 'object' && !Array.isArray(tools)) {
+    for (const [tool, count] of Object.entries(tools as Record<string, unknown>)) {
+      dst.tools[tool] = (dst.tools[tool] ?? 0) + intVal(count)
+    }
+  }
+
+  const toolOutcomes = rec['tool_outcomes']
+  if (toolOutcomes && typeof toolOutcomes === 'object' && !Array.isArray(toolOutcomes)) {
+    for (const [rawTool, rawOutcome] of Object.entries(toolOutcomes as Record<string, unknown>)) {
+      if (!rawOutcome || typeof rawOutcome !== 'object' || Array.isArray(rawOutcome)) continue
+      const oRec = rawOutcome as Record<string, unknown>
+      const name = normPart(rawTool, 'unknown')
+      const dstOut =
+        dst.tool_outcomes[name] ??
+        (dst.tool_outcomes[name] = { calls: 0, successes: 0, errors: 0 })
+      dstOut.calls += intVal(oRec['calls'])
+      dstOut.successes += intVal(oRec['successes'])
+      dstOut.errors += intVal(oRec['errors'])
+    }
+  }
+
+  const skills = rec['skills']
+  if (skills && typeof skills === 'object' && !Array.isArray(skills)) {
+    for (const [rawSkill, rawItem] of Object.entries(skills as Record<string, unknown>)) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue
+      const sRec = rawItem as Record<string, unknown>
+      const name = normPart(rawSkill, 'unknown')
+      const dstSkill =
+        dst.skills[name] ??
+        (dst.skills[name] = {
+          explicit_attempts: 0,
+          explicit_successes: 0,
+          explicit_errors: 0,
+          automatic_loads: 0,
+        })
+      dstSkill.explicit_attempts += intVal(sRec['explicit_attempts'])
+      dstSkill.explicit_successes += intVal(sRec['explicit_successes'])
+      dstSkill.explicit_errors += intVal(sRec['explicit_errors'])
+      dstSkill.automatic_loads += intVal(sRec['automatic_loads'])
+    }
+  }
+}
+
+function loadScopeMap(data: unknown): Record<string, RawUsageBucket> {
+  const scopes = newScopeBuckets()
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return scopes
+  for (const [scope, bucket] of Object.entries(data as Record<string, unknown>)) {
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue
+    const dst = scopes[scope] ?? (scopes[scope] = newRawBucket())
+    mergeRawBucket(dst, bucket)
+  }
+  return scopes
+}
+
+function mergeScopeMaps(
+  dst: Record<string, RawUsageBucket>,
+  src: Record<string, RawUsageBucket>,
+): void {
+  for (const [scope, bucket] of Object.entries(src)) {
+    const target = dst[scope] ?? (dst[scope] = newRawBucket())
+    mergeRawBucket(target, bucket)
+  }
+}
+
+function bucketHasData(bucket: RawUsageBucket): boolean {
+  for (const key of METRIC_KEYS) {
+    if (bucket[key] > 0) return true
+  }
+  return false
+}
+
+function finalizeModelBucket(src: RawModelBucket): UsageModelStats {
+  const inputTokens = intVal(src.input_tokens)
+  const outputTokens = intVal(src.output_tokens)
+  const cachedTokens = intVal(src.cached_tokens)
+  const reasoningTokens = Math.min(outputTokens, intVal(src.reasoning_tokens))
+  const llmCalls = intVal(src.llm_calls)
+  const trackedCalls = Math.min(llmCalls, intVal(src.tracked_calls))
+  const estimatedCalls = Math.min(trackedCalls, intVal(src.estimated_calls))
+  const exactCalls = Math.max(0, trackedCalls - estimatedCalls)
+  const reasoningTrackedCalls = Math.min(trackedCalls, intVal(src.reasoning_tracked_calls))
+  const reasoningTrackedOutputTokens = intVal(src.reasoning_tracked_output_tokens)
+  const thinkingCalls = intVal(src.thinking_calls)
+  const thinkingSeconds = Number(floatVal(src.thinking_seconds).toFixed(3))
+  const totalTokens = inputTokens + outputTokens
+
+  return {
+    llm_calls: llmCalls,
+    tracked_calls: trackedCalls,
+    exact_calls: exactCalls,
+    untracked_calls: Math.max(0, llmCalls - trackedCalls),
+    estimated_calls: estimatedCalls,
+    tracking_coverage: llmCalls > 0 ? trackedCalls / llmCalls : null,
+    exact_coverage: llmCalls > 0 ? exactCalls / llmCalls : null,
+    input_tokens: inputTokens,
+    output_tokens: outputTokens,
+    cached_tokens: cachedTokens,
+    reasoning_tokens: reasoningTokens,
+    content_output_tokens: Math.max(0, outputTokens - reasoningTokens),
+    reasoning_tracked_calls: reasoningTrackedCalls,
     reasoning_tracking_coverage:
-      src.tracked_calls > 0 ? src.reasoning_tracked_calls / src.tracked_calls : null,
+      trackedCalls > 0 ? reasoningTrackedCalls / trackedCalls : null,
     reasoning_output_share:
-      src.reasoningTrackedOutputTokens > 0
-        ? src.reasoning_tokens / src.reasoningTrackedOutputTokens
+      reasoningTrackedOutputTokens > 0
+        ? Math.min(1, reasoningTokens / reasoningTrackedOutputTokens)
         : null,
-    total_tokens: total,
-    avg_tokens_per_call: src.tracked_calls > 0 ? total / src.tracked_calls : null,
+    total_tokens: totalTokens,
+    avg_tokens_per_call: trackedCalls > 0 ? totalTokens / trackedCalls : null,
     avg_reasoning_tokens_per_call:
-      src.reasoning_tracked_calls > 0
-        ? src.reasoning_tokens / src.reasoning_tracked_calls
-        : null,
-    cache_rate: src.input_tokens > 0 ? src.cached_tokens / src.input_tokens : null,
-    thinking_calls: src.thinking_calls,
+      reasoningTrackedCalls > 0 ? reasoningTokens / reasoningTrackedCalls : null,
+    cache_rate: inputTokens > 0 ? cachedTokens / inputTokens : null,
+    thinking_calls: thinkingCalls,
     thinking_seconds: thinkingSeconds,
     avg_thinking_seconds:
-      src.thinking_calls > 0 ? Number((thinkingSeconds / src.thinking_calls).toFixed(3)) : null,
+      thinkingCalls > 0 ? Number((thinkingSeconds / thinkingCalls).toFixed(3)) : null,
   }
 }
 
@@ -408,208 +720,143 @@ export function applyPricingToWindow<
   return win
 }
 
-interface RawWindowRows {
-  llmRows: LlmRow[]
-  toolRows: ToolRow[]
-  bubbleRows: BubbleRow[]
-  compressionRows: CompressionRow[]
-  skillRows: SkillRow[]
-}
-
-function summarizeBucketRows(
-  rows: RawWindowRows,
+function finalizeBucket(
+  bucket: RawUsageBucket,
   prices: readonly ModelPriceSpec[],
 ): UsageBucketSummary {
-  const overall = createEmptyMutableModelStats()
-  const byModel = new Map<string, MutableModelStats>()
-  const byProviderModel = new Map<
-    string,
-    { stats: MutableModelStats; provider: string; model: string }
-  >()
+  const overall = finalizeModelBucket(bucket)
 
-  for (const row of rows.llmRows) {
-    addLlmToMutableStats(overall, row)
-
-    const mStats = byModel.get(row.model) ?? createEmptyMutableModelStats()
-    addLlmToMutableStats(mStats, row)
-    byModel.set(row.model, mStats)
-
-    const pmKey = `${row.provider}/${row.model}`
-    const pm = byProviderModel.get(pmKey) ?? {
-      stats: createEmptyMutableModelStats(),
-      provider: row.provider,
-      model: row.model,
-    }
-    addLlmToMutableStats(pm.stats, row)
-    byProviderModel.set(pmKey, pm)
+  const byModel: Record<string, UsageModelStats> = {}
+  for (const model of Object.keys(bucket.by_model).sort()) {
+    byModel[model] = finalizeModelBucket(bucket.by_model[model]!)
   }
 
-  const overallFinal = finalizeModelStats(overall)
-  const byModelObj: Record<string, UsageModelStats> = {}
-  for (const [k, v] of byModel.entries()) byModelObj[k] = finalizeModelStats(v)
-  const byPmObj: UsageBucketSummary['by_provider_model'] = {}
-  for (const [k, v] of byProviderModel.entries()) {
-    byPmObj[k] = {
-      ...finalizeModelStats(v.stats),
-      provider: v.provider,
-      model: v.model,
+  const byProviderModel: UsageBucketSummary['by_provider_model'] = {}
+  for (const pmKey of Object.keys(bucket.by_provider_model).sort()) {
+    const pm = bucket.by_provider_model[pmKey]!
+    byProviderModel[pmKey] = {
+      ...finalizeModelBucket(pm),
+      provider: pm.provider,
+      model: pm.model,
       currency: null,
       estimated_cost: null,
     }
   }
 
-  let toolCalls = 0
-  let toolSuccesses = 0
-  let toolErrors = 0
   const toolsCount: Record<string, number> = {}
+  for (const [name, count] of Object.entries(bucket.tools).sort((a, b) => {
+    const diff = b[1] - a[1]
+    return diff !== 0 ? diff : a[0].localeCompare(b[0])
+  })) {
+    toolsCount[name] = intVal(count)
+  }
+
   const toolOutcomes: UsageBucketSummary['tool_outcomes'] = {}
-
-  for (const row of rows.toolRows) {
-    toolCalls += 1
-    const isErr = row.is_error !== 0
-    if (isErr) toolErrors += 1
-    else toolSuccesses += 1
-    toolsCount[row.tool_name] = (toolsCount[row.tool_name] ?? 0) + 1
-    const o = toolOutcomes[row.tool_name] ?? {
-      calls: 0,
-      successes: 0,
-      errors: 0,
-      incomplete: 0,
-      success_rate: null,
+  for (const [name, outcome] of Object.entries(bucket.tool_outcomes).sort((a, b) => {
+    const diff = b[1].calls - a[1].calls
+    return diff !== 0 ? diff : a[0].localeCompare(b[0])
+  })) {
+    const calls = intVal(outcome.calls)
+    const successes = Math.min(calls, intVal(outcome.successes))
+    const errors = Math.min(Math.max(0, calls - successes), intVal(outcome.errors))
+    const settled = successes + errors
+    toolOutcomes[name] = {
+      calls,
+      successes,
+      errors,
+      incomplete: Math.max(0, calls - settled),
+      success_rate: settled > 0 ? successes / settled : null,
     }
-    o.calls += 1
-    if (isErr) o.errors += 1
-    else o.successes += 1
-    o.success_rate = o.calls > 0 ? o.successes / o.calls : null
-    toolOutcomes[row.tool_name] = o
   }
 
-  let skillLoadAttempts = 0
-  let skillLoadSuccesses = 0
-  let skillLoadErrors = 0
-  let automaticSkillLoads = 0
   const skills: Record<string, SkillUsageStats> = {}
-
-  for (const row of rows.skillRows) {
-    const s = skills[row.skill_name] ?? {
-      explicit_attempts: 0,
-      explicit_successes: 0,
-      explicit_errors: 0,
-      explicit_incomplete: 0,
-      automatic_loads: 0,
-    }
-    if (row.mode === 'automatic') {
-      automaticSkillLoads += 1
-      s.automatic_loads += 1
-    } else {
-      skillLoadAttempts += 1
-      s.explicit_attempts += 1
-      if (row.is_error !== 0) {
-        skillLoadErrors += 1
-        s.explicit_errors += 1
-      } else {
-        skillLoadSuccesses += 1
-        s.explicit_successes += 1
-      }
-    }
-    skills[row.skill_name] = s
-  }
-
-  let bubbleRuns = 0
-  let bubbleDone = 0
-  let bubbleErrors = 0
-  let bubbleTimeouts = 0
-  let bubbleCancelled = 0
-  let bubbleCycles = 0
-  let bubbleElapsedSeconds = 0
-  let bubbleResumes = 0
-  let bubbleMaxCyclesReached = 0
-
-  for (const row of rows.bubbleRows) {
-    bubbleRuns += 1
-    if (row.status === 'done') bubbleDone += 1
-    else if (row.status === 'error') bubbleErrors += 1
-    else if (row.status === 'timeout') bubbleTimeouts += 1
-    else if (row.status === 'cancelled') bubbleCancelled += 1
-    bubbleCycles += Math.max(0, row.cycles)
-    bubbleElapsedSeconds += Math.max(0, row.elapsed_seconds)
-    if (row.resumed !== 0) bubbleResumes += 1
-    if (row.max_cycles_reached !== 0) bubbleMaxCyclesReached += 1
-  }
-
-  let memoryCompressions = 0
-  let messagesCompressed = 0
-  let compressionDurationMs = 0
-  let summaryCalls = 0
-  let summaryInputTokens = 0
-  let summaryOutputTokens = 0
-  let summaryReasoningTokens = 0
-  let summaryCachedTokens = 0
-  let reasoningCompressions = 0
-  let lastCompressionAt: string | null = null
-  const compressionTriggers: Record<'automatic' | 'admin' | 'tool' | 'other', number> = {
-    automatic: 0,
-    admin: 0,
-    tool: 0,
-    other: 0,
-  }
-
-  for (const row of rows.compressionRows) {
-    memoryCompressions += 1
-    messagesCompressed += Math.max(0, row.messages_compressed)
-    compressionDurationMs += Math.max(0, row.duration_ms)
-    summaryCalls += Math.max(0, row.summary_calls)
-    summaryInputTokens += Math.max(0, row.summary_input_tokens)
-    summaryOutputTokens += Math.max(0, row.summary_output_tokens)
-    summaryReasoningTokens += Math.max(0, row.summary_reasoning_tokens)
-    summaryCachedTokens += Math.max(0, row.summary_cached_tokens)
-    if (row.summary_reasoning_tokens > 0) reasoningCompressions += 1
-    const trig =
-      row.trigger === 'automatic' || row.trigger === 'admin' || row.trigger === 'tool'
-        ? row.trigger
-        : 'other'
-    compressionTriggers[trig] += 1
-    if (!lastCompressionAt || row.timestamp > lastCompressionAt) {
-      lastCompressionAt = row.timestamp
+  for (const [name, item] of Object.entries(bucket.skills).sort((a, b) => {
+    const diff =
+      b[1].explicit_attempts + b[1].automatic_loads - (a[1].explicit_attempts + a[1].automatic_loads)
+    return diff !== 0 ? diff : a[0].localeCompare(b[0])
+  })) {
+    const attempts = intVal(item.explicit_attempts)
+    const successes = Math.min(attempts, intVal(item.explicit_successes))
+    const errors = Math.min(Math.max(0, attempts - successes), intVal(item.explicit_errors))
+    skills[name] = {
+      explicit_attempts: attempts,
+      explicit_successes: successes,
+      explicit_errors: errors,
+      explicit_incomplete: Math.max(0, attempts - successes - errors),
+      automatic_loads: intVal(item.automatic_loads),
     }
   }
 
-  const summaryTrackedCalls = summaryInputTokens > 0 || summaryOutputTokens > 0 ? summaryCalls : 0
-  const summaryContentOutputTokens = Math.max(0, summaryOutputTokens - summaryReasoningTokens)
-  const roundedBubbleElapsed = Number(bubbleElapsedSeconds.toFixed(3))
+  const toolCalls = intVal(bucket.tool_calls)
+  const toolSuccesses = Math.min(toolCalls, intVal(bucket.tool_successes))
+  const toolErrors = Math.min(Math.max(0, toolCalls - toolSuccesses), intVal(bucket.tool_errors))
+  const settledTools = toolSuccesses + toolErrors
+
+  const skillAttempts = intVal(bucket.skill_load_attempts)
+  const skillSuccesses = Math.min(skillAttempts, intVal(bucket.skill_load_successes))
+  const skillErrors = Math.min(
+    Math.max(0, skillAttempts - skillSuccesses),
+    intVal(bucket.skill_load_errors),
+  )
+
+  const bubbleRuns = intVal(bucket.bubble_runs)
+  const bubbleCycles = intVal(bucket.bubble_cycles)
+  const roundedBubbleElapsed = Number(floatVal(bucket.bubble_elapsed_seconds).toFixed(3))
+
+  const compressions = intVal(bucket.memory_compressions)
+  const compressionDurationMs = intVal(bucket.memory_compression_duration_ms)
+  const summaryCalls = intVal(bucket.memory_compression_summary_calls)
+  const summaryTrackedCalls = Math.min(
+    summaryCalls,
+    intVal(bucket.memory_compression_summary_tracked_calls),
+  )
+  const summaryInputTokens = intVal(bucket.memory_compression_input_tokens)
+  const summaryOutputTokens = intVal(bucket.memory_compression_output_tokens)
+  const summaryReasoningTokens = Math.min(
+    summaryOutputTokens,
+    intVal(bucket.memory_compression_reasoning_tokens),
+  )
+  const reasoningCompressions = Math.min(
+    compressions,
+    intVal(bucket.memory_compression_reasoning_compressions),
+  )
+  const summaryContentOutputTokens = Math.min(
+    Math.max(0, summaryOutputTokens - summaryReasoningTokens),
+    intVal(bucket.memory_compression_content_output_tokens),
+  )
 
   const summary: UsageBucketSummary = {
-    ...overallFinal,
+    ...overall,
     estimated_costs: {},
     priced_tokens: 0,
-    unpriced_tokens: overallFinal.total_tokens,
+    unpriced_tokens: overall.total_tokens,
     pricing_coverage: null,
     tool_calls: toolCalls,
     tool_successes: toolSuccesses,
     tool_errors: toolErrors,
-    tool_incomplete: 0,
-    tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
-    skill_load_attempts: skillLoadAttempts,
-    skill_load_successes: skillLoadSuccesses,
-    skill_load_errors: skillLoadErrors,
-    skill_load_incomplete: Math.max(0, skillLoadAttempts - skillLoadSuccesses - skillLoadErrors),
-    automatic_skill_loads: automaticSkillLoads,
+    tool_incomplete: Math.max(0, toolCalls - settledTools),
+    tool_success_rate: settledTools > 0 ? toolSuccesses / settledTools : null,
+    skill_load_attempts: skillAttempts,
+    skill_load_successes: skillSuccesses,
+    skill_load_errors: skillErrors,
+    skill_load_incomplete: Math.max(0, skillAttempts - skillSuccesses - skillErrors),
+    automatic_skill_loads: intVal(bucket.automatic_skill_loads),
     bubble_runs: bubbleRuns,
-    bubble_done: bubbleDone,
-    bubble_errors: bubbleErrors,
-    bubble_timeouts: bubbleTimeouts,
-    bubble_cancelled: bubbleCancelled,
+    bubble_done: Math.min(bubbleRuns, intVal(bucket.bubble_done)),
+    bubble_errors: Math.min(bubbleRuns, intVal(bucket.bubble_errors)),
+    bubble_timeouts: Math.min(bubbleRuns, intVal(bucket.bubble_timeouts)),
+    bubble_cancelled: Math.min(bubbleRuns, intVal(bucket.bubble_cancelled)),
     bubble_cycles: bubbleCycles,
     bubble_elapsed_seconds: roundedBubbleElapsed,
     avg_bubble_cycles: bubbleRuns > 0 ? bubbleCycles / bubbleRuns : null,
     avg_bubble_seconds: bubbleRuns > 0 ? roundedBubbleElapsed / bubbleRuns : null,
-    bubble_resumes: bubbleResumes,
-    bubble_max_cycles_reached: bubbleMaxCyclesReached,
-    memory_compressions: memoryCompressions,
-    messages_compressed: messagesCompressed,
+    bubble_resumes: intVal(bucket.bubble_resumes),
+    bubble_max_cycles_reached: intVal(bucket.bubble_max_cycles_reached),
+    memory_compressions: compressions,
+    messages_compressed: intVal(bucket.messages_compressed),
     memory_compression_duration_ms: compressionDurationMs,
     avg_memory_compression_duration_ms:
-      memoryCompressions > 0 ? compressionDurationMs / memoryCompressions : null,
+      compressions > 0 ? compressionDurationMs / compressions : null,
     memory_compression_summary_calls: summaryCalls,
     memory_compression_summary_tracked_calls: summaryTrackedCalls,
     memory_compression_summary_untracked_calls: Math.max(0, summaryCalls - summaryTrackedCalls),
@@ -621,17 +868,17 @@ function summarizeBucketRows(
     memory_compression_content_output_tokens: summaryContentOutputTokens,
     memory_compression_reasoning_compressions: reasoningCompressions,
     memory_compression_reasoning_coverage:
-      memoryCompressions > 0 ? reasoningCompressions / memoryCompressions : null,
-    memory_compression_cached_tokens: summaryCachedTokens,
+      compressions > 0 ? reasoningCompressions / compressions : null,
+    memory_compression_cached_tokens: intVal(bucket.memory_compression_cached_tokens),
     memory_compression_total_tokens: summaryInputTokens + summaryOutputTokens,
     avg_memory_compression_content_tokens:
-      memoryCompressions > 0 ? summaryContentOutputTokens / memoryCompressions : null,
+      compressions > 0 ? summaryContentOutputTokens / compressions : null,
     avg_memory_compression_reasoning_tokens:
       reasoningCompressions > 0 ? summaryReasoningTokens / reasoningCompressions : null,
-    memory_compression_triggers: compressionTriggers,
-    last_memory_compression_at: lastCompressionAt,
-    by_model: byModelObj,
-    by_provider_model: byPmObj,
+    memory_compression_triggers: { ...bucket.memory_compression_triggers },
+    last_memory_compression_at: bucket.last_memory_compression_at || null,
+    by_model: byModel,
+    by_provider_model: byProviderModel,
     tools: toolsCount,
     tool_outcomes: toolOutcomes,
     skills,
@@ -640,46 +887,23 @@ function summarizeBucketRows(
   return applyPricingToWindow(summary, prices)
 }
 
-function summarizeWindowRows(
-  rows: RawWindowRows,
+function finalizeWindow(
+  bucket: RawUsageBucket,
+  scopes: Record<string, RawUsageBucket>,
   prices: readonly ModelPriceSpec[],
 ): UsageWindowSummary {
-  const overall = summarizeBucketRows(rows, prices)
-  const scopeNames = new Set<string>(DEFAULT_SCOPES)
-  const groupByScope = new Map<string, RawWindowRows>()
-
-  const ensureScope = (rawScope: string): RawWindowRows => {
-    const scope = rawScope.trim() || 'main'
-    scopeNames.add(scope)
-    let bucket = groupByScope.get(scope)
-    if (!bucket) {
-      bucket = { llmRows: [], toolRows: [], bubbleRows: [], compressionRows: [], skillRows: [] }
-      groupByScope.set(scope, bucket)
-    }
-    return bucket
-  }
-
-  for (const name of DEFAULT_SCOPES) ensureScope(name)
-  for (const r of rows.llmRows) ensureScope(r.scope).llmRows.push(r)
-  for (const r of rows.toolRows) ensureScope(r.scope).toolRows.push(r)
-  for (const r of rows.bubbleRows) ensureScope(r.scope).bubbleRows.push(r)
-  for (const r of rows.skillRows) ensureScope(r.scope).skillRows.push(r)
-  if (rows.compressionRows.length > 0) {
-    ensureScope('summary').compressionRows.push(...rows.compressionRows)
-  }
-
+  const overall = finalizeBucket(bucket, prices)
   const byScope: Record<string, UsageBucketSummary> = {}
-  for (const scope of scopeNames) {
-    const bucket = groupByScope.get(scope) ?? {
-      llmRows: [],
-      toolRows: [],
-      bubbleRows: [],
-      compressionRows: [],
-      skillRows: [],
-    }
-    byScope[scope] = summarizeBucketRows(bucket, prices)
+  for (const scope of DEFAULT_SCOPES) {
+    byScope[scope] = finalizeBucket(scopes[scope] ?? newRawBucket(), prices)
   }
-
+  for (const scope of Object.keys(scopes).sort()) {
+    if (scope in byScope) continue
+    const scopeBucket = scopes[scope]
+    if (scopeBucket && bucketHasData(scopeBucket)) {
+      byScope[scope] = finalizeBucket(scopeBucket, prices)
+    }
+  }
   return {
     ...overall,
     by_scope: byScope,
@@ -687,94 +911,207 @@ function summarizeWindowRows(
 }
 
 /**
- * Persistent SQLite-backed UsageStatsStore surviving restarts with genuine
- * time-windowed aggregations (`today`, `last_7_days`, `last_30_days`, `lifetime`,
- * `previous`, `daily`, `today_intraday`, `selected_range`, and `by_scope`).
+ * Persistent JSON-backed UsageStatsStore (`logs/usage_stats.json`) matching Python's
+ * `UsageStatsCollector` (`schema_version: 11`) with genuine time-windowed aggregations
+ * (`today`, `last_7_days`, `last_30_days`, `lifetime`, `previous`, `daily`,
+ * `today_intraday`, `selected_range`, and `by_scope`).
  */
 export class UsageStatsStore {
-  private db: DatabaseSync
-  readonly trackingSince: string
+  private readonly filePath: string | null
   private modelPrices: ModelPriceSpec[]
+  private lifetime: RawUsageBucket = newRawBucket()
+  private days: Record<string, RawUsageBucket> = {}
+  private hours: Record<string, RawUsageBucket> = {}
+  private lifetimeByScope: Record<string, RawUsageBucket> = newScopeBuckets()
+  private daysByScope: Record<string, Record<string, RawUsageBucket>> = {}
+  private hoursByScope: Record<string, Record<string, RawUsageBucket>> = {}
+  private compressionTrackingSince: string | null = null
+  private checkpoint: Record<string, unknown> = { seq: -1 }
+  private checkpoints: Record<string, unknown> = {}
+  private pendingThinkingStarts: Record<string, unknown> = {}
+  private pendingToolCalls: Record<string, unknown> = {}
+  private bubbleHistory: Record<string, unknown> = { scanned: false }
+  readonly trackingSince: string
 
-  constructor(dbPath = ':memory:', options: { modelPrices?: ModelPriceSpec[] } = {}) {
+  constructor(filePath = ':memory:', options: { modelPrices?: ModelPriceSpec[] } = {}) {
+    this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     this.modelPrices = [...(options.modelPrices ?? [])]
-    if (dbPath !== ':memory:') {
-      mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
+    if (this.filePath) {
+      this.loadState(this.filePath)
     }
-    this.db = new DatabaseSync(dbPath)
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS llm_usage_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        scope TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        model TEXT NOT NULL,
-        input_tokens INTEGER NOT NULL DEFAULT 0,
-        output_tokens INTEGER NOT NULL DEFAULT 0,
-        cached_tokens INTEGER NOT NULL DEFAULT 0,
-        reasoning_tokens INTEGER NOT NULL DEFAULT 0,
-        duration_ms INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage_events (timestamp);
-      CREATE TABLE IF NOT EXISTS tool_usage_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        tool_name TEXT NOT NULL,
-        is_error INTEGER NOT NULL DEFAULT 0,
-        scope TEXT NOT NULL DEFAULT 'main'
-      );
-      CREATE INDEX IF NOT EXISTS idx_tool_usage_ts ON tool_usage_events (timestamp);
-      CREATE TABLE IF NOT EXISTS bubble_usage_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        scope TEXT NOT NULL,
-        status TEXT NOT NULL,
-        cycles INTEGER NOT NULL DEFAULT 0,
-        elapsed_seconds REAL NOT NULL DEFAULT 0,
-        resumed INTEGER NOT NULL DEFAULT 0,
-        max_cycles_reached INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_bubble_usage_ts ON bubble_usage_events (timestamp);
-      CREATE TABLE IF NOT EXISTS compression_usage_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        trigger TEXT NOT NULL,
-        messages_compressed INTEGER NOT NULL DEFAULT 0,
-        duration_ms INTEGER NOT NULL DEFAULT 0,
-        summary_calls INTEGER NOT NULL DEFAULT 0,
-        summary_input_tokens INTEGER NOT NULL DEFAULT 0,
-        summary_output_tokens INTEGER NOT NULL DEFAULT 0,
-        summary_reasoning_tokens INTEGER NOT NULL DEFAULT 0,
-        summary_cached_tokens INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_compression_usage_ts ON compression_usage_events (timestamp);
-      CREATE TABLE IF NOT EXISTS skill_usage_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        timestamp TEXT NOT NULL,
-        skill_name TEXT NOT NULL,
-        mode TEXT NOT NULL,
-        is_error INTEGER NOT NULL DEFAULT 0,
-        scope TEXT NOT NULL DEFAULT 'main'
-      );
-      CREATE INDEX IF NOT EXISTS idx_skill_usage_ts ON skill_usage_events (timestamp);
-    `)
-    // Zero-loss migration for existing tool_usage_events tables created before `scope` existed
-    const toolCols = new Set(
-      (
-        this.db.prepare('PRAGMA table_info(tool_usage_events)').all() as Array<{
-          name: string
-        }>
-      ).map((col) => col.name),
-    )
-    if (!toolCols.has('scope')) {
-      this.db.exec("ALTER TABLE tool_usage_events ADD COLUMN scope TEXT NOT NULL DEFAULT 'main'")
+    const activeDays = Object.keys(this.days)
+      .filter((d) => bucketHasData(this.days[d]!))
+      .sort()
+    this.trackingSince = activeDays[0] ?? new Date().toISOString()
+  }
+
+  private loadState(filePath: string): void {
+    const data = readJsonFileSync<Record<string, unknown>>(filePath)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return
+    if (data['schema_version'] !== SCHEMA_VERSION) return
+
+    if (typeof data['compression_tracking_since'] === 'string') {
+      this.compressionTrackingSince = parseUsageDateKey(data['compression_tracking_since'])
+    }
+    if (data['checkpoint'] && typeof data['checkpoint'] === 'object' && !Array.isArray(data['checkpoint'])) {
+      this.checkpoint = { ...(data['checkpoint'] as Record<string, unknown>) }
+    }
+    if (
+      data['checkpoints'] &&
+      typeof data['checkpoints'] === 'object' &&
+      !Array.isArray(data['checkpoints'])
+    ) {
+      this.checkpoints = { ...(data['checkpoints'] as Record<string, unknown>) }
+    }
+    if (
+      data['pending_thinking_starts'] &&
+      typeof data['pending_thinking_starts'] === 'object' &&
+      !Array.isArray(data['pending_thinking_starts'])
+    ) {
+      this.pendingThinkingStarts = { ...(data['pending_thinking_starts'] as Record<string, unknown>) }
+    }
+    if (
+      data['pending_tool_calls'] &&
+      typeof data['pending_tool_calls'] === 'object' &&
+      !Array.isArray(data['pending_tool_calls'])
+    ) {
+      this.pendingToolCalls = { ...(data['pending_tool_calls'] as Record<string, unknown>) }
+    }
+    if (
+      data['bubble_history'] &&
+      typeof data['bubble_history'] === 'object' &&
+      !Array.isArray(data['bubble_history'])
+    ) {
+      this.bubbleHistory = { ...(data['bubble_history'] as Record<string, unknown>) }
     }
 
-    const earliest = this.db
-      .prepare('SELECT MIN(timestamp) AS ts FROM llm_usage_events')
-      .get() as { ts?: string | null } | undefined
-    this.trackingSince = earliest?.ts ?? new Date().toISOString()
+    this.lifetime = newRawBucket()
+    mergeRawBucket(this.lifetime, data['lifetime'])
+
+    this.days = {}
+    const rawDays = data['days']
+    if (rawDays && typeof rawDays === 'object' && !Array.isArray(rawDays)) {
+      for (const [dayKey, bucket] of Object.entries(rawDays as Record<string, unknown>)) {
+        const parsedDay = parseUsageDateKey(dayKey)
+        if (!parsedDay) continue
+        const target = this.days[parsedDay] ?? (this.days[parsedDay] = newRawBucket())
+        mergeRawBucket(target, bucket)
+      }
+    }
+
+    this.hours = {}
+    const rawHours = data['hours']
+    if (rawHours && typeof rawHours === 'object' && !Array.isArray(rawHours)) {
+      for (const [rawHourKey, bucket] of Object.entries(rawHours as Record<string, unknown>)) {
+        const hourKey = normalizeHourKey(rawHourKey)
+        if (!hourKey) continue
+        const target = this.hours[hourKey] ?? (this.hours[hourKey] = newRawBucket())
+        mergeRawBucket(target, bucket)
+      }
+    }
+
+    this.lifetimeByScope = loadScopeMap(data['lifetime_by_scope'])
+
+    this.daysByScope = {}
+    const rawDaysByScope = data['days_by_scope']
+    if (rawDaysByScope && typeof rawDaysByScope === 'object' && !Array.isArray(rawDaysByScope)) {
+      for (const [dayKey, scopes] of Object.entries(rawDaysByScope as Record<string, unknown>)) {
+        const parsedDay = parseUsageDateKey(dayKey)
+        if (!parsedDay) continue
+        const loaded = loadScopeMap(scopes)
+        const existing = this.daysByScope[parsedDay]
+        if (existing) {
+          mergeScopeMaps(existing, loaded)
+        } else {
+          this.daysByScope[parsedDay] = loaded
+        }
+      }
+    }
+
+    this.hoursByScope = {}
+    const rawHoursByScope = data['hours_by_scope']
+    if (rawHoursByScope && typeof rawHoursByScope === 'object' && !Array.isArray(rawHoursByScope)) {
+      for (const [rawHourKey, scopes] of Object.entries(
+        rawHoursByScope as Record<string, unknown>,
+      )) {
+        const hourKey = normalizeHourKey(rawHourKey)
+        if (!hourKey) continue
+        const loaded = loadScopeMap(scopes)
+        const existing = this.hoursByScope[hourKey]
+        if (existing) {
+          mergeScopeMaps(existing, loaded)
+        } else {
+          this.hoursByScope[hourKey] = loaded
+        }
+      }
+    }
+  }
+
+  private persist(): void {
+    if (!this.filePath) return
+    const sortRecord = <V>(rec: Record<string, V>): Record<string, V> =>
+      Object.fromEntries(Object.entries(rec).sort(([a], [b]) => a.localeCompare(b)))
+
+    const payload: PersistedUsageStatsState = {
+      schema_version: SCHEMA_VERSION,
+      updated_at: new Date().toISOString(),
+      checkpoint: this.checkpoint,
+      checkpoints: this.checkpoints,
+      pending_thinking_starts: this.pendingThinkingStarts,
+      pending_tool_calls: this.pendingToolCalls,
+      compression_tracking_since: this.compressionTrackingSince,
+      bubble_history: this.bubbleHistory,
+      lifetime: this.lifetime,
+      days: sortRecord(this.days),
+      hours: sortRecord(this.hours),
+      hours_by_scope: sortRecord(this.hoursByScope),
+      lifetime_by_scope: this.lifetimeByScope,
+      days_by_scope: sortRecord(this.daysByScope),
+    }
+    atomicWriteJsonSync(this.filePath, payload)
+  }
+
+  private dayBucket(dayKey: string): RawUsageBucket {
+    return (this.days[dayKey] ??= newRawBucket())
+  }
+
+  private hourBucket(hourKey: string): RawUsageBucket {
+    return (this.hours[hourKey] ??= newRawBucket())
+  }
+
+  private dayScopeBucket(dayKey: string, scope: string): RawUsageBucket {
+    const scopes = (this.daysByScope[dayKey] ??= newScopeBuckets())
+    return (scopes[scope] ??= newRawBucket())
+  }
+
+  private hourScopeBucket(hourKey: string, scope: string): RawUsageBucket {
+    const scopes = (this.hoursByScope[hourKey] ??= newScopeBuckets())
+    return (scopes[scope] ??= newRawBucket())
+  }
+
+  private lifetimeScopeBucket(scope: string): RawUsageBucket {
+    return (this.lifetimeByScope[scope] ??= newRawBucket())
+  }
+
+  private eventBuckets(
+    timestamp: string | undefined,
+    scope: string,
+  ): { dayKey: string; targets: RawUsageBucket[] } {
+    const ms = timestamp ? Date.parse(timestamp) : Number.NaN
+    const dt = Number.isFinite(ms) ? new Date(ms) : new Date()
+    const dayKey = localDateKey(dt)
+    const hourKey = localHourKey(dt)
+    return {
+      dayKey,
+      targets: [
+        this.dayBucket(dayKey),
+        this.hourBucket(hourKey),
+        this.lifetime,
+        this.dayScopeBucket(dayKey, scope),
+        this.hourScopeBucket(hourKey, scope),
+        this.lifetimeScopeBucket(scope),
+      ],
+    }
   }
 
   setModelPrices(prices: ModelPriceSpec[]): void {
@@ -793,24 +1130,63 @@ export class UsageStatsStore {
     durationMs?: number
     timestamp?: string
   }): void {
-    const ts = entry.timestamp ?? new Date().toISOString()
-    this.db
-      .prepare(
-        `INSERT INTO llm_usage_events
-         (timestamp, scope, provider, model, input_tokens, output_tokens, cached_tokens, reasoning_tokens, duration_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        ts,
-        entry.scope || 'main',
-        entry.provider || 'unknown',
-        entry.model || 'unknown',
-        Math.max(0, Math.trunc(entry.usage['input_tokens'] ?? 0)),
-        Math.max(0, Math.trunc(entry.usage['output_tokens'] ?? 0)),
-        Math.max(0, Math.trunc(entry.usage['cached_tokens'] ?? 0)),
-        Math.max(0, Math.trunc(entry.usage['reasoning_tokens'] ?? 0)),
-        Math.max(0, Math.trunc(entry.durationMs ?? 0)),
-      )
+    const scope = normPart(entry.scope, 'main')
+    const provider = normPart(entry.provider, 'unknown')
+    const model = normPart(entry.model, 'unknown')
+    const inputTokens = intVal(entry.usage['input_tokens'])
+    const outputTokens = intVal(entry.usage['output_tokens'])
+    const cachedTokens = intVal(entry.usage['cached_tokens'])
+    const reasoningTokens = intVal(entry.usage['reasoning_tokens'])
+    const durationMs = Math.max(0, Math.trunc(entry.durationMs ?? 0))
+    const tracked = inputTokens > 0 || outputTokens > 0
+    const hasReasoning = reasoningTokens > 0
+    const hasThinking = durationMs > 0 || reasoningTokens > 0
+    const pmKey = `${provider}/${model}`
+
+    const { targets } = this.eventBuckets(entry.timestamp, scope)
+    const applyLlmToModel = (m: RawModelBucket) => {
+      m.llm_calls += 1
+      if (tracked) m.tracked_calls += 1
+      m.input_tokens += inputTokens
+      m.output_tokens += outputTokens
+      m.cached_tokens += cachedTokens
+      m.reasoning_tokens += reasoningTokens
+      if (hasReasoning) {
+        m.reasoning_tracked_calls += 1
+        m.reasoning_tracked_output_tokens += outputTokens
+      }
+      if (hasThinking) {
+        m.thinking_calls = (m.thinking_calls ?? 0) + 1
+        m.thinking_seconds = (m.thinking_seconds ?? 0) + durationMs / 1000
+      }
+    }
+
+    for (const bucket of targets) {
+      bucket.llm_calls += 1
+      if (tracked) bucket.tracked_calls += 1
+      bucket.input_tokens += inputTokens
+      bucket.output_tokens += outputTokens
+      bucket.cached_tokens += cachedTokens
+      bucket.reasoning_tokens += reasoningTokens
+      if (hasReasoning) {
+        bucket.reasoning_tracked_calls += 1
+        bucket.reasoning_tracked_output_tokens += outputTokens
+      }
+      if (hasThinking) {
+        bucket.thinking_calls += 1
+        bucket.thinking_seconds += durationMs / 1000
+      }
+
+      const mBucket = bucket.by_model[model] ?? (bucket.by_model[model] = newModelBucket())
+      applyLlmToModel(mBucket)
+
+      const pmBucket =
+        bucket.by_provider_model[pmKey] ??
+        (bucket.by_provider_model[pmKey] = newProviderModelBucket(provider, model))
+      applyLlmToModel(pmBucket)
+    }
+
+    this.persist()
   }
 
   recordToolCall(entry: {
@@ -819,12 +1195,24 @@ export class UsageStatsStore {
     scope?: string
     timestamp?: string
   }): void {
-    const ts = entry.timestamp ?? new Date().toISOString()
-    this.db
-      .prepare(
-        'INSERT INTO tool_usage_events (timestamp, tool_name, is_error, scope) VALUES (?, ?, ?, ?)',
-      )
-      .run(ts, entry.toolName, entry.isError ? 1 : 0, entry.scope || 'main')
+    const scope = normPart(entry.scope, 'main')
+    const toolName = normPart(entry.toolName, 'unknown')
+    const { targets } = this.eventBuckets(entry.timestamp, scope)
+
+    for (const bucket of targets) {
+      bucket.tool_calls += 1
+      if (entry.isError) bucket.tool_errors += 1
+      else bucket.tool_successes += 1
+      bucket.tools[toolName] = (bucket.tools[toolName] ?? 0) + 1
+      const outcome =
+        bucket.tool_outcomes[toolName] ??
+        (bucket.tool_outcomes[toolName] = { calls: 0, successes: 0, errors: 0 })
+      outcome.calls += 1
+      if (entry.isError) outcome.errors += 1
+      else outcome.successes += 1
+    }
+
+    this.persist()
   }
 
   recordBubbleOutcome(entry: {
@@ -836,22 +1224,24 @@ export class UsageStatsStore {
     maxCyclesReached?: boolean
     timestamp?: string
   }): void {
-    const ts = entry.timestamp ?? new Date().toISOString()
-    this.db
-      .prepare(
-        `INSERT INTO bubble_usage_events
-         (timestamp, scope, status, cycles, elapsed_seconds, resumed, max_cycles_reached)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        ts,
-        entry.scope || 'bubble',
-        entry.status,
-        Math.max(0, Math.trunc(entry.cycles ?? 0)),
-        Math.max(0, entry.elapsedSeconds ?? 0),
-        entry.resumed ? 1 : 0,
-        entry.maxCyclesReached ? 1 : 0,
-      )
+    const scope = normPart(entry.scope, 'bubble')
+    const cycles = intVal(entry.cycles)
+    const elapsedSeconds = floatVal(entry.elapsedSeconds)
+    const { targets } = this.eventBuckets(entry.timestamp, scope)
+
+    for (const bucket of targets) {
+      bucket.bubble_runs += 1
+      if (entry.status === 'done') bucket.bubble_done += 1
+      else if (entry.status === 'error') bucket.bubble_errors += 1
+      else if (entry.status === 'timeout') bucket.bubble_timeouts += 1
+      else if (entry.status === 'cancelled') bucket.bubble_cancelled += 1
+      bucket.bubble_cycles += cycles
+      bucket.bubble_elapsed_seconds += elapsedSeconds
+      if (entry.resumed) bucket.bubble_resumes += 1
+      if (entry.maxCyclesReached) bucket.bubble_max_cycles_reached += 1
+    }
+
+    this.persist()
   }
 
   recordCompression(entry: {
@@ -866,23 +1256,48 @@ export class UsageStatsStore {
     timestamp?: string
   }): void {
     const ts = entry.timestamp ?? new Date().toISOString()
-    this.db
-      .prepare(
-        `INSERT INTO compression_usage_events
-         (timestamp, trigger, messages_compressed, duration_ms, summary_calls, summary_input_tokens, summary_output_tokens, summary_reasoning_tokens, summary_cached_tokens)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        ts,
-        entry.trigger || 'automatic',
-        Math.max(0, Math.trunc(entry.messagesCompressed ?? 0)),
-        Math.max(0, Math.trunc(entry.durationMs ?? 0)),
-        Math.max(0, Math.trunc(entry.summaryCalls ?? 0)),
-        Math.max(0, Math.trunc(entry.summaryInputTokens ?? 0)),
-        Math.max(0, Math.trunc(entry.summaryOutputTokens ?? 0)),
-        Math.max(0, Math.trunc(entry.summaryReasoningTokens ?? 0)),
-        Math.max(0, Math.trunc(entry.summaryCachedTokens ?? 0)),
-      )
+    const trig =
+      entry.trigger === 'automatic' || entry.trigger === 'admin' || entry.trigger === 'tool'
+        ? entry.trigger
+        : 'other'
+    const messagesCompressed = intVal(entry.messagesCompressed)
+    const durationMs = intVal(entry.durationMs)
+    const summaryCalls = intVal(entry.summaryCalls)
+    const summaryInputTokens = intVal(entry.summaryInputTokens)
+    const summaryOutputTokens = intVal(entry.summaryOutputTokens)
+    const summaryReasoningTokens = Math.min(
+      summaryOutputTokens,
+      intVal(entry.summaryReasoningTokens),
+    )
+    const summaryCachedTokens = intVal(entry.summaryCachedTokens)
+    const summaryTrackedCalls =
+      summaryInputTokens > 0 || summaryOutputTokens > 0 ? summaryCalls : 0
+    const summaryContentOutputTokens = Math.max(0, summaryOutputTokens - summaryReasoningTokens)
+
+    const { dayKey, targets } = this.eventBuckets(ts, 'summary')
+    if (this.compressionTrackingSince === null || dayKey < this.compressionTrackingSince) {
+      this.compressionTrackingSince = dayKey
+    }
+
+    for (const bucket of targets) {
+      bucket.memory_compressions += 1
+      bucket.messages_compressed += messagesCompressed
+      bucket.memory_compression_duration_ms += durationMs
+      bucket.memory_compression_summary_calls += summaryCalls
+      bucket.memory_compression_summary_tracked_calls += summaryTrackedCalls
+      bucket.memory_compression_input_tokens += summaryInputTokens
+      bucket.memory_compression_output_tokens += summaryOutputTokens
+      bucket.memory_compression_reasoning_tokens += summaryReasoningTokens
+      bucket.memory_compression_content_output_tokens += summaryContentOutputTokens
+      if (summaryReasoningTokens > 0) bucket.memory_compression_reasoning_compressions += 1
+      bucket.memory_compression_cached_tokens += summaryCachedTokens
+      bucket.memory_compression_triggers[trig] += 1
+      if (!bucket.last_memory_compression_at || ts > bucket.last_memory_compression_at) {
+        bucket.last_memory_compression_at = ts
+      }
+    }
+
+    this.persist()
   }
 
   recordSkillLoad(entry: {
@@ -894,62 +1309,56 @@ export class UsageStatsStore {
   }): void {
     const name = entry.skillName.trim()
     if (!name) return
-    const ts = entry.timestamp ?? new Date().toISOString()
-    this.db
-      .prepare(
-        `INSERT INTO skill_usage_events
-         (timestamp, skill_name, mode, is_error, scope)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(
-        ts,
-        name,
-        entry.mode ?? 'explicit',
-        entry.isError ? 1 : 0,
-        entry.scope || 'main',
-      )
-  }
+    const scope = normPart(entry.scope, 'main')
+    const mode = entry.mode ?? 'explicit'
+    const { targets } = this.eventBuckets(entry.timestamp, scope)
 
-  private queryRows(startIso: string | null, endIso: string | null): RawWindowRows {
-    const runQuery = <T>(baseSql: string): T[] => {
-      if (startIso && endIso) {
-        return this.db
-          .prepare(`${baseSql} WHERE timestamp >= ? AND timestamp < ?`)
-          .all(startIso, endIso) as unknown as T[]
+    for (const bucket of targets) {
+      const skill =
+        bucket.skills[name] ??
+        (bucket.skills[name] = {
+          explicit_attempts: 0,
+          explicit_successes: 0,
+          explicit_errors: 0,
+          automatic_loads: 0,
+        })
+      if (mode === 'automatic') {
+        bucket.automatic_skill_loads += 1
+        skill.automatic_loads += 1
+      } else {
+        bucket.skill_load_attempts += 1
+        skill.explicit_attempts += 1
+        if (entry.isError) {
+          bucket.skill_load_errors += 1
+          skill.explicit_errors += 1
+        } else {
+          bucket.skill_load_successes += 1
+          skill.explicit_successes += 1
+        }
       }
-      if (startIso) {
-        return this.db
-          .prepare(`${baseSql} WHERE timestamp >= ?`)
-          .all(startIso) as unknown as T[]
-      }
-      return this.db.prepare(baseSql).all() as unknown as T[]
     }
 
-    return {
-      llmRows: runQuery<LlmRow>(
-        'SELECT timestamp, scope, provider, model, input_tokens, output_tokens, cached_tokens, reasoning_tokens, duration_ms FROM llm_usage_events',
-      ),
-      toolRows: runQuery<ToolRow>(
-        'SELECT timestamp, tool_name, is_error, scope FROM tool_usage_events',
-      ),
-      bubbleRows: runQuery<BubbleRow>(
-        'SELECT timestamp, scope, status, cycles, elapsed_seconds, resumed, max_cycles_reached FROM bubble_usage_events',
-      ),
-      compressionRows: runQuery<CompressionRow>(
-        'SELECT timestamp, trigger, messages_compressed, duration_ms, summary_calls, summary_input_tokens, summary_output_tokens, summary_reasoning_tokens, summary_cached_tokens FROM compression_usage_events',
-      ),
-      skillRows: runQuery<SkillRow>(
-        'SELECT timestamp, skill_name, mode, is_error, scope FROM skill_usage_events',
-      ),
-    }
+    this.persist()
   }
 
-  private summarizeRange(
-    startIso: string | null,
-    endIso: string | null,
+  private summarizeDateRange(
+    startKey: string,
+    endKey: string,
     prices: readonly ModelPriceSpec[],
   ): UsageWindowSummary {
-    return summarizeWindowRows(this.queryRows(startIso, endIso), prices)
+    const aggBucket = newRawBucket()
+    const aggScopes = newScopeBuckets()
+    for (const [dayKey, dayBucket] of Object.entries(this.days)) {
+      if (dayKey >= startKey && dayKey <= endKey) {
+        mergeRawBucket(aggBucket, dayBucket)
+      }
+    }
+    for (const [dayKey, dayScopes] of Object.entries(this.daysByScope)) {
+      if (dayKey >= startKey && dayKey <= endKey) {
+        mergeScopeMaps(aggScopes, dayScopes)
+      }
+    }
+    return finalizeWindow(aggBucket, aggScopes, prices)
   }
 
   private dailyRange(
@@ -957,40 +1366,15 @@ export class UsageStatsStore {
     endKey: string,
     prices: readonly ModelPriceSpec[],
   ): DailyUsageBucket[] {
-    const startBound = localDayBoundsIso(startKey).startIso
-    const endBound = localDayBoundsIso(endKey).endIso
-    const all = this.queryRows(startBound, endBound)
-
     const span = diffDaysInclusive(startKey, endKey)
-    const buckets = new Map<string, RawWindowRows>()
+    const out: DailyUsageBucket[] = []
     for (let i = 0; i < span; i += 1) {
       const dayKey = shiftDateKey(startKey, i)
-      buckets.set(dayKey, {
-        llmRows: [],
-        toolRows: [],
-        bubbleRows: [],
-        compressionRows: [],
-        skillRows: [],
-      })
-    }
-
-    const bucketForTs = (ts: string): RawWindowRows | undefined => {
-      const ms = Date.parse(ts)
-      if (!Number.isFinite(ms)) return undefined
-      return buckets.get(localDateKey(new Date(ms)))
-    }
-
-    for (const r of all.llmRows) bucketForTs(r.timestamp)?.llmRows.push(r)
-    for (const r of all.toolRows) bucketForTs(r.timestamp)?.toolRows.push(r)
-    for (const r of all.bubbleRows) bucketForTs(r.timestamp)?.bubbleRows.push(r)
-    for (const r of all.compressionRows) bucketForTs(r.timestamp)?.compressionRows.push(r)
-    for (const r of all.skillRows) bucketForTs(r.timestamp)?.skillRows.push(r)
-
-    const out: DailyUsageBucket[] = []
-    for (const [date, rows] of buckets.entries()) {
+      const dayBucket = this.days[dayKey] ?? newRawBucket()
+      const dayScopes = this.daysByScope[dayKey] ?? newScopeBuckets()
       out.push({
-        date,
-        ...summarizeWindowRows(rows, prices),
+        date: dayKey,
+        ...finalizeWindow(dayBucket, dayScopes, prices),
       })
     }
     return out
@@ -1000,38 +1384,19 @@ export class UsageStatsStore {
     dateKey: string,
     prices: readonly ModelPriceSpec[],
   ): IntradayUsageBucket[] {
-    const { startIso, endIso } = localDayBoundsIso(dateKey)
-    const all = this.queryRows(startIso, endIso)
-    const hourly: RawWindowRows[] = Array.from({ length: 24 }, () => ({
-      llmRows: [],
-      toolRows: [],
-      bubbleRows: [],
-      compressionRows: [],
-      skillRows: [],
-    }))
-
-    const hourBucketForTs = (ts: string): RawWindowRows | undefined => {
-      const ms = Date.parse(ts)
-      if (!Number.isFinite(ms)) return undefined
-      const d = new Date(ms)
-      if (localDateKey(d) !== dateKey) return undefined
-      return hourly[d.getHours()]
-    }
-
-    for (const r of all.llmRows) hourBucketForTs(r.timestamp)?.llmRows.push(r)
-    for (const r of all.toolRows) hourBucketForTs(r.timestamp)?.toolRows.push(r)
-    for (const r of all.bubbleRows) hourBucketForTs(r.timestamp)?.bubbleRows.push(r)
-    for (const r of all.compressionRows) hourBucketForTs(r.timestamp)?.compressionRows.push(r)
-    for (const r of all.skillRows) hourBucketForTs(r.timestamp)?.skillRows.push(r)
-
-    return hourly.map((rows, hour) => {
+    const out: IntradayUsageBucket[] = []
+    for (let hour = 0; hour < 24; hour += 1) {
+      const hourKey = `${dateKey}T${String(hour).padStart(2, '0')}:00:00`
       const bounds = localHourBoundsIso(dateKey, hour)
-      return {
+      const hourBucket = this.hours[hourKey] ?? newRawBucket()
+      const hourScopes = this.hoursByScope[hourKey] ?? newScopeBuckets()
+      out.push({
         start_time: bounds.startTime,
         end_time: bounds.endTime,
-        ...summarizeWindowRows(rows, prices),
-      }
-    })
+        ...finalizeWindow(hourBucket, hourScopes, prices),
+      })
+    }
+    return out
   }
 
   report(
@@ -1045,26 +1410,20 @@ export class UsageStatsStore {
     const now = options.now ?? new Date()
     const prices = options.modelPrices ?? this.modelPrices
     const todayKey = localDateKey(now)
-    const todayBounds = localDayBoundsIso(todayKey)
     const yesterdayKey = shiftDateKey(todayKey, -1)
     const last7StartKey = shiftDateKey(todayKey, -6)
     const prev7StartKey = shiftDateKey(todayKey, -13)
+    const prev7EndKey = shiftDateKey(todayKey, -7)
     const last30StartKey = shiftDateKey(todayKey, -29)
     const prev30StartKey = shiftDateKey(todayKey, -59)
+    const prev30EndKey = shiftDateKey(todayKey, -30)
 
-    const earliestAnyRow = this.db
-      .prepare('SELECT MIN(timestamp) AS ts FROM llm_usage_events')
-      .get() as { ts?: string | null } | undefined
-    const earliestCompRow = this.db
-      .prepare('SELECT MIN(timestamp) AS ts FROM compression_usage_events')
-      .get() as { ts?: string | null } | undefined
-
-    const trackingSinceDate = earliestAnyRow?.ts
-      ? localDateKey(new Date(earliestAnyRow.ts))
-      : null
-    const compressionSinceDate = earliestCompRow?.ts
-      ? localDateKey(new Date(earliestCompRow.ts))
-      : todayKey
+    const trackedDays = Object.entries(this.days)
+      .filter(([, bucket]) => bucketHasData(bucket))
+      .map(([dayKey]) => dayKey)
+      .sort()
+    const trackingSinceDate = trackedDays[0] ?? null
+    const compressionSinceDate = this.compressionTrackingSince ?? todayKey
 
     let selectedRange: UsageDateRangeReport | undefined
     if (options.startDate || options.endDate) {
@@ -1078,17 +1437,13 @@ export class UsageStatsStore {
       const span = diffDaysInclusive(parsedStart, parsedEnd)
       const prevEnd = shiftDateKey(parsedStart, -1)
       const prevStart = shiftDateKey(prevEnd, -(span - 1))
-      const selStartIso = localDayBoundsIso(parsedStart).startIso
-      const selEndIso = localDayBoundsIso(parsedEnd).endIso
-      const prevStartIso = localDayBoundsIso(prevStart).startIso
-      const prevEndIso = localDayBoundsIso(prevEnd).endIso
       selectedRange = {
         start_date: parsedStart,
         end_date: parsedEnd,
         previous_start_date: prevStart,
         previous_end_date: prevEnd,
-        stats: this.summarizeRange(selStartIso, selEndIso, prices),
-        previous: this.summarizeRange(prevStartIso, prevEndIso, prices),
+        stats: this.summarizeDateRange(parsedStart, parsedEnd, prices),
+        previous: this.summarizeDateRange(prevStart, prevEnd, prices),
         daily: this.dailyRange(parsedStart, parsedEnd, prices),
         ...(parsedStart === parsedEnd
           ? { intraday: this.intradayRange(parsedStart, prices) }
@@ -1097,34 +1452,14 @@ export class UsageStatsStore {
     }
 
     return {
-      today: this.summarizeRange(todayBounds.startIso, todayBounds.endIso, prices),
-      last_7_days: this.summarizeRange(
-        localDayBoundsIso(last7StartKey).startIso,
-        todayBounds.endIso,
-        prices,
-      ),
-      last_30_days: this.summarizeRange(
-        localDayBoundsIso(last30StartKey).startIso,
-        todayBounds.endIso,
-        prices,
-      ),
-      lifetime: this.summarizeRange(null, null, prices),
+      today: this.summarizeDateRange(todayKey, todayKey, prices),
+      last_7_days: this.summarizeDateRange(last7StartKey, todayKey, prices),
+      last_30_days: this.summarizeDateRange(last30StartKey, todayKey, prices),
+      lifetime: finalizeWindow(this.lifetime, this.lifetimeByScope, prices),
       previous: {
-        today: this.summarizeRange(
-          localDayBoundsIso(yesterdayKey).startIso,
-          todayBounds.startIso,
-          prices,
-        ),
-        last_7_days: this.summarizeRange(
-          localDayBoundsIso(prev7StartKey).startIso,
-          localDayBoundsIso(last7StartKey).startIso,
-          prices,
-        ),
-        last_30_days: this.summarizeRange(
-          localDayBoundsIso(prev30StartKey).startIso,
-          localDayBoundsIso(last30StartKey).startIso,
-          prices,
-        ),
+        today: this.summarizeDateRange(yesterdayKey, yesterdayKey, prices),
+        last_7_days: this.summarizeDateRange(prev7StartKey, prev7EndKey, prices),
+        last_30_days: this.summarizeDateRange(prev30StartKey, prev30EndKey, prices),
       },
       daily: this.dailyRange(last30StartKey, todayKey, prices),
       today_intraday: this.intradayRange(todayKey, prices),
@@ -1140,6 +1475,6 @@ export class UsageStatsStore {
   }
 
   close(): void {
-    this.db.close()
+    // No-op: JSON file writes are committed atomically per mutation.
   }
 }

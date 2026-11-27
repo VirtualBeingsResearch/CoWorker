@@ -440,8 +440,10 @@ export async function createRuntimeFromConfig(
   await memory.init()
 
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
-  const alarms = new AlarmStore(path.join(config.dataDir, 'memory', 'alarms.sqlite'))
-  const tasks = new TaskStore(path.join(config.dataDir, 'memory', 'tasks.sqlite'))
+  const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
+  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
+  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
+  const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
   const personaEnabled =
     typeof effMemory['persona_enabled'] === 'boolean'
       ? effMemory['persona_enabled']
@@ -450,7 +452,7 @@ export async function createRuntimeFromConfig(
     String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
   const persons = personaEnabled ? new PersonStore(personaStorePath) : undefined
   const modelPrices = parseModelPrices(effLlm['model_prices'])
-  const usageStats = new UsageStatsStore(path.join(config.dataDir, 'memory', 'usage_stats.sqlite'), {
+  const usageStats = new UsageStatsStore(path.join(logsDir, 'usage_stats.json'), {
     modelPrices: modelPrices.length > 0 ? modelPrices : config.llm.modelPrices,
   })
   const codeHardTimeoutSec =
@@ -475,8 +477,6 @@ export async function createRuntimeFromConfig(
     registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
   })
 
-  const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
-  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
   const rotationBytes =
     typeof effAgent['interaction_log_rotation_bytes'] === 'number' &&
     effAgent['interaction_log_rotation_bytes'] >= 0
@@ -644,7 +644,7 @@ export async function createRuntimeFromConfig(
     tools: new ToolRegistry(),
     systemPromptBuilder,
     identityName: identity.name,
-    shortTermDbPath: path.join(config.dataDir, 'memory', 'short_term.sqlite'),
+    shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
     shortTermMaxTokens:
       typeof effMemory['short_term_max_tokens'] === 'number'
         ? effMemory['short_term_max_tokens']
@@ -838,7 +838,7 @@ export async function createRuntimeFromConfig(
     inbox: runtime.inboxWatcher,
     logsDir,
     interactionLog,
-    statePath: path.join(config.dataDir, 'subconscious_state.json'),
+    statePath: path.join(memoryDbPath, 'subconscious_state.json'),
     taskStore: tasks,
     palaces: palacesLoader,
     memory,

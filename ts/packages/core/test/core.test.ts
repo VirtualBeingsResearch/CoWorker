@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -25,6 +25,7 @@ import {
   RuntimeEventCollector,
   ShortTermMemory,
   sparseAdminOverrides,
+  TaskStore,
   ToolRegistry,
   UsageStatsStore,
   type CommunicateDispatchRequest,
@@ -90,10 +91,10 @@ describe('@coworker/core', () => {
     await memory.close()
   })
 
-  it('executes multi-round tool calls and persists short-term history in SQLite', async () => {
+  it('executes multi-round tool calls and persists short-term history in JSON', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-core-s2-'))
     try {
-      const stDb = path.join(tmp, 'short_term.sqlite')
+      const stDb = path.join(tmp, 'short_term_snapshot.json')
       const memStore = new SqliteMemoryStore(':memory:')
       const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
       await memory.init()
@@ -650,6 +651,132 @@ describe('@coworker/core', () => {
 
       expect(store.readBySeq(4)?.['name']).toBe('read_file')
       expect(collector.recent(3).map((e) => e['seq'])).toEqual([4, 5, 6])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('persists TaskStore in Python tasks.json format and merges Python schema_version 11 usage_stats.json', () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-json-stores-'))
+    try {
+      const tasksPath = path.join(tmp, 'tasks.json')
+      writeFileSync(
+        tasksPath,
+        JSON.stringify({
+          tasks: [
+            {
+              id: 'task_py_1',
+              description: 'python seeded task',
+              details: 'initial details',
+              status: 'in_progress',
+              created_at: '2026-10-29T10:00:00.000Z',
+              updated_at: '2026-10-29T10:00:00.000Z',
+            },
+          ],
+        }),
+        'utf8',
+      )
+      const tasks = new TaskStore(tasksPath)
+      expect(tasks.list()).toHaveLength(1)
+      const created = tasks.create('ts created task', 'details', 'pending')
+      tasks.update('task_py_1', { status: 'completed', details: 'appended', detailsMode: 'append' })
+      tasks.close()
+
+      const tasksReloaded = new TaskStore(tasksPath)
+      expect(tasksReloaded.list()).toHaveLength(2)
+      expect(tasksReloaded.get('task_py_1')?.details).toBe('initial details\nappended')
+      expect(tasksReloaded.get(created.id)?.status).toBe('pending')
+      const rawTasksJson = JSON.parse(readFileSync(tasksPath, 'utf8')) as { tasks: unknown[] }
+      expect(Array.isArray(rawTasksJson.tasks)).toBe(true)
+      expect(rawTasksJson.tasks).toHaveLength(2)
+
+      const usagePath = path.join(tmp, 'usage_stats.json')
+      writeFileSync(
+        usagePath,
+        JSON.stringify({
+          schema_version: 11,
+          updated_at: '2026-10-29T16:00:00.000Z',
+          checkpoint: { seq: 42 },
+          checkpoints: { main: { seq: 42 } },
+          pending_thinking_starts: {},
+          pending_tool_calls: {},
+          compression_tracking_since: '2026-10-14',
+          bubble_history: { scanned: true },
+          lifetime: {
+            llm_calls: 3,
+            tracked_calls: 3,
+            input_tokens: 300,
+            output_tokens: 60,
+            cached_tokens: 100,
+            reasoning_tokens: 15,
+            by_model: {
+              'py-model': {
+                llm_calls: 3,
+                tracked_calls: 3,
+                input_tokens: 300,
+                output_tokens: 60,
+                cached_tokens: 100,
+                reasoning_tokens: 15,
+              },
+            },
+            by_provider_model: {
+              'py-prov/py-model': {
+                provider: 'py-prov',
+                model: 'py-model',
+                llm_calls: 3,
+                tracked_calls: 3,
+                input_tokens: 300,
+                output_tokens: 60,
+                cached_tokens: 100,
+                reasoning_tokens: 15,
+              },
+            },
+          },
+          days: {
+            '2026-10-29': {
+              llm_calls: 3,
+              tracked_calls: 3,
+              input_tokens: 300,
+              output_tokens: 60,
+              cached_tokens: 100,
+              reasoning_tokens: 15,
+              by_model: { 'py-model': { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } },
+            },
+          },
+          hours: {},
+          hours_by_scope: {},
+          lifetime_by_scope: { main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } },
+          days_by_scope: { '2026-10-29': { main: { llm_calls: 3, tracked_calls: 3, input_tokens: 300, output_tokens: 60 } } },
+        }),
+        'utf8',
+      )
+
+      const usage = new UsageStatsStore(usagePath)
+      const todayIso = new Date().toISOString()
+      usage.recordLlmCall({
+        scope: 'main',
+        provider: 'ts-prov',
+        model: 'ts-model',
+        usage: { input_tokens: 50, output_tokens: 10 },
+        durationMs: 250,
+        timestamp: todayIso,
+      })
+      usage.close()
+
+      const usageReloaded = new UsageStatsStore(usagePath)
+      const rep = usageReloaded.report({ startDate: '2026-10-29', endDate: '2026-10-29' })
+      expect(rep.lifetime.llm_calls).toBe(4)
+      expect(rep.lifetime.input_tokens).toBe(350)
+      expect(rep.tracking_since).toBe('2026-10-29')
+      expect(rep.compression_tracking_since).toBe('2026-10-14')
+      expect(rep.selected_range?.stats.llm_calls).toBe(3)
+      expect(rep.lifetime.by_scope['subconscious']).toBeDefined()
+      const savedUsage = JSON.parse(readFileSync(usagePath, 'utf8')) as {
+        schema_version: number
+        checkpoint: { seq: number }
+      }
+      expect(savedUsage.schema_version).toBe(11)
+      expect(savedUsage.checkpoint.seq).toBe(42)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
