@@ -14,28 +14,144 @@ import { WebSocket, WebSocketServer } from 'ws'
 import type { DesktopRegistry } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
+  resolveAttachmentMeta,
   resolveOutboundAttachmentPath,
+  saveInboundAttachment,
+  type ChannelAccessPolicy,
   type ChannelAdapter,
   type ChannelCapabilities,
   type ChannelStatusSnapshot,
+  type ChannelTrafficStore,
   type OutboundChannelMessage,
 } from '@coworker/channels'
-import type { CommunicationTokenRegistry, ConnectionSummary } from '@coworker/core'
+import type {
+  CommunicationTokenRegistry,
+  ConnectionSummary,
+  IncomingAttachment,
+} from '@coworker/core'
 import { tr } from '@coworker/i18n'
 
 const DUPLICATE_CLOSE_CODE = 1008
+const ACCESS_DENIED_CLOSE_CODE = 1008
 const MAX_STREAM_ATTACHMENT_COUNT = 5
 const MAX_STREAM_ATTACHMENT_BYTES = 20 * 1024 * 1024
+const DESKTOP_PARTICIPANT_PREFIX = 'coworker-desktop:'
+/** Matches uvicorn `ws_ping_interval=60` on the Python runtime. */
+const DEFAULT_WS_HEARTBEAT_MS = 60_000
+/** RFC 6455 limits a close reason to 123 bytes. */
+const WS_CLOSE_REASON_MAX_BYTES = 123
 
 export interface StreamOutboundPayload {
   type: string
   participant_id: string
   conversation_id?: string | null
   content?: string
+  /** Alias of `content` kept for clients written against the Python wire format. */
+  message?: string
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
   data?: Record<string, unknown>
   timestamp: string
+}
+
+/** Normalized inbound frame published to the agent after policy checks. */
+export interface StreamInboundMessage {
+  participant_id: string
+  source: 'websocket'
+  content: string
+  conversation_id: string | null
+  attachments: IncomingAttachment[]
+}
+
+export interface StreamHubAttachOptions {
+  tokens: CommunicationTokenRegistry
+  pathPrefix?: string
+  /** Live channel access policy; inbound frames from denied participants are rejected. */
+  access?: ChannelAccessPolicy
+  /** Traffic log receiving the denied / rejection-notice / received records. */
+  traffic?: ChannelTrafficStore
+  /** Data directory used to persist inbound base64 attachments (`<dataDir>/attachments`). */
+  dataDir?: string
+  /** Server ping interval; a socket that misses two consecutive pings is dropped. 0 disables. */
+  heartbeatMs?: number
+  onInbound?: (message: StreamInboundMessage) => void
+}
+
+export interface GenericStreamFrame {
+  content: string
+  conversation_id: string | null
+  attachments: Array<Record<string, unknown>>
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function frameText(value: unknown): string {
+  // Python: `str(payload.get("message") or "")` — empty-ish values collapse to "".
+  if (value === null || value === undefined || value === '' || value === false) return ''
+  if (Array.isArray(value) && value.length === 0) return ''
+  if (isRecord(value) && Object.keys(value).length === 0) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number') return value === 0 ? '' : String(value)
+  if (Array.isArray(value) || isRecord(value)) return JSON.stringify(value)
+  return String(value)
+}
+
+/**
+ * Parse one generic WebSocket text frame the way Python's
+ * `StreamChannel._parse_generic_inbound` does: plain text passes through
+ * untouched unless it is a JSON object carrying `message`, `conversation_id`,
+ * or `attachments`.
+ */
+export function parseGenericStreamFrame(text: string): GenericStreamFrame {
+  const plain: GenericStreamFrame = { content: text, conversation_id: null, attachments: [] }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return plain
+  }
+  if (
+    !isRecord(parsed) ||
+    !('message' in parsed || 'conversation_id' in parsed || 'attachments' in parsed)
+  ) {
+    return plain
+  }
+  const conversation = parsed['conversation_id']
+  const rawAttachments = Array.isArray(parsed['attachments'])
+    ? parsed['attachments'].filter(isRecord)
+    : []
+  return {
+    content: frameText(parsed['message']),
+    conversation_id: typeof conversation === 'string' ? conversation : null,
+    attachments: rawAttachments,
+  }
+}
+
+/** Policy namespaces that govern inbound traffic for a stream participant. */
+export function streamInboundAccessChannels(participantId: string): string[] {
+  return participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)
+    ? ['desktop', 'coworker_desktop']
+    : ['stream']
+}
+
+export function streamConnectionRejectedMessage(participantId: string): string {
+  return tr('api.desktop.connection_rejected', { participant: participantId })
+}
+
+/** Encode one SSE `data:` event, splitting multi-line payloads per the SSE spec. */
+export function formatSseData(message: string): string {
+  return `${message
+    .split('\n')
+    .map((line) => `data: ${line}\n`)
+    .join('')}\n`
+}
+
+function closeReason(text: string): string {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.byteLength <= WS_CLOSE_REASON_MAX_BYTES) return text
+  return bytes.subarray(0, WS_CLOSE_REASON_MAX_BYTES).toString('utf8')
 }
 
 export interface CommunicateRegistration {
@@ -231,14 +347,7 @@ export class StreamHub {
     return { ...target, active: false }
   }
 
-  attach(
-    server: Server,
-    options: {
-      tokens: CommunicationTokenRegistry
-      pathPrefix?: string
-      onInbound?: (participantId: string, raw: string) => void
-    },
-  ): void {
+  attach(server: Server, options: StreamHubAttachOptions): void {
     const prefix = options.pathPrefix ?? '/ws/'
     const wss = new WebSocketServer({ noServer: true })
     this.wss = wss
@@ -248,14 +357,21 @@ export class StreamHub {
       if (!url.pathname.startsWith(prefix)) {
         return
       }
-      const participantId = decodeURIComponent(url.pathname.slice(prefix.length)).trim()
+      let participantId = ''
+      try {
+        participantId = decodeURIComponent(url.pathname.slice(prefix.length)).trim()
+      } catch {
+        participantId = ''
+      }
       if (!participantId) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n')
         socket.destroy()
         return
       }
 
-      if (options.tokens.isExplicit) {
+      // Desktop identities always present a token, even when no dedicated
+      // communication token was configured explicitly.
+      if (options.tokens.isExplicit || participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) {
         const headerAuth = req.headers['authorization']
         const queryToken = url.searchParams.get('token')
         const effectiveAuth =
@@ -264,33 +380,156 @@ export class StreamHub {
             : queryToken
               ? `Bearer ${queryToken}`
               : undefined
-        if (!options.tokens.matches(effectiveAuth)) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+        const auth = options.tokens.resolveTokenName(effectiveAuth)
+        if (!auth.ok) {
+          const reason = auth.status === 503 ? 'Service Unavailable' : 'Unauthorized'
+          socket.write(`HTTP/1.1 ${auth.status} ${reason}\r\n\r\n`)
           socket.destroy()
           return
         }
       }
 
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const previous = this.connections.get(participantId)
-        if (previous && previous.readyState === WebSocket.OPEN) {
-          previous.close(DUPLICATE_CLOSE_CODE, 'Replaced by a newer connection')
-        }
-        this.connections.set(participantId, ws)
-        this.notifyConnectionsChange()
-
-        ws.on('message', (data) => {
-          this.recordReceived(participantId)
-          options.onInbound?.(participantId, data.toString('utf8'))
-        })
-        ws.on('close', () => {
-          if (this.connections.get(participantId) === ws) {
-            this.connections.delete(participantId)
-            this.notifyConnectionsChange()
-          }
-        })
+        this.acceptWebSocket(ws, participantId, options)
       })
     })
+  }
+
+  private acceptWebSocket(
+    ws: WebSocket,
+    participantId: string,
+    options: StreamHubAttachOptions,
+  ): void {
+    // A dropped or reset client socket must never surface as an unhandled 'error' event.
+    ws.on('error', () => {})
+
+    // The first live SSE/WS connection owns the participant_id.
+    if (this.hasLiveConnection(participantId)) {
+      ws.send(streamConnectionRejectedMessage(participantId))
+      ws.close(DUPLICATE_CLOSE_CODE, 'participant_id already connected')
+      return
+    }
+
+    this.connections.set(participantId, ws)
+    this.notifyConnectionsChange()
+
+    const heartbeatMs = options.heartbeatMs ?? DEFAULT_WS_HEARTBEAT_MS
+    let alive = true
+    let heartbeat: NodeJS.Timeout | null = null
+    if (heartbeatMs > 0) {
+      ws.on('pong', () => {
+        alive = true
+      })
+      heartbeat = setInterval(() => {
+        if (ws.readyState !== WebSocket.OPEN) return
+        if (!alive) {
+          ws.terminate()
+          return
+        }
+        alive = false
+        ws.ping()
+      }, heartbeatMs)
+      heartbeat.unref?.()
+    }
+
+    ws.on('message', (data) => {
+      this.handleInbound(ws, participantId, data.toString('utf8'), options)
+    })
+    ws.on('close', () => {
+      if (heartbeat) clearInterval(heartbeat)
+      if (this.connections.get(participantId) === ws) {
+        this.connections.delete(participantId)
+        this.notifyConnectionsChange()
+      }
+    })
+  }
+
+  private handleInbound(
+    ws: WebSocket,
+    participantId: string,
+    text: string,
+    options: StreamHubAttachOptions,
+  ): void {
+    const accessChannels = streamInboundAccessChannels(participantId)
+    const policyChannel = accessChannels[0]!
+    const denied =
+      Boolean(options.access) &&
+      accessChannels.some((channel) => !options.access!.allows(channel, 'inbound', participantId))
+    if (denied) {
+      options.traffic?.record({
+        direction: 'inbound',
+        channel: policyChannel,
+        participant_id: participantId,
+        status: 'denied',
+        source: 'websocket',
+        reason: 'policy',
+      })
+      console.info(
+        tr('channel.access.inbound_denied', {
+          channel: policyChannel,
+          participant: participantId,
+        }),
+      )
+      let noticeSent = false
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(tr('channel.access.inbound_denied_reply'))
+          noticeSent = true
+        } catch (err) {
+          console.warn(
+            tr('channel.access.inbound_denied_reply_failed', {
+              channel: policyChannel,
+              participant: participantId,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          )
+        }
+      }
+      options.traffic?.record({
+        direction: 'outbound',
+        channel: policyChannel,
+        participant_id: participantId,
+        status: noticeSent ? 'sent' : 'failed',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+      ws.close(
+        ACCESS_DENIED_CLOSE_CODE,
+        closeReason(tr('api.message.channel_access_denied_websocket')),
+      )
+      return
+    }
+
+    this.recordReceived(participantId)
+    // Desktop identities deliver inbound traffic through POST /messages; a frame
+    // sent on the raw stream carries no Desktop envelope and is consumed.
+    if (participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) return
+
+    const frame = parseGenericStreamFrame(text)
+    const attachments = options.dataDir
+      ? saveStreamInboundAttachments(frame.attachments, options.dataDir)
+      : []
+    options.traffic?.record({
+      direction: 'inbound',
+      channel: policyChannel,
+      participant_id: participantId,
+      status: 'received',
+      source: 'websocket',
+    })
+    options.onInbound?.({
+      participant_id: participantId,
+      source: 'websocket',
+      content: frame.content,
+      conversation_id: frame.conversation_id,
+      attachments,
+    })
+  }
+
+  /** Whether a WebSocket or SSE stream currently owns `participantId`. */
+  hasLiveConnection(participantId: string): boolean {
+    if (this.hasWebsocket(participantId)) return true
+    const sseListeners = this.sseConnections.get(participantId)
+    return Boolean(sseListeners && sseListeners.size > 0)
   }
 
   onConnectionsChange(listener: (connectedIds: Set<string>) => void): () => void {
@@ -312,20 +551,21 @@ export class StreamHub {
     }
   }
 
+  /**
+   * Subscribe an outbound SSE stream for `participantId`.
+   *
+   * Returns `null` when the participant already has a live SSE/WS connection:
+   * the first connection wins and later ones must be rejected by the caller.
+   */
   registerSse(
     participantId: string,
     listener: (payload: StreamOutboundPayload) => void,
-  ): () => void {
-    let set = this.sseConnections.get(participantId)
-    const wasConnected = Boolean(set && set.size > 0) || this.hasWebsocket(participantId)
-    if (!set) {
-      set = new Set()
-      this.sseConnections.set(participantId, set)
-    }
+  ): (() => void) | null {
+    if (this.hasLiveConnection(participantId)) return null
+    const set = new Set<(payload: StreamOutboundPayload) => void>()
+    this.sseConnections.set(participantId, set)
     set.add(listener)
-    if (!wasConnected) {
-      this.notifyConnectionsChange()
-    }
+    this.notifyConnectionsChange()
     let removed = false
     return () => {
       if (removed) return
@@ -373,6 +613,8 @@ export class StreamHub {
     const envelope: StreamOutboundPayload = {
       ...payload,
       participant_id: participantId,
+      // Python's wire format names the text `message`; `content` stays for existing TS clients.
+      message: payload.content ?? '',
       timestamp: now,
     }
     let delivered = false
@@ -412,6 +654,50 @@ export class StreamHub {
     this.wss?.close()
     this.wss = null
   }
+}
+
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
+
+/**
+ * Decode an attachment body, returning `null` for empty or malformed Base64.
+ * Whitespace is tolerated (Python's decoder ignores it); anything else outside
+ * the alphabet or with broken padding makes the attachment be dropped instead
+ * of persisting truncated bytes under the client's filename.
+ */
+function decodeAttachmentBase64(encoded: string): Buffer | null {
+  const compact = encoded.replace(/\s+/g, '')
+  if (!compact) return null
+  if (compact.length % 4 !== 0 || !STRICT_BASE64_RE.test(compact)) return null
+  const buffer = Buffer.from(compact, 'base64')
+  return buffer.byteLength > 0 ? buffer : null
+}
+
+/**
+ * Persist base64 attachments carried by an inbound generic stream frame under
+ * `<dataDir>/attachments`, mirroring Python's `AttachmentStore.save(keep_inline_data=True)`.
+ */
+export function saveStreamInboundAttachments(
+  attachments: Array<Record<string, unknown>>,
+  dataDir: string,
+): IncomingAttachment[] {
+  const saved: IncomingAttachment[] = []
+  attachments.forEach((item, index) => {
+    const buffer = typeof item['data'] === 'string' ? decodeAttachmentBase64(item['data']) : null
+    if (!buffer) return
+    const preferred = typeof item['filename'] === 'string' ? item['filename'].trim() : ''
+    const fallbackMime =
+      typeof item['media_type'] === 'string' && item['media_type'].trim()
+        ? item['media_type']
+        : 'application/octet-stream'
+    const { filename, mediaType } = resolveAttachmentMeta({
+      buffer,
+      preferredFilename: preferred || null,
+      fallbackBasename: `upload-${index + 1}`,
+      fallbackMime,
+    })
+    saved.push(saveInboundAttachment({ dataDir, buffer, filename, mediaType }))
+  })
+  return saved
 }
 
 export function encodeStreamAttachments(

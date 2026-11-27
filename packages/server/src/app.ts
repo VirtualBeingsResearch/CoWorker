@@ -70,9 +70,24 @@ import {
 import { createOpenAICompatRouter } from './openaiCompat.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
-import { RegistrationActiveError, RegistrationNotFoundError, StreamHub } from './streamHub.js'
+import {
+  formatSseData,
+  RegistrationActiveError,
+  RegistrationNotFoundError,
+  streamConnectionRejectedMessage,
+  StreamHub,
+} from './streamHub.js'
 
 const DESKTOP_DEDUP_LIMIT = 4096
+
+/**
+ * Whether a request was dispatched by the end-to-end encrypted Relay client.
+ * Relay requests are always authenticated by the tunnel; inbound routes still
+ * demand a communication token so a paired peer cannot bypass the policy.
+ */
+function isRelayRequest(c: { req: { header: (name: string) => string | undefined } }): boolean {
+  return Boolean(c.req.header('x-coworker-relay'))
+}
 
 class LruIdSet {
   private readonly set = new Set<string>()
@@ -767,6 +782,36 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   })
 
+  /**
+   * First come, first served: a later SSE stream for a live `participant_id` gets one
+   * rejection event and ends (Python `_rejected_sse_response`). The Desktop bridge reads
+   * `X-Connection-Rejected` before treating the response as a live stream.
+   */
+  const sseConnectionRejected = (participantId: string) => {
+    const encoder = new TextEncoder()
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('retry: 60000\n'))
+          controller.enqueue(
+            encoder.encode(formatSseData(streamConnectionRejectedMessage(participantId))),
+          )
+          controller.close()
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache',
+          connection: 'close',
+          'x-accel-buffering': 'no',
+          'x-connection-rejected': 'duplicate-participant',
+        },
+      },
+    )
+  }
+
   app.get('/sse/:participant_id', (c) => {
     let participantId = ''
     try {
@@ -777,16 +822,15 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!participantId) {
       return c.json({ detail: 'participant_id is required' }, 400)
     }
-    if (
-      tokens.isExplicit ||
-      participantId.startsWith('coworker-desktop:') ||
-      Boolean(c.req.header('x-coworker-relay'))
-    ) {
+    if (tokens.isExplicit || participantId.startsWith('coworker-desktop:') || isRelayRequest(c)) {
       const headerAuth = c.req.header('authorization')
       const queryToken = c.req.query('token')?.trim()
       const effectiveAuth = headerAuth || (queryToken ? `Bearer ${queryToken}` : undefined)
       const auth = requireCommunicationAuth(effectiveAuth)
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    }
+    if (streamHub.hasLiveConnection(participantId)) {
+      return sseConnectionRejected(participantId)
     }
 
     const encoder = new TextEncoder()
@@ -822,13 +866,17 @@ export function createApp(options: ServerAppOptions): Hono {
           }
         }
 
-        unsubscribe = streamHub.registerSse(participantId, (payload) => {
-          const eventPayload = {
-            ...payload,
-            message: payload.content ?? '',
-          }
-          safeEnqueue(`data: ${JSON.stringify(eventPayload)}\n\n`)
+        const subscribed = streamHub.registerSse(participantId, (payload) => {
+          safeEnqueue(formatSseData(JSON.stringify(payload)))
         })
+        if (!subscribed) {
+          // Lost the race against a connection accepted after the pre-check above.
+          safeEnqueue('retry: 60000\n')
+          safeEnqueue(formatSseData(streamConnectionRejectedMessage(participantId)))
+          cleanup()
+          return
+        }
+        unsubscribe = subscribed
         c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
 
         safeEnqueue(': connected\n\n')

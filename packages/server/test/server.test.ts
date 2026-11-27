@@ -219,7 +219,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(newCheck.status).toBe(200)
   })
 
-  it('delivers real-time messages over StreamHub WebSocket and replaces duplicate clients', async () => {
+  it('delivers real-time messages over StreamHub WebSocket and keeps the first of duplicate clients', async () => {
     const { port, streamHub } = await bootTestServer()
 
     const ws1 = new WebSocket(
@@ -240,19 +240,19 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(msg.type).toBe('chat.reply')
     expect(msg.content).toBe('hi desktop')
 
-    // Connecting a second client with the same participant_id closes the first with code 1008
-    const ws1Closed = new Promise<number>((resolve) => {
-      ws1.once('close', (code) => resolve(code))
-    })
+    // A second client with the same participant_id is rejected (first come, first served):
+    // it is closed with 1008 and the original connection stays open.
     const ws2 = new WebSocket(
       `ws://127.0.0.1:${port}/ws/electron-client-1?token=secret-token-123456`,
     )
-    await new Promise<void>((resolve, reject) => {
-      ws2.once('open', () => resolve())
-      ws2.once('error', reject)
-    })
-    expect(await ws1Closed).toBe(1008)
-    ws2.close()
+    const ws2Closed = new Promise<number | undefined>((resolve) =>
+      ws2.once('close', (code) => resolve(code)),
+    )
+    ws2.on('error', () => {})
+    await new Promise<void>((resolve) => ws2.once('open', () => resolve()))
+    expect(await ws2Closed).toBe(1008)
+    expect(ws1.readyState).toBe(WebSocket.OPEN)
+    ws1.close()
   })
 
   it('serves built web SPA, enforces admin token, and redirects non-admin routes in setup mode', async () => {

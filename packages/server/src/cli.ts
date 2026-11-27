@@ -1458,24 +1458,20 @@ async function main(): Promise<void> {
     },
   )
 
+  // StreamHub enforces channel access policy, parses generic frames, and records
+  // traffic before publishing an inbound message here.
   streamHub.attach(server as unknown as Server, {
     tokens,
-    onInbound(participantId, raw) {
-      const source = participantId.startsWith('coworker-desktop:')
-        ? 'coworker_desktop'
-        : 'websocket'
-      trafficStore.record({
-        direction: 'inbound',
-        channel: 'stream',
-        participant_id: participantId,
-        status: 'received',
-        source,
-      })
+    access: channels.access,
+    traffic: trafficStore,
+    dataDir: config.dataDir,
+    onInbound(message) {
       runtime.enqueue({
-        sender_id: participantId,
-        content: raw,
-        conversation_id: null,
-        source,
+        sender_id: message.participant_id,
+        content: message.content,
+        conversation_id: message.conversation_id,
+        source: message.source,
+        ...(message.attachments.length > 0 ? { attachments: message.attachments } : {}),
       })
     },
   })
