@@ -117,3 +117,14 @@ card_alias_conversation = "（{{conversation_id}}）"
 card_alias_plain = "- {{participant}}{{conversation}}"
 card_alias_note_item = "  - {{note}}"
 card_updated_at = "更新于：{{ts}}"
+
+[memory.extract]
+facts_system = "从输入中提炼可持久保存的事实性陈述，以 JSON 字符串数组（或含 content、category、tags 的对象数组）返回；没有可提炼的内容时返回 []。"
+reconcile_system = '''你是长期记忆的整理引擎。
+请将 new_facts 与 existing 中的已有记忆比对，返回严格的 JSON：{"ops": [...]}。
+ops 中的每一项的 "action" 必须是 ["ADD", "UPDATE", "DELETE", "NONE"] 之一。
+- ADD：新事实尚未被覆盖。提供 "content"，可选 "category"、"tags"。
+- UPDATE：已有记忆需要更新或合并。提供已有记忆的 "id"、更新后的 "content"，可选 "category"、"tags"。
+- DELETE：已有记忆已被否定或已过时。提供已有记忆的 "id"。
+- NONE：新事实与已有记忆完全相同或冗余。可选择提供已有记忆的 "id"。
+只能使用 existing 中出现过的 id。'''

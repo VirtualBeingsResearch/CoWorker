@@ -56,6 +56,7 @@ call_interrupted = "Model call interrupted by an explicit switch ({{provider}}/{
 
 [brain.pause]
 call_suspended = "Model call stopped by the admin pause ({{provider}}/{{model}})"
+calls_suspended = "Main-model calls are stopped by the admin pause"
 
 [brain.validation]
 active_model_unsupported = "Provider '{{provider}}' does not support the active model '{{model}}'"
@@ -72,6 +73,7 @@ vision_provider_missing = "Vision provider '{{provider}}' is not registered."
 video_unsupported = "Vision model '{{model}}' does not support native video input through provider '{{provider}}'"
 model_missing = "No model was specified and provider '{{provider}}' has no default_model"
 model_tool_unsupported = "Model '{{model}}' does not support tool use through provider '{{provider}}'"
+provider_not_found = "Provider '{{provider}}' is not registered"
 
 [notification]
 admin_compress_hint = "manual full compression from the management console"

@@ -56,6 +56,7 @@ call_interrupted = "模型调用被显式切换打断（{{provider}}/{{model}}�
 
 [brain.pause]
 call_suspended = "模型调用因管理端暂停而中止（{{provider}}/{{model}}）"
+calls_suspended = "管理端暂停期间，主线模型调用已被中止"
 
 [brain.validation]
 active_model_unsupported = "Provider '{{provider}}' does not support active model '{{model}}'"
@@ -69,9 +70,10 @@ vision_pair = "vision.provider 和 vision.model 必须同时填写或同时清�
 vision_unsupported = "Vision model '{{model}}' does not support vision on provider '{{provider}}'"
 vision_unconfigured = "未配置视觉模型，请先设置 vision.provider 和 vision.model。"
 vision_provider_missing = "视觉 provider '{{provider}}' 未注册。"
-video_unsupported = "Vision model '{{model}}' does not support native video input on provider '{{provider}}'"
+video_unsupported = "Vision model '{{model}}' does not support native video input through provider '{{provider}}'"
 model_missing = "未指定模型，且 provider '{{provider}}' 没有配置 default_model"
 model_tool_unsupported = "Model '{{model}}' does not support tool use on provider '{{provider}}'"
+provider_not_found = "Provider '{{provider}}' 未注册"
 
 [notification]
 admin_compress_hint = "管理控制台手动全量压缩"

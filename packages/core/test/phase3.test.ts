@@ -214,11 +214,14 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     brain.registerProvider(
       new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
         phase += 1
-        const sys = req.systemPrompt ?? ''
-        if (sys.includes('reconciliation')) {
-          const userPayload = JSON.parse(String(req.messages[0]?.content ?? '{}')) as {
-            existing: Array<{ id: string; content: string }>
-          }
+        // The prompts follow the runtime locale; tell the calls apart by payload.
+        let userPayload: { existing?: Array<{ id: string; content: string }> } = {}
+        try {
+          userPayload = JSON.parse(String(req.messages[0]?.content ?? '{}')) as typeof userPayload
+        } catch {
+          // Plain-text fact extraction input
+        }
+        if (Array.isArray(userPayload.existing)) {
           const existingCoffee = userPayload.existing.find((e) => e.content.includes('latte'))
           const existingCity = userPayload.existing.find((e) => e.content.includes('Beijing'))
           return JSON.stringify({

@@ -84,9 +84,17 @@ export interface LLMProvider {
   mergeRemoteModelCapabilities?(caps: ModelCapabilityDeclaration[]): void
 }
 
+/** An admin pause aborted this provider call; the turn must not retry. */
 export class ModelCallSuspendedError extends Error {
-  constructor(message = 'Model call suspended by admin pause') {
-    super(message)
+  constructor(
+    readonly provider = '',
+    readonly model = '',
+  ) {
+    super(
+      provider
+        ? tr('brain.pause.call_suspended', { provider, model })
+        : tr('brain.pause.calls_suspended'),
+    )
     this.name = 'ModelCallSuspendedError'
   }
 }
@@ -984,18 +992,234 @@ export interface ModelConfigSnapshot {
   }
 }
 
-export type UsageListener = (event: {
+export interface ModelConfigPatch {
+  thinking_effort?: string | null
+  fallbacks?: string[] | null
+  summary?: Partial<ModelConfigSnapshot['summary']> | null
+  vision?: Partial<ModelConfigSnapshot['vision']> | null
+}
+
+/**
+ * Usage of one provider call. The optional fields describe background roles
+ * (summary / vision / long-term extraction) so observers can log them the way
+ * Python's summary and vision usage listeners do.
+ */
+export interface LlmUsageEvent {
   scope: string
   provider: string
   model: string
   usage: Record<string, number>
   durationMs: number
-}) => void
+  reasoningContent?: string | null
+  /** Summary role: the context hint the summarizer was given. */
+  contextHint?: string
+  /** Whether thinking was requested for this call. */
+  thinking?: boolean | null
+  thinkingEffort?: string | null
+  /** Vision role: a caller-supplied label, for example the analyzed file path. */
+  label?: string
+}
+
+export type UsageListener = (event: LlmUsageEvent) => void
 
 export interface MemoryExtractConfig {
   provider: string | null
   model: string | null
   thinking: boolean
+}
+
+/** A provider name in the model chain is not registered. Deterministic, never retried. */
+export class ProviderNotFoundError extends Error {
+  constructor(readonly provider: string) {
+    super(tr('brain.validation.provider_not_found', { provider }))
+    this.name = 'ProviderNotFoundError'
+  }
+}
+
+/** A model cannot serve the requested capability. Deterministic, never retried. */
+export class ModelNotSupportedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ModelNotSupportedError'
+  }
+}
+
+/** An explicit model switch aborted this in-flight call; the turn retries on the new model. */
+export class ModelCallInterruptedError extends Error {
+  constructor(
+    readonly provider: string,
+    readonly model: string,
+  ) {
+    super(tr('brain.switch.call_interrupted', { provider, model }))
+    this.name = 'ModelCallInterruptedError'
+  }
+}
+
+export interface BrainSummaryResult {
+  content: string
+  usage: Record<string, number>
+  reasoningContent: string | null
+}
+
+export interface SummarizeOptions {
+  /** Classification of the compression, rendered into the summarizer's hint. */
+  contextHint?: string
+  /**
+   * The agent's own system prompt. When present the agent summarizes in first
+   * person (subjective mode); otherwise a neutral third-party summary is made.
+   */
+  agentSystemPrompt?: string
+  /** Rendered memory-tree spine injected before the slice for context. */
+  stmContext?: WireMessage[]
+  signal?: AbortSignal
+}
+
+function blockText(content: string | ContentBlock[]): string {
+  if (typeof content === 'string') return content
+  return content
+    .filter((b) => b['type'] === 'text' && typeof b['text'] === 'string')
+    .map((b) => String(b['text']))
+    .join(' ')
+}
+
+/**
+ * Replaces binary blocks (images, documents) with short text placeholders so a
+ * summary request never carries base64 payloads (`brain.py:_sanitize_for_summary`).
+ */
+export function sanitizeContentForSummary(
+  content: string | ContentBlock[],
+): string | ContentBlock[] {
+  if (typeof content === 'string') return content
+  const out: ContentBlock[] = []
+  for (const block of content) {
+    const btype = String(block['type'] ?? '')
+    if (btype === 'image' || btype === 'document') {
+      const source =
+        block['source'] && typeof block['source'] === 'object' && !Array.isArray(block['source'])
+          ? (block['source'] as Record<string, unknown>)
+          : {}
+      const filename = Object.prototype.hasOwnProperty.call(block, '_filename')
+        ? String(block['_filename'] ?? '')
+        : source['media_type'] !== undefined && source['media_type'] !== null
+          ? String(source['media_type'])
+          : btype
+      const label = tr(btype === 'image' ? 'brain.summary.image' : 'brain.summary.file')
+      out.push({ type: 'text', text: tr('brain.summary.attachment', { kind: label, filename }) })
+    } else {
+      out.push(block)
+    }
+  }
+  return out
+}
+
+const SUMMARY_ROLE_LABELS: Record<string, string> = {
+  user: '[user]',
+  assistant: '[assistant]',
+  tool: '[tool_result]',
+}
+
+/**
+ * Renders a message slice as natural `[role] text` lines with the complete
+ * body of every message, matching Python `brain.summarize`.
+ */
+export function renderSummaryTranscript(messages: WireMessage[]): string {
+  return messages
+    .map((message) => {
+      const text = blockText(sanitizeContentForSummary(message.content))
+      return `${SUMMARY_ROLE_LABELS[message.role] ?? `[${message.role}]`} ${text}`
+    })
+    .join('\n')
+}
+
+/**
+ * Unwraps a summary the model may have wrapped in a ```json fence or in a
+ * `{"summary": ...}` object (`short_term.py:_parse_summary`).
+ */
+export function parseSummaryText(raw: string): string {
+  let text = raw
+  if (text.startsWith('```json')) {
+    text = text
+      .replace(/^```json/, '')
+      .replace(/```$/, '')
+      .trim()
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const inner = (parsed as Record<string, unknown>)['summary']
+      if (typeof inner === 'string') return inner
+    }
+  } catch {
+    // Plain text summary
+  }
+  return text
+}
+
+const MAX_MODEL_SWITCH_INTERRUPTS = 8
+const ACTIVE_CANDIDATE_TRIES = 3
+const FALLBACK_CANDIDATE_TRIES = 2
+const DEDICATED_SUMMARY_TRIES = 3
+export const DEFAULT_FALLBACK_RECOVERY_SECONDS = 300
+/** Failed recovery probes back off from at least this interval (`brain.py`). */
+export const FALLBACK_RECOVERY_MIN_DELAY_SECONDS = 60
+/** Upper bound of the exponential recovery-probe backoff (`brain.py`). */
+export const FALLBACK_RECOVERY_MAX_DELAY_SECONDS = 1800
+
+/** Why the active model last changed automatically: `fallback` after a failure, `recovery` when switching back. */
+export type ModelSwitchCause = 'fallback' | 'recovery'
+
+export interface BrainOptions {
+  messageTimePrefix?: boolean
+  fallbackRecoverySeconds?: number
+  /**
+   * Activate the first registered provider when no default provider was
+   * configured. The application wiring disables this so an instance without an
+   * explicit default provider stays in first-run setup mode, like Python
+   * (`setup_required = brain.active_provider is None`).
+   */
+  autoActivateProvider?: boolean
+  /** Base of the exponential backoff between attempts of one candidate, in ms. */
+  retryBackoffMs?: number
+}
+
+export interface ThinkOptions {
+  /**
+   * Whether a successful call may persist a model switch (fallback adoption,
+   * recovery). Background summaries that follow the main model pass `false`.
+   */
+  persistSwitch?: boolean
+  thinking?: boolean | null
+  thinkingEffort?: string | null
+  /** `false` keeps the call running across explicit model switches. */
+  interruptible?: boolean
+  maxTokens?: number
+  usageMeta?: { contextHint?: string; label?: string }
+}
+
+type CandidateKind = 'active' | 'fallback' | 'recovery' | 'scoped'
+
+interface ModelCandidate {
+  provider: string
+  model: string
+  tries: number
+  kind: CandidateKind
+}
+
+interface InflightCall {
+  controller: AbortController
+  provider: string
+  model: string
+  /** Owned by the main loop: aborted by an admin pause. */
+  mainOwned: boolean
+  /** Runs on the main model chain: aborted by an explicit model switch. */
+  interruptible: boolean
+}
+
+interface ResolvedModelConfig {
+  thinkingEffort: string | null
+  fallbacks: string[]
+  summary: ModelConfigSnapshot['summary']
+  vision: ModelConfigSnapshot['vision']
 }
 
 export class Brain implements MemoryFactExtractor {
@@ -1026,16 +1250,16 @@ export class Brain implements MemoryFactExtractor {
     model: null,
     thinking: false,
   }
-  private inflightController: AbortController | null = null
+  private readonly inflight = new Set<InflightCall>()
+  private switchGeneration = 0
   private mainCallsSuspended = false
+  private lastSwitchCause: ModelSwitchCause | null = null
+  private readonly autoActivateProvider: boolean
+  private readonly retryBackoffMs: number
   private readonly usageListeners = new Set<UsageListener>()
   messageTimePrefix: boolean
 
-  constructor(
-    defaultProvider = '',
-    defaultModel = '',
-    options: { messageTimePrefix?: boolean; fallbackRecoverySeconds?: number } = {},
-  ) {
+  constructor(defaultProvider = '', defaultModel = '', options: BrainOptions = {}) {
     this.activeProvider = defaultProvider
     this.activeModel = defaultModel
     this.messageTimePrefix = options.messageTimePrefix ?? true
@@ -1043,7 +1267,12 @@ export class Brain implements MemoryFactExtractor {
       typeof options.fallbackRecoverySeconds === 'number' &&
       Number.isFinite(options.fallbackRecoverySeconds)
         ? options.fallbackRecoverySeconds
-        : 300
+        : DEFAULT_FALLBACK_RECOVERY_SECONDS
+    this.autoActivateProvider = options.autoActivateProvider ?? true
+    this.retryBackoffMs =
+      typeof options.retryBackoffMs === 'number' && Number.isFinite(options.retryBackoffMs)
+        ? Math.max(0, options.retryBackoffMs)
+        : 1000
   }
 
   setFallbackRecoverySeconds(seconds: number): void {
@@ -1078,13 +1307,52 @@ export class Brain implements MemoryFactExtractor {
     }
   }
 
+  private emitUsage(
+    scope: string,
+    response: LLMResponse,
+    startedAt: number,
+    meta: {
+      thinking?: boolean | null
+      thinkingEffort?: string | null
+      contextHint?: string
+      label?: string
+    },
+  ): void {
+    const event: LlmUsageEvent = {
+      scope,
+      provider: response.provider,
+      model: response.model,
+      usage: response.usage,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      reasoningContent: response.reasoningContent ?? null,
+      ...(meta.thinking !== undefined && meta.thinking !== null ? { thinking: meta.thinking } : {}),
+      ...(meta.thinkingEffort ? { thinkingEffort: meta.thinkingEffort } : {}),
+      ...(meta.contextHint !== undefined ? { contextHint: meta.contextHint } : {}),
+      ...(meta.label !== undefined ? { label: meta.label } : {}),
+    }
+    for (const listener of this.usageListeners) {
+      try {
+        listener(event)
+      } catch {
+        // ignore listener error
+      }
+    }
+  }
+
+  /**
+   * Aborts in-flight main-loop calls and refuses new ones until
+   * `resumeMainCalls()`. Background owners (bubbles, compression) keep theirs.
+   */
   suspendMainCalls(): number {
     this.mainCallsSuspended = true
-    if (this.inflightController) {
-      this.inflightController.abort(new ModelCallSuspendedError())
-      return 1
+    let cancelled = 0
+    for (const call of [...this.inflight]) {
+      if (!call.mainOwned) continue
+      this.inflight.delete(call)
+      call.controller.abort(new ModelCallSuspendedError(call.provider, call.model))
+      cancelled += 1
     }
-    return 0
+    return cancelled
   }
 
   resumeMainCalls(): void {
@@ -1097,6 +1365,17 @@ export class Brain implements MemoryFactExtractor {
 
   get currentModel(): string {
     return this.activeModel
+  }
+
+  /**
+   * Reads and resets the cause of the last automatic active-model change. The
+   * main loop uses it to word the switch notice (`brain.py:consume_switch_cause`).
+   * Manual switches do not record a cause.
+   */
+  consumeSwitchCause(): ModelSwitchCause | null {
+    const cause = this.lastSwitchCause
+    this.lastSwitchCause = null
+    return cause
   }
 
   get currentModelHasVision(): boolean {
@@ -1120,9 +1399,13 @@ export class Brain implements MemoryFactExtractor {
     return provider.canUseVideo ? provider.canUseVideo(resolved) : false
   }
 
+  private providerSupportsTools(provider: LLMProvider, modelId: string): boolean {
+    return provider.canUseTools ? provider.canUseTools(modelId) : true
+  }
+
   registerProvider(provider: LLMProvider): void {
     this.providers.set(provider.name, provider)
-    if (!this.activeProvider) {
+    if (this.autoActivateProvider && !this.activeProvider) {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
     }
@@ -1131,7 +1414,7 @@ export class Brain implements MemoryFactExtractor {
   upsertProvider(provider: LLMProvider): void {
     const isActive = this.activeProvider === provider.name
     this.providers.set(provider.name, provider)
-    if (!this.activeProvider) {
+    if (this.autoActivateProvider && !this.activeProvider) {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
     } else if (isActive && !this.activeModel) {
@@ -1159,22 +1442,12 @@ export class Brain implements MemoryFactExtractor {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
       const rec = parsed as Record<string, unknown>
-      const provider = typeof rec['provider'] === 'string' ? rec['provider'].trim() : ''
-      const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
-      if (provider && this.providers.has(provider)) {
-        this.activeProvider = provider
-        const registered = this.providers.get(provider)
-        this.activeModel = model || registered?.defaultModel || this.activeModel
-      }
-      this.updateModelConfig({
+      const patch: ModelConfigPatch = {
         ...(rec['thinking_effort'] !== undefined
           ? {
               thinking_effort:
                 rec['thinking_effort'] === null ? null : String(rec['thinking_effort']),
             }
-          : {}),
-        ...(Array.isArray(rec['fallbacks'])
-          ? { fallbacks: rec['fallbacks'].map((x) => String(x)).filter(Boolean) }
           : {}),
         ...(rec['summary'] && typeof rec['summary'] === 'object' && !Array.isArray(rec['summary'])
           ? { summary: rec['summary'] as Partial<ModelConfigSnapshot['summary']> }
@@ -1182,7 +1455,25 @@ export class Brain implements MemoryFactExtractor {
         ...(rec['vision'] && typeof rec['vision'] === 'object' && !Array.isArray(rec['vision'])
           ? { vision: rec['vision'] as Partial<ModelConfigSnapshot['vision']> }
           : {}),
-      })
+      }
+      // Resolve first so an invalid value leaves the brain untouched.
+      const next = this.computeModelConfig(patch)
+      // A startup file may name a provider that is currently missing its key:
+      // keep the entries that resolve now instead of discarding the whole file.
+      next.fallbacks = Array.isArray(rec['fallbacks'])
+        ? this.resolveFallbacksLenient(rec['fallbacks'].map((x) => String(x)))
+        : next.fallbacks
+      const provider = typeof rec['provider'] === 'string' ? rec['provider'].trim() : ''
+      const model = typeof rec['model'] === 'string' ? rec['model'].trim() : ''
+      const registered = provider ? this.providers.get(provider) : undefined
+      this.applyModelConfig(next)
+      if (registered) {
+        const resolved = model || registered.defaultModel
+        if (resolved && this.providerSupportsTools(registered, resolved)) {
+          this.activeProvider = registered.name
+          this.activeModel = resolved
+        }
+      }
       return true
     } catch {
       return false
@@ -1210,6 +1501,7 @@ export class Brain implements MemoryFactExtractor {
     const clone = new Brain(chosenProvider, chosenModel, {
       messageTimePrefix: this.messageTimePrefix,
       fallbackRecoverySeconds: this.fallbackRecoverySeconds,
+      retryBackoffMs: this.retryBackoffMs,
     })
     for (const p of this.providers.values()) {
       clone.registerProvider(p)
@@ -1217,10 +1509,12 @@ export class Brain implements MemoryFactExtractor {
     clone.setMaxTokens(this.maxTokens)
     clone.updateModelConfig({
       thinking_effort: options.thinking === false ? 'none' : this.thinkingEffort,
-      fallbacks: this.fallbacks,
       summary: { ...this.summaryConfig },
       vision: { ...this.visionConfig },
     })
+    // The parent's chain is copied as configured: entries whose provider is
+    // temporarily unregistered are skipped at call time.
+    clone.fallbacks = [...this.fallbacks]
     clone.setMemoryExtractConfig({ ...this.memoryExtractConfig })
     clone.onUsage((evt) => {
       for (const listener of this.usageListeners) {
@@ -1234,27 +1528,71 @@ export class Brain implements MemoryFactExtractor {
     return clone
   }
 
-  async summarize(
+  private hasDedicatedSummaryModel(): boolean {
+    return Boolean(this.summaryConfig.provider || this.summaryConfig.model)
+  }
+
+  /**
+   * Compresses a message slice into a plain-text summary (`brain.py:summarize`).
+   *
+   * With `agentSystemPrompt` the agent summarizes in first person using its own
+   * identity prompt and the rendered memory-tree spine for context. Without it a
+   * neutral third-party summary is produced.
+   */
+  async summarize(messages: WireMessage[], options: SummarizeOptions = {}): Promise<string> {
+    return (await this.summarizeDetailed(messages, options)).content
+  }
+
+  async summarizeDetailed(
     messages: WireMessage[],
-    options: { contextHint?: string; signal?: AbortSignal } = {},
-  ): Promise<string> {
-    const prompt = options.contextHint
-      ? `${tr('brain.summary.objective_prompt')}\n\n${options.contextHint}`
-      : tr('brain.summary.objective_prompt')
-    const transcript = messages
-      .map((m) => {
-        const txt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-        return `[${m.role}] ${txt.slice(0, 800)}`
+    options: SummarizeOptions = {},
+  ): Promise<BrainSummaryResult> {
+    const transcript = renderSummaryTranscript(messages)
+    const contextHint = options.contextHint ?? ''
+    const thinking = this.summaryConfig.thinking ?? false
+    const thinkingEffort = thinking ? (this.summaryConfig.thinking_effort ?? null) : 'none'
+
+    let thinkMessages: WireMessage[]
+    let systemPrompt: string
+    if (options.agentSystemPrompt) {
+      const hintLine = contextHint ? tr('brain.summary.context_hint', { hint: contextHint }) : ''
+      const sliceMsg = tr('brain.summary.subjective_slice', {
+        hint: hintLine,
+        content: transcript,
       })
-      .join('\n')
-    const res = await this.think(
-      [{ role: 'user', content: transcript || '(empty)' }],
-      prompt,
+      systemPrompt = options.agentSystemPrompt
+      thinkMessages = [
+        ...(options.stmContext ?? []),
+        { role: 'system', content: sliceMsg },
+        { role: 'user', content: tr('brain.summary.subjective_instruction') },
+      ]
+    } else {
+      systemPrompt =
+        tr('brain.summary.objective_prompt') +
+        (contextHint ? tr('brain.summary.objective_hint', { hint: contextHint }) : '')
+      thinkMessages = [{ role: 'user', content: transcript }]
+    }
+
+    const response = await this.think(
+      thinkMessages,
+      systemPrompt,
       options.signal,
       undefined,
       'summary',
+      {
+        thinking,
+        thinkingEffort,
+        // A dedicated summary model does not run on the main chain, so a model
+        // switch must not abort it. A summary that follows the main model does.
+        interruptible: this.hasDedicatedSummaryModel() ? false : undefined,
+        usageMeta: { contextHint },
+      },
     )
-    return res.content.trim()
+    return {
+      content: parseSummaryText(response.content),
+      usage: response.usage,
+      reasoningContent: response.reasoningContent,
+    }
   }
 
   async queryWithVision(
@@ -1265,6 +1603,8 @@ export class Brain implements MemoryFactExtractor {
       requireVideo?: boolean
       signal?: AbortSignal
       maxTokens?: number
+      /** Label of the analyzed material (for example a file path), reported with usage. */
+      label?: string
     } = {},
   ): Promise<string> {
     const visionProvider = (options.visionProvider ?? this.visionConfig.provider ?? '').trim()
@@ -1292,10 +1632,8 @@ export class Brain implements MemoryFactExtractor {
         }),
       )
     }
-    const effort =
-      this.visionConfig.thinking === false
-        ? 'none'
-        : this.visionConfig.thinking_effort || this.thinkingEffort
+    const thinking = this.visionConfig.thinking !== false
+    const effort = thinking ? this.visionConfig.thinking_effort || this.thinkingEffort : 'none'
     const started = Date.now()
     const response = await provider.complete({
       messages,
@@ -1304,65 +1642,155 @@ export class Brain implements MemoryFactExtractor {
       thinkingEffort: effort,
       signal: options.signal,
     })
-    const durationMs = Math.max(0, Date.now() - started)
-    for (const listener of this.usageListeners) {
-      try {
-        listener({
-          scope: 'vision',
-          provider: visionProvider,
-          model: response.model || visionModel,
-          usage: response.usage,
-          durationMs,
-        })
-      } catch {
-        // ignore listener error
-      }
-    }
+    this.emitUsage('vision', response, started, {
+      thinking,
+      thinkingEffort: effort,
+      label: options.label,
+    })
     return response.content
   }
 
+  /**
+   * Validates and applies an explicit model switch. The provider must be
+   * registered and the model must support tool use (`brain.py:switch_model`).
+   * In-flight calls on the previous model are aborted; their turns retry on the
+   * new active model.
+   */
   switchModel(providerName: string, modelId = ''): void {
     const provider = this.providers.get(providerName)
     if (!provider) {
-      throw new Error(`Unknown provider: ${providerName}`)
+      throw new ProviderNotFoundError(providerName)
+    }
+    const model = modelId.trim() || provider.defaultModel
+    if (!model) {
+      throw new ModelNotSupportedError(
+        tr('brain.validation.model_missing', { provider: providerName }),
+      )
+    }
+    if (!this.providerSupportsTools(provider, model)) {
+      throw new ModelNotSupportedError(
+        tr('brain.validation.model_tool_unsupported', {
+          model,
+          provider: providerName,
+        }),
+      )
     }
     this.activeProvider = provider.name
-    this.activeModel = modelId.trim() || provider.defaultModel
+    this.activeModel = model
+    // A manual selection is the new primary model: stop probing the old one.
     this.recoveryTarget = null
     this.recoveryNotBeforeMs = 0
     this.recoveryAttempts = 0
-    this.inflightController?.abort(new Error('model switched'))
+    this.lastSwitchCause = null
+    // Bumping the generation also makes retry loops abandon stale candidate lists.
+    this.switchGeneration += 1
+    for (const call of [...this.inflight]) {
+      if (!call.interruptible) continue
+      this.inflight.delete(call)
+      call.controller.abort(new ModelCallInterruptedError(call.provider, call.model))
+    }
   }
 
   getRecoveryTarget(): { provider: string; model: string } | null {
     return this.recoveryTarget ? { ...this.recoveryTarget } : null
   }
 
+  /**
+   * Restores the "running on a fallback" state after a restart so the automatic
+   * switch-back continues across processes.
+   */
   restoreFallbackState(provider: string, model: string): void {
     const p = provider.trim()
     const m = model.trim()
     if (!p || !m) return
+    if (p === this.activeProvider && m === this.activeModel) return
     this.recoveryTarget = { provider: p, model: m }
     this.recoveryNotBeforeMs = 0
     this.recoveryAttempts = 0
   }
 
-  updateModelConfig(patch: {
-    thinking_effort?: string | null
-    fallbacks?: string[] | null
-    summary?: Partial<ModelConfigSnapshot['summary']> | null
-    vision?: Partial<ModelConfigSnapshot['vision']> | null
-  }): ModelConfigSnapshot {
-    if (patch.thinking_effort !== undefined) this.thinkingEffort = patch.thinking_effort
-    if (patch.fallbacks !== undefined && patch.fallbacks !== null) {
-      this.fallbacks = [...patch.fallbacks]
+  /** Resolves one fallback entry against the current registry (`brain.py:_fallback_model_for`). */
+  private resolveFallbackEntry(entry: string): string {
+    const text = String(entry).trim()
+    if (!text) {
+      throw new Error(tr('brain.validation.fallback_empty'))
     }
-    if (patch.summary) {
-      this.summaryConfig = { ...this.summaryConfig, ...patch.summary }
+    const slashIdx = text.indexOf('/')
+    const name = slashIdx < 0 ? text : text.slice(0, slashIdx)
+    const model = slashIdx < 0 ? '' : text.slice(slashIdx + 1)
+    if (!name || (slashIdx >= 0 && !model)) {
+      throw new Error(tr('brain.validation.fallback_invalid', { entry: text }))
     }
-    if (patch.vision) {
-      this.visionConfig = { ...this.visionConfig, ...patch.vision }
+    const provider = this.providers.get(name)
+    if (!provider) {
+      throw new ProviderNotFoundError(name)
     }
+    const resolved = model || provider.defaultModel
+    if (!resolved) {
+      throw new ModelNotSupportedError(
+        tr('brain.validation.fallback_model_missing', { provider: name }),
+      )
+    }
+    if (!this.providerSupportsTools(provider, resolved)) {
+      throw new ModelNotSupportedError(
+        tr('brain.validation.fallback_tool_unsupported', { model: resolved, provider: name }),
+      )
+    }
+    return text
+  }
+
+  /** Keeps only the fallback entries that resolve against the current registry. */
+  private resolveFallbacksLenient(entries: readonly string[]): string[] {
+    const kept: string[] = []
+    for (const entry of entries) {
+      try {
+        kept.push(this.resolveFallbackEntry(entry))
+      } catch {
+        // Unregistered provider or unusable model.
+      }
+    }
+    return kept
+  }
+
+  /**
+   * Replaces the fallback chain, dropping entries that cannot be resolved yet.
+   * Meant for startup configuration, where a provider may still be waiting for
+   * its key and one bad entry must not abort the start.
+   */
+  configureFallbacks(entries: readonly string[]): string[] {
+    this.fallbacks = this.resolveFallbacksLenient(entries)
+    return [...this.fallbacks]
+  }
+
+  private computeModelConfig(patch: ModelConfigPatch): ResolvedModelConfig {
+    const fallbacks =
+      patch.fallbacks !== undefined && patch.fallbacks !== null
+        ? patch.fallbacks.map((entry) => this.resolveFallbackEntry(entry))
+        : [...this.fallbacks]
+    return {
+      thinkingEffort:
+        patch.thinking_effort !== undefined ? patch.thinking_effort : this.thinkingEffort,
+      fallbacks,
+      summary: patch.summary ? { ...this.summaryConfig, ...patch.summary } : this.summaryConfig,
+      vision: patch.vision ? { ...this.visionConfig, ...patch.vision } : this.visionConfig,
+    }
+  }
+
+  private applyModelConfig(next: ResolvedModelConfig): void {
+    this.thinkingEffort = next.thinkingEffort
+    this.fallbacks = next.fallbacks
+    this.summaryConfig = next.summary
+    this.visionConfig = next.vision
+  }
+
+  /**
+   * Validates and applies a model configuration change. Fallback entries are
+   * checked against the registered providers first, so an invalid entry throws
+   * and changes nothing (`brain.py:update_model_config`).
+   */
+  updateModelConfig(patch: ModelConfigPatch): ModelConfigSnapshot {
+    const next = this.computeModelConfig(patch)
+    this.applyModelConfig(next)
     return this.modelConfigSnapshot()
   }
 
@@ -1377,9 +1805,55 @@ export class Brain implements MemoryFactExtractor {
     }
   }
 
+  private mainCandidates(options: { includeRecovery: boolean }): ModelCandidate[] {
+    const candidates: ModelCandidate[] = []
+    if (
+      options.includeRecovery &&
+      this.recoveryTarget &&
+      this.fallbackRecoverySeconds >= 0 &&
+      Date.now() >= this.recoveryNotBeforeMs
+    ) {
+      const target = this.recoveryTarget
+      const provider = this.providers.get(target.provider)
+      if (provider && this.providerSupportsTools(provider, target.model)) {
+        candidates.push({
+          provider: target.provider,
+          model: target.model,
+          tries: 1,
+          kind: 'recovery',
+        })
+      }
+    }
+    candidates.push({
+      provider: this.activeProvider,
+      model: this.activeModel,
+      tries: ACTIVE_CANDIDATE_TRIES,
+      kind: 'active',
+    })
+    const seen = new Set([`${this.activeProvider}\0${this.activeModel}`])
+    for (const entry of this.fallbacks) {
+      const { provider: name, model } = splitProviderModel(entry)
+      const provider = name ? this.providers.get(name) : undefined
+      if (!provider) continue
+      const resolved = model || provider.defaultModel
+      if (!resolved || !this.providerSupportsTools(provider, resolved)) continue
+      const key = `${provider.name}\0${resolved}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      candidates.push({
+        provider: provider.name,
+        model: resolved,
+        tries: FALLBACK_CANDIDATE_TRIES,
+        kind: 'fallback',
+      })
+    }
+    return candidates
+  }
+
   private resolveScopedCandidate(scope: string): {
-    candidates: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }>
+    candidates: ModelCandidate[]
     thinkingEffort: string | null
+    thinking: boolean | null
   } {
     const resolveScoped = (
       cfgProvider: string | null,
@@ -1394,22 +1868,51 @@ export class Brain implements MemoryFactExtractor {
         cfgModel ||
         (preferredProv === this.activeProvider ? this.activeModel : provObj?.defaultModel || '')
       const effort = cfgThinking === false ? 'none' : cfgEffort || this.thinkingEffort
-      const list: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }> = [
-        { provider: preferredProv, model: resolvedModel },
+      const list: ModelCandidate[] = [
+        { provider: preferredProv, model: resolvedModel, tries: 1, kind: 'scoped' },
       ]
       if (preferredProv !== this.activeProvider && this.activeProvider) {
-        list.push({ provider: this.activeProvider, model: this.activeModel })
+        list.push({
+          provider: this.activeProvider,
+          model: this.activeModel,
+          tries: 1,
+          kind: 'scoped',
+        })
       }
-      return { candidates: list, thinkingEffort: effort }
+      return { candidates: list, thinkingEffort: effort, thinking: cfgThinking }
     }
 
     if (scope === 'summary') {
-      return resolveScoped(
-        this.summaryConfig.provider,
-        this.summaryConfig.model,
-        this.summaryConfig.thinking,
-        this.summaryConfig.thinking_effort,
-      )
+      // Python `summary_thinking` defaults to off.
+      const thinking = this.summaryConfig.thinking ?? false
+      const thinkingEffort = thinking ? (this.summaryConfig.thinking_effort ?? null) : 'none'
+      if (this.hasDedicatedSummaryModel()) {
+        const providerName = this.summaryConfig.provider || this.activeProvider
+        const provider = this.providers.get(providerName)
+        if (!provider) throw new ProviderNotFoundError(providerName)
+        const model = this.summaryConfig.model || provider.defaultModel
+        if (!model) {
+          throw new ModelNotSupportedError(
+            tr('brain.validation.summary_model_missing', { provider: providerName }),
+          )
+        }
+        return {
+          candidates: [
+            { provider: providerName, model, tries: DEDICATED_SUMMARY_TRIES, kind: 'scoped' },
+          ],
+          thinkingEffort,
+          thinking,
+        }
+      }
+      // Follows the main model chain, but must not steal the active slot.
+      return {
+        candidates: this.mainCandidates({ includeRecovery: false }).map((candidate) => ({
+          ...candidate,
+          kind: 'scoped' as const,
+        })),
+        thinkingEffort,
+        thinking,
+      }
     }
     if (scope === 'vision') {
       return resolveScoped(
@@ -1428,35 +1931,151 @@ export class Brain implements MemoryFactExtractor {
       )
     }
 
-    const candidates: Array<{ provider: string; model: string; isRecoveryProbe?: boolean }> = []
-    const now = Date.now()
-    if (
-      this.recoveryTarget &&
-      this.fallbackRecoverySeconds >= 0 &&
-      now >= this.recoveryNotBeforeMs
-    ) {
-      candidates.push({
-        provider: this.recoveryTarget.provider,
-        model: this.recoveryTarget.model,
-        isRecoveryProbe: true,
-      })
+    return {
+      candidates: this.mainCandidates({ includeRecovery: true }),
+      thinkingEffort: this.thinkingEffort,
+      thinking: null,
     }
-    candidates.push({ provider: this.activeProvider, model: this.activeModel })
-    for (const fb of this.fallbacks) {
-      const parsed = splitProviderModel(fb)
-      if (parsed.provider) candidates.push(parsed)
-    }
-    return { candidates, thinkingEffort: this.thinkingEffort }
   }
 
+  private noteRecoveryFailure(): void {
+    if (!this.recoveryTarget) return
+    this.recoveryAttempts += 1
+    const baseSec = Math.max(this.fallbackRecoverySeconds, FALLBACK_RECOVERY_MIN_DELAY_SECONDS)
+    const backoffSec = Math.min(
+      baseSec * 2 ** Math.max(0, this.recoveryAttempts - 1),
+      FALLBACK_RECOVERY_MAX_DELAY_SECONDS,
+    )
+    this.recoveryNotBeforeMs = Date.now() + backoffSec * 1000
+  }
+
+  private adoptMainResult(candidate: ModelCandidate, resolvedModel: string): void {
+    const previous = { provider: this.activeProvider, model: this.activeModel }
+    if (candidate.kind === 'recovery') {
+      const changed = previous.provider !== candidate.provider || previous.model !== resolvedModel
+      this.activeProvider = candidate.provider
+      this.activeModel = resolvedModel
+      this.recoveryTarget = null
+      this.recoveryAttempts = 0
+      this.recoveryNotBeforeMs = 0
+      if (changed) this.lastSwitchCause = 'recovery'
+      return
+    }
+    if (candidate.kind !== 'fallback') return
+    if (!this.recoveryTarget && previous.provider) {
+      // First degradation: remember the primary model that was left behind.
+      this.recoveryTarget = { ...previous }
+      this.recoveryAttempts = 0
+      this.recoveryNotBeforeMs = Date.now() + Math.max(0, this.fallbackRecoverySeconds) * 1000
+    }
+    this.activeProvider = candidate.provider
+    this.activeModel = resolvedModel
+    this.lastSwitchCause = 'fallback'
+  }
+
+  /**
+   * Retries one candidate with exponential backoff. Admin pauses, caller
+   * aborts and model-switch interruptions are never retried (`brain.py:_attempt`).
+   */
+  private async attemptCandidate(
+    candidate: ModelCandidate,
+    provider: LLMProvider,
+    model: string,
+    ctx: {
+      messages: WireMessage[]
+      systemPrompt: string
+      tools?: LLMToolSpec[]
+      thinkingEffort: string | null
+      maxTokens: number
+      signal?: AbortSignal
+      interruptible: boolean
+      mainOwned: boolean
+      expectedGeneration: number | null
+    },
+  ): Promise<{ response: LLMResponse; startedAt: number }> {
+    let lastError: unknown
+    for (let attempt = 0; attempt < candidate.tries; attempt += 1) {
+      if (ctx.expectedGeneration !== null && this.switchGeneration !== ctx.expectedGeneration) {
+        throw new ModelCallInterruptedError(candidate.provider, model)
+      }
+      if (ctx.mainOwned && this.mainCallsSuspended) {
+        throw new ModelCallSuspendedError(candidate.provider, model)
+      }
+      const call: InflightCall = {
+        controller: new AbortController(),
+        provider: candidate.provider,
+        model,
+        mainOwned: ctx.mainOwned,
+        interruptible: ctx.interruptible,
+      }
+      if (ctx.interruptible) this.inflight.add(call)
+      const combined = ctx.signal
+        ? AbortSignal.any([ctx.signal, call.controller.signal])
+        : call.controller.signal
+      const startedAt = Date.now()
+      try {
+        const response = await provider.complete({
+          messages: ctx.messages,
+          systemPrompt: ctx.systemPrompt,
+          tools: ctx.tools,
+          model,
+          maxTokens: ctx.maxTokens,
+          thinkingEffort: ctx.thinkingEffort,
+          signal: combined,
+        })
+        return { response, startedAt }
+      } catch (err) {
+        if (call.controller.signal.aborted) {
+          throw call.controller.signal.reason
+        }
+        if (ctx.signal?.aborted) throw err
+        lastError = err
+        if (attempt < candidate.tries - 1) {
+          await this.waitRetryBackoff(attempt, ctx.signal)
+        }
+      } finally {
+        this.inflight.delete(call)
+      }
+    }
+    throw lastError
+  }
+
+  /** Exponential backoff before the next attempt of a failing candidate. */
+  private waitRetryBackoff(attempt: number, signal?: AbortSignal): Promise<void> {
+    const delayMs = this.retryBackoffMs * 2 ** attempt
+    if (delayMs <= 0) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, delayMs)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /**
+   * Runs one model call over the per-call candidate chain: the active model
+   * (3 attempts), then the configured fallbacks (2 attempts each), with
+   * exponential backoff between attempts. A call interrupted by an explicit
+   * model switch is retried on the newly active model instead of failing the
+   * turn (`brain.py:think`).
+   */
   async think(
     messages: WireMessage[],
     systemPrompt = '',
     signal?: AbortSignal,
     tools?: LLMToolSpec[],
     scope = 'main',
+    options: ThinkOptions = {},
   ): Promise<LLMResponse> {
-    if (scope === 'main' && this.mainCallsSuspended) {
+    const summaryFollowsMain = scope === 'summary' && !this.hasDedicatedSummaryModel()
+    const mainOwned = scope === 'main' && options.persistSwitch !== false
+    const interruptible = options.interruptible ?? (scope === 'main' || summaryFollowsMain)
+    if (mainOwned && this.mainCallsSuspended) {
       throw new ModelCallSuspendedError()
     }
     const preparedMessages =
@@ -1464,96 +2083,66 @@ export class Brain implements MemoryFactExtractor {
         ? prependMessageTimestamps(messages)
         : messages
 
-    const { candidates, thinkingEffort } = this.resolveScopedCandidate(scope)
-    const primaryBefore = { provider: this.activeProvider, model: this.activeModel }
-
     let lastError: unknown = new Error('No LLM provider configured')
-    for (let idx = 0; idx < candidates.length; idx += 1) {
-      const candidate = candidates[idx]!
-      const provider = this.providers.get(candidate.provider)
-      if (!provider) {
-        lastError = new Error(`Provider not found: ${candidate.provider}`)
-        continue
-      }
-      const controller = new AbortController()
-      if (scope === 'main') {
-        this.inflightController = controller
-      }
-      const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
-      const started = Date.now()
-      try {
+    let interruptions = 0
+    for (;;) {
+      // Recorded with the candidate list: a switch between resolving and
+      // calling is detected and the list is resolved again from the new model.
+      const generation = this.switchGeneration
+      const { candidates, thinkingEffort, thinking } = this.resolveScopedCandidate(scope)
+      const effort =
+        options.thinking === false ? 'none' : (options.thinkingEffort ?? thinkingEffort)
+      let interrupted: ModelCallInterruptedError | null = null
+      for (const candidate of candidates) {
+        const provider = this.providers.get(candidate.provider)
+        if (!provider) {
+          lastError = new ProviderNotFoundError(candidate.provider)
+          continue
+        }
         const resolvedModel = candidate.model || provider.defaultModel
-        const response = await provider.complete({
-          messages: preparedMessages,
-          systemPrompt,
-          tools,
-          model: resolvedModel,
-          maxTokens: this.maxTokens,
-          thinkingEffort,
-          signal: combined,
-        })
-        if (scope === 'main') {
-          if (candidate.isRecoveryProbe) {
-            this.activeProvider = candidate.provider
-            this.activeModel = resolvedModel
-            this.recoveryTarget = null
-            this.recoveryAttempts = 0
-            this.recoveryNotBeforeMs = 0
-          } else if (
-            !candidate.isRecoveryProbe &&
-            (candidate.provider !== primaryBefore.provider ||
-              resolvedModel !==
-                (primaryBefore.model ||
-                  this.providers.get(primaryBefore.provider)?.defaultModel ||
-                  ''))
-          ) {
-            if (!this.recoveryTarget && primaryBefore.provider) {
-              this.recoveryTarget = { ...primaryBefore }
-              this.recoveryAttempts = 0
-              this.recoveryNotBeforeMs =
-                Date.now() + Math.max(0, this.fallbackRecoverySeconds) * 1000
-            }
-            this.activeProvider = candidate.provider
-            this.activeModel = resolvedModel
+        try {
+          const { response, startedAt } = await this.attemptCandidate(
+            candidate,
+            provider,
+            resolvedModel,
+            {
+              messages: preparedMessages,
+              systemPrompt,
+              tools,
+              thinkingEffort: effort,
+              maxTokens: options.maxTokens ?? this.maxTokens,
+              signal,
+              interruptible,
+              mainOwned,
+              expectedGeneration: interruptible ? generation : null,
+            },
+          )
+          if (mainOwned) this.adoptMainResult(candidate, resolvedModel)
+          this.emitUsage(scope, response, startedAt, {
+            thinking: options.thinking ?? thinking,
+            thinkingEffort: effort,
+            contextHint: options.usageMeta?.contextHint,
+            label: options.usageMeta?.label,
+          })
+          return response
+        } catch (err) {
+          if (err instanceof ModelCallSuspendedError) throw err
+          if (err instanceof ModelCallInterruptedError) {
+            interrupted = err
+            break
           }
-        }
-        const durationMs = Math.max(0, Date.now() - started)
-        for (const listener of this.usageListeners) {
-          try {
-            listener({
-              scope,
-              provider: response.provider,
-              model: response.model,
-              usage: response.usage,
-              durationMs,
-            })
-          } catch {
-            // ignore listener error
+          if (mainOwned && candidate.kind === 'recovery') {
+            // The primary model is still unavailable: keep the fallback and
+            // back off before probing it again.
+            this.noteRecoveryFailure()
           }
-        }
-        return response
-      } catch (err) {
-        if (
-          controller.signal.aborted &&
-          controller.signal.reason instanceof ModelCallSuspendedError
-        ) {
-          throw controller.signal.reason
-        }
-        if (signal?.aborted) throw err
-        if (scope === 'main' && candidate.isRecoveryProbe && this.recoveryTarget) {
-          this.recoveryAttempts += 1
-          const baseSec = Math.max(this.fallbackRecoverySeconds, 5)
-          const backoffSec = Math.min(baseSec * 2 ** Math.max(0, this.recoveryAttempts - 1), 3600)
-          this.recoveryNotBeforeMs = Date.now() + backoffSec * 1000
-        }
-        lastError = err
-      } finally {
-        if (this.inflightController === controller) {
-          this.inflightController = null
+          lastError = err
         }
       }
+      if (interrupted === null) throw lastError
+      interruptions += 1
+      if (interruptions > MAX_MODEL_SWITCH_INTERRUPTS) throw interrupted
     }
-    throw lastError
   }
 
   /**
@@ -1566,7 +2155,7 @@ export class Brain implements MemoryFactExtractor {
   ): Promise<{ facts: ExtractedFact[]; usage?: Record<string, number> }> {
     const res = await this.think(
       [{ role: 'user', content: input }],
-      'Extract durable factual statements as a JSON array of strings (or objects with content, category, tags). Return [] if none.',
+      tr('memory.extract.facts_system'),
       signal,
       undefined,
       'memory_extract',
@@ -1635,16 +2224,7 @@ export class Brain implements MemoryFactExtractor {
     }
     const res = await this.think(
       [{ role: 'user', content: JSON.stringify(promptPayload) }],
-      [
-        'You are a long-term memory reconciliation engine.',
-        'Compare new_facts against existing memories and return strict JSON: {"ops": [...]}.',
-        'Each item in ops must have "action" in ["ADD", "UPDATE", "DELETE", "NONE"].',
-        '- ADD: new fact not already covered. Provide "content", optional "category", optional "tags".',
-        '- UPDATE: existing memory needs updating/merging. Provide existing "id", updated "content", optional "category", optional "tags".',
-        '- DELETE: existing memory is contradicted or obsolete. Provide existing "id".',
-        '- NONE: fact already exists identically or is redundant. Optionally provide existing "id".',
-        'Use only IDs present in existing.',
-      ].join('\n'),
+      tr('memory.extract.reconcile_system'),
       signal,
       undefined,
       'memory_extract',

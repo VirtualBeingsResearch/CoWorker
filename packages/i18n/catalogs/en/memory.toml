@@ -117,3 +117,14 @@ card_alias_conversation = " ({{conversation_id}})"
 card_alias_plain = "- {{participant}}{{conversation}}"
 card_alias_note_item = "  - {{note}}"
 card_updated_at = "Updated: {{ts}}"
+
+[memory.extract]
+facts_system = "Extract durable factual statements from the input as a JSON array of strings (or objects with content, category, tags). Return [] if none."
+reconcile_system = '''You are a long-term memory reconciliation engine.
+Compare new_facts against existing memories and return strict JSON: {"ops": [...]}.
+Each item in ops must have "action" in ["ADD", "UPDATE", "DELETE", "NONE"].
+- ADD: new fact not already covered. Provide "content", optional "category", optional "tags".
+- UPDATE: existing memory needs updating/merging. Provide existing "id", updated "content", optional "category", optional "tags".
+- DELETE: existing memory is contradicted or obsolete. Provide existing "id".
+- NONE: fact already exists identically or is redundant. Optionally provide existing "id".
+Use only IDs present in existing.'''
