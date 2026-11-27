@@ -1,9 +1,19 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
+import {
+  TelegramUpdateFormatError,
+  contactFor,
+  conversationIdFor,
+  mediaFor,
+  messageContent,
+  messageForUpdate,
+  type TelegramContactInfo,
+  type TelegramMedia,
+} from './telegramAdapter.js'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import {
   AttachmentValidationError,
@@ -193,11 +203,11 @@ export interface TelegramBotLike {
   catch?(errorHandler: (err: unknown) => void | Promise<void>): void
 }
 
-/** An inbound update cannot become a valid Coworker event; it is dropped instead of retried. */
-export class TelegramUpdateFormatError extends Error {
+/** A Telegram file exceeded the download limit; the message still arrives with a note. */
+export class TelegramFileTooLargeError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'TelegramUpdateFormatError'
+    this.name = 'TelegramFileTooLargeError'
   }
 }
 
@@ -224,12 +234,39 @@ function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   })
 }
 
-function updateMessage(update: TelegramUpdateLike): TelegramMessageLike | null {
-  for (const key of ['message', 'channel_post'] as const) {
-    const message = update[key]
-    if (message && typeof message === 'object') return message
+/**
+ * `conversation_id` is a forum topic's `message_thread_id`, so it must be a
+ * positive integer (Python `_thread_id`); anything else is a caller error.
+ */
+function threadIdFor(value: string | null | undefined): number | null {
+  if (value === undefined || value === null || value === '') return null
+  const threadId = Number(value)
+  if (!Number.isInteger(threadId) || threadId <= 0) {
+    throw new TelegramUpdateFormatError(
+      tr('channel.telegram.conversation_invalid', { conversation: value }),
+    )
   }
-  return null
+  return threadId
+}
+
+/** Quote each path segment of a Bot API file path, like Python's `_encoded_file_url`. */
+function encodeFilePath(filePath: string): string {
+  return filePath
+    .replace(/^\/+/, '')
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/')
+}
+
+/**
+ * The raw message as the adapter reads it. grammY lifts `chat` and `from` onto
+ * the context, so they are folded back in when the message itself lacks them.
+ */
+function rawMessage(ctx: TelegramHandlerContext): TelegramMessageLike {
+  const message = ctx.message
+  if (message.chat) return message
+  const from = message.from ?? ctx.from
+  return { ...message, chat: ctx.chat, ...(from ? { from } : {}) }
 }
 
 interface PreparedTelegramAttachment {
@@ -238,15 +275,8 @@ interface PreparedTelegramAttachment {
   filename: string
 }
 
-export type TelegramChatKind = 'private' | 'group' | 'channel'
-
 /** A chat the Bot instance has already heard from (Python `telegram/state.py::TelegramContact`). */
-export interface TelegramContact {
-  chatId: number
-  kind: TelegramChatKind
-  displayName: string
-  username: string
-  participantId(instanceId: string): string
+export interface TelegramContact extends TelegramContactInfo {
   lastSentAt: string | null
   lastReceivedAt: string | null
 }
@@ -307,19 +337,31 @@ export class TelegramChannel implements ChannelAdapter {
     this.access = access
   }
 
+  /**
+   * Offer placeholders in private chats only (Python `capabilities_for`).
+   *
+   * A group message cannot be overwritten in place without deciding which
+   * member it belongs to, so those chats keep the normal send path.
+   */
   capabilitiesFor(participantId?: string): ChannelCapabilities {
-    let progress = true
-    if (participantId) {
-      const chatNum = Number(this.parseChatId(participantId))
-      if (Number.isFinite(chatNum) && chatNum < 0) {
-        progress = false
-      }
-    }
     return {
       conversation_id: true,
       attachments: true,
       extra: false,
-      progress,
+      progress: this.isPrivateChat(participantId ?? ''),
+    }
+  }
+
+  private isPrivateChat(participantId: string): boolean {
+    const contact = this.findContact(participantId)
+    if (contact) return contact.kind === 'private'
+    // A chat's first update is published before its contact is recorded, so
+    // fall back to Telegram's ID convention: users are positive, groups,
+    // supergroups and channels are negative.
+    try {
+      return parseTelegramParticipant(participantId).chatId > 0
+    } catch {
+      return false
     }
   }
 
@@ -422,9 +464,11 @@ export class TelegramChannel implements ChannelAdapter {
     }
     // A bot without `getUpdates` (custom clients, test doubles) drives the
     // registered handler itself; fall back to whatever its `start` does.
+    this.ready = true
     void Promise.resolve(
       bot.start({ timeout: pollTimeoutSeconds, allowed_updates: [...TELEGRAM_ALLOWED_UPDATES] }),
     ).catch((err) => {
+      this.ready = false
       this.logPollFailure(err)
     })
   }
@@ -511,11 +555,10 @@ export class TelegramChannel implements ChannelAdapter {
     updateId: number,
     signal: AbortSignal,
   ): Promise<boolean> {
-    const message = updateMessage(update)
+    const message = messageForUpdate(update)
     if (!message) return true
-    const ctx = this.contextFor(message, updateId)
     try {
-      await this.publishMessage(bot, ctx, signal)
+      await this.publishMessage(bot, this.contextFor(message, updateId), signal)
       return true
     } catch (err) {
       if (signal.aborted) return false
@@ -583,31 +626,6 @@ export class TelegramChannel implements ChannelAdapter {
     )
   }
 
-  private contactFor(ctx: TelegramHandlerContext): TelegramContact {
-    const chat = ctx.chat
-    if (!chat || typeof chat.id !== 'number') {
-      throw new TelegramUpdateFormatError(tr('channel.telegram.chat_invalid'))
-    }
-    const username = String(chat.username ?? '')
-    const displayName =
-      chat.title ||
-      [String(chat.first_name ?? '').trim(), String(chat.last_name ?? '').trim()]
-        .filter(Boolean)
-        .join(' ') ||
-      (username ? `@${username}` : ctx.from?.first_name || ctx.from?.username || '')
-    const kind: TelegramChatKind =
-      chat.type === 'private' ? 'private' : chat.type === 'channel' ? 'channel' : 'group'
-    return {
-      chatId: chat.id,
-      kind,
-      displayName,
-      username,
-      participantId: (instanceId) => telegramParticipantId(instanceId, chat.id),
-      lastSentAt: null,
-      lastReceivedAt: null,
-    }
-  }
-
   /**
    * Turn one Telegram message into an inbound event (Python `_publish_update`).
    *
@@ -621,10 +639,10 @@ export class TelegramChannel implements ChannelAdapter {
     ctx: TelegramHandlerContext,
     signal: AbortSignal,
   ): Promise<void> {
-    const contact = this.contactFor(ctx)
+    const message = rawMessage(ctx)
+    const contact = contactFor(message)
     const participantId = telegramParticipantId(this.instanceId, contact.chatId)
-    const threadId = ctx.message.message_thread_id
-    const conversationId = typeof threadId === 'number' ? String(threadId) : null
+    const conversationId = conversationIdFor(message)
     const other = this.parseThreadOptions(conversationId)
     if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
       await this.rejectInbound(bot, participantId, String(contact.chatId), other)
@@ -635,11 +653,32 @@ export class TelegramChannel implements ChannelAdapter {
       throw new Error(tr('channel.telegram.inbound_unhandled', { instance: this.instanceId }))
     }
 
-    const attachments = await this.collectMessageAttachments(bot, ctx.message, signal)
-    const text = String(ctx.message.text ?? ctx.message.caption ?? '')
-    const content =
-      text || (attachments.length > 0 ? attachments.map((a) => `[${a.filename}]`).join(' ') : '')
-    if (!content && attachments.length === 0) return
+    // The media summary is part of the text, so a photo without a caption, or
+    // one that could not be downloaded, is never dropped silently.
+    const media = mediaFor(message)
+    const attachments: IncomingAttachment[] = []
+    let content = messageContent(message, media)
+    if (media) {
+      try {
+        const saved = await this.downloadMedia(bot, media, signal)
+        attachments.push(saved)
+        content = messageContent(message, media, saved)
+      } catch (err) {
+        if (signal.aborted) throw err
+        if (err instanceof TelegramFileTooLargeError) {
+          content = `${content}\n${tr('channel.telegram.attachment_skipped', { filename: media.filename })}`
+        } else {
+          console.warn(
+            tr('channel.telegram.download_failed', {
+              instance: this.instanceId,
+              filename: media.filename,
+              error: describeError(err),
+            }),
+          )
+          content = `${content}\n${tr('channel.telegram.attachment_unavailable', { filename: media.filename })}`
+        }
+      }
+    }
 
     try {
       await inboundHandler({
@@ -648,7 +687,7 @@ export class TelegramChannel implements ChannelAdapter {
         conversation_id: conversationId,
         content,
         ...(attachments.length > 0 ? { attachments } : {}),
-        metadata: { from_id: ctx.from?.id, instance_id: this.instanceId },
+        metadata: { from_id: message.from?.id, instance_id: this.instanceId },
       })
     } catch (err) {
       if (err instanceof ChannelAccessDeniedError) {
@@ -729,15 +768,14 @@ export class TelegramChannel implements ChannelAdapter {
     }
   }
 
-  private rememberContact(contact: TelegramContact): void {
+  /** Remember an admitted chat once its message was accepted (Python `_publish_update`). */
+  private rememberContact(contact: TelegramContactInfo): void {
     const existing = this.contacts.get(contact.chatId)
-    if (existing) {
-      if (contact.displayName) existing.displayName = contact.displayName
-      if (contact.username) existing.username = contact.username
-      existing.kind = contact.kind
-    } else {
-      this.contacts.set(contact.chatId, contact)
-    }
+    this.contacts.set(contact.chatId, {
+      ...contact,
+      lastSentAt: existing?.lastSentAt ?? null,
+      lastReceivedAt: existing?.lastReceivedAt ?? new Date().toISOString(),
+    })
   }
 
   private findContact(participantId: string): TelegramContact | null {
@@ -764,70 +802,84 @@ export class TelegramChannel implements ChannelAdapter {
     await this.uploads.drain()
   }
 
-  private async collectMessageAttachments(
+  /**
+   * Fetch one media item to disk (Python `client.download_file`).
+   *
+   * Rejects with `TelegramFileTooLargeError` when the declared or the received
+   * size exceeds `max_download_mb`. A local Bot API server hands out paths on
+   * this machine; those are copied instead of downloaded.
+   */
+  private async downloadMedia(
     bot: TelegramBotLike,
-    message: TelegramMessageLike,
+    media: TelegramMedia,
     signal: AbortSignal,
-  ): Promise<IncomingAttachment[]> {
-    const picked = pickTelegramMedia(message)
-    if (!picked || !bot.api.getFile) return []
-
+  ): Promise<IncomingAttachment> {
     const maxBytes = (this.options.maxDownloadMb ?? 20) * 1024 * 1024
-    if (typeof picked.fileSize === 'number' && picked.fileSize > maxBytes) {
-      return []
+    const tooLarge = (size: number) =>
+      new TelegramFileTooLargeError(
+        tr('channel.telegram.download_too_large', { size, limit: maxBytes }),
+      )
+    if (typeof media.fileSize === 'number' && media.fileSize > maxBytes) {
+      throw tooLarge(media.fileSize)
     }
+    if (!bot.api.getFile) throw new Error(tr('channel.telegram.file_path_missing'))
+    const fileInfo = await bot.api.getFile(media.fileId)
+    if (typeof fileInfo?.file_size === 'number' && fileInfo.file_size > maxBytes) {
+      throw tooLarge(fileInfo.file_size)
+    }
+    const filePath = String(fileInfo?.file_path ?? '').trim()
+    if (!filePath) throw new Error(tr('channel.telegram.file_path_missing'))
 
-    try {
-      const fileInfo = await bot.api.getFile(picked.fileId)
-      const filePath = String(fileInfo?.file_path ?? '').trim()
-      if (!filePath) return []
-      if (typeof fileInfo.file_size === 'number' && fileInfo.file_size > maxBytes) {
-        return []
-      }
+    let buf: Buffer
+    let contentDisposition: string | null = null
+    let contentType: string | null = null
+    if (existsSync(filePath)) {
+      // Mirror python-telegram-bot's local Bot API Server path detection.
+      buf = readFileSync(filePath)
+      if (buf.byteLength > maxBytes) throw tooLarge(buf.byteLength)
+    } else {
       const baseRoot = (this.options.apiBaseUrl?.trim() || 'https://api.telegram.org').replace(
         /\/+$/,
         '',
       )
-      const fileUrl = `${baseRoot}/file/bot${this.options.botToken}/${filePath.replace(/^\/+/, '')}`
+      const fileUrl = `${baseRoot}/file/bot${this.options.botToken}/${encodeFilePath(filePath)}`
       const fetchFn = this.options.fetchImpl ?? globalThis.fetch
       const timeoutMs = Math.max(10_000, (this.options.uploadTimeoutSeconds ?? 60) * 1000)
       const res = await fetchFn(fileUrl, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       })
-      if (!res.ok) return []
+      if (!res.ok) {
+        throw new Error(tr('channel.telegram.download_http_failed', { status: res.status }))
+      }
+      contentDisposition = res.headers.get('content-disposition')
+      contentType = res.headers.get('content-type')
       const declaredLen = Number(res.headers.get('content-length') ?? '')
-      if (Number.isFinite(declaredLen) && declaredLen > maxBytes) return []
-      const buf = Buffer.from(await res.arrayBuffer())
-      if (buf.byteLength > maxBytes) return []
-
-      const remoteBasename = path.posix.basename(filePath)
-      const remoteExt = path.extname(remoteBasename).toLowerCase()
-      const preferredFilename =
-        picked.fileName?.trim() ||
-        (remoteBasename && remoteExt && remoteExt !== '.bin' ? remoteBasename : null)
-
-      const { filename, mediaType } = resolveAttachmentMeta({
-        buffer: buf,
-        preferredFilename,
-        contentDisposition: res.headers.get('content-disposition'),
-        contentType: res.headers.get('content-type'),
-        fallbackBasename: `telegram-${picked.kind}-${picked.uniqueId}`,
-        fallbackExt: picked.fallbackExt,
-        fallbackMime: picked.fallbackMime,
-      })
-
-      const dataDir = this.options.dataDir ?? path.resolve('data')
-      return [
-        saveInboundAttachment({
-          dataDir,
-          buffer: buf,
-          filename,
-          mediaType,
-        }),
-      ]
-    } catch {
-      return []
+      if (Number.isFinite(declaredLen) && declaredLen > maxBytes) throw tooLarge(declaredLen)
+      buf = Buffer.from(await res.arrayBuffer())
+      if (buf.byteLength > maxBytes) throw tooLarge(buf.byteLength)
     }
+
+    // Prefer the name the sender gave. Photos always keep Telegram's generated
+    // name; for an unnamed file a real extension on the stored path is kept and
+    // the declared media type repairs a missing one.
+    const remoteBasename = path.posix.basename(filePath)
+    const remoteExt = path.extname(remoteBasename).toLowerCase()
+    const keepRemoteName =
+      media.kind !== 'photo' && remoteBasename && remoteExt && remoteExt !== '.bin'
+    const preferredFilename =
+      media.declaredName || (keepRemoteName ? remoteBasename : media.filename)
+    const { filename, mediaType } = resolveAttachmentMeta({
+      buffer: buf,
+      preferredFilename,
+      contentDisposition,
+      contentType,
+      fallbackBasename: media.filename,
+      fallbackExt: path.extname(media.filename),
+      fallbackMime: media.mediaType,
+    })
+
+    const dataDir = this.options.dataDir ?? path.resolve('data')
+    return saveInboundAttachment({ dataDir, buffer: buf, filename, mediaType })
   }
 
   private parseChatId(participantId: string): string {
@@ -843,12 +895,8 @@ export class TelegramChannel implements ChannelAdapter {
 
   private parseThreadOptions(conversationId?: string | null): Record<string, unknown> {
     const other: Record<string, unknown> = {}
-    if (conversationId) {
-      const parsedThread = Number(conversationId)
-      if (Number.isInteger(parsedThread) && parsedThread > 0) {
-        other['message_thread_id'] = parsedThread
-      }
-    }
+    const threadId = threadIdFor(conversationId)
+    if (threadId !== null) other['message_thread_id'] = threadId
     return other
   }
 
@@ -998,7 +1046,9 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   async send(message: OutboundChannelMessage): Promise<string> {
-    if (!this.bot) throw new Error('TelegramChannel is not started')
+    if (!this.bot || !this.ready) {
+      throw new Error(tr('channel.telegram.bot_unavailable', { instance: this.instanceId }))
+    }
     const attachments = message.attachments ?? []
     if (!message.content.trim() && attachments.length === 0) {
       throw new Error(tr('tool_result.communicate.message_empty'))
@@ -1049,7 +1099,7 @@ export class TelegramChannel implements ChannelAdapter {
     event: InboundChannelMessage,
     text: string,
   ): Promise<ProgressTransport | null> {
-    if (!this.bot) return null
+    if (!this.bot || !this.ready) return null
     const chatId = this.parseChatId(event.participant_id)
     const other = this.parseThreadOptions(event.conversation_id)
     const res =
@@ -1207,54 +1257,4 @@ export class TelegramChannel implements ChannelAdapter {
       },
     }
   }
-}
-
-function pickTelegramMedia(message: TelegramMessageLike): {
-  kind: string
-  fileId: string
-  uniqueId: string
-  fileName?: string
-  fileSize?: number
-  fallbackMime: string
-  fallbackExt: string
-} | null {
-  if (Array.isArray(message.photo) && message.photo.length > 0) {
-    const largest = message.photo[message.photo.length - 1]
-    if (largest?.file_id) {
-      return {
-        kind: 'photo',
-        fileId: largest.file_id,
-        uniqueId: largest.file_unique_id || largest.file_id,
-        fileSize: largest.file_size,
-        fallbackMime: 'image/jpeg',
-        fallbackExt: '.jpg',
-      }
-    }
-  }
-  const candidates: Array<{
-    key: 'animation' | 'video' | 'video_note' | 'audio' | 'voice' | 'document'
-    mime: string
-    ext: string
-  }> = [
-    { key: 'animation', mime: 'video/mp4', ext: '.mp4' },
-    { key: 'video', mime: 'video/mp4', ext: '.mp4' },
-    { key: 'video_note', mime: 'video/mp4', ext: '.mp4' },
-    { key: 'audio', mime: 'audio/mpeg', ext: '.mp3' },
-    { key: 'voice', mime: 'audio/ogg', ext: '.ogg' },
-    { key: 'document', mime: 'application/octet-stream', ext: '.bin' },
-  ]
-  for (const spec of candidates) {
-    const payload = message[spec.key]
-    if (!payload?.file_id) continue
-    return {
-      kind: spec.key,
-      fileId: payload.file_id,
-      uniqueId: payload.file_unique_id || payload.file_id,
-      fileName: payload.file_name,
-      fileSize: payload.file_size,
-      fallbackMime: payload.mime_type || spec.mime,
-      fallbackExt: spec.ext,
-    }
-  }
-  return null
 }

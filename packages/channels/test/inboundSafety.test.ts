@@ -20,6 +20,9 @@ import {
 } from '../src/index.js'
 
 const DENIED_REPLY = tr('channel.access.inbound_denied_reply')
+/** Every Telegram message starts with the channel-owned chat header. */
+const chatHeader = (kind: 'private' | 'group' | 'channel') =>
+  tr('channel.telegram.chat_header', { type: tr(`channel.telegram.chat_${kind}`) })
 const tmpDirs: string[] = []
 
 afterEach(() => {
@@ -166,7 +169,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     // The denied chat got the notice, nothing reached the agent for it, the
     // denied media was never fetched, and the sender was not remembered.
     expect(sent).toEqual([{ chatId: '99', text: DENIED_REPLY }])
-    expect(received).toEqual(['tg:default:42:7:allowed'])
+    expect(received).toEqual([`tg:default:42:7:${chatHeader('private')}allowed`])
     expect(channel.listConnections().map((c) => c.participant_id)).toEqual(['tg:default:42'])
     expect(getCalls.map((c) => c.offset)).toEqual([0, 11, 12])
 
@@ -338,7 +341,11 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
 
     // update 100 was fetched again with the same offset and delivered on retry;
     // polling then moved past 101 (a channel post is delivered like a message).
-    expect(attempts).toEqual(['first', 'first', 'post'])
+    expect(attempts).toEqual([
+      `${chatHeader('private')}first`,
+      `${chatHeader('private')}first`,
+      `${chatHeader('channel')}post`,
+    ])
     expect(getCalls.map((c) => c.offset)).toEqual([0, 0, 102])
     expect(getCalls.every((c) => c.timeout === 45)).toBe(true)
     expect(getCalls[0]?.allowed_updates).toEqual(['message', 'channel_post'])
@@ -393,7 +400,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     await expectNoUnhandledRejection(async () => {
       await waitFor(() => received.length === 1)
     })
-    expect(received).toEqual(['back'])
+    expect(received).toEqual([`${chatHeader('private')}back`])
     expect(meAttempts).toBe(2)
     // One warning for the whole failure streak, one recovery notice.
     expect(logs.warn).toHaveBeenCalledTimes(1)

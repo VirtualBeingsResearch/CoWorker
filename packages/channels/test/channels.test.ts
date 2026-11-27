@@ -32,6 +32,10 @@ import {
   type WeComWebSocketLike,
 } from '../src/index.js'
 
+// Every Telegram message now starts with the channel-owned chat header.
+const privateHeader = () =>
+  tr('channel.telegram.chat_header', { type: tr('channel.telegram.chat_private') })
+
 describe('@coworker/channels', () => {
   it('enforces directional allowlist, denylist, and Python fnmatch glob policies', () => {
     const policy = new ChannelAccessPolicy({
@@ -58,7 +62,7 @@ describe('@coworker/channels', () => {
     const handlers = new Map<
       string,
       (ctx: {
-        chat: { id: number }
+        chat: { id: number; type?: string }
         from?: { id: number }
         message: { text: string }
       }) => Promise<void> | void
@@ -92,8 +96,12 @@ describe('@coworker/channels', () => {
     }, ac.signal)
 
     expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['alpha'] })
-    await handlers.get('alpha')!({ chat: { id: 10 }, from: { id: 10 }, message: { text: 'hi a' } })
-    expect(inbound).toEqual(['tg:alpha:10:hi a'])
+    await handlers.get('alpha')!({
+      chat: { id: 10, type: 'private' },
+      from: { id: 10 },
+      message: { text: 'hi a' },
+    })
+    expect(inbound).toEqual([`tg:alpha:10:${privateHeader()}hi a`])
 
     // Hot enable beta and disable alpha
     await manager.reconfigure({
@@ -242,7 +250,7 @@ describe('@coworker/channels', () => {
     const sent: Array<{ chatId: number | string; text: string }> = []
     let handler:
       | ((ctx: {
-          chat: { id: number }
+          chat: { id: number; type?: string }
           from?: { id: number }
           message: { text: string; message_thread_id?: number }
         }) => Promise<void> | void)
@@ -271,11 +279,19 @@ describe('@coworker/channels', () => {
       received.push(`${msg.participant_id}:${msg.conversation_id ?? 'null'}:${msg.content}`)
     })
 
-    await handler!({ chat: { id: 42 }, from: { id: 42 }, message: { text: 'hello tg' } })
-    expect(received).toEqual(['tg:default:42:null:hello tg'])
+    await handler!({
+      chat: { id: 42, type: 'private' },
+      from: { id: 42 },
+      message: { text: 'hello tg' },
+    })
+    expect(received).toEqual([`tg:default:42:null:${privateHeader()}hello tg`])
 
     // A policy-denied sender gets the localized notice instead of a rejected handler promise
-    await handler!({ chat: { id: 99 }, from: { id: 99 }, message: { text: 'blocked' } })
+    await handler!({
+      chat: { id: 99, type: 'private' },
+      from: { id: 99 },
+      message: { text: 'blocked' },
+    })
 
     await registry.send('telegram', { participant_id: 'tg:default:42', content: 'reply tg' })
     expect(sent).toEqual([
@@ -362,7 +378,7 @@ describe('@coworker/channels', () => {
     let failEdit = false
     let tgInboundHandler:
       | ((ctx: {
-          chat: { id: number }
+          chat: { id: number; type?: string }
           from?: { id: number }
           message: { text: string; message_thread_id?: number }
         }) => Promise<void> | void)
@@ -430,7 +446,11 @@ describe('@coworker/channels', () => {
     })
 
     // Inbound opens placeholder (parallel to inbound handler; flush to inspect)
-    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 1' } })
+    await tgInboundHandler!({
+      chat: { id: 7, type: 'private' },
+      from: { id: 7 },
+      message: { text: 'ping 1' },
+    })
     await coordinator.flush('tg:default:7')
     expect(tgSent).toHaveLength(1)
     expect(coordinator.livePlaceholders()).toHaveLength(1)
@@ -442,7 +462,11 @@ describe('@coworker/channels', () => {
     expect(coordinator.livePlaceholders()).toHaveLength(0)
 
     // Second inbound + edit failure falls back to normal sendMessage & deletes placeholder
-    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 2' } })
+    await tgInboundHandler!({
+      chat: { id: 7, type: 'private' },
+      from: { id: 7 },
+      message: { text: 'ping 2' },
+    })
     await coordinator.flush('tg:default:7')
     failEdit = true
     await registry.dispatch({ participant_id: 'tg:default:7', message: 'pong 2' })
@@ -451,7 +475,11 @@ describe('@coworker/channels', () => {
     failEdit = false
 
     // Third inbound triggers reply_reminder at +11s and expiry at +31s
-    await tgInboundHandler!({ chat: { id: 7 }, from: { id: 7 }, message: { text: 'ping 3' } })
+    await tgInboundHandler!({
+      chat: { id: 7, type: 'private' },
+      from: { id: 7 },
+      message: { text: 'ping 3' },
+    })
     await coordinator.flush('tg:default:7')
     fakeNowMs += 11_000
     await coordinator.maintain()
@@ -606,7 +634,7 @@ describe('@coworker/channels', () => {
       let msgId = 200
       let tgHandler:
         | ((ctx: {
-            chat: { id: number }
+            chat: { id: number; type?: string }
             from?: { id: number }
             message: { text: string }
           }) => Promise<void> | void)
@@ -657,7 +685,11 @@ describe('@coworker/channels', () => {
       })
 
       // Inbound enqueue must not block on the 120ms placeholder request
-      await tgHandler!({ chat: { id: 55 }, from: { id: 55 }, message: { text: 'fast msg' } })
+      await tgHandler!({
+        chat: { id: 55, type: 'private' },
+        from: { id: 55 },
+        message: { text: 'fast msg' },
+      })
       expect(deliveredAt - startedAt).toBeLessThan(80)
 
       // Immediate dispatch while openProgress is still in flight serializes behind openProgress and overwrites it cleanly
@@ -667,7 +699,11 @@ describe('@coworker/channels', () => {
       expect(coordinator.livePlaceholders()).toHaveLength(0)
 
       // Denied inbound is answered with the rejection notice and recorded in ChannelTrafficStore
-      await tgHandler!({ chat: { id: 999 }, from: { id: 999 }, message: { text: 'blocked' } })
+      await tgHandler!({
+        chat: { id: 999, type: 'private' },
+        from: { id: 999 },
+        message: { text: 'blocked' },
+      })
 
       const entries = traffic.recent(10)
       expect(
