@@ -872,7 +872,14 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     mkdirSync(dataDir, { recursive: true })
     writeFileSync(
       path.join(dataDir, 'admin_config.json'),
-      JSON.stringify({ memory: { backend: 'file' } }),
+      JSON.stringify({
+        memory: { backend: 'file' },
+        agent: {
+          skills_dir: path.join(tmp, 'skills'),
+          palaces_dir: path.join(tmp, 'palaces'),
+          subconscious_dir: path.join(tmp, 'subconscious'),
+        },
+      }),
       'utf8',
     )
 

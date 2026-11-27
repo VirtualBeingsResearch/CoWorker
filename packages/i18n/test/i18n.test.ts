@@ -1,13 +1,53 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { catalogKeys, configureLocale, tr, withLocale } from '../src/index.js'
 
+const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const catalogsDir = path.join(pkgDir, 'catalogs')
+const bundledPath = path.join(pkgDir, 'dist', 'catalogs.json')
+
+function extractPlaceholders(template: string): string[] {
+  const matches = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!)
+  return [...new Set(matches)].sort()
+}
+
 describe('@coworker/i18n (packages/i18n/catalogs)', () => {
-  it('loads zh-CN and en catalogs with identical key sets', () => {
-    configureLocale('zh-CN')
+  it('loads zh-CN and en catalogs with identical file names, keys, and placeholder sets', () => {
+    configureLocale('zh-CN', catalogsDir)
+    const zhFiles = readdirSync(path.join(catalogsDir, 'zh-CN')).filter((f) => f.endsWith('.toml')).sort()
+    const enFiles = readdirSync(path.join(catalogsDir, 'en')).filter((f) => f.endsWith('.toml')).sort()
+    expect(zhFiles.length).toBeGreaterThan(0)
+    expect(zhFiles).toEqual(enFiles)
+
     const zhKeys = catalogKeys('zh-CN')
     const enKeys = catalogKeys('en')
     expect(zhKeys.length).toBeGreaterThan(50)
     expect(zhKeys).toEqual(enKeys)
+
+    const mismatches: string[] = []
+    for (const key of zhKeys) {
+      const zhTemplate = tr(key)
+      const enTemplate = withLocale('en', () => tr(key))
+      const zhPh = extractPlaceholders(zhTemplate)
+      const enPh = extractPlaceholders(enTemplate)
+      if (JSON.stringify(zhPh) !== JSON.stringify(enPh)) {
+        mismatches.push(`${key}: zh-CN=${zhPh.join(',')} vs en=${enPh.join(',')}`)
+      }
+    }
+    expect(mismatches).toEqual([])
+  })
+
+  it('keeps bundled dist/catalogs.json in sync with source TOMLs when built', () => {
+    if (!existsSync(bundledPath)) return
+    configureLocale('zh-CN', catalogsDir)
+    const bundled = JSON.parse(readFileSync(bundledPath, 'utf8')) as Record<
+      string,
+      Record<string, string>
+    >
+    expect(Object.keys(bundled['zh-CN'] ?? {}).sort()).toEqual(catalogKeys('zh-CN'))
+    expect(Object.keys(bundled['en'] ?? {}).sort()).toEqual(catalogKeys('en'))
   })
 
   it('switches locale cleanly via AsyncLocalStorage without leaking', () => {
