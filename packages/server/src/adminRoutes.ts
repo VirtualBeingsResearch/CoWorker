@@ -36,6 +36,7 @@ import {
   bubbleToSnapshotEvent,
   buildSystemPrompt,
   completedBubbleSummaries,
+  createLLMProvider,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
   estimateMessageTokens,
@@ -75,8 +76,10 @@ import {
   buildAdminConfigSnapshot,
   buildEffectiveConfig,
   EXTRA_TOKEN_NAME_RE,
+  prepareAdminConfigPatch,
   RESERVED_EXTRA_TOKEN_NAMES,
   type AdminConfigHotHooks,
+  type PreparedAdminConfigPatch,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import { listBackupEntries, resolveBackupFile as resolveBackupInDir } from './backupHelpers.js'
@@ -88,6 +91,7 @@ import {
   providerMetadata,
 } from './desktopUpdates.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
+import { writeBootstrapStartupIntent } from './startupIntent.js'
 import type { StreamHub } from './streamHub.js'
 
 const RotateTokenPayloadSchema = z.object({
@@ -1107,10 +1111,8 @@ export function createAdminRouter(options: {
   })
 
   app.post('/bootstrap', async (c) => {
-    if (
-      (!runtime.state.setup_mode && runtime.brain.listProviders().length > 0) ||
-      pendingRestartReasons.has('bootstrap')
-    ) {
+    // Python: `brain.active_provider is not None or config_service.pending_restart`.
+    if (runtime.brain.listProviders().length > 0 || isRestartPending()) {
       return c.json({ detail: tr('api.admin.already_initialized') }, 409)
     }
     const body = (await c.req.json().catch(() => null)) as {
@@ -1125,15 +1127,37 @@ export function createAdminRouter(options: {
       secrets?: unknown
     } | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return c.json({ detail: 'Expected JSON object' }, 422)
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 422)
     }
-    const providerType = typeof body.provider_type === 'string' ? body.provider_type.trim() : ''
-    const model = typeof body.model === 'string' ? body.model.trim() : ''
-    const apiKey = typeof body.api_key === 'string' ? body.api_key.trim() : ''
-    const baseUrl = typeof body.base_url === 'string' ? body.base_url.trim() : ''
-    const coworkerName = typeof body.coworker_name === 'string' ? body.coworker_name.trim() : ''
+    const asText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+    const providerType = asText(body.provider_type)
+    const model = asText(body.model)
+    const apiKey = asText(body.api_key)
+    const baseUrl = asText(body.base_url)
+    const coworkerName = asText(body.coworker_name)
+    const reconnectProof = asText(body.reconnect_proof)
     if (!providerType) {
-      return c.json({ detail: 'provider_type is required' }, 422)
+      return c.json({ detail: tr('api.admin.provider_type_required') }, 422)
+    }
+    if (
+      !listSupportedProviderTypes({ includeModels: true }).some(
+        (item) => item.type === providerType,
+      )
+    ) {
+      return c.json(
+        { detail: tr('api.admin.provider_type_unsupported', { provider_type: providerType }) },
+        422,
+      )
+    }
+    for (const [field, value, max] of [
+      ['model', model, 120],
+      ['api_key', apiKey, 4096],
+      ['base_url', baseUrl, 2048],
+      ['coworker_name', coworkerName, 80],
+    ] as const) {
+      if (value.length > max) {
+        return c.json({ detail: tr('api.admin.field_too_long', { field, max }) }, 422)
+      }
     }
     if (!model) {
       return c.json({ detail: tr('api.admin.model_required') }, 422)
@@ -1141,13 +1165,46 @@ export function createAdminRouter(options: {
     if (!apiKey) {
       return c.json({ detail: tr('api.admin.api_key_required') }, 422)
     }
+    if (reconnectProof && !/^[0-9a-f]{64}$/.test(reconnectProof)) {
+      return c.json({ detail: tr('api.admin.reconnect_proof_invalid') }, 422)
+    }
     const rawCaps =
       body.model_capabilities &&
       typeof body.model_capabilities === 'object' &&
       !Array.isArray(body.model_capabilities)
         ? (body.model_capabilities as Record<string, unknown>)
         : null
-    if (rawCaps && rawCaps['tools'] === false) {
+    // A model outside the provider's recommended catalog must declare what it supports.
+    const catalogModels =
+      listSupportedProviderTypes({ includeModels: true }).find((item) => item.type === providerType)
+        ?.models ?? []
+    if (!catalogModels.includes(model) && !rawCaps) {
+      return c.json(
+        {
+          detail: tr('api.admin.custom_model_confirmation_required', {
+            model,
+            provider: providerType,
+          }),
+        },
+        422,
+      )
+    }
+    const declaredCapabilities = rawCaps ? parseModelCapabilities([{ model, ...rawCaps }]) : []
+    // Build the provider the way the next start will and refuse a model that cannot call tools.
+    let provider: ReturnType<typeof createLLMProvider>
+    try {
+      provider = createLLMProvider({
+        name: providerType,
+        type: providerType,
+        apiKey,
+        baseUrl: baseUrl || undefined,
+        defaultModel: model,
+        modelCapabilities: declaredCapabilities,
+      })
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 422)
+    }
+    if ((provider.canUseTools?.(model) ?? true) === false) {
       return c.json(
         { detail: tr('api.admin.unsupported_tool_model', { model, provider: providerType }) },
         422,
@@ -1173,7 +1230,6 @@ export function createAdminRouter(options: {
       !Array.isArray(configuration['llm'])
         ? (configuration['llm'] as Record<string, unknown>)
         : {}
-    const declaredCapabilities = rawCaps ? parseModelCapabilities([{ model, ...rawCaps }]) : []
     const mergedChanges: Record<string, unknown> = {
       ...configuration,
       llm: {
@@ -1192,57 +1248,94 @@ export function createAdminRouter(options: {
         ],
       },
     }
+    // Bootstrap only validates and persists the configuration; the values take
+    // effect when the process restarts, as with Python's `prepare_overrides`.
+    let prepared: PreparedAdminConfigPatch
     try {
-      await applyAdminConfigPatch(
+      prepared = await prepareAdminConfigPatch(
         inheritedConfig,
         runtime,
         { changes: mergedChanges, secrets },
-        {
-          liveConfig: config,
-          adminToken,
-          tokens,
-          channels,
-          bubbles,
-          progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-          telegramManager,
-          wecomManager,
-          onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-          onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
-          onWebSearchChange: options.onWebSearchChange,
-          onBubbleThinkingChange: options.onBubbleThinkingChange,
-          onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
-        },
+        configPatchHooks(),
       )
+    } catch (err) {
+      const rejected = configErrorResponse(err)
+      audit(c, 'bootstrap.complete', `${providerType}/${model}`, 'failed', String(rejected.detail))
+      return c.json({ detail: rejected.detail }, rejected.status)
+    }
+
+    const desiredAgent =
+      prepared.desiredEffective['agent'] &&
+      typeof prepared.desiredEffective['agent'] === 'object' &&
+      !Array.isArray(prepared.desiredEffective['agent'])
+        ? (prepared.desiredEffective['agent'] as Record<string, unknown>)
+        : {}
+    const desiredMemory =
+      prepared.desiredEffective['memory'] &&
+      typeof prepared.desiredEffective['memory'] === 'object' &&
+      !Array.isArray(prepared.desiredEffective['memory'])
+        ? (prepared.desiredEffective['memory'] as Record<string, unknown>)
+        : {}
+    const desiredIdentityDir =
+      typeof desiredAgent['identity_dir'] === 'string' && desiredAgent['identity_dir'].trim()
+        ? desiredAgent['identity_dir'].trim()
+        : identityDir
+    const desiredDbPath =
+      typeof desiredMemory['db_path'] === 'string' && desiredMemory['db_path'].trim()
+        ? desiredMemory['db_path'].trim()
+        : config.memory.chromaDataPath
+
+    // Every side effect below is undone if a later one fails, so a failed setup
+    // never leaves a half-initialized identity or startup marker behind.
+    const nameFile = path.join(path.resolve(desiredIdentityDir), 'name.txt')
+    // `runtime.identity` mirrors the on-disk name of the identity the loop was built with.
+    const syncRuntimeIdentity = (): void => {
+      if (path.resolve(desiredIdentityDir) !== path.resolve(identityDir)) return
+      const ident = new Identity(identityDir)
+      ident.load()
+      runtime.identity.name = ident.name
+    }
+    let previousName: Buffer | null = null
+    let nameCaptured = false
+    let intentPath: string | null = null
+    let restartPending = false
+    try {
       if (coworkerName) {
-        const agentCfg =
-          configuration['agent'] &&
-          typeof configuration['agent'] === 'object' &&
-          !Array.isArray(configuration['agent'])
-            ? (configuration['agent'] as Record<string, unknown>)
-            : {}
-        const nextIdentityDir =
-          typeof agentCfg['identity_dir'] === 'string' && agentCfg['identity_dir'].trim()
-            ? agentCfg['identity_dir'].trim()
-            : identityDir
-        const ident = new Identity(nextIdentityDir)
-        ident.load()
-        ident.update({ name: coworkerName })
-        if (path.resolve(nextIdentityDir) === path.resolve(identityDir)) {
-          runtime.identity.name = ident.name
+        previousName = existsSync(nameFile) ? readFileSync(nameFile) : null
+        nameCaptured = true
+        new Identity(desiredIdentityDir).update({ name: coworkerName })
+        syncRuntimeIdentity()
+      }
+      intentPath = writeBootstrapStartupIntent(desiredDbPath, {
+        provider: providerType,
+        model,
+        reconnectProof,
+      })
+      saveAdminOverrides(config.admin.configFile, prepared.sparse)
+      pendingRestartReasons.add('bootstrap')
+      restartPending = true
+    } catch (err) {
+      if (nameCaptured) {
+        try {
+          if (previousName === null) rmSync(nameFile, { force: true })
+          else writeFileSync(nameFile, previousName)
+          syncRuntimeIdentity()
+        } catch (rollbackError) {
+          console.warn('[admin] Failed to roll back bootstrap identity name:', rollbackError)
         }
       }
-      pendingRestartReasons.add('bootstrap')
-      audit(c, 'bootstrap.complete', `${providerType}/${model}`)
-      const timer = setTimeout(() => {
-        runtime.requestRestart()
-      }, 500)
-      timer.unref?.()
-      return c.json({ accepted: true, restarting: true }, 202)
-    } catch (err) {
+      if (restartPending) pendingRestartReasons.delete('bootstrap')
+      if (intentPath) rmSync(intentPath, { force: true })
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'bootstrap.complete', `${providerType}/${model}`, 'failed', msg)
-      return c.json({ detail: msg }, 422)
+      return c.json({ detail: msg }, 500)
     }
+    audit(c, 'bootstrap.complete', `${providerType}/${model}`)
+    const timer = setTimeout(() => {
+      runtime.requestRestart()
+    }, 500)
+    timer.unref?.()
+    return c.json({ accepted: true, restarting: true }, 202)
   })
 
   app.get('/overview', async (c) => {

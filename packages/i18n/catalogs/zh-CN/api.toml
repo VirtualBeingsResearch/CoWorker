@@ -78,6 +78,11 @@ channel_management_missing = "信道 {{channel}} 没有提供管理接口"
 channel_management_failed = "信道管理操作失败：{{error}}"
 secrets_invalid = "secrets 必须是把配置路径映射到字符串的对象"
 secret_value_invalid = "密钥 {{path}} 必须是字符串或 null"
+expected_json_object = "请求体必须是 JSON 对象"
+provider_type_required = "必须提供 provider_type"
+provider_type_unsupported = "不支持的 provider_type：{{provider_type}}"
+field_too_long = "{{field}} 不能超过 {{max}} 个字符"
+reconnect_proof_invalid = "reconnect_proof 必须是 64 位小写十六进制字符"
 
 [api.backfill]
 log_store_unconfigured = "未配置原始日志寻址层，无法回溯"

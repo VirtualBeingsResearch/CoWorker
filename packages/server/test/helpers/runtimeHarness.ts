@@ -31,6 +31,8 @@ export interface HarnessOptions {
   adminToken?: string
   /** OpenAI-compat turn timeout; tests that never answer a turn keep this short. */
   openaiTimeoutMs?: number
+  /** Extra environment for `loadConfig` (for example an alternate admin config file). */
+  env?: Record<string, string>
 }
 
 /**
@@ -39,7 +41,11 @@ export interface HarnessOptions {
  */
 export async function createHarness(options: HarnessOptions = {}) {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-server-api-'))
-  const config = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+  const config = loadConfig({
+    COWORKER_DATA_DIR: tmp,
+    COWORKER_PROFILE: 'desktop',
+    ...options.env,
+  })
   const store = new SqliteMemoryStore(':memory:')
   const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
   await memory.init()

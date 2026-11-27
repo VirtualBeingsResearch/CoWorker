@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import type { Server } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,6 +99,11 @@ import {
   enqueueDesktopUpdateChecks,
   parseDesktopUpdatesConfig,
 } from './desktopUpdates.js'
+import {
+  clearStartupIntent,
+  loadBootstrapStartupIntent,
+  type BootstrapStartupIntent,
+} from './startupIntent.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 function asRec(val: unknown): Record<string, unknown> {
@@ -334,6 +339,10 @@ export async function createRuntimeFromConfig(
   desktopReleaseStore: DesktopReleaseStore
   desktopUpdateSync: DesktopUpdateSyncService
   desktopUpdatesSyncOnStart: boolean
+  /** Directory holding short-term state; also where the bootstrap startup intent lives. */
+  memoryDbPath: string
+  /** Present only on the first start after first-run setup completed. */
+  startupIntent: BootstrapStartupIntent | null
   auditStore: AdminAuditStore
   trafficStore: ChannelTrafficStore
   interactionLogStore: InteractionLogStore
@@ -420,6 +429,18 @@ export async function createRuntimeFromConfig(
 
   // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
+
+  // A bootstrap startup intent marks the first start after first-run setup: the
+  // reconnect proof is served once and the pre-setup short-term snapshot is
+  // discarded so the new identity starts clean (Python `load_bootstrap_startup_intent`).
+  const startupIntent = loadBootstrapStartupIntent(memoryDbPath, {
+    provider: String(effLlm['default_provider'] || config.llm.defaultProvider || '').trim(),
+    model: String(effLlm['default_model'] || config.llm.defaultModel || '').trim(),
+    availableProviders: new Set(brain.listProviders()),
+  })
+  if (startupIntent) {
+    rmSync(path.join(memoryDbPath, 'short_term_snapshot.json'), { force: true })
+  }
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
     onWarning: (warning) =>
@@ -723,7 +744,8 @@ export async function createRuntimeFromConfig(
     bubbles,
     interactionLog,
     startupEnvironment: envSnapshot.environmentFragment,
-    startupReason: cliOverrides.startupReason,
+    // A bootstrap clean start has no snapshot to resume, so it is not reported as a restart.
+    startupReason: startupIntent ? 'start' : cliOverrides.startupReason,
     concurrencyHint: {
       windowSeconds:
         typeof effAgent['concurrency_hint_window_seconds'] === 'number'
@@ -1021,6 +1043,8 @@ export async function createRuntimeFromConfig(
     desktopReleaseStore,
     desktopUpdateSync,
     desktopUpdatesSyncOnStart: duCfg.sync_on_start,
+    memoryDbPath,
+    startupIntent,
     auditStore,
     browserSessions,
     trafficStore,
@@ -1374,6 +1398,8 @@ async function main(): Promise<void> {
     desktopReleaseStore,
     desktopUpdateSync,
     desktopUpdatesSyncOnStart,
+    memoryDbPath,
+    startupIntent,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -1425,7 +1451,12 @@ async function main(): Promise<void> {
     getTunnelUrl: () => tunnelManager.url,
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
+    // Served once by GET /api/bootstrap/reconnect so the console that finished
+    // setup can prove itself across the restart that follows.
+    bootstrapReconnectProof: startupIntent?.reconnectProof ?? '',
   })
+  // The instance is up: the bootstrap marker has served its purpose.
+  if (startupIntent) clearStartupIntent(memoryDbPath)
   relayClient.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
   const server = serve(
     {

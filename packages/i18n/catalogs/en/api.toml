@@ -78,6 +78,11 @@ channel_management_missing = "Channel {{channel}} does not provide a management 
 channel_management_failed = "Channel management operation failed: {{error}}"
 secrets_invalid = "secrets must be an object mapping configuration paths to strings"
 secret_value_invalid = "Secret {{path}} must be a string or null"
+expected_json_object = "Expected a JSON object in the request body"
+provider_type_required = "provider_type is required"
+provider_type_unsupported = "Unsupported provider type: {{provider_type}}"
+field_too_long = "{{field}} must not exceed {{max}} characters"
+reconnect_proof_invalid = "reconnect_proof must be 64 lowercase hex characters"
 
 [api.backfill]
 log_store_unconfigured = "Raw-log addressing is not configured, so backfill is unavailable"

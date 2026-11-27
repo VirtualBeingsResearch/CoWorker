@@ -1009,12 +1009,29 @@ function setDesktopSourceToken(
   target['token'] = value
 }
 
-async function patchAdminConfig(
+/** A validated and merged configuration update that is neither applied nor written yet. */
+export interface PreparedAdminConfigPatch {
+  inherited: JsonObject
+  /** Merged override layers after the update. */
+  overrides: JsonObject
+  beforeEffective: JsonObject
+  desiredEffective: JsonObject
+  changedPaths: Set<string>
+  /** The sparse override document that persisting the update would write. */
+  sparse: JsonObject
+}
+
+/**
+ * Validate and merge a configuration update without touching the running process
+ * or `admin_config.json`. Used by first-run bootstrap, which only persists the
+ * configuration and then restarts, the way Python's `prepare_overrides` does.
+ */
+export async function prepareAdminConfigPatch(
   config: RuntimeConfig,
   runtime: AgentRuntime,
   body: Record<string, unknown>,
   hooks: AdminConfigHotHooks,
-): Promise<AdminConfigPatchResult> {
+): Promise<PreparedAdminConfigPatch> {
   // Keep inherited.admin.token strictly from env/config (not loaded admin_config.json)
   // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
   const inherited = buildInheritedConfig(config, '')
@@ -1133,6 +1150,29 @@ async function patchAdminConfig(
     const issues = validateDesktopUpdatesConfig(desiredEffective['desktop_updates'])
     if (issues.length > 0) throw new AdminConfigError(422, issues)
   }
+
+  return {
+    inherited,
+    overrides: next,
+    beforeEffective,
+    desiredEffective,
+    changedPaths,
+    sparse: sparseAdminOverrides(next, inherited),
+  }
+}
+
+async function patchAdminConfig(
+  config: RuntimeConfig,
+  runtime: AgentRuntime,
+  body: Record<string, unknown>,
+  hooks: AdminConfigHotHooks,
+): Promise<AdminConfigPatchResult> {
+  const { beforeEffective, desiredEffective, changedPaths, sparse } = await prepareAdminConfigPatch(
+    config,
+    runtime,
+    body,
+    hooks,
+  )
   const appliedNow: string[] = []
   const restartReasons = new Set<string>()
 
@@ -1514,7 +1554,6 @@ async function patchAdminConfig(
 
   // Everything applied cleanly to the running process; persist only now so a
   // rejected hot-apply never leaves `admin_config.json` ahead of the runtime.
-  const sparse = sparseAdminOverrides(next, inherited)
   try {
     writeAdminOverrides(config.admin.configFile, sparse)
   } catch (err) {
