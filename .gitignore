@@ -54,4 +54,6 @@ Thumbs.db
 # Encrypted SA password storage
 credentials/
 
+# Backup / TypeScript incremental build artifacts
+*.tsbuildinfo
 *.remote
