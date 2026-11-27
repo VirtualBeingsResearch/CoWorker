@@ -13,6 +13,7 @@ import {
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { Hono } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { AGENT_USER_ID, type WireMessage } from '@coworker/contracts'
 import type {
@@ -69,9 +70,13 @@ import {
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
 import {
+  AdminConfigError,
   applyAdminConfigPatch,
   buildAdminConfigSnapshot,
   buildEffectiveConfig,
+  EXTRA_TOKEN_NAME_RE,
+  RESERVED_EXTRA_TOKEN_NAMES,
+  type AdminConfigHotHooks,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import { listBackupEntries, resolveBackupFile as resolveBackupInDir } from './backupHelpers.js'
@@ -97,8 +102,6 @@ const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
 const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
 const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
 const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
-const EXTRA_TOKEN_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/
-const RESERVED_EXTRA_TOKEN_NAMES = new Set(['api', 'control'])
 const ADMIN_PREVIEW_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 const BOOTSTRAP_MANAGED_PATHS = new Set([
   'admin.token',
@@ -762,6 +765,46 @@ export function createAdminRouter(options: {
     string,
     { models: string[]; fetchedAt: string | null; error: string | null }
   >()
+
+  const isRestartPending = (): boolean =>
+    runtime.state.restart_requested || pendingRestartReasons.size > 0
+
+  /**
+   * Live hooks shared by every path that applies a configuration patch (config,
+   * model, bootstrap, pause/resume), so hot-apply behaves the same everywhere.
+   */
+  const configPatchHooks = (): AdminConfigHotHooks => ({
+    liveConfig: config,
+    adminToken,
+    tokens,
+    channels,
+    bubbles,
+    progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+    telegramManager,
+    wecomManager,
+    onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+    onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
+    onWebSearchChange: options.onWebSearchChange,
+    onBubbleThinkingChange: options.onBubbleThinkingChange,
+    onDesktopUpdatesChange: options.onDesktopUpdatesChange,
+    onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+    // Reasons accumulate across patches: a path that still differs from the
+    // running process keeps requiring a restart until the process restarts,
+    // even when a later patch only touches hot-reloadable values.
+    onRestartReasons: (reasons) => {
+      for (const r of reasons) pendingRestartReasons.add(r)
+    },
+    pendingRestart: isRestartPending(),
+  })
+
+  /** Configuration rejections answer with the status Python's `ConfigUpdateError` carries. */
+  const configErrorResponse = (
+    err: unknown,
+    fallback: 400 | 422 = 422,
+  ): { status: ContentfulStatusCode; detail: unknown } =>
+    err instanceof AdminConfigError
+      ? { status: err.status, detail: err.detail }
+      : { status: fallback, detail: err instanceof Error ? err.message : String(err) }
 
   const expectedConfirmationName = (): string => {
     const ident = new Identity(identityDir)
@@ -1485,26 +1528,7 @@ export function createAdminRouter(options: {
         inheritedConfig,
         runtime,
         body as Record<string, unknown>,
-        {
-          liveConfig: config,
-          adminToken,
-          tokens,
-          channels,
-          bubbles,
-          progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
-          telegramManager,
-          wecomManager,
-          onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-          onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
-          onWebSearchChange: options.onWebSearchChange,
-          onBubbleThinkingChange: options.onBubbleThinkingChange,
-          onDesktopUpdatesChange: options.onDesktopUpdatesChange,
-          onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
-          onRestartReasons: (reasons) => {
-            pendingRestartReasons.clear()
-            for (const r of reasons) pendingRestartReasons.add(r)
-          },
-        },
+        configPatchHooks(),
       )
       const changedDetail = [...result.applied_now, ...result.requires_restart].join(', ')
       audit(c, 'config.update', 'admin_config', 'ok', changedDetail)
@@ -1512,7 +1536,8 @@ export function createAdminRouter(options: {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'config.update', 'admin_config', 'failed', msg)
-      return c.json({ detail: msg }, 422)
+      const rejected = configErrorResponse(err)
+      return c.json({ detail: rejected.detail }, rejected.status)
     }
   })
 
@@ -1598,12 +1623,17 @@ export function createAdminRouter(options: {
         memChanges['mem0_llm_thinking'] = mRec['thinking']
       }
       if (Object.keys(memChanges).length > 0) {
-        await applyAdminConfigPatch(
-          inheritedConfig,
-          runtime,
-          { changes: { memory: memChanges } },
-          { liveConfig: config, adminToken, tokens, channels, bubbles },
-        )
+        try {
+          await applyAdminConfigPatch(
+            inheritedConfig,
+            runtime,
+            { changes: { memory: memChanges } },
+            configPatchHooks(),
+          )
+        } catch (err) {
+          const rejected = configErrorResponse(err)
+          return c.json({ detail: rejected.detail }, rejected.status)
+        }
       }
     }
 

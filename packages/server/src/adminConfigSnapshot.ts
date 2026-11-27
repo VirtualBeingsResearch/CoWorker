@@ -31,6 +31,8 @@ import {
   type RuntimeConfig,
   type WebSearchProviderConfig,
 } from '@coworker/core'
+import { tr } from '@coworker/i18n'
+import { validateDesktopUpdatesConfig } from './desktopUpdates.js'
 
 export interface SecretStatus {
   configured: boolean
@@ -746,6 +748,61 @@ export interface AdminConfigHotHooks {
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onRestartReasons?: (reasons: string[]) => void
+  /** Whether an earlier patch is still waiting for a restart. */
+  pendingRestart?: boolean
+}
+
+/**
+ * Rejected admin configuration update. `status` mirrors the HTTP status Python's
+ * `ConfigUpdateError` carries and `detail` is the response body.
+ */
+export class AdminConfigError extends Error {
+  constructor(
+    readonly status: 400 | 409 | 422 | 500,
+    readonly detail: unknown,
+  ) {
+    super(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    this.name = 'AdminConfigError'
+  }
+}
+
+export const EXTRA_TOKEN_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/
+export const RESERVED_EXTRA_TOKEN_NAMES = new Set(['api', 'control'])
+
+const MANAGED_PROVIDER_SECRET_RE = /^llm\.managed_providers\.\d+\.api_key$/
+const TELEGRAM_BOT_SECRET_RE = /^telegram\.bots\.([a-z][a-z0-9_-]{0,31})\.bot_token$/
+const WECOM_BOT_SECRET_RE = /^wecom\.bots\.([a-z][a-z0-9_-]{0,31})\.secret$/
+const COMMUNICATION_EXTRA_SECRET_RE = /^api\.communication_tokens\.([a-z][a-z0-9_-]{0,31})$/
+const SOURCE_TOKEN_SECRET_RE = /^desktop_updates\.sync_sources\.([^.]+)\.token$/i
+/** Schema fields the inherited snapshot omits while they are empty. */
+const IMPLICIT_CONFIG_FIELDS = new Set(['desktop_updates.sync_sources'])
+
+type WritableSecretKind = 'plain' | 'extra_token' | 'source_token'
+
+/** Classify a `secrets` key; `null` means the path is not a writable secret. */
+function writableSecretKind(secretPath: string): WritableSecretKind | null {
+  if (TOP_LEVEL_SECRET_PATHS.some((p) => p === secretPath)) return 'plain'
+  if (
+    MANAGED_PROVIDER_SECRET_RE.test(secretPath) ||
+    TELEGRAM_BOT_SECRET_RE.test(secretPath) ||
+    WECOM_BOT_SECRET_RE.test(secretPath)
+  ) {
+    return 'plain'
+  }
+  if (COMMUNICATION_EXTRA_SECRET_RE.test(secretPath)) return 'extra_token'
+  if (SOURCE_TOKEN_SECRET_RE.test(secretPath)) return 'source_token'
+  return null
+}
+
+/** Python `_config_field_exists`: only real two-part schema paths can be cleared. */
+function configFieldExists(inherited: JsonObject, dotPath: string): boolean {
+  const parts = dotPath.split('.')
+  if (parts.length !== 2) return false
+  const [section, fieldName] = parts as [string, string]
+  if (IMPLICIT_CONFIG_FIELDS.has(dotPath)) return true
+  if (section === 'channel_access') return Boolean(fieldName.trim())
+  const sectionData = inherited[section]
+  return isRecord(sectionData) && fieldName in sectionData
 }
 
 function isHotPath(p: string): boolean {
@@ -887,18 +944,77 @@ function sanitizeIncomingChanges(rawChanges: JsonObject, currentOverrides: JsonO
   return safeChanges
 }
 
-export async function applyAdminConfigPatch(
-  config: RuntimeConfig,
-  runtime: AgentRuntime,
-  body: Record<string, unknown>,
-  hooks: AdminConfigHotHooks = {},
-): Promise<{
+interface AdminConfigPatchResult {
   saved: boolean
   overrides: JsonObject
   pending_restart: boolean
   applied_now: string[]
   requires_restart: string[]
-}> {
+}
+
+/**
+ * Validate, hot-apply, and only then persist an admin configuration update.
+ *
+ * Rejections carry the HTTP status Python's `ConfigUpdateError` uses. A failure
+ * while applying the new values to the running process is reported as 400 and
+ * leaves `admin_config.json` untouched.
+ */
+export async function applyAdminConfigPatch(
+  config: RuntimeConfig,
+  runtime: AgentRuntime,
+  body: Record<string, unknown>,
+  hooks: AdminConfigHotHooks = {},
+): Promise<AdminConfigPatchResult> {
+  try {
+    return await patchAdminConfig(config, runtime, body, hooks)
+  } catch (err) {
+    if (err instanceof AdminConfigError) throw err
+    throw new AdminConfigError(
+      400,
+      tr('api.admin.runtime_apply_failed', {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    )
+  }
+}
+
+/** Python `_set_source_token`: store a sync source token on the desired source list. */
+function setDesktopSourceToken(
+  overrides: JsonObject,
+  effective: JsonObject,
+  sourceId: string,
+  value: string,
+): void {
+  let list: unknown[] | undefined
+  if (Array.isArray(getPath(overrides, 'desktop_updates.sync_sources'))) {
+    list = getPath(overrides, 'desktop_updates.sync_sources') as unknown[]
+  } else {
+    const inheritedList = getPath(effective, 'desktop_updates.sync_sources')
+    list = Array.isArray(inheritedList) ? deepClone(inheritedList) : []
+    setPath(overrides, 'desktop_updates.sync_sources', list)
+  }
+  const target = list.find(
+    (item) =>
+      isRecord(item) &&
+      String(item['id'] ?? '')
+        .trim()
+        .toLowerCase() === sourceId,
+  )
+  if (!isRecord(target)) {
+    throw new AdminConfigError(
+      400,
+      tr('api.desktop.source_token_target_missing', { source: sourceId }),
+    )
+  }
+  target['token'] = value
+}
+
+async function patchAdminConfig(
+  config: RuntimeConfig,
+  runtime: AgentRuntime,
+  body: Record<string, unknown>,
+  hooks: AdminConfigHotHooks,
+): Promise<AdminConfigPatchResult> {
   // Keep inherited.admin.token strictly from env/config (not loaded admin_config.json)
   // so sparseAdminOverrides never strips admin.token persisted in admin_config.json.
   const inherited = buildInheritedConfig(config, '')
@@ -908,15 +1024,51 @@ export async function applyAdminConfigPatch(
   }
   const beforeEffective = mergeConfigLayers(inherited, current)
 
+  // A restart is already pending and no model is available to serve it: refuse
+  // further edits until the process has actually been restarted.
+  if (hooks.pendingRestart && runtime.brain.listProviders().length === 0) {
+    throw new AdminConfigError(409, tr('api.admin.already_initialized'))
+  }
+
   const rawChanges: JsonObject = isRecord(body['changes'])
     ? deepClone(body['changes'])
     : !('changes' in body) && !('secrets' in body) && !('clear_overrides' in body)
       ? deepClone(body)
       : {}
+  if (body['secrets'] !== undefined && !isRecord(body['secrets'])) {
+    throw new AdminConfigError(422, tr('api.admin.secrets_invalid'))
+  }
   const secrets: Record<string, unknown> = isRecord(body['secrets']) ? body['secrets'] : {}
+  // Kept verbatim (empty strings included) so every requested path is validated below.
   const clearOverrides: string[] = Array.isArray(body['clear_overrides'])
-    ? body['clear_overrides'].map((v) => String(v)).filter(Boolean)
+    ? body['clear_overrides'].map((v) => String(v))
     : []
+
+  // Secrets are typed `dict[str, str | None]`: anything else is a validation
+  // error, and must never be coerced to "" (which would silently clear it).
+  for (const [secretPath, value] of Object.entries(secrets)) {
+    if (value !== null && typeof value !== 'string') {
+      throw new AdminConfigError(422, tr('api.admin.secret_value_invalid', { path: secretPath }))
+    }
+    const kind = writableSecretKind(secretPath)
+    if (!kind) {
+      throw new AdminConfigError(400, tr('api.admin.secret_not_writable', { path: secretPath }))
+    }
+    if (kind === 'extra_token') {
+      const name = COMMUNICATION_EXTRA_SECRET_RE.exec(secretPath)![1]!
+      if (RESERVED_EXTRA_TOKEN_NAMES.has(name)) {
+        throw new AdminConfigError(400, tr('config.api.token_name_reserved', { name }))
+      }
+    }
+  }
+  for (const clearPath of clearOverrides) {
+    if (!configFieldExists(inherited, clearPath)) {
+      throw new AdminConfigError(
+        400,
+        tr('api.admin.config_field_not_clearable', { path: clearPath }),
+      )
+    }
+  }
 
   const safeChanges = sanitizeIncomingChanges(rawChanges, current)
   let next = deepClone(current)
@@ -940,27 +1092,13 @@ export async function applyAdminConfigPatch(
 
   for (const [secretPath, rawVal] of Object.entries(secrets)) {
     const val = typeof rawVal === 'string' ? rawVal.trim() : ''
-    if (secretPath.startsWith('api.communication_tokens.')) {
+    const kind = writableSecretKind(secretPath)!
+    if (kind === 'extra_token') {
       if (val) setPath(next, secretPath, val)
       else deletePath(next, secretPath)
-    } else if (
-      secretPath.startsWith('desktop_updates.sync_sources.') &&
-      secretPath.endsWith('.token')
-    ) {
-      const match = /^desktop_updates\.sync_sources\.([^.]+)\.token$/i.exec(secretPath)
-      if (match) {
-        const list = getPath(next, 'desktop_updates.sync_sources')
-        if (Array.isArray(list)) {
-          for (const item of list) {
-            if (
-              isRecord(item) &&
-              String(item['id'] ?? '').toLowerCase() === match[1]!.toLowerCase()
-            ) {
-              item['token'] = val
-            }
-          }
-        }
-      }
+    } else if (kind === 'source_token') {
+      const sourceId = SOURCE_TOKEN_SECRET_RE.exec(secretPath)![1]!
+      setDesktopSourceToken(next, beforeEffective, sourceId.toLowerCase(), val)
     } else {
       setPath(next, secretPath, val)
     }
@@ -969,20 +1107,32 @@ export async function applyAdminConfigPatch(
   const desiredEffective = mergeConfigLayers(inherited, next)
   const desiredAgentCheck = isRecord(desiredEffective['agent']) ? desiredEffective['agent'] : {}
   if (typeof desiredAgentCheck['system_prompt_template'] === 'string') {
-    validateSystemPromptTemplate(desiredAgentCheck['system_prompt_template'])
+    try {
+      validateSystemPromptTemplate(desiredAgentCheck['system_prompt_template'])
+    } catch (err) {
+      throw new AdminConfigError(422, err instanceof Error ? err.message : String(err))
+    }
   }
   const desiredMemoryCheck = isRecord(desiredEffective['memory']) ? desiredEffective['memory'] : {}
   if (desiredMemoryCheck['backend'] !== undefined) {
     const backendVal = String(desiredMemoryCheck['backend']).trim()
     if (backendVal !== 'mem0' && backendVal !== 'file') {
-      throw new Error(`Invalid memory.backend: ${backendVal}. Expected "mem0" or "file".`)
+      throw new AdminConfigError(
+        422,
+        `Invalid memory.backend: ${backendVal}. Expected "mem0" or "file".`,
+      )
     }
     desiredMemoryCheck['backend'] = backendVal
   }
-  const sparse = sparseAdminOverrides(next, inherited)
-  writeAdminOverrides(config.admin.configFile, sparse)
 
   const changedPaths = collectChangedPaths(beforeEffective, desiredEffective)
+  // The desktop update upstream is validated whenever this patch touches it, so an
+  // interval, source, or active selection that the sync service cannot honor is
+  // refused before anything is applied or persisted.
+  if ([...changedPaths].some((p) => p === 'desktop_updates' || p.startsWith('desktop_updates.'))) {
+    const issues = validateDesktopUpdatesConfig(desiredEffective['desktop_updates'])
+    if (issues.length > 0) throw new AdminConfigError(422, issues)
+  }
   const appliedNow: string[] = []
   const restartReasons = new Set<string>()
 
@@ -1360,6 +1510,15 @@ export async function applyAdminConfigPatch(
     const bots = isRecord(folded['bots']) ? (folded['bots'] as Record<string, WeComBotEntry>) : {}
     await hooks.wecomManager?.reconfigure(bots)
     appliedNow.push('wecom')
+  }
+
+  // Everything applied cleanly to the running process; persist only now so a
+  // rejected hot-apply never leaves `admin_config.json` ahead of the runtime.
+  const sparse = sparseAdminOverrides(next, inherited)
+  try {
+    writeAdminOverrides(config.admin.configFile, sparse)
+  } catch (err) {
+    throw new AdminConfigError(500, err instanceof Error ? err.message : String(err))
   }
 
   const requiresRestart = [...restartReasons].sort()

@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@coworker/i18n'
 import type { CommunicateRegistration, StreamHub } from './streamHub.js'
 
 export const PRODUCT_NAME = 'CoWorker.Desktop'
@@ -1042,6 +1043,227 @@ export function activeSyncSource(
   if (!cfg.sync_active_source) return null
   const needle = cfg.sync_active_source.toLowerCase()
   return cfg.sync_sources.find((s) => s.id.toLowerCase() === needle) ?? null
+}
+
+/** Bounds shared with Python `DesktopUpdatesConfig` (`ge=300`, `le=7 days`). */
+export const DESKTOP_SYNC_INTERVAL_MIN_SECONDS = 300
+export const DESKTOP_SYNC_INTERVAL_MAX_SECONDS = 7 * 24 * 60 * 60
+export const DESKTOP_SYNC_BYTES_MIN = 1024
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const SOURCE_NAME_MAX_CHARS = 120
+
+/** One pydantic-style validation problem for the `desktop_updates` section. */
+export interface DesktopUpdatesConfigIssue {
+  type: string
+  loc: Array<string | number>
+  msg: string
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value)
+}
+
+function sourceUrlIssue(
+  field: 'api_base_url' | 'base_url',
+  raw: unknown,
+  loc: Array<string | number>,
+): DesktopUpdatesConfigIssue | null {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : ''
+  if (!value) return null
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return {
+      type: 'value_error',
+      loc,
+      msg: tr('api.desktop.source_url_invalid', { field }),
+    }
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    return {
+      type: 'value_error',
+      loc,
+      msg: tr('api.desktop.source_url_invalid', { field }),
+    }
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return {
+      type: 'value_error',
+      loc,
+      msg: tr('api.desktop.source_url_unsafe', { field }),
+    }
+  }
+  return null
+}
+
+/**
+ * Validate an effective `desktop_updates` section the way Python's
+ * `DesktopUpdatesConfig` model does. Used before an admin patch is applied or
+ * persisted so an invalid upstream or interval never reaches the sync service.
+ */
+export function validateDesktopUpdatesConfig(section: unknown): DesktopUpdatesConfigIssue[] {
+  const issues: DesktopUpdatesConfigIssue[] = []
+  if (section === undefined || section === null) return issues
+  if (!isRecord(section)) {
+    return [
+      {
+        type: 'model_type',
+        loc: ['desktop_updates'],
+        msg: tr('api.desktop.section_invalid'),
+      },
+    ]
+  }
+  const root: Array<string | number> = ['desktop_updates']
+  const integerField = (
+    field: 'sync_interval_seconds' | 'sync_max_asset_bytes' | 'sync_max_run_bytes',
+    min: number,
+    max?: number,
+  ): number | null => {
+    const value = section[field]
+    if (value === undefined) return null
+    if (!isInteger(value)) {
+      issues.push({
+        type: 'int_parsing',
+        loc: [...root, field],
+        msg: tr('api.desktop.field_integer_required', { field }),
+      })
+      return null
+    }
+    if (value < min || (max !== undefined && value > max)) {
+      issues.push(
+        field === 'sync_interval_seconds'
+          ? {
+              type: 'greater_than_equal',
+              loc: [...root, field],
+              msg: tr('api.desktop.interval_out_of_range', {
+                min: DESKTOP_SYNC_INTERVAL_MIN_SECONDS,
+                max: DESKTOP_SYNC_INTERVAL_MAX_SECONDS,
+              }),
+            }
+          : {
+              type: 'greater_than_equal',
+              loc: [...root, field],
+              msg: tr('api.desktop.byte_limit_invalid', {
+                field,
+                min: DESKTOP_SYNC_BYTES_MIN,
+              }),
+            },
+      )
+      return null
+    }
+    return value
+  }
+
+  integerField(
+    'sync_interval_seconds',
+    DESKTOP_SYNC_INTERVAL_MIN_SECONDS,
+    DESKTOP_SYNC_INTERVAL_MAX_SECONDS,
+  )
+  const maxAsset = integerField('sync_max_asset_bytes', DESKTOP_SYNC_BYTES_MIN)
+  const maxRun = integerField('sync_max_run_bytes', DESKTOP_SYNC_BYTES_MIN)
+  if (maxAsset !== null && maxRun !== null && maxRun < maxAsset) {
+    issues.push({
+      type: 'value_error',
+      loc: [...root, 'sync_max_run_bytes'],
+      msg: tr('api.desktop.run_limit_too_small'),
+    })
+  }
+
+  const sources = section['sync_sources'] ?? []
+  const sourceIds = new Set<string>()
+  const sourceNames = new Set<string>()
+  if (!Array.isArray(sources)) {
+    issues.push({
+      type: 'list_type',
+      loc: [...root, 'sync_sources'],
+      msg: tr('api.desktop.sources_invalid'),
+    })
+  } else {
+    sources.forEach((raw, index) => {
+      const loc = [...root, 'sync_sources', index]
+      if (!isRecord(raw)) {
+        issues.push({ type: 'model_type', loc, msg: tr('api.desktop.source_invalid') })
+        return
+      }
+      const id = typeof raw['id'] === 'string' ? raw['id'].trim() : ''
+      if (!UUID_RE.test(id)) {
+        issues.push({
+          type: 'uuid_parsing',
+          loc: [...loc, 'id'],
+          msg: tr('api.desktop.source_id_invalid'),
+        })
+      } else if (sourceIds.has(id.toLowerCase())) {
+        issues.push({
+          type: 'value_error',
+          loc: [...root, ''],
+          msg: tr('api.desktop.source_id_duplicate'),
+        })
+      } else {
+        sourceIds.add(id.toLowerCase())
+      }
+      const name = typeof raw['name'] === 'string' ? raw['name'].trim() : ''
+      if (!name || name.length > SOURCE_NAME_MAX_CHARS) {
+        issues.push({
+          type: 'value_error',
+          loc: [...loc, 'name'],
+          msg: tr('api.desktop.source_name_invalid', { max: SOURCE_NAME_MAX_CHARS }),
+        })
+      } else if (sourceNames.has(name.toLowerCase())) {
+        issues.push({
+          type: 'value_error',
+          loc: [...root, ''],
+          msg: tr('api.desktop.source_name_duplicate'),
+        })
+      } else {
+        sourceNames.add(name.toLowerCase())
+      }
+      const type = typeof raw['type'] === 'string' ? raw['type'].trim().toLowerCase() : ''
+      if (type !== 'github' && type !== 'coworker') {
+        issues.push({
+          type: 'literal_error',
+          loc: [...loc, 'type'],
+          msg: tr('api.desktop.source_type_invalid'),
+        })
+      } else if (type === 'github') {
+        const repository =
+          typeof raw['repository'] === 'string'
+            ? raw['repository'].trim().replace(/^\/+|\/+$/g, '')
+            : ''
+        if (repository && !REPOSITORY_RE.test(repository)) {
+          issues.push({
+            type: 'value_error',
+            loc: [...loc, 'repository'],
+            msg: tr('api.desktop.source_repository_invalid'),
+          })
+        }
+        const defaultBase =
+          raw['api_base_url'] === undefined ? 'https://api.github.com' : raw['api_base_url']
+        const issue = sourceUrlIssue('api_base_url', defaultBase, [...loc, 'api_base_url'])
+        if (issue) issues.push(issue)
+      } else {
+        const issue = sourceUrlIssue('base_url', raw['base_url'], [...loc, 'base_url'])
+        if (issue) issues.push(issue)
+      }
+    })
+  }
+
+  const active = section['sync_active_source']
+  if (active !== undefined && active !== null) {
+    const activeId = typeof active === 'string' ? active.trim() : ''
+    if (!activeId || !sourceIds.has(activeId.toLowerCase())) {
+      issues.push({
+        type: 'value_error',
+        loc: [...root, 'sync_active_source'],
+        msg: tr('api.desktop.active_source_missing'),
+      })
+    }
+  }
+  return issues
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function validateHttpUrl(

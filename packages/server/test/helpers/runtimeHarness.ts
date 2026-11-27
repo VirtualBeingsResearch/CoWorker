@@ -19,11 +19,14 @@ import {
   ToolRegistry,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 
 export interface HarnessOptions {
   access?: Record<string, ChannelAccessRule>
   setupMode?: boolean
+  /** Leave the brain without any provider (an instance that cannot serve a restart). */
+  noProviders?: boolean
   tokens?: CommunicationTokenRegistry
   adminToken?: string
   /** OpenAI-compat turn timeout; tests that never answer a turn keep this short. */
@@ -42,7 +45,9 @@ export async function createHarness(options: HarnessOptions = {}) {
   await memory.init()
   const brain = new Brain('mock', 'm1')
   const setupMode = options.setupMode ?? false
-  if (!setupMode) brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+  if (!setupMode && !options.noProviders) {
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+  }
   const identity = new Identity(path.join(tmp, 'identity'))
   const runtime = new AgentRuntime({
     brain,
@@ -61,6 +66,15 @@ export async function createHarness(options: HarnessOptions = {}) {
   channels.register(new StreamChannelAdapter(streamHub, tmp))
   const openaiChannel = new OpenAIChannel({
     timeoutMs: options.openaiTimeoutMs ?? 5_000,
+  })
+  openaiChannel.setInboundHandler((message) => {
+    runtime.enqueue({
+      sender_id: message.participant_id,
+      content: message.content,
+      conversation_id: message.conversation_id,
+      source: 'openai',
+      attachments: message.attachments,
+    })
   })
   channels.register(openaiChannel)
   // A fallback token that is not "explicit": generic REST/WS/SSE endpoints stay open,
@@ -91,6 +105,24 @@ export async function createHarness(options: HarnessOptions = {}) {
 }
 
 export type Harness = Awaited<ReturnType<typeof createHarness>>
+
+/** Wire a harness into the full HTTP app the way production composes it. */
+export function mountApp(
+  harness: Harness,
+  extra: Partial<Parameters<typeof createApp>[0]> = {},
+): ReturnType<typeof createApp> {
+  return createApp({
+    config: harness.config,
+    runtime: harness.runtime,
+    tokens: harness.tokens,
+    streamHub: harness.streamHub,
+    channels: harness.channels,
+    trafficStore: harness.traffic,
+    openaiChannel: harness.openaiChannel,
+    adminToken: harness.adminToken,
+    ...extra,
+  })
+}
 
 /** Wait until `condition` holds, polling briefly; returns the final result. */
 export async function waitFor(condition: () => boolean, timeoutMs = 2_000): Promise<boolean> {
