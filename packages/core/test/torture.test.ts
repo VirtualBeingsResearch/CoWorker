@@ -105,10 +105,10 @@ describe('@coworker/core torture & edge cases', () => {
 
     const [readTool] = createFileTools(work)
     await expect(readTool!.execute({ path: '../work2/secret.txt' }, {})).rejects.toThrow(
-      /escapes workspace root/,
+      tr('tool_result.file.path_outside', { path: '../work2/secret.txt' }),
     )
     await expect(readTool!.execute({ path: path.join(work2, 'secret.txt') }, {})).rejects.toThrow(
-      /escapes workspace root/,
+      tr('tool_result.file.path_outside', { path: path.join(work2, 'secret.txt') }),
     )
   })
 

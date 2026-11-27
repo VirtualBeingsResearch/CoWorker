@@ -55,6 +55,10 @@ grep_header = "Found {{count}} match(es) for '{{pattern}}':"
 grep_output_limit = "(output reached the {{limit}}-character limit; narrow the scope or use a more specific file_pattern)"
 grep_match_limit = "(match limit {{limit}} reached; more may exist)"
 regex_error = "Invalid regular expression: {{error}}"
+path_outside = "Path is outside the workspace and the allowed directories: {{path}}"
+content_not_string = "content must be a string; the write was rejected and the file was left unchanged."
+invalid_argument = "The {{name}} parameter must be a string."
+patch_empty_old = "Patch failed: old_string must not be empty."
 
 [tool_result.system]
 sleep_zero = "sleep(0) will not wait here. Use sleep(N) to specify a duration. Current time: {{time}}."

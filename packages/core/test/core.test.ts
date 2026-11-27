@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tr } from '@coworker/i18n'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore, FileMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
@@ -170,7 +171,8 @@ describe('@coworker/core', () => {
         source: 'rest',
       })
       const reply = await runtime.stepOnce()
-      expect(reply).toContain('Wrote 12 chars')
+      // write_file reports the target through the localized `tool_result.file.written` text.
+      expect(reply).toContain(tr('tool_result.file.written', { path: 'hello.txt' }))
       runtime.close()
 
       // Reload ShortTermMemory from disk and confirm messages survived restart
