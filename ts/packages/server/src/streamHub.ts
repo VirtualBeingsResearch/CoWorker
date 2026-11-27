@@ -29,6 +29,7 @@ export interface StreamOutboundPayload {
  */
 export class StreamHub {
   private readonly connections = new Map<string, WebSocket>()
+  private readonly sseConnections = new Map<string, Set<(payload: StreamOutboundPayload) => void>>()
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
   private wss: WebSocketServer | null = null
 
@@ -92,6 +93,34 @@ export class StreamHub {
     })
   }
 
+  registerSse(
+    participantId: string,
+    listener: (payload: StreamOutboundPayload) => void,
+  ): () => void {
+    let set = this.sseConnections.get(participantId)
+    if (!set) {
+      set = new Set()
+      this.sseConnections.set(participantId, set)
+    }
+    set.add(listener)
+    let removed = false
+    return () => {
+      if (removed) return
+      removed = true
+      const current = this.sseConnections.get(participantId)
+      if (!current) return
+      current.delete(listener)
+      if (current.size === 0) {
+        this.sseConnections.delete(participantId)
+      }
+    }
+  }
+
+  hasWebsocket(participantId: string): boolean {
+    const ws = this.connections.get(participantId)
+    return Boolean(ws && ws.readyState === WebSocket.OPEN)
+  }
+
   recordReceived(participantId: string): void {
     const cur = this.activity.get(participantId) ?? { sent: null, received: null }
     cur.received = new Date().toISOString()
@@ -103,7 +132,7 @@ export class StreamHub {
   }
 
   connectedParticipants(): string[] {
-    return [...this.connections.keys()]
+    return [...new Set([...this.connections.keys(), ...this.sseConnections.keys()])]
   }
 
   send(
@@ -111,18 +140,38 @@ export class StreamHub {
     payload: Omit<StreamOutboundPayload, 'participant_id' | 'timestamp'>,
   ): boolean {
     const ws = this.connections.get(participantId)
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    const sseListeners = this.sseConnections.get(participantId)
+    const hasWs = Boolean(ws && ws.readyState === WebSocket.OPEN)
+    const hasSse = Boolean(sseListeners && sseListeners.size > 0)
+    if (!hasWs && !hasSse) return false
+
     const now = new Date().toISOString()
     const envelope: StreamOutboundPayload = {
       ...payload,
       participant_id: participantId,
       timestamp: now,
     }
-    ws.send(JSON.stringify(envelope))
-    const cur = this.activity.get(participantId) ?? { sent: null, received: null }
-    cur.sent = now
-    this.activity.set(participantId, cur)
-    return true
+    let delivered = false
+    if (hasWs && ws) {
+      ws.send(JSON.stringify(envelope))
+      delivered = true
+    }
+    if (sseListeners) {
+      for (const listener of [...sseListeners]) {
+        try {
+          listener(envelope)
+          delivered = true
+        } catch {
+          // Ignore broken SSE subscriber during teardown
+        }
+      }
+    }
+    if (delivered) {
+      const cur = this.activity.get(participantId) ?? { sent: null, received: null }
+      cur.sent = now
+      this.activity.set(participantId, cur)
+    }
+    return delivered
   }
 
   closeAll(): void {
@@ -134,6 +183,7 @@ export class StreamHub {
       }
     }
     this.connections.clear()
+    this.sseConnections.clear()
     this.wss?.close()
     this.wss = null
   }
@@ -141,7 +191,7 @@ export class StreamHub {
 
 /**
  * Fallback `ChannelAdapter` backed by `StreamHub`, preserving `conversation_id`,
- * `attachments`, and `extra` over the WebSocket wire envelope.
+ * `attachments`, and `extra` over the WebSocket/SSE wire envelope.
  */
 export class StreamChannelAdapter implements ChannelAdapter {
   readonly name = 'stream'
@@ -168,7 +218,7 @@ export class StreamChannelAdapter implements ChannelAdapter {
       return {
         participant_id: pid,
         channel: this.name,
-        kind: 'websocket',
+        kind: this.hub.hasWebsocket(pid) ? 'websocket' : 'sse',
         active: true,
         last_sent_at: act.sent,
         last_received_at: act.received,

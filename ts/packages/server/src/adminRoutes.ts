@@ -36,6 +36,7 @@ import {
   completedBubbleSummaries,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   deepMerge,
+  effectiveCommunicationToken,
   estimateMessageTokens,
   extractBearerToken,
   fetchProviderRemoteModelsDetailed,
@@ -45,7 +46,10 @@ import {
   loadAdminOverrides,
   loadIdentityDocument,
   loadMarkdownAsset,
+  localDateKey,
   MarkdownAssetLoader,
+  parseModelCapabilities,
+  parseUsageDateKey,
   readBubbleLog,
   RelayClient,
   RelayConnectionError,
@@ -89,6 +93,19 @@ const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
 const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
 const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
 const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+const EXTRA_TOKEN_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/
+const RESERVED_EXTRA_TOKEN_NAMES = new Set(['api', 'control'])
+const ADMIN_PREVIEW_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+const BOOTSTRAP_MANAGED_PATHS = new Set([
+  'admin.token',
+  'admin.config_file',
+  'desktop_updates.admin_token',
+  'llm.default_provider',
+  'llm.default_model',
+  'llm.managed_providers',
+  'llm.providers_file',
+  'llm.runtime_config_file',
+])
 const BACKUP_PREFIX = 'emergency_backup_'
 const MAX_CONTENT_FILE_BYTES = 512 * 1024
 const EDITABLE_CONTENT_SUFFIXES = new Set([
@@ -289,14 +306,101 @@ function serverTimezone(): string {
   }
 }
 
+function sanitizeAdminMessageContent(content: unknown, messageIndex?: number): unknown {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return String(content ?? '')
+  const safe: unknown[] = []
+  for (let blockIndex = 0; blockIndex < content.length; blockIndex += 1) {
+    const block = content[blockIndex]
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      safe.push(String(block))
+      continue
+    }
+    const rec = block as Record<string, unknown>
+    const blockType = String(rec['type'] || 'unknown')
+    if (blockType === 'text' || blockType === 'input_text' || blockType === 'output_text') {
+      safe.push({ type: blockType, text: String(rec['text'] ?? '') })
+      continue
+    }
+    const item: Record<string, unknown> = {}
+    for (const key of ['type', 'media_type', 'filename', 'name']) {
+      if (key in rec && rec[key] !== undefined) {
+        item[key] = rec[key]
+      }
+    }
+    if (Object.keys(item).length === 0) item['type'] = blockType
+
+    const source = rec['source']
+    if (
+      blockType === 'image' &&
+      source &&
+      typeof source === 'object' &&
+      !Array.isArray(source)
+    ) {
+      const srcRec = source as Record<string, unknown>
+      const mediaType = String(srcRec['media_type'] ?? '')
+      if (ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType)) {
+        item['media_type'] = mediaType
+      }
+      const filename = String(rec['_filename'] ?? item['filename'] ?? '')
+      if (filename) {
+        item['filename'] = filename
+      }
+      if (
+        messageIndex !== undefined &&
+        srcRec['type'] === 'base64' &&
+        typeof srcRec['data'] === 'string' &&
+        srcRec['data'].length > 0 &&
+        ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType)
+      ) {
+        item['preview_url'] =
+          `/api/admin/memory/short-term/messages/${messageIndex}/content/${blockIndex}`
+      }
+    }
+    safe.push(item)
+  }
+  return safe
+}
+
+function findBootstrapManagedPath(
+  configuration: Record<string, unknown>,
+  secrets: Record<string, unknown>,
+): string | null {
+  for (const [group, section] of Object.entries(configuration)) {
+    if (BOOTSTRAP_MANAGED_PATHS.has(group)) return group
+    if (section && typeof section === 'object' && !Array.isArray(section)) {
+      for (const field of Object.keys(section as Record<string, unknown>)) {
+        const dotPath = `${group}.${field}`
+        if (
+          BOOTSTRAP_MANAGED_PATHS.has(dotPath) ||
+          (group === 'llm' && (field.endsWith('_api_key') || field.endsWith('_base_url')))
+        ) {
+          return dotPath
+        }
+      }
+    }
+  }
+  for (const dotPath of Object.keys(secrets)) {
+    if (
+      BOOTSTRAP_MANAGED_PATHS.has(dotPath) ||
+      /^llm\.[^.]*(_api_key|_base_url)$/.test(dotPath)
+    ) {
+      return dotPath
+    }
+  }
+  return null
+}
+
 function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, unknown>> {
   const all = runtime.shortTerm.all()
-  const toolResults = new Map<string, unknown>()
+  const toolResults = new Map<string, { index: number; content: unknown }>()
   const pairedIds = new Set<string>()
 
-  for (const msg of all) {
+  for (let i = 0; i < all.length; i += 1) {
+    const msg = all[i]
+    if (!msg) continue
     if (msg.role === 'tool' && msg.tool_call_id) {
-      toolResults.set(msg.tool_call_id, msg.content)
+      toolResults.set(msg.tool_call_id, { index: i, content: msg.content })
     }
     if (msg.tool_calls) {
       for (const tc of msg.tool_calls) {
@@ -333,8 +437,9 @@ function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, un
         name: String(fn['name'] ?? call['name'] ?? 'unknown'),
         arguments: parsedArgs,
       }
-      if (callId && toolResults.has(callId)) {
-        item['result'] = toolResults.get(callId)
+      const toolRes = callId ? toolResults.get(callId) : undefined
+      if (toolRes) {
+        item['result'] = sanitizeAdminMessageContent(toolRes.content, toolRes.index)
       }
       return item
     })
@@ -342,7 +447,7 @@ function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, un
     out.push({
       index,
       role: msg.role,
-      content: msg.content,
+      content: sanitizeAdminMessageContent(msg.content, index),
       timestamp: msg.timestamp ?? new Date().toISOString(),
       tool_calls: formattedCalls,
       recalled_memory_ids: msg.recalled_memory_ids ?? [],
@@ -477,9 +582,16 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
     cached_tokens: cachedTokens,
     reasoning_tokens: reasoningTokens,
     content_output_tokens: Math.max(0, outputTokens - reasoningTokens),
+    reasoning_tracked_calls: 0,
+    reasoning_tracking_coverage: null,
+    reasoning_output_share: null,
     total_tokens: totalTokens,
     avg_tokens_per_call: llmCalls > 0 ? Math.round(totalTokens / llmCalls) : null,
+    avg_reasoning_tokens_per_call: null,
     cache_rate: inputTokens > 0 ? cachedTokens / inputTokens : null,
+    thinking_calls: 0,
+    thinking_seconds: 0,
+    avg_thinking_seconds: null,
   }
 
   const win = applyPricingToWindow(
@@ -494,6 +606,42 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
       tool_errors: toolErrors,
       tool_incomplete: 0,
       tool_success_rate: toolCalls > 0 ? toolSuccesses / toolCalls : null,
+      skill_load_attempts: 0,
+      skill_load_successes: 0,
+      skill_load_errors: 0,
+      skill_load_incomplete: 0,
+      automatic_skill_loads: 0,
+      bubble_runs: 0,
+      bubble_done: 0,
+      bubble_errors: 0,
+      bubble_timeouts: 0,
+      bubble_cancelled: 0,
+      bubble_cycles: 0,
+      bubble_elapsed_seconds: 0,
+      avg_bubble_cycles: null,
+      avg_bubble_seconds: null,
+      bubble_resumes: 0,
+      bubble_max_cycles_reached: 0,
+      memory_compressions: 0,
+      messages_compressed: 0,
+      memory_compression_duration_ms: 0,
+      avg_memory_compression_duration_ms: null,
+      memory_compression_summary_calls: 0,
+      memory_compression_summary_tracked_calls: 0,
+      memory_compression_summary_untracked_calls: 0,
+      memory_compression_summary_tracking_coverage: null,
+      memory_compression_input_tokens: 0,
+      memory_compression_output_tokens: 0,
+      memory_compression_reasoning_tokens: 0,
+      memory_compression_content_output_tokens: 0,
+      memory_compression_reasoning_compressions: 0,
+      memory_compression_reasoning_coverage: null,
+      memory_compression_cached_tokens: 0,
+      memory_compression_total_tokens: 0,
+      avg_memory_compression_content_tokens: null,
+      avg_memory_compression_reasoning_tokens: null,
+      memory_compression_triggers: { automatic: 0, admin: 0, tool: 0, other: 0 },
+      last_memory_compression_at: null,
       by_model: llmCalls > 0 ? { [model]: modelStats } : {},
       by_provider_model:
         llmCalls > 0
@@ -517,7 +665,12 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
 
   return {
     window: win,
-    daily: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    daily: [...byDate.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({
+        ...d,
+        by_scope: { main: { ...d } },
+      })),
   }
 }
 
@@ -618,17 +771,25 @@ export function createAdminRouter(options: {
         thinking_effort: snap.thinking_effort,
       },
       thinking_effort: snap.thinking_effort,
-      summary: snap.summary,
+      summary: {
+        provider: snap.summary.provider ?? '',
+        model: snap.summary.model ?? '',
+        thinking: Boolean(snap.summary.thinking),
+        thinking_effort: snap.summary.thinking_effort ?? '',
+      },
       fallbacks: snap.fallbacks,
       vision: {
-        ...snap.vision,
+        provider: snap.vision.provider ?? '',
+        model: snap.vision.model ?? '',
+        thinking: Boolean(snap.vision.thinking),
+        thinking_effort: snap.vision.thinking_effort ?? '',
         enabled: Boolean(snap.vision.provider && snap.vision.model),
       },
       mem0: {
         backend: effBackend,
-        provider: memExtract.provider || snap.provider || null,
-        model: memExtract.model || snap.model || null,
-        thinking: memExtract.thinking,
+        provider: memExtract.provider ?? '',
+        model: memExtract.model ?? '',
+        thinking: Boolean(memExtract.thinking),
       },
     }
   }
@@ -867,7 +1028,9 @@ export function createAdminRouter(options: {
   })
 
   app.get('/bootstrap', (c) => {
-    const overrides = loadAdminOverrides(config.dataDir)
+    const configSnap = buildAdminConfigSnapshot(config, runtime, adminToken, {
+      pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
+    })
     return c.json({
       required: runtime.state.setup_mode,
       setup_required: runtime.state.setup_mode,
@@ -887,11 +1050,146 @@ export function createAdminRouter(options: {
         models: item.models,
       })),
       defaults: {
-        configuration: overrides,
-        secret_status: {},
+        configuration: configSnap['config'] ?? {},
+        secret_status: configSnap['secret_status'] ?? {},
       },
       migration_preflight: runMigrationPreflight({ dataDir: config.dataDir }),
     })
+  })
+
+  app.post('/bootstrap', async (c) => {
+    if (
+      (!runtime.state.setup_mode && runtime.brain.listProviders().length > 0) ||
+      pendingRestartReasons.has('bootstrap')
+    ) {
+      return c.json({ detail: tr('api.admin.already_initialized') }, 409)
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      provider_type?: unknown
+      model?: unknown
+      api_key?: unknown
+      base_url?: unknown
+      coworker_name?: unknown
+      reconnect_proof?: unknown
+      model_capabilities?: unknown
+      configuration?: unknown
+      secrets?: unknown
+    } | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: 'Expected JSON object' }, 422)
+    }
+    const providerType = typeof body.provider_type === 'string' ? body.provider_type.trim() : ''
+    const model = typeof body.model === 'string' ? body.model.trim() : ''
+    const apiKey = typeof body.api_key === 'string' ? body.api_key.trim() : ''
+    const baseUrl = typeof body.base_url === 'string' ? body.base_url.trim() : ''
+    const coworkerName = typeof body.coworker_name === 'string' ? body.coworker_name.trim() : ''
+    if (!providerType) {
+      return c.json({ detail: 'provider_type is required' }, 422)
+    }
+    if (!model) {
+      return c.json({ detail: tr('api.admin.model_required') }, 422)
+    }
+    if (!apiKey) {
+      return c.json({ detail: tr('api.admin.api_key_required') }, 422)
+    }
+    const rawCaps =
+      body.model_capabilities && typeof body.model_capabilities === 'object' && !Array.isArray(body.model_capabilities)
+        ? (body.model_capabilities as Record<string, unknown>)
+        : null
+    if (rawCaps && rawCaps['tools'] === false) {
+      return c.json(
+        { detail: tr('api.admin.unsupported_tool_model', { model, provider: providerType }) },
+        422,
+      )
+    }
+    const configuration =
+      body.configuration && typeof body.configuration === 'object' && !Array.isArray(body.configuration)
+        ? (body.configuration as Record<string, unknown>)
+        : {}
+    const secrets =
+      body.secrets && typeof body.secrets === 'object' && !Array.isArray(body.secrets)
+        ? (body.secrets as Record<string, unknown>)
+        : {}
+    const managedPath = findBootstrapManagedPath(configuration, secrets)
+    if (managedPath) {
+      return c.json(
+        { detail: tr('api.admin.bootstrap_field_managed', { path: managedPath }) },
+        422,
+      )
+    }
+    const existingLlm =
+      configuration['llm'] && typeof configuration['llm'] === 'object' && !Array.isArray(configuration['llm'])
+        ? (configuration['llm'] as Record<string, unknown>)
+        : {}
+    const declaredCapabilities = rawCaps
+      ? parseModelCapabilities([{ model, ...rawCaps }])
+      : []
+    const mergedChanges: Record<string, unknown> = {
+      ...configuration,
+      llm: {
+        ...existingLlm,
+        default_provider: providerType,
+        default_model: model,
+        managed_providers: [
+          {
+            name: providerType,
+            type: providerType,
+            api_key: apiKey,
+            base_url: baseUrl,
+            default_model: model,
+            model_capabilities: declaredCapabilities,
+          },
+        ],
+      },
+    }
+    try {
+      await applyAdminConfigPatch(
+        config,
+        runtime,
+        { changes: mergedChanges, secrets },
+        {
+          adminToken,
+          tokens,
+          channels,
+          bubbles,
+          progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
+          telegramManager,
+          wecomManager,
+          onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
+          onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
+          onWebSearchChange: options.onWebSearchChange,
+          onBubbleThinkingChange: options.onBubbleThinkingChange,
+          onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
+        },
+      )
+      if (coworkerName) {
+        const agentCfg =
+          configuration['agent'] && typeof configuration['agent'] === 'object' && !Array.isArray(configuration['agent'])
+            ? (configuration['agent'] as Record<string, unknown>)
+            : {}
+        const nextIdentityDir =
+          typeof agentCfg['identity_dir'] === 'string' && agentCfg['identity_dir'].trim()
+            ? agentCfg['identity_dir'].trim()
+            : identityDir
+        const ident = new Identity(nextIdentityDir)
+        ident.load()
+        ident.update({ name: coworkerName })
+        if (path.resolve(nextIdentityDir) === path.resolve(identityDir)) {
+          runtime.identity.name = ident.name
+        }
+      }
+      pendingRestartReasons.add('bootstrap')
+      audit(c, 'bootstrap.complete', `${providerType}/${model}`)
+      const timer = setTimeout(() => {
+        runtime.requestRestart()
+      }, 500)
+      timer.unref?.()
+      return c.json({ accepted: true, restarting: true }, 202)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      audit(c, 'bootstrap.complete', `${providerType}/${model}`, 'failed', msg)
+      return c.json({ detail: msg }, 422)
+    }
   })
 
   app.get('/overview', async (c) => {
@@ -932,8 +1230,32 @@ export function createAdminRouter(options: {
   })
 
   app.get('/usage', (c) => {
+    const rawStart = c.req.query('start_date')?.trim() ?? ''
+    const rawEnd = c.req.query('end_date')?.trim() ?? ''
+    let startDate: string | null = null
+    let endDate: string | null = null
+    if (rawStart || rawEnd) {
+      const parsedStart = parseUsageDateKey(rawStart || rawEnd)
+      const parsedEnd = parseUsageDateKey(rawEnd || rawStart)
+      if (!parsedStart || !parsedEnd || parsedStart > parsedEnd) {
+        return c.json({ detail: tr('api.admin.invalid_usage_date_range') }, 422)
+      }
+      startDate = parsedStart
+      endDate = parsedEnd
+    }
+
     if (runtime.usageStats) {
-      return c.json(runtime.usageStats.snapshot())
+      try {
+        return c.json(
+          runtime.usageStats.report({
+            startDate,
+            endDate,
+            modelPrices: config.llm.modelPrices,
+          }),
+        )
+      } catch {
+        return c.json({ detail: tr('api.admin.invalid_usage_date_range') }, 422)
+      }
     }
     const { window: liveWindow, daily } = buildLiveUsageWindow(runtime, config.llm.modelPrices)
     const zeroWindow = {
@@ -949,13 +1271,61 @@ export function createAdminRouter(options: {
       cached_tokens: 0,
       reasoning_tokens: 0,
       content_output_tokens: 0,
+      reasoning_tracked_calls: 0,
+      reasoning_tracking_coverage: null,
+      reasoning_output_share: null,
       total_tokens: 0,
+      avg_tokens_per_call: null,
+      avg_reasoning_tokens_per_call: null,
+      cache_rate: null,
+      thinking_calls: 0,
+      thinking_seconds: 0,
+      avg_thinking_seconds: null,
       estimated_costs: {},
+      priced_tokens: 0,
+      unpriced_tokens: 0,
+      pricing_coverage: null,
       tool_calls: 0,
       tool_successes: 0,
       tool_errors: 0,
       tool_incomplete: 0,
       tool_success_rate: null,
+      skill_load_attempts: 0,
+      skill_load_successes: 0,
+      skill_load_errors: 0,
+      skill_load_incomplete: 0,
+      automatic_skill_loads: 0,
+      bubble_runs: 0,
+      bubble_done: 0,
+      bubble_errors: 0,
+      bubble_timeouts: 0,
+      bubble_cancelled: 0,
+      bubble_cycles: 0,
+      bubble_elapsed_seconds: 0,
+      avg_bubble_cycles: null,
+      avg_bubble_seconds: null,
+      bubble_resumes: 0,
+      bubble_max_cycles_reached: 0,
+      memory_compressions: 0,
+      messages_compressed: 0,
+      memory_compression_duration_ms: 0,
+      avg_memory_compression_duration_ms: null,
+      memory_compression_summary_calls: 0,
+      memory_compression_summary_tracked_calls: 0,
+      memory_compression_summary_untracked_calls: 0,
+      memory_compression_summary_tracking_coverage: null,
+      memory_compression_input_tokens: 0,
+      memory_compression_output_tokens: 0,
+      memory_compression_reasoning_tokens: 0,
+      memory_compression_content_output_tokens: 0,
+      memory_compression_reasoning_compressions: 0,
+      memory_compression_reasoning_coverage: null,
+      memory_compression_cached_tokens: 0,
+      memory_compression_total_tokens: 0,
+      avg_memory_compression_content_tokens: null,
+      avg_memory_compression_reasoning_tokens: null,
+      memory_compression_triggers: { automatic: 0, admin: 0, tool: 0, other: 0 },
+      last_memory_compression_at: null,
       by_model: {},
       by_provider_model: {},
       tools: {},
@@ -975,9 +1345,22 @@ export function createAdminRouter(options: {
       },
       daily,
       today_intraday: [],
+      ...(startDate && endDate
+        ? {
+            selected_range: {
+              start_date: startDate,
+              end_date: endDate,
+              previous_start_date: null,
+              previous_end_date: null,
+              stats: liveWindow,
+              previous: zeroWindow,
+              daily,
+            },
+          }
+        : {}),
       generated_at: new Date().toISOString(),
-      tracking_since: startedAt,
-      compression_tracking_since: null,
+      tracking_since: localDateKey(new Date(startedAt)),
+      compression_tracking_since: localDateKey(),
     })
   })
 
@@ -1030,6 +1413,47 @@ export function createAdminRouter(options: {
         pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
       }),
     )
+  })
+
+  app.get('/communication-token', (c) => {
+    audit(c, 'communication_token.read', 'admin')
+    const desktopToken = (process.env['DESKTOP_UPDATES__ADMIN_TOKEN'] ?? '').trim()
+    const explicit = tokens.isExplicit || Boolean(config.api.communicationToken.trim())
+    const primaryComm = tokens.primary || config.api.communicationToken.trim()
+    const resolvedToken = explicit
+      ? primaryComm
+      : effectiveCommunicationToken(primaryComm, adminToken || config.admin.token, desktopToken)
+    let source = ''
+    if (explicit && primaryComm) source = 'api.communication_token'
+    else if (adminToken || config.admin.token.trim()) source = 'admin.token'
+    else if (desktopToken) source = 'desktop_updates.admin_token'
+    c.header('Cache-Control', 'no-store')
+    return c.json({
+      communication_token: resolvedToken,
+      source,
+      explicit,
+    })
+  })
+
+  app.get('/communication-tokens/:name', (c) => {
+    const rawName = c.req.param('name').trim()
+    if (!EXTRA_TOKEN_NAME_RE.test(rawName) || RESERVED_EXTRA_TOKEN_NAMES.has(rawName)) {
+      return c.json({ detail: `Invalid communication token name: ${rawName}` }, 400)
+    }
+    audit(c, 'communication_token.read', `api.communication_tokens.${rawName}`)
+    const token =
+      tokens.getExtraToken(rawName) ||
+      config.api.extraCommunicationTokens[rawName]?.trim() ||
+      ''
+    if (!token) {
+      return c.json({ detail: tr('api.admin.extra_token_missing', { name: rawName }) }, 404)
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json({
+      name: rawName,
+      communication_token: token,
+      participant_id: `openai:${rawName}`,
+    })
   })
 
   app.patch('/config', async (c) => {
@@ -1385,12 +1809,18 @@ export function createAdminRouter(options: {
       trigger: 'admin',
     })
     if (compressed > 0) {
+      const durationMs = Date.now() - startedAt
       runtime.interactionLog?.logMemoryCompression({
         trigger: 'admin',
         mode: 'full',
         storage: runtime.shortTerm.treeEnabled ? 'tree' : 'legacy',
         messages_compressed: compressed,
-        duration_ms: Date.now() - startedAt,
+        duration_ms: durationMs,
+      })
+      runtime.usageStats?.recordCompression({
+        trigger: 'admin',
+        messagesCompressed: compressed,
+        durationMs,
       })
     }
     audit(c, 'memory.compress', 'short_term', 'ok', `compressed=${compressed}`)
@@ -1479,6 +1909,61 @@ export function createAdminRouter(options: {
   app.get('/memory/short-term/messages', (c) => {
     const msgs = formatShortTermMessages(runtime)
     return c.json({ messages: msgs, total: msgs.length })
+  })
+
+  app.get('/memory/short-term/messages/:message_index/content/:block_index', (c) => {
+    const missing = tr('api.admin.image_preview_missing')
+    const rawMsgIdx = c.req.param('message_index')
+    const rawBlockIdx = c.req.param('block_index')
+    if (!/^\d+$/.test(rawMsgIdx) || !/^\d+$/.test(rawBlockIdx)) {
+      return c.json({ detail: missing }, 404)
+    }
+    const msgIdx = Number.parseInt(rawMsgIdx, 10)
+    const blockIdx = Number.parseInt(rawBlockIdx, 10)
+    const msgs = runtime.shortTerm.all()
+    if (msgIdx < 0 || msgIdx >= msgs.length) {
+      return c.json({ detail: missing }, 404)
+    }
+    const content = msgs[msgIdx]?.content
+    if (!Array.isArray(content) || blockIdx < 0 || blockIdx >= content.length) {
+      return c.json({ detail: missing }, 404)
+    }
+    const block = content[blockIdx]
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      return c.json({ detail: missing }, 404)
+    }
+    const rec = block as Record<string, unknown>
+    if (rec['type'] !== 'image') {
+      return c.json({ detail: missing }, 404)
+    }
+    const source = rec['source']
+    if (!source || typeof source !== 'object' || Array.isArray(source)) {
+      return c.json({ detail: missing }, 404)
+    }
+    const srcRec = source as Record<string, unknown>
+    const mediaType = String(srcRec['media_type'] ?? '')
+    const encoded = srcRec['data']
+    if (
+      srcRec['type'] !== 'base64' ||
+      !ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType) ||
+      typeof encoded !== 'string' ||
+      !encoded.trim() ||
+      !/^[A-Za-z0-9+/=\s]+$/.test(encoded)
+    ) {
+      return c.json({ detail: missing }, 404)
+    }
+    const bytes = Buffer.from(encoded, 'base64')
+    if (bytes.byteLength === 0) {
+      return c.json({ detail: missing }, 404)
+    }
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'content-type': mediaType,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    })
   })
 
   app.get('/alarms', (c) => {

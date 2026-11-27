@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -23,6 +23,7 @@ import {
   type AlarmStore,
   type BubbleManager,
   CommunicationTokenRegistry,
+  Identity,
   type IncomingAttachment,
   InteractionLogStore,
   type RelayClient,
@@ -124,6 +125,7 @@ export function createApp(options: ServerAppOptions): Hono {
   const streamHub = options.streamHub ?? new StreamHub()
   const trafficStore = options.trafficStore ?? options.channels?.traffic
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
+  const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
   const interactionLogStore = options.interactionLogStore ?? new InteractionLogStore(logsDir)
   const eventCollector = options.eventCollector ?? new RuntimeEventCollector(interactionLogStore)
   const app = new Hono()
@@ -211,6 +213,10 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
+    const ident = new Identity(identityDir)
+    ident.load()
+    const displayName = (ident.name || runtime.identity.name || '').trim() || undefined
+    const usageSnap = runtime.usageStats ? runtime.usageStats.snapshot() : undefined
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
@@ -233,8 +239,10 @@ export function createApp(options: ServerAppOptions): Hono {
         setup_mode: s.setup_mode,
         communication_token_configured: true,
         authenticated: true,
+        ...(displayName ? { identity: { name: displayName } } : {}),
         providers: runtime.brain.listProviders(),
         model_config: modelConfigPayload(),
+        ...(usageSnap ? { usage_stats: usageSnap } : {}),
       })
     }
 
@@ -245,8 +253,10 @@ export function createApp(options: ServerAppOptions): Hono {
       model: s.current_model,
       cycle_count: s.cycle_count,
       setup_mode: s.setup_mode,
+      ...(displayName ? { identity: { name: displayName } } : {}),
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
+      ...(usageSnap ? { usage_stats: usageSnap } : {}),
     })
   })
 
@@ -255,9 +265,28 @@ export function createApp(options: ServerAppOptions): Hono {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     }
+    const ident = new Identity(identityDir)
+    ident.load()
+    const readmePath = path.join(identityDir, 'profile.md')
+    let readme: string | null = null
+    if (existsSync(readmePath)) {
+      try {
+        readme = readFileSync(readmePath, 'utf8').trim() || null
+      } catch {
+        readme = null
+      }
+    }
+    const earliestLogTs =
+      interactionLogStore.earliestTimestamp() ?? runtime.shortTerm.earliestTimestamp
+    const resolvedName = (ident.name || runtime.identity.name || '').trim() || null
     return c.json({
-      name: runtime.identity.name,
+      name: resolvedName,
+      is_initialized: ident.isInitialized || Boolean(runtime.identity.name?.trim()),
+      personality: ident.personality || null,
+      current_location: ident.currentLocation || null,
+      earliest_log_ts: earliestLogTs,
       earliest_memory_at: runtime.shortTerm.earliestTimestamp,
+      readme,
     })
   })
 
@@ -424,6 +453,92 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
+  app.get('/sse/:participant_id', (c) => {
+    let participantId = ''
+    try {
+      participantId = decodeURIComponent(c.req.param('participant_id')).trim()
+    } catch {
+      return c.json({ detail: 'Invalid participant_id' }, 400)
+    }
+    if (!participantId) {
+      return c.json({ detail: 'participant_id is required' }, 400)
+    }
+    if (
+      tokens.isExplicit ||
+      participantId.startsWith('coworker-desktop:') ||
+      Boolean(c.req.header('x-coworker-relay'))
+    ) {
+      const headerAuth = c.req.header('authorization')
+      const queryToken = c.req.query('token')?.trim()
+      const effectiveAuth = headerAuth || (queryToken ? `Bearer ${queryToken}` : undefined)
+      const auth = requireCommunicationAuth(effectiveAuth)
+      if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    }
+
+    const encoder = new TextEncoder()
+    let cleanup = () => {}
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false
+        let pingTimer: NodeJS.Timeout | null = null
+        let unsubscribe = () => {}
+
+        const safeEnqueue = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            cleanup()
+          }
+        }
+
+        cleanup = () => {
+          if (closed) return
+          closed = true
+          if (pingTimer) {
+            clearInterval(pingTimer)
+            pingTimer = null
+          }
+          unsubscribe()
+          c.req.raw.signal?.removeEventListener('abort', cleanup)
+          try {
+            controller.close()
+          } catch {
+            // Already closed
+          }
+        }
+
+        unsubscribe = streamHub.registerSse(participantId, (payload) => {
+          const eventPayload = {
+            ...payload,
+            message: payload.content ?? '',
+          }
+          safeEnqueue(`data: ${JSON.stringify(eventPayload)}\n\n`)
+        })
+        c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
+
+        safeEnqueue(': connected\n\n')
+        pingTimer = setInterval(() => {
+          safeEnqueue(': ping\n\n')
+        }, 25_000)
+        pingTimer.unref?.()
+      },
+      cancel() {
+        cleanup()
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    })
+  })
+
   app.get('/logs/stream', (c) => {
     if (tokens.isExplicit) {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
@@ -516,19 +631,17 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/api/desktop-updates/releases', (c) => {
-    return c.json({ releases: [], latest: null })
+    return c.json({ latest_version: null, latest: null, releases: [] })
   })
 
   app.get('/api/desktop-updates/statistics', (c) => {
     return c.json({
       latest_version: null,
-      total_registered: 0,
-      online_count: 0,
-      up_to_date_count: 0,
-      outdated_count: 0,
-      unknown_count: 0,
+      total_desktops: 0,
+      active_desktops: 0,
+      outdated_desktops: 0,
+      unknown_version_desktops: 0,
       versions: [],
-      clients: [],
     })
   })
 

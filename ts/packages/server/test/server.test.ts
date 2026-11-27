@@ -1881,4 +1881,361 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const body = (await res.json()) as { status: { startup_reason: string } }
     expect(body.status.startup_reason).toBe('restart')
   })
+
+  it('aligns /profile, /status usage_stats, /sse/:id, /api/desktop-updates/*, communication tokens, model follow-main defaults, image preview, usage ranges, and POST /bootstrap', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-web-parity-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const idDir = path.join(tmp, 'identity')
+    mkdirSync(idDir, { recursive: true })
+    writeFileSync(path.join(idDir, 'name.txt'), 'Lumen', 'utf8')
+    writeFileSync(path.join(idDir, 'current_location.txt'), 'Taipei', 'utf8')
+    writeFileSync(path.join(idDir, 'profile.md'), 'I am Lumen.', 'utf8')
+    const logsDir = path.join(tmp, 'logs')
+    const ilog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+    ilog.logMessageIn({ participant_id: 'u1', content: 'hi', source: 'rest' })
+
+    const cfg = loadConfig({
+      COWORKER_DATA_DIR: tmp,
+      COWORKER_PROFILE: 'desktop',
+      ADMIN__CONFIG_FILE: path.join(tmp, 'admin_config.json'),
+    })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const usageStats = new UsageStatsStore(':memory:')
+    usageStats.recordLlmCall({
+      scope: 'main',
+      provider: 'mock',
+      model: 'm1',
+      usage: { input_tokens: 100, output_tokens: 40, cached_tokens: 20, reasoning_tokens: 10 },
+      durationMs: 1200,
+    })
+    usageStats.recordToolCall({ toolName: 'get_skill', isError: false, scope: 'main' })
+    usageStats.recordSkillLoad({ skillName: 'web-check', mode: 'explicit', isError: false, scope: 'main' })
+    usageStats.recordBubbleOutcome({
+      scope: 'bubble',
+      status: 'done',
+      cycles: 2,
+      elapsedSeconds: 3.5,
+      resumed: false,
+      maxCyclesReached: false,
+    })
+    usageStats.recordCompression({
+      trigger: 'admin',
+      messagesCompressed: 8,
+      durationMs: 450,
+    })
+
+    const ident = new Identity(idDir)
+    ident.load()
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      identity: ident,
+      systemPromptBuilder: new SystemPromptBuilder({ identity: ident }),
+      usageStats,
+      idleSleepSeconds: 0,
+      setupMode: false,
+    })
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    runtime.shortTerm.append({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'check image' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: pngBase64 },
+          _filename: 'dot.png',
+        },
+      ],
+      source: 'rest',
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      usageStats.close()
+      await memory.close()
+    })
+
+    const streamHub = new StreamHub()
+    const tokens = new CommunicationTokenRegistry({
+      primaryToken: 'cwct_v1_primary_secret_token_123456',
+      explicit: true,
+      extraTokens: { cursor: 'cwct_v1_cursor_secret_token_654321' },
+    })
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens,
+      streamHub,
+      adminToken: 'adm-tok',
+      resolvedDirs: { identityDir: idDir, logsDir },
+    })
+    const adminHeaders = { authorization: 'Bearer adm-tok' }
+    const commHeaders = { authorization: 'Bearer cwct_v1_primary_secret_token_123456' }
+
+    // 1. /profile and /status
+    const profRes = await app.request('/profile', { headers: commHeaders })
+    expect(profRes.status).toBe(200)
+    const profBody = (await profRes.json()) as {
+      name: string
+      is_initialized: boolean
+      current_location: string
+      earliest_log_ts: string | null
+      readme: string | null
+    }
+    expect(profBody.name).toBe('Lumen')
+    expect(profBody.is_initialized).toBe(true)
+    expect(profBody.current_location).toBe('Taipei')
+    expect(profBody.earliest_log_ts).toBeTruthy()
+    expect(profBody.readme).toBe('I am Lumen.')
+
+    const statusRes = await app.request('/status', { headers: commHeaders })
+    expect(statusRes.status).toBe(200)
+    const statusBody = (await statusRes.json()) as {
+      identity?: { name?: string }
+      usage_stats?: { today: { llm_calls: number } }
+    }
+    expect(statusBody.identity?.name).toBe('Lumen')
+    expect(statusBody.usage_stats?.today.llm_calls).toBe(1)
+
+    // 2. /sse/:participant_id auth & push
+    const unauthSse = await app.request('/sse/w:client1')
+    expect(unauthSse.status).toBe(401)
+    const sseAc = new AbortController()
+    const sseRes = await app.request('/sse/w:client1', {
+      headers: commHeaders,
+      signal: sseAc.signal,
+    })
+    expect(sseRes.status).toBe(200)
+    expect(sseRes.headers.get('content-type')).toContain('text/event-stream')
+    const reader = sseRes.body!.getReader()
+    const dec = new TextDecoder()
+    const firstChunk = dec.decode((await reader.read()).value)
+    expect(firstChunk).toContain(': connected')
+    expect(
+      streamHub.send('w:client1', {
+        type: 'chat.reply',
+        content: 'hello via sse',
+        extra: { bubble: { id: 'bbl_1', kind: 'reply', phase: null, resumed: false } },
+      }),
+    ).toBe(true)
+    const pushedChunk = dec.decode((await reader.read()).value)
+    expect(pushedChunk).toContain('hello via sse')
+    expect(pushedChunk).toContain('"message":"hello via sse"')
+    sseAc.abort()
+    await reader.cancel().catch(() => {})
+
+    // 3. /api/admin/communication-token & /communication-tokens/:name
+    const tokRes = await app.request('/api/admin/communication-token', { headers: adminHeaders })
+    expect(tokRes.status).toBe(200)
+    expect(await tokRes.json()).toEqual({
+      communication_token: 'cwct_v1_primary_secret_token_123456',
+      source: 'api.communication_token',
+      explicit: true,
+    })
+    const extraRes = await app.request('/api/admin/communication-tokens/cursor', {
+      headers: adminHeaders,
+    })
+    expect(extraRes.status).toBe(200)
+    expect(await extraRes.json()).toEqual({
+      name: 'cursor',
+      communication_token: 'cwct_v1_cursor_secret_token_654321',
+      participant_id: 'openai:cursor',
+    })
+    expect(
+      (await app.request('/api/admin/communication-tokens/missing', { headers: adminHeaders })).status,
+    ).toBe(404)
+    expect(
+      (await app.request('/api/admin/communication-tokens/api', { headers: adminHeaders })).status,
+    ).toBe(400)
+
+    // 4. /api/admin/model returns empty strings when mem0/summary/vision unset
+    const modelRes = (await (
+      await app.request('/api/admin/model', { headers: adminHeaders })
+    ).json()) as {
+      summary: { provider: string; model: string; thinking: boolean; thinking_effort: string }
+      vision: { provider: string; model: string; enabled: boolean }
+      mem0: { provider: string; model: string; thinking: boolean }
+    }
+    expect(modelRes.summary).toEqual({
+      provider: '',
+      model: '',
+      thinking: false,
+      thinking_effort: '',
+    })
+    expect(modelRes.vision.provider).toBe('')
+    expect(modelRes.vision.enabled).toBe(false)
+    expect(modelRes.mem0).toMatchObject({ provider: '', model: '', thinking: false })
+
+    // 5. Short-term image sanitization + binary content endpoint
+    const stRes = (await (
+      await app.request('/api/admin/memory/short-term', { headers: adminHeaders })
+    ).json()) as {
+      messages: Array<{ content: Array<{ type: string; preview_url?: string; source?: unknown }> }>
+    }
+    const imgBlock = stRes.messages[0]?.content[1]
+    expect(imgBlock?.type).toBe('image')
+    expect(imgBlock?.preview_url).toBe('/api/admin/memory/short-term/messages/0/content/1')
+    expect(imgBlock?.source).toBeUndefined()
+
+    const imgBytesRes = await app.request('/api/admin/memory/short-term/messages/0/content/1', {
+      headers: adminHeaders,
+    })
+    expect(imgBytesRes.status).toBe(200)
+    expect(imgBytesRes.headers.get('content-type')).toBe('image/png')
+    expect(Buffer.from(await imgBytesRes.arrayBuffer())).toEqual(Buffer.from(pngBase64, 'base64'))
+    expect(
+      (
+        await app.request('/api/admin/memory/short-term/messages/0/content/0', {
+          headers: adminHeaders,
+        })
+      ).status,
+    ).toBe(404)
+
+    // 6. /api/admin/usage with range query, intraday, skills, bubbles, compressions
+    const d = new Date()
+    const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const usageRes = await app.request(
+      `/api/admin/usage?start_date=${todayStr}&end_date=${todayStr}`,
+      { headers: adminHeaders },
+    )
+    expect(usageRes.status).toBe(200)
+    const usageBody = (await usageRes.json()) as {
+      today: {
+        llm_calls: number
+        thinking_calls: number
+        bubble_runs: number
+        bubble_done: number
+        memory_compressions: number
+        messages_compressed: number
+        skill_load_attempts: number
+        skills: Record<string, { explicit_attempts: number; explicit_successes: number }>
+      }
+      today_intraday: Array<{ start_time: string; by_scope: Record<string, unknown> }>
+      daily: Array<{ date: string; by_scope: Record<string, unknown> }>
+      selected_range?: {
+        start_date: string
+        end_date: string
+        stats: { llm_calls: number }
+        intraday?: Array<unknown>
+      }
+    }
+    expect(usageBody.today.llm_calls).toBe(1)
+    expect(usageBody.today.thinking_calls).toBe(1)
+    expect(usageBody.today.bubble_runs).toBe(1)
+    expect(usageBody.today.bubble_done).toBe(1)
+    expect(usageBody.today.memory_compressions).toBe(1)
+    expect(usageBody.today.messages_compressed).toBe(8)
+    expect(usageBody.today.skill_load_attempts).toBe(1)
+    expect(usageBody.today.skills['web-check']?.explicit_successes).toBe(1)
+    expect(usageBody.today_intraday).toHaveLength(24)
+    expect(usageBody.daily[usageBody.daily.length - 1]?.by_scope['main']).toBeDefined()
+    expect(usageBody.selected_range?.start_date).toBe(todayStr)
+    expect(usageBody.selected_range?.intraday).toHaveLength(24)
+
+    const badRange = await app.request('/api/admin/usage?start_date=2026-11-28&end_date=2026-11-27', {
+      headers: adminHeaders,
+    })
+    expect(badRange.status).toBe(422)
+
+    // 7. Desktop updates statistics shape
+    const statsRes = (await (await app.request('/api/desktop-updates/statistics')).json()) as Record<
+      string,
+      unknown
+    >
+    expect(statsRes).toMatchObject({
+      latest_version: null,
+      total_desktops: 0,
+      active_desktops: 0,
+      outdated_desktops: 0,
+      unknown_version_desktops: 0,
+      versions: [],
+    })
+
+    // 8. POST /api/admin/bootstrap returns 409 when already initialized
+    const alreadyBootRes = await app.request('/api/admin/bootstrap', {
+      method: 'POST',
+      headers: { ...adminHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider_type: 'openai',
+        model: 'gpt-4o-mini',
+        api_key: 'sk-test',
+      }),
+    })
+    expect(alreadyBootRes.status).toBe(409)
+
+    // POST /api/admin/bootstrap in setup mode persists overrides + identity
+    const setupTmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-bootstrap-post-'))
+    cleanups.push(async () => {
+      rmSync(setupTmp, { recursive: true, force: true })
+    })
+    const setupCfg = loadConfig({
+      COWORKER_DATA_DIR: setupTmp,
+      COWORKER_PROFILE: 'desktop',
+      ADMIN__CONFIG_FILE: path.join(setupTmp, 'admin_config.json'),
+    })
+    const setupBrain = new Brain('', '')
+    let restartTriggered = false
+    const setupRuntime = new AgentRuntime({
+      brain: setupBrain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(setupTmp, 'identity')),
+      }),
+      setupMode: true,
+      onRestartRequested: () => {
+        restartTriggered = true
+      },
+    })
+    cleanups.push(async () => {
+      setupRuntime.close()
+    })
+    const setupApp = createApp({
+      config: setupCfg,
+      runtime: setupRuntime,
+      tokens: new CommunicationTokenRegistry(),
+      adminToken: 'adm-setup',
+    })
+    const bootGet = (await (
+      await setupApp.request('/api/admin/bootstrap', {
+        headers: { authorization: 'Bearer adm-setup' },
+      })
+    ).json()) as {
+      required: boolean
+      defaults: { configuration: { llm?: Record<string, unknown> }; secret_status: Record<string, unknown> }
+    }
+    expect(bootGet.required).toBe(true)
+    expect(bootGet.defaults.configuration.llm).toBeDefined()
+
+    const bootPost = await setupApp.request('/api/admin/bootstrap', {
+      method: 'POST',
+      headers: { authorization: 'Bearer adm-setup', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider_type: 'openai',
+        model: 'gpt-4o-mini',
+        api_key: 'sk-bootstrap-secret',
+        coworker_name: 'Nova',
+        configuration: { agent: { passive_mode: true } },
+      }),
+    })
+    expect(bootPost.status).toBe(202)
+    expect(setupRuntime.identity.name).toBe('Nova')
+    const savedOverrides = JSON.parse(readFileSync(setupCfg.admin.configFile, 'utf8')) as {
+      llm?: { default_provider?: string; managed_providers?: Array<{ api_key?: string }> }
+      agent?: { passive_mode?: boolean }
+    }
+    expect(savedOverrides.llm?.default_provider).toBe('openai')
+    expect(savedOverrides.llm?.managed_providers?.[0]?.api_key).toBe('sk-bootstrap-secret')
+    expect(savedOverrides.agent?.passive_mode).toBe(true)
+    await new Promise((r) => setTimeout(r, 600))
+    expect(restartTriggered).toBe(true)
+  })
 })

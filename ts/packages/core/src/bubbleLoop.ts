@@ -21,6 +21,7 @@ import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
 import { createPinnedContextTool } from './tools/systemTools.js'
 import { createVisionTools } from './tools/visionTools.js'
+import type { UsageStatsStore } from './usageStats.js'
 
 export function bubbleBaseIntercepts(): Record<string, string> {
   return {
@@ -121,6 +122,7 @@ export interface BubbleMiniLoopOptions {
   communicateAdapter?: HandoffCommunicateAdapter | null
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
+  usageStats?: UsageStatsStore | null
 }
 
 /**
@@ -143,6 +145,7 @@ export class BubbleMiniLoop {
   protected readonly bubbleCommunicateTool: Tool | null
   protected readonly maintainPlaceholdersFn: (() => Promise<void>) | null
   protected readonly workspaceRoot?: string
+  protected readonly usageStats: UsageStatsStore | null
 
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
@@ -167,6 +170,7 @@ export class BubbleMiniLoop {
         : null
     this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
     this.workspaceRoot = options.workspaceRoot
+    this.usageStats = options.usageStats ?? null
   }
 
   protected toolIntercepts(): Record<string, string> {
@@ -226,6 +230,16 @@ export class BubbleMiniLoop {
       }
       this.cleanupScope()
       await this.persistLog()
+      if (bubble.isTerminal()) {
+        this.usageStats?.recordBubbleOutcome({
+          scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+          status: bubble.status,
+          cycles: bubble.cycles_used,
+          elapsedSeconds: bubble.elapsedSeconds(),
+          resumed: bubble.resume_count > 0,
+          maxCyclesReached: bubble.status === 'timeout',
+        })
+      }
       await this.autoMerge()
     }
   }
@@ -491,6 +505,19 @@ export class BubbleMiniLoop {
       }
 
       ilog.logToolResult(tc.id, tc.name, content, isError)
+      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+      this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: scopeName })
+      if (tc.name === 'get_skill') {
+        const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
+        if (skillName) {
+          this.usageStats?.recordSkillLoad({
+            skillName,
+            mode: 'explicit',
+            isError,
+            scope: scopeName,
+          })
+        }
+      }
       stm.append({ role: 'tool', content: contentBlocks ?? content, tool_call_id: tc.id })
       if (bubble.isTerminal()) break
     }

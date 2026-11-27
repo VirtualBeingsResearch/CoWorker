@@ -14,6 +14,7 @@ import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMod
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
 import type { ToolRegistry } from './tools/registry.js'
+import type { UsageStatsStore } from './usageStats.js'
 
 const MODE_RELOAD_INTERVAL_SECONDS = 60
 
@@ -136,6 +137,7 @@ export interface SubconsciousSchedulerOptions {
   summarizeBeforeCompress?: boolean
   maxCycles?: number
   workspaceRoot?: string
+  usageStats?: UsageStatsStore | null
 }
 
 /**
@@ -156,6 +158,7 @@ export class SubconsciousScheduler {
   private readonly modeLoader: SubconsciousModeLoader
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string
+  private readonly usageStats: UsageStatsStore | null
 
   private thinking: boolean
   private summarizeBeforeCompress: boolean
@@ -196,6 +199,7 @@ export class SubconsciousScheduler {
     this.modeLoader = options.modeLoader ?? new SubconsciousModeLoader('/nonexistent')
     this.skillsDir = options.skillsDir ?? null
     this.workspaceRoot = options.workspaceRoot
+    this.usageStats = options.usageStats ?? null
     this.thinking = options.thinking ?? true
     this.summarizeBeforeCompress = options.summarizeBeforeCompress ?? true
     this.defaultMaxCycles = Math.max(1, options.maxCycles ?? 5)
@@ -440,6 +444,7 @@ export class SubconsciousScheduler {
       taskStoreOverride: mode.grants_task_store ? this.taskStore : null,
       memory: this.memory,
       workspaceRoot: this.workspaceRoot,
+      usageStats: this.usageStats,
     })
 
     this.activeByMode.set(mode.name, bubble.id)

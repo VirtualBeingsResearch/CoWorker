@@ -714,7 +714,18 @@ export class AgentRuntime {
           isError = result.is_error
         }
         this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
-        this.usageStats?.recordToolCall({ toolName: tc.name, isError })
+        this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: 'main' })
+        if (tc.name === 'get_skill') {
+          const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
+          if (skillName) {
+            this.usageStats?.recordSkillLoad({
+              skillName,
+              mode: 'explicit',
+              isError,
+              scope: 'main',
+            })
+          }
+        }
         this.shortTerm.append({
           role: 'tool',
           tool_call_id: tc.id,
@@ -792,12 +803,18 @@ export class AgentRuntime {
           trigger: 'automatic',
         })
         if (compressed > 0) {
+          const durationMs = Date.now() - startedAt
           this.interactionLog?.logMemoryCompression({
             trigger: 'automatic',
             mode: 'incremental',
             storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
             messages_compressed: compressed,
-            duration_ms: Date.now() - startedAt,
+            duration_ms: durationMs,
+          })
+          this.usageStats?.recordCompression({
+            trigger: 'automatic',
+            messagesCompressed: compressed,
+            durationMs,
           })
         }
       } catch (err) {

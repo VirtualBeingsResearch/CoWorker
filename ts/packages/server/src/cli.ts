@@ -737,6 +737,7 @@ export async function createRuntimeFromConfig(
       maintainPlaceholders: () => progressCoordinator.maintain(),
       workspaceRoot,
       defaultThinking: () => liveBubbleThinking,
+      usageStats,
     }),
   ]) {
     runtime.tools.register(t)
@@ -770,6 +771,7 @@ export async function createRuntimeFromConfig(
         ? effAgent['subconscious_max_cycles']
         : 5,
     workspaceRoot,
+    usageStats,
   })
   runtime.setSubconscious(subconscious)
 

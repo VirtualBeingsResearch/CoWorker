@@ -595,6 +595,32 @@ export class InteractionLogStore {
     return null
   }
 
+  earliestTimestamp(): string | null {
+    const shards = this.manifest()
+    for (let i = shards.length - 1; i >= 0; i -= 1) {
+      const shard = shards[i]!
+      try {
+        const size = statSync(shard.filePath).size
+        if (size === 0) continue
+        const fd = openSync(shard.filePath, 'r')
+        try {
+          const headLen = Math.min(size, 64 * 1024)
+          const buf = Buffer.alloc(headLen)
+          readSync(fd, buf, 0, headLen, 0)
+          for (const line of buf.toString('utf8').split('\n')) {
+            const entry = parseLogLine(line)
+            if (entry && entry.ts) return entry.ts
+          }
+        } finally {
+          closeSync(fd)
+        }
+      } catch {
+        // Ignore unreadable shard
+      }
+    }
+    return null
+  }
+
   readHistoryPage(options: {
     limit?: number
     cursor?: string | null

@@ -43,12 +43,24 @@ export class CommunicationTokenRegistry {
     this.extraTokens = { ...(init.extraTokens ?? {}) }
   }
 
+  get primary(): string {
+    return this.primaryToken
+  }
+
   get isExplicit(): boolean {
     return this.primaryExplicit
   }
 
   get hasAnyToken(): boolean {
     return this.primaryToken.length > 0 || Object.keys(this.extraTokens).length > 0
+  }
+
+  getExtraToken(name: string): string | null {
+    return this.extraTokens[name] ?? null
+  }
+
+  listExtraTokens(): Record<string, string> {
+    return { ...this.extraTokens }
   }
 
   setPrimary(token: string, explicit?: boolean): void {

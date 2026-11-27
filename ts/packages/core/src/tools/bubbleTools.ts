@@ -10,6 +10,7 @@ import { BubbleMiniLoop } from '../bubbleLoop.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
+import type { UsageStatsStore } from '../usageStats.js'
 import type { Tool, ToolRegistry } from './registry.js'
 
 export interface BubbleToolsOptions {
@@ -30,6 +31,7 @@ export interface BubbleToolsOptions {
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
+  usageStats?: UsageStatsStore | null
 }
 
 function resolveBubbleModelConfig(
@@ -62,6 +64,7 @@ export function startBubbleMiniLoop(
     communicateAdapter?: HandoffCommunicateAdapter | null
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
+    usageStats?: UsageStatsStore | null
   },
 ): void {
   if (!bubble.brain) {
@@ -79,6 +82,7 @@ export function startBubbleMiniLoop(
     communicateAdapter: options.communicateAdapter,
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
+    usageStats: options.usageStats,
   })
   bubble.promise = miniLoop.run()
 }
@@ -104,6 +108,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     liveStreamTransport,
     maintainPlaceholders,
     workspaceRoot,
+    usageStats,
   } = options
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
 
@@ -291,6 +296,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             communicateAdapter,
             maintainPlaceholders,
             workspaceRoot,
+            usageStats,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -449,6 +455,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         communicateAdapter,
         maintainPlaceholders,
         workspaceRoot,
+        usageStats,
       })
 
       const contextDesc = freshStart
