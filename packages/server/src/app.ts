@@ -68,6 +68,7 @@ import {
   UnsafePathError,
 } from './desktopUpdates.js'
 import { createOpenAICompatRouter } from './openaiCompat.js'
+import { desktopUpdateAssetUrl } from './requestUrls.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
@@ -1104,18 +1105,13 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   }
 
+  /** Absolute updater asset link; requests relayed through Relay get the public Relay base. */
   function desktopAssetUrl(
     c: { req: { url: string; header: (k: string) => string | undefined } },
     version: string,
     filename: string,
   ): string {
-    const parsed = new URL(c.req.url)
-    const fwdProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim()
-    const fwdHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim()
-    const proto = fwdProto || parsed.protocol.replace(/:$/, '')
-    const host = fwdHost || c.req.header('host') || parsed.host
-    const base = `${proto}://${host}`
-    return `${base}/api/desktop-updates/assets/${encodeURIComponent(version)}/${encodeURIComponent(filename)}`
+    return desktopUpdateAssetUrl(c.req.url, (name) => c.req.header(name), version, filename)
   }
 
   app.post('/api/communicate/register', async (c) => {
