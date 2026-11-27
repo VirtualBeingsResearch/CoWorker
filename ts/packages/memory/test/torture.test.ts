@@ -146,13 +146,19 @@ describe('@coworker/memory torture & edge cases', () => {
     await expect(failing.embed('hi')).rejects.toThrow(/502/)
   })
 
-  it('ChromaHttpMemoryStore rejects upsert without vector and handles malformed tags JSON', async () => {
+  it('ChromaHttpMemoryStore uses lexical fallback vector without embedder and handles malformed tags JSON', async () => {
+    let seenDims = 0
     const store = new ChromaHttpMemoryStore({
       baseUrl: 'http://chroma.local:8001',
-      fetchImpl: async (input) => {
+      fetchImpl: async (input, init) => {
         const url = String(input)
         if (url.endsWith('/heartbeat')) return new Response('{}', { status: 200 })
         if (url.endsWith('/collections')) return new Response('{"id":"c1"}', { status: 200 })
+        if (url.endsWith('/upsert')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { embeddings?: number[][] }
+          seenDims = body.embeddings?.[0]?.length ?? 0
+          return new Response('{}', { status: 200 })
+        }
         if (url.endsWith('/get')) {
           return new Response(
             JSON.stringify({
@@ -167,22 +173,21 @@ describe('@coworker/memory torture & edge cases', () => {
       },
     })
     await store.init()
-    await expect(
-      store.upsert(
-        {
-          id: '1',
-          user_id: 'u1',
-          content: 'x',
-          category: 'g',
-          tags: [],
-          hash: 'h',
-          created_at: '',
-          updated_at: '',
-          metadata: {},
-        },
-        null,
-      ),
-    ).rejects.toThrow(/requires a non-empty embedding vector/)
+    await store.upsert(
+      {
+        id: '1',
+        user_id: 'u1',
+        content: 'x',
+        category: 'g',
+        tags: [],
+        hash: 'h',
+        created_at: '',
+        updated_at: '',
+        metadata: {},
+      },
+      null,
+    )
+    expect(seenDims).toBe(128)
 
     const rec = await store.get('id-1')
     expect(rec?.content).toBe('fallback doc')

@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -132,11 +132,18 @@ export class ManagedChromaProcess {
     mkdirSync(dataPath, { recursive: true })
 
     const explicitCmd = this.options.command ?? process.env['COWORKER_CHROMA_BIN']?.trim()
-    const command = explicitCmd || whichBinary('chroma')
+    const venvChromaCandidates = [
+      path.resolve('.venv/bin/chroma'),
+      path.resolve('.venv/Scripts/chroma.exe'),
+      '/opt/venv/bin/chroma',
+    ]
+    const venvCmd = venvChromaCandidates.find((candidate) => existsSync(candidate)) ?? null
+    const command = explicitCmd || whichBinary('chroma') || venvCmd
     if (!command) {
       throw new Error(
         'Cannot auto-start Chroma: `chroma` CLI was not found on PATH (and COWORKER_CHROMA_BIN is unset). ' +
-          'Install the Chroma CLI, set COWORKER_CHROMA_URL to an external Chroma server, or use MEMORY__STORE=sqlite.',
+          'When running locally with MEMORY__BACKEND=mem0, install chromadb (`uv tool install chromadb` or `pip install chromadb`), ' +
+          'set COWORKER_CHROMA_URL to an external Chroma server, or set MEMORY__BACKEND=file.',
       )
     }
 

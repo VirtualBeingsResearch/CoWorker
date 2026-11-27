@@ -5,6 +5,7 @@ import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
   ATTACHMENT_EXT_TO_MIME,
+  DesktopRegistry,
   resolveOutboundAttachmentPath,
   type ChannelAdapter,
   type ChannelCapabilities,
@@ -62,6 +63,7 @@ export class StreamHub {
   private readonly connections = new Map<string, WebSocket>()
   private readonly sseConnections = new Map<string, Set<(payload: StreamOutboundPayload) => void>>()
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
+  private readonly connectionListeners = new Set<(connectedIds: Set<string>) => void>()
   private readonly registrationsPath: string | null
   private registrationsCache: CommunicateRegistration[] = []
   private registrationsLoaded = false
@@ -265,6 +267,7 @@ export class StreamHub {
           previous.close(DUPLICATE_CLOSE_CODE, 'Replaced by a newer connection')
         }
         this.connections.set(participantId, ws)
+        this.notifyConnectionsChange()
 
         ws.on('message', (data) => {
           this.recordReceived(participantId)
@@ -273,10 +276,30 @@ export class StreamHub {
         ws.on('close', () => {
           if (this.connections.get(participantId) === ws) {
             this.connections.delete(participantId)
+            this.notifyConnectionsChange()
           }
         })
       })
     })
+  }
+
+  onConnectionsChange(listener: (connectedIds: Set<string>) => void): () => void {
+    this.connectionListeners.add(listener)
+    return () => {
+      this.connectionListeners.delete(listener)
+    }
+  }
+
+  private notifyConnectionsChange(): void {
+    if (this.connectionListeners.size === 0) return
+    const snapshot = new Set(this.connectedParticipants())
+    for (const listener of [...this.connectionListeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+        // Ignore broken listener
+      }
+    }
   }
 
   registerSse(
@@ -284,11 +307,15 @@ export class StreamHub {
     listener: (payload: StreamOutboundPayload) => void,
   ): () => void {
     let set = this.sseConnections.get(participantId)
+    const wasConnected = Boolean(set && set.size > 0) || this.hasWebsocket(participantId)
     if (!set) {
       set = new Set()
       this.sseConnections.set(participantId, set)
     }
     set.add(listener)
+    if (!wasConnected) {
+      this.notifyConnectionsChange()
+    }
     let removed = false
     return () => {
       if (removed) return
@@ -298,6 +325,7 @@ export class StreamHub {
       current.delete(listener)
       if (current.size === 0) {
         this.sseConnections.delete(participantId)
+        this.notifyConnectionsChange()
       }
     }
   }
@@ -370,6 +398,7 @@ export class StreamHub {
     }
     this.connections.clear()
     this.sseConnections.clear()
+    this.notifyConnectionsChange()
     this.wss?.close()
     this.wss = null
   }
@@ -440,10 +469,19 @@ export class StreamChannelAdapter implements ChannelAdapter {
   readonly participantPrefix = ''
   readonly requiresKnownParticipant = false
 
+  private desktopRegistry?: DesktopRegistry
+
   constructor(
     private readonly hub: StreamHub,
     private readonly workspaceRoot?: string,
-  ) {}
+    desktopRegistry?: DesktopRegistry,
+  ) {
+    this.desktopRegistry = desktopRegistry
+  }
+
+  setDesktopRegistry(desktopRegistry: DesktopRegistry | undefined): void {
+    this.desktopRegistry = desktopRegistry
+  }
 
   capabilitiesFor(): ChannelCapabilities {
     return {
@@ -457,6 +495,10 @@ export class StreamChannelAdapter implements ChannelAdapter {
     return tr('prompt.channel.stream')
   }
 
+  knownParticipantIds(): string[] {
+    return this.hub.connectedParticipants()
+  }
+
   listConnections(): ConnectionSummary[] {
     const liveIds = new Set(this.hub.connectedParticipants())
     const regByPid = new Map<string, CommunicateRegistration>()
@@ -467,10 +509,14 @@ export class StreamChannelAdapter implements ChannelAdapter {
     for (const pid of [...liveIds].sort()) {
       if (!regByPid.has(pid)) orderedIds.push(pid)
     }
-    return orderedIds.map((pid) => {
+    const connections: ConnectionSummary[] = []
+    for (const pid of orderedIds) {
+      if (this.desktopRegistry && pid.startsWith('coworker-desktop:')) {
+        continue
+      }
       const reg = regByPid.get(pid)
       const act = this.hub.activityFor(pid)
-      return {
+      connections.push({
         participant_id: pid,
         channel: this.name,
         kind: reg?.kind || (this.hub.hasWebsocket(pid) ? 'websocket' : 'sse'),
@@ -478,8 +524,23 @@ export class StreamChannelAdapter implements ChannelAdapter {
         active: liveIds.has(pid),
         last_sent_at: act.sent,
         last_received_at: act.received,
+      })
+    }
+    if (this.desktopRegistry) {
+      for (const state of this.desktopRegistry.listActors()) {
+        const act = this.hub.activityFor(state.participant_id)
+        connections.push({
+          participant_id: state.participant_id,
+          channel: 'desktop',
+          kind: `desktop:actor:${state.actor_id}`,
+          display_name: state.display_name,
+          active: true,
+          last_sent_at: act.sent,
+          last_received_at: act.received,
+        })
       }
-    })
+    }
+    return connections
   }
 
   async start(): Promise<void> {}
@@ -490,6 +551,13 @@ export class StreamChannelAdapter implements ChannelAdapter {
       message.attachments && message.attachments.length > 0
         ? encodeStreamAttachments(message.attachments, this.workspaceRoot)
         : undefined
+    const isDesktopTarget = message.participant_id.startsWith('coworker-desktop:')
+    const extra: Record<string, unknown> = { ...(message.extra ?? {}) }
+    let requestId = ''
+    if (isDesktopTarget) {
+      requestId = String(extra['request_id'] || `req_${randomBytes(6).toString('hex')}`)
+      extra['request_id'] = requestId
+    }
     const ok = this.hub.send(message.participant_id, {
       type: 'chat.reply',
       conversation_id: message.conversation_id ?? null,
@@ -497,9 +565,7 @@ export class StreamChannelAdapter implements ChannelAdapter {
       ...(encodedAttachments && encodedAttachments.length > 0
         ? { attachments: encodedAttachments }
         : {}),
-      ...(message.extra && Object.keys(message.extra).length > 0
-        ? { extra: message.extra }
-        : {}),
+      ...(Object.keys(extra).length > 0 ? { extra } : {}),
     })
     if (!ok) {
       throw new Error(
@@ -507,6 +573,17 @@ export class StreamChannelAdapter implements ChannelAdapter {
           participant: message.participant_id,
         }),
       )
+    }
+    if (isDesktopTarget) {
+      const conversation = message.conversation_id
+        ? tr('tool_result.communicate.desktop_conversation', {
+            conversation: message.conversation_id,
+          })
+        : ''
+      return tr('tool_result.communicate.desktop_sent', {
+        request_id: requestId,
+        conversation,
+      })
     }
     return tr('tool_result.communicate.websocket_sent', {
       participant: message.participant_id,

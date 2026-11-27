@@ -504,19 +504,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
   const locale = normalizeLocaleValue(env['I18N__LOCALE'] ?? env['COWORKER_LOCALE'])
   const dataDir = path.resolve(env['COWORKER_DATA_DIR']?.trim() || 'data')
 
+  const chromaUrl = env['COWORKER_CHROMA_URL']?.trim() || env['MEMORY__CHROMA_URL']?.trim() || ''
   const defaultBackend: MemoryBackend =
-    env['MEMORY_DEFAULT_BACKEND']?.trim().toLowerCase() === 'file' ? 'file' : 'mem0'
+    env['MEMORY_DEFAULT_BACKEND']?.trim().toLowerCase() === 'mem0' ||
+    (Boolean(chromaUrl) && !env['MEMORY_DEFAULT_BACKEND']?.trim())
+      ? 'mem0'
+      : 'file'
   const rawMemoryBackend = env['MEMORY__BACKEND']?.trim().toLowerCase()
   const memoryBackend = rawMemoryBackend
     ? MemoryBackendSchema.parse(rawMemoryBackend)
     : defaultBackend
 
-  const defaultStore: MemoryStoreKind =
-    memoryBackend === 'file'
-      ? 'file'
-      : profile === 'server' && env['COWORKER_CHROMA_URL']?.trim()
-        ? 'chroma'
-        : 'sqlite'
+  const defaultStore: MemoryStoreKind = memoryBackend === 'file' ? 'file' : 'chroma'
   const store = MemoryStoreKindSchema.parse(
     (env['MEMORY__STORE'] ?? defaultStore).trim().toLowerCase(),
   )
@@ -588,7 +587,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       backend: memoryBackend,
       store,
       sqlitePath: env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
-      chromaUrl: env['COWORKER_CHROMA_URL']?.trim() || '',
+      chromaUrl,
       chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
       embedder,
       embedBaseUrl,

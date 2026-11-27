@@ -9,6 +9,9 @@ import {
   SwitchModelPayloadSchema,
 } from '@coworker/contracts'
 import {
+  DesktopDispatcher,
+  DesktopRegistry,
+  renderDesktopInbound,
   resolveAttachmentMeta,
   saveInboundAttachment,
   type ChannelProgressCoordinator,
@@ -19,6 +22,7 @@ import {
   type WeComChannelManager,
   type WeixinChannelManager,
 } from '@coworker/channels'
+import type { WireMessage } from '@coworker/contracts'
 import {
   AgentRuntime,
   type AlarmStore,
@@ -39,6 +43,7 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import { buildEffectiveConfig } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
+import { listBackupEntries, resolveBackupFile } from './backupHelpers.js'
 import {
   buildDesktopVersionStatistics,
   buildPublishedReleaseManifest,
@@ -94,6 +99,8 @@ export interface ServerAppOptions {
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
+  desktopRegistry?: DesktopRegistry
+  desktopDispatcher?: DesktopDispatcher
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
   openaiChannel?: OpenAIChannel
@@ -154,6 +161,14 @@ export function createApp(options: ServerAppOptions): Hono {
     new StreamHub({
       registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
     })
+  const desktopRegistry =
+    options.desktopRegistry ??
+    new DesktopRegistry(runtime.shortTerm, path.join(config.dataDir, 'desktop'))
+  const desktopDispatcher = options.desktopDispatcher ?? new DesktopDispatcher(desktopRegistry)
+  if (!options.desktopRegistry) {
+    streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
+  }
+  const backupDir = path.join(config.dataDir, 'backups')
   const trafficStore = options.trafficStore ?? options.channels?.traffic
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
@@ -367,6 +382,29 @@ export function createApp(options: ServerAppOptions): Hono {
       if (message.payload === null || message.payload === undefined) {
         return c.json({ detail: tr('api.message.payload_required') }, 422)
       }
+      const desktopDenied =
+        options.channels &&
+        (!options.channels.access.allows('desktop', 'inbound', message.sender_id) ||
+          !options.channels.access.allows('coworker_desktop', 'inbound', message.sender_id))
+      if (desktopDenied) {
+        trafficStore?.record({
+          direction: 'inbound',
+          channel: 'coworker_desktop',
+          participant_id: message.sender_id,
+          status: 'denied',
+          source: 'coworker_desktop',
+          reason: 'policy',
+        })
+        return c.json(
+          {
+            detail: tr('api.message.channel_access_denied', {
+              channel: 'desktop',
+              participant: message.sender_id,
+            }),
+          },
+          403,
+        )
+      }
       if (!desktopDedup.remember(message.message_id)) {
         trafficStore?.record({
           direction: 'inbound',
@@ -382,19 +420,74 @@ export function createApp(options: ServerAppOptions): Hono {
           duplicate: true,
         })
       }
+    } else if (options.channels && !options.channels.access.allows('rest', 'inbound', message.sender_id)) {
+      trafficStore?.record({
+        direction: 'inbound',
+        channel: 'rest',
+        participant_id: message.sender_id,
+        status: 'denied',
+        source: 'rest',
+        reason: 'policy',
+      })
+      return c.json(
+        {
+          detail: tr('api.message.channel_access_denied', {
+            channel: 'rest',
+            participant: message.sender_id,
+          }),
+        },
+        403,
+      )
     }
 
     let effectiveContent = message.content
-    if (isDesktop && message.payload) {
-      const payloadSummary = JSON.stringify(message.payload, null, 2)
-      effectiveContent = effectiveContent
-        ? `${effectiveContent}\n[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
-        : `[CoWorker Desktop ${message.type ?? 'event'}]\n${payloadSummary}`
+    const rawAttachments: Array<{ filename: string; media_type: string; data: string }> = [
+      ...message.attachments,
+    ]
+    if (isDesktop) {
+      streamHub.recordReceived(message.sender_id)
+      const rendered = renderDesktopInbound(rawBody, message.sender_id, desktopDispatcher)
+      if (rendered === null) {
+        trafficStore?.record({
+          direction: 'inbound',
+          channel: 'coworker_desktop',
+          participant_id: message.sender_id,
+          status: 'received',
+          source: 'coworker_desktop',
+          reason: 'consumed',
+        })
+        return c.json({
+          message_id: message.message_id,
+          accepted: true,
+          duplicate: false,
+        })
+      }
+      effectiveContent = rendered
+      if (message.type === 'desktop.thread.event' && message.payload) {
+        const nestedAtts = message.payload['attachments']
+        if (Array.isArray(nestedAtts)) {
+          for (const item of nestedAtts) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+            const rec = item as Record<string, unknown>
+            if (
+              typeof rec['filename'] === 'string' &&
+              typeof rec['media_type'] === 'string' &&
+              typeof rec['data'] === 'string'
+            ) {
+              rawAttachments.push({
+                filename: rec['filename'],
+                media_type: rec['media_type'],
+                data: rec['data'],
+              })
+            }
+          }
+        }
+      }
     }
 
     const savedAttachments: IncomingAttachment[] = []
-    for (let i = 0; i < message.attachments.length; i += 1) {
-      const rawAtt = message.attachments[i]!
+    for (let i = 0; i < rawAttachments.length; i += 1) {
+      const rawAtt = rawAttachments[i]!
       let buf: Buffer
       try {
         buf = Buffer.from(rawAtt.data, 'base64')
@@ -493,6 +586,175 @@ export function createApp(options: ServerAppOptions): Hono {
     } catch (err) {
       return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
     }
+  })
+
+  app.post('/backfill_tree', async (c) => {
+    const rawBody = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
+    const rawMax =
+      rawBody && typeof rawBody['max_leaves'] === 'number'
+        ? rawBody['max_leaves']
+        : config.memory.treeBackfillMaxLeaves ?? 64
+    const maxLeaves = Number.isFinite(rawMax) ? Math.max(1, Math.min(512, Math.trunc(rawMax))) : 64
+    if (runtime.shortTerm.backfillProgress.running) {
+      return c.json({ detail: tr('api.backfill.already_running') }, 409)
+    }
+    runtime.shortTerm.backfillProgress = { running: true, done: 0, total: 0 }
+    void runtime.shortTerm
+      .backfillTreeOnline(
+        runtime.brain,
+        interactionLogStore,
+        maxLeaves,
+        config.memory.treeBackfillConcurrency,
+      )
+      .then((n) => {
+        const msg =
+          n === 0
+            ? tr('notification.backfill_empty')
+            : tr('notification.backfill_done', {
+                leaves: n,
+                nodes: runtime.shortTerm.listTreeNodes().length,
+              })
+        runtime.enqueue({
+          sender_id: 'system',
+          content: msg,
+          conversation_id: null,
+          source: 'system',
+        })
+      })
+      .catch((err) => {
+        const msg = tr('notification.backfill_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+        runtime.enqueue({
+          sender_id: 'system',
+          content: msg,
+          conversation_id: null,
+          source: 'system',
+        })
+      })
+      .finally(() => {
+        runtime.shortTerm.backfillProgress.running = false
+      })
+    return c.json({
+      status: 'started',
+      max_leaves: maxLeaves,
+      note: tr('api.backfill.started_note'),
+    })
+  })
+
+  app.get('/backfill_tree', (c) => {
+    return c.json(runtime.shortTerm.backfillProgress)
+  })
+
+  app.get('/backups', (c) => {
+    return c.json({ backups: listBackupEntries(backupDir) })
+  })
+
+  app.post('/backups/restore', async (c) => {
+    let rawBody: unknown
+    try {
+      rawBody = await c.req.json()
+    } catch {
+      return c.json({ detail: 'Invalid JSON body' }, 422)
+    }
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return c.json({ detail: 'Invalid backup restore payload' }, 422)
+    }
+    const body = rawBody as Record<string, unknown>
+    const filename = typeof body['filename'] === 'string' ? body['filename'].trim() : ''
+    const mode = body['mode'] === 'summarize' ? 'summarize' : body['mode'] === undefined || body['mode'] === 'full' ? 'full' : null
+    if (!filename || mode === null) {
+      return c.json({ detail: 'filename and valid mode are required' }, 422)
+    }
+    const resolved = resolveBackupFile(backupDir, filename)
+    if (!resolved.ok) {
+      return c.json(
+        {
+          detail:
+            resolved.status === 400
+              ? tr('api.backup.invalid_filename')
+              : tr('api.backup.missing'),
+        },
+        resolved.status,
+      )
+    }
+    let primary: WireMessage[] = []
+    try {
+      const parsed = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
+      if (Array.isArray(parsed.primary)) {
+        primary = parsed.primary as WireMessage[]
+      }
+    } catch (err) {
+      return c.json(
+        {
+          detail: tr('api.backup.read_failed', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        },
+        400,
+      )
+    }
+    if (primary.length === 0) {
+      return c.json({ detail: tr('api.backup.empty') }, 400)
+    }
+    if (mode === 'summarize') {
+      let summaryText: string
+      try {
+        summaryText = await runtime.brain.summarize(primary, {
+          contextHint: tr('notification.backup_restore_hint', { name: filename }),
+        })
+      } catch (err) {
+        return c.json(
+          {
+            detail: tr('api.backup.summary_failed', {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          },
+          500,
+        )
+      }
+      let summary = summaryText
+      try {
+        const parsedSummary = JSON.parse(summaryText) as Record<string, unknown>
+        if (typeof parsedSummary['summary'] === 'string') {
+          summary = parsedSummary['summary']
+        }
+      } catch {
+        // plain string summary
+      }
+      runtime.enqueue({
+        sender_id: 'system',
+        content: tr('notification.backup_summary', {
+          name: filename,
+          count: primary.length,
+          summary,
+        }),
+        conversation_id: null,
+        source: 'system',
+      })
+      return c.json({
+        status: 'restored',
+        mode: 'summarize',
+        message_count: primary.length,
+        summary,
+      })
+    }
+
+    runtime.shortTerm.setMessages(primary)
+    const removedDangling = runtime.shortTerm.cleanupIncompleteToolCalls()
+    const messageCount = runtime.shortTerm.all().length
+    runtime.enqueue({
+      sender_id: 'system',
+      content: tr('notification.backup_full', { name: filename, count: messageCount }),
+      conversation_id: null,
+      source: 'system',
+    })
+    return c.json({
+      status: 'restored',
+      mode: 'full',
+      message_count: messageCount,
+      removed_dangling: removedDangling,
+    })
   })
 
   app.get('/sse/:participant_id', (c) => {

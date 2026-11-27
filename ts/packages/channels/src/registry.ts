@@ -136,7 +136,8 @@ export class ChannelRegistry {
     for (const adapter of this.adapters.values()) {
       const list = adapter.listConnections?.() ?? []
       for (const conn of list) {
-        if (this.access.allows(adapter.name, 'outbound', conn.participant_id)) {
+        const accessChannel = conn.channel || adapter.name
+        if (this.access.allows(accessChannel, 'outbound', conn.participant_id)) {
           out.push(conn)
         }
       }
@@ -254,10 +255,12 @@ export class ChannelRegistry {
       }
     }
 
-    if (!this.access.allows(target.name, 'outbound', canonical)) {
+    const outboundAccessChannel =
+      target.name === 'stream' && canonical.startsWith('coworker-desktop:') ? 'desktop' : target.name
+    if (!this.access.allows(outboundAccessChannel, 'outbound', canonical)) {
       this.traffic.record({
         direction: 'outbound',
-        channel: target.name,
+        channel: outboundAccessChannel,
         participant_id: canonical,
         status: 'denied',
         source: 'agent',
@@ -265,7 +268,7 @@ export class ChannelRegistry {
       })
       throw new Error(
         tr('tool_result.communicate.channel_access_denied', {
-          channel: target.name,
+          channel: outboundAccessChannel,
           participant: canonical,
         }),
       )

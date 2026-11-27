@@ -10,8 +10,53 @@ export interface ChromaHttpStoreOptions {
   fetchImpl?: typeof fetch
 }
 
+const FALLBACK_VECTOR_DIM = 128
+
 /**
- * Server-profile optional memory store speaking directly to a Chroma HTTP server.
+ * Deterministic normalized n-gram hash projection used as a lexical vector
+ * fallback when no external embedding API is configured (`NoopEmbedder`), so
+ * Chroma collection upsert/query works out of the box without crashing.
+ */
+export function lexicalFallbackVector(text: string, dims = FALLBACK_VECTOR_DIM): number[] {
+  const vec = new Array<number>(dims).fill(0)
+  const normalized = text.trim().toLowerCase()
+  if (!normalized) {
+    vec[0] = 1
+    return vec
+  }
+  const addFeature = (token: string, weight: number) => {
+    let h = 2166136261
+    for (let i = 0; i < token.length; i += 1) {
+      h ^= token.charCodeAt(i)
+      h = Math.imul(h, 16777619)
+    }
+    const idx = (h >>> 0) % dims
+    const sign = ((h >>> 31) & 1) === 0 ? 1 : -1
+    vec[idx] = (vec[idx] ?? 0) + sign * weight
+  }
+  for (const word of normalized.split(/\s+/).filter(Boolean)) {
+    addFeature(`w:${word}`, 1.0)
+  }
+  for (let i = 0; i <= normalized.length - 3; i += 1) {
+    addFeature(`c:${normalized.slice(i, i + 3)}`, 0.5)
+  }
+  if (normalized.length < 3) {
+    addFeature(`s:${normalized}`, 1.0)
+  }
+  let normSq = 0
+  for (let i = 0; i < dims; i += 1) {
+    normSq += (vec[i] ?? 0) ** 2
+  }
+  if (normSq === 0) {
+    vec[0] = 1
+    return vec
+  }
+  const norm = Math.sqrt(normSq)
+  return vec.map((v) => v / norm)
+}
+
+/**
+ * Server/Container memory store speaking directly to a Chroma HTTP server.
  * Keeps metadata compatibility with Python's `memories` collection (`data`, `user_id`, `hash`).
  */
 export class ChromaHttpMemoryStore implements MemoryStore {
@@ -69,15 +114,13 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async upsert(record: MemoryRecord, vector?: number[] | null): Promise<void> {
-    if (!vector || vector.length === 0) {
-      throw new Error('ChromaHttpMemoryStore requires a non-empty embedding vector')
-    }
+    const embedding = vector && vector.length > 0 ? vector : lexicalFallbackVector(record.content)
     const colId = this.requireCollectionId()
     await this.requestJson(`${this.apiBase()}/collections/${colId}/upsert`, {
       method: 'POST',
       body: JSON.stringify({
         ids: [record.id],
-        embeddings: [vector],
+        embeddings: [embedding],
         documents: [record.content],
         metadatas: [
           {
@@ -113,9 +156,10 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async search(options: MemorySearchOptions): Promise<MemoryRecord[]> {
-    if (!options.queryVector || options.queryVector.length === 0) {
-      return []
-    }
+    const queryVector =
+      options.queryVector && options.queryVector.length > 0
+        ? options.queryVector
+        : lexicalFallbackVector(options.query)
     const colId = this.requireCollectionId()
     const where: Record<string, unknown> = options.category
       ? { $and: [{ user_id: options.user_id }, { category: options.category }] }
@@ -129,7 +173,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     }>(`${this.apiBase()}/collections/${colId}/query`, {
       method: 'POST',
       body: JSON.stringify({
-        query_embeddings: [options.queryVector],
+        query_embeddings: [queryVector],
         n_results: options.top_k,
         where,
       }),

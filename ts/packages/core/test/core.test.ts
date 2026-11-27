@@ -36,18 +36,27 @@ describe('@coworker/core', () => {
     const desktop = loadConfig({ COWORKER_PROFILE: 'desktop' })
     expect(desktop.profile).toBe('desktop')
     expect(desktop.api.host).toBe('127.0.0.1')
-    expect(desktop.memory.store).toBe('sqlite')
+    expect(desktop.memory.backend).toBe('file')
+    expect(desktop.memory.store).toBe('file')
     expect(desktop.memory.embedder).toBe('noop')
+
+    const containerChroma = loadConfig({ COWORKER_PROFILE: 'desktop', MEMORY_DEFAULT_BACKEND: 'mem0' })
+    expect(containerChroma.memory.backend).toBe('mem0')
+    expect(containerChroma.memory.store).toBe('chroma')
 
     const server = loadConfig({
       COWORKER_PROFILE: 'server',
-      COWORKER_CHROMA_URL: 'http://chroma:8001',
+      MEMORY__CHROMA_URL: 'http://chroma:8001',
       MEMORY__EMBED_BASE_URL: 'http://tei:8080/v1',
     })
     expect(server.profile).toBe('server')
     expect(server.api.host).toBe('0.0.0.0')
     expect(server.memory.store).toBe('chroma')
+    expect(server.memory.chromaUrl).toBe('http://chroma:8001')
     expect(server.memory.embedder).toBe('openai_compat')
+
+    const withAlias = loadConfig({ MEMORY__CHROMA_URL: 'http://chroma-alias:8002' })
+    expect(withAlias.memory.chromaUrl).toBe('http://chroma-alias:8002')
   })
 
   it('keeps communication token listeners synchronized on primary token rotation', () => {

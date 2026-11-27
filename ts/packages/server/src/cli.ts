@@ -12,6 +12,8 @@ import {
   ChannelRegistry,
   ChannelTrafficStore,
   createClientTool,
+  DesktopDispatcher,
+  DesktopRegistry,
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
@@ -320,6 +322,8 @@ export async function createRuntimeFromConfig(
   wecomManager: WeComChannelManager
   weixinManager: WeixinChannelManager
   streamHub: StreamHub
+  desktopRegistry: DesktopRegistry
+  desktopDispatcher: DesktopDispatcher
   alarms: AlarmStore
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
@@ -410,17 +414,26 @@ export async function createRuntimeFromConfig(
       : config.memory.sqlitePath
   let store: MemoryStore
   let managedChroma: ManagedChromaProcess | null = null
-  if (memoryBackend === 'file' || config.memory.store === 'file') {
+  if (memoryBackend === 'file') {
     store = new FileMemoryStore(path.join(memoryDbPath, 'long_term'))
-  } else if (config.memory.store === 'chroma') {
+  } else if (config.memory.store === 'sqlite') {
+    store = new SqliteMemoryStore(effectiveSqlitePath)
+  } else {
     let chromaUrl = config.memory.chromaUrl
     if (!chromaUrl) {
       managedChroma = new ManagedChromaProcess({ dataPath: memoryDbPath })
-      chromaUrl = await managedChroma.start()
+      try {
+        chromaUrl = await managedChroma.start()
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        throw new Error(
+          `${msg}\n[memory] Hint: Container deployments include Chroma automatically (WITH_MEM0=true). ` +
+            `For local runs, install chromadb (\`uv tool install chromadb\` or \`pip install chromadb\`), ` +
+            `set COWORKER_CHROMA_URL to a running Chroma instance, or switch MEMORY__BACKEND=file.`,
+        )
+      }
     }
     store = new ChromaHttpMemoryStore({ baseUrl: chromaUrl })
-  } else {
-    store = new SqliteMemoryStore(effectiveSqlitePath)
   }
 
   const embedModel =
@@ -576,7 +589,8 @@ export async function createRuntimeFromConfig(
     },
   })
 
-  channels.register(new StreamChannelAdapter(streamHub, workspaceRoot))
+  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
+  channels.register(streamAdapter)
   channels.register(openaiChannel)
   channels.register(weixinManager)
   channels.register(telegramManager)
@@ -721,6 +735,14 @@ export async function createRuntimeFromConfig(
     activeToolCallId: runtime.activeToolCallId,
   }))
   runtime.setOnActivityInterrupted((evt) => eventCollector.notifyInterrupted(evt))
+
+  const desktopRegistry = new DesktopRegistry(
+    runtime.shortTerm,
+    path.join(config.dataDir, 'desktop'),
+  )
+  const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
+  streamAdapter.setDesktopRegistry(desktopRegistry)
+  streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
 
   const progressCoordinator = new ChannelProgressCoordinator({
     registry: channels,
@@ -960,6 +982,8 @@ export async function createRuntimeFromConfig(
     wecomManager,
     weixinManager,
     streamHub,
+    desktopRegistry,
+    desktopDispatcher,
     alarms,
     bubbles,
     subconscious,
@@ -1297,6 +1321,8 @@ async function main(): Promise<void> {
     wecomManager,
     weixinManager,
     streamHub,
+    desktopRegistry,
+    desktopDispatcher,
     alarms,
     bubbles,
     subconscious,
@@ -1330,6 +1356,8 @@ async function main(): Promise<void> {
     runtime,
     tokens,
     streamHub,
+    desktopRegistry,
+    desktopDispatcher,
     channels,
     progressCoordinator,
     openaiChannel,

@@ -2756,4 +2756,211 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       await rt2.close()
     }
   })
+
+  it('routes Desktop Bridge envelopes via POST /messages, tracks StreamChannelAdapter connections/request_id, and exposes root /backfill_tree & /backups routes', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-desktop-routes-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
+    const store = new SqliteMemoryStore(':memory:')
+    const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'Restored summary OK'))
+    const logDir = path.join(tmp, 'logs')
+    const interactionLog = new InteractionLogger(path.join(logDir, 'interactions.jsonl'))
+    interactionLog.logMessageIn({ participant_id: 'u1', content: 'early history', source: 'telegram' })
+    const logStore = new InteractionLogStore(logDir)
+
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      tools: new ToolRegistry(),
+      systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(path.join(tmp, 'id')) }),
+      idleSleepSeconds: 0,
+      setupMode: false,
+      backupDir: path.join(tmp, 'backups'),
+    })
+    cleanups.push(async () => {
+      runtime.close()
+      await memory.close()
+    })
+
+    const tokens = new CommunicationTokenRegistry({
+      primaryToken: 'comm-secret-1',
+      explicit: true,
+    })
+    const streamHub = new StreamHub({
+      registrationsPath: path.join(tmp, 'communicate_registrations.json'),
+    })
+    const { DesktopRegistry, DesktopDispatcher } = await import('@coworker/channels')
+    const desktopRegistry = new DesktopRegistry(runtime.shortTerm, path.join(tmp, 'desktop'))
+    const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
+    streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
+    const channels = new ChannelRegistry()
+    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry)
+    channels.register(streamAdapter)
+
+    const app = createApp({
+      config: cfg,
+      runtime,
+      tokens,
+      streamHub,
+      desktopRegistry,
+      desktopDispatcher,
+      channels,
+      interactionLogStore: logStore,
+      adminToken: 'admin-secret',
+    })
+
+    const enqueued: Array<{ sender_id: string; content: string; source?: string; attachments?: unknown[] }> = []
+    const origEnqueue = runtime.enqueue.bind(runtime)
+    runtime.enqueue = (evt) => {
+      enqueued.push({
+        sender_id: evt.sender_id,
+        content: evt.content,
+        source: evt.source,
+        attachments: evt.attachments,
+      })
+      origEnqueue(evt)
+    }
+
+    const desktopPid = 'coworker-desktop:desk-1:claude:cw:s1'
+    const authHeaders = { authorization: 'Bearer comm-secret-1', 'content-type': 'application/json' }
+
+    // 1. Desktop actor snapshot -> consumed (no agent wake), populates system_managed pin
+    const snapRes = await app.request('/messages', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sender_id: desktopPid,
+        protocol_version: 1,
+        message_id: 'm-snap-1',
+        type: 'desktop.actor.snapshot',
+        payload: { desktop_id: 'desk-1', actor_id: 'claude', display_name: 'Desk One', projects: [] },
+      }),
+    })
+    expect(snapRes.status).toBe(200)
+    expect(await snapRes.json()).toEqual({ message_id: 'm-snap-1', accepted: true, duplicate: false })
+    expect(enqueued).toHaveLength(0)
+    expect(runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry')).toBe(true)
+
+    // StreamChannelAdapter lists desktop actor under channel='desktop'
+    const listed = streamAdapter.listConnections()
+    expect(listed.some((c) => c.participant_id === desktopPid && c.channel === 'desktop' && c.kind === 'desktop:actor:claude')).toBe(true)
+
+    // 2. Desktop approval request -> enqueues rendered communicate template
+    const appRes = await app.request('/messages', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sender_id: desktopPid,
+        protocol_version: 1,
+        message_id: 'm-app-1',
+        conversation_id: 'conv-1',
+        type: 'desktop.approval.requested',
+        payload: { actor_id: 'claude', request_id: 'req-42', tool_name: 'Bash', input: { command: 'ls' } },
+      }),
+    })
+    expect(appRes.status).toBe(200)
+    expect(enqueued).toHaveLength(1)
+    expect(enqueued[0]!.content).toContain('"request_id":"req-42"')
+
+    // 3. Thread event with nested attachment
+    const threadRes = await app.request('/messages', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sender_id: desktopPid,
+        protocol_version: 1,
+        message_id: 'm-thread-1',
+        type: 'desktop.thread.event',
+        payload: {
+          message: 'check log',
+          attachments: [
+            { filename: 'note.txt', media_type: 'text/plain', data: Buffer.from('hi').toString('base64') },
+          ],
+        },
+      }),
+    })
+    expect(threadRes.status).toBe(200)
+    expect(enqueued).toHaveLength(2)
+    expect(enqueued[1]!.content).toBe('check log')
+    expect(enqueued[1]!.attachments).toHaveLength(1)
+
+    // 4. Outbound StreamChannelAdapter.send to desktop injects request_id and returns desktop_sent
+    const sentFrames: string[] = []
+    const closeSse = streamHub.registerSse(desktopPid, (p) => sentFrames.push(JSON.stringify(p)))
+    try {
+      const sendMsg = await streamAdapter.send({
+        participant_id: desktopPid,
+        conversation_id: 'conv-1',
+        content: 'approve',
+        extra: { operation: 'resolve_request' },
+      })
+      expect(sendMsg).toContain('request_id=req_')
+      expect(sendMsg).toContain('conv-1')
+      expect(sentFrames).toHaveLength(1)
+      expect(sentFrames[0]).toContain('"request_id":"req_')
+    } finally {
+      closeSse()
+    }
+
+    // 5. Root /backfill_tree and /backups routes
+    const bfGet1 = await app.request('/backfill_tree')
+    expect(bfGet1.status).toBe(200)
+    expect(await bfGet1.json()).toEqual({ running: false, done: 0, total: 0 })
+
+    const bfPost = await app.request('/backfill_tree', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ max_leaves: 4 }),
+    })
+    expect(bfPost.status).toBe(200)
+    expect(await bfPost.json()).toMatchObject({ status: 'started', max_leaves: 4 })
+    for (let i = 0; i < 40 && runtime.shortTerm.backfillProgress.running; i += 1) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+
+    const backupDir = path.join(tmp, 'backups')
+    mkdirSync(backupDir, { recursive: true })
+    const bName = 'emergency_backup_20261127_100000.json'
+    writeFileSync(
+      path.join(backupDir, bName),
+      JSON.stringify({ primary: [{ role: 'user', content: 'saved msg' }] }),
+      'utf8',
+    )
+
+    const bList = await app.request('/backups')
+    expect(bList.status).toBe(200)
+    expect(await bList.json()).toMatchObject({
+      backups: [{ filename: bName, timestamp: '2026-11-27T10:00:00', message_count: 1 }],
+    })
+
+    const bRestoreFull = await app.request('/backups/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ filename: bName, mode: 'full' }),
+    })
+    expect(bRestoreFull.status).toBe(200)
+    expect(await bRestoreFull.json()).toMatchObject({
+      status: 'restored',
+      mode: 'full',
+      message_count: 1,
+    })
+
+    const bRestoreSum = await app.request('/backups/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ filename: bName, mode: 'summarize' }),
+    })
+    expect(bRestoreSum.status).toBe(200)
+    expect(await bRestoreSum.json()).toMatchObject({
+      status: 'restored',
+      mode: 'summarize',
+      message_count: 1,
+    })
+  })
 })

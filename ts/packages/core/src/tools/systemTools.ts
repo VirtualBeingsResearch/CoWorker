@@ -6,7 +6,11 @@ import type { InboxWatcher } from '../inboxWatcher.js'
 import type { ShortTermMemory } from '../shortTerm.js'
 import type { MarkdownAssetLoader } from '../assets.js'
 import type { AgentState } from '../agent.js'
+import { estimateTextTokens } from '../tokenUtils.js'
 import { RestartRequestedError, type Tool } from './registry.js'
+
+const MAX_SINGLE_PIN_TOKENS = 5_000
+const MAX_TOTAL_PINNED_TOKENS = 15_000
 
 export interface RestartCheckResult {
   ok: boolean
@@ -95,23 +99,43 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
           content = readFileSync(resolved, 'utf8')
         }
         if (!content) throw new Error(tr('tool_result.pin.needs_content'))
-        const tokens = Math.max(1, Math.ceil(content.length / 4))
+        const tokens = estimateTextTokens(content)
+        if (tokens > MAX_SINGLE_PIN_TOKENS) {
+          throw new Error(
+            tr('tool_result.pin.single_too_large', {
+              tokens,
+              limit: MAX_SINGLE_PIN_TOKENS,
+            }),
+          )
+        }
+        const allBefore = shortTerm.listPinned()
+        let existingUserTokens = allBefore
+          .filter((item) => !item.system_managed)
+          .reduce((sum, item) => sum + estimateTextTokens(item.content), 0)
+        if (existing) {
+          existingUserTokens -= estimateTextTokens(existing.content)
+        }
+        const projectedTotal = existingUserTokens + tokens
+        if (projectedTotal > MAX_TOTAL_PINNED_TOKENS) {
+          throw new Error(
+            tr('tool_result.pin.total_too_large', {
+              tokens: projectedTotal,
+              limit: MAX_TOTAL_PINNED_TOKENS,
+            }),
+          )
+        }
         const { created } = shortTerm.pin(pinId, label, content, {
           filePath: filePath || null,
           systemManaged: false,
         })
         const allPinned = shortTerm.listPinned()
-        const totalTokens = allPinned.reduce(
-          (sum, item) => sum + Math.max(1, Math.ceil(item.content.length / 4)),
-          0,
-        )
         return tr('tool_result.pin.saved', {
           action: tr(created ? 'tool_result.pin.added' : 'tool_result.pin.updated'),
           label,
           id: pinId,
           tokens,
           count: allPinned.length,
-          total: totalTokens,
+          total: projectedTotal,
         })
       }
       if (action === 'unpin') {
