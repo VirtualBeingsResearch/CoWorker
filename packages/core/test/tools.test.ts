@@ -13,11 +13,32 @@ import {
   executeWebSearch,
   extractReadableMarkdown,
   renderQrPng,
+  tr,
 } from '../src/index.js'
 
 /** Tools return either plain text or a content object; tests parse the text either way. */
 function parseTool(out: ToolExecuteOutput): unknown {
-  return JSON.parse(typeof out === 'string' ? out : out.content)
+  return JSON.parse(toolText(out))
+}
+
+function toolText(out: ToolExecuteOutput): string {
+  return typeof out === 'string' ? out : out.content
+}
+
+/** list_alarms shows trigger times as local `YYYY-MM-DD HH:MM:SS`. */
+function localAlarmTime(iso: string): string {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** The set_alarm confirmation, with its timing-dependent delay matched loosely. */
+function alarmSetPattern(fields: Record<string, string>): RegExp {
+  const literal = tr('tool_result.alarm.set', { ...fields, delay: 'DELAY' }).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    '\\$&',
+  )
+  return new RegExp(`^${literal.replace('DELAY', '\\d{3,5}')}$`)
 }
 
 describe('Slice 2B tools, QR, and BubbleManager', () => {
@@ -132,43 +153,89 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
 
+    // The tools follow Python's alarm_tools.py: a past time is rejected instead of
+    // firing at once, and every result is a localized confirmation.
     const store = new AlarmStore(':memory:')
     const [setAlarm, listAlarms, cancelAlarm] = createAlarmTools(store)
 
     const pastIso = new Date(Date.now() - 1000).toISOString()
-    const created = parseTool(
-      await setAlarm!.execute({ message: 'stand up', trigger_at: pastIso }, {}),
-    ) as { id: string; trigger_at: string; fire_at: string; repeat_seconds: number | null }
-    expect(created.trigger_at).toBe(created.fire_at)
-    expect(created.repeat_seconds).toBeNull()
+    await expect(
+      setAlarm!.execute({ message: 'stand up', trigger_at: pastIso }, {}),
+    ).rejects.toThrow(tr('tool_result.alarm.past_time', { time: pastIso }))
+    await expect(
+      setAlarm!.execute({ message: 'stand up', trigger_at: 'not a date' }, {}),
+    ).rejects.toThrow(tr('tool_result.alarm.invalid_time'))
+    expect(store.list(false)).toHaveLength(0)
 
-    const active = parseTool(await listAlarms!.execute({}, {})) as Array<{
-      id: string
-      trigger_at: string
-      repeat_seconds: number | null
-    }>
-    expect(active).toHaveLength(1)
-    expect(active[0]?.trigger_at).toBe(created.trigger_at)
+    const future = new Date(Date.now() + 3_600_000)
+    const futureIso = future.toISOString()
+    const created = toolText(
+      await setAlarm!.execute({ message: 'stand up', trigger_at: futureIso }, {}),
+    )
+    const createdId = /\[(alarm_[0-9a-f]+)\]/.exec(created)?.[1]
+    expect(createdId).toMatch(/^alarm_[0-9a-f]{8}$/)
+    expect(created).toMatch(
+      alarmSetPattern({ id: createdId!, time: futureIso, mode: tr('tool_result.alarm.once') }),
+    )
 
-    const due = store.claimDue()
-    expect(due).toHaveLength(1)
-    expect(due[0]?.message).toBe('stand up')
+    const active = toolText(await listAlarms!.execute({}, {})).split('\n')
+    expect(active).toEqual([
+      tr('tool_result.alarm.title'),
+      `- [${createdId}] ${localAlarmTime(futureIso)} | ${tr('tool_result.alarm.once')} | stand up`,
+    ])
+
+    // Nothing fires before the trigger time; afterwards the one-shot alarm is gone.
     expect(store.claimDue()).toHaveLength(0)
+    const due = store.claimDue(new Date(future.getTime() + 1_000))
+    expect(due.map((a) => a.message)).toEqual(['stand up'])
+    expect(store.claimDue(new Date(future.getTime() + 2_000))).toHaveLength(0)
 
-    const repeatCreated = parseTool(
-      await setAlarm!.execute({ message: 'hourly', trigger_at: pastIso, repeat_seconds: 3600 }, {}),
-    ) as { id: string; repeat_seconds: number | null }
-    expect(repeatCreated.repeat_seconds).toBe(3600)
-    const repeatDue = store.claimDue()
-    expect(repeatDue).toHaveLength(1)
-    expect(repeatDue[0]?.id).toBe(repeatCreated.id)
-    const rescheduled = store.list(false).find((a) => a.id === repeatCreated.id)
-    expect(rescheduled).toBeDefined()
-    expect(Date.parse(rescheduled!.trigger_at)).toBeGreaterThan(Date.now())
+    // A repeating alarm can be given an id, which a later set with the same id replaces.
+    const repeatOut = toolText(
+      await setAlarm!.execute(
+        {
+          message: 'hourly',
+          trigger_at: futureIso,
+          repeat_seconds: 3600,
+          alarm_id: 'hourly-check',
+        },
+        {},
+      ),
+    )
+    expect(repeatOut).toMatch(
+      alarmSetPattern({
+        id: 'hourly-check',
+        time: futureIso,
+        mode: tr('tool_result.alarm.repeat_set', { seconds: 3600 }),
+      }),
+    )
+    await setAlarm!.execute(
+      {
+        message: 'hourly v2',
+        trigger_at: futureIso,
+        alarm_id: 'hourly-check',
+        repeat_seconds: 3600,
+      },
+      {},
+    )
+    expect(store.list(false).map((a) => a.id)).toEqual(['hourly-check'])
 
-    const future = store.set(new Date(Date.now() + 60_000), 'later')
-    expect(await cancelAlarm!.execute({ alarm_id: future.id }, {})).toBe('cancelled')
-    expect(created.id).toMatch(/^alarm_/)
+    const repeatDue = store.claimDue(new Date(future.getTime() + 1_000))
+    expect(repeatDue.map((a) => a.id)).toEqual(['hourly-check'])
+    expect(repeatDue[0]?.message).toBe('hourly v2')
+    const rescheduled = store.list(false).find((a) => a.id === 'hourly-check')
+    expect(Date.parse(rescheduled!.trigger_at)).toBe(future.getTime() + 3_600_000)
+    expect(toolText(await listAlarms!.execute({}, {})).split('\n')[1]).toBe(
+      `- [hourly-check] ${localAlarmTime(rescheduled!.trigger_at)} | ${tr('tool_result.alarm.repeat_list', { seconds: 3600 })} | hourly v2`,
+    )
+
+    expect(toolText(await cancelAlarm!.execute({ alarm_id: 'hourly-check' }, {}))).toBe(
+      tr('tool_result.alarm.cancelled', { id: 'hourly-check' }),
+    )
+    await expect(cancelAlarm!.execute({ alarm_id: 'missing' }, {})).rejects.toThrow(
+      tr('tool_result.alarm.missing', { id: 'missing' }),
+    )
+    expect(toolText(await listAlarms!.execute({}, {}))).toBe(tr('tool_result.alarm.none'))
     store.close()
   })
 
