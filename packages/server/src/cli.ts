@@ -765,6 +765,18 @@ export async function createRuntimeFromConfig(
       typeof effAgent['inbox_batch_max'] === 'number'
         ? effAgent['inbox_batch_max']
         : config.agent.inboxBatchMax,
+    inbox: {
+      // Files dropped into the inbox become inbound messages and attachments.
+      inboxDir: (() => {
+        const raw = String(effAgent['inbox_dir'] || '').trim() || path.join(config.dataDir, 'inbox')
+        return path.isAbsolute(raw) ? raw : path.join(workspaceRoot, raw)
+      })(),
+      pollIntervalSeconds:
+        typeof effAgent['inbox_poll_interval'] === 'number' && effAgent['inbox_poll_interval'] > 0
+          ? effAgent['inbox_poll_interval']
+          : undefined,
+      dataDir: config.dataDir,
+    },
     passiveMode:
       typeof effAgent['passive_mode'] === 'boolean'
         ? effAgent['passive_mode']

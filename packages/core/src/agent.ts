@@ -5,7 +5,7 @@ import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain } from './brain.js'
 import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
 import { ContextBudgetMonitor } from './contextBudget.js'
-import { InboxWatcher } from './inboxWatcher.js'
+import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
@@ -71,6 +71,8 @@ export interface AgentRuntimeOptions {
   setupMode?: boolean
   maxToolRounds?: number
   inboxBatchMax?: number
+  /** Polls a drop directory for messages and files (`data/inbox`). */
+  inbox?: InboxWatcherOptions
   idleSleepSeconds?: number
   passiveMode?: boolean
   paused?: boolean
@@ -158,7 +160,20 @@ export class AgentRuntime {
       summaryBudgetTolerance: options.summaryBudgetTolerance,
       logStore: options.logStore,
     })
-    this.inboxWatcher = new InboxWatcher()
+    this.inboxWatcher = new InboxWatcher(
+      options.inbox
+        ? {
+            ...options.inbox,
+            onPollError:
+              options.inbox.onPollError ??
+              ((err, filePath) => {
+                console.error(
+                  tr('log.inbox_file_failed', { path: filePath, error: describeError(err) }),
+                )
+              }),
+          }
+        : undefined,
+    )
     this.identity = { name: options.identityName ?? '' }
     this.alarms = options.alarms ?? null
     this.interactionLog = options.interactionLog ?? null
@@ -381,6 +396,8 @@ export class AgentRuntime {
     const ac = new AbortController()
     this.loopAbort = ac
     this.state.is_running = true
+    // Dropped files keep queueing up while the loop rests or waits for setup.
+    this.inboxWatcher.start()
 
     if (this.alarms) {
       this.alarmTimer = setInterval(() => {
@@ -425,6 +442,7 @@ export class AgentRuntime {
   }
 
   async stopLoop(): Promise<void> {
+    this.inboxWatcher.stop()
     if (this.alarmTimer) {
       clearInterval(this.alarmTimer)
       this.alarmTimer = null
@@ -1016,6 +1034,7 @@ export class AgentRuntime {
   close(): void {
     this.unsubscribeBrainUsage?.()
     this.unsubscribeBrainUsage = null
+    this.inboxWatcher.stop()
     if (this.alarmTimer) {
       clearInterval(this.alarmTimer)
       this.alarmTimer = null
@@ -1028,4 +1047,8 @@ export class AgentRuntime {
     this.syncModelState()
     this.shortTerm.close()
   }
+}
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }

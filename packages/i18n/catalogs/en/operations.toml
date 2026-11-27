@@ -9,6 +9,7 @@ shutdown_tasks_stuck = "Background tasks did not stop within 10s; force-cancelli
 mode_invalid_trigger = "MODE file {{path}} has invalid trigger='{{value}}'; falling back to 'periodic'."
 mode_invalid_context_builder = "MODE file {{path}} has invalid context_builder='{{value}}'; falling back to 'short_term'."
 mode_invalid_pre_compress_context = "MODE file {{path}} has invalid pre_compress_context='{{value}}'; falling back to 'full'."
+inbox_file_failed = "Failed to process inbox file {{path}}: {{error}}"
 
 [cli]
 first_run_token = '''Coworker setup is not complete. Open {{admin_url}} with this administrator token:
