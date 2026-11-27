@@ -83,6 +83,7 @@ provider_type_required = "必须提供 provider_type"
 provider_type_unsupported = "不支持的 provider_type：{{provider_type}}"
 field_too_long = "{{field}} 不能超过 {{max}} 个字符"
 reconnect_proof_invalid = "reconnect_proof 必须是 64 位小写十六进制字符"
+backup_restore_invalid = "filename 必须是字符串，mode 必须是 full 或 summarize"
 
 [api.backfill]
 log_store_unconfigured = "未配置原始日志寻址层，无法回溯"

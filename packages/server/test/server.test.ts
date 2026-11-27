@@ -1454,7 +1454,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       headers: { ...authHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'quick' }),
     })
-    expect(blockedConnect.status).toBe(400)
+    expect(blockedConnect.status).toBe(409)
 
     const qrMissing = await app.request('/api/admin/tunnel/qr.png', { headers: authHeaders })
     expect(qrMissing.status).toBe(404)
@@ -1490,7 +1490,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       method: 'DELETE',
       headers: authHeaders,
     })
-    expect(delTunnelRes.status).toBe(200)
+    expect(delTunnelRes.status).toBe(204)
 
     // 3) Relay status, token read, rotate-token (unpaired), test when disconnected -> 400
     const relaySnap = (await (
@@ -1518,7 +1518,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       method: 'POST',
       headers: authHeaders,
     })
-    expect(relayTestFail.status).toBe(400)
+    expect(relayTestFail.status).toBe(502)
   })
 
   it('saves POST /messages base64 attachments with repaired PDF extensions instead of .bin', async () => {

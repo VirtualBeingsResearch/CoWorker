@@ -15,7 +15,7 @@ import path from 'node:path'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
-import { AGENT_USER_ID, type WireMessage } from '@coworker/contracts'
+import { AGENT_USER_ID } from '@coworker/contracts'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -52,7 +52,6 @@ import {
   parseModelCapabilities,
   parseUsageDateKey,
   readBubbleLog,
-  RelayConnectionError,
   renderQrPng,
   resolveSystemPromptTemplate,
   saveAdminOverrides,
@@ -82,7 +81,11 @@ import {
   type PreparedAdminConfigPatch,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
-import { listBackupEntries, resolveBackupFile as resolveBackupInDir } from './backupHelpers.js'
+import {
+  listBackupEntries,
+  resolveBackupFile as resolveBackupInDir,
+  restoreEmergencyBackup,
+} from './backupHelpers.js'
 import {
   activeSyncSource,
   buildRuntimeSpec,
@@ -2306,19 +2309,17 @@ export function createAdminRouter(options: {
 
   app.post('/bubbles/:bubble_id/cancel', (c) => {
     const bubbleId = c.req.param('bubble_id')
-    if (!SAFE_BUBBLE_ID.test(bubbleId)) {
-      return c.json({ detail: 'Bubble not found' }, 404)
+    // Python `cancel_bubble`: 404 for an unknown record, 409 once it has finished.
+    const bubble = SAFE_BUBBLE_ID.test(bubbleId) ? bubbles.store.get(bubbleId) : undefined
+    if (!bubble) {
+      return c.json({ detail: tr('api.admin.bubble_missing') }, 404)
     }
-    const ok = bubbles.cancel(bubbleId)
-    if (!ok) {
-      const existing = bubbles.get(bubbleId) ?? bubbles.store.get(bubbleId)
-      if (!existing) {
-        return c.json({ detail: 'Bubble not found' }, 404)
-      }
-      return c.json({ cancelled: false, bubble_id: bubbleId })
+    if (bubble.isTerminal()) {
+      return c.json({ detail: tr('api.admin.bubble_finished') }, 409)
     }
+    bubbles.cancel(bubbleId)
     audit(c, 'bubble.cancel', bubbleId)
-    return c.json({ cancelled: true, bubble_id: bubbleId })
+    return c.json(bubbleToDict(bubble))
   })
 
   app.get('/subconscious', (c) => {
@@ -2386,49 +2387,31 @@ export function createAdminRouter(options: {
 
   app.post('/backups/restore', async (c) => {
     const body = (await c.req.json().catch(() => null)) as {
-      filename?: string
-      mode?: string
+      filename?: unknown
+      mode?: unknown
       confirm_name?: unknown
     } | null
+    // Python `BackupRestorePayload`: `filename` is a string and `mode` is
+    // `full` (default) or `summarize`; anything else is a validation error.
     const filename = typeof body?.filename === 'string' ? body.filename.trim() : ''
-    const mode = body?.mode === 'summarize' ? 'summarize' : 'full'
+    const rawMode = body?.mode ?? 'full'
+    if (
+      !body ||
+      typeof body.filename !== 'string' ||
+      (rawMode !== 'full' && rawMode !== 'summarize')
+    ) {
+      return c.json({ detail: tr('api.admin.backup_restore_invalid') }, 422)
+    }
+    const mode = rawMode
     if (mode === 'full') {
       const errDetail = checkConfirmName(body?.confirm_name)
       if (errDetail) return c.json({ detail: errDetail }, 400)
     }
-    const resolved = resolveBackupFile(filename)
-    if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
-    let primary: WireMessage[] = []
-    try {
-      const raw = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
-      if (Array.isArray(raw.primary)) {
-        primary = raw.primary as WireMessage[]
-      }
-    } catch (err) {
-      return c.json(
-        { detail: `Failed to read backup: ${err instanceof Error ? err.message : String(err)}` },
-        400,
-      )
-    }
-    if (primary.length === 0) {
-      return c.json({ detail: 'Backup has no primary messages' }, 400)
-    }
-    if (mode === 'full') {
-      runtime.shortTerm.setMessages(primary)
-      runtime.shortTerm.cleanupIncompleteToolCalls()
-    } else {
-      const summary = await runtime.brain.summarize(primary, {
-        contextHint: `Backup restore (${filename})`,
-      })
-      runtime.pushEvent({
-        participant_id: 'system',
-        content: summary,
-        source: 'system',
-        timestamp: new Date().toISOString(),
-      })
-    }
+    // Same restore routine as the public `POST /backups/restore`, with its response shape.
+    const outcome = await restoreEmergencyBackup({ runtime, backupDir, filename, mode })
+    if (!outcome.ok) return c.json({ detail: outcome.detail }, outcome.status)
     audit(c, 'backup.restore', filename, 'ok', `mode=${mode}`)
-    return c.json({ restored: true, mode, messages: primary.length })
+    return c.json(outcome.body)
   })
 
   app.delete('/backups/:filename', async (c) => {
@@ -3085,7 +3068,7 @@ export function createAdminRouter(options: {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'relay.connect', 'relay', 'error', msg)
-      const status = err instanceof RelayConnectionError ? 400 : 502
+      const status = 502
       return c.json({ detail: tr('api.relay.connect_failed', { error: msg }) }, status)
     }
   })
@@ -3100,7 +3083,7 @@ export function createAdminRouter(options: {
       return c.json(result)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      const status = err instanceof RelayConnectionError ? 400 : 502
+      const status = 502
       return c.json({ detail: tr('api.relay.test_failed', { error: msg }) }, status)
     }
   })
@@ -3125,7 +3108,7 @@ export function createAdminRouter(options: {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'relay.token.rotate', 'relay', 'error', msg)
-      const status = err instanceof RelayConnectionError ? 400 : 502
+      const status = 502
       return c.json({ detail: tr('api.relay.token_rotation_failed', { error: msg }) }, status)
     }
   })
@@ -3137,7 +3120,7 @@ export function createAdminRouter(options: {
     const prevId = String(relayClient.snapshot()['instance_id'] ?? '')
     await relayClient.disconnect()
     audit(c, 'relay.disconnect', prevId || 'relay')
-    return c.json(relayClient.snapshot())
+    return c.body(null, 204)
   })
 
   app.get('/tunnel', async (c) => {
@@ -3161,9 +3144,10 @@ export function createAdminRouter(options: {
     if (!tunnelManager) {
       return c.json({ detail: tr('api.state.tunnel_not_ready') }, 503)
     }
+    // Python `_require_tunnel_prerequisites`: an unmet prerequisite is a conflict.
     const prereqErr = checkTunnelPrerequisites()
     if (prereqErr) {
-      return c.json({ detail: prereqErr }, 400)
+      return c.json({ detail: prereqErr }, 409)
     }
     const body = (await c.req.json().catch(() => null)) as {
       mode?: string
@@ -3198,8 +3182,8 @@ export function createAdminRouter(options: {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'tunnel.connect', mode, 'error', msg)
-      const status = err instanceof TunnelError ? 400 : 500
-      return c.json({ detail: msg }, status)
+      // A tunnel the manager refuses to open is a conflict, not a bad request.
+      return c.json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
     }
   })
 
@@ -3209,7 +3193,7 @@ export function createAdminRouter(options: {
     }
     const prereqErr = checkTunnelPrerequisites()
     if (prereqErr) {
-      return c.json({ detail: prereqErr }, 400)
+      return c.json({ detail: prereqErr }, 409)
     }
     try {
       const snapshot = await tunnelManager.reconnect()
@@ -3218,7 +3202,7 @@ export function createAdminRouter(options: {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'tunnel.reconnect', 'tunnel', 'error', msg)
-      return c.json({ detail: msg }, 400)
+      return c.json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
     }
   })
 
@@ -3232,7 +3216,7 @@ export function createAdminRouter(options: {
       return c.json(result)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      return c.json({ detail: msg }, 400)
+      return c.json({ detail: msg }, err instanceof TunnelError ? 409 : 500)
     }
   })
 
@@ -3243,7 +3227,7 @@ export function createAdminRouter(options: {
     await tunnelManager.stop()
     persistTunnelSettings({ mode: 'off' })
     audit(c, 'tunnel.disconnect', 'tunnel')
-    return c.json(tunnelManager.snapshot())
+    return c.body(null, 204)
   })
 
   app.get('/desktop-updates/providers', (c) => {

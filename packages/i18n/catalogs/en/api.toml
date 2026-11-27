@@ -83,6 +83,7 @@ provider_type_required = "provider_type is required"
 provider_type_unsupported = "Unsupported provider type: {{provider_type}}"
 field_too_long = "{{field}} must not exceed {{max}} characters"
 reconnect_proof_invalid = "reconnect_proof must be 64 lowercase hex characters"
+backup_restore_invalid = "filename must be a string and mode must be full or summarize"
 
 [api.backfill]
 log_store_unconfigured = "Raw-log addressing is not configured, so backfill is unavailable"

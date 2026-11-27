@@ -1,5 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import type { WireMessage } from '@coworker/contracts'
+import type { AgentRuntime } from '@coworker/core'
+import { tr } from '@coworker/i18n'
 
 export const BACKUP_PREFIX = 'emergency_backup_'
 
@@ -76,4 +79,98 @@ export function listBackupEntries(backupDir: string): BackupEntrySummary[] {
     out.push({ filename, timestamp, message_count: messageCount })
   }
   return out
+}
+
+export type BackupRestoreOutcome =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; status: 400 | 404 | 500; detail: string }
+
+/**
+ * Restore short-term memory from one emergency backup, shared by the public
+ * `POST /backups/restore` and the admin route (Python `api/routes.py`
+ * `restore_backup`, which the admin router reuses).
+ *
+ * `mode="full"` replaces the primary context and drops dangling tool calls;
+ * `mode="summarize"` feeds a summary of the backup to the agent instead.
+ */
+export async function restoreEmergencyBackup(options: {
+  runtime: AgentRuntime
+  backupDir: string
+  filename: string
+  mode: 'full' | 'summarize'
+}): Promise<BackupRestoreOutcome> {
+  const { runtime, backupDir, filename, mode } = options
+  const resolved = resolveBackupFile(backupDir, filename)
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      status: resolved.status,
+      detail:
+        resolved.status === 400 ? tr('api.backup.invalid_filename') : tr('api.backup.missing'),
+    }
+  }
+  let primary: WireMessage[]
+  try {
+    const parsed = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
+    primary = Array.isArray(parsed.primary) ? (parsed.primary as WireMessage[]) : []
+  } catch (err) {
+    return {
+      ok: false,
+      status: 400,
+      detail: tr('api.backup.read_failed', {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    }
+  }
+  if (primary.length === 0) {
+    return { ok: false, status: 400, detail: tr('api.backup.empty') }
+  }
+  const notify = (content: string) =>
+    runtime.enqueue({ sender_id: 'system', content, conversation_id: null, source: 'system' })
+
+  if (mode === 'summarize') {
+    let summaryText: string
+    try {
+      summaryText = await runtime.brain.summarize(primary, {
+        contextHint: tr('notification.backup_restore_hint', { name: filename }),
+      })
+    } catch (err) {
+      return {
+        ok: false,
+        status: 500,
+        detail: tr('api.backup.summary_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      }
+    }
+    let summary = summaryText
+    try {
+      const parsedSummary = JSON.parse(summaryText) as Record<string, unknown>
+      if (typeof parsedSummary['summary'] === 'string') summary = parsedSummary['summary']
+    } catch {
+      // plain string summary
+    }
+    notify(
+      tr('notification.backup_summary', {
+        name: filename,
+        count: primary.length,
+        summary,
+      }),
+    )
+    return { ok: true, body: { status: 'restored', mode, message_count: primary.length, summary } }
+  }
+
+  runtime.shortTerm.setMessages(primary)
+  const removedDangling = runtime.shortTerm.cleanupIncompleteToolCalls()
+  const messageCount = runtime.shortTerm.all().length
+  notify(tr('notification.backup_full', { name: filename, count: messageCount }))
+  return {
+    ok: true,
+    body: {
+      status: 'restored',
+      mode,
+      message_count: messageCount,
+      removed_dangling: removedDangling,
+    },
+  }
 }

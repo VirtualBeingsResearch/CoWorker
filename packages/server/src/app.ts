@@ -29,7 +29,6 @@ import {
   type WeComChannelManager,
   type WeixinChannelManager,
 } from '@coworker/channels'
-import type { WireMessage } from '@coworker/contracts'
 import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
 import {
   type AlarmStore,
@@ -49,7 +48,7 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import { buildEffectiveConfig } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
-import { listBackupEntries, resolveBackupFile } from './backupHelpers.js'
+import { listBackupEntries, restoreEmergencyBackup } from './backupHelpers.js'
 import {
   buildDesktopVersionStatistics,
   buildPublishedReleaseManifest,
@@ -723,93 +722,8 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!filename || mode === null) {
       return c.json({ detail: 'filename and valid mode are required' }, 422)
     }
-    const resolved = resolveBackupFile(backupDir, filename)
-    if (!resolved.ok) {
-      return c.json(
-        {
-          detail:
-            resolved.status === 400 ? tr('api.backup.invalid_filename') : tr('api.backup.missing'),
-        },
-        resolved.status,
-      )
-    }
-    let primary: WireMessage[] = []
-    try {
-      const parsed = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
-      if (Array.isArray(parsed.primary)) {
-        primary = parsed.primary as WireMessage[]
-      }
-    } catch (err) {
-      return c.json(
-        {
-          detail: tr('api.backup.read_failed', {
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        },
-        400,
-      )
-    }
-    if (primary.length === 0) {
-      return c.json({ detail: tr('api.backup.empty') }, 400)
-    }
-    if (mode === 'summarize') {
-      let summaryText: string
-      try {
-        summaryText = await runtime.brain.summarize(primary, {
-          contextHint: tr('notification.backup_restore_hint', { name: filename }),
-        })
-      } catch (err) {
-        return c.json(
-          {
-            detail: tr('api.backup.summary_failed', {
-              error: err instanceof Error ? err.message : String(err),
-            }),
-          },
-          500,
-        )
-      }
-      let summary = summaryText
-      try {
-        const parsedSummary = JSON.parse(summaryText) as Record<string, unknown>
-        if (typeof parsedSummary['summary'] === 'string') {
-          summary = parsedSummary['summary']
-        }
-      } catch {
-        // plain string summary
-      }
-      runtime.enqueue({
-        sender_id: 'system',
-        content: tr('notification.backup_summary', {
-          name: filename,
-          count: primary.length,
-          summary,
-        }),
-        conversation_id: null,
-        source: 'system',
-      })
-      return c.json({
-        status: 'restored',
-        mode: 'summarize',
-        message_count: primary.length,
-        summary,
-      })
-    }
-
-    runtime.shortTerm.setMessages(primary)
-    const removedDangling = runtime.shortTerm.cleanupIncompleteToolCalls()
-    const messageCount = runtime.shortTerm.all().length
-    runtime.enqueue({
-      sender_id: 'system',
-      content: tr('notification.backup_full', { name: filename, count: messageCount }),
-      conversation_id: null,
-      source: 'system',
-    })
-    return c.json({
-      status: 'restored',
-      mode: 'full',
-      message_count: messageCount,
-      removed_dangling: removedDangling,
-    })
+    const outcome = await restoreEmergencyBackup({ runtime, backupDir, filename, mode })
+    return outcome.ok ? c.json(outcome.body) : c.json({ detail: outcome.detail }, outcome.status)
   })
 
   /**
