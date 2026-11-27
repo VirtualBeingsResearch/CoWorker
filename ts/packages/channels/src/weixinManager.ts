@@ -1,10 +1,30 @@
-import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
-import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
+import {
+  ATTACHMENT_EXT_TO_MIME,
+  resolveAttachmentMeta,
+  safeAttachmentFilename,
+  saveInboundAttachment,
+} from './attachments.js'
+import {
+  AttachmentValidationError,
+  UploadTracker,
+  attachmentDisplayName,
+  formatUploadToolResult,
+  pushUploadStatus,
+  resolveOutboundAttachmentPath,
+  safeUploadError,
+} from './outboundUpload.js'
 import { renderQrSvgDataUrl } from './qrSvg.js'
-import { decryptWeixinMedia, resolveWeixinMediaKey } from './weixinMedia.js'
+import {
+  aesEcbPaddedSize,
+  decryptWeixinMedia,
+  encodeWeixinOutboundAesKey,
+  encryptWeixinMedia,
+  resolveWeixinMediaKey,
+} from './weixinMedia.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -26,7 +46,23 @@ const IMAGE_ITEM_TYPE = 2
 const VOICE_ITEM_TYPE = 3
 const FILE_ITEM_TYPE = 4
 const VIDEO_ITEM_TYPE = 5
+const UPLOAD_MEDIA_TYPES = { image: 1, video: 2, file: 3 } as const
+const UPLOAD_ATTEMPTS = 3
 const PAIRING_POLL_MS = 900
+
+class WeixinDeliveryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WeixinDeliveryError'
+  }
+}
+
+interface PreparedWeixinUpload {
+  absPath: string
+  filename: string
+  declared: 'image' | 'file'
+  mediaType: string
+}
 const TERMINAL_PAIRING_STATUSES = new Set([
   'confirmed',
   'expired',
@@ -70,6 +106,7 @@ interface PairingSession {
 
 export interface WeixinManagerOptions {
   dataDir: string
+  workspaceRoot?: string
   enabled?: boolean
   maxDownloadMb?: number
   maxUploadMb?: number
@@ -143,7 +180,9 @@ export class WeixinChannelManager implements ChannelAdapter {
 
   private readonly connectionsPath: string
   private readonly statePath: string
+  private readonly workspaceRoot?: string
   private readonly fetchImpl: typeof fetch
+  private readonly uploads = new UploadTracker()
   private enabled: boolean
   private maxDownloadMb: number
   private maxUploadMb: number
@@ -162,6 +201,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     const memoryDir = path.join(path.resolve(options.dataDir), 'memory')
     this.connectionsPath = path.join(memoryDir, 'weixin_connections.json')
     this.statePath = path.join(memoryDir, 'weixin_state.json')
+    this.workspaceRoot = options.workspaceRoot
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.enabled = Boolean(options.enabled)
     this.maxDownloadMb =
@@ -321,10 +361,15 @@ export class WeixinChannelManager implements ChannelAdapter {
 
   async stop(): Promise<void> {
     this.cancelPairing()
+    await this.uploads.cancel()
     for (const ac of this.accountAborts.values()) {
       ac.abort()
     }
     this.accountAborts.clear()
+  }
+
+  async drainUploads(): Promise<void> {
+    await this.uploads.drain()
   }
 
   reconfigure(
@@ -544,9 +589,267 @@ export class WeixinChannelManager implements ChannelAdapter {
     }
   }
 
+  private async sendItem(
+    conn: WeixinConnectionRecord,
+    userId: string,
+    item: Record<string, unknown>,
+    contextToken?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const payload = {
+      msg: {
+        from_user_id: '',
+        to_user_id: userId,
+        client_id: `coworker-${randomBytes(12).toString('hex')}`,
+        message_type: MESSAGE_TYPE_BOT,
+        message_state: MESSAGE_STATE_FINISH,
+        item_list: [item],
+        context_token: contextToken ?? null,
+      },
+      base_info: baseInfo(),
+    }
+    const timeoutSignal = AbortSignal.timeout(Math.max(1, this.uploadTimeoutSeconds) * 1000)
+    const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    let res: Response
+    try {
+      res = await this.fetchImpl(`${conn.base_url}/ilink/bot/sendmessage`, {
+        method: 'POST',
+        headers: authHeaders(conn.token),
+        body: JSON.stringify(payload),
+        signal: reqSignal,
+      })
+    } catch {
+      console.warn(tr('channel.weixin.delivery_transport_failed'))
+      throw new WeixinDeliveryError(tr('channel.weixin.delivery_failed'))
+    }
+    if (!res.ok) {
+      console.warn(tr('channel.weixin.delivery_http_failed', { status: res.status }))
+      throw new WeixinDeliveryError(tr('channel.weixin.delivery_failed'))
+    }
+    const data = (await res.json().catch(() => ({}))) as { ret?: number }
+    if (data.ret !== undefined && data.ret !== null && data.ret !== 0) {
+      console.warn(tr('channel.weixin.send_rejected', { ret: data.ret }))
+      throw new WeixinDeliveryError(tr('channel.weixin.send_rejected', { ret: data.ret }))
+    }
+  }
+
+  private prepareUpload(attachment: Record<string, unknown>): PreparedWeixinUpload {
+    const declared = String(attachment['type'] ?? 'file').trim() || 'file'
+    if (declared !== 'image' && declared !== 'file') {
+      throw new AttachmentValidationError(
+        tr('channel.weixin.attachment_type_invalid', { type: declared }),
+      )
+    }
+    const rawPath = String(attachment['path'] ?? '').trim()
+    if (!rawPath) {
+      throw new AttachmentValidationError(tr('channel.weixin.attachment_path_required'))
+    }
+    const absPath = resolveOutboundAttachmentPath(rawPath, this.workspaceRoot)
+    if (!absPath || !existsSync(absPath) || !statSync(absPath).isFile()) {
+      throw new AttachmentValidationError(
+        tr('channel.weixin.attachment_missing', { path: rawPath }),
+      )
+    }
+    const limit = this.maxUploadMb * 1024 * 1024
+    const declaredSize = statSync(absPath).size
+    if (declaredSize > limit) {
+      throw new AttachmentValidationError(
+        tr('channel.weixin.attachment_too_large', {
+          filename: path.basename(absPath),
+          size: declaredSize,
+          limit,
+        }),
+      )
+    }
+    const rawFilename = String(attachment['filename'] ?? '').trim()
+    const filename = safeAttachmentFilename(
+      rawFilename || path.basename(absPath),
+      'weixin-attachment',
+    )
+    const mediaType = String(attachment['media_type'] ?? '').trim().toLowerCase()
+    return { absPath, filename, declared, mediaType }
+  }
+
+  private async resolveUploadUrl(
+    conn: WeixinConnectionRecord,
+    params: {
+      userId: string
+      mediaType: number
+      filekey: string
+      rawsize: number
+      rawfilemd5: string
+      filesize: number
+      aeskeyHex: string
+    },
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const timeoutSignal = AbortSignal.timeout(15_000)
+    const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    let res: Response
+    try {
+      res = await this.fetchImpl(`${conn.base_url}/ilink/bot/getuploadurl`, {
+        method: 'POST',
+        headers: authHeaders(conn.token),
+        body: JSON.stringify({
+          filekey: params.filekey,
+          media_type: params.mediaType,
+          to_user_id: params.userId,
+          rawsize: params.rawsize,
+          rawfilemd5: params.rawfilemd5,
+          filesize: params.filesize,
+          no_need_thumb: true,
+          aeskey: params.aeskeyHex,
+          base_info: baseInfo(),
+        }),
+        signal: reqSignal,
+      })
+    } catch {
+      console.warn(tr('channel.weixin.upload_transport_failed', { attempt: 1 }))
+      throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+    }
+    if (!res.ok) {
+      console.warn(tr('channel.weixin.upload_attempt_failed', { attempt: 1, status: res.status }))
+      throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      upload_full_url?: string
+      upload_param?: string
+      ret?: number
+    }
+    const uploadFullUrl = String(data.upload_full_url ?? '').trim()
+    if (uploadFullUrl) return uploadFullUrl
+    const uploadParam = String(data.upload_param ?? '').trim()
+    if (uploadParam) {
+      return `${DEFAULT_CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadParam)}&filekey=${encodeURIComponent(params.filekey)}`
+    }
+    console.warn(tr('channel.weixin.upload_url_missing_log', { ret: data.ret ?? '' }))
+    throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+  }
+
+  private async uploadCiphertext(
+    url: string,
+    ciphertext: Buffer,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs)
+      const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+      let res: Response
+      try {
+        res = await this.fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(ciphertext.byteLength),
+          },
+          body: new Uint8Array(ciphertext),
+          signal: reqSignal,
+        })
+      } catch {
+        console.warn(tr('channel.weixin.upload_transport_failed', { attempt }))
+        if (attempt === UPLOAD_ATTEMPTS) {
+          throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+        }
+        continue
+      }
+      await res.arrayBuffer().catch(() => {})
+      if (res.status >= 400 && res.status < 500) {
+        console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+        throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+      }
+      if (res.status !== 200) {
+        console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+        continue
+      }
+      const downloadParam = String(res.headers.get('x-encrypted-param') ?? '').trim()
+      if (downloadParam) return downloadParam
+      console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+    }
+    throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+  }
+
+  private async uploadPreparedAttachment(
+    conn: WeixinConnectionRecord,
+    userId: string,
+    contextToken: string | undefined,
+    item: PreparedWeixinUpload,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const limit = this.maxUploadMb * 1024 * 1024
+    const plaintext = readFileSync(item.absPath)
+    const rawsize = plaintext.byteLength
+    if (rawsize > limit) {
+      throw new AttachmentValidationError(
+        tr('channel.weixin.attachment_too_large', {
+          filename: path.basename(item.absPath),
+          size: rawsize,
+          limit,
+        }),
+      )
+    }
+    const rawfilemd5 = createHash('md5').update(plaintext).digest('hex')
+    const ext = path.extname(item.filename).toLowerCase()
+    const effectiveMime = item.mediaType || ATTACHMENT_EXT_TO_MIME[ext] || ''
+    const kind: 'image' | 'video' | 'file' = effectiveMime.startsWith('video/')
+      ? 'video'
+      : item.declared === 'image' || effectiveMime.startsWith('image/')
+        ? 'image'
+        : 'file'
+    const ciphertextSize = aesEcbPaddedSize(rawsize)
+    const key = randomBytes(16)
+    const filekey = randomBytes(16).toString('hex')
+    const uploadUrl = await this.resolveUploadUrl(
+      conn,
+      {
+        userId,
+        mediaType: UPLOAD_MEDIA_TYPES[kind],
+        filekey,
+        rawsize,
+        rawfilemd5,
+        filesize: ciphertextSize,
+        aeskeyHex: key.toString('hex'),
+      },
+      signal,
+    )
+    const ciphertext = encryptWeixinMedia(plaintext, key)
+    if (ciphertext.byteLength !== ciphertextSize) {
+      throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
+    }
+    const downloadParam = await this.uploadCiphertext(uploadUrl, ciphertext, timeoutMs, signal)
+    const media = {
+      encrypt_query_param: downloadParam,
+      aes_key: encodeWeixinOutboundAesKey(key),
+      encrypt_type: 1,
+    }
+    const outboundItem: Record<string, unknown> =
+      kind === 'image'
+        ? { type: IMAGE_ITEM_TYPE, image_item: { media, mid_size: ciphertextSize } }
+        : kind === 'video'
+          ? { type: VIDEO_ITEM_TYPE, video_item: { media, video_size: ciphertextSize } }
+          : {
+              type: FILE_ITEM_TYPE,
+              file_item: { media, file_name: item.filename, len: String(rawsize) },
+            }
+    await this.sendItem(conn, userId, outboundItem, contextToken, signal)
+  }
+
+  private safeWeixinError(error: unknown): string {
+    if (error instanceof WeixinDeliveryError) return error.message
+    if (error instanceof AttachmentValidationError && !error.message.includes('://')) {
+      return error.message
+    }
+    return safeUploadError(error)
+  }
+
   async send(message: OutboundChannelMessage): Promise<string> {
     if (!this.enabled) {
       throw new Error(tr('channel.weixin.disabled'))
+    }
+    const attachments = message.attachments ?? []
+    if (!message.content.trim() && attachments.length === 0) {
+      throw new Error(tr('tool_result.communicate.message_empty'))
     }
     const botId = message.participant_id.replace(/^weixin:/, '')
     const conn = this.connections.get(botId)
@@ -559,32 +862,102 @@ export class WeixinChannelManager implements ChannelAdapter {
       throw new Error(tr('channel.weixin.delivery_failed'))
     }
     const contextToken = st.context_tokens[userId] || undefined
-    const payload = {
-      msg: {
-        from_user_id: '',
-        to_user_id: userId,
-        client_id: `coworker-${randomBytes(12).toString('hex')}`,
-        message_type: MESSAGE_TYPE_BOT,
-        message_state: MESSAGE_STATE_FINISH,
-        item_list: [{ type: TEXT_ITEM_TYPE, text_item: { text: message.content } }],
-        context_token: contextToken ?? null,
-      },
-      base_info: baseInfo(),
+
+    let textSent = false
+    if (message.content.trim()) {
+      await this.sendItem(
+        conn,
+        userId,
+        { type: TEXT_ITEM_TYPE, text_item: { text: message.content } },
+        contextToken,
+      )
+      textSent = true
+      this.lastSentAt.set(message.participant_id, new Date().toISOString())
     }
-    const res = await this.fetchImpl(`${conn.base_url}/ilink/bot/sendmessage`, {
-      method: 'POST',
-      headers: authHeaders(conn.token),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(Math.max(1, this.uploadTimeoutSeconds) * 1000),
-    })
-    if (!res.ok) {
-      throw new Error(tr('channel.weixin.delivery_failed'))
+
+    if (attachments.length > 0) {
+      const prepared: PreparedWeixinUpload[] = []
+      const rejected: Array<[string, string]> = []
+      for (const att of attachments) {
+        if (!att || typeof att !== 'object') {
+          rejected.push(['attachment', tr('channel.weixin.upload_failed')])
+          continue
+        }
+        try {
+          prepared.push(this.prepareUpload(att))
+        } catch (err) {
+          rejected.push([attachmentDisplayName(att), this.safeWeixinError(err)])
+        }
+      }
+
+      if (prepared.length > 0) {
+        const timeoutMs = Math.max(1, this.uploadTimeoutSeconds) * 1000
+        const label = tr('channel.upload.label_weixin')
+        const participantId = message.participant_id
+        const conversationId = message.conversation_id ?? null
+        this.uploads.schedule(async (trackerSignal) => {
+          for (const item of prepared) {
+            if (trackerSignal.aborted) return
+            let notice: string
+            try {
+              await this.uploadPreparedAttachment(
+                conn,
+                userId,
+                contextToken,
+                item,
+                timeoutMs,
+                trackerSignal,
+              )
+              this.lastSentAt.set(participantId, new Date().toISOString())
+              notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
+            } catch (err) {
+              if (trackerSignal.aborted) return
+              notice = tr('channel.upload.failed_notice', {
+                filename: item.filename,
+                error: this.safeWeixinError(err),
+              })
+              try {
+                await this.sendItem(
+                  conn,
+                  userId,
+                  { type: TEXT_ITEM_TYPE, text_item: { text: notice } },
+                  contextToken,
+                  trackerSignal,
+                )
+                this.lastSentAt.set(participantId, new Date().toISOString())
+              } catch (deliveryErr) {
+                const errorType =
+                  deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
+                console.warn(
+                  tr('channel.upload.status_delivery_failed', { error_type: errorType }),
+                )
+              }
+            }
+            await pushUploadStatus(this.onInbound, {
+              channel: this.name,
+              participantId,
+              conversationId,
+              notice,
+              label,
+            })
+          }
+        })
+      }
+
+      const outcome = formatUploadToolResult({
+        participant: message.participant_id,
+        textSent,
+        started: prepared.map((p) => p.filename),
+        rejected,
+        sentKey: 'tool_result.communicate.weixin_sent',
+        failedKey: 'tool_result.communicate.weixin_failed',
+      })
+      if (outcome.isError) {
+        throw new Error(outcome.content)
+      }
+      return outcome.content
     }
-    const data = (await res.json().catch(() => ({}))) as { ret?: number }
-    if (data.ret !== undefined && data.ret !== null && data.ret !== 0) {
-      throw new Error(tr('channel.weixin.send_rejected', { ret: data.ret }))
-    }
-    this.lastSentAt.set(message.participant_id, new Date().toISOString())
+
     return tr('tool_result.communicate.weixin_sent', { participant: message.participant_id })
   }
 

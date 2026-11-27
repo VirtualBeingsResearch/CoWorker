@@ -24,6 +24,7 @@ export interface TelegramBotEntry {
 
 export interface TelegramChannelManagerOptions {
   dataDir?: string
+  workspaceRoot?: string
   bots?: Record<string, TelegramBotEntry>
   createBot?: (token: string, instanceId: string) => TelegramBotLike
   fetchImpl?: typeof fetch
@@ -65,7 +66,11 @@ export class TelegramChannelManager implements ChannelAdapter {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
   }
 
-  capabilitiesFor(): ChannelCapabilities {
+  capabilitiesFor(participantId?: string): ChannelCapabilities {
+    if (participantId) {
+      const inst = this.resolveTargetInstance(participantId)
+      if (inst) return inst.channel.capabilitiesFor(participantId)
+    }
     return {
       conversation_id: true,
       attachments: true,
@@ -98,6 +103,7 @@ export class TelegramChannelManager implements ChannelAdapter {
     const channel = new TelegramChannel({
       botToken,
       dataDir: this.options.dataDir,
+      workspaceRoot: this.options.workspaceRoot,
       instanceId,
       displayName,
       apiBaseUrl,
@@ -154,6 +160,10 @@ export class TelegramChannelManager implements ChannelAdapter {
     for (const instanceId of [...this.activeInstances.keys()]) {
       await this.stopInstance(instanceId)
     }
+  }
+
+  async drainUploads(): Promise<void> {
+    await Promise.all([...this.activeInstances.values()].map((inst) => inst.channel.drainUploads()))
   }
 
   async reconfigure(bots: Record<string, TelegramBotEntry>): Promise<void> {

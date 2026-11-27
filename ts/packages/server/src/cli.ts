@@ -445,6 +445,7 @@ export async function createRuntimeFromConfig(
       : config.weixin.uploadTimeoutSeconds
   const weixinManager = new WeixinChannelManager({
     dataDir: config.dataDir,
+    workspaceRoot,
     enabled: weixinEnabled,
     maxDownloadMb: weixinMaxDownloadMb,
     maxUploadMb: weixinMaxUploadMb,
@@ -454,12 +455,14 @@ export async function createRuntimeFromConfig(
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
   const telegramManager = new TelegramChannelManager({
     dataDir: config.dataDir,
+    workspaceRoot,
     bots: telegramBots,
   })
 
   const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
   const wecomManager = new WeComChannelManager({
     dataDir: config.dataDir,
+    workspaceRoot,
     bots: wecomBots,
     createWebSocket: (url): WeComWebSocketLike => {
       const socket = new WebSocket(url)
@@ -496,7 +499,7 @@ export async function createRuntimeFromConfig(
     },
   })
 
-  channels.register(new StreamChannelAdapter(streamHub))
+  channels.register(new StreamChannelAdapter(streamHub, workspaceRoot))
   channels.register(openaiChannel)
   channels.register(weixinManager)
   channels.register(telegramManager)
@@ -902,7 +905,7 @@ export async function createRuntimeFromConfig(
           sender_id: msg.participant_id,
           content: msg.content,
           conversation_id: msg.conversation_id,
-          source: msg.channel,
+          source: msg.source ?? msg.channel,
           attachments: msg.attachments,
         })
       })

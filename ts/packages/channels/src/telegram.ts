@@ -1,7 +1,18 @@
+import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { Bot } from 'grammy'
+import { pathToFileURL } from 'node:url'
+import { Bot, InputFile } from 'grammy'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
+import {
+  AttachmentValidationError,
+  UploadTracker,
+  attachmentDisplayName,
+  formatUploadToolResult,
+  pushUploadStatus,
+  resolveOutboundAttachmentPath,
+  safeUploadError,
+} from './outboundUpload.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -15,13 +26,22 @@ import type {
 const TELEGRAM_TEXT_LIMIT = 4096
 
 export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): string[] {
-  if (!text) return []
-  if (text.length <= maxLen) return [text]
+  let remaining = text
   const chunks: string[] = []
-  let pos = 0
-  while (pos < text.length) {
-    chunks.push(text.slice(pos, pos + maxLen))
-    pos += maxLen
+  while (remaining.length > 0) {
+    if (remaining.length <= maxLen) {
+      chunks.push(remaining)
+      break
+    }
+    let boundary = remaining.lastIndexOf('\n', maxLen)
+    if (boundary <= 0) {
+      boundary = maxLen
+    }
+    chunks.push(remaining.slice(0, boundary))
+    remaining = remaining.slice(boundary)
+    if (remaining.startsWith('\n')) {
+      remaining = remaining.slice(1)
+    }
   }
   return chunks
 }
@@ -29,6 +49,7 @@ export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): s
 export interface TelegramChannelOptions {
   botToken: string
   dataDir?: string
+  workspaceRoot?: string
   instanceId?: string
   displayName?: string
   apiBaseUrl?: string
@@ -74,6 +95,24 @@ export interface TelegramBotLike {
   ): void
   api: {
     sendMessage(chatId: number | string, text: string, other?: Record<string, unknown>): Promise<unknown>
+    sendPhoto?(
+      chatId: number | string,
+      photo: InputFile | string,
+      other?: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<unknown>
+    sendDocument?(
+      chatId: number | string,
+      document: InputFile | string,
+      other?: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<unknown>
+    sendVideo?(
+      chatId: number | string,
+      video: InputFile | string,
+      other?: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<unknown>
     editMessageText?(
       chatId: number | string,
       messageId: number,
@@ -85,6 +124,12 @@ export interface TelegramBotLike {
   }
   start(options?: { onStart?: () => void }): Promise<void> | void
   stop(): Promise<void> | void
+}
+
+interface PreparedTelegramAttachment {
+  kind: 'photo' | 'video' | 'document'
+  absPath: string
+  filename: string
 }
 
 interface TelegramContact {
@@ -105,19 +150,28 @@ export class TelegramChannel implements ChannelAdapter {
   readonly requiresKnownParticipant = false
   readonly instanceId: string
   private bot: TelegramBotLike | null = null
+  private inboundHandler: InboundHandler | null = null
   private running = false
   private readonly contacts = new Map<string, TelegramContact>()
+  private readonly uploads = new UploadTracker()
 
   constructor(private readonly options: TelegramChannelOptions) {
     this.instanceId = options.instanceId?.trim() || 'default'
   }
 
-  capabilitiesFor(): ChannelCapabilities {
+  capabilitiesFor(participantId?: string): ChannelCapabilities {
+    let progress = true
+    if (participantId) {
+      const chatNum = Number(this.parseChatId(participantId))
+      if (Number.isFinite(chatNum) && chatNum < 0) {
+        progress = false
+      }
+    }
     return {
       conversation_id: true,
       attachments: true,
       extra: false,
-      progress: true,
+      progress,
     }
   }
 
@@ -156,16 +210,26 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
-    const apiRoot = this.options.apiBaseUrl?.trim()
-    const timeoutSeconds = this.options.pollTimeoutSeconds
+    this.inboundHandler = onInbound
+    const apiRoot = this.options.apiBaseUrl?.trim().replace(/\/+$/, '')
+    const pollTimeoutSeconds =
+      typeof this.options.pollTimeoutSeconds === 'number' && this.options.pollTimeoutSeconds > 0
+        ? this.options.pollTimeoutSeconds
+        : undefined
+    const uploadTimeoutSeconds =
+      typeof this.options.uploadTimeoutSeconds === 'number' && this.options.uploadTimeoutSeconds > 0
+        ? this.options.uploadTimeoutSeconds
+        : undefined
+    const clientTimeoutSeconds =
+      pollTimeoutSeconds !== undefined || uploadTimeoutSeconds !== undefined
+        ? Math.max((pollTimeoutSeconds ?? 30) + 10, uploadTimeoutSeconds ?? 60)
+        : undefined
     const clientCfg =
-      apiRoot || (typeof timeoutSeconds === 'number' && timeoutSeconds > 0)
+      apiRoot || clientTimeoutSeconds !== undefined
         ? {
             client: {
               ...(apiRoot ? { apiRoot } : {}),
-              ...(typeof timeoutSeconds === 'number' && timeoutSeconds > 0
-                ? { timeoutSeconds }
-                : {}),
+              ...(clientTimeoutSeconds !== undefined ? { timeoutSeconds: clientTimeoutSeconds } : {}),
             },
           }
         : undefined
@@ -229,8 +293,13 @@ export class TelegramChannel implements ChannelAdapter {
   async stop(): Promise<void> {
     if (!this.running) return
     this.running = false
+    await this.uploads.cancel()
     await this.bot?.stop()
     this.bot = null
+  }
+
+  async drainUploads(): Promise<void> {
+    await this.uploads.drain()
   }
 
   private async collectMessageAttachments(
@@ -307,50 +376,221 @@ export class TelegramChannel implements ChannelAdapter {
     return participantId
   }
 
-  async send(message: OutboundChannelMessage): Promise<string> {
-    if (!this.bot) throw new Error('TelegramChannel is not started')
-    if (!message.content.trim() && !(message.attachments && message.attachments.length > 0)) {
-      throw new Error(tr('tool_result.communicate.message_empty'))
-    }
-    const chatId = this.parseChatId(message.participant_id)
+  private parseThreadOptions(conversationId?: string | null): Record<string, unknown> {
     const other: Record<string, unknown> = {}
-    if (message.conversation_id) {
-      const parsedThread = Number(message.conversation_id)
+    if (conversationId) {
+      const parsedThread = Number(conversationId)
       if (Number.isInteger(parsedThread) && parsedThread > 0) {
         other['message_thread_id'] = parsedThread
       }
     }
-    if (Object.keys(other).length > 0) {
-      await this.bot.api.sendMessage(chatId, message.content, other)
-    } else {
-      await this.bot.api.sendMessage(chatId, message.content)
-    }
+    return other
+  }
+
+  private recordSentActivity(participantId: string, chatId: string): void {
     const now = new Date().toISOString()
-    const existing = this.contacts.get(message.participant_id)
+    const existing = this.contacts.get(participantId)
     if (existing) {
       existing.lastSentAt = now
     } else {
-      this.contacts.set(message.participant_id, {
-        participantId: message.participant_id,
+      this.contacts.set(participantId, {
+        participantId,
         chatId,
         displayName: '',
         lastSentAt: now,
         lastReceivedAt: null,
       })
     }
+  }
+
+  private prepareAttachment(attachment: Record<string, unknown>): PreparedTelegramAttachment {
+    const attachmentType = String(attachment['type'] ?? 'file').trim() || 'file'
+    if (attachmentType !== 'image' && attachmentType !== 'file') {
+      throw new AttachmentValidationError(
+        tr('channel.telegram.attachment_type_invalid', { type: attachmentType }),
+      )
+    }
+    const rawPath = String(attachment['path'] ?? '').trim()
+    const absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+    if (!absPath || !existsSync(absPath) || !statSync(absPath).isFile()) {
+      throw new AttachmentValidationError(
+        tr('channel.telegram.attachment_missing', { path: rawPath || absPath }),
+      )
+    }
+    const maxUploadBytes = (this.options.maxUploadMb ?? 50) * 1024 * 1024
+    const size = statSync(absPath).size
+    if (size > maxUploadBytes) {
+      throw new AttachmentValidationError(
+        tr('channel.telegram.attachment_too_large', {
+          filename: path.basename(absPath),
+          size,
+          limit: maxUploadBytes,
+        }),
+      )
+    }
+    const rawFilename = String(attachment['filename'] ?? '').trim()
+    const filename = path.basename(rawFilename || path.basename(absPath))
+    const mediaType = String(attachment['media_type'] ?? '').trim().toLowerCase()
+    const ext = path.extname(filename).toLowerCase()
+    const kind: PreparedTelegramAttachment['kind'] =
+      attachmentType === 'image'
+        ? 'photo'
+        : mediaType === 'video/mp4' || (!mediaType && ext === '.mp4')
+          ? 'video'
+          : 'document'
+    return { kind, absPath, filename }
+  }
+
+  private async sendPreparedAttachment(
+    bot: TelegramBotLike,
+    chatId: string,
+    item: PreparedTelegramAttachment,
+    other: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const source: InputFile | string = this.options.localMode
+      ? pathToFileURL(item.absPath).href
+      : new InputFile(item.absPath, item.filename)
+    const timeoutMs = Math.max(1, this.options.uploadTimeoutSeconds ?? 60) * 1000
+    const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    const extra = Object.keys(other).length > 0 ? other : undefined
+
+    if (item.kind === 'photo') {
+      if (!bot.api.sendPhoto) {
+        throw new Error('Telegram bot API does not implement sendPhoto')
+      }
+      await bot.api.sendPhoto(chatId, source, extra, reqSignal)
+      return
+    }
+    if (item.kind === 'video' && bot.api.sendVideo) {
+      await bot.api.sendVideo(chatId, source, extra, reqSignal)
+      return
+    }
+    if (!bot.api.sendDocument) {
+      throw new Error('Telegram bot API does not implement sendDocument')
+    }
+    await bot.api.sendDocument(chatId, source, extra, reqSignal)
+  }
+
+  private scheduleAttachmentUploads(
+    bot: TelegramBotLike,
+    participantId: string,
+    chatId: string,
+    conversationId: string | null,
+    other: Record<string, unknown>,
+    attachments: Array<Record<string, unknown>>,
+  ): { started: string[]; rejected: Array<[string, string]> } {
+    const prepared: PreparedTelegramAttachment[] = []
+    const rejected: Array<[string, string]> = []
+    for (const attachment of attachments) {
+      if (!attachment || typeof attachment !== 'object') {
+        rejected.push(['attachment', tr('channel.upload.failed')])
+        continue
+      }
+      try {
+        prepared.push(this.prepareAttachment(attachment))
+      } catch (err) {
+        rejected.push([attachmentDisplayName(attachment), safeUploadError(err)])
+      }
+    }
+
+    if (prepared.length > 0) {
+      const label = tr('channel.upload.label_telegram')
+      this.uploads.schedule(async (trackerSignal) => {
+        for (const item of prepared) {
+          if (trackerSignal.aborted) return
+          let notice: string
+          try {
+            await this.sendPreparedAttachment(bot, chatId, item, other, trackerSignal)
+            this.recordSentActivity(participantId, chatId)
+            notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
+          } catch (err) {
+            if (trackerSignal.aborted) return
+            notice = tr('channel.upload.failed_notice', {
+              filename: item.filename,
+              error: safeUploadError(err),
+            })
+            try {
+              if (Object.keys(other).length > 0) {
+                await bot.api.sendMessage(chatId, notice, other)
+              } else {
+                await bot.api.sendMessage(chatId, notice)
+              }
+            } catch (deliveryErr) {
+              const errorType =
+                deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
+              console.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+            }
+          }
+          await pushUploadStatus(this.inboundHandler, {
+            channel: this.name,
+            participantId,
+            conversationId,
+            notice,
+            label,
+          })
+        }
+      })
+    }
+
+    return {
+      started: prepared.map((p) => p.filename),
+      rejected,
+    }
+  }
+
+  async send(message: OutboundChannelMessage): Promise<string> {
+    if (!this.bot) throw new Error('TelegramChannel is not started')
+    const attachments = message.attachments ?? []
+    if (!message.content.trim() && attachments.length === 0) {
+      throw new Error(tr('tool_result.communicate.message_empty'))
+    }
+    const chatId = this.parseChatId(message.participant_id)
+    const other = this.parseThreadOptions(message.conversation_id)
+    const chunks = message.content.trim() ? splitTelegramText(message.content) : []
+    let textSent = false
+    for (const chunk of chunks) {
+      if (Object.keys(other).length > 0) {
+        await this.bot.api.sendMessage(chatId, chunk, other)
+      } else {
+        await this.bot.api.sendMessage(chatId, chunk)
+      }
+      textSent = true
+    }
+    if (textSent) {
+      this.recordSentActivity(message.participant_id, chatId)
+    }
+
+    if (attachments.length > 0) {
+      const { started, rejected } = this.scheduleAttachmentUploads(
+        this.bot,
+        message.participant_id,
+        chatId,
+        message.conversation_id ?? null,
+        other,
+        attachments,
+      )
+      const outcome = formatUploadToolResult({
+        participant: message.participant_id,
+        textSent,
+        started,
+        rejected,
+        sentKey: 'tool_result.communicate.telegram_sent',
+        failedKey: 'tool_result.communicate.telegram_failed',
+      })
+      if (outcome.isError) {
+        throw new Error(outcome.content)
+      }
+      return outcome.content
+    }
+
     return tr('tool_result.communicate.telegram_sent', { participant: message.participant_id })
   }
 
   async openProgress(event: InboundChannelMessage, text: string): Promise<ProgressTransport | null> {
     if (!this.bot) return null
     const chatId = this.parseChatId(event.participant_id)
-    const other: Record<string, unknown> = {}
-    if (event.conversation_id) {
-      const parsedThread = Number(event.conversation_id)
-      if (Number.isInteger(parsedThread) && parsedThread > 0) {
-        other['message_thread_id'] = parsedThread
-      }
-    }
+    const other = this.parseThreadOptions(event.conversation_id)
     const res =
       Object.keys(other).length > 0
         ? await this.bot.api.sendMessage(chatId, text, other)
@@ -376,9 +616,35 @@ export class TelegramChannel implements ChannelAdapter {
       return { ok: false }
     }
     const chunks = message.content.trim() ? splitTelegramText(message.content) : []
+    const attachments = message.attachments ?? []
+    const chatId = String(transport.telegram_chat_id)
+    const other = this.parseThreadOptions(message.conversation_id)
+
     if (chunks.length === 0) {
       await this.closeProgress(transport, '')
-      return { ok: false }
+      if (attachments.length === 0) {
+        return { ok: false }
+      }
+      const { started, rejected } = this.scheduleAttachmentUploads(
+        this.bot,
+        message.participant_id,
+        chatId,
+        message.conversation_id ?? null,
+        other,
+        attachments,
+      )
+      const outcome = formatUploadToolResult({
+        participant: message.participant_id,
+        textSent: false,
+        started,
+        rejected,
+        sentKey: 'tool_result.communicate.telegram_sent',
+        failedKey: 'tool_result.communicate.telegram_failed',
+      })
+      if (outcome.isError) {
+        return { ok: false }
+      }
+      return { ok: true, result: outcome.content }
     }
     if (!this.bot.api.editMessageText) {
       await this.closeProgress(transport, '')
@@ -395,13 +661,6 @@ export class TelegramChannel implements ChannelAdapter {
       return { ok: false }
     }
 
-    const other: Record<string, unknown> = {}
-    if (message.conversation_id) {
-      const parsedThread = Number(message.conversation_id)
-      if (Number.isInteger(parsedThread) && parsedThread > 0) {
-        other['message_thread_id'] = parsedThread
-      }
-    }
     for (const extra of chunks.slice(1)) {
       if (Object.keys(other).length > 0) {
         await this.bot.api.sendMessage(transport.telegram_chat_id, extra, other)
@@ -410,9 +669,28 @@ export class TelegramChannel implements ChannelAdapter {
       }
     }
 
-    const now = new Date().toISOString()
-    const existing = this.contacts.get(message.participant_id)
-    if (existing) existing.lastSentAt = now
+    this.recordSentActivity(message.participant_id, chatId)
+
+    if (attachments.length > 0) {
+      const { started, rejected } = this.scheduleAttachmentUploads(
+        this.bot,
+        message.participant_id,
+        chatId,
+        message.conversation_id ?? null,
+        other,
+        attachments,
+      )
+      const outcome = formatUploadToolResult({
+        participant: message.participant_id,
+        textSent: true,
+        started,
+        rejected,
+        sentKey: 'tool_result.communicate.telegram_sent',
+        failedKey: 'tool_result.communicate.telegram_failed',
+      })
+      return { ok: true, result: outcome.content }
+    }
+
     return {
       ok: true,
       result: tr('tool_result.communicate.telegram_sent', { participant: message.participant_id }),

@@ -6,7 +6,12 @@ import {
   type ConnectionSummary,
   type IncomingAttachment,
 } from '@coworker/core'
-import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
+import {
+  resolveAttachmentMeta,
+  safeAttachmentFilename,
+  saveInboundAttachment,
+} from './attachments.js'
+import { resolveOutboundAttachmentPath } from './outboundUpload.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -49,14 +54,29 @@ const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
 const VOICE_EXTS = new Set(['.amr'])
 const VIDEO_EXTS = new Set(['.mp4'])
 
-export function inferWeComMediaType(filePath: string, explicitType?: unknown): WeComMediaType {
-  if (
-    explicitType === 'image' ||
-    explicitType === 'voice' ||
-    explicitType === 'video' ||
-    explicitType === 'file'
-  ) {
+export function inferWeComMediaType(
+  filePath: string,
+  explicitType?: unknown,
+  mimeType?: unknown,
+): WeComMediaType {
+  const mime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase() : ''
+  if (explicitType === 'voice' || explicitType === 'video') {
     return explicitType
+  }
+  if (mime.startsWith('video/')) {
+    return 'video'
+  }
+  if (explicitType === 'image') {
+    return 'image'
+  }
+  if (explicitType === 'file') {
+    return 'file'
+  }
+  if (mime.startsWith('image/')) {
+    return 'image'
+  }
+  if (mime.startsWith('audio/amr')) {
+    return 'voice'
   }
   const ext = path.extname(filePath).toLowerCase()
   if (IMAGE_EXTS.has(ext)) return 'image'
@@ -795,6 +815,7 @@ interface ManagedWeComInstance {
 
 export interface WeComChannelManagerOptions {
   dataDir: string
+  workspaceRoot?: string
   bots?: Record<string, WeComBotEntry>
   heartbeatIntervalMs?: number
   reconnectBaseDelayMs?: number
@@ -1310,24 +1331,25 @@ export class WeComChannelManager implements ChannelAdapter {
   ): Promise<{ mediaType: WeComMediaType; mediaId: string; title?: string }> {
     const rawPath = String(attachment['path'] ?? '').trim()
     const rawBase64 = String(attachment['data_base64'] ?? '').trim()
-    const explicitType = attachment['media_type'] ?? attachment['type']
+    const explicitType = attachment['type']
+    const explicitMime = attachment['media_type']
     const title = typeof attachment['filename'] === 'string' && attachment['filename'].trim()
-      ? attachment['filename'].trim()
+      ? safeAttachmentFilename(attachment['filename'].trim(), 'attachment.bin')
       : rawPath
         ? path.basename(rawPath)
         : 'attachment.bin'
 
     if (rawPath) {
-      const absPath = path.resolve(rawPath)
-      if (!existsSync(absPath)) {
+      const absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+      if (!absPath || !existsSync(absPath)) {
         throw new Error(`Attachment not found: ${rawPath}`)
       }
       const st = statSync(absPath)
       if (!st.isFile()) {
         throw new Error(`Attachment is not a file: ${rawPath}`)
       }
-      const mediaType = inferWeComMediaType(absPath, explicitType)
-      const cacheKey = `${mediaType}:${absPath}`
+      const mediaType = inferWeComMediaType(absPath, explicitType, explicitMime)
+      const cacheKey = `${mediaType}:${absPath}:${title}`
       const cached = inst.mediaCache.get(cacheKey)
       if (
         cached &&
@@ -1341,7 +1363,7 @@ export class WeComChannelManager implements ChannelAdapter {
       const uploaded = await inst.conn.uploadMedia(
         data,
         mediaType,
-        path.basename(absPath),
+        title,
         Math.max(1, inst.uploadTimeoutSeconds) * 1000,
       )
       inst.mediaCache.set(cacheKey, {
@@ -1356,7 +1378,7 @@ export class WeComChannelManager implements ChannelAdapter {
 
     if (rawBase64) {
       const data = Buffer.from(rawBase64, 'base64')
-      const mediaType = inferWeComMediaType(title, explicitType)
+      const mediaType = inferWeComMediaType(title, explicitType, explicitMime)
       const uploaded = await inst.conn.uploadMedia(
         data,
         mediaType,

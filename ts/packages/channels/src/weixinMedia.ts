@@ -5,6 +5,18 @@ import { renderQrPng } from '@coworker/core'
  * Weixin ClawBot CDN media helpers (AES-128-ECB + PKCS7 via node:crypto)
  * and real PNG QR rendering for login pairing.
  */
+export function aesEcbPaddedSize(plaintextSize: number): number {
+  if (!Number.isInteger(plaintextSize) || plaintextSize < 0) {
+    throw new Error(`plaintext size must be a non-negative integer, got ${plaintextSize}`)
+  }
+  return Math.floor((plaintextSize + 16) / 16) * 16
+}
+
+export function encodeWeixinOutboundAesKey(key16: Buffer): string {
+  if (key16.length !== 16) throw new Error(`Expected 16-byte AES key, got ${key16.length}`)
+  return Buffer.from(key16.toString('hex'), 'ascii').toString('base64')
+}
+
 export function encryptWeixinMedia(plaintext: Buffer, key16: Buffer): Buffer {
   if (key16.length !== 16) throw new Error(`Expected 16-byte AES key, got ${key16.length}`)
   const cipher = createCipheriv('aes-128-ecb', key16, null)

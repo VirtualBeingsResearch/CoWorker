@@ -39,10 +39,12 @@ import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   createApp,
   createRuntimeFromConfig,
+  encodeStreamAttachments,
   performInPlaceRestart,
   resolveRestartStrategy,
   runCliValidationCheck,
   runTeardownStep,
+  StreamChannelAdapter,
   StreamHub,
 } from '../src/index.js'
 
@@ -2549,5 +2551,51 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(liveThinkIdx).toBeGreaterThanOrEqual(0)
     expect(liveLlmIdx).toBeGreaterThan(liveThinkIdx)
     expect(runtime.isThinking).toBe(false)
+  })
+
+  it('base64-encodes StreamChannelAdapter outbound file attachments relative to workspaceRoot', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-stream-att-'))
+    cleanups.push(async () => {
+      rmSync(tmp, { recursive: true, force: true })
+    })
+    const sendDir = path.join(tmp, '.coworker', 'scratch', 'send')
+    mkdirSync(sendDir, { recursive: true })
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])
+    writeFileSync(path.join(sendDir, 'channel-test.png'), pngBytes)
+
+    const hub = new StreamHub()
+    const received: Array<Record<string, unknown>> = []
+    const unsub = hub.registerSse('w:demo', (payload) => {
+      received.push(payload as unknown as Record<string, unknown>)
+    })
+    const adapter = new StreamChannelAdapter(hub, tmp)
+
+    await adapter.send({
+      participant_id: 'w:demo',
+      content: 'image attached',
+      attachments: [
+        { type: 'image', path: '.coworker/scratch/send/channel-test.png', filename: 'channel-test.png' },
+      ],
+    })
+    unsub()
+
+    expect(received).toHaveLength(1)
+    expect(received[0]?.['attachments']).toEqual([
+      {
+        filename: 'channel-test.png',
+        media_type: 'image/png',
+        data: pngBytes.toString('base64'),
+      },
+    ])
+
+    expect(() =>
+      encodeStreamAttachments([{ type: 'file', path: 'missing.txt' }], tmp),
+    ).toThrow(/missing\.txt/)
+    expect(() =>
+      encodeStreamAttachments(
+        Array.from({ length: 6 }, () => ({ path: '.coworker/scratch/send/channel-test.png' })),
+        tmp,
+      ),
+    ).toThrow(/5/)
   })
 })

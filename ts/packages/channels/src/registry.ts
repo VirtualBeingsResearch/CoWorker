@@ -4,6 +4,7 @@ import {
   type ConnectionSummary,
 } from '@coworker/core'
 import { ChannelAccessPolicy } from './access.js'
+import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator } from './progress.js'
 import { ChannelTrafficStore } from './traffic.js'
 import {
@@ -327,6 +328,10 @@ export class ChannelRegistry {
       this.controllers.set(adapter.name, controller)
       await adapter.start(async (msg) => {
         const inboundSource = msg.source ?? msg.channel
+        if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
+          await onInbound(msg)
+          return
+        }
         try {
           this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
         } catch (err) {

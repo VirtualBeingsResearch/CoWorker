@@ -1,15 +1,21 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage, Server } from 'node:http'
+import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
-import type {
-  ChannelAdapter,
-  ChannelCapabilities,
-  ChannelStatusSnapshot,
-  OutboundChannelMessage,
+import {
+  ATTACHMENT_EXT_TO_MIME,
+  resolveOutboundAttachmentPath,
+  type ChannelAdapter,
+  type ChannelCapabilities,
+  type ChannelStatusSnapshot,
+  type OutboundChannelMessage,
 } from '@coworker/channels'
 import type { CommunicationTokenRegistry, ConnectionSummary } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 
 const DUPLICATE_CLOSE_CODE = 1008
+const MAX_STREAM_ATTACHMENT_COUNT = 5
+const MAX_STREAM_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
 export interface StreamOutboundPayload {
   type: string
@@ -189,16 +195,75 @@ export class StreamHub {
   }
 }
 
+export function encodeStreamAttachments(
+  attachments: Array<Record<string, unknown>>,
+  workspaceRoot?: string,
+): Array<{ filename: string; media_type: string; data: string }> {
+  if (attachments.length > MAX_STREAM_ATTACHMENT_COUNT) {
+    throw new Error(tr('api.attachment.count_exceeded', { limit: MAX_STREAM_ATTACHMENT_COUNT }))
+  }
+  const encoded: Array<{ filename: string; media_type: string; data: string }> = []
+  for (const item of attachments) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(tr('api.attachment.item_not_object'))
+    }
+    const rawPath = typeof item['path'] === 'string' ? item['path'].trim() : ''
+    const rawData = typeof item['data'] === 'string' ? item['data'].trim() : ''
+    if (!rawPath && rawData) {
+      const filename = String(item['filename'] ?? 'attachment').trim() || 'attachment'
+      const ext = path.extname(filename).toLowerCase()
+      const mediaType =
+        String(item['media_type'] ?? '').trim() ||
+        ATTACHMENT_EXT_TO_MIME[ext] ||
+        'application/octet-stream'
+      encoded.push({ filename, media_type: mediaType, data: rawData })
+      continue
+    }
+    if (!rawPath) {
+      throw new Error(tr('api.attachment.path_required'))
+    }
+    const absPath = resolveOutboundAttachmentPath(rawPath, workspaceRoot)
+    if (!absPath || !existsSync(absPath) || !statSync(absPath).isFile()) {
+      throw new Error(tr('api.attachment.missing', { path: rawPath }))
+    }
+    const size = statSync(absPath).size
+    if (size > MAX_STREAM_ATTACHMENT_BYTES) {
+      throw new Error(
+        tr('api.attachment.too_large', {
+          name: path.basename(absPath),
+          size,
+          limit: MAX_STREAM_ATTACHMENT_BYTES,
+        }),
+      )
+    }
+    const filename = String(item['filename'] ?? '').trim() || path.basename(absPath)
+    const ext = path.extname(filename).toLowerCase()
+    const mediaType =
+      String(item['media_type'] ?? '').trim() ||
+      ATTACHMENT_EXT_TO_MIME[ext] ||
+      'application/octet-stream'
+    encoded.push({
+      filename,
+      media_type: mediaType,
+      data: readFileSync(absPath).toString('base64'),
+    })
+  }
+  return encoded
+}
+
 /**
  * Fallback `ChannelAdapter` backed by `StreamHub`, preserving `conversation_id`,
- * `attachments`, and `extra` over the WebSocket/SSE wire envelope.
+ * base64-encoded `attachments`, and `extra` over the WebSocket/SSE wire envelope.
  */
 export class StreamChannelAdapter implements ChannelAdapter {
   readonly name = 'stream'
   readonly participantPrefix = ''
   readonly requiresKnownParticipant = false
 
-  constructor(private readonly hub: StreamHub) {}
+  constructor(
+    private readonly hub: StreamHub,
+    private readonly workspaceRoot?: string,
+  ) {}
 
   capabilitiesFor(): ChannelCapabilities {
     return {
@@ -230,12 +295,16 @@ export class StreamChannelAdapter implements ChannelAdapter {
   async stop(): Promise<void> {}
 
   async send(message: OutboundChannelMessage): Promise<string> {
+    const encodedAttachments =
+      message.attachments && message.attachments.length > 0
+        ? encodeStreamAttachments(message.attachments, this.workspaceRoot)
+        : undefined
     const ok = this.hub.send(message.participant_id, {
       type: 'chat.reply',
       conversation_id: message.conversation_id ?? null,
       content: message.content,
-      ...(message.attachments && message.attachments.length > 0
-        ? { attachments: message.attachments }
+      ...(encodedAttachments && encodedAttachments.length > 0
+        ? { attachments: encodedAttachments }
         : {}),
       ...(message.extra && Object.keys(message.extra).length > 0
         ? { extra: message.extra }

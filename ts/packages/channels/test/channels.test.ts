@@ -1,9 +1,11 @@
-import { createCipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { InputFile } from 'grammy'
 import { describe, expect, it } from 'vitest'
 import {
+  CHANNEL_UPLOAD_SOURCE,
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
   ChannelProgressCoordinator,
@@ -16,6 +18,7 @@ import {
   parseContentDispositionFilename,
   renderWeixinLoginQr,
   resolveAttachmentMeta,
+  resolveWeixinMediaKey,
   sniffMediaFromBuffer,
   splitWeComMarkdown,
   TelegramChannel,
@@ -1036,6 +1039,465 @@ describe('@coworker/channels', () => {
 
       ac.abort()
       await wecomMgr.stop()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('uploads Telegram outbound image, file, and mp4 video attachments via send and overwriteProgress with workspaceRoot resolution and background status notices', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-tg-outbound-'))
+    try {
+      const sendDir = path.join(tmp, '.coworker', 'scratch', 'send')
+      mkdirSync(sendDir, { recursive: true })
+      writeFileSync(path.join(sendDir, 'channel-test.png'), Buffer.from('PNG-BYTES'))
+      writeFileSync(path.join(sendDir, 'channel-report.md'), Buffer.from('# report\nhello'))
+      writeFileSync(path.join(sendDir, 'channel-test.mp4'), Buffer.from('MP4-BYTES'))
+      writeFileSync(path.join(sendDir, 'oversize.bin'), Buffer.alloc(2 * 1024 * 1024 + 1))
+
+      const messages: Array<{ chatId: number | string; text: string; other?: Record<string, unknown> }> = []
+      const edited: Array<{ chatId: number | string; messageId: number; text: string }> = []
+      const photos: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
+      const docs: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
+      const videos: Array<{ chatId: number | string; file: InputFile | string; other?: Record<string, unknown> }> = []
+      let failNextDoc = false
+      let msgSeq = 500
+      let tgHandler: ((ctx: unknown) => Promise<void> | void) | null = null
+
+      const fakeBot: TelegramBotLike = {
+        on(_filter, h) {
+          tgHandler = h as (ctx: unknown) => Promise<void> | void
+        },
+        api: {
+          async sendMessage(chatId, text, other) {
+            messages.push({ chatId, text, other })
+            msgSeq += 1
+            return { message_id: msgSeq }
+          },
+          async editMessageText(chatId, messageId, text) {
+            edited.push({ chatId, messageId, text })
+            return true
+          },
+          async deleteMessage() {
+            return true
+          },
+          async sendPhoto(chatId, photo, other) {
+            photos.push({ chatId, file: photo, other })
+            return { message_id: ++msgSeq }
+          },
+          async sendDocument(chatId, doc, other) {
+            if (failNextDoc) {
+              failNextDoc = false
+              throw new Error('https://api.telegram.org/botSECRET/sendDocument failed')
+            }
+            docs.push({ chatId, file: doc, other })
+            return { message_id: ++msgSeq }
+          },
+          async sendVideo(chatId, video, other) {
+            videos.push({ chatId, file: video, other })
+            return { message_id: ++msgSeq }
+          },
+        },
+        start() {},
+        stop() {},
+      }
+
+      const registry = new ChannelRegistry()
+      const coordinator = new ChannelProgressCoordinator({
+        registry,
+        config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
+      })
+      registry.setProgressCoordinator(coordinator)
+      const tgMgr = new TelegramChannelManager({
+        dataDir: tmp,
+        workspaceRoot: tmp,
+        bots: {
+          default: { enabled: true, bot_token: 'tg-tok', max_upload_mb: 1 },
+        },
+        createBot: () => fakeBot,
+      })
+      registry.register(tgMgr)
+
+      const inboundEvents: Array<{ source?: string; participant_id: string; content: string }> = []
+      await registry.startAll(async (msg) => {
+        inboundEvents.push({
+          source: msg.source,
+          participant_id: msg.participant_id,
+          content: msg.content,
+        })
+      })
+
+      // 1) Active progress placeholder + text + 3 relative-path attachments (image + md + mp4)
+      await tgHandler!({
+        chat: { id: 8905877830, type: 'private' },
+        from: { id: 8905877830 },
+        message: { text: 'send all three' },
+      })
+      await coordinator.flush('tg:default:8905877830')
+      expect(coordinator.livePlaceholders()).toHaveLength(1)
+
+      const overwriteResult = await registry.dispatch({
+        participant_id: 'tg:default:8905877830',
+        message: 'Three files attached',
+        attachments: [
+          { type: 'image', path: '.coworker/scratch/send/channel-test.png', filename: 'channel-test.png' },
+          { type: 'file', path: '.coworker/scratch/send/channel-report.md', filename: 'channel-report.md' },
+          {
+            type: 'file',
+            path: '.coworker/scratch/send/channel-test.mp4',
+            filename: 'channel-test.mp4',
+            media_type: 'video/mp4',
+          },
+        ],
+      })
+      expect(overwriteResult).toContain('Telegram')
+      expect(overwriteResult).toContain('channel-test.png')
+      expect(overwriteResult).toContain('channel-report.md')
+      expect(overwriteResult).toContain('channel-test.mp4')
+      await tgMgr.drainUploads()
+
+      expect(edited).toHaveLength(1)
+      expect(edited[0]?.text).toBe('Three files attached')
+      expect(photos).toHaveLength(1)
+      expect(photos[0]?.file).toBeInstanceOf(InputFile)
+      expect((photos[0]?.file as InputFile).filename).toBe('channel-test.png')
+      expect(docs).toHaveLength(1)
+      expect((docs[0]?.file as InputFile).filename).toBe('channel-report.md')
+      expect(videos).toHaveLength(1)
+      expect((videos[0]?.file as InputFile).filename).toBe('channel-test.mp4')
+
+      // Background upload status notices arrived with source='channel_upload' and did NOT open placeholders
+      const uploadNotices = inboundEvents.filter((e) => e.source === CHANNEL_UPLOAD_SOURCE)
+      expect(uploadNotices).toHaveLength(3)
+      expect(uploadNotices.map((e) => e.content).join('\n')).toContain('channel-test.png')
+      expect(uploadNotices.map((e) => e.content).join('\n')).toContain('channel-report.md')
+      expect(uploadNotices.map((e) => e.content).join('\n')).toContain('channel-test.mp4')
+      expect(coordinator.livePlaceholders()).toHaveLength(0)
+
+      // 2) Attachment-only send (no text -> no empty sendMessage call), mixed valid + rejected
+      const msgCountBefore = messages.length
+      const partialRes = await registry.dispatch({
+        participant_id: 'tg:default:8905877830',
+        message: '',
+        conversation_id: '42',
+        attachments: [
+          { type: 'file', path: '.coworker/scratch/send/channel-report.md' },
+          { type: 'file', path: '.coworker/scratch/send/oversize.bin' },
+          { type: 'file', path: '.coworker/scratch/send/missing.txt' },
+        ],
+      })
+      await tgMgr.drainUploads()
+      expect(messages.length).toBe(msgCountBefore)
+      expect(partialRes).toContain('channel-report.md')
+      expect(partialRes).toContain('oversize.bin')
+      expect(partialRes).toContain('missing.txt')
+      expect(docs).toHaveLength(2)
+      expect(docs[1]?.other).toEqual({ message_thread_id: 42 })
+
+      // 3) All-invalid attachments without text throws error
+      await expect(
+        registry.dispatch({
+          participant_id: 'tg:default:8905877830',
+          message: '',
+          attachments: [{ type: 'voice', path: '.coworker/scratch/send/channel-report.md' }],
+        }),
+      ).rejects.toThrow(/voice/)
+
+      // 4) Runtime upload error notifies chat and agent without leaking bot token/URL
+      failNextDoc = true
+      await registry.dispatch({
+        participant_id: 'tg:default:8905877830',
+        message: '',
+        attachments: [{ type: 'file', path: '.coworker/scratch/send/channel-report.md' }],
+      })
+      await tgMgr.drainUploads()
+      const failureChatMsg = messages.at(-1)?.text ?? ''
+      expect(failureChatMsg).toContain('channel-report.md')
+      expect(failureChatMsg).not.toContain('SECRET')
+      expect(failureChatMsg).not.toContain('https://')
+
+      // 5) localMode sends file:// URL string
+      const localDocs: Array<InputFile | string> = []
+      const localTg = new TelegramChannel({
+        botToken: 'local-tok',
+        workspaceRoot: tmp,
+        localMode: true,
+        createBot: () => ({
+          on() {},
+          api: {
+            async sendMessage() {
+              return { message_id: 1 }
+            },
+            async sendDocument(_chatId, doc) {
+              localDocs.push(doc)
+              return { message_id: 2 }
+            },
+          },
+          start() {},
+          stop() {},
+        }),
+      })
+      const localAc = new AbortController()
+      await localTg.start(async () => {}, localAc.signal)
+      await localTg.send({
+        participant_id: 'tg:default:100',
+        content: '',
+        attachments: [{ type: 'file', path: '.coworker/scratch/send/channel-report.md' }],
+      })
+      await localTg.drainUploads()
+      expect(typeof localDocs[0]).toBe('string')
+      expect(String(localDocs[0]).startsWith('file://')).toBe(true)
+      await localTg.stop()
+
+      await registry.stopAll()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('uploads Weixin outbound image, video, and file via encrypted CDN with retries and status notices', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-wx-outbound-'))
+    try {
+      const memDir = path.join(tmp, 'memory')
+      const sendDir = path.join(tmp, '.coworker', 'scratch', 'send')
+      mkdirSync(memDir, { recursive: true })
+      mkdirSync(sendDir, { recursive: true })
+      writeFileSync(
+        path.join(memDir, 'weixin_connections.json'),
+        JSON.stringify({
+          connections: [
+            {
+              bot_instance_id: 'wx-bot-1',
+              token: 'wx-secret',
+              base_url: 'https://ilink.invalid',
+              weixin_user_id: 'wx-user-1',
+              display_name: 'Personal',
+              enabled: true,
+            },
+          ],
+        }),
+      )
+      writeFileSync(
+        path.join(memDir, 'weixin_state.json'),
+        JSON.stringify({
+          connections: {
+            'wx-bot-1': {
+              cursor: '',
+              context_tokens: { 'wx-user-1': 'ctx-token-9' },
+            },
+          },
+        }),
+      )
+
+      const imgBytes = Buffer.from('png-bytes')
+      const vidBytes = Buffer.from('mp4-bytes')
+      const docBytes = Buffer.from('pdf-bytes')
+      writeFileSync(path.join(sendDir, 'photo.png'), imgBytes)
+      writeFileSync(path.join(sendDir, 'clip.mp4'), vidBytes)
+      writeFileSync(path.join(sendDir, 'report.pdf'), docBytes)
+      writeFileSync(path.join(sendDir, 'huge.bin'), Buffer.alloc(2 * 1024 * 1024))
+
+      const uploadUrlReqs: Array<Record<string, unknown>> = []
+      const cdnBodies: Buffer[] = []
+      const sentMsgs: Array<Record<string, unknown>> = []
+      let cdnCallCount = 0
+      let cdnMode: 'retry-once' | 'fail-400' | 'ok' = 'retry-once'
+
+      const wxMgr = new WeixinChannelManager({
+        dataDir: tmp,
+        workspaceRoot: tmp,
+        enabled: true,
+        maxUploadMb: 1,
+        fetchImpl: (async (input: string | URL, init?: RequestInit) => {
+          const url = String(input)
+          if (url.endsWith('/ilink/bot/getupdates')) {
+            await new Promise((r) => setTimeout(r, 200))
+            return new Response(JSON.stringify({ msgs: [] }), { status: 200 })
+          }
+          if (url.endsWith('/ilink/bot/getuploadurl')) {
+            const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+            uploadUrlReqs.push(body)
+            return new Response(
+              JSON.stringify({ upload_full_url: 'https://cdn.invalid/secret-upload' }),
+              { status: 200 },
+            )
+          }
+          if (url.includes('secret-upload')) {
+            cdnCallCount += 1
+            if (cdnMode === 'retry-once' && cdnCallCount === 1) {
+              return new Response('err', { status: 500 })
+            }
+            if (cdnMode === 'fail-400') {
+              return new Response('bad', { status: 400 })
+            }
+            cdnBodies.push(Buffer.from(init?.body as Uint8Array))
+            return new Response('', {
+              status: 200,
+              headers: { 'x-encrypted-param': `dl-param-${cdnBodies.length}` },
+            })
+          }
+          if (url.endsWith('/ilink/bot/sendmessage')) {
+            sentMsgs.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+            return new Response(JSON.stringify({ ret: 0 }), { status: 200 })
+          }
+          return new Response('', { status: 404 })
+        }) as typeof fetch,
+      })
+
+      const statuses: Array<{ source?: string; content: string }> = []
+      const ac = new AbortController()
+      await wxMgr.start(async (m) => {
+        statuses.push({ source: m.source, content: m.content })
+      }, ac.signal)
+
+      const res = await wxMgr.send({
+        participant_id: 'weixin:wx-bot-1',
+        content: 'see attached',
+        attachments: [
+          { type: 'image', path: '.coworker/scratch/send/photo.png', filename: 'photo.png' },
+          { type: 'file', path: '.coworker/scratch/send/clip.mp4', media_type: 'video/mp4' },
+          { type: 'file', path: '.coworker/scratch/send/report.pdf', filename: 'report.pdf' },
+        ],
+      })
+      expect(res).toContain('photo.png')
+      expect(res).toContain('clip.mp4')
+      expect(res).toContain('report.pdf')
+      expect(res).not.toContain('cdn.invalid')
+
+      await wxMgr.drainUploads()
+
+      expect(uploadUrlReqs.map((u) => u['media_type'])).toEqual([1, 2, 3])
+      expect(cdnCallCount).toBe(4) // 1 retry on 500 + 3 successful uploads
+      expect(cdnBodies).toHaveLength(3)
+
+      const items = sentMsgs.map((m) => ((m['msg'] as Record<string, unknown>)['item_list'] as Array<Record<string, unknown>>)[0]!)
+      expect(items[0]).toEqual({ type: 1, text_item: { text: 'see attached' } })
+      const imgItem = items[1]!['image_item'] as Record<string, unknown>
+      const vidItem = items[2]!['video_item'] as Record<string, unknown>
+      const fileItem = items[3]!['file_item'] as Record<string, unknown>
+      expect(imgItem['mid_size']).toBe(16)
+      expect(vidItem['video_size']).toBe(16)
+      expect(fileItem['file_name']).toBe('report.pdf')
+      expect(fileItem['len']).toBe(String(docBytes.byteLength))
+
+      const plaintexts = [imgBytes, vidBytes, docBytes]
+      const mediaItems = [imgItem, vidItem, fileItem]
+      for (let i = 0; i < 3; i += 1) {
+        const key = Buffer.from(String(uploadUrlReqs[i]!['aeskey']), 'hex')
+        expect(uploadUrlReqs[i]!['rawfilemd5']).toBe(
+          createHash('md5').update(plaintexts[i]!).digest('hex'),
+        )
+        expect(decryptWeixinMedia(cdnBodies[i]!, key)).toEqual(plaintexts[i]!)
+        const media = mediaItems[i]!['media'] as Record<string, unknown>
+        expect(media['encrypt_type']).toBe(1)
+        expect(resolveWeixinMediaKey(null, String(media['aes_key']))).toEqual(key)
+      }
+
+      const uploadNotices = statuses.filter((s) => s.source === CHANNEL_UPLOAD_SOURCE)
+      expect(uploadNotices).toHaveLength(3)
+
+      // Oversize validation rejects before scheduling
+      await expect(
+        wxMgr.send({
+          participant_id: 'weixin:wx-bot-1',
+          content: '',
+          attachments: [{ type: 'file', path: '.coworker/scratch/send/huge.bin' }],
+        }),
+      ).rejects.toThrow(/2097152/)
+
+      // 400 aborts immediately without retry and posts failure notice without leaking CDN URL
+      cdnMode = 'fail-400'
+      const beforeFailCalls = cdnCallCount
+      await wxMgr.send({
+        participant_id: 'weixin:wx-bot-1',
+        content: '',
+        attachments: [{ type: 'file', path: '.coworker/scratch/send/report.pdf' }],
+      })
+      await wxMgr.drainUploads()
+      expect(cdnCallCount - beforeFailCalls).toBe(1)
+      const lastItem = ((sentMsgs.at(-1)!['msg'] as Record<string, unknown>)['item_list'] as Array<Record<string, unknown>>)[0]!
+      const failText = String((lastItem['text_item'] as Record<string, unknown>)?.['text'] ?? '')
+      expect(failText).toContain('report.pdf')
+      expect(failText).not.toContain('cdn.invalid')
+
+      ac.abort()
+      await wxMgr.stop()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves WeCom relative attachment paths via workspaceRoot and honors video MIME and filename override', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-wecom-rel-'))
+    try {
+      const subDir = path.join(tmp, '.coworker', 'scratch', 'send')
+      mkdirSync(subDir, { recursive: true })
+      writeFileSync(path.join(subDir, 'channel-test.mp4'), Buffer.from('MP4-VIDEO-BYTES'))
+
+      const sentFrames: Array<{ cmd: string; body?: Record<string, unknown> }> = []
+      const listeners = new Map<string, Array<(evt: unknown) => void>>()
+      const emit = (type: string, evt: unknown) => {
+        for (const fn of listeners.get(type) ?? []) fn(evt)
+      }
+      const mockWs: WeComWebSocketLike = {
+        readyState: 1,
+        addEventListener(type, listener) {
+          const list = listeners.get(type) ?? []
+          list.push(listener)
+          listeners.set(type, list)
+          if (type === 'open') queueMicrotask(() => listener(undefined))
+        },
+        send(raw) {
+          const frame = JSON.parse(raw) as {
+            cmd: string
+            headers?: { req_id?: string }
+            body?: Record<string, unknown>
+          }
+          sentFrames.push(frame)
+          const reqId = frame.headers?.req_id ?? ''
+          queueMicrotask(() => {
+            if (frame.cmd === 'aibot_upload_media_init') {
+              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, body: { upload_id: 'u1' } }) })
+            } else if (frame.cmd === 'aibot_upload_media_finish') {
+              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0, body: { type: 'video', media_id: 'm_vid' } }) })
+            } else {
+              emit('message', { data: JSON.stringify({ headers: { req_id: reqId }, errcode: 0 }) })
+            }
+          })
+        },
+        close() {},
+      }
+
+      const mgr = new WeComChannelManager({
+        dataDir: tmp,
+        workspaceRoot: tmp,
+        bots: { default: { enabled: true, bot_id: 'b1', secret: 's1' } },
+        createWebSocket: () => mockWs,
+      })
+      const ac = new AbortController()
+      await mgr.start(async () => {}, ac.signal)
+      await new Promise((r) => setTimeout(r, 20))
+
+      await mgr.send({
+        participant_id: 'wecom:default:single:bob',
+        content: '',
+        attachments: [
+          {
+            type: 'file',
+            path: '.coworker/scratch/send/channel-test.mp4',
+            filename: 'demo-clip.mp4',
+            media_type: 'video/mp4',
+          },
+        ],
+      })
+
+      const init = sentFrames.find((f) => f.cmd === 'aibot_upload_media_init')
+      expect(init?.body?.['type']).toBe('video')
+      expect(init?.body?.['filename']).toBe('demo-clip.mp4')
+      const mediaMsg = sentFrames.find((f) => f.cmd === 'aibot_send_msg' && f.body?.['msgtype'] === 'video')
+      expect(mediaMsg?.body?.['video']).toEqual({ media_id: 'm_vid', title: 'demo-clip.mp4' })
+
+      ac.abort()
+      await mgr.stop()
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
