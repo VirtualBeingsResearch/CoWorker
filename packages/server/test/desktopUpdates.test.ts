@@ -470,12 +470,13 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
     // Connect bodyA1 and bodyB via SSE to simulate live desktops
     const pushedA1: Array<Record<string, unknown>> = []
     const pushedB: Array<Record<string, unknown>> = []
+    // Both subscriptions must be accepted: these participants have no live stream yet.
     const unsubA1 = rt.streamHub.registerSse(bodyA1.participant_id, (p) => {
       pushedA1.push(p as unknown as Record<string, unknown>)
-    })
+    })!
     const unsubB = rt.streamHub.registerSse(bodyB.participant_id, (p) => {
       pushedB.push(p as unknown as Record<string, unknown>)
-    })
+    })!
     cleanups.push(async () => {
       unsubA1()
       unsubB()

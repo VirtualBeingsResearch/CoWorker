@@ -2684,9 +2684,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const hub = new StreamHub()
     const received: Array<Record<string, unknown>> = []
+    // `registerSse` only returns null for a participant that already has a live stream.
     const unsub = hub.registerSse('w:demo', (payload) => {
       received.push(payload as unknown as Record<string, unknown>)
-    })
+    })!
     const adapter = new StreamChannelAdapter(hub, tmp)
 
     await adapter.send({
@@ -3033,7 +3034,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     // 4. Outbound StreamChannelAdapter.send to desktop injects request_id and returns desktop_sent
     const sentFrames: string[] = []
-    const closeSse = streamHub.registerSse(desktopPid, (p) => sentFrames.push(JSON.stringify(p)))
+    const closeSse = streamHub.registerSse(desktopPid, (p) => sentFrames.push(JSON.stringify(p)))!
     try {
       const sendMsg = await streamAdapter.send({
         participant_id: desktopPid,
