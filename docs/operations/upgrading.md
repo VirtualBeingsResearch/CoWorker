@@ -79,7 +79,7 @@ Git 凭据，发送到聊天中的凭据会留在会话记录里。
 
 `restart_self` 的保护流程是：
 
-1. 在当前 Python 环境运行 `python -m coworker --check`，最长等待 30 秒；
+1. 在当前环境运行 `node packages/server/dist/cli.js --check`，最长等待 30 秒；
 2. 校验失败或超时时返回错误，保持当前进程运行；
 3. 校验通过后保存包含悬空工具调用的短期记忆快照；
 4. 请求主循环退出，并由启动器原地替换进程；Windows 由父进程重新拉起 worker；
@@ -90,7 +90,7 @@ Provider 注册”，不能证明所有集成测试、数据迁移或外部服�
 相关测试在它的覆盖范围之外。
 
 如果 Coworker 由不支持进程自替换的外部包装器运行，或本次升级改变了容器镜像、系统依赖、
-启动命令或 Python 环境，仍需由宿主机或编排系统完成外层升级；`restart_self` 只能重启当前
+启动命令或 Node.js 环境，仍需由宿主机或编排系统完成外层升级；`restart_self` 只能重启当前
 运行环境。
 
 ## 人工升级源码 checkout
@@ -223,6 +223,10 @@ docker compose up --no-build -d
 ## 数据与记忆迁移
 
 - 降级版本不能假定能够读取新版本写入的数据。
+- 从 Python 版升级且旧实例使用默认 `mem0` 后端时，首次启动会把记忆后端显式设置为 `mem0`
+  并继续使用原有 Chroma 数据目录；`node packages/server/dist/cli.js --migrate-check` 只读地
+  列出迁移预检结果，`--migrate` 备份继承的文件，加 `--import-chroma` 可把旧记忆复制到内嵌
+  SQLite。
 - 记忆树升级后默认只从新的压缩事件继续增长；若需要把历史日志回填为多分辨率树，
   在管理后台运行回溯，或使用 `POST /backfill_tree`。回溯会产生模型调用。
 - 更换 embedding 模型会改变长期记忆向量空间。对已有记忆的实例，版本说明没有提供明确
@@ -233,7 +237,7 @@ docker compose up --no-build -d
 
 ## 组件兼容
 
-- Relay v1 的 Go Relay、Python Coworker 和 Rust Desktop 使用协议版本 `1`。协议或密钥
+- Relay v1 的 Go Relay、Coworker 服务和 Rust Desktop 使用协议版本 `1`。协议或密钥
   派生变化后三者需要协同升级，详见 [Relay v1 协议](relay-protocol.md)。
 - Desktop 与 Coworker 连接会协商协议版本；旧客户端可能继续本地工作，但无法连接不兼容
   的 Coworker 或 Relay。

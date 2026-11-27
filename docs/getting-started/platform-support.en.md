@@ -12,17 +12,19 @@ are the version authority.
 
 | Component | Minimum development requirement | Platform notes |
 |---|---|---|
-| Coworker Python service | Python 3.13+ and uv | macOS Apple Silicon, Windows, Linux; use Dev Container or Docker on Intel macOS |
+| Coworker service | Node.js 24+ and pnpm 10.19+ | macOS Apple Silicon, Windows, Linux; use Dev Container or Docker on Intel macOS |
 | browser tool | Playwright Chromium | Debian/Ubuntu may require system libraries through `--with-deps` |
 | Coworker Desktop | Node.js ^24.15 or ≥26 and stable Rust to build | Windows NSIS, macOS dmg, Linux AppImage/deb targets |
 | Relay | Go 1.27.4+ to build, or Docker | v1 is single-node; do not share a bbolt volume |
 
-Desktop does not bundle the Python service, Codex CLI, or Claude Code CLI. Each is health-checked
+Desktop does not bundle the Coworker service, Codex CLI, or Claude Code CLI. Each is health-checked
 independently. Missing Codex or Claude does not block the local user or other available actors.
 
 ## CPU and models
 
-The repository uses the PyTorch CPU index on every platform by default. NVIDIA CUDA 13.0 on
+The optional local vector memory needs Python 3.13+ and uv (`uv sync --extra chroma`), which installs
+Chroma and the sentence-transformers model used for local embeddings. The repository uses the PyTorch
+CPU index on every platform by default. NVIDIA CUDA 13.0 on
 Windows/Linux requires switching the `torch` source as described in `pyproject.toml`, then
 regenerating the lock and syncing dependencies. Virtual environments and local wheel caches
 contain architecture-specific binaries and do not work when copied between architectures.

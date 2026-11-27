@@ -21,7 +21,7 @@ Coworker Desktop has two distribution and runtime modes:
 - **CLI**: `coworker-desktop`, suited to development, scripting, services, and troubleshooting.
 - **Desktop application**: `apps/coworker-desktop/desktop`, built with Tauri. It provides configuration, start/stop controls, status, logs, and diagnostics and is distributed as an installer for ordinary local users.
 
-The desktop application does not bundle the Coworker Python service, Codex CLI, or Claude Code CLI. Its only configuration entry point is the schema-v2 `coworker_desktop.json`. Codex and Claude are health-checked independently; either can be missing without preventing local chat or other available actors from starting.
+The desktop application does not bundle the Coworker service, Codex CLI, or Claude Code CLI. Its only configuration entry point is the schema-v2 `coworker_desktop.json`. Codex and Claude are health-checked independently; either can be missing without preventing local chat or other available actors from starting.
 
 ## On this page
 

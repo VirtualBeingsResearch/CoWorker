@@ -17,6 +17,10 @@ pnpm exec playwright install chromium
 # Type-check
 pnpm run typecheck
 
+# Lint and formatting
+pnpm run lint
+pnpm run format:check
+
 # Run unit and E2E integration tests
 pnpm test
 

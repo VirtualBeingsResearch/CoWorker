@@ -60,6 +60,8 @@ Run the checks relevant to the files you changed. Pull requests run all of these
 pnpm run version:check
 pnpm run build
 pnpm run typecheck
+pnpm run lint
+pnpm run format:check
 pnpm test
 pnpm run conformance
 

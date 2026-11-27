@@ -7,7 +7,7 @@
 Coworker Desktop is a local collaboration workbench. It brings the local user,
 Codex, Claude Code, and one or more Coworker instances into one interface while
 keeping identity, project, and conversation boundaries intact. Desktop includes
-the Bridge, but it does not bundle the Coworker Python service, Codex CLI, or
+the Bridge, but it does not bundle the Coworker service, Codex CLI, or
 Claude Code CLI.
 
 ![Coworker Desktop showing the local user, Codex, Claude Code, and Coworker](../assets/screenshots/desktop-conversations-en.png)

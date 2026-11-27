@@ -90,7 +90,7 @@ For example:
 
 `restart_self` protects the transition as follows:
 
-1. runs `python -m coworker --check` in the current Python environment, with a 30-second timeout;
+1. runs `node packages/server/dist/cli.js --check` in the current environment, with a 30-second timeout;
 2. returns an error and leaves the current process running when validation fails or times out;
 3. saves short-term memory with the pending tool call after validation succeeds;
 4. requests the main loop to exit, then lets the launcher replace the process in place; on Windows,
@@ -246,6 +246,11 @@ current checkout only after its contents have been migrated safely.
 ## Data and memory migration
 
 - An older release cannot be assumed to read data written by a newer release.
+- When upgrading from Python and the old instance used the default `mem0` backend, the first start
+  explicitly sets the memory backend to `mem0` and keeps using the existing Chroma directory.
+  `node packages/server/dist/cli.js --migrate-check` prints the read-only migration preflight;
+  `--migrate` backs up inherited files and `--import-chroma` additionally copies legacy memories
+  into embedded SQLite.
 - After a memory-tree upgrade, new compression events extend the tree by default. To backfill
   historical logs, use the management console or `POST /backfill_tree`. Backfill makes model calls.
 - Changing the embedding model changes the vector space of long-term memory. For an existing

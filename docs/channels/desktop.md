@@ -6,7 +6,7 @@
 
 Coworker Desktop 是本机协作工作台。它把本机用户、Codex、Claude Code 与一个或多个
 Coworker 放在同一界面中，同时保持身份、项目和会话边界。Desktop 自带 Bridge，但不内置
-Coworker Python 服务、Codex CLI 或 Claude Code CLI。
+Coworker 服务、Codex CLI 或 Claude Code CLI。
 
 ![Coworker Desktop 对话工作台，展示本机用户、Codex、Claude Code 与 Coworker](../assets/screenshots/desktop-conversations-zh.png)
 

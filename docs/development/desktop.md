@@ -21,7 +21,7 @@ Coworker Desktop 有两种分发/运行方式：
 - **CLI**：`coworker-desktop`，适合开发、脚本、服务化和问题排查。
 - **桌面版**：`apps/coworker-desktop/desktop`，基于 Tauri，提供配置、启动/停止、状态、日志和诊断界面；用于面向普通本机用户的安装包分发。
 
-桌面版不内置 Coworker Python 服务、Codex CLI 或 Claude Code CLI。唯一配置入口是 schema v2 的 `coworker_desktop.json`。Codex/Claude 分别健康检查，任一缺失都不会阻止本机聊天及其他可用 actor 启动。
+桌面版不内置 Coworker 服务、Codex CLI 或 Claude Code CLI。唯一配置入口是 schema v2 的 `coworker_desktop.json`。Codex/Claude 分别健康检查，任一缺失都不会阻止本机聊天及其他可用 actor 启动。
 
 ## 本页导航
 

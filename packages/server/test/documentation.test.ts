@@ -72,6 +72,10 @@ describe('Bilingual documentation integrity', () => {
       'scripts/finalize_changelog.py',
       'uv run coworker',
       'uv run pytest',
+      'python -m coworker',
+      'Coworker Python service',
+      'Coworker Python 服务',
+      'Python Coworker',
     ]
 
     const brokenLinks: string[] = []

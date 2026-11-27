@@ -18,6 +18,10 @@ pnpm exec playwright install chromium
 # 类型检查
 pnpm run typecheck
 
+# Lint 与格式检查
+pnpm run lint
+pnpm run format:check
+
 # 单元测试与 E2E 集成测试
 pnpm test
 

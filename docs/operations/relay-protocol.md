@@ -4,7 +4,7 @@
 
 [← 返回 Relay 运维](relay.md)
 
-Go Relay、Python Coworker 和 Rust Desktop 都使用协议版本 `1`。版本、身份或签名不匹配时
+Go Relay、Coworker 和 Rust Desktop 都使用协议版本 `1`。版本、身份或签名不匹配时
 连接失败，不会回退到明文 HTTP。
 
 ## 公网端点与配对

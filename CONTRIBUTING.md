@@ -57,6 +57,8 @@ npm ci --prefix apps/coworker-desktop/desktop
 pnpm run version:check
 pnpm run build
 pnpm run typecheck
+pnpm run lint
+pnpm run format:check
 pnpm test
 pnpm run conformance
 

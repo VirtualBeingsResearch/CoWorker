@@ -4,7 +4,7 @@ English · [中文](relay-protocol.md)
 
 [← Back to Relay operations](relay.en.md)
 
-Go Relay, Python Coworker, and Rust Desktop use protocol version `1`. A version, identity, or
+Go Relay, Coworker, and Rust Desktop use protocol version `1`. A version, identity, or
 signature mismatch fails closed and never falls back to plaintext HTTP.
 
 ## Public endpoints and pairing
