@@ -740,6 +740,7 @@ export interface AdminConfigHotHooks {
     uploadTimeoutSeconds: number
   }) => Promise<void> | void
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
+  onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
@@ -755,6 +756,9 @@ function isHotPath(p: string): boolean {
     p.startsWith('channel_access.') ||
     p === 'api.communication_tokens' ||
     p.startsWith('api.communication_tokens.') ||
+    (p.startsWith('desktop_updates.') &&
+      !p.startsWith('desktop_updates.dir') &&
+      !p.startsWith('desktop_updates.admin_token')) ||
     p.startsWith('llm.managed_providers') ||
     p.startsWith('llm.model_prices') ||
     p.startsWith('telegram.') ||
@@ -1267,12 +1271,23 @@ export async function applyAdminConfigPatch(
     appliedNow.push('channel_access')
   }
 
-  // 6) Web search hot-reload
+  // 6) Web search & desktop updates hot-reload
   if ([...changedPaths].some((p) => p === 'web_search' || p.startsWith('web_search.'))) {
     hooks.onWebSearchChange?.(
       webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
     )
     appliedNow.push('web_search')
+  }
+  if (
+    [...changedPaths].some(
+      (p) =>
+        p.startsWith('desktop_updates.') &&
+        !p.startsWith('desktop_updates.dir') &&
+        !p.startsWith('desktop_updates.admin_token'),
+    )
+  ) {
+    await hooks.onDesktopUpdatesChange?.(desiredDesktopUpdates)
+    appliedNow.push('desktop_updates')
   }
 
   // 7) Channels (Weixin & Telegram)

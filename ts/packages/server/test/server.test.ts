@@ -754,16 +754,35 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(badTpl.status).toBe(422)
 
-    // desktop_updates change reports requires_restart
+    // desktop_updates sync settings hot-apply, while desktop_updates.dir requires restart
     const duPatch = await app.request('/api/admin/config', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ changes: { desktop_updates: { sync_interval_seconds: 1800 } } }),
     })
     expect(duPatch.status).toBe(200)
-    const duRes = (await duPatch.json()) as { pending_restart: boolean; requires_restart: string[] }
-    expect(duRes.pending_restart).toBe(true)
-    expect(duRes.requires_restart).toContain('desktop_updates.sync_interval_seconds')
+    const duRes = (await duPatch.json()) as {
+      pending_restart: boolean
+      applied_now: string[]
+      requires_restart: string[]
+    }
+    expect(duRes.pending_restart).toBe(false)
+    expect(duRes.applied_now).toContain('desktop_updates')
+
+    const duDirPatch = await app.request('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        changes: { desktop_updates: { dir: path.join(tmp, 'custom-desktop-updates') } },
+      }),
+    })
+    expect(duDirPatch.status).toBe(200)
+    const duDirRes = (await duDirPatch.json()) as {
+      pending_restart: boolean
+      requires_restart: string[]
+    }
+    expect(duDirRes.pending_restart).toBe(true)
+    expect(duDirRes.requires_restart).toContain('desktop_updates.dir')
   })
 
   it('honors admin_config.json overrides on startup in createRuntimeFromConfig', async () => {
@@ -2168,11 +2187,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(badRange.status).toBe(422)
 
-    // 7. Desktop updates statistics shape
-    const statsRes = (await (await app.request('/api/desktop-updates/statistics')).json()) as Record<
-      string,
-      unknown
-    >
+    // 7. Desktop updates statistics shape (requires admin auth when admin token is configured)
+    const unauthStats = await app.request('/api/desktop-updates/statistics')
+    expect(unauthStats.status).toBe(401)
+    const statsRes = (await (
+      await app.request('/api/desktop-updates/statistics', { headers: adminHeaders })
+    ).json()) as Record<string, unknown>
     expect(statsRes).toMatchObject({
       latest_version: null,
       total_desktops: 0,

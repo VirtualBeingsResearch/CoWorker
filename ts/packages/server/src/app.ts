@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -35,8 +36,24 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
+import { buildEffectiveConfig } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
+import {
+  buildPublishedReleaseManifest,
+  buildRuntimeSpec,
+  DesktopReleaseStore,
+  DesktopReleaseStoreError,
+  DesktopUpdateSyncService,
+  InvalidReleaseDataError,
+  isNewerVersion,
+  normalizeVersion,
+  parseDesktopUpdatesConfig,
+  ReleaseExistsError,
+  ReleaseNotFoundError,
+  summarizeDesktopRelease,
+  UnsafePathError,
+} from './desktopUpdates.js'
 import { createOpenAICompatRouter } from './openaiCompat.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
@@ -98,10 +115,13 @@ export interface ServerAppOptions {
   }
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
+  desktopReleaseStore?: DesktopReleaseStore
+  desktopUpdateSync?: DesktopUpdateSyncService
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
+  onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
@@ -642,18 +662,356 @@ export function createApp(options: ServerAppOptions): Hono {
     )
   })
 
-  app.get('/api/desktop-updates/releases', (c) => {
-    return c.json({ latest_version: null, latest: null, releases: [] })
+  const fallbackDuDir = path.join(config.dataDir, 'desktop_updates')
+  let liveDuCfg = parseDesktopUpdatesConfig(
+    buildEffectiveConfig(options.inheritedConfig ?? config, options.adminToken ?? '').effective[
+      'desktop_updates'
+    ],
+    fallbackDuDir,
+  )
+  const desktopReleaseStore = options.desktopReleaseStore ?? new DesktopReleaseStore(liveDuCfg.dir)
+  const desktopUpdateSync =
+    options.desktopUpdateSync ??
+    new DesktopUpdateSyncService(desktopReleaseStore, buildRuntimeSpec(liveDuCfg))
+
+  const handleDesktopUpdatesChange = async (section: Record<string, unknown>) => {
+    liveDuCfg = parseDesktopUpdatesConfig(section, liveDuCfg.dir)
+    if (options.onDesktopUpdatesChange) {
+      await options.onDesktopUpdatesChange(section)
+    } else {
+      await desktopUpdateSync.reconfigure(buildRuntimeSpec(liveDuCfg))
+    }
+  }
+
+  function tokensMatchConstantTime(supplied: string, expected: string): boolean {
+    const a = createHash('sha256').update(supplied, 'utf8').digest()
+    const b = createHash('sha256').update(expected, 'utf8').digest()
+    return timingSafeEqual(a, b)
+  }
+
+  function requireDesktopAdminAuth(
+    authHeader: string | undefined,
+  ): { ok: true } | { ok: false; status: 401 | 403 | 503; detail: string } {
+    const candidates = [
+      liveDuCfg.admin_token,
+      options.adminToken ?? config.admin.token ?? process.env['ADMIN__TOKEN'] ?? '',
+    ]
+      .map((t) => t.trim())
+      .filter(Boolean)
+    if (candidates.length === 0) {
+      return { ok: false, status: 503, detail: tr('api.auth.desktop_token_unconfigured') }
+    }
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return { ok: false, status: 401, detail: tr('api.auth.bearer_token_missing') }
+    }
+    const supplied = authHeader.slice('Bearer '.length)
+    if (!candidates.some((expected) => tokensMatchConstantTime(supplied, expected))) {
+      return { ok: false, status: 403, detail: tr('api.auth.bearer_token_invalid') }
+    }
+    return { ok: true }
+  }
+
+  function requireFeedAuth(
+    authHeader: string | undefined,
+  ): { ok: true } | { ok: false; status: 401 | 403 | 404; detail: string } {
+    const token = liveDuCfg.feed_token
+    if (!token) {
+      return { ok: false, status: 404, detail: tr('api.desktop.feed_disabled') }
+    }
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return { ok: false, status: 401, detail: tr('api.auth.invalid_bearer') }
+    }
+    const supplied = authHeader.slice('Bearer '.length).trim()
+    if (!tokensMatchConstantTime(supplied, token)) {
+      return { ok: false, status: 403, detail: tr('api.auth.forbidden') }
+    }
+    return { ok: true }
+  }
+
+  function desktopStoreErrorResponse(err: unknown): { status: 400 | 404 | 409 | 422; detail: string } {
+    if (err instanceof ReleaseNotFoundError) return { status: 404, detail: err.message }
+    if (err instanceof ReleaseExistsError) return { status: 409, detail: err.message }
+    if (err instanceof UnsafePathError) return { status: 400, detail: err.message }
+    if (err instanceof InvalidReleaseDataError) return { status: 422, detail: err.message }
+    return {
+      status: 400,
+      detail: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  function desktopAssetUrl(c: { req: { url: string; header: (k: string) => string | undefined } }, version: string, filename: string): string {
+    const parsed = new URL(c.req.url)
+    const fwdProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim()
+    const fwdHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim()
+    const proto = fwdProto || parsed.protocol.replace(/:$/, '')
+    const host = fwdHost || c.req.header('host') || parsed.host
+    const base = `${proto}://${host}`
+    return `${base}/api/desktop-updates/assets/${encodeURIComponent(version)}/${encodeURIComponent(filename)}`
+  }
+
+  app.post('/api/desktop-updates/releases', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const rawVersion = typeof body?.['version'] === 'string' ? body['version'] : ''
+    if (!rawVersion.trim()) return c.json({ detail: tr('api.desktop.version_semver') }, 422)
+    try {
+      const normalized = normalizeVersion(rawVersion)
+      const release = await desktopReleaseStore.createRelease(normalized, {
+        notes: typeof body?.['notes'] === 'string' ? body['notes'] : '',
+        pub_date: typeof body?.['pub_date'] === 'string' ? body['pub_date'] : '',
+      })
+      return c.json(release)
+    } catch (err) {
+      if (err instanceof UnsafePathError) {
+        return c.json({ detail: tr('api.desktop.version_semver') }, 422)
+      }
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
   })
 
-  app.get('/api/desktop-updates/statistics', (c) => {
+  app.get('/api/desktop-updates/releases', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    try {
+      const releases = await desktopReleaseStore.listReleases()
+      const latest = await desktopReleaseStore.readLatest()
+      return c.json({
+        latest_version: latest?.version ?? null,
+        releases: releases.map(summarizeDesktopRelease),
+      })
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  })
+
+  app.get('/api/desktop-updates/releases/:version', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    try {
+      const normalized = normalizeVersion(c.req.param('version'))
+      return c.json(await desktopReleaseStore.readRelease(normalized))
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  })
+
+  app.post('/api/desktop-updates/releases/:version/assets', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    try {
+      const normalized = normalizeVersion(c.req.param('version'))
+      const form = await c.req.formData()
+      const platform = String(form.get('platform') ?? '')
+      const signature = String(form.get('signature') ?? '')
+      const kind = String(form.get('kind') ?? 'updater')
+      const fileEntry = form.get('file')
+      if (!(fileEntry instanceof File)) {
+        return c.json({ detail: 'file upload is required' }, 422)
+      }
+      const bytes = new Uint8Array(await fileEntry.arrayBuffer())
+      const updated = await desktopReleaseStore.uploadAsset(normalized, {
+        platform,
+        signature,
+        kind,
+        filename: fileEntry.name || '',
+        content: bytes,
+      })
+      return c.json(updated)
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  })
+
+  const handlePublishOrRollback = async (c: {
+    req: {
+      url: string
+      header: (k: string) => string | undefined
+      param: (k: string) => string
+      json: () => Promise<unknown>
+    }
+    json: (data: unknown, status?: number) => Response
+  }) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const rawPlatforms = body?.['platforms']
+    const platforms = Array.isArray(rawPlatforms) ? rawPlatforms.map((p) => String(p)) : null
+    try {
+      const normalized = normalizeVersion(c.req.param('version'))
+      const result = await desktopReleaseStore.publishRelease(normalized, platforms)
+      const latestPlatforms: Record<string, { url: string; signature: string }> = {}
+      for (const [platform, asset] of Object.entries(result.latest.platforms)) {
+        latestPlatforms[platform] = {
+          url: desktopAssetUrl(c, result.latest.version, asset.file),
+          signature: asset.signature,
+        }
+      }
+      return c.json({
+        version: result.latest.version,
+        notes: result.latest.notes,
+        pub_date: result.latest.pub_date,
+        platforms: latestPlatforms,
+        push: { eligible: 0, enqueued: 0 },
+      })
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  }
+
+  app.post('/api/desktop-updates/releases/:version/publish', handlePublishOrRollback)
+  app.post('/api/desktop-updates/releases/:version/rollback', handlePublishOrRollback)
+
+  app.get('/api/desktop-updates/feed/v1/releases', async (c) => {
+    const auth = requireFeedAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    const rawLimit = Number(c.req.query('limit') ?? '20')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
+    try {
+      const all = await desktopReleaseStore.listReleases()
+      const payload = {
+        schema_version: 1,
+        releases: all
+          .filter((r) => r.published === true)
+          .slice(0, limit)
+          .map((r) => {
+            const src = r.source && typeof r.source === 'object' ? r.source : {}
+            return {
+              id: r.version,
+              version: r.version,
+              notes: String(r.notes ?? ''),
+              pub_date: String(r.pub_date || r.updated_at || ''),
+              prerelease: Boolean((src as Record<string, unknown>)['prerelease']),
+              manifest_url: `/api/desktop-updates/feed/v1/releases/${encodeURIComponent(r.version)}`,
+            }
+          }),
+      }
+      const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+      const etag = `"sha256:${digest}"`
+      if (c.req.header('if-none-match') === etag) {
+        return new Response(null, { status: 304, headers: { ETag: etag } })
+      }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json', ETag: etag },
+      })
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  })
+
+  app.get('/api/desktop-updates/feed/v1/releases/:version', async (c) => {
+    const auth = requireFeedAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    try {
+      const normalized = normalizeVersion(c.req.param('version'))
+      const release = await desktopReleaseStore.readRelease(normalized)
+      if (release.published !== true) {
+        return c.json({ detail: tr('api.desktop.release_missing') }, 404)
+      }
+      const payload = await buildPublishedReleaseManifest(desktopReleaseStore, release)
+      const etag = `"${payload.release.revision}"`
+      if (c.req.header('if-none-match') === etag) {
+        return new Response(null, { status: 304, headers: { ETag: etag } })
+      }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json', ETag: etag },
+      })
+    } catch (err) {
+      const mapped = desktopStoreErrorResponse(err)
+      return c.json({ detail: mapped.detail }, mapped.status)
+    }
+  })
+
+  app.get('/api/desktop-updates/assets/:version/:filename', async (c) => {
+    try {
+      const normalized = normalizeVersion(c.req.param('version'))
+      const release = await desktopReleaseStore.readRelease(normalized)
+      if (release.published !== true) {
+        const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+        if (!auth.ok) {
+          if (!c.req.header('authorization')) {
+            return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
+          }
+          return c.json({ detail: auth.detail }, auth.status)
+        }
+      }
+      const assetFile = desktopReleaseStore.assetPath(normalized, c.req.param('filename'))
+      if (!existsSync(assetFile) || !statSync(assetFile).isFile()) {
+        return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
+      }
+      const size = statSync(assetFile).size
+      const nodeStream = createReadStream(assetFile)
+      const webStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          nodeStream.on('data', (chunk) => controller.enqueue(Buffer.from(chunk)))
+          nodeStream.on('end', () => controller.close())
+          nodeStream.on('error', (err) => controller.error(err))
+        },
+        cancel() {
+          nodeStream.destroy()
+        },
+      })
+      return new Response(webStream, {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(size),
+        },
+      })
+    } catch (err) {
+      if (err instanceof DesktopReleaseStoreError) {
+        const mapped = desktopStoreErrorResponse(err)
+        return c.json({ detail: mapped.detail }, mapped.status)
+      }
+      return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
+    }
+  })
+
+  app.get('/api/desktop-updates/statistics', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    const latest = await desktopReleaseStore.readLatest().catch(() => null)
+    const latestVersion = latest?.version ? String(latest.version).trim() || null : null
     return c.json({
-      latest_version: null,
+      latest_version: latestVersion,
       total_desktops: 0,
       active_desktops: 0,
       outdated_desktops: 0,
       unknown_version_desktops: 0,
       versions: [],
+    })
+  })
+
+  app.get('/api/desktop-updates/:target/:arch/:current_version', async (c) => {
+    const latest = await desktopReleaseStore.readLatest().catch(() => null)
+    if (!latest || !latest.version || !isNewerVersion(latest.version, c.req.param('current_version'))) {
+      return new Response(null, { status: 204 })
+    }
+    const platform = `${c.req.param('target')}-${c.req.param('arch')}`
+    const asset = latest.platforms?.[platform]
+    if (!asset) return new Response(null, { status: 204 })
+    let filename = String(asset.file ?? '')
+    if (!filename) {
+      const rel = await desktopReleaseStore.readReleaseOrNone(latest.version).catch(() => null)
+      filename = String(rel?.platforms?.[platform]?.file ?? '')
+    }
+    const url = filename ? desktopAssetUrl(c, latest.version, filename) : String(asset.url ?? '')
+    const signature = String(asset.signature ?? '')
+    if (!url || !signature) return new Response(null, { status: 204 })
+    return c.json({
+      version: latest.version,
+      pub_date: latest.pub_date ?? '',
+      url,
+      signature,
+      notes: latest.notes ?? '',
     })
   })
 
@@ -690,9 +1048,11 @@ export function createApp(options: ServerAppOptions): Hono {
       resolvedDirs: options.resolvedDirs,
       relayClient: options.relayClient,
       tunnelManager: options.tunnelManager,
+      desktopUpdateSync,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
+      onDesktopUpdatesChange: handleDesktopUpdatesChange,
     }),
   )
   mountStaticSpa(app, options.webDistDir)

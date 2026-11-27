@@ -92,6 +92,12 @@ import {
 import { buildEffectiveConfig, webSearchConfigFromSection } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
+import {
+  buildRuntimeSpec,
+  DesktopReleaseStore,
+  DesktopUpdateSyncService,
+  parseDesktopUpdatesConfig,
+} from './desktopUpdates.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 function asRec(val: unknown): Record<string, unknown> {
@@ -319,6 +325,9 @@ export async function createRuntimeFromConfig(
   browserSessions: BrowserSessionStore
   relayClient: RelayClient
   tunnelManager: TunnelManager
+  desktopReleaseStore: DesktopReleaseStore
+  desktopUpdateSync: DesktopUpdateSyncService
+  desktopUpdatesSyncOnStart: boolean
   auditStore: AdminAuditStore
   trafficStore: ChannelTrafficStore
   interactionLogStore: InteractionLogStore
@@ -918,6 +927,16 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
+  const duCfg = parseDesktopUpdatesConfig(
+    effDesktopUpdates,
+    path.join(config.dataDir, 'desktop_updates'),
+  )
+  const desktopReleaseStore = new DesktopReleaseStore(duCfg.dir)
+  const desktopUpdateSync = new DesktopUpdateSyncService(
+    desktopReleaseStore,
+    buildRuntimeSpec(duCfg),
+  )
+
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
     : config.api.corsOrigins
@@ -938,6 +957,9 @@ export async function createRuntimeFromConfig(
     subconscious,
     relayClient,
     tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
+    desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     auditStore,
     browserSessions,
     trafficStore,
@@ -981,6 +1003,7 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('channels', () => channels.stopAll(), 5_000)
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
+      await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
       await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
@@ -1271,6 +1294,9 @@ async function main(): Promise<void> {
     subconscious,
     relayClient,
     tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
+    desktopUpdatesSyncOnStart,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -1307,6 +1333,8 @@ async function main(): Promise<void> {
     subconscious,
     relayClient,
     tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -1368,6 +1396,7 @@ async function main(): Promise<void> {
 
   await startChannels()
   void tunnelManager.startFromConfig()
+  void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
   void relayClient.start()
   runtime.startLoop()
 
