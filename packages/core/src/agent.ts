@@ -14,7 +14,7 @@ import { createBubbleMessageRouter } from './bubble.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskStore } from './taskStore.js'
+import type { TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
@@ -24,6 +24,7 @@ const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
 const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 const TASK_BOARD_PIN_ID = 'task_board'
 const TASK_BOARD_MAX_TASKS = 20
+const DEFAULT_TASK_REMINDER_SECONDS = 300
 
 export interface AgentState {
   is_running: boolean
@@ -73,6 +74,10 @@ export interface AgentRuntimeOptions {
   inboxBatchMax?: number
   /** Polls a drop directory for messages and files (`data/inbox`). */
   inbox?: InboxWatcherOptions
+  /** Cycles between two task reminders (Python default: 10). */
+  taskReminderIntervalCycles?: number
+  /** Seconds between two task reminders, and between two sleep-interrupt checks (Python default: 300). */
+  taskReminderSeconds?: number
   idleSleepSeconds?: number
   passiveMode?: boolean
   paused?: boolean
@@ -134,6 +139,11 @@ export class AgentRuntime {
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
   private alarmTimer: NodeJS.Timeout | null = null
+  private taskWatcherTimer: NodeJS.Timeout | null = null
+  private readonly taskReminderIntervalCycles: number
+  private readonly taskReminderSeconds: number
+  private lastTaskReminderCycle = 0
+  private lastTaskReminderTimeMs = Date.now()
   private resumeResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
@@ -191,6 +201,14 @@ export class AgentRuntime {
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
+    this.taskReminderIntervalCycles = Math.max(
+      0,
+      Math.trunc(options.taskReminderIntervalCycles ?? 10),
+    )
+    this.taskReminderSeconds = Math.max(
+      0.05,
+      options.taskReminderSeconds ?? DEFAULT_TASK_REMINDER_SECONDS,
+    )
     this.persons = options.persons ?? null
     this.usageStats = options.usageStats ?? null
     this.bubbles = options.bubbles ?? null
@@ -399,6 +417,15 @@ export class AgentRuntime {
     // Dropped files keep queueing up while the loop rests or waits for setup.
     this.inboxWatcher.start()
 
+    if (this.tasks) {
+      // Open tasks wake a sleeping agent periodically.
+      this.taskWatcherTimer = setInterval(
+        () => this.taskWatcherTick(),
+        this.taskReminderSeconds * 1000,
+      )
+      this.taskWatcherTimer.unref?.()
+    }
+
     if (this.alarms) {
       this.alarmTimer = setInterval(() => {
         this.checkDueAlarms()
@@ -443,6 +470,7 @@ export class AgentRuntime {
 
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
+    this.stopTaskWatcher()
     if (this.alarmTimer) {
       clearInterval(this.alarmTimer)
       this.alarmTimer = null
@@ -542,6 +570,61 @@ export class AgentRuntime {
       this.shortTerm.pin(TASK_BOARD_PIN_ID, tr('loop.task_pin_label'), content, {
         systemManaged: true,
       })
+    }
+  }
+
+  /** Tasks that still need the agent's attention. */
+  private activeTasks(): TaskRecord[] {
+    if (!this.tasks) return []
+    return this.tasks.list().filter((t) => t.status === 'pending' || t.status === 'in_progress')
+  }
+
+  /**
+   * Adds a one-line task reminder once `taskReminderIntervalCycles` cycles or
+   * `taskReminderSeconds` have passed since the previous one, whichever comes
+   * first. Completed and cancelled tasks are purged on the same cadence
+   * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
+   * the reminder only says how many are open.
+   */
+  private taskReminder(): void {
+    if (!this.tasks) return
+    const cycleDue =
+      this.state.cycle_count - this.lastTaskReminderCycle >= this.taskReminderIntervalCycles
+    const timeDue = Date.now() - this.lastTaskReminderTimeMs >= this.taskReminderSeconds * 1000
+    if (!cycleDue && !timeDue) return
+    this.lastTaskReminderCycle = this.state.cycle_count
+    this.lastTaskReminderTimeMs = Date.now()
+    this.tasks.purgeCompleted()
+    const active = this.activeTasks()
+    if (active.length === 0) return
+    this.shortTerm.append({
+      role: 'user',
+      content: tr('loop.task_reminder', { count: active.length }),
+      source: 'task_reminder',
+    })
+    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
+  }
+
+  /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
+   * every `taskReminderSeconds`; the notice goes through the inbox, so a
+   * paused agent keeps it queued until it resumes.
+   */
+  private taskWatcherTick(): void {
+    if (!this.tasks || !this.state.is_sleeping) return
+    const active = this.activeTasks()
+    if (active.length === 0) return
+    this.inboxWatcher.push({
+      participant_id: 'system',
+      content: tr('loop.task_wakeup', { count: active.length }),
+      source: 'task_reminder',
+    })
+    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
+  }
+
+  private stopTaskWatcher(): void {
+    if (this.taskWatcherTimer) {
+      clearInterval(this.taskWatcherTimer)
+      this.taskWatcherTimer = null
     }
   }
 
@@ -678,6 +761,7 @@ export class AgentRuntime {
         .join(' ')
       await this.autoRecall(combinedText, signal)
     }
+    this.taskReminder()
 
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
@@ -825,6 +909,7 @@ export class AgentRuntime {
       }
       const recallQuery = response.reasoningContent || response.content
       await this.autoRecall(recallQuery, signal)
+      this.taskReminder()
     } else if (enforceToolRequired && toolDefs.length > 0) {
       this.consecutiveNoToolResponses += 1
       this.shortTerm.append({
@@ -1035,6 +1120,7 @@ export class AgentRuntime {
     this.unsubscribeBrainUsage?.()
     this.unsubscribeBrainUsage = null
     this.inboxWatcher.stop()
+    this.stopTaskWatcher()
     if (this.alarmTimer) {
       clearInterval(this.alarmTimer)
       this.alarmTimer = null
@@ -1051,4 +1137,16 @@ export class AgentRuntime {
 
 function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+}
+
+/** Privacy-safe task facts written to the interaction log with a reminder. */
+function taskLogRecord(task: TaskRecord): Record<string, unknown> {
+  return {
+    id: task.id,
+    status: task.status,
+    description: task.description,
+    has_details: Boolean(task.details.trim()),
+    created_at: task.created_at,
+    updated_at: task.updated_at,
+  }
 }
