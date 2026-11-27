@@ -1,0 +1,228 @@
+import os from 'node:os'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { ToolCall, WireMessage } from '@coworker/contracts'
+import {
+  Brain,
+  BubbleMiniLoop,
+  BubbleStore,
+  InboxWatcher,
+  MockLLMProvider,
+  ShortTermMemory,
+  ToolRegistry,
+  UsageStatsStore,
+  createSystemTools,
+  tr,
+  type AgentState,
+  type Bubble,
+  type LLMCompleteRequest,
+} from '../src/index.js'
+
+const cleanups: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()?.()
+  }
+})
+
+function toolCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
+  return { id, name, arguments: args }
+}
+
+function toolResponse(...toolCalls: ToolCall[]) {
+  return {
+    content: '',
+    toolCalls,
+    stopReason: 'tool_use' as const,
+    model: 'm',
+    provider: 'mock',
+    usage: { input_tokens: 1, output_tokens: 1 },
+    reasoningContent: null,
+  }
+}
+
+function mainState(): AgentState {
+  return {
+    is_running: true,
+    is_sleeping: false,
+    paused: false,
+    passive_mode: false,
+    tick: false,
+    idle_sleep_seconds: 30,
+    current_provider: 'mock',
+    current_model: 'm1',
+    cycle_count: 42,
+    setup_mode: false,
+    restart_requested: false,
+  }
+}
+
+function forkedMessages(count: number): WireMessage[] {
+  return Array.from({ length: count }, (_, i) => ({
+    role: 'user' as const,
+    content: `main thread message ${i}`,
+    source: 'rest',
+    timestamp: new Date().toISOString(),
+  }))
+}
+
+function newBubble(goal: string, forked: number, mode?: string): Bubble {
+  const created = new BubbleStore().create({
+    goal,
+    forkedContext: forkedMessages(forked),
+    maxCycles: 3,
+    provider: 'mock',
+    model: 'm1',
+    mode,
+  })
+  if (typeof created === 'string') throw new Error(created)
+  return created
+}
+
+describe('bubble tool scope', () => {
+  it('binds switch_model and get_context to the bubble, not to the main thread', async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const modelsSeen: string[] = []
+    const toolResults: string[] = []
+    let turn = 0
+    brain.registerProvider(
+      new MockLLMProvider(
+        'mock',
+        'm1',
+        (req: LLMCompleteRequest) => {
+          modelsSeen.push(req.model ?? '')
+          turn += 1
+          for (const message of req.messages) {
+            if (message.role === 'tool') toolResults.push(String(message.content))
+          }
+          if (turn === 1) {
+            return toolResponse(
+              toolCall('c1', 'switch_model', { provider: 'mock', model_id: 'm2' }),
+            )
+          }
+          if (turn === 2) return toolResponse(toolCall('c2', 'get_context', {}))
+          return toolResponse(toolCall('c3', 'bubble_done', { result: 'finished' }))
+        },
+        { models: ['m1', 'm2'] },
+      ),
+    )
+    const state = mainState()
+    const inbox = new InboxWatcher()
+    let mainSwitchHook = 0
+    const registry = new ToolRegistry()
+    for (const tool of createSystemTools({
+      brain,
+      shortTerm: new ShortTermMemory(),
+      state,
+      inbox,
+      onModelSwitched: () => {
+        mainSwitchHook += 1
+      },
+    })) {
+      registry.register(tool)
+    }
+    const store = new BubbleStore()
+    const bubble = newBubble('check the scoped tools', 7)
+    bubble.brain = brain.cloneForBubble()
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: store,
+      inboxWatcher: inbox,
+      logsDir: os.tmpdir(),
+    }).run()
+
+    expect(bubble.status).toBe('done')
+    // The bubble switched its own model; the main thread's model is untouched.
+    expect(bubble.brain!.currentModel).toBe('m2')
+    expect(brain.currentModel).toBe('m1')
+    expect(state.current_model).toBe('m1')
+    expect(mainSwitchHook).toBe(0)
+    expect(modelsSeen).toEqual(['m1', 'm2', 'm2'])
+
+    // `get_context` inside the bubble reports the bubble's model, cycle and memory.
+    // The last tool result the bubble saw is the answer of its `get_context`.
+    const context = toolResults.at(-1)!
+    const lines = context.split('\n')
+    const template = tr('tool_result.system.context', {
+      time: 'T',
+      // The bubble's second cycle, not the main thread's 42nd.
+      cycles: 2,
+      model: 'mock/m2',
+      // 7 forked + identity + two assistant[tool_calls] + one tool result.
+      messages: 11,
+    })
+    // The first line holds the wall-clock time; the other three are exact.
+    expect(lines).toHaveLength(4)
+    expect(lines.slice(1)).toEqual(template.split('\n').slice(1))
+    expect(context).not.toContain('42')
+  })
+
+  it('does not add scoped system tools the main thread does not have', async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const seen: string[][] = []
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        seen.push((req.tools ?? []).map((tool) => tool.name))
+        return toolResponse(toolCall('c1', 'bubble_done', { result: 'ok' }))
+      }),
+    )
+    const bubble = newBubble('no system tools on the main thread', 2)
+    bubble.brain = brain.cloneForBubble()
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain!,
+      toolRegistry: new ToolRegistry(),
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: new InboxWatcher(),
+      logsDir: os.tmpdir(),
+    }).run()
+
+    expect(seen[0]).not.toContain('switch_model')
+    expect(seen[0]).not.toContain('get_context')
+  })
+
+  it('counts the critical skills of a mounted palace as automatic loads', async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () =>
+        toolResponse(toolCall('c1', 'bubble_done', { result: 'ok' })),
+      ),
+    )
+    const usage = new UsageStatsStore(':memory:')
+    cleanups.push(() => usage.close())
+    const bubble = newBubble('work with a palace', 2, 'audit')
+    bubble.brain = brain.cloneForBubble()
+    bubble.palace_injection = {
+      palaces: ['quality'],
+      tags: ['qa'],
+      critical_skills: ['review', 'testing'],
+      related_skills: [],
+      recalled: [],
+    }
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain!,
+      toolRegistry: new ToolRegistry(),
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: new InboxWatcher(),
+      logsDir: os.tmpdir(),
+      usageStats: usage,
+    }).run()
+
+    const today = usage.snapshot().today as {
+      automatic_skill_loads: number
+      skills: Record<string, { automatic_loads: number }>
+    }
+    expect(today.automatic_skill_loads).toBe(2)
+    expect(today.skills['review']?.automatic_loads).toBe(1)
+    expect(today.skills['testing']?.automatic_loads).toBe(1)
+  })
+})

@@ -853,6 +853,7 @@ export async function createRuntimeFromConfig(
   let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
   let liveBubbleThinking =
     typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
+  const bubbleToolsEnabled = liveBubbleThinking
 
   const handoffMatches = Array.isArray(effAgent['bubble_handoff_transparency_participant_matches'])
     ? effAgent['bubble_handoff_transparency_participant_matches'].map((x) => String(x))
@@ -930,27 +931,32 @@ export async function createRuntimeFromConfig(
       imageMaxDimension,
     }),
     ...createBrowserTools(browserSessions, { imageMaxDimension }),
-    ...createBubbleTools({
-      store: bubbles.store,
-      shortTerm: runtime.shortTerm,
-      parentBrain: brain,
-      fullRegistry: runtime.tools,
-      systemPromptBuilder,
-      inbox: runtime.inboxWatcher,
-      logsDir,
-      palaces: palacesLoader,
-      skills: skillsLoader,
-      memory,
-      communicateAdapter,
-      resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
-      liveStreamTransport: (participantId) =>
-        streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
-      handoffMatcher,
-      maintainPlaceholders: () => progressCoordinator.maintain(),
-      workspaceRoot,
-      defaultThinking: () => liveBubbleThinking,
-      usageStats,
-    }),
+    // The six bubble_* tools exist only while bubble thinking is on, as in
+    // Python; the flag is read when the tools are registered, so turning it on
+    // or off in the admin UI takes effect on tools after a restart.
+    ...(bubbleToolsEnabled
+      ? createBubbleTools({
+          store: bubbles.store,
+          shortTerm: runtime.shortTerm,
+          parentBrain: brain,
+          fullRegistry: runtime.tools,
+          systemPromptBuilder,
+          inbox: runtime.inboxWatcher,
+          logsDir,
+          palaces: palacesLoader,
+          skills: skillsLoader,
+          memory,
+          communicateAdapter,
+          resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
+          liveStreamTransport: (participantId) =>
+            streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
+          handoffMatcher,
+          maintainPlaceholders: () => progressCoordinator.maintain(),
+          workspaceRoot,
+          defaultThinking: () => liveBubbleThinking,
+          usageStats,
+        })
+      : []),
   ]) {
     runtime.tools.register(t)
   }

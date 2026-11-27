@@ -19,9 +19,34 @@ import { ShortTermMemory } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
-import { createPinnedContextTool } from './tools/systemTools.js'
+import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
 import { createVisionTools } from './tools/visionTools.js'
 import type { UsageStatsStore } from './usageStats.js'
+import type { AgentState } from './agent.js'
+
+/** System tools that must be bound to the bubble's own brain and memory. */
+const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
+
+/**
+ * Runtime state private to one bubble. It starts from the bubble brain's
+ * model and counts the bubble's own cycles, so scoped tools never read or
+ * write the main thread's `AgentState`.
+ */
+function createBubbleState(brain: Brain): AgentState {
+  return {
+    is_running: true,
+    is_sleeping: false,
+    paused: false,
+    passive_mode: false,
+    tick: false,
+    idle_sleep_seconds: 0,
+    current_provider: brain.currentProvider,
+    current_model: brain.currentModel,
+    cycle_count: 0,
+    setup_mode: false,
+    restart_requested: false,
+  }
+}
 
 export function bubbleBaseIntercepts(): Record<string, string> {
   return {
@@ -151,6 +176,8 @@ export class BubbleMiniLoop {
   protected ilog: InteractionLogger | null = null
   protected logPath: string | null = null
   protected jobRunner: CodeJobRunner | null = null
+  /** State seen by the bubble's scoped system tools; never the main thread's. */
+  protected bubbleState: AgentState | null = null
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -291,6 +318,15 @@ export class BubbleMiniLoop {
     }
     if (bubble.palace_injection) {
       ilog.logPalaceInjection(bubble.palace_injection)
+      // Mounting a palace loads its critical skills without a `get_skill` call.
+      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+      for (const skillName of bubble.palace_injection.critical_skills) {
+        this.usageStats?.recordSkillLoad({
+          skillName,
+          mode: 'automatic',
+          scope: scopeName,
+        })
+      }
     }
 
     const jobRunner = new CodeJobRunner()
@@ -304,11 +340,28 @@ export class BubbleMiniLoop {
           workspaceRoot: this.workspaceRoot,
         }).filter((t) => t.definition.name === 'visual_analyze')
       : []
+    // `switch_model` and `get_context` close over a brain, a state and a
+    // short-term memory. Bound to the main thread's objects they would let a
+    // bubble switch the main thread's model and report its context, so they
+    // are rebuilt on the bubble's own (`core/tool_scope.py`).
+    const bubbleState = createBubbleState(this.brain)
+    this.bubbleState = bubbleState
+    const scopedSystemTools = createSystemTools({
+      brain: this.brain,
+      shortTerm: stm,
+      state: bubbleState,
+      inbox: this.inboxWatcher,
+    }).filter(
+      (tool) =>
+        BUBBLE_SCOPED_SYSTEM_TOOLS.has(tool.definition.name) &&
+        this.tools.get(tool.definition.name) !== undefined,
+    )
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
       ...createCodeTools(jobRunner, this.workspaceRoot),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
+      ...scopedSystemTools,
       ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
     ]
     const scopedTools = this.tools.scoped({
@@ -327,6 +380,8 @@ export class BubbleMiniLoop {
       }
 
       bubble.cycles_used = cycle + 1
+      // The bubble's `get_context` reports its own progress, not the main thread's.
+      bubbleState.cycle_count = bubble.cycles_used
       await this.drainInbox(stm, ilog)
       this.warnIfBursting(cycle, maxCycles, stm, ilog)
       stm.reinjectMissingPins()
@@ -352,6 +407,8 @@ export class BubbleMiniLoop {
         'bubble',
       )
       const durationMs = Math.max(0, Date.now() - startedAt)
+      bubbleState.current_provider = response.provider
+      bubbleState.current_model = response.model
 
       ilog.logLlmResponse({
         reasoning_content: response.reasoningContent ?? null,
