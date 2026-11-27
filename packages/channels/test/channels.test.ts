@@ -845,6 +845,7 @@ describe('@coworker/channels', () => {
         content: 'Here is the file:',
         attachments: [{ path: imgPath }],
       })
+      await mgr.drainUploads()
 
       const initFrames = sentFrames.filter((f) => f.cmd === 'aibot_upload_media_init')
       const chunkFrames = sentFrames.filter((f) => f.cmd === 'aibot_upload_media_chunk')
@@ -881,6 +882,7 @@ describe('@coworker/channels', () => {
         content: '',
         attachments: [{ path: imgPath }],
       })
+      await mgr.drainUploads()
       expect(sentFrames.filter((f) => f.cmd === 'aibot_upload_media_init')).toHaveLength(1)
       const passiveMediaReply = sentFrames.find(
         (f) => f.cmd === 'aibot_respond_msg' && f.body?.['msgtype'] === 'image',
@@ -1670,6 +1672,7 @@ describe('@coworker/channels', () => {
           },
         ],
       })
+      await mgr.drainUploads()
 
       const init = sentFrames.find((f) => f.cmd === 'aibot_upload_media_init')
       expect(init?.body?.['type']).toBe('video')

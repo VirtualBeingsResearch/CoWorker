@@ -8,7 +8,21 @@ import {
   safeAttachmentFilename,
   saveInboundAttachment,
 } from './attachments.js'
-import { resolveOutboundAttachmentPath } from './outboundUpload.js'
+import {
+  AttachmentValidationError,
+  UploadTracker,
+  attachmentDisplayName,
+  formatUploadToolResult,
+  pushUploadStatus,
+  resolveOutboundAttachmentPath,
+  safeUploadError,
+} from './outboundUpload.js'
+import {
+  downloadFailureNotice,
+  frameContent,
+  quotedPayload,
+  withAttachmentNotices,
+} from './wecomAdapter.js'
 import type {
   ChannelAccessController,
   ChannelAdapter,
@@ -47,6 +61,8 @@ const WECOM_MEDIA_LIMITS: Record<WeComMediaType, number> = {
 const WECOM_UPLOAD_CHUNK_SIZE = 512 * 1024
 const WECOM_UPLOAD_MAX_CHUNKS = 100
 const WECOM_MEDIA_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+/** WeCom refuses files smaller than this. */
+const WECOM_MIN_MEDIA_BYTES = 5
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
 const VOICE_EXTS = new Set(['.amr'])
@@ -786,7 +802,30 @@ interface WeComContactEntry {
 
 interface CachedFrame {
   frame: WeComWsFrame
+  chatId: string
   cachedAt: number
+}
+
+/** What one inbound frame yielded: saved attachments and a notice per failure. */
+interface FrameAttachmentCollection {
+  attachments: IncomingAttachment[]
+  failureNotices: string[]
+}
+
+/** An outbound attachment validated and queued for a background upload. */
+interface PendingWeComUpload {
+  participantId: string
+  attachment: Record<string, unknown>
+  chatId: string
+  /** Inbound frame reserved for a passive reply; only the first upload may use it. */
+  frame: WeComWsFrame | null
+  filename: string
+}
+
+/** Attachments of one send: the files queued and the ones refused up front. */
+interface ScheduledWeComUploads {
+  started: string[]
+  rejected: Array<[string, string]>
 }
 
 interface CachedMediaUpload {
@@ -808,6 +847,7 @@ interface ManagedWeComInstance {
   contacts: Map<string, WeComContactEntry>
   frameCache: Map<string, CachedFrame>
   mediaCache: Map<string, CachedMediaUpload>
+  uploads: UploadTracker
 }
 
 export interface WeComChannelManagerOptions {
@@ -890,6 +930,11 @@ export class WeComChannelManager implements ChannelAdapter {
     for (const instanceId of [...this.instances.keys()]) {
       this.stopInstance(instanceId)
     }
+  }
+
+  /** Wait until every background attachment upload of every Bot instance finished. */
+  async drainUploads(): Promise<void> {
+    await Promise.all([...this.instances.values()].map((inst) => inst.uploads.drain()))
   }
 
   async reconfigure(bots: Record<string, WeComBotEntry>): Promise<void> {
@@ -992,6 +1037,7 @@ export class WeComChannelManager implements ChannelAdapter {
     const contacts = this.loadContacts(instanceId)
     const frameCache = new Map<string, CachedFrame>()
     const mediaCache = new Map<string, CachedMediaUpload>()
+    const uploads = new UploadTracker()
 
     // Assigned after the connection object whose handlers close over it.
     // eslint-disable-next-line prefer-const
@@ -1032,6 +1078,7 @@ export class WeComChannelManager implements ChannelAdapter {
       contacts,
       frameCache,
       mediaCache,
+      uploads,
     }
     this.instances.set(instanceId, inst)
     conn.connect()
@@ -1041,6 +1088,7 @@ export class WeComChannelManager implements ChannelAdapter {
     const inst = this.instances.get(instanceId)
     if (!inst) return
     this.instances.delete(instanceId)
+    void inst.uploads.cancel()
     inst.conn.disconnect()
   }
 
@@ -1095,14 +1143,17 @@ export class WeComChannelManager implements ChannelAdapter {
     this.sweepFrames(inst.frameCache)
     inst.frameCache.set(frameCacheKey(chatId, conversationId), {
       frame,
+      chatId,
       cachedAt: Date.now(),
     })
 
-    const content = extractFrameText(body, chattype, fromUserId)
-    const attachments = await this.collectFrameAttachments(
+    // Text first (sender, quoted message, body), then one line for every
+    // attachment that could not be downloaded.
+    const collected = await this.collectFrameAttachments(
       body,
       Math.max(1, inst.uploadTimeoutSeconds) * 1000,
     )
+    const content = withAttachmentNotices(frameContent(body), collected.failureNotices)
 
     try {
       await inboundHandler({
@@ -1110,7 +1161,7 @@ export class WeComChannelManager implements ChannelAdapter {
         participant_id: participantId,
         conversation_id: conversationId,
         content,
-        attachments: attachments.length > 0 ? attachments : undefined,
+        attachments: collected.attachments.length > 0 ? collected.attachments : undefined,
         metadata: { instance_id: inst.instanceId, chat_type: chattype, from_userid: fromUserId },
       })
     } catch (err) {
@@ -1183,107 +1234,134 @@ export class WeComChannelManager implements ChannelAdapter {
     }
   }
 
+  /**
+   * Download the attachments of a frame and of the message it quotes
+   * (Python `collect_attachments`). Whatever cannot be fetched is reported as
+   * a notice in the text instead of vanishing.
+   */
   private async collectFrameAttachments(
     body: Record<string, unknown>,
     timeoutMs = 30_000,
-  ): Promise<IncomingAttachment[]> {
-    const out: IncomingAttachment[] = []
+  ): Promise<FrameAttachmentCollection> {
+    const collected: FrameAttachmentCollection = { attachments: [], failureNotices: [] }
+    const msgId = String(body['msgid'] ?? 'wecom')
+    await this.collectPayloadAttachments(body, msgId, timeoutMs, collected, false)
+    const quote = quotedPayload(body)
+    if (quote) {
+      await this.collectPayloadAttachments(quote, `${msgId}_quote`, timeoutMs, collected, true)
+    }
+    return collected
+  }
 
-    const collectPayload = async (payload: Record<string, unknown>, suffix = '') => {
-      const msgtype = String(payload['msgtype'] ?? '')
-      const msgId = String(payload['msgid'] ?? body['msgid'] ?? 'wecom')
-
-      const tryDownload = async (
-        mediaRec: Record<string, unknown>,
-        fallbackExt: string,
-        fallbackMime: string,
-        idxSuffix = '',
-      ) => {
-        const url = String(mediaRec['url'] ?? '').trim()
-        if (!url) return
-        const aeskey = typeof mediaRec['aeskey'] === 'string' ? mediaRec['aeskey'] : ''
-        try {
-          const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
-          if (!res.ok) return
-          const contentDisposition = res.headers.get('content-disposition')
-          const contentType = res.headers.get('content-type')
-          let buf: Buffer = Buffer.from(await res.arrayBuffer())
-          if (aeskey) {
-            buf = decryptWeComFile(buf, aeskey)
-          }
-          const rawPreferred = mediaRec['name'] ?? mediaRec['filename']
-          const preferredFilename =
-            typeof rawPreferred === 'string' && rawPreferred.trim() ? rawPreferred.trim() : null
-          const { filename, mediaType } = resolveAttachmentMeta({
-            buffer: buf,
-            preferredFilename,
-            contentDisposition,
-            contentType,
-            fallbackBasename: `${msgId}${suffix}${idxSuffix}`,
-            fallbackExt,
-            fallbackMime,
-          })
-          out.push(
-            saveInboundAttachment({
-              dataDir: this.options.dataDir,
-              buffer: buf,
-              filename,
-              mediaType,
-              inlineBase64LimitBytes: INLINE_BASE64_LIMIT,
-            }),
-          )
-        } catch {
-          // best-effort attachment download; text still proceeds
-        }
+  private async collectPayloadAttachments(
+    payload: Record<string, unknown>,
+    msgId: string,
+    timeoutMs: number,
+    collected: FrameAttachmentCollection,
+    quoted: boolean,
+  ): Promise<void> {
+    const msgtype = String(payload['msgtype'] ?? '')
+    const mediaDefaults: Record<string, [string, string]> = {
+      image: ['jpg', 'image/jpeg'],
+      file: ['bin', 'application/octet-stream'],
+      video: ['mp4', 'video/mp4'],
+    }
+    const spec = mediaDefaults[msgtype]
+    if (spec) {
+      const media = recordOf(payload[msgtype]) ?? {}
+      const url = String(media['url'] ?? '').trim()
+      if (!url) {
+        collected.failureNotices.push(downloadFailureNotice(msgtype, media, { quoted }))
+        return
       }
-
-      if (msgtype === 'image' || msgtype === 'file' || msgtype === 'video') {
-        const rec =
-          payload[msgtype] &&
-          typeof payload[msgtype] === 'object' &&
-          !Array.isArray(payload[msgtype])
-            ? (payload[msgtype] as Record<string, unknown>)
-            : null
-        if (rec) {
-          const ext = msgtype === 'image' ? 'jpg' : msgtype === 'video' ? 'mp4' : 'bin'
-          const mime =
-            msgtype === 'image'
-              ? 'image/jpeg'
-              : msgtype === 'video'
-                ? 'video/mp4'
-                : 'application/octet-stream'
-          await tryDownload(rec, ext, mime)
-        }
-      } else if (msgtype === 'mixed') {
-        const mixed =
-          payload['mixed'] &&
-          typeof payload['mixed'] === 'object' &&
-          !Array.isArray(payload['mixed'])
-            ? (payload['mixed'] as Record<string, unknown>)
-            : null
-        const items = Array.isArray(mixed?.['msg_item'])
-          ? (mixed['msg_item'] as Array<Record<string, unknown>>)
-          : []
-        for (let idx = 0; idx < items.length; idx += 1) {
-          const item = items[idx]
-          if (item?.['msgtype'] === 'image' && item['image'] && typeof item['image'] === 'object') {
-            await tryDownload(
-              item['image'] as Record<string, unknown>,
-              'jpg',
-              'image/jpeg',
-              `_${idx}`,
-            )
-          }
-        }
+      const declaredName = String(media['name'] || media['filename'] || '').trim()
+      const saved = await this.downloadFrameAttachment(
+        url,
+        media['aeskey'],
+        declaredName || null,
+        msgId,
+        spec[0],
+        spec[1],
+        timeoutMs,
+      )
+      if (saved) collected.attachments.push(saved)
+      else collected.failureNotices.push(downloadFailureNotice(msgtype, media, { quoted }))
+      return
+    }
+    if (msgtype !== 'mixed') return
+    const items = Array.isArray(recordOf(payload['mixed'])?.['msg_item'])
+      ? (recordOf(payload['mixed'])!['msg_item'] as unknown[])
+      : []
+    let imageIndex = 0
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const item = recordOf(items[idx])
+      if (item?.['msgtype'] !== 'image') continue
+      imageIndex += 1
+      const image = recordOf(item['image']) ?? {}
+      const url = String(image['url'] ?? '').trim()
+      if (!url) {
+        collected.failureNotices.push(
+          downloadFailureNotice('image', image, { quoted, index: imageIndex }),
+        )
+        continue
+      }
+      const saved = await this.downloadFrameAttachment(
+        url,
+        image['aeskey'],
+        null,
+        `${msgId}_${idx}`,
+        'jpg',
+        'image/jpeg',
+        timeoutMs,
+      )
+      if (saved) collected.attachments.push(saved)
+      else {
+        collected.failureNotices.push(
+          downloadFailureNotice('image', image, { quoted, index: imageIndex }),
+        )
       }
     }
+  }
 
-    await collectPayload(body)
-    if (body['quote'] && typeof body['quote'] === 'object' && !Array.isArray(body['quote'])) {
-      await collectPayload(body['quote'] as Record<string, unknown>, '_quote')
+  /**
+   * Fetch and decrypt one attachment. Resolves `null` when it cannot be read,
+   * so the caller can say so in the message.
+   */
+  private async downloadFrameAttachment(
+    url: string,
+    aeskey: unknown,
+    preferredFilename: string | null,
+    fallbackBasename: string,
+    fallbackExt: string,
+    fallbackMime: string,
+    timeoutMs: number,
+  ): Promise<IncomingAttachment | null> {
+    try {
+      const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+      if (!res.ok) return null
+      let buf: Buffer = Buffer.from(await res.arrayBuffer())
+      if (typeof aeskey === 'string' && aeskey) {
+        buf = decryptWeComFile(buf, aeskey)
+      }
+      const { filename, mediaType } = resolveAttachmentMeta({
+        buffer: buf,
+        preferredFilename,
+        contentDisposition: res.headers.get('content-disposition'),
+        contentType: res.headers.get('content-type'),
+        fallbackBasename,
+        fallbackExt,
+        fallbackMime,
+      })
+      return saveInboundAttachment({
+        dataDir: this.options.dataDir,
+        buffer: buf,
+        filename,
+        mediaType,
+        inlineBase64LimitBytes: INLINE_BASE64_LIMIT,
+      })
+    } catch {
+      return null
     }
-
-    return out
   }
 
   private sweepFrames(cache: Map<string, CachedFrame>): void {
@@ -1351,14 +1429,21 @@ export class WeComChannelManager implements ChannelAdapter {
 
   listConnections(): ConnectionSummary[] {
     const out: ConnectionSummary[] = []
+    const now = Date.now()
     for (const inst of this.instances.values()) {
-      const active = this.started && inst.conn.isAuthenticated
+      // A chat is active while WeCom still lets its latest inbound message be
+      // answered by stream (10 minutes), not merely while the Bot is connected.
+      this.sweepFrames(inst.frameCache)
+      const answerable = new Set<string>()
+      for (const cached of inst.frameCache.values()) {
+        if (now - cached.cachedAt < FRAME_TTL_MS) answerable.add(cached.chatId)
+      }
       for (const [chatId, entry] of inst.contacts.entries()) {
         out.push({
           participant_id: `wecom:${inst.instanceId}:${entry.chatType}:${chatId}`,
           channel: this.name,
           kind: `wecom:${entry.chatType}`,
-          active,
+          active: answerable.has(chatId),
           last_sent_at: entry.lastSentAt,
           last_received_at: entry.lastReceivedAt,
         })
@@ -1367,6 +1452,13 @@ export class WeComChannelManager implements ChannelAdapter {
     return out
   }
 
+  /**
+   * Deliver text now and queue the attachments (Python `WeComRunner.send`).
+   *
+   * A single chat, or any chat with a group `conversation_id`, answers the
+   * inbound frame by stream the first time; later messages go out proactively.
+   * The files upload in the background, so the result reports what started.
+   */
   async send(message: OutboundChannelMessage): Promise<string> {
     if (!message.content.trim() && !(message.attachments && message.attachments.length > 0)) {
       throw new Error(tr('tool_result.communicate.message_empty'))
@@ -1374,11 +1466,7 @@ export class WeComChannelManager implements ChannelAdapter {
     const { instanceId, chatType, chatId } = parseWeComParticipant(message.participant_id)
     const inst = this.instances.get(instanceId)
     if (!inst) {
-      throw new Error(
-        tr('tool_result.communicate.wecom_failed', {
-          error: `WeCom instance "${instanceId}" is not configured or disabled`,
-        }),
-      )
+      throw new Error(tr('channel.wecom.instance_unknown', { instance: instanceId }))
     }
 
     const convId = message.conversation_id ?? null
@@ -1386,6 +1474,7 @@ export class WeComChannelManager implements ChannelAdapter {
       chatType === 'single' || convId !== null ? this.takeFreshFrame(inst, chatId, convId) : null
 
     const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
+    let textSent = false
     for (const chunk of chunks) {
       if (frame) {
         await inst.conn.replyStream(frame, chunk, true)
@@ -1393,21 +1482,191 @@ export class WeComChannelManager implements ChannelAdapter {
       } else {
         await inst.conn.sendMarkdown(chatId, chunk)
       }
+      textSent = true
     }
 
-    if (message.attachments && message.attachments.length > 0) {
-      await this.deliverAttachments(inst, chatId, frame, message.attachments)
+    const scheduled = this.scheduleAttachmentUploads(
+      inst,
+      message.participant_id,
+      chatId,
+      convId,
+      frame,
+      message.attachments ?? [],
+    )
+    if (textSent || scheduled.started.length > 0) this.recordSent(inst, chatId)
+    return this.uploadToolResult(message.participant_id, textSent, scheduled)
+  }
+
+  /**
+   * Validate the attachments and upload the usable ones in the background
+   * (Python `WeComSender.send` + `_deliver_uploads`). Each file is delivered
+   * on its own, so one failure neither stops the others nor fails the text
+   * that already went out; a failure is announced in the chat and to the agent.
+   */
+  private scheduleAttachmentUploads(
+    inst: ManagedWeComInstance,
+    participantId: string,
+    chatId: string,
+    conversationId: string | null,
+    frame: WeComWsFrame | null,
+    attachments: Array<Record<string, unknown>>,
+  ): ScheduledWeComUploads {
+    const pending: PendingWeComUpload[] = []
+    const rejected: Array<[string, string]> = []
+    let heldFrame = frame
+    for (const att of attachments) {
+      if (!att || typeof att !== 'object') {
+        rejected.push(['attachment', tr('channel.upload.failed')])
+        continue
+      }
+      try {
+        const { title } = this.describeOutboundAttachment(att)
+        pending.push({
+          participantId,
+          attachment: att,
+          chatId,
+          frame: heldFrame,
+          filename: title,
+        })
+        heldFrame = null
+      } catch (err) {
+        rejected.push([attachmentDisplayName(att), safeUploadError(err)])
+      }
     }
 
-    const nowIso = new Date().toISOString()
-    const contact = inst.contacts.get(chatId)
-    if (contact) {
-      contact.lastSentAt = nowIso
+    if (pending.length > 0) {
+      const label = tr('channel.upload.label_wecom')
+      inst.uploads.schedule(async (signal) => {
+        for (const item of pending) {
+          if (signal.aborted) return
+          let notice: string
+          let delivered = false
+          try {
+            await this.deliverMedia(inst, item)
+            delivered = true
+            notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
+          } catch (err) {
+            if (signal.aborted) return
+            notice = tr('channel.upload.failed_notice', {
+              filename: item.filename,
+              error: safeUploadError(err),
+            })
+            await this.sendUploadNotice(inst, item.chatId, notice)
+          }
+          if (delivered) this.recordSent(inst, item.chatId)
+          await pushUploadStatus(this.inboundHandler, {
+            channel: this.name,
+            participantId: item.participantId,
+            conversationId,
+            notice,
+            label,
+          })
+        }
+      })
+    }
+    return { started: pending.map((item) => item.filename), rejected }
+  }
+
+  /** Validate one outbound attachment without uploading it (Python `_validate_attachment`). */
+  private describeOutboundAttachment(att: Record<string, unknown>): {
+    mediaType: WeComMediaType
+    title: string
+  } {
+    const declared = att['type']
+    const declaredType = declared === undefined || declared === null ? '' : String(declared).trim()
+    if (declaredType && !(declaredType in WECOM_MEDIA_LIMITS)) {
+      throw new AttachmentValidationError(
+        `unsupported attachment type: ${JSON.stringify(declaredType)}`,
+      )
+    }
+    const rawPath = String(att['path'] ?? '').trim()
+    const rawBase64 = String(att['data_base64'] ?? '').trim()
+    const title =
+      typeof att['filename'] === 'string' && att['filename'].trim()
+        ? safeAttachmentFilename(att['filename'].trim(), 'attachment.bin')
+        : rawPath
+          ? path.basename(rawPath)
+          : 'attachment.bin'
+    let absPath: string | null = null
+    let size: number
+    if (rawPath) {
+      absPath = resolveOutboundAttachmentPath(rawPath, this.options.workspaceRoot)
+      if (!absPath || !existsSync(absPath)) {
+        throw new AttachmentValidationError(`Attachment not found: ${rawPath}`)
+      }
+      const st = statSync(absPath)
+      if (!st.isFile()) {
+        throw new AttachmentValidationError(`Attachment is not a file: ${rawPath}`)
+      }
+      size = st.size
+    } else if (rawBase64) {
+      size = Buffer.from(rawBase64, 'base64').byteLength
     } else {
-      inst.contacts.set(chatId, { chatType, lastSentAt: nowIso, lastReceivedAt: null })
-      this.saveContacts(inst)
+      throw new AttachmentValidationError('Attachment missing path and data_base64')
     }
-    return tr('tool_result.communicate.wecom_sent', { participant: message.participant_id })
+    const mediaType = inferWeComMediaType(absPath ?? title, declared, att['media_type'])
+    if (size < WECOM_MIN_MEDIA_BYTES) {
+      throw new AttachmentValidationError(`attachment too small (<5 bytes): ${title}`)
+    }
+    const limit = WECOM_MEDIA_LIMITS[mediaType]
+    if (size > limit) {
+      throw new AttachmentValidationError(
+        `Attachment "${title}" (${size} bytes) exceeds WeCom ${mediaType} limit (${limit} bytes)`,
+      )
+    }
+    return { mediaType, title }
+  }
+
+  private async deliverMedia(inst: ManagedWeComInstance, item: PendingWeComUpload): Promise<void> {
+    const { mediaType, mediaId, title } = await this.ensureUploadedMedia(inst, item.attachment)
+    const videoOpts = mediaType === 'video' && title ? { videoTitle: title } : undefined
+    if (item.frame) {
+      await inst.conn.replyMedia(item.frame, mediaType, mediaId, videoOpts)
+    } else {
+      await inst.conn.sendMediaMessage(item.chatId, mediaType, mediaId, videoOpts)
+    }
+  }
+
+  /** Tell the chat that one of its files failed; only a transport failure is logged. */
+  private async sendUploadNotice(
+    inst: ManagedWeComInstance,
+    chatId: string,
+    text: string,
+  ): Promise<void> {
+    try {
+      await inst.conn.sendMarkdown(chatId, text)
+    } catch (deliveryErr) {
+      console.warn(
+        tr('channel.upload.status_delivery_failed', {
+          error_type:
+            deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr,
+        }),
+      )
+    }
+  }
+
+  /** `communicate` result for a send whose files continue in the background (Python `upload_tool_result`). */
+  private uploadToolResult(
+    participantId: string,
+    textSent: boolean,
+    scheduled: ScheduledWeComUploads,
+  ): string {
+    const outcome = formatUploadToolResult({
+      participant: participantId,
+      textSent,
+      started: scheduled.started,
+      rejected: scheduled.rejected,
+      sentKey: 'tool_result.communicate.wecom_sent',
+      failedKey: 'tool_result.communicate.wecom_failed',
+    })
+    if (outcome.isError) throw new Error(outcome.content)
+    return outcome.content
+  }
+
+  /** Note a successful send for a chat that is already a contact. */
+  private recordSent(inst: ManagedWeComInstance, chatId: string): void {
+    const contact = inst.contacts.get(chatId)
+    if (contact) contact.lastSentAt = new Date().toISOString()
   }
 
   private async ensureUploadedMedia(
@@ -1477,27 +1736,6 @@ export class WeComChannelManager implements ChannelAdapter {
     throw new Error('Attachment missing path and data_base64')
   }
 
-  private async deliverAttachments(
-    inst: ManagedWeComInstance,
-    chatId: string,
-    frame: WeComWsFrame | null,
-    attachments: Array<Record<string, unknown>>,
-  ): Promise<WeComWsFrame | null> {
-    let activeFrame = frame
-    for (const att of attachments) {
-      if (!att || typeof att !== 'object') continue
-      const { mediaType, mediaId, title } = await this.ensureUploadedMedia(inst, att)
-      const videoOpts = mediaType === 'video' && title ? { videoTitle: title } : undefined
-      if (activeFrame) {
-        await inst.conn.replyMedia(activeFrame, mediaType, mediaId, videoOpts)
-        activeFrame = null
-      } else {
-        await inst.conn.sendMediaMessage(chatId, mediaType, mediaId, videoOpts)
-      }
-    }
-    return activeFrame
-  }
-
   async openProgress(
     event: InboundChannelMessage,
     text: string,
@@ -1534,21 +1772,23 @@ export class WeComChannelManager implements ChannelAdapter {
     const inst = this.instances.get(instanceId)
     if (!inst) return { ok: false }
 
+    // 与 send() 的空消息判定保持一致：纯空白不算正文，拆分函数不会替我们过滤。
     const chunks = message.content.trim() ? splitWeComMarkdown(message.content) : []
     const attachments = message.attachments ?? []
-    if (chunks.length === 0 && attachments.length === 0) {
-      await this.closeProgress(transport, '').catch(() => {})
-      return { ok: false }
-    }
     if (chunks.length === 0) {
-      await this.closeProgress(transport, tr('channel.progress.superseded')).catch(() => {})
-      await this.deliverAttachments(inst, chatId, null, attachments)
-      const contact = inst.contacts.get(chatId)
-      if (contact) contact.lastSentAt = new Date().toISOString()
-      return {
-        ok: true,
-        result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
-      }
+      // 没有正文就没什么可覆盖的：结束占位流，再按普通发送的语义回报。
+      // 占位流以空内容收尾，只有连这一次也失败时才退回「已回复」文案。
+      await this.closeProgress(transport, '')
+      if (attachments.length === 0) return { ok: false }
+      const scheduled = this.scheduleAttachmentUploads(
+        inst,
+        message.participant_id,
+        chatId,
+        null,
+        null,
+        attachments,
+      )
+      return { ok: true, result: this.uploadToolResult(message.participant_id, false, scheduled) }
     }
     try {
       await inst.conn.replyStreamWithId(
@@ -1558,16 +1798,27 @@ export class WeComChannelManager implements ChannelAdapter {
         true,
       )
     } catch {
+      // 正文没能写进占位，用户什么也没收到：交给协调器降级为普通发送。
       return { ok: false }
     }
+    this.recordSent(inst, chatId)
     for (const chunk of chunks.slice(1)) {
       await inst.conn.sendMarkdown(chatId, chunk)
     }
     if (attachments.length > 0) {
-      await this.deliverAttachments(inst, chatId, null, attachments)
+      const scheduled = this.scheduleAttachmentUploads(
+        inst,
+        message.participant_id,
+        chatId,
+        null,
+        null,
+        attachments,
+      )
+      return {
+        ok: true,
+        result: this.uploadToolResult(message.participant_id, true, scheduled),
+      }
     }
-    const contact = inst.contacts.get(chatId)
-    if (contact) contact.lastSentAt = new Date().toISOString()
     return {
       ok: true,
       result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
@@ -1623,6 +1874,12 @@ function frameCacheKey(chatId: string, conversationId: string | null): string {
   return `${chatId}:${conversationId ?? ''}`
 }
 
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
 function isBotConfigured(entry: WeComBotEntry | undefined): boolean {
   return Boolean(
     entry &&
@@ -1640,37 +1897,4 @@ function normalizeBotMap(raw: Record<string, WeComBotEntry>): Record<string, WeC
     out[key] = { ...entry }
   }
   return out
-}
-
-function extractFrameText(
-  body: Record<string, unknown>,
-  chattype: 'single' | 'group',
-  fromUserId: string,
-): string {
-  const msgtype = String(body['msgtype'] ?? '')
-  let raw = ''
-  if (msgtype === 'text') {
-    const rec = body['text'] as Record<string, unknown> | undefined
-    raw = String(rec?.['content'] ?? '')
-  } else if (msgtype === 'voice') {
-    const rec = body['voice'] as Record<string, unknown> | undefined
-    raw = String(rec?.['content'] ?? '')
-  } else if (msgtype === 'mixed') {
-    const rec = body['mixed'] as Record<string, unknown> | undefined
-    const items = Array.isArray(rec?.['msg_item'])
-      ? (rec['msg_item'] as Array<Record<string, unknown>>)
-      : []
-    const parts: string[] = []
-    for (const item of items) {
-      if (item?.['msgtype'] === 'text' && item['text'] && typeof item['text'] === 'object') {
-        const text = String((item['text'] as Record<string, unknown>)['content'] ?? '')
-        if (text) parts.push(text)
-      }
-    }
-    raw = parts.join('\n')
-  }
-  if (chattype === 'group' && fromUserId) {
-    return `[${fromUserId}] ${raw}`.trimEnd()
-  }
-  return raw
 }
