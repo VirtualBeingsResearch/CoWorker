@@ -1776,16 +1776,53 @@ export function createAdminRouter(options: {
     return c.json({ accepted: true }, 202)
   })
 
-  app.post('/pause', (c) => {
-    const interrupted = runtime.pause()
-    audit(c, 'runtime.pause', 'coworker', 'ok', `interrupted=${interrupted}`)
-    return c.json({ paused: true, interrupted })
+  /**
+   * Pause/resume persist `agent.paused` through the configuration service, so the
+   * choice survives a restart, and then act on the live loop (Python
+   * `admin/router.py` `pause` / `resume`).
+   */
+  app.post('/pause', async (c) => {
+    if (!runtime.state.paused) {
+      try {
+        // Hot-applying `agent.paused` parks the loop and aborts in-flight model calls.
+        await applyAdminConfigPatch(
+          inheritedConfig,
+          runtime,
+          { changes: { agent: { paused: true } } },
+          configPatchHooks(),
+        )
+      } catch (err) {
+        const rejected = configErrorResponse(err)
+        audit(c, 'runtime.pause', 'coworker', 'failed', String(rejected.detail))
+        return c.json({ detail: rejected.detail }, rejected.status)
+      }
+    }
+    audit(c, 'runtime.pause', 'coworker')
+    return c.json({ paused: true })
   })
 
-  app.post('/resume', (c) => {
-    runtime.resume()
-    audit(c, 'runtime.resume', 'coworker')
-    return c.json({ paused: false })
+  app.post('/resume', async (c) => {
+    // Whether the loop is parked in a rest that this call wakes.
+    const resumed = runtime.state.is_running && runtime.state.is_sleeping
+    if (runtime.state.paused) {
+      try {
+        await applyAdminConfigPatch(
+          inheritedConfig,
+          runtime,
+          { changes: { agent: { paused: false } } },
+          configPatchHooks(),
+        )
+      } catch (err) {
+        const rejected = configErrorResponse(err)
+        audit(c, 'runtime.resume', 'coworker', 'failed', String(rejected.detail))
+        return c.json({ detail: rejected.detail }, rejected.status)
+      }
+    } else {
+      // Nothing to persist; still wake an idle loop without adding a message.
+      runtime.resume()
+    }
+    audit(c, 'runtime.resume', 'coworker', 'ok', `resumed=${resumed}`)
+    return c.json({ resumed })
   })
 
   app.get('/memories', async (c) => {

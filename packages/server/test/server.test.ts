@@ -901,9 +901,12 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
     const booted = await createRuntimeFromConfig(config)
-    // This suite drives an already-configured instance (a provider is registered below),
-    // so leave setup mode; otherwise every non-setup route redirects to /admin.
+    // This suite drives an already-configured instance, so leave setup mode (otherwise
+    // every non-setup route redirects to /admin) and give it a model: admin operations
+    // that persist configuration are refused with 409 while a restart is pending and
+    // no model is available. A provider with the logging responder is registered below.
     booted.runtime.state.setup_mode = false
+    booted.runtime.brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
     const app = createApp({
       config,
       runtime: booted.runtime,
