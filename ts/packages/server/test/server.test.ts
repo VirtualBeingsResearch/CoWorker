@@ -1127,17 +1127,47 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
     expect(taskDel.status).toBe(200)
 
+    const triggerIso = new Date(Date.now() + 60_000).toISOString()
     const alarmCreate = (await (
       await app.request('/api/admin/alarms', {
         method: 'POST',
         headers: { ...authHeaders, 'content-type': 'application/json' },
         body: JSON.stringify({
-          trigger_at: new Date(Date.now() + 60_000).toISOString(),
+          trigger_at: triggerIso,
+          repeat_seconds: 3600,
           message: 'standup',
         }),
       })
-    ).json()) as { id: string }
+    ).json()) as {
+      id: string
+      alarm: { trigger_at: string; fire_at: string; repeat_seconds: number | null; message: string }
+    }
     expect(alarmCreate.id).toContain('alarm_')
+    expect(alarmCreate.alarm.trigger_at).toBe(triggerIso)
+    expect(alarmCreate.alarm.fire_at).toBe(triggerIso)
+    expect(alarmCreate.alarm.repeat_seconds).toBe(3600)
+
+    const alarmList = (await (
+      await app.request('/api/admin/alarms', { headers: authHeaders })
+    ).json()) as {
+      alarms: Array<{ id: string; trigger_at: string; repeat_seconds: number | null }>
+    }
+    expect(alarmList.alarms).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: alarmCreate.id,
+          trigger_at: triggerIso,
+          repeat_seconds: 3600,
+        }),
+      ]),
+    )
+
+    const alarmDel = await app.request(`/api/admin/alarms/${alarmCreate.id}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    })
+    expect(alarmDel.status).toBe(200)
+    expect(await alarmDel.json()).toEqual({ deleted: true, cancelled: true })
 
     // Content & sub-files CRUD + protected mode 409
     const putSkill = await app.request('/api/admin/content/skills/custom_skill', {

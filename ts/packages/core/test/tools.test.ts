@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AlarmStore,
@@ -71,22 +75,74 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
     expect(snap.stdout.trim()).toBe('42')
   })
 
-  it('AlarmStore persists alarms in SQLite and claims due entries', async () => {
+  it('AlarmStore persists alarms in SQLite, migrates legacy rows, exposes trigger_at/repeat_seconds, and reschedules repeats', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-alarm-mig-'))
+    const dbPath = path.join(tmp, 'alarms.sqlite')
+    try {
+      const legacyDb = new DatabaseSync(dbPath)
+      legacyDb.exec(`
+        CREATE TABLE alarms (
+          id TEXT PRIMARY KEY,
+          fire_at TEXT NOT NULL,
+          message TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          fired INTEGER NOT NULL DEFAULT 0
+        );
+      `)
+      const legacyIso = '2026-11-27T01:06:54.506Z'
+      legacyDb
+        .prepare('INSERT INTO alarms (id, fire_at, message, created_at, fired) VALUES (?, ?, ?, ?, 0)')
+        .run('alarm_legacy', legacyIso, 'legacy row', '2026-11-27T01:03:54.506Z')
+      legacyDb.close()
+
+      const migrated = new AlarmStore(dbPath)
+      const legacyList = migrated.list(false)
+      expect(legacyList).toHaveLength(1)
+      expect(legacyList[0]).toMatchObject({
+        id: 'alarm_legacy',
+        trigger_at: legacyIso,
+        fire_at: legacyIso,
+        repeat_seconds: null,
+        fired: false,
+      })
+      migrated.close()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+
     const store = new AlarmStore(':memory:')
     const [setAlarm, listAlarms, cancelAlarm] = createAlarmTools(store)
 
     const pastIso = new Date(Date.now() - 1000).toISOString()
     const created = JSON.parse(
-      await setAlarm!.execute({ message: 'stand up', fire_at: pastIso }, {}),
-    ) as { id: string }
+      await setAlarm!.execute({ message: 'stand up', trigger_at: pastIso }, {}),
+    ) as { id: string; trigger_at: string; fire_at: string; repeat_seconds: number | null }
+    expect(created.trigger_at).toBe(created.fire_at)
+    expect(created.repeat_seconds).toBeNull()
 
-    const active = JSON.parse(await listAlarms!.execute({}, {})) as Array<{ id: string }>
+    const active = JSON.parse(await listAlarms!.execute({}, {})) as Array<{
+      id: string
+      trigger_at: string
+      repeat_seconds: number | null
+    }>
     expect(active).toHaveLength(1)
+    expect(active[0]?.trigger_at).toBe(created.trigger_at)
 
     const due = store.claimDue()
     expect(due).toHaveLength(1)
     expect(due[0]?.message).toBe('stand up')
     expect(store.claimDue()).toHaveLength(0)
+
+    const repeatCreated = JSON.parse(
+      await setAlarm!.execute({ message: 'hourly', trigger_at: pastIso, repeat_seconds: 3600 }, {}),
+    ) as { id: string; repeat_seconds: number | null }
+    expect(repeatCreated.repeat_seconds).toBe(3600)
+    const repeatDue = store.claimDue()
+    expect(repeatDue).toHaveLength(1)
+    expect(repeatDue[0]?.id).toBe(repeatCreated.id)
+    const rescheduled = store.list(false).find((a) => a.id === repeatCreated.id)
+    expect(rescheduled).toBeDefined()
+    expect(Date.parse(rescheduled!.trigger_at)).toBeGreaterThan(Date.now())
 
     const future = store.set(new Date(Date.now() + 60_000), 'later')
     expect(await cancelAlarm!.execute({ alarm_id: future.id }, {})).toBe('cancelled')

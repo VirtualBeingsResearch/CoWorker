@@ -1490,6 +1490,7 @@ export function createAdminRouter(options: {
       trigger_at?: string
       fire_at?: string
       message?: string
+      repeat_seconds?: number | null
     } | null
     const message = typeof body?.message === 'string' ? body.message.trim() : ''
     const rawTime = String(body?.trigger_at ?? body?.fire_at ?? '').trim()
@@ -1500,7 +1501,11 @@ export function createAdminRouter(options: {
     if (Number.isNaN(fireAt.getTime())) {
       return c.json({ detail: 'Invalid trigger_at timestamp' }, 422)
     }
-    const record = alarms.set(fireAt, message)
+    const repeatSeconds =
+      typeof body?.repeat_seconds === 'number' && Number.isFinite(body.repeat_seconds)
+        ? Math.trunc(body.repeat_seconds)
+        : null
+    const record = alarms.set(fireAt, message, repeatSeconds)
     audit(c, 'alarm.create', record.id)
     return c.json({ id: record.id, alarm: record })
   })
@@ -1510,7 +1515,7 @@ export function createAdminRouter(options: {
     const ok = alarms.cancel(id)
     if (ok) {
       audit(c, 'alarm.delete', id)
-      return c.json({ deleted: true })
+      return c.json({ deleted: true, cancelled: true })
     }
     return c.json({ detail: 'Not Found' }, 404)
   })
