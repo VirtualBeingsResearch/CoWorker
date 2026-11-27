@@ -557,6 +557,19 @@ export class AgentRuntime {
     return ids
   }
 
+  /**
+   * Relevance cut-off for automatic recall. The configured threshold only
+   * describes vector similarity. A lexically ranked store (the `file` backend,
+   * or any store without an embedder) already returns its best matches in
+   * order, and those scores are shares of query weight rather than
+   * similarities, so applying the threshold would only discard them
+   * (`file.py:query` has no threshold).
+   */
+  private autoRecallThreshold(): number {
+    const lexical = this.memory.storeName === 'file' || this.memory.embedderName === 'noop'
+    return lexical ? 0 : this.autoRecallRelevanceThreshold
+  }
+
   private async autoRecall(queryText: string, signal?: AbortSignal): Promise<void> {
     if (!this.autoRecallEnabled || !queryText.trim()) return
     const excluded = this.getRecalledIds()
@@ -565,7 +578,7 @@ export class AgentRuntime {
         {
           query: queryText,
           top_k: this.autoRecallLimit,
-          threshold: this.autoRecallRelevanceThreshold,
+          threshold: this.autoRecallThreshold(),
         },
         signal,
       )
