@@ -1,5 +1,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
@@ -18,13 +26,13 @@ import {
   resolveOutboundAttachmentPath,
   safeUploadError,
 } from './outboundUpload.js'
-import { renderQrSvgDataUrl } from './qrSvg.js'
 import {
   aesEcbPaddedSize,
   decryptWeixinMedia,
   encodeWeixinOutboundAesKey,
   encryptWeixinMedia,
   resolveWeixinMediaKey,
+  renderWeixinLoginQr,
 } from './weixinMedia.js'
 import type {
   ChannelAccessController,
@@ -51,6 +59,8 @@ const VIDEO_ITEM_TYPE = 5
 const UPLOAD_MEDIA_TYPES = { image: 1, video: 2, file: 3 } as const
 const UPLOAD_ATTEMPTS = 3
 const PAIRING_POLL_MS = 900
+/** File name of the QR code image of a pairing session, written next to the state file. */
+const PAIRING_IMAGE_PREFIX = 'weixin-pairing-'
 /** Pause after a failed long poll (Python `_RETRY_SECONDS`). */
 const POLL_RETRY_MS = 3000
 
@@ -88,10 +98,17 @@ interface WeixinAccountState {
   context_tokens: Record<string, string>
 }
 
+/** Connection-control address of the Weixin channel (Python `CONTROL_PARTICIPANT_ID`). */
+export const WEIXIN_CONTROL_PARTICIPANT_ID = 'weixin:control'
+
 export interface WeixinPairingSnapshot {
   session_id: string
   status: string
   qrcode_data_url: string
+  /** Login URL encoded by the QR code. */
+  qrcode_content: string
+  /** PNG of the QR code, for the model to send as an image attachment. */
+  qrcode_path: string
   participant_id?: string
   bot_instance_id?: string
   weixin_user_id?: string
@@ -100,8 +117,10 @@ export interface WeixinPairingSnapshot {
 interface PairingSession {
   sessionId: string
   qrcode: string
+  qrcodeContent: string
   baseUrl: string
   qrcodeDataUrl: string
+  qrcodePath: string
   status: string
   participantId?: string
   botInstanceId?: string
@@ -148,6 +167,24 @@ function baseInfo(): Record<string, string> {
     channel_version: CHANNEL_VERSION,
     bot_agent: `Coworker/${CHANNEL_VERSION}`,
   }
+}
+
+interface ControlResult {
+  content: string
+  isError: boolean
+}
+
+function controlError(content: string): ControlResult {
+  return { content, isError: true }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** A connection that can send and receive (Python `_connection_is_available`). */
+function isConnectionAvailable(connection: WeixinConnectionRecord): boolean {
+  return Boolean(connection.enabled && connection.bot_instance_id && connection.token)
 }
 
 function extractMessageText(msg: Record<string, unknown>): string {
@@ -311,7 +348,10 @@ export class WeixinChannelManager implements ChannelAdapter {
     return st
   }
 
-  capabilitiesFor(): ChannelCapabilities {
+  capabilitiesFor(participantId?: string): ChannelCapabilities {
+    if (participantId === WEIXIN_CONTROL_PARTICIPANT_ID) {
+      return { conversation_id: false, attachments: false, extra: true }
+    }
     return {
       conversation_id: false,
       attachments: true,
@@ -323,11 +363,16 @@ export class WeixinChannelManager implements ChannelAdapter {
     return tr('prompt.channel.weixin')
   }
 
+  /** A bot instance id or display name that names exactly one usable connection. */
   resolveParticipant(participantId: string): string | null {
-    if (this.connections.has(participantId)) {
-      return `weixin:${participantId}`
+    const matches: string[] = []
+    for (const c of this.connections.values()) {
+      if (!isConnectionAvailable(c)) continue
+      if (participantId === c.bot_instance_id || participantId === c.display_name) {
+        matches.push(`weixin:${c.bot_instance_id}`)
+      }
     }
-    return null
+    return matches.length === 1 ? (matches[0] ?? null) : null
   }
 
   recordReceived(participantId: string): void {
@@ -335,9 +380,18 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   listConnections(): ConnectionSummary[] {
-    return [...this.connections.values()].map((c) => {
+    const out: ConnectionSummary[] = [
+      {
+        participant_id: WEIXIN_CONTROL_PARTICIPANT_ID,
+        channel: this.name,
+        kind: 'weixin:control',
+        display_name: tr('channel.weixin.control_name'),
+        active: true,
+      },
+    ]
+    for (const c of this.connections.values()) {
       const pid = `weixin:${c.bot_instance_id}`
-      return {
+      out.push({
         participant_id: pid,
         channel: this.name,
         kind: 'weixin:direct',
@@ -345,8 +399,9 @@ export class WeixinChannelManager implements ChannelAdapter {
         active: this.enabled && c.enabled && this.accountAborts.has(c.bot_instance_id),
         last_sent_at: this.lastSentAt.get(pid) ?? null,
         last_received_at: this.lastReceivedAt.get(pid) ?? null,
-      }
-    })
+      })
+    }
+    return out
   }
 
   status(): ChannelStatusSnapshot {
@@ -971,6 +1026,11 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   async send(message: OutboundChannelMessage): Promise<string> {
+    if (message.participant_id === WEIXIN_CONTROL_PARTICIPANT_ID) {
+      const result = await this.control(message.extra)
+      if (result.isError) throw new Error(result.content)
+      return result.content
+    }
     if (!this.enabled) {
       throw new Error(tr('channel.weixin.disabled'))
     }
@@ -1086,6 +1146,138 @@ export class WeixinChannelManager implements ChannelAdapter {
     return tr('tool_result.communicate.weixin_sent', { participant: message.participant_id })
   }
 
+  // ---- `weixin:control` connection actions (Python `WeixinChannel._control`) ----
+
+  private async control(extra?: Record<string, unknown>): Promise<ControlResult> {
+    const action = String(extra?.['action'] ?? '').trim()
+    switch (action) {
+      case 'connect':
+        return this.controlConnect()
+      case 'status':
+        return this.controlStatus()
+      case 'verify':
+        return this.controlVerify(extra ?? {})
+      case 'remove':
+        return this.controlRemove(extra ?? {})
+      default:
+        return controlError(tr('tool_result.communicate.weixin_control_action', { action }))
+    }
+  }
+
+  private async controlConnect(): Promise<ControlResult> {
+    let login: WeixinPairingSnapshot
+    try {
+      login = await this.startPairing()
+    } catch (error) {
+      return controlError(
+        tr('tool_result.communicate.weixin_control_failed', { error: describeError(error) }),
+      )
+    }
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.weixin_control_started', {
+        session: login.session_id,
+        path: login.qrcode_path,
+        status: login.status,
+      }),
+    }
+  }
+
+  private controlStatus(): ControlResult {
+    const result = this.pairing ? this.formatPairing(this.pairing) : null
+    if (!result) {
+      return controlError(tr('tool_result.communicate.weixin_control_no_pairing'))
+    }
+    if (result.participant_id) {
+      return {
+        isError: false,
+        content: tr('tool_result.communicate.weixin_control_confirmed', {
+          session: result.session_id,
+          participant: result.participant_id,
+        }),
+      }
+    }
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.weixin_control_status', {
+        session: result.session_id,
+        status: result.status,
+      }),
+    }
+  }
+
+  private async controlVerify(extra: Record<string, unknown>): Promise<ControlResult> {
+    const sessionId = String(extra['session_id'] ?? '').trim()
+    if (!sessionId) {
+      return controlError(tr('tool_result.communicate.weixin_control_session'))
+    }
+    const verifyCode = String(extra['verify_code'] ?? '').trim()
+    if (!verifyCode) {
+      return controlError(tr('tool_result.communicate.weixin_control_verify_code'))
+    }
+    try {
+      const result = await this.pollPairingOnce(sessionId, verifyCode)
+      return {
+        isError: false,
+        content: tr('tool_result.communicate.weixin_control_status', {
+          session: sessionId,
+          status: result.status,
+        }),
+      }
+    } catch (error) {
+      return controlError(
+        tr('tool_result.communicate.weixin_control_failed', { error: describeError(error) }),
+      )
+    }
+  }
+
+  private async controlRemove(extra: Record<string, unknown>): Promise<ControlResult> {
+    const botInstanceId = String(extra['bot_instance_id'] ?? '').trim()
+    if (!botInstanceId) {
+      return controlError(tr('tool_result.communicate.weixin_control_instance'))
+    }
+    if (extra['confirm'] !== true) {
+      return controlError(
+        tr('tool_result.communicate.weixin_control_confirm_remove', { instance: botInstanceId }),
+      )
+    }
+    let removed: boolean
+    try {
+      removed = await this.removeConnection(botInstanceId)
+    } catch (error) {
+      return controlError(
+        tr('tool_result.communicate.weixin_control_failed', { error: describeError(error) }),
+      )
+    }
+    if (!removed) {
+      return controlError(
+        tr('tool_result.communicate.weixin_control_unknown_instance', {
+          instance: botInstanceId,
+        }),
+      )
+    }
+    return {
+      isError: false,
+      content: tr('tool_result.communicate.weixin_control_removed', {
+        instance: botInstanceId,
+      }),
+    }
+  }
+
+  /** Delete a connection's local credentials, stop its poller, and forget its cursor. */
+  private async removeConnection(botInstanceId: string): Promise<boolean> {
+    const abort = this.accountAborts.get(botInstanceId)
+    abort?.abort()
+    this.accountAborts.delete(botInstanceId)
+    if (!this.connections.delete(botInstanceId)) return false
+    this.states.delete(botInstanceId)
+    this.pollingDegraded.delete(botInstanceId)
+    this.saveConnections()
+    this.saveStates()
+    this.syncAccountPollers()
+    return true
+  }
+
   // ---- Admin Management API (aligned with Python WeixinManagement) ----
 
   managementSnapshot(): {
@@ -1113,6 +1305,8 @@ export class WeixinChannelManager implements ChannelAdapter {
       session_id: s.sessionId,
       status: s.status,
       qrcode_data_url: s.qrcodeDataUrl,
+      qrcode_content: s.qrcodeContent,
+      qrcode_path: s.qrcodePath,
       ...(s.participantId ? { participant_id: s.participantId } : {}),
       ...(s.botInstanceId ? { bot_instance_id: s.botInstanceId } : {}),
       ...(s.weixinUserId ? { weixin_user_id: s.weixinUserId } : {}),
@@ -1167,11 +1361,9 @@ export class WeixinChannelManager implements ChannelAdapter {
       if (payload['confirm'] !== true) {
         throw new Error(tr('channel.weixin.remove_confirm', { instance: botId }))
       }
-      if (!this.connections.delete(botId)) {
+      if (!(await this.removeConnection(botId))) {
         throw new Error(tr('channel.weixin.connection_missing', { instance: botId }))
       }
-      this.saveConnections()
-      this.syncAccountPollers()
       return { removed: true }
     }
     throw new Error(tr('channel.management.command_unknown', { command }))
@@ -1209,11 +1401,26 @@ export class WeixinChannelManager implements ChannelAdapter {
     if (!qrcode || !qrContent) {
       throw new Error('Weixin login response did not include a QR code')
     }
+    const sessionId = randomUUID()
+    // The QR code is handed to the model as a file so it can be sent as an
+    // image; images of earlier sessions are not needed any more.
+    const memoryDir = path.dirname(this.statePath)
+    mkdirSync(memoryDir, { recursive: true })
+    for (const name of readdirSync(memoryDir)) {
+      if (name.startsWith(PAIRING_IMAGE_PREFIX) && name.endsWith('.png')) {
+        rmSync(path.join(memoryDir, name), { force: true })
+      }
+    }
+    const qrcodePath = path.join(memoryDir, `${PAIRING_IMAGE_PREFIX}${sessionId}.png`)
+    const png = await renderWeixinLoginQr(qrContent)
+    writeFileSync(qrcodePath, png)
     const session: PairingSession = {
-      sessionId: randomUUID(),
+      sessionId,
       qrcode,
+      qrcodeContent: qrContent,
       baseUrl: DEFAULT_BASE_URL,
-      qrcodeDataUrl: renderQrSvgDataUrl(qrContent),
+      qrcodeDataUrl: `data:image/png;base64,${png.toString('base64')}`,
+      qrcodePath,
       status: 'wait',
     }
     this.pairing = session
