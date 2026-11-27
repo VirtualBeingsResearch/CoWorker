@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
@@ -26,6 +27,7 @@ import {
   resolveWeixinMediaKey,
 } from './weixinMedia.js'
 import type {
+  ChannelAccessController,
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
@@ -49,6 +51,8 @@ const VIDEO_ITEM_TYPE = 5
 const UPLOAD_MEDIA_TYPES = { image: 1, video: 2, file: 3 } as const
 const UPLOAD_ATTEMPTS = 3
 const PAIRING_POLL_MS = 900
+/** Pause after a failed long poll (Python `_RETRY_SECONDS`). */
+const POLL_RETRY_MS = 3000
 
 class WeixinDeliveryError extends Error {
   constructor(message: string) {
@@ -112,6 +116,8 @@ export interface WeixinManagerOptions {
   maxUploadMb?: number
   uploadTimeoutSeconds?: number
   fetchImpl?: typeof fetch
+  /** Pause between long-poll retries in seconds; defaults to 3 like Python. */
+  retrySeconds?: number
 }
 
 function randomWechatUin(): string {
@@ -182,6 +188,7 @@ export class WeixinChannelManager implements ChannelAdapter {
   private readonly statePath: string
   private readonly workspaceRoot?: string
   private readonly fetchImpl: typeof fetch
+  private readonly retryMs: number
   private readonly uploads = new UploadTracker()
   private enabled: boolean
   private maxDownloadMb: number
@@ -191,6 +198,9 @@ export class WeixinChannelManager implements ChannelAdapter {
   private states = new Map<string, WeixinAccountState>()
   private lastSentAt = new Map<string, string>()
   private lastReceivedAt = new Map<string, string>()
+  private access: ChannelAccessController | null = null
+  /** Accounts whose last long poll failed; each failure streak is logged once. */
+  private readonly pollingDegraded = new Set<string>()
 
   private onInbound: InboundHandler | null = null
   private accountAborts = new Map<string, AbortController>()
@@ -203,6 +213,10 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.statePath = path.join(memoryDir, 'weixin_state.json')
     this.workspaceRoot = options.workspaceRoot
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.retryMs =
+      typeof options.retrySeconds === 'number' && options.retrySeconds >= 0
+        ? options.retrySeconds * 1000
+        : POLL_RETRY_MS
     this.enabled = Boolean(options.enabled)
     this.maxDownloadMb =
       typeof options.maxDownloadMb === 'number' && options.maxDownloadMb >= 1
@@ -218,6 +232,10 @@ export class WeixinChannelManager implements ChannelAdapter {
         : 300
     this.loadConnections()
     this.loadStates()
+  }
+
+  setAccessController(access: ChannelAccessController): void {
+    this.access = access
   }
 
   private loadConnections(): void {
@@ -534,13 +552,19 @@ export class WeixinChannelManager implements ChannelAdapter {
           signal,
         })
         if (!res.ok) {
-          await new Promise((r) => setTimeout(r, 3000))
-          continue
+          throw new Error(`Weixin getupdates HTTP ${res.status}`)
         }
         const data = (await res.json()) as {
           ret?: number
           get_updates_buf?: string
           msgs?: Array<Record<string, unknown>>
+        }
+        const ret = data.ret
+        if (ret !== undefined && ret !== null && ret !== 0) {
+          throw new Error(tr('channel.weixin.send_rejected', { ret }))
+        }
+        if (this.pollingDegraded.delete(conn.bot_instance_id)) {
+          console.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
         }
         let stateDirty = false
         if (typeof data.get_updates_buf === 'string' && data.get_updates_buf !== st.cursor) {
@@ -553,6 +577,17 @@ export class WeixinChannelManager implements ChannelAdapter {
           if (msgType !== MESSAGE_TYPE_USER) continue
           const fromUserId = String(msg['from_user_id'] ?? '').trim()
           const ctxTok = String(msg['context_token'] ?? '').trim()
+          const participantId = `weixin:${conn.bot_instance_id}`
+          // The inbound policy runs before context tokens or contacts are noted,
+          // so a denied sender is never remembered (Python `_publish_message`).
+          if (
+            fromUserId &&
+            this.access &&
+            !this.access.allows(this.name, participantId, 'inbound')
+          ) {
+            await this.rejectInbound(conn, participantId, fromUserId, ctxTok)
+            continue
+          }
           if (fromUserId && ctxTok) {
             st.context_tokens[fromUserId] = ctxTok
             stateDirty = true
@@ -561,28 +596,121 @@ export class WeixinChannelManager implements ChannelAdapter {
             conn.weixin_user_id = fromUserId
             this.saveConnections()
           }
-          const participantId = `weixin:${conn.bot_instance_id}`
           this.lastReceivedAt.set(participantId, new Date().toISOString())
           const text = extractMessageText(msg)
           const attachments = await this.collectInboundAttachments(msg, signal)
-          await this.onInbound?.({
-            channel: this.name,
-            participant_id: participantId,
-            conversation_id: null,
-            content: text,
-            ...(attachments.length > 0 ? { attachments } : {}),
-            metadata: {
-              from_user_id: fromUserId,
-              bot_instance_id: conn.bot_instance_id,
-              ...(ctxTok ? { context_token: ctxTok } : {}),
-            },
-          })
+          try {
+            await this.onInbound?.({
+              channel: this.name,
+              participant_id: participantId,
+              conversation_id: null,
+              content: text,
+              ...(attachments.length > 0 ? { attachments } : {}),
+              metadata: {
+                from_user_id: fromUserId,
+                bot_instance_id: conn.bot_instance_id,
+                ...(ctxTok ? { context_token: ctxTok } : {}),
+              },
+            })
+          } catch (err) {
+            if (err instanceof ChannelAccessDeniedError) {
+              await this.rejectInbound(conn, participantId, fromUserId, ctxTok, {
+                recordInbound: false,
+              })
+              continue
+            }
+            throw err
+          }
         }
         if (stateDirty) this.saveStates()
-      } catch {
+      } catch (err) {
         if (signal.aborted) break
-        await new Promise((r) => setTimeout(r, 3000))
+        if (!this.pollingDegraded.has(conn.bot_instance_id)) {
+          this.pollingDegraded.add(conn.bot_instance_id)
+          console.warn(
+            tr('channel.weixin.poll_failed', {
+              account: conn.bot_instance_id,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          )
+        }
+        await this.pauseBeforeRetry(signal)
       }
+    }
+  }
+
+  /** Wait out the retry pause, returning early when the account poller is stopped. */
+  private pauseBeforeRetry(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve()
+        return
+      }
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, this.retryMs)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /** Answer a policy-rejected sender with the localized notice (Python `_publish_message`). */
+  private async rejectInbound(
+    conn: WeixinConnectionRecord,
+    participantId: string,
+    userId: string,
+    contextToken: string,
+    options: { recordInbound?: boolean } = {},
+  ): Promise<void> {
+    const traffic = this.access?.traffic
+    if (options.recordInbound !== false) {
+      traffic?.record({
+        direction: 'inbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'denied',
+        source: this.name,
+        reason: 'policy',
+      })
+      console.info(
+        tr('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
+      )
+    }
+    try {
+      await this.sendItem(
+        conn,
+        userId,
+        { type: TEXT_ITEM_TYPE, text_item: { text: inboundAccessDeniedMessage() } },
+        contextToken || undefined,
+      )
+      traffic?.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'sent',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+    } catch (error) {
+      traffic?.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'failed',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+      console.warn(
+        tr('channel.access.inbound_denied_reply_failed', {
+          channel: this.name,
+          participant: participantId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
     }
   }
 

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { InputFile } from 'grammy'
 import { describe, expect, it } from 'vitest'
+import { tr } from '@coworker/core'
 import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelAccessDeniedError,
@@ -273,12 +274,14 @@ describe('@coworker/channels', () => {
     await handler!({ chat: { id: 42 }, from: { id: 42 }, message: { text: 'hello tg' } })
     expect(received).toEqual(['tg:default:42:null:hello tg'])
 
-    await expect(
-      handler!({ chat: { id: 99 }, from: { id: 99 }, message: { text: 'blocked' } }),
-    ).rejects.toThrow(ChannelAccessDeniedError)
+    // A policy-denied sender gets the localized notice instead of a rejected handler promise
+    await handler!({ chat: { id: 99 }, from: { id: 99 }, message: { text: 'blocked' } })
 
     await registry.send('telegram', { participant_id: 'tg:default:42', content: 'reply tg' })
-    expect(sent).toEqual([{ chatId: '42', text: 'reply tg' }])
+    expect(sent).toEqual([
+      { chatId: '99', text: tr('channel.access.inbound_denied_reply') },
+      { chatId: '42', text: 'reply tg' },
+    ])
     await registry.stopAll()
   })
 
@@ -663,10 +666,8 @@ describe('@coworker/channels', () => {
       expect(edited).toEqual([{ chatId: '55', messageId: 201, text: 'instant reply' }])
       expect(coordinator.livePlaceholders()).toHaveLength(0)
 
-      // Denied inbound also recorded in ChannelTrafficStore
-      await expect(
-        tgHandler!({ chat: { id: 999 }, from: { id: 999 }, message: { text: 'blocked' } }),
-      ).rejects.toThrow(ChannelAccessDeniedError)
+      // Denied inbound is answered with the rejection notice and recorded in ChannelTrafficStore
+      await tgHandler!({ chat: { id: 999 }, from: { id: 999 }, message: { text: 'blocked' } })
 
       const entries = traffic.recent(10)
       expect(

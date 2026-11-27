@@ -1,6 +1,7 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
 import { TelegramChannel, type TelegramBotLike } from './telegram.js'
 import type {
+  ChannelAccessController,
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
@@ -57,6 +58,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   private configuredBots: Record<string, TelegramBotEntry> = {}
   private readonly activeInstances = new Map<string, ManagedBotInstance>()
   private inboundHandler: InboundHandler | null = null
+  private access: ChannelAccessController | null = null
   private rootSignal: AbortSignal | null = null
   private started = false
   private readonly createBot?: (token: string, instanceId: string) => TelegramBotLike
@@ -64,6 +66,10 @@ export class TelegramChannelManager implements ChannelAdapter {
   constructor(private readonly options: TelegramChannelManagerOptions = {}) {
     this.createBot = options.createBot
     this.configuredBots = normalizeBotMap(options.bots ?? {})
+  }
+
+  setAccessController(access: ChannelAccessController): void {
+    this.access = access
   }
 
   capabilitiesFor(participantId?: string): ChannelCapabilities {
@@ -81,6 +87,14 @@ export class TelegramChannelManager implements ChannelAdapter {
 
   agentInstructions(): string {
     return tr('prompt.channel.telegram')
+  }
+
+  knownParticipantIds(): string[] {
+    const out: string[] = []
+    for (const inst of this.activeInstances.values()) {
+      out.push(...inst.channel.knownParticipantIds())
+    }
+    return out
   }
 
   private async startInstance(instanceId: string, entry: TelegramBotEntry): Promise<void> {
@@ -114,6 +128,7 @@ export class TelegramChannelManager implements ChannelAdapter {
       pollTimeoutSeconds,
       fetchImpl: this.options.fetchImpl,
       createBot: this.createBot ? (token) => this.createBot!(token, instanceId) : undefined,
+      accessController: this.access ?? undefined,
     })
     await channel.start(this.inboundHandler, controller.signal)
     this.activeInstances.set(instanceId, {

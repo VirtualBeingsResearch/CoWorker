@@ -113,6 +113,7 @@ quote_unavailable = '''[{{possessive}} {{type}} 消息（无法预览）]
 config_type_invalid = "WeCom 设置需要 WeComConfig"
 prepared = "企业微信运行时已准备好 {{count}} 个启用的 Bot 实例"
 instance_unknown = "企业微信 Bot 实例不存在：{{instance}}"
+inbound_handler_failed = "企业微信 Bot 实例 {{instance}} 的入站事件投递失败：{{error}}"
 
 [channel.progress]
 thinking = "正在思考中…"

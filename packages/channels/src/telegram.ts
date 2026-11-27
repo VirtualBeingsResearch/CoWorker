@@ -3,6 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import {
   AttachmentValidationError,
@@ -14,6 +15,7 @@ import {
   safeUploadError,
 } from './outboundUpload.js'
 import type {
+  ChannelAccessController,
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
@@ -24,6 +26,9 @@ import type {
 } from './types.js'
 
 const TELEGRAM_TEXT_LIMIT = 4096
+/** Pause before a failed update or poll is tried again (Python `_RETRY_SECONDS`). */
+export const TELEGRAM_RETRY_SECONDS = 5
+const TELEGRAM_ALLOWED_UPDATES = ['message', 'channel_post']
 
 export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): string[] {
   let remaining = text
@@ -61,6 +66,10 @@ export interface TelegramChannelOptions {
   fetchImpl?: typeof fetch
   /** Optional custom bot factory for tests / custom API root. */
   createBot?: (token: string) => TelegramBotLike
+  /** Inbound access policy; normally installed by the registry or the managing runner. */
+  accessController?: ChannelAccessController
+  /** Pause between polling retries in seconds; defaults to 5 like Python. */
+  retrySeconds?: number
 }
 
 export interface TelegramFilePayload {
@@ -71,10 +80,31 @@ export interface TelegramFilePayload {
   file_size?: number
 }
 
+export interface TelegramChatLike {
+  id: number
+  type?: string
+  title?: string
+  username?: string
+  first_name?: string
+  last_name?: string
+}
+
+export interface TelegramUserLike {
+  id?: number
+  is_bot?: boolean
+  first_name?: string
+  last_name?: string
+  username?: string
+}
+
 export interface TelegramMessageLike {
+  message_id?: number
   text?: string
   caption?: string
   message_thread_id?: number
+  chat?: TelegramChatLike
+  from?: TelegramUserLike
+  sender_chat?: TelegramChatLike
   photo?: TelegramFilePayload[]
   animation?: TelegramFilePayload
   video?: TelegramFilePayload
@@ -82,16 +112,38 @@ export interface TelegramMessageLike {
   audio?: TelegramFilePayload
   voice?: TelegramFilePayload
   document?: TelegramFilePayload
+  sticker?: Record<string, unknown>
+  contact?: Record<string, unknown>
+  location?: Record<string, unknown>
+  venue?: Record<string, unknown>
+  poll?: Record<string, unknown>
+  dice?: Record<string, unknown>
+  story?: Record<string, unknown>
+  forward_origin?: Record<string, unknown>
+  is_automatic_forward?: boolean
+  reply_to_message?: TelegramMessageLike
+  external_reply?: Record<string, unknown>
+  reply_to_story?: Record<string, unknown>
+  quote?: Record<string, unknown>
+}
+
+export interface TelegramUpdateLike {
+  update_id?: number
+  message?: TelegramMessageLike
+  channel_post?: TelegramMessageLike
+}
+
+export interface TelegramHandlerContext {
+  chat: TelegramChatLike
+  from?: TelegramUserLike
+  message: TelegramMessageLike
+  update_id?: number
 }
 
 export interface TelegramBotLike {
   on(
     filter: 'message' | 'message:text',
-    handler: (ctx: {
-      chat: { id: number; type?: string; title?: string; username?: string }
-      from?: { id: number; first_name?: string; username?: string }
-      message: TelegramMessageLike
-    }) => Promise<void> | void,
+    handler: (ctx: TelegramHandlerContext) => Promise<void> | void,
   ): void
   api: {
     sendMessage(
@@ -125,9 +177,59 @@ export interface TelegramBotLike {
     ): Promise<unknown>
     deleteMessage?(chatId: number | string, messageId: number): Promise<unknown>
     getFile?(fileId: string): Promise<{ file_path?: string; file_size?: number }>
+    /** Present on grammY bots; enables the channel's own offset-tracking long poll. */
+    getUpdates?(
+      args: { offset: number; timeout: number; allowed_updates?: string[] },
+      signal?: AbortSignal,
+    ): Promise<unknown>
+    getMe?(signal?: AbortSignal): Promise<unknown>
   }
-  start(options?: { onStart?: () => void }): Promise<void> | void
+  start(options?: {
+    onStart?: () => void
+    timeout?: number
+    allowed_updates?: string[]
+  }): Promise<void> | void
   stop(): Promise<void> | void
+  catch?(errorHandler: (err: unknown) => void | Promise<void>): void
+}
+
+/** An inbound update cannot become a valid Coworker event; it is dropped instead of retried. */
+export class TelegramUpdateFormatError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TelegramUpdateFormatError'
+  }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Resolve after `ms`, or as soon as `signal` aborts. Yields `true` when aborted. */
+function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(true)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(false)
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function updateMessage(update: TelegramUpdateLike): TelegramMessageLike | null {
+  for (const key of ['message', 'channel_post'] as const) {
+    const message = update[key]
+    if (message && typeof message === 'object') return message
+  }
+  return null
 }
 
 interface PreparedTelegramAttachment {
@@ -136,17 +238,48 @@ interface PreparedTelegramAttachment {
   filename: string
 }
 
-interface TelegramContact {
-  participantId: string
-  chatId: string
+export type TelegramChatKind = 'private' | 'group' | 'channel'
+
+/** A chat the Bot instance has already heard from (Python `telegram/state.py::TelegramContact`). */
+export interface TelegramContact {
+  chatId: number
+  kind: TelegramChatKind
   displayName: string
+  username: string
+  participantId(instanceId: string): string
   lastSentAt: string | null
   lastReceivedAt: string | null
+}
+
+export function telegramParticipantId(instanceId: string, chatId: number | string): string {
+  return `tg:${instanceId}:${chatId}`
+}
+
+/** Split `tg:{instance}:{chat_id}`; legacy `telegram:{chat_id}` maps onto the `default` instance. */
+export function parseTelegramParticipant(participantId: string): {
+  instanceId: string
+  chatId: number
+} {
+  const parts = participantId.split(':')
+  if (parts[0] === 'tg' && parts.length === 3 && parts[1] && parts[2]) {
+    const chatId = Number(parts[2])
+    if (Number.isInteger(chatId)) return { instanceId: parts[1], chatId }
+  }
+  if (parts[0] === 'telegram' && parts.length === 2 && parts[1]) {
+    const chatId = Number(parts[1])
+    if (Number.isInteger(chatId)) return { instanceId: 'default', chatId }
+  }
+  throw new Error(tr('channel.telegram.participant_invalid', { participant: participantId }))
 }
 
 /**
  * Telegram channel powered by `grammy`, aligned with Python's `tg:{instance_id}:{chat_id}`
  * participant ID convention and topic-only `conversation_id`.
+ *
+ * Inbound safety mirrors Python's `telegram/runner.py`: the channel owns its
+ * long-poll offset, a rejected or failed update never escapes as an unhandled
+ * rejection, a sender denied by the inbound policy gets the localized notice
+ * and is not remembered as a contact, and polling errors back off and retry.
  */
 export class TelegramChannel implements ChannelAdapter {
   readonly name = 'telegram'
@@ -155,12 +288,23 @@ export class TelegramChannel implements ChannelAdapter {
   readonly instanceId: string
   private bot: TelegramBotLike | null = null
   private inboundHandler: InboundHandler | null = null
+  private access: ChannelAccessController | null = null
   private running = false
-  private readonly contacts = new Map<string, TelegramContact>()
+  /** True while the Bot API answered the last identity/poll request. */
+  private ready = false
+  private offset = 0
+  private announcedAllowedUpdates = false
+  private pollController: AbortController | null = null
+  private readonly contacts = new Map<number, TelegramContact>()
   private readonly uploads = new UploadTracker()
 
   constructor(private readonly options: TelegramChannelOptions) {
     this.instanceId = options.instanceId?.trim() || 'default'
+    this.access = options.accessController ?? null
+  }
+
+  setAccessController(access: ChannelAccessController): void {
+    this.access = access
   }
 
   capabilitiesFor(participantId?: string): ChannelCapabilities {
@@ -183,19 +327,24 @@ export class TelegramChannel implements ChannelAdapter {
     return tr('prompt.channel.telegram')
   }
 
+  knownParticipantIds(): string[] {
+    return [...this.contacts.values()].map((c) => telegramParticipantId(this.instanceId, c.chatId))
+  }
+
   resolveParticipant(participantId: string): string | null {
     // Allow legacy `telegram:<chat_id>` or bare `<chat_id>` shorthand when known
     if (participantId.startsWith('telegram:')) {
       const chatId = participantId.slice('telegram:'.length)
-      return `tg:${this.instanceId}:${chatId}`
+      return telegramParticipantId(this.instanceId, chatId)
     }
-    const candidate = `tg:${this.instanceId}:${participantId}`
-    if (this.contacts.has(candidate)) return candidate
+    const candidate = telegramParticipantId(this.instanceId, participantId)
+    const chatId = Number(participantId)
+    if (Number.isInteger(chatId) && this.contacts.has(chatId)) return candidate
     return null
   }
 
   recordReceived(participantId: string): void {
-    const existing = this.contacts.get(participantId)
+    const existing = this.findContact(participantId)
     if (existing) {
       existing.lastReceivedAt = new Date().toISOString()
     }
@@ -203,14 +352,18 @@ export class TelegramChannel implements ChannelAdapter {
 
   listConnections(): ConnectionSummary[] {
     return [...this.contacts.values()].map((c) => ({
-      participant_id: c.participantId,
+      participant_id: telegramParticipantId(this.instanceId, c.chatId),
       channel: this.name,
-      kind: 'telegram',
+      kind: `telegram:${c.kind}`,
       display_name: c.displayName,
-      active: this.running,
+      active: this.ready,
       last_sent_at: c.lastSentAt,
       last_received_at: c.lastReceivedAt,
     }))
+  }
+
+  contactsList(): TelegramContact[] {
+    return [...this.contacts.values()]
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
@@ -244,41 +397,11 @@ export class TelegramChannel implements ChannelAdapter {
       (new Bot(this.options.botToken, clientCfg) as unknown as TelegramBotLike)
     this.bot = bot
 
-    bot.on('message', async (ctx) => {
-      const chatId = String(ctx.chat.id)
-      const participantId = `tg:${this.instanceId}:${chatId}`
-      const threadId = ctx.message.message_thread_id
-      const displayName =
-        ctx.chat.title || ctx.from?.first_name || ctx.from?.username || ctx.chat.username || ''
-      const now = new Date().toISOString()
-      const existing = this.contacts.get(participantId)
-      if (existing) {
-        existing.lastReceivedAt = now
-        if (displayName) existing.displayName = displayName
-      } else {
-        this.contacts.set(participantId, {
-          participantId,
-          chatId,
-          displayName,
-          lastSentAt: null,
-          lastReceivedAt: now,
-        })
-      }
-
-      const attachments = await this.collectMessageAttachments(bot, ctx.message, signal)
-      const text = String(ctx.message.text ?? ctx.message.caption ?? '')
-      const content =
-        text || (attachments.length > 0 ? attachments.map((a) => `[${a.filename}]`).join(' ') : '')
-      if (!content && attachments.length === 0) return
-
-      await onInbound({
-        channel: this.name,
-        participant_id: participantId,
-        conversation_id: threadId !== undefined ? String(threadId) : null,
-        content,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        metadata: { from_id: ctx.from?.id, instance_id: this.instanceId },
-      })
+    bot.on('message', (ctx) => this.handleRegisteredMessage(bot, ctx, signal))
+    // grammY rethrows middleware errors from its default handler, which would
+    // surface as an unhandled rejection. Ours only logs; polling retries on its own.
+    bot.catch?.((err) => {
+      this.logPollFailure(err)
     })
 
     signal.addEventListener(
@@ -290,12 +413,348 @@ export class TelegramChannel implements ChannelAdapter {
     )
 
     this.running = true
-    void Promise.resolve(bot.start())
+    this.announcedAllowedUpdates = false
+    if (bot.api.getUpdates) {
+      const pollController = new AbortController()
+      this.pollController = pollController
+      void this.runPollingLoop(bot, AbortSignal.any([signal, pollController.signal]))
+      return
+    }
+    // A bot without `getUpdates` (custom clients, test doubles) drives the
+    // registered handler itself; fall back to whatever its `start` does.
+    void Promise.resolve(
+      bot.start({ timeout: pollTimeoutSeconds, allowed_updates: [...TELEGRAM_ALLOWED_UPDATES] }),
+    ).catch((err) => {
+      this.logPollFailure(err)
+    })
+  }
+
+  /**
+   * Own long-poll loop. Unlike grammY's built-in one it keeps the offset on a
+   * failed update (so the update is retried, never skipped), applies
+   * `poll_timeout_seconds`, and turns every transport error into a logged
+   * back-off instead of a rejected promise.
+   */
+  private async runPollingLoop(bot: TelegramBotLike, signal: AbortSignal): Promise<void> {
+    let degraded = false
+    let identified = false
+    while (!signal.aborted) {
+      try {
+        if (!identified) {
+          await this.identifyBot(bot, signal)
+          identified = true
+        }
+        this.ready = true
+        if (degraded) {
+          degraded = false
+          console.info(tr('channel.telegram.poll_recovered', { instance: this.instanceId }))
+        }
+        if (await this.pollBatch(bot, signal)) continue
+        // An update failed mid-batch: fetch it again after a pause, offset unchanged.
+        if (await pause(this.retryMs(), signal)) break
+      } catch (err) {
+        this.ready = false
+        if (signal.aborted) break
+        if (!degraded) {
+          degraded = true
+          console.warn(
+            tr('channel.telegram.poll_failed', {
+              instance: this.instanceId,
+              error: describeError(err),
+            }),
+          )
+        }
+        if (await pause(this.retryMs(), signal)) break
+      }
+    }
+    this.ready = false
+  }
+
+  /** Bind the persisted offset and contacts to the Bot behind this token (Python `reset_for_bot`). */
+  private async identifyBot(bot: TelegramBotLike, signal: AbortSignal): Promise<void> {
+    if (!bot.api.getMe) return
+    const me = (await bot.api.getMe(signal)) as { id?: unknown } | null
+    const botUserId = me?.id
+    if (typeof botUserId !== 'number') {
+      throw new Error(tr('channel.telegram.bot_identity_invalid'))
+    }
+  }
+
+  /** Fetch and deliver one batch. Resolves `false` when an update must be retried. */
+  private async pollBatch(bot: TelegramBotLike, signal: AbortSignal): Promise<boolean> {
+    const getUpdates = bot.api.getUpdates!
+    const allowedUpdates = this.announcedAllowedUpdates ? undefined : [...TELEGRAM_ALLOWED_UPDATES]
+    const updates = (await getUpdates(
+      {
+        offset: this.offset,
+        timeout: this.pollTimeoutSeconds(),
+        ...(allowedUpdates ? { allowed_updates: allowedUpdates } : {}),
+      },
+      signal,
+    )) as unknown
+    this.announcedAllowedUpdates = true
+    if (!Array.isArray(updates)) return true
+    for (const raw of updates) {
+      const update = (raw ?? {}) as TelegramUpdateLike
+      const updateId = update.update_id
+      if (typeof updateId !== 'number' || updateId < this.offset) continue
+      if (!(await this.consumeUpdate(bot, update, updateId, signal))) return false
+      this.offset = updateId + 1
+    }
+    return true
+  }
+
+  /** Deliver one update; resolves `false` unless polling may advance past it. */
+  private async consumeUpdate(
+    bot: TelegramBotLike,
+    update: TelegramUpdateLike,
+    updateId: number,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const message = updateMessage(update)
+    if (!message) return true
+    const ctx = this.contextFor(message, updateId)
+    try {
+      await this.publishMessage(bot, ctx, signal)
+      return true
+    } catch (err) {
+      if (signal.aborted) return false
+      if (err instanceof TelegramUpdateFormatError) {
+        // The update can never become a valid event: log it and move on.
+        console.warn(
+          tr('channel.telegram.update_invalid', {
+            instance: this.instanceId,
+            update: updateId,
+            error: describeError(err),
+          }),
+        )
+        return true
+      }
+      console.warn(
+        tr('channel.telegram.update_retrying', {
+          instance: this.instanceId,
+          update: updateId,
+          error: describeError(err),
+        }),
+      )
+      return false
+    }
+  }
+
+  /** Entry used by the handler registered through `bot.on`: it never rejects. */
+  private async handleRegisteredMessage(
+    bot: TelegramBotLike,
+    ctx: TelegramHandlerContext,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      await this.publishMessage(bot, ctx, signal)
+    } catch (err) {
+      if (!signal.aborted) this.logPollFailure(err)
+    }
+  }
+
+  private contextFor(message: TelegramMessageLike, updateId?: number): TelegramHandlerContext {
+    const chat = message.chat
+    if (!chat) {
+      throw new TelegramUpdateFormatError(tr('channel.telegram.chat_invalid'))
+    }
+    return { chat, from: message.from, message, update_id: updateId }
+  }
+
+  private pollTimeoutSeconds(): number {
+    return typeof this.options.pollTimeoutSeconds === 'number' &&
+      this.options.pollTimeoutSeconds > 0
+      ? this.options.pollTimeoutSeconds
+      : 30
+  }
+
+  private retryMs(): number {
+    const seconds = this.options.retrySeconds
+    return (typeof seconds === 'number' && seconds >= 0 ? seconds : TELEGRAM_RETRY_SECONDS) * 1000
+  }
+
+  private logPollFailure(err: unknown): void {
+    console.warn(
+      tr('channel.telegram.poll_failed', {
+        instance: this.instanceId,
+        error: describeError(err),
+      }),
+    )
+  }
+
+  private contactFor(ctx: TelegramHandlerContext): TelegramContact {
+    const chat = ctx.chat
+    if (!chat || typeof chat.id !== 'number') {
+      throw new TelegramUpdateFormatError(tr('channel.telegram.chat_invalid'))
+    }
+    const username = String(chat.username ?? '')
+    const displayName =
+      chat.title ||
+      [String(chat.first_name ?? '').trim(), String(chat.last_name ?? '').trim()]
+        .filter(Boolean)
+        .join(' ') ||
+      (username ? `@${username}` : ctx.from?.first_name || ctx.from?.username || '')
+    const kind: TelegramChatKind =
+      chat.type === 'private' ? 'private' : chat.type === 'channel' ? 'channel' : 'group'
+    return {
+      chatId: chat.id,
+      kind,
+      displayName,
+      username,
+      participantId: (instanceId) => telegramParticipantId(instanceId, chat.id),
+      lastSentAt: null,
+      lastReceivedAt: null,
+    }
+  }
+
+  /**
+   * Turn one Telegram message into an inbound event (Python `_publish_update`).
+   *
+   * The inbound policy is checked before any protocol state is recorded, so a
+   * denied sender is never remembered as a contact and never makes the Bot
+   * download media. The registry repeats the check; its typed denial is caught
+   * here and answered the same way.
+   */
+  private async publishMessage(
+    bot: TelegramBotLike,
+    ctx: TelegramHandlerContext,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const contact = this.contactFor(ctx)
+    const participantId = telegramParticipantId(this.instanceId, contact.chatId)
+    const threadId = ctx.message.message_thread_id
+    const conversationId = typeof threadId === 'number' ? String(threadId) : null
+    const other = this.parseThreadOptions(conversationId)
+    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+      await this.rejectInbound(bot, participantId, String(contact.chatId), other)
+      return
+    }
+    const inboundHandler = this.inboundHandler
+    if (!inboundHandler) {
+      throw new Error(tr('channel.telegram.inbound_unhandled', { instance: this.instanceId }))
+    }
+
+    const attachments = await this.collectMessageAttachments(bot, ctx.message, signal)
+    const text = String(ctx.message.text ?? ctx.message.caption ?? '')
+    const content =
+      text || (attachments.length > 0 ? attachments.map((a) => `[${a.filename}]`).join(' ') : '')
+    if (!content && attachments.length === 0) return
+
+    try {
+      await inboundHandler({
+        channel: this.name,
+        participant_id: participantId,
+        conversation_id: conversationId,
+        content,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        metadata: { from_id: ctx.from?.id, instance_id: this.instanceId },
+      })
+    } catch (err) {
+      if (err instanceof ChannelAccessDeniedError) {
+        await this.rejectInbound(bot, participantId, String(contact.chatId), other, {
+          recordInbound: false,
+        })
+        return
+      }
+      throw err
+    }
+    this.rememberContact(contact)
+  }
+
+  /** Answer a policy-rejected sender with the localized notice (Python `_reject_inbound`). */
+  private async rejectInbound(
+    bot: TelegramBotLike,
+    participantId: string,
+    chatId: number | string,
+    other: Record<string, unknown>,
+    options: { recordInbound?: boolean } = {},
+  ): Promise<void> {
+    if (options.recordInbound !== false) {
+      this.access?.traffic.record({
+        direction: 'inbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'denied',
+        source: this.name,
+        reason: 'policy',
+      })
+      console.info(
+        tr('channel.access.inbound_denied', {
+          channel: this.name,
+          participant: participantId,
+        }),
+      )
+    }
+    const notice = inboundAccessDeniedMessage()
+    try {
+      await this.sendText(bot, chatId, notice, other)
+      this.access?.traffic.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'sent',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+    } catch (error) {
+      this.access?.traffic.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'failed',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+      console.warn(
+        tr('channel.access.inbound_denied_reply_failed', {
+          channel: this.name,
+          participant: participantId,
+          error: describeError(error),
+        }),
+      )
+    }
+  }
+
+  private async sendText(
+    bot: TelegramBotLike,
+    chatId: number | string,
+    text: string,
+    other: Record<string, unknown>,
+  ): Promise<void> {
+    if (Object.keys(other).length > 0) {
+      await bot.api.sendMessage(chatId, text, other)
+    } else {
+      await bot.api.sendMessage(chatId, text)
+    }
+  }
+
+  private rememberContact(contact: TelegramContact): void {
+    const existing = this.contacts.get(contact.chatId)
+    if (existing) {
+      if (contact.displayName) existing.displayName = contact.displayName
+      if (contact.username) existing.username = contact.username
+      existing.kind = contact.kind
+    } else {
+      this.contacts.set(contact.chatId, contact)
+    }
+  }
+
+  private findContact(participantId: string): TelegramContact | null {
+    try {
+      const { chatId } = parseTelegramParticipant(participantId)
+      return this.contacts.get(chatId) ?? null
+    } catch {
+      return null
+    }
   }
 
   async stop(): Promise<void> {
     if (!this.running) return
     this.running = false
+    this.ready = false
+    this.pollController?.abort(new Error('Telegram polling stopped'))
+    this.pollController = null
     await this.uploads.cancel()
     await this.bot?.stop()
     this.bot = null
@@ -393,19 +852,10 @@ export class TelegramChannel implements ChannelAdapter {
     return other
   }
 
-  private recordSentActivity(participantId: string, chatId: string): void {
-    const now = new Date().toISOString()
-    const existing = this.contacts.get(participantId)
+  private recordSentActivity(participantId: string): void {
+    const existing = this.findContact(participantId)
     if (existing) {
-      existing.lastSentAt = now
-    } else {
-      this.contacts.set(participantId, {
-        participantId,
-        chatId,
-        displayName: '',
-        lastSentAt: now,
-        lastReceivedAt: null,
-      })
+      existing.lastSentAt = new Date().toISOString()
     }
   }
 
@@ -510,7 +960,7 @@ export class TelegramChannel implements ChannelAdapter {
           let notice: string
           try {
             await this.sendPreparedAttachment(bot, chatId, item, other, trackerSignal)
-            this.recordSentActivity(participantId, chatId)
+            this.recordSentActivity(participantId)
             notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
           } catch (err) {
             if (trackerSignal.aborted) return
@@ -566,7 +1016,7 @@ export class TelegramChannel implements ChannelAdapter {
       textSent = true
     }
     if (textSent) {
-      this.recordSentActivity(message.participant_id, chatId)
+      this.recordSentActivity(message.participant_id)
     }
 
     if (attachments.length > 0) {
@@ -682,7 +1132,7 @@ export class TelegramChannel implements ChannelAdapter {
       }
     }
 
-    this.recordSentActivity(message.participant_id, chatId)
+    this.recordSentActivity(message.participant_id)
 
     if (attachments.length > 0) {
       const { started, rejected } = this.scheduleAttachmentUploads(

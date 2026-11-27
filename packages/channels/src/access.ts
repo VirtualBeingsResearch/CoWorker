@@ -1,11 +1,21 @@
+import { tr } from '@coworker/core'
+
 export type AccessDirection = 'inbound' | 'outbound'
+
+/**
+ * Transport-safe notice a channel sends back when the inbound policy rejects a
+ * sender (Python `channels/access.py::inbound_access_denied_message`).
+ */
+export function inboundAccessDeniedMessage(): string {
+  return tr('channel.access.inbound_denied_reply')
+}
 
 export class ChannelAccessDeniedError extends Error {
   constructor(
     readonly channel: string,
     readonly participantId: string,
   ) {
-    super(`Access denied for participant "${participantId}" on channel "${channel}"`)
+    super(tr('api.message.channel_access_denied', { channel, participant: participantId }))
     this.name = 'ChannelAccessDeniedError'
   }
 }

@@ -1,13 +1,15 @@
 import { tr, type CommunicateDispatchRequest, type ConnectionSummary } from '@coworker/core'
-import { ChannelAccessPolicy } from './access.js'
+import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator } from './progress.js'
 import { ChannelTrafficStore } from './traffic.js'
 import {
   DEFAULT_CAPABILITIES,
   filterOutboundByCapabilities,
+  type ChannelAccessController,
   type ChannelAdapter,
   type ChannelStatusSnapshot,
+  type InboundChannelMessage,
   type InboundHandler,
   type OutboundChannelMessage,
 } from './types.js'
@@ -85,10 +87,16 @@ export class ChannelRegistry {
   private progressCoordinator: ChannelProgressCoordinator | null = null
   readonly access: ChannelAccessPolicy
   readonly traffic: ChannelTrafficStore
+  private readonly accessController: ChannelAccessController
 
   constructor(access = new ChannelAccessPolicy(), traffic = new ChannelTrafficStore()) {
     this.access = access
     this.traffic = traffic
+    this.accessController = {
+      allows: (channel, participantId, direction: AccessDirection) =>
+        access.allows(channel, direction, participantId),
+      traffic: this.traffic,
+    }
   }
 
   get fallbackChannel(): ChannelAdapter | null {
@@ -325,41 +333,73 @@ export class ChannelRegistry {
     for (const adapter of this.adapters.values()) {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
-      await adapter.start(async (msg) => {
-        const inboundSource = msg.source ?? msg.channel
-        if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
-          await onInbound(msg)
-          return
-        }
-        try {
-          this.access.assertAllowed(msg.channel, msg.participant_id, 'inbound')
-        } catch (err) {
-          this.traffic.record({
-            direction: 'inbound',
-            channel: msg.channel,
-            participant_id: msg.participant_id,
-            status: 'denied',
-            source: inboundSource,
-            reason: 'policy',
-          })
-          throw err
-        }
-        this.traffic.record({
-          direction: 'inbound',
-          channel: msg.channel,
-          participant_id: msg.participant_id,
-          status: 'received',
-          source: inboundSource,
-        })
-        adapter.recordReceived?.(msg.participant_id)
-        if (this.progressCoordinator) {
-          void this.progressCoordinator.onInbound(msg).catch((err) => {
-            console.warn('[channel-progress] inbound error:', err)
-          })
-        }
-        await onInbound(msg)
-      }, controller.signal)
+      adapter.setAccessController?.(this.accessController)
+      await adapter.start((msg) => this.deliverInbound(adapter, onInbound, msg), controller.signal)
     }
+  }
+
+  /**
+   * Policy gate and bookkeeping for one inbound message
+   * (Python `BaseChannel.publish_inbound`).
+   *
+   * A sender the inbound policy rejects surfaces as a typed
+   * `ChannelAccessDeniedError`, so the channel that delivered the message can
+   * answer with the localized rejection notice. Channel event entries always
+   * catch it, so a denial never becomes an unhandled rejection.
+   */
+  private async deliverInbound(
+    adapter: ChannelAdapter,
+    onInbound: InboundHandler,
+    msg: InboundChannelMessage,
+  ): Promise<void> {
+    const inboundSource = msg.source ?? msg.channel
+    if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
+      await onInbound(msg)
+      return
+    }
+    if (!this.access.allows(msg.channel, 'inbound', msg.participant_id)) {
+      this.traffic.record({
+        direction: 'inbound',
+        channel: msg.channel,
+        participant_id: msg.participant_id,
+        status: 'denied',
+        source: inboundSource,
+        reason: 'policy',
+      })
+      console.info(
+        tr('channel.access.inbound_denied', {
+          channel: msg.channel,
+          participant: msg.participant_id,
+        }),
+      )
+      throw new ChannelAccessDeniedError(msg.channel, msg.participant_id)
+    }
+    if (this.progressCoordinator) {
+      void this.progressCoordinator.onInbound(msg).catch((err) => {
+        console.warn('[channel-progress] inbound error:', err)
+      })
+    }
+    try {
+      await onInbound(msg)
+    } catch (err) {
+      this.traffic.record({
+        direction: 'inbound',
+        channel: msg.channel,
+        participant_id: msg.participant_id,
+        status: 'failed',
+        source: inboundSource,
+        reason: err instanceof Error ? err.name : typeof err,
+      })
+      throw err
+    }
+    this.traffic.record({
+      direction: 'inbound',
+      channel: msg.channel,
+      participant_id: msg.participant_id,
+      status: 'received',
+      source: inboundSource,
+    })
+    adapter.recordReceived?.(msg.participant_id)
   }
 
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {

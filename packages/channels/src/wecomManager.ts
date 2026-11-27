@@ -2,6 +2,7 @@ import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   resolveAttachmentMeta,
   safeAttachmentFilename,
@@ -9,6 +10,7 @@ import {
 } from './attachments.js'
 import { resolveOutboundAttachmentPath } from './outboundUpload.js'
 import type {
+  ChannelAccessController,
   ChannelAdapter,
   ChannelCapabilities,
   ChannelStatusSnapshot,
@@ -351,7 +353,11 @@ export class WeComWsConnection {
       } catch {
         return
       }
-      void this.handleFrame(socket, frame)
+      // An inbound frame is delivered on the socket's own event turn: a rejected
+      // promise here would be unhandled, so route failures to `onError` instead.
+      this.handleFrame(socket, frame).catch((err: unknown) => {
+        this.options.onError?.(err instanceof Error ? err : new Error(String(err)))
+      })
     })
 
     socket.addEventListener('error', (evt) => {
@@ -830,12 +836,17 @@ export class WeComChannelManager implements ChannelAdapter {
   private configuredBots: Record<string, WeComBotEntry> = {}
   private readonly instances = new Map<string, ManagedWeComInstance>()
   private inboundHandler: InboundHandler | null = null
+  private access: ChannelAccessController | null = null
   private started = false
   private readonly fetchImpl: typeof fetch
 
   constructor(private readonly options: WeComChannelManagerOptions) {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+  }
+
+  setAccessController(access: ChannelAccessController): void {
+    this.access = access
   }
 
   capabilitiesFor(participantId?: string): ChannelCapabilities {
@@ -1034,7 +1045,8 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   private async handleInboundFrame(inst: ManagedWeComInstance, frame: WeComWsFrame): Promise<void> {
-    if (!this.inboundHandler) return
+    const inboundHandler = this.inboundHandler
+    if (!inboundHandler) return
     const body =
       frame.body && typeof frame.body === 'object' && !Array.isArray(frame.body)
         ? (frame.body as Record<string, unknown>)
@@ -1057,6 +1069,13 @@ export class WeComChannelManager implements ChannelAdapter {
       chattype === 'group'
         ? String(frame.headers?.req_id ?? body['msgid'] ?? '').trim() || null
         : null
+
+    // The inbound policy runs before any protocol state (contact, reply frame)
+    // is recorded, so a denied sender never becomes a known participant.
+    if (this.access && !this.access.allows(this.name, participantId, 'inbound')) {
+      await this.rejectInbound(inst, frame, participantId)
+      return
+    }
 
     const nowIso = new Date().toISOString()
     const existing = inst.contacts.get(chatId)
@@ -1085,14 +1104,83 @@ export class WeComChannelManager implements ChannelAdapter {
       Math.max(1, inst.uploadTimeoutSeconds) * 1000,
     )
 
-    await this.inboundHandler({
-      channel: this.name,
-      participant_id: participantId,
-      conversation_id: conversationId,
-      content,
-      attachments: attachments.length > 0 ? attachments : undefined,
-      metadata: { instance_id: inst.instanceId, chat_type: chattype, from_userid: fromUserId },
-    })
+    try {
+      await inboundHandler({
+        channel: this.name,
+        participant_id: participantId,
+        conversation_id: conversationId,
+        content,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        metadata: { instance_id: inst.instanceId, chat_type: chattype, from_userid: fromUserId },
+      })
+    } catch (err) {
+      if (err instanceof ChannelAccessDeniedError) {
+        await this.rejectInbound(inst, frame, participantId, { recordInbound: false })
+        return
+      }
+      // A failed delivery is logged and dropped; it must not take the process down.
+      console.error(
+        tr('channel.wecom.inbound_handler_failed', {
+          instance: inst.instanceId,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
+  }
+
+  /** Answer a policy-rejected sender on the inbound stream (Python `_allows_inbound`). */
+  private async rejectInbound(
+    inst: ManagedWeComInstance,
+    frame: WeComWsFrame,
+    participantId: string,
+    options: { recordInbound?: boolean } = {},
+  ): Promise<void> {
+    const traffic = this.access?.traffic
+    if (options.recordInbound !== false) {
+      traffic?.record({
+        direction: 'inbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'denied',
+        source: this.name,
+        reason: 'policy',
+      })
+      console.info(
+        tr('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
+      )
+    }
+    try {
+      await inst.conn.replyStreamWithId(
+        frame,
+        generateWeComReqId('stream'),
+        inboundAccessDeniedMessage(),
+        true,
+      )
+      traffic?.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'sent',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+    } catch (error) {
+      traffic?.record({
+        direction: 'outbound',
+        channel: this.name,
+        participant_id: participantId,
+        status: 'failed',
+        source: 'access_policy',
+        reason: 'rejection_notice',
+      })
+      console.warn(
+        tr('channel.access.inbound_denied_reply_failed', {
+          channel: this.name,
+          participant: participantId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
   }
 
   private async collectFrameAttachments(

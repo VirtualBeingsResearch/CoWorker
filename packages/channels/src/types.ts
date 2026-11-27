@@ -1,4 +1,17 @@
 import type { ConnectionSummary, IncomingAttachment } from '@coworker/core'
+import type { AccessDirection } from './access.js'
+import type { ChannelTrafficStore } from './traffic.js'
+
+/**
+ * Access surface the registry hands to a channel (Python's `ChannelAccessController`).
+ *
+ * It lets a channel reject an inbound sender *before* recording protocol state
+ * such as contacts or cursors, and to log the rejection notice it sends back.
+ */
+export interface ChannelAccessController {
+  allows(channel: string, participantId: string, direction: AccessDirection): boolean
+  readonly traffic: ChannelTrafficStore
+}
 
 export interface ChannelCapabilities {
   conversation_id: boolean
@@ -50,12 +63,40 @@ export interface ChannelStatusSnapshot {
 
 export type InboundHandler = (message: InboundChannelMessage) => Promise<void> | void
 
+/**
+ * Hand one message to an inbound handler from a foreign event turn (an SDK
+ * callback, a socket event) where nobody awaits the result.
+ *
+ * The handler is called synchronously; a synchronous throw and a rejected
+ * promise both go to `onError`, so neither can become an unhandled rejection.
+ */
+export function invokeInboundSafely(
+  handler: InboundHandler,
+  message: InboundChannelMessage,
+  onError: (err: unknown) => void,
+): void {
+  try {
+    const result = handler(message)
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      void (result as Promise<void>).catch(onError)
+    }
+  } catch (err) {
+    onError(err)
+  }
+}
+
 export interface ChannelAdapter {
   readonly name: string
   readonly participantPrefix?: string
   readonly requiresKnownParticipant?: boolean
   start(onInbound: InboundHandler, signal: AbortSignal): Promise<void>
   stop(): Promise<void>
+  /**
+   * Installed by the registry right before `start()`. A channel that records
+   * protocol state for inbound senders uses it to enforce the inbound policy
+   * first (Python `set_access_controller` + `ensure_inbound_allowed`).
+   */
+  setAccessController?(access: ChannelAccessController): void
   send(message: OutboundChannelMessage): Promise<string | void>
   status(): ChannelStatusSnapshot
   capabilitiesFor?(participantId: string): ChannelCapabilities

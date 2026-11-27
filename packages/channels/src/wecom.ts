@@ -1,4 +1,5 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
+import { invokeInboundSafely } from './types.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -110,12 +111,25 @@ export class WeComChannel implements ChannelAdapter {
           lastReceivedAt: now,
         })
       }
-      void onInbound({
-        channel: this.name,
-        participant_id: participantId,
-        conversation_id: evt.conversationId ?? null,
-        content: evt.text,
-      })
+      // The SDK invokes this callback on its own: a rejected handler promise
+      // would be unhandled, so failures are logged instead of thrown.
+      invokeInboundSafely(
+        onInbound,
+        {
+          channel: this.name,
+          participant_id: participantId,
+          conversation_id: evt.conversationId ?? null,
+          content: evt.text,
+        },
+        (err) => {
+          console.error(
+            tr('channel.wecom.inbound_handler_failed', {
+              instance: this.instanceId,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          )
+        },
+      )
     })
   }
 
