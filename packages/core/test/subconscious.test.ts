@@ -248,7 +248,7 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
 describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_compress', () => {
   it('loads real .coworker/subconscious modes and respects archived exclusion & .en.md localization', () => {
     const repoSubconscious = fileURLToPath(
-      new URL('../../../../.coworker/subconscious', import.meta.url),
+      new URL('../../../.coworker/subconscious', import.meta.url),
     )
     const loader = new SubconsciousModeLoader(repoSubconscious, 'zh-CN')
     loader.loadAll()

@@ -5,7 +5,7 @@ import { parse as parseToml } from 'smol-toml'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pkgRoot = path.resolve(here, '..')
-const catalogsRoot = path.resolve(pkgRoot, '../../../src/coworker/i18n/catalogs')
+const catalogsRoot = path.resolve(pkgRoot, 'catalogs')
 const outFile = path.join(pkgRoot, 'dist', 'catalogs.json')
 
 function flatten(prefix, node, out) {

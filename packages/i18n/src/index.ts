@@ -19,12 +19,12 @@ function defaultCatalogRoot(): string {
   const envRoot = process.env['COWORKER_I18N_DIR']?.trim()
   if (envRoot) return path.resolve(envRoot)
   const here = path.dirname(fileURLToPath(import.meta.url))
-  // Single source of truth: read directly from src/coworker/i18n/catalogs in the repo.
+  // Single source of truth inside @coworker/i18n: packages/i18n/catalogs
   const candidates = [
-    path.resolve(here, '../../../../../src/coworker/i18n/catalogs'),
-    path.resolve(here, '../../../../src/coworker/i18n/catalogs'),
-    path.resolve(process.cwd(), 'src/coworker/i18n/catalogs'),
-    path.resolve(process.cwd(), '../src/coworker/i18n/catalogs'),
+    path.resolve(here, '../catalogs'),
+    path.resolve(here, '../../catalogs'),
+    path.resolve(process.cwd(), 'packages/i18n/catalogs'),
+    path.resolve(process.cwd(), 'catalogs'),
   ]
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate

@@ -28,10 +28,10 @@ export function resolveWebDistDir(explicitDir?: string): string | null {
   }
   const here = path.dirname(fileURLToPath(import.meta.url))
   const candidates = [
-    path.resolve(here, '../../../../../src/coworker/web'),
-    path.resolve(here, '../../../../src/coworker/web'),
-    path.resolve(process.cwd(), '../src/coworker/web'),
-    path.resolve(process.cwd(), 'src/coworker/web'),
+    path.resolve(here, '../public'),
+    path.resolve(here, '../../public'),
+    path.resolve(process.cwd(), 'packages/server/public'),
+    path.resolve(process.cwd(), 'public'),
   ]
   for (const dir of candidates) {
     if (existsSync(dir) && statSync(dir).isDirectory()) return dir
