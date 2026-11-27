@@ -7,10 +7,12 @@ import type { ShortTermMemory } from '../shortTerm.js'
 import type { MarkdownAssetLoader } from '../assets.js'
 import type { AgentState } from '../agent.js'
 import { estimateTextTokens } from '../tokenUtils.js'
-import { RestartRequestedError, type Tool } from './registry.js'
+import { RestartRequestedError, type Tool, type ToolDefinition } from './registry.js'
 
 const MAX_SINGLE_PIN_TOKENS = 5_000
 const MAX_TOTAL_PINNED_TOKENS = 15_000
+/** Characters of a pinned item's content shown as its one-line preview. */
+const PIN_PREVIEW_CHARS = 80
 
 export interface RestartCheckResult {
   ok: boolean
@@ -34,6 +36,14 @@ function nowFormatted(): string {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** `MM-DD HH:MM` in the runtime's local time; the raw value when it is not a timestamp. */
+function shortLocalTime(value: string): string {
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
 }
 
 /**
@@ -76,10 +86,13 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
               id: item.pin_id,
               label: `${item.label}${suffix}`,
               tokens,
-              time: item.created_at,
+              time: shortLocalTime(item.created_at),
               source,
             }),
           )
+          // A short one-line preview shows what the pin holds without reading it in full.
+          const preview = item.content.slice(0, PIN_PREVIEW_CHARS).replace(/\n/g, ' ')
+          lines.push(`  ${preview}${item.content.length > PIN_PREVIEW_CHARS ? '...' : ''}`)
         }
         lines.push(tr('tool_result.pin.total', { tokens: totalTokens }))
         return lines.join('\n')
@@ -157,7 +170,7 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
         }
         return tr('tool_result.pin.unpinned', { id: pinId, count: shortTerm.listPinned().length })
       }
-      throw new Error(`Unsupported pin action: ${action}`)
+      throw new Error(tr('tool_result.common.unknown_action', { action }))
     },
   }
 }
@@ -213,23 +226,28 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   }
 
   const switchModelTool: Tool = {
-    definition: {
-      name: 'switch_model',
-      description: '热切换 LLM 模型，立即生效无需重启。',
-      parameters: {
-        type: 'object',
-        properties: {
-          provider: {
-            type: 'string',
-            description: 'LLM 提供商实例名',
+    // A getter keeps the provider list current: providers can be registered after startup.
+    get definition(): ToolDefinition {
+      const providers = brain.listProviders()
+      return {
+        name: 'switch_model',
+        description: '热切换 LLM 模型，立即生效无需重启。',
+        parameters: {
+          type: 'object',
+          properties: {
+            provider: {
+              type: 'string',
+              ...(providers.length > 0 ? { enum: providers } : {}),
+              description: 'LLM 提供商实例名',
+            },
+            model_id: {
+              type: 'string',
+              description: '模型 ID；省略则使用该 provider 的默认模型',
+            },
           },
-          model_id: {
-            type: 'string',
-            description: '模型 ID；省略则使用该 provider 的默认模型',
-          },
+          required: ['provider'],
         },
-        required: ['provider'],
-      },
+      }
     },
     async execute(args) {
       const provider = String(args['provider'] ?? '').trim()
@@ -251,12 +269,24 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
     async execute() {
       const now = nowFormatted()
       const model = `${brain.currentProvider}/${brain.currentModel}`
-      return tr('tool_result.system.context', {
+      let content = tr('tool_result.system.context', {
         time: now,
         cycles: state.cycle_count,
         model,
         messages: shortTerm.all().length,
       })
+      // The budget section appears once the ContextBudgetMonitor has taken a sample.
+      const budget = shortTerm.contextBudget
+      if (budget) {
+        content += `\n\n${tr('tool_result.system.context_budget', {
+          authored: budget.model_authored_tokens,
+          window: budget.window_tokens,
+          percent: (budget.ratio * 100).toFixed(1),
+          model_pins: budget.model_pin_tokens,
+          thinking: budget.thinking_tokens,
+        })}`
+      }
+      return content
     },
   }
 
@@ -312,12 +342,13 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       description: '读取指定名称的 Skill 完整正文。',
       parameters: {
         type: 'object',
-        properties: { name: { type: 'string', description: 'Skill 名称' } },
-        required: ['name'],
+        properties: { skill_name: { type: 'string', description: 'Skill 名称' } },
+        required: ['skill_name'],
       },
     },
     async execute(args) {
-      const name = String(args['name'] ?? '').trim()
+      // `name` stays accepted for callers that used it before the parameter was renamed.
+      const name = String(args['skill_name'] ?? args['name'] ?? '').trim()
       if (!skills) throw new Error(`Skill loader not configured`)
       const asset = skills.get(name) ?? skills.loadAll().find((s) => s.name === name)
       if (!asset) {
