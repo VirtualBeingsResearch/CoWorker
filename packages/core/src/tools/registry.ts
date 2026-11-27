@@ -25,19 +25,29 @@ export interface ToolExecutionResult {
   content: string
   content_blocks?: ContentBlock[]
   is_error: boolean
+  /** Memories a tool brought into the conversation, so they are not recalled again. */
+  recalled_memory_ids?: string[]
 }
 
 export interface ToolContext {
   signal?: AbortSignal
 }
 
-/**
- * What a tool returns. A string is always a success; an object may flag
- * `is_error: true` to return content (for example the partial output of a timed-out
- * job) as an error result without throwing it away.
- */
-export type ToolExecuteOutput =
-  string | { content: string; content_blocks?: ContentBlock[]; is_error?: boolean }
+/** Structured output of a tool; a string is the shorthand for `{ content }`. */
+export interface ToolOutputObject {
+  content: string
+  content_blocks?: ContentBlock[]
+  /**
+   * `true` returns the content as an error result, for example the partial
+   * output of a timed-out job, instead of throwing it away.
+   */
+  is_error?: boolean
+  /** Memories the tool surfaced or stored; the loop records them on the tool message. */
+  recalled_memory_ids?: string[]
+}
+
+/** What a tool returns. */
+export type ToolExecuteOutput = string | ToolOutputObject
 
 export interface Tool {
   readonly definition: ToolDefinition
@@ -181,6 +191,9 @@ export class ToolRegistry {
         content: output.content,
         ...(output.content_blocks ? { content_blocks: output.content_blocks } : {}),
         is_error: output.is_error === true,
+        ...(output.recalled_memory_ids && output.recalled_memory_ids.length > 0
+          ? { recalled_memory_ids: output.recalled_memory_ids }
+          : {}),
       }
     } catch (err) {
       if (err instanceof RestartRequestedError) {
