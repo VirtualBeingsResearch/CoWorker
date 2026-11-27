@@ -74,21 +74,21 @@ Agent Git、搜索、浏览器和集成任务仍可能访问网络。
 先停止 Coworker，避免清理时仍有文件写入。在源码仓库中可以先查看 `data/` 的范围：
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 重置运行数据时按先备份再删除的顺序进行：
 
 ```bash
-uv run python scripts/cleanup.py backup-delete
+pnpm run cleanup -- backup-delete
 ```
 
-`cleanup.py` 只处理 `data/` 中的运行时文件，并保留 `data/_backups/`；因此
+`scripts/cleanup.ts` 只处理 `data/` 中的运行时文件，并保留 `data/_backups/`；因此
 `backup-delete` 不是彻底擦除。它也不会删除 `.env`、`providers.json`、`.coworker/`、
 `credentials/`、桌面应用数据或 Docker 卷。完整移除因此意味着逐项处理这些位置及
 `data/_backups/`，并在删除前确认不再需要恢复。容器删除不会移除绑定目录和命名卷。
 
-Relay数据不在 `cleanup.py` 范围内。删除前先用 `coworker-relay backup` 创建一致快照；撤销单个
+Relay数据不在 `scripts/cleanup.ts` 范围内。删除前先用 `coworker-relay backup` 创建一致快照；撤销单个
 实例使用 `coworker-relay instance revoke`，它会级联清理实例公钥、认证 epoch、配对和
 失败/封禁状态。完整退役还需移除 Relay部署目录中的 `.env`、签名密钥、备份文件和独立 Docker卷。
 

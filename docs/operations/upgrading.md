@@ -103,16 +103,17 @@ git branch --show-current
 git remote -v
 ```
 
-确认要集成的上游后，使用普通 Git 工作流获取并审阅更新。依赖锁发生变化时运行：
+确认要集成的上游后，使用普通 Git 工作流获取并审阅更新。依赖或构建发生变化时运行：
 
 ```bash
-uv sync --frozen
-uv run playwright install chromium
-uv run coworker --check
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm run check
 ```
 
-`--check` 只验证启动环境，不进入持续 Agent 循环。验证通过后再正常启动
-`uv run coworker`，并检查 `/status` 和管理后台诊断。
+`pnpm run check`（等价于 `node packages/server/dist/cli.js --check`）只验证启动环境，不进入持续 Agent 循环。验证通过后再正常启动
+`pnpm start`（或 `node packages/server/dist/cli.js`），并检查 `/status` 和管理后台诊断。
 
 ## 直接 Docker 升级
 
@@ -176,7 +177,7 @@ docker compose up --no-build -d
 docker compose ps
 ```
 
-如果 checkout 包含尚未进入所用发布镜像的 `pyproject.toml`、`uv.lock` 或系统依赖修改，
+如果 checkout 包含尚未进入所用发布镜像的 `package.json`、`pnpm-lock.yaml`、`pyproject.toml`、`uv.lock` 或系统依赖修改，
 需要执行 `docker compose build` 和 `docker compose up -d`，而不是继续复用旧执行环境。
 `coworker-state` 和 `coworker-models` 是独立卷；更新或重建容器不会自动迁移、备份或
 删除它们。
@@ -184,7 +185,7 @@ docker compose ps
 ### 迁移 checkout 中现有的 `data/`
 
 Compose 入口脚本只会将不存在或空的 `/app/data` 替换为状态卷链接。如果你曾在
-同一 checkout 中通过 `uv run coworker` 运行，`data/` 可能已非空；此时启动会拒绝覆盖，
+同一 checkout 中直接通过 `pnpm start` 从源码启动并运行，`data/` 可能已非空；此时启动会拒绝覆盖，
 而不是静默丢失数据。
 
 停止源码进程，将原目录移到 checkout 之外的受保护位置，再在 Compose 创建的

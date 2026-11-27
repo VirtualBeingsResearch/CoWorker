@@ -11,9 +11,9 @@
 
 | 方式 | 适合 | 主要要求 |
 |---|---|---|
-| 直接运行 Docker 镜像 | 最快完成首次体验 | Docker；镜像已包含源码与运行依赖 |
-| 源码运行 | 开发和修改代码 | Python 3.13+、uv；浏览器工具需要 Chromium |
-| Docker Compose + 当前 checkout | 在镜像执行环境中运行本地源码 | Docker；需要先克隆仓库 |
+| 直接运行 Docker 镜像 | 最快完成首次体验 | Docker；镜像已内置源码、Node.js 24、Chroma 与运行依赖 |
+| 源码运行 | 开发和修改代码 | Node.js 24+、pnpm 10.19+；浏览器工具需要 Chromium |
+| Docker Compose + 当前 checkout | 在镜像执行环境中运行本地源码 | Docker；需要先克隆仓库并构建或使用内置卷 |
 | Desktop | 本机协作工作台 | 仍需先有独立运行的 Coworker 服务 |
 
 完整操作系统、CPU 架构、Desktop 制品和协议说明见
@@ -22,8 +22,8 @@
 Coworker Desktop 不是 Coworker 服务的安装器。它连接已经运行的实例，并把 Local、Codex
 和 Claude Code 会话接入 Coworker。
 
-Intel macOS 无法安装当前 PyTorch wheel，Coworker 服务在该平台通过
-[Dev Container](../development/development.md#dev-container) 或 Docker 路径运行；
+容器镜像已内置 `mem0`/Chroma 与 Linux CPU PyTorch 栈；若本机源码环境需在 Intel macOS 等不提供 PyTorch wheel 的平台启用本地离线向量记忆，请通过
+[Dev Container](../development/development.md#dev-container) 或 Docker 运行。
 Desktop 本身仍可使用与 Intel macOS 匹配的安装包。
 
 ## 2. 启动 Coworker
@@ -39,7 +39,7 @@ docker run --name coworker \
   ghcr.io/virtualbeingsresearch/coworker:offline
 ```
 
-不需要克隆仓库。镜像已经包含 Coworker 源码、Python 环境、Chromium、FFmpeg 和
+不需要克隆仓库。镜像已经包含构建好的 CoWorker TypeScript 运行时、Node.js 24、内置 Chroma、Chromium、FFmpeg 和
 embedding 模型，Docker 会自动为 Git 工作区、运行状态和模型缓存创建数据卷。命令会留在
 前台显示管理员令牌与日志，按 `Ctrl+C` 停止后可用 `docker start -a coworker` 再次启动
 同一个容器。在记录卷名或完成备份前，工作区、运行状态和模型缓存只存在于这个容器挂载的
@@ -53,12 +53,13 @@ embedding 模型，Docker 会自动为 Git 工作区、运行状态和模型缓�
 ```bash
 git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
-uv sync
-uv run playwright install chromium
-uv run coworker
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm start
 ```
 
-也可以使用 `uv run python -m coworker`。首次体验不需要预先创建 `.env`。
+需要 **Node.js 24+** 与 **pnpm 10.19+**；首次体验不需要预先创建 `.env`。本机源码运行默认使用 `file` 记忆后端，如需本地离线 Chroma 向量记忆请自行安装 Chroma（如 `uv sync --extra chroma` 或配置 `COWORKER_CHROMA_URL`）。
 
 ### 在镜像执行环境中运行当前 checkout
 
@@ -68,9 +69,8 @@ cd CoWorker
 docker compose up --pull always --no-build
 ```
 
-发布镜像提供 Linux、Python、Chromium、FFmpeg 和预置 embedding 模型，当前 checkout
-直接挂载到 `/app`，同时作为实际运行的源码和 Agent 工作区。这样不需要在本机安装 Python
-依赖，也不需要为首次运行构建镜像。运行状态和模型缓存保存在独立命名卷中；源码修改后重启
+发布镜像提供 Linux、Node.js 24、内置 Chroma、Chromium、FFmpeg 和预置 embedding 模型，当前 checkout
+直接挂载到 `/app`，同时作为工作区与服务目录（宿主机需先运行 `pnpm install && pnpm run build`，或改用 `COWORKER_WORKSPACE_SOURCE=coworker-workspace`）。运行状态和模型缓存保存在独立命名卷中；源码修改后重启
 容器即可，依赖或锁文件变化时再参考[开发指南](../development/development.md#使用-offline-镜像开发)
 重建执行环境。
 

@@ -124,8 +124,9 @@ as codes.
 | Variable | Default | Description |
 |---|---|---|
 | `MEMORY__DB_PATH` | `data/memory` | Coworker memory data directory (short-term snapshots, state files, and the default mem0 backend data) |
-| `MEMORY__BACKEND` | `mem0` (when `MEMORY_DEFAULT_BACKEND` is unset) | Long-term memory backend: `mem0` (default) or `file` (minimal file-backed backend with a token inverted index). `mem0` requires the optional dependencies installed (`uv sync --extra mem0`); `file` works with a plain install. To keep `mem0`, keep passing `--extra mem0` on subsequent `uv sync` / `uv run --sync`, otherwise the extra is pruned from the environment |
-| `MEMORY_DEFAULT_BACKEND` | `mem0` | Default memory backend (`mem0` or `file`) used when `MEMORY__BACKEND` is not explicitly set. Intended for slim images such as `lite-offline` to change the default at build time, so they can default to the `file` backend that needs no optional dependency; an explicitly configured `MEMORY__BACKEND` always wins |
+| `MEMORY__BACKEND` | `mem0` in container, `file` locally | Long-term memory backend: `file` (local default, minimal file store with token inverted index) or `mem0` (semantic vector memory backed by Chroma). Container images (`WITH_MEM0=true`) set `MEMORY_DEFAULT_BACKEND=mem0` with bundled Chroma; local host users wanting offline vector memory install Chroma themselves (e.g. `uv sync --extra chroma` or configure `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL`) |
+| `MEMORY_DEFAULT_BACKEND` | `file` locally when unset; `mem0` in container | Default memory backend (`mem0` or `file`) used when `MEMORY__BACKEND` is not explicitly set. Standard containers set `mem0`, while `lite-offline` sets `file`; explicit `MEMORY__BACKEND` (or configured `COWORKER_CHROMA_URL`) takes precedence |
+| `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL` | Unset (auto-spawns managed local Chroma) | Optional external Chroma HTTP endpoint (e.g. `http://127.0.0.1:8001`); when unset with `MEMORY__BACKEND=mem0`, Coworker spawns a local `chroma` process (`COWORKER_CHROMA_BIN` overrides the binary path) |
 | `MEMORY__SHORT_TERM_MAX_TOKENS` | `120000` | Triggers one short-term-memory compression pass after the latest complete model input reaches this budget; temporary overshoot is allowed |
 | `MEMORY__COMPRESS_RATIO` | `0.30` | Fraction of the oldest primary-message tokens processed by each compression pass; shared by tree and legacy modes |
 | `MEMORY__TREE_ENABLED` | `true` | Enable the multiresolution memory tree; disabling it restores the legacy single-anchor compression behavior |
@@ -349,7 +350,7 @@ and `opencode-go`. `openai_compatible` is a generic OpenAI-compatible type with 
 catalog; declare its models through `model_capabilities`. The recommended catalog contains models
 that the corresponding provider statically marks as tool-capable. The exact list changes with the
 source; use the first-run wizard and the provider implementations under
-[`src/coworker/brain/`](../../src/coworker/brain/) as the source of truth.
+[`packages/core/src/`](../../packages/core/src/) as the source of truth.
 First-run setup can accept a model outside the catalog after the administrator declares whether it
 supports tools, images, and video on this connection. No potentially billable online probe is
 performed, and a main model must be declared tool-capable. These declarations remain editable

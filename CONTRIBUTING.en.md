@@ -11,35 +11,37 @@ For security issues, follow [SECURITY.en.md](SECURITY.en.md) instead of opening 
 
 Requirements:
 
-- Python 3.13+
-- [uv](https://docs.astral.sh/uv/)
-- Node.js 22.12+ for web changes; Node.js ^24.15 or ≥26 for desktop changes (CI and the Dev Container use Node 24)
+- Node.js 24+ (CI and Dev Container use Node 24; runtime `node:sqlite` requires Node ≥ 24)
+- [pnpm](https://pnpm.io/) 10.19+ (`corepack enable` or `npm install -g pnpm@10.19.0`)
 - Stable Rust for bridge or Tauri changes
 - Go 1.27.4+ for Relay changes
+- Optional: Python 3.13+ and [uv](https://docs.astral.sh/uv/) if running local offline Chroma (`uv sync --extra chroma`) or editing container dependencies
 
-Install the Python workspace and development dependencies:
+Install the TypeScript monorepo dependencies and build packages:
 
 ```bash
-uv sync --dev
+pnpm install --frozen-lockfile
+pnpm run build
 ```
 
-When developing against the default `mem0` memory backend, additionally install its
-optional dependencies:
+When running locally against `mem0` + local offline Chroma vector memory instead of the default `file` backend, install Chroma yourself (container images bundle Chroma automatically when `WITH_MEM0=true`):
 
 ```bash
-uv sync --dev --extra mem0
+# Option A: install into a project venv via uv
+uv sync --extra chroma
+# Option B: install chromadb CLI separately or set COWORKER_CHROMA_URL
 ```
 
 Install Chromium once if you work on the browser tool or run browser integration tests:
 
 ```bash
-uv run playwright install chromium
+pnpm exec playwright install chromium
 ```
 
-On Debian or Ubuntu, use `uv run playwright install --with-deps chromium` when the required system
+On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` when the required system
 libraries are not already installed.
 
-Install only the frontend dependencies needed for your change:
+Install only the additional frontend dependencies needed for your change:
 
 ```bash
 npm ci --prefix web
@@ -54,11 +56,15 @@ runtime data directories. Use the checked-in `*.example` files for shareable con
 Run the checks relevant to the files you changed. Pull requests run all of these in CI.
 
 ```bash
-# Python
-uv run --frozen python scripts/check_version.py
-uv run --frozen ruff check src tests scripts
-uv run --frozen mypy src
-uv run --frozen pytest
+# TypeScript runtime & scripts
+pnpm run version:check
+pnpm run build
+pnpm run typecheck
+pnpm test
+pnpm run conformance
+
+# Container Python dependency lockfile (when pyproject.toml changes)
+uv lock --check
 
 # Rust
 cargo fmt --all -- --check
@@ -66,7 +72,7 @@ cargo test --workspace --locked
 
 # Web applications
 npm --prefix web run build
-git status --short -- src/coworker/web
+git status --short -- packages/server/public
 npm --prefix apps/coworker-desktop/desktop test
 npm --prefix apps/coworker-desktop/desktop run build
 ```
@@ -79,9 +85,10 @@ npm --prefix apps/coworker-desktop/desktop run build
 - Paired pages under `docs/` use `<name>.md` for Chinese and `<name>.en.md` for English. Root
   `CONTRIBUTING.md` and `SECURITY.md` use the same convention with `.en.md` companions. Update
   both versions together, keeping commands, configuration names, and product terms consistent.
-- Python runtime translations live in domain TOML catalogs under
-  `src/coworker/i18n/catalogs/<locale>/`. Keep semantic keys and `{{placeholder}}` sets identical
+- Runtime translations live in domain TOML catalogs under
+  `packages/i18n/catalogs/<locale>/`. Keep semantic keys and `{{placeholder}}` sets identical
   across every locale; never translate protocol names, IDs, enum values, or user/third-party text.
+  Rebuild `@coworker/i18n` (`pnpm run build`) and run `pnpm test packages/i18n/test/i18n.test.ts`.
 - Localized user assets use companion files (`SKILL.en.md`, `PALACE.en.md`, or `MODE.en.md`).
   Only the documented prose fields may differ; stable metadata remains in the original file.
 - Identity prose and `data/thinking.md` are model-authored runtime state and never use localized

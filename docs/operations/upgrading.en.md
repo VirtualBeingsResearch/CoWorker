@@ -103,7 +103,7 @@ test, data migration, or external service works; backup, diff review, and releva
 outside its coverage.
 
 If Coworker is wrapped by a process manager that does not support process replacement, or the
-upgrade changes the container image, system dependencies, launch command, or Python environment,
+upgrade changes the container image, system dependencies, launch command, or Node.js/Chroma runtime environment,
 the host or orchestrator must perform that outer upgrade. `restart_self` can restart only the
 current runtime environment.
 
@@ -117,16 +117,17 @@ git branch --show-current
 git remote -v
 ```
 
-Fetch and review the intended upstream through your normal Git workflow. When the lock file changes:
+Fetch and review the intended upstream through your normal Git workflow. When dependencies or source change:
 
 ```bash
-uv sync --frozen
-uv run playwright install chromium
-uv run coworker --check
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm run check
 ```
 
-`--check` validates the startup environment without entering the persistent Agent loop. After it
-passes, start with `uv run coworker`, then inspect `/status` and management diagnostics.
+`pnpm run check` (`node packages/server/dist/cli.js --check`) validates the startup environment without entering the persistent Agent loop. After it
+passes, start with `pnpm start` (`node packages/server/dist/cli.js`), then inspect `/status` and management diagnostics.
 
 ## Upgrade a direct Docker run
 
@@ -195,7 +196,7 @@ docker compose up --no-build -d
 docker compose ps
 ```
 
-If the checkout contains `pyproject.toml`, `uv.lock`, or image-level system dependency changes not
+If the checkout contains `package.json`, `pnpm-lock.yaml`, `pyproject.toml`, `uv.lock`, or image-level system dependency changes not
 included in the selected published image, run `docker compose build` and `docker compose up -d`
 instead of reusing the old execution environment.
 `coworker-state` and `coworker-models` are separate volumes. Replacing a container does not
@@ -204,7 +205,7 @@ migrate, back up, or delete them.
 ### Migrate an existing checkout data directory
 
 The Compose entrypoint replaces `/app/data` with a state-volume link only when that path is absent
-or empty. If you previously ran `uv run coworker` in the same checkout, `data/` may be non-empty.
+or empty. If you previously ran a local checkout directly from source via `pnpm start`, `data/` may be non-empty.
 Startup then refuses to overwrite it instead of silently losing data.
 
 Stop the source process, move the original directory to a protected location outside the
@@ -251,7 +252,7 @@ notes about specific legacy formats.
 
 ## Component compatibility
 
-- Go Relay, Python Coworker, and Rust Desktop use Relay protocol version `1`. Protocol or key
+- Go Relay, Coworker, and Rust Desktop use Relay protocol version `1`. Protocol or key
   derivation changes require upgrading them together; see [Relay v1 Protocol](relay-protocol.en.md).
 - Desktop negotiates a protocol version with Coworker. An old client may continue to work locally
   while being unable to connect to an incompatible Coworker or Relay.

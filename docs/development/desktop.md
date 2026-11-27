@@ -108,7 +108,7 @@ Bridge 会同时输出控制台日志和文件日志。默认控制台和文件�
 2. 先启动 Coworker，再启动 Bridge：
 
 ```bash
-uv run coworker
+pnpm start
 cargo run --bin coworker-desktop
 ```
 
@@ -122,19 +122,19 @@ Tauri 桌面版位于 `apps/coworker-desktop/desktop`，Rust 入口位于 `apps/
 
 ## 产品版本管理
 
-仓库使用根目录 `VERSION` 作为唯一产品版本源。Coworker Python 包、Rust workspace、Coworker Desktop、Web 包和 Tauri 配置都必须与它保持一致。
+仓库使用根目录 `VERSION` 作为唯一产品版本源。TypeScript workspace 包、`pyproject.toml`、Rust workspace、Coworker Desktop、Web 包和 Tauri 配置都必须与它保持一致。
 
 ```bash
 # 更新版本、同步各 manifest/package-lock 顶层版本，并自动补充 changelog
-uv run python scripts/bump_version.py 0.2.0
+pnpm run version:bump -- 0.2.0
 
 # CI 同款校验；tag 构建时会额外校验 vX.Y.Z 与 VERSION 一致
-uv run python scripts/check_version.py
+pnpm run version:check
 ```
 
-`bump_version.py` 会优先使用最近的 `vX.Y.Z` tag 之后的提交补充 `CHANGELOG.md`；迁移期间也会识别历史 `coworker-desktop-vX.Y.Z` tag。没有 release tag 时，退回到上一次修改 `VERSION` 的提交之后。通用 `## Unreleased` 中的人工内容会移动到目标版本的 `## X.Y.Z - Unreleased` 章节，顶部保留一个空的 `## Unreleased` 供后续开发继续填写；已有目标版本的人工内容不会被覆盖。提交主题除 merge 与版本发布噪声外不再做内部类别过滤。
+`bump_version.ts` 会优先使用最近的 `vX.Y.Z` tag 之后的提交补充 `CHANGELOG.md`；迁移期间也会识别历史 `coworker-desktop-vX.Y.Z` tag。没有 release tag 时，退回到上一次修改 `VERSION` 的提交之后。通用 `## Unreleased` 中的人工内容会移动到目标版本的 `## X.Y.Z - Unreleased` 章节，顶部保留一个空的 `## Unreleased` 供后续开发继续填写；已有目标版本的人工内容不会被覆盖。提交主题除 merge 与版本发布噪声外不再做内部类别过滤。
 
-推荐从 Actions 手动运行 `.github/workflows/prepare-release.yml` 中的 `Prepare CoWorker Release`，从默认分支输入不带 `v` 的版本号。流程会运行 `bump_version.py`、版本校验、lint 和相关测试，只允许脚本修改预期的版本与 changelog 文件，然后创建 `chore/release-vX.Y.Z` 分支和版本准备 PR。
+推荐从 Actions 手动运行 `.github/workflows/prepare-release.yml` 中的 `Prepare CoWorker Release`，从默认分支输入不带 `v` 的版本号。流程会运行 `bump_version.ts`、版本校验、构建与类型检查和相关测试，只允许脚本修改预期的版本与 changelog 文件，然后创建 `chore/release-vX.Y.Z` 分支和版本准备 PR。
 
 运行前，在仓库 Actions secrets 中配置 `RELEASE_PR_TOKEN`。建议使用仅授予该仓库权限的 GitHub App installation token 或 fine-grained PAT，并至少授予 **Pull requests: write**；该令牌仅用于创建版本准备 PR，不用于推送版本分支。这样流程不依赖仓库级的“允许 GitHub Actions 创建和批准 pull request”设置。审核并合并该 PR 后，从默认分支运行 `Build CoWorker Release Draft`，输入对应的 `vX.Y.Z` tag。
 
@@ -227,7 +227,7 @@ workflow 时可以关闭 `notarize_macos`，用于先验证证书导入和签名
 ## 桌面自动更新发布
 
 桌面端使用 Tauri v2 updater。更新签名不能关闭，因此需要先生成 updater key pair。仓库里的
-`tauri.conf.json` 保留占位公钥；release workflow 会在构建前用 `scripts/configure_tauri_updater.py`
+`tauri.conf.json` 保留占位公钥；release workflow 会在构建前用 `scripts/configure_tauri_updater.ts`
 把真实公钥和 Coworker 更新 endpoint 注入配置。私钥只放到 CI secret。
 
 ```bash

@@ -108,7 +108,7 @@ When a Codex turn ends with status `interrupted`, the bridge starts one continua
 2. Start Coworker first, then start the bridge:
 
 ```bash
-uv run coworker
+pnpm start
 cargo run --bin coworker-desktop
 ```
 
@@ -122,19 +122,19 @@ Desktop settings provide two independent switches: “Launch CoWorker when you s
 
 ## Product version management
 
-The root `VERSION` file is the single source of truth for the product version. The Coworker Python package, Rust workspace, Coworker Desktop, web packages, and Tauri configuration must all match it.
+The root `VERSION` file is the single source of truth for the product version. The TypeScript workspace packages, `pyproject.toml`, Rust workspace, Coworker Desktop, web packages, and Tauri configuration must all match it.
 
 ```bash
 # Update VERSION and manifests/package-lock top-level versions, then add changelog entries
-uv run python scripts/bump_version.py 0.2.0
+pnpm run version:bump -- 0.2.0
 
 # Run the same check as CI; tag builds also verify vX.Y.Z against VERSION
-uv run python scripts/check_version.py
+pnpm run version:check
 ```
 
-`bump_version.py` first collects commits after the most recent `vX.Y.Z` tag for `CHANGELOG.md`; during the migration it also recognizes historical `coworker-desktop-vX.Y.Z` tags. If no release tag exists, it falls back to commits after the last change to `VERSION`. Manually written content under a generic `## Unreleased` heading is moved into the target `## X.Y.Z - Unreleased` section, while an empty generic `## Unreleased` section remains at the top for future changes. Existing manual content for the target version is not overwritten. Commit subjects are no longer filtered by internal category; only merges and release-preparation noise are omitted.
+`bump_version.ts` first collects commits after the most recent `vX.Y.Z` tag for `CHANGELOG.md`; during the migration it also recognizes historical `coworker-desktop-vX.Y.Z` tags. If no release tag exists, it falls back to commits after the last change to `VERSION`. Manually written content under a generic `## Unreleased` heading is moved into the target `## X.Y.Z - Unreleased` section, while an empty generic `## Unreleased` section remains at the top for future changes. Existing manual content for the target version is not overwritten. Commit subjects are no longer filtered by internal category; only merges and release-preparation noise are omitted.
 
-The recommended preparation path is to run `Prepare CoWorker Release` from `.github/workflows/prepare-release.yml` on the default branch and enter a version without the `v` prefix. It runs `bump_version.py`, version checks, lint, and focused tests; restricts generated changes to the expected version and changelog files; and opens a `chore/release-vX.Y.Z` pull request.
+The recommended preparation path is to run `Prepare CoWorker Release` from `.github/workflows/prepare-release.yml` on the default branch and enter a version without the `v` prefix. It runs `bump_version.ts`, version checks, build/typecheck, and focused tests; restricts generated changes to the expected version and changelog files; and opens a `chore/release-vX.Y.Z` pull request.
 
 Before running it, configure `RELEASE_PR_TOKEN` in the repository's Actions secrets. Use a GitHub App installation token or fine-grained PAT scoped only to this repository, with at least **Pull requests: write**. The token is used only to create the release-preparation PR, not to push its branch. This removes the dependency on the repository-wide "Allow GitHub Actions to create and approve pull requests" setting. Review and merge that PR, then run `Build CoWorker Release Draft` from the default branch with the corresponding `vX.Y.Z` tag.
 
@@ -224,7 +224,7 @@ Without Apple secrets, the macOS job still produces an unsigned dmg, which is us
 
 ## Desktop automatic-update releases
 
-The desktop application uses the Tauri v2 updater. Update signing cannot be disabled, so generate an updater key pair first. The checked-in `tauri.conf.json` contains a placeholder public key. Before a release build, the workflow uses `scripts/configure_tauri_updater.py` to inject the real public key and Coworker update endpoint. Keep the private key only in CI secrets.
+The desktop application uses the Tauri v2 updater. Update signing cannot be disabled, so generate an updater key pair first. The checked-in `tauri.conf.json` contains a placeholder public key. Before a release build, the workflow uses `scripts/configure_tauri_updater.ts` to inject the real public key and Coworker update endpoint. Keep the private key only in CI secrets.
 
 ```bash
 cd apps/coworker-desktop/desktop

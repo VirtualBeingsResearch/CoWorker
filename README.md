@@ -150,7 +150,7 @@ docker run --name coworker \
   ghcr.io/virtualbeingsresearch/coworker:offline
 ```
 
-镜像已经包含 Coworker 源码、Python 环境、Chromium、FFmpeg 和 embedding 模型，Docker
+镜像已经包含构建好的 CoWorker TypeScript 运行时、Node.js 24、built-in Chroma、Chromium、FFmpeg 和 embedding 模型，Docker
 会自动为工作区、运行状态和模型缓存创建数据卷。命令留在前台显示管理员令牌与日志；按
 `Ctrl+C` 停止后，可以用 `docker start -a coworker` 再次启动同一个容器。
 
@@ -160,21 +160,21 @@ docker run --name coworker \
 ```bash
 git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
-uv sync
-uv run playwright install chromium
-uv run coworker
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm start
 ```
 
-需要 **Python 3.13+** 和 [uv](https://docs.astral.sh/uv/)。
-`uv run python -m coworker` 与最后一条命令等价；首次运行不需要提前创建 `.env`。
+需要 **Node.js 24+** 和 [pnpm](https://pnpm.io/)（`10.19+`）；首次运行不需要提前创建 `.env`。
 
-默认 `uv sync` 依赖已足够运行 **`file` 记忆后端**。要启用默认配置的 **`mem0` 语义记忆后端**，需安装其可选依赖：
+本机源码运行默认启用轻量的 **`file` 记忆后端**（零额外 Python 运行时依赖）。若本机也希望使用离线向量语义记忆（`mem0` + Chroma），需自行准备 Chroma 服务或可执行程序（容器版默认已内置）：
 
 ```bash
-uv sync --extra mem0
+# 方式一：若本机已有 uv，安装可选 chroma extra 并将 MEMORY__BACKEND 设为 mem0
+uv sync --extra chroma
+# 方式二：连接外部 Chroma 服务（COWORKER_CHROMA_URL=http://127.0.0.1:8001）
 ```
-
-使用 `mem0` 时，后续每次同步也要带 `--extra mem0`（`uv sync --extra mem0` / `uv run --extra mem0` / `uv run --sync --extra mem0`），否则 `uv sync` 会把该 extra 从环境摘除。
 
 </details>
 
@@ -187,9 +187,8 @@ cd CoWorker
 docker compose up --pull always --no-build
 ```
 
-这里由发布镜像提供 Linux、Python 和浏览器等执行环境，当前 checkout 则直接挂载到
-`/app`，同时作为实际运行的源码与 Agent 工作区，不需要在本机安装 Python 依赖或现场
-构建镜像。运行状态和模型缓存仍保存在独立命名卷中。
+这里由发布镜像提供 Linux、Node.js 24、内置 Chroma 和浏览器等执行环境，当前 checkout 则直接挂载到
+`/app`，同时作为实际运行的工作区与服务目录；若本机挂载覆盖镜像 `/app`，需先在宿主机执行 `pnpm install && pnpm run build`（或设置 `COWORKER_WORKSPACE_SOURCE=coworker-workspace` 使用镜像内置命名卷）。运行状态和模型缓存仍保存在独立命名卷中。
 
 </details>
 
@@ -199,15 +198,15 @@ docker compose up --pull always --no-build
 
 > [!TIP]
 > 另提供更精简的 `lite-offline` 镜像（`ghcr.io/virtualbeingsresearch/coworker:lite-offline`）：
-> 它不包含 mem0 可选依赖或预置 embedding 模型，默认使用 `file` 记忆后端，适合无需语义检索、
+> 它不包含 `mem0`/Chroma 可选依赖或预置 embedding 模型，默认使用 `file` 记忆后端，适合无需语义检索、
 > 追求更小体积的场景。章节 [配置参考](docs/operations/configuration.md) 中的
 > `MEMORY_DEFAULT_BACKEND` 用于在镜像中变更默认记忆后端。
 
 > [!NOTE]
-> Intel macOS 无法安装当前版本的 PyTorch wheel，服务需通过
+> 容器镜像内置 `mem0`/Chroma 与 Hugging Face 预置模型（`WITH_MEM0=true`）；如部分老平台无法安装 PyTorch wheel，可通过
 > [Dev Container](docs/development/development.md#dev-container) 或 Docker 运行。
 > Debian / Ubuntu 缺少 Chromium 系统库时，改用
-> `uv run playwright install --with-deps chromium`。
+> `pnpm exec playwright install --with-deps chromium`。
 
 ### 2. 完成首次设置
 
@@ -293,8 +292,9 @@ curl -X POST http://127.0.0.1:8000/messages \
 安全问题按 [安全策略](SECURITY.md) 描述的渠道私下报告。
 
 ```bash
-uv sync --dev
-uv run pytest
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm test
 ```
 
 ## 许可证

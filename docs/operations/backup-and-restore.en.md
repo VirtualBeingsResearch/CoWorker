@@ -11,7 +11,7 @@ external components.
 | Mechanism | Scope | Best for |
 |---|---|---|
 | Management emergency backup | One short-term-context snapshot | Summary or full-context recovery after repeated Agent errors |
-| `scripts/cleanup.py` | Files below `data/`, excluding `data/_backups/` | Local runtime snapshots, reset, and restore |
+| `scripts/cleanup.ts` | Files below `data/`, excluding `data/_backups/` | Local runtime snapshots, reset, and restore |
 | Full disaster-recovery backup | Workspace, `data/`, `.coworker/`, configuration, clients, and Relay data | Upgrades, device migration, disk failure, and full recovery |
 
 Neither an emergency backup nor a cleanup snapshot replaces a full instance backup.
@@ -38,13 +38,13 @@ attached to an issue, or placed in a regular shared drive exposes those credenti
 Inspect the scope:
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 Create a timestamped snapshot:
 
 ```bash
-uv run python scripts/cleanup.py backup
+pnpm run cleanup -- backup
 ```
 
 Snapshots are written to `data/_backups/<timestamp>/`. They do not include `.env`,
@@ -53,8 +53,8 @@ Snapshots are written to `data/_backups/<timestamp>/`. They do not include `.env
 Stop Coworker and select the intended snapshot before restoring:
 
 ```bash
-uv run python scripts/cleanup.py restore
-uv run python scripts/cleanup.py restore --from 20260428_123456
+pnpm run cleanup -- restore
+pnpm run cleanup -- restore --from 20260428_123456
 ```
 
 Restore copies snapshot files over files with the same names. It does not remove extra current

@@ -139,7 +139,7 @@ file docs/assets/screenshots/*
 - 中英文标题、步骤、命令和警告成对；
 - 新页面已进入索引；
 - README 锚点在 GitHub 渲染下可达；
-- 没有意外修改生成的 `src/coworker/web/`；
+- 没有意外修改生成的 `packages/server/public/`；
 - 截图编码与扩展名一致，中英文图片的视口和状态匹配；
 - 截图没有敏感信息，伪造数据也不会被误认为真实账号或密钥。
 

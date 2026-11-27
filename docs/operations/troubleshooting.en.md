@@ -33,28 +33,28 @@ QR-code content, complete message bodies, or unreviewed configuration exports.
 Check:
 
 ```bash
-uv --version
-python3 --version
-uv run python scripts/check_version.py
+node --version
+pnpm --version
+pnpm run version:check
 ```
 
-- the Python version satisfies the project requirement;
-- dependencies come from the current checkout's lock file;
+- the Node.js version satisfies the project requirement (≥ 24.0.0) and pnpm is 10.19+;
+- dependencies match the current checkout's lock file and `pnpm run build` has succeeded;
 - one working directory runs a single Coworker process at a time;
 - `data/` is writable and the disk is not full;
 - no other process occupies port `8000`;
-- Intel macOS runs the Python service through the Dev Container or Docker.
+- if running `mem0`/PyTorch embedding preload on platforms without wheel support (such as Intel macOS), use the Dev Container or Docker.
 
 If only browser tools fail while the Agent starts, install Chromium:
 
 ```bash
-uv run playwright install chromium
+pnpm exec playwright install chromium
 ```
 
 On Debian or Ubuntu with missing system libraries:
 
 ```bash
-uv run playwright install --with-deps chromium
+pnpm exec playwright install --with-deps chromium
 ```
 
 Memory and identity data are unrelated to a browser dependency failure.
@@ -218,20 +218,20 @@ automatically; that is part of the security boundary.
   startup initializer from cloning a workspace from a Git remote, but it is not a network sandbox.
   Model services and user-authorized Agent network tools may still connect.
 - The preloaded embedding model must match runtime configuration.
-- The dependency environment does not pick up changes to `pyproject.toml` or
+- The dependency environment does not pick up changes to `package.json`, `pnpm-lock.yaml`, `pyproject.toml`, or
   `uv.lock` automatically; a rebuild is required.
-- In mounted-checkout mode, the host and Agent see the same Git workspace.
+- In mounted-checkout mode, the host and Agent see the same Git workspace; run `pnpm run build` on the host after editing TS source.
 
 Inspect the data scope:
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 To back up and then remove runtime data:
 
 ```bash
-uv run python scripts/cleanup.py backup-delete
+pnpm run cleanup -- backup-delete
 ```
 
 `backup-delete` covers only `data/`, preserves `data/_backups/`, and does not

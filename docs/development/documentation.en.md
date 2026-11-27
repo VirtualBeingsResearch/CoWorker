@@ -155,7 +155,7 @@ Also review manually:
 - paired pages align in headings, steps, commands, and warnings;
 - new pages appear in indexes;
 - README anchors work in GitHub rendering;
-- generated `src/coworker/web/` did not change accidentally;
+- generated `packages/server/public/` did not change accidentally;
 - screenshot encoding matches the extension, and bilingual images use matching viewports and
   states;
 - screenshots contain no sensitive data, and synthetic content cannot be mistaken for a real

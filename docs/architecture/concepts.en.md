@@ -27,7 +27,7 @@ an existing system prompt or cache. Background model tasks inherit and retain th
 when they are created. It also drives weekday names, message-source labels, IP geolocation request
 language, and the browser's default locale, while time zones and ISO date formats remain unchanged.
 
-Built-in text lives under `src/coworker/i18n/catalogs/<locale>/` in domain-specific TOML catalogs,
+Built-in text lives under `packages/i18n/catalogs/<locale>/` in domain-specific TOML catalogs,
 using semantic keys and `{{variable}}` placeholders. Startup and tests strictly require identical
 keys, non-empty values, and placeholder sets across locales. An unknown locale or incomplete
 built-in catalog fails closed, so a missing key never leaks to a model. Tool names, parameter names,
@@ -83,25 +83,22 @@ coworker/
 ├── .coworker/skills/        # Skill knowledge base
 ├── .coworker/palaces/       # Memory palaces (domain orientation cards)
 ├── examples/                # API and WebSocket examples
-├── scripts/                 # Utility scripts
-├── src/coworker/
-│   ├── agent/               # Main loop, inbox watcher, interaction logs
-│   ├── api/                 # FastAPI REST API + WebSocket
-│   ├── brain/               # Multi-provider LLM abstraction
-│   ├── core/                # Configuration, types, exceptions
-│   ├── identity/            # Identity loading
-│   ├── memory/              # Short-term memory, long-term memory, vector embeddings
-│   ├── palaces/             # Memory-palace scanning and loading
-│   ├── persona/             # Optional Person sub-mechanism: people, address bindings, cards
-│   ├── prompts/             # System prompt construction
-│   ├── skills/              # Skill-file scanning and loading
-│   ├── tools/               # Tool implementations and registration
-│   └── web_search/          # Web search backends
-├── tests/                   # Unit tests
+├── scripts/                 # TypeScript maintenance and release scripts
+├── packages/
+│   ├── contracts/           # Shared types and Zod schemas
+│   ├── i18n/                # Domain TOML catalogs (en / zh-CN) and translator
+│   ├── memory/              # Short-term memory, file/Chroma long-term backends, SQLite, indexes
+│   ├── core/                # Agent loop, multi-provider LLM, tools, identity, subconscious
+│   ├── migrate/             # Legacy persistence migration utilities
+│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and Desktop Bridge adapters
+│   ├── conformance/         # TypeScript API/interop conformance harness
+│   └── server/              # Hono HTTP/WS API, admin routes, static SPA bundle, CLI
+├── web/                     # Web admin frontend source (built into packages/server/public/)
+├── apps/                    # Coworker Desktop and Relay (Rust / Go)
 └── data/                    # Runtime data, created or written after startup
     ├── inbox/               # Incoming file messages
     ├── outbox/              # Outgoing file messages
-    ├── memory/              # mem0/ChromaDB persistence + short_term_snapshot.json + persons.json (Person sub-mechanism)
+    ├── memory/              # long_term JSON / ChromaDB persistence + short_term_snapshot.json + persons.json
     ├── identity/            # name.txt, personality.md, and related files
     ├── logs/                # Logs and interactions*.jsonl shards
     └── tasks.json           # File used by the task tools
@@ -120,7 +117,7 @@ The design maps game-style LOD/mipmaps—full detail nearby and progressively co
 - **Time-window recall / unified search**: `query_memory(start=..., end=...)` first uses short-term memory-tree summaries to recall a period; if no summary exists, it falls back to raw logs and generates one. `query_memory(query=...)` searches mem0 long-term memory and returns five results by default. `query_memory(query=..., start=..., end=...)` performs semantic search focused on the specified time window. Inline query output is limited to 3,000 characters. The complete frozen result is written to a temporary Markdown file with a `read_file` path and section line numbers for stable paging and expansion. A call without arguments fails; `query` or both `start` and `end` must be provided.
 - **Manual full compression**: `clear_short_term_memory` compresses every remaining live message in the current `primary` stream into the memory tree. It releases context space without deleting memory and first dispatches any due pre-compression MODE work, including `summarize` for long-term-memory extraction. If a tool is currently running, the final `tool_use` is retained to preserve message structure. The pass runs in a background task while the tool returns immediately; the compressed context applies from the next cycle, and an in-flight pass replies with a retry-later notice instead of starting a duplicate. On success the system pushes a completion notice into the inbox (message count and elapsed time), so the model learns on its next turn that the new context is active.
 - **History backfill** (upgrade migration): Upgrades do not backfill by default; the memory tree starts growing from new compression events. To build a multiscale tree from **existing history**, Coworker reads every `interactions*.jsonl` shard, divides the history by time, summarizes each block into a leaf, and rebuilds the spine through cascading merges. `MEMORY__TREE_BACKFILL_MAX_LEAVES` caps the number of generated leaves. Two methods are available:
-  - **Offline** (while the process is stopped): `uv run python -m coworker --backfill-tree` rebuilds the tree, writes the snapshot, and exits.
+  - **Offline** (while the process is stopped): `node packages/server/dist/cli.js --backfill-tree` (or `pnpm start -- --backfill-tree`) rebuilds the tree, writes the snapshot, and exits.
   - **Online** (while running): `POST /backfill_tree`, optionally with `{"max_leaves": 64}`. This operator-triggered operation has no model-token cost. It rebuilds asynchronously in the background, logs progress for each block, and exposes progress through `GET /backfill_tree` as `{running, done, total}`. On completion it logs the result and pushes a system message to the inbox; duplicate triggers return 409. A temporary-tree build followed by atomic replacement under the compression lock keeps the live tree untouched during construction and preserves nodes compressed while the backfill was running. Running the offline CLI while the process is active makes both contend for the snapshot file.
 - **Fallback**: Set `MEMORY__TREE_ENABLED=false` to restore the legacy single compressed-summary anchor.
 
@@ -128,7 +125,7 @@ The design maps game-style LOD/mipmaps—full detail nearby and progressively co
 
 **Context budget reminder**: The memory spine has a structural cap (`MEMORY__TREE_SPINE_CAP_FRACTION`) and pins have 5k/15k write gates, but the model-authored `data/thinking.md` has no cap and nothing tells the model how much of the window it is using. After **every context rebuild** (the first cycle after startup, and the first cycle after each compression), Coworker measures **only the part the model controls**—model pins + `thinking.md`—as a fraction of `MEMORY__SHORT_TERM_MAX_TOKENS` and compares it with `MEMORY__CONTEXT_BUDGET_WARN_THRESHOLD` (default `0.19`, about 22.8k on a 120k window). That limit leaves 15k for pins and roughly 7.8k for `thinking.md`; pins alone cannot cross it. The spine, system pins, and tool definitions are not model-controlled, so they are not measured here at all. When over the limit it sends the model an inbound system message with the concrete numbers, the actions it can take (trim pins, merge and trim thinking.md), and the location of the internal token-estimate function; one reminder per context. It **only warns and never blocks**: the hard limits remain the spine's Fibonacci carries and the pins' 5k/15k caps. The latest sample is readable through `get_context` and the `context_budget` field of the admin `/memory/short-term` endpoint.
 
-Long-term memory is managed by **mem0** by default and persists under `MEMORY__DB_PATH` with ChromaDB. Embeddings use the local `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` model by default and load automatically on first use. The backend can be selected with `MEMORY__BACKEND`: `mem0` is the default, and `file` is a minimal file-backed backend (one readable JSON file per memory under `data/memory/long_term/`; queries use a token inverted index and rank by overlapping terms, not embeddings). Explicit writes such as `manage_memory(write)` already contain model-distilled final memories, so Coworker skips the second LLM extraction and saves them directly. Before an explicit write, Coworker searches for and skips an existing memory with exactly the same body. Semantically similar text with a different body remains a separate memory until a later maintenance flow merges it explicitly.
+The long-term memory backend is selected via `MEMORY__BACKEND`: bare-metal source runs default to the lightweight **`file`** backend (one readable JSON file per memory under `data/memory/long_term/`, queried via a token inverted index), while standard container images (`WITH_MEM0=true`) set `MEMORY_DEFAULT_BACKEND=mem0` with bundled Chroma (`MEMORY__DB_PATH`, or an external `COWORKER_CHROMA_URL`). Local hosts that want offline vector semantic retrieval install Chroma themselves (e.g., `uv sync --extra chroma` or an external Chroma service). Explicit writes such as `manage_memory(write)` already contain model-distilled final memories, so Coworker skips the second LLM extraction and saves them directly. Before an explicit write, Coworker searches for and skips an existing memory with exactly the same body. Semantically similar text with a different body remains a separate memory until a later maintenance flow merges it explicitly.
 
 **Automatic recall**: Whenever a user message arrives, the system semantically searches long-term memory and injects results above the relevance threshold under the `[automatic recall]` marker. IDs of memories already recalled or written through `manage_memory(action="write")` are stored in `Message.recalled_memory_ids` and persisted in snapshots, preventing duplicate injection in the same session, including after a restart.
 

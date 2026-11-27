@@ -145,7 +145,7 @@ curl http://localhost:8000/backfill_tree
 也可以使用交互式示例：
 
 ```bash
-uv run python examples/api.py
+python3 examples/api.py
 ```
 
 ## WebSocket

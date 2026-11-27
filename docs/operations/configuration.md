@@ -107,8 +107,9 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MEMORY__DB_PATH` | `data/memory` | Coworker 记忆数据目录（短期快照、状态文件，以及默认 mem0 后端数据） |
-| `MEMORY__BACKEND` | `mem0`（未设置 `MEMORY_DEFAULT_BACKEND` 时） | 长期记忆后端：`mem0`（默认）或 `file`（最简文件存储后端，词项倒排索引查询）。`mem0` 需安装可选依赖（`uv sync --extra mem0`）；`file` 为默认精简安装可用的后端。若使用 `mem0`，日常 `uv sync` / `uv run --sync` 也要带 `--extra mem0`，否则该 extra 会被从环境摘除 |
-| `MEMORY_DEFAULT_BACKEND` | `mem0` | 未显式设置 `MEMORY__BACKEND` 时采用的默认记忆后端（`mem0` 或 `file`）。仅供如 `lite-offline` 之类精简镜像在构建时变更默认值，便于它们默认使用无需可选依赖的 `file` 后端；显式配置的 `MEMORY__BACKEND` 永远优先 |
+| `MEMORY__BACKEND` | 容器默认 `mem0`，本机默认 `file` | 长期记忆后端：`file`（本机默认，JSON/词项倒排索引）或 `mem0`（语义记忆，搭配内置/外部 Chroma 向量库）。容器镜像构建（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 `mem0`；本机运行若想使用离线 Chroma 向量记忆，需自行安装 Chroma（如 `uv sync --extra chroma` 或配置 `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL`） |
+| `MEMORY_DEFAULT_BACKEND` | 未设置时本机回退 `file`，容器镜像设为 `mem0` | 未显式设置 `MEMORY__BACKEND` 时采用的默认记忆后端（`mem0` 或 `file`）。如 `runtime`/`offline` 镜像设为 `mem0`，`lite-offline` 设为 `file`；显式配置的 `MEMORY__BACKEND`（或已配置 `COWORKER_CHROMA_URL`）永远优先 |
+| `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL` | 空（自动托管本地 Chroma 子进程） | 可选外部 Chroma HTTP 服务地址（例如 `http://127.0.0.1:8001`）；未设置且 `MEMORY__BACKEND=mem0` 时由本地或容器内置 Chroma 进程托管；设置 `COWORKER_CHROMA_BIN` 可指定本地 `chroma` 可执行文件路径 |
 | `MEMORY__SHORT_TERM_MAX_TOKENS` | `120000` | 最近一次完整模型输入达到该预算后触发一次短期记忆压缩；允许短暂超过 |
 | `MEMORY__COMPRESS_RATIO` | `0.30` | 每次压缩处理当前 primary 中最旧消息的 token 比例；tree/legacy 共用 |
 | `MEMORY__TREE_ENABLED` | `true` | 启用多分辨率记忆树（关闭则回退旧的单锚点压缩） |
@@ -308,7 +309,7 @@ Agent Git、搜索、浏览器或集成请求。自定义私有仓库的 bundle 
 内置 Provider 类型为 `anthropic`、`openai`、`deepseek`、`qwen`、`zhipu`、`minimax`
 和 `opencode-go`；`openai_compatible` 是无内置目录的通用 OpenAI 兼容类型，模型需通过
 `model_capabilities` 声明。推荐模型目录只包含对应 Provider 静态标记为支持工具调用的模型；
-精确列表会随代码更新，以首次初始化向导和 [`src/coworker/brain/`](../../src/coworker/brain/)
+精确列表会随代码更新，以首次初始化向导和 [`packages/core/src/`](../../packages/core/src/)
 中的 Provider 实现为准。首次初始化也可以手动输入目录外模型，并声明该连接上的模型是否
 支持工具调用、图片和视频。向导不会发起可能计费的在线能力探测；主模型必须声明支持工具
 调用。初始化后可在“运行设置 → 模型与 Provider”继续维护这些能力。

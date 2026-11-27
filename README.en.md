@@ -151,7 +151,7 @@ docker run --name coworker \
   ghcr.io/virtualbeingsresearch/coworker:offline
 ```
 
-The image includes the Coworker source, Python environment, Chromium, FFmpeg, and embedding model.
+The image includes the built Coworker TypeScript runtime, Node.js 24, bundled Chroma, Chromium, FFmpeg, and the preloaded embedding model.
 Docker automatically creates data volumes for the workspace, runtime state, and model cache. The
 command stays attached so you can read the administrator token and logs. After stopping it with
 `Ctrl+C`, run `docker start -a coworker` to start the same container again.
@@ -162,26 +162,22 @@ command stays attached so you can read the administrator token and logs. After s
 ```bash
 git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
-uv sync
-uv run playwright install chromium
-uv run coworker
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm start
 ```
 
-This path requires **Python 3.13+** and [uv](https://docs.astral.sh/uv/).
-`uv run python -m coworker` is equivalent to the last command; you do not need to create `.env`
+This path requires **Node.js 24+** and [pnpm](https://pnpm.io/) (`10.19+`); you do not need to create `.env`
 before the first run.
 
-A plain `uv sync` installs enough to run the **`file` memory backend**. To enable the
-**`mem0` semantic memory backend** (the bundled default configuration), install its
-optional dependencies:
+Local source runs default to the lightweight **`file` memory backend** (requiring no Python dependencies). To use local offline vector semantic memory (`mem0` + Chroma) on a host machine, install Chroma yourself (the container image bundles Chroma by default):
 
 ```bash
-uv sync --extra mem0
+# Option 1: install the optional chroma extra via uv and set MEMORY__BACKEND=mem0
+uv sync --extra chroma
+# Option 2: point to an external Chroma server (COWORKER_CHROMA_URL=http://127.0.0.1:8001)
 ```
-
-To keep `mem0`, keep passing `--extra mem0` on every subsequent sync
-(`uv sync --extra mem0` / `uv run --extra mem0` / `uv run --sync --extra mem0`);
-otherwise `uv sync` will prune the extra from the environment.
 
 </details>
 
@@ -194,9 +190,8 @@ cd CoWorker
 docker compose up --pull always --no-build
 ```
 
-The published image supplies the Linux, Python, and browser execution environment. The current
-checkout is mounted directly at `/app` as both the running source and the Agent workspace, so you
-do not need local Python dependencies or an image build. Runtime state and the model cache remain
+The published image supplies the Linux, Node.js 24, bundled Chroma, and browser execution environment. The current
+checkout is mounted directly at `/app` as both the running directory and the Agent workspace (run `pnpm install && pnpm run build` on the host before mounting, or set `COWORKER_WORKSPACE_SOURCE=coworker-workspace` to use the image-seeded named volume). Runtime state and the model cache remain
 in separate named volumes.
 
 </details>
@@ -208,7 +203,7 @@ integrations may still access the network.
 
 > [!TIP]
 > A leaner `lite-offline` image is also published
-> (`ghcr.io/virtualbeingsresearch/coworker:lite-offline`): it ships without the mem0 optional
+> (`ghcr.io/virtualbeingsresearch/coworker:lite-offline`): it ships without the mem0/Chroma optional
 > dependency or a preloaded embedding model and defaults to the `file` memory backend, which is
 > convenient when you do not need semantic retrieval and prefer a smaller footprint. The
 > `MEMORY_DEFAULT_BACKEND` variable described in the
@@ -216,9 +211,9 @@ integrations may still access the network.
 > memory backend.
 
 > [!NOTE]
-> Intel macOS cannot install the current PyTorch wheel. The service runs through the
+> Container images bundle `mem0`/Chroma and Hugging Face embedding models (`WITH_MEM0=true`). For platforms without local PyTorch wheel support, use the
 > [Dev Container](docs/development/development.en.md#dev-container) or Docker.
-> On Debian or Ubuntu, use `uv run playwright install --with-deps chromium` if Chromium reports
+> On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` if Chromium reports
 > missing system libraries.
 
 ### 2. Complete first-time setup
@@ -314,8 +309,9 @@ See [CONTRIBUTING.en.md](CONTRIBUTING.en.md) for the contribution workflow, envi
 Security issues are reported privately according to [SECURITY.en.md](SECURITY.en.md).
 
 ```bash
-uv sync --dev
-uv run pytest
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm test
 ```
 
 ## License

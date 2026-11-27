@@ -48,12 +48,12 @@ The fork may alternatively be synchronized with `gh repo sync <fork-owner>/CoWor
 
 ## Localization and i18n
 
-- Treat user-visible Python runtime text as localized content. Do not add new
+- Treat user-visible runtime text as localized content. Do not add new
   hard-coded natural-language strings to tools, API responses, channel output,
   runtime notices, or model-facing prompts when the text can be owned by
   Coworker.
 - Put runtime translations in the domain catalog that owns the message under
-  `src/coworker/i18n/catalogs/<locale>/`. Update both `en` and `zh-CN` catalogs
+  `packages/i18n/catalogs/<locale>/`. Update both `en` and `zh-CN` catalogs
   in the same change. Keep semantic keys and the complete set of
   `{{placeholder}}` names identical across locales.
 - Use `tr("catalog.key", ...)` at the call site. Keep protocol names,
@@ -67,9 +67,9 @@ The fork may alternatively be synchronized with `gh repo sync <fork-owner>/CoWor
   `SECURITY.md` are Chinese-first, with `.en.md` English companions. Update
   each pair together.
 - Add or update tests for both locale outputs when behavior is user-visible.
-  At minimum run `uv run --frozen pytest tests/unit/test_i18n.py` and the
-  affected feature tests; `test_i18n.py` enforces catalog key and placeholder
-  parity.
+  At minimum run `pnpm test packages/i18n/test/i18n.test.ts` and the
+  affected feature tests; `i18n.test.ts` enforces catalog key and placeholder
+  parity, and `pnpm run build` refreshes `packages/i18n/dist/catalogs.json`.
 
 ## Implementation, validation, and completion reporting
 

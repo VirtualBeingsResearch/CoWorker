@@ -70,18 +70,18 @@ changes only the model boundary; it does not automatically restrict search, brow
 Stop Coworker first so files are not being written during cleanup. In a source checkout, inspect the scope of `data/` with:
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 Resetting runtime data backs it up before deletion:
 
 ```bash
-uv run python scripts/cleanup.py backup-delete
+pnpm run cleanup -- backup-delete
 ```
 
-`cleanup.py` handles only runtime files under `data/` and preserves `data/_backups/`, so `backup-delete` is not a secure erase. It also does not remove `.env`, `providers.json`, `.coworker/`, `credentials/`, Desktop application data, or Docker volumes. Complete removal therefore means handling each of those locations and `data/_backups/` individually, after confirming recovery is no longer needed. Deleting a container leaves its bind-mounted directories and named volumes in place.
+`scripts/cleanup.ts` handles only runtime files under `data/` and preserves `data/_backups/`, so `backup-delete` is not a secure erase. It also does not remove `.env`, `providers.json`, `.coworker/`, `credentials/`, Desktop application data, or Docker volumes. Complete removal therefore means handling each of those locations and `data/_backups/` individually, after confirming recovery is no longer needed. Deleting a container leaves its bind-mounted directories and named volumes in place.
 
-Relay data is outside `cleanup.py`'s scope. Run `coworker-relay backup` before deletion. Use
+Relay data is outside `scripts/cleanup.ts`'s scope. Run `coworker-relay backup` before deletion. Use
 `coworker-relay instance revoke` for one instance; it cascades through its public key,
 authentication epoch, pairing state, and failure/ban state. Full decommissioning also requires
 removing `.env`, the signing key, backups, and the Relay deployment's separate Docker volume.
