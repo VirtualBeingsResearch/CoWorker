@@ -124,10 +124,15 @@ describe('bootstrap startup intent', () => {
       })
       try {
         expect(booted.startupIntent?.reconnectProof).toBe(PROOF)
-        // A clean bootstrap start is not a resume, even when the supervisor said "restart".
-        expect(booted.runtime.startupReason).toBe('start')
+        // A clean bootstrap start is not a resume, even when the supervisor said
+        // "restart": it is reported as its own reason, in memory and on disk.
+        expect(booted.runtime.startupReason).toBe('bootstrap')
+        expect(booted.runtime.snapshotRestored).toBe(false)
         expect(booted.runtime.shortTerm.all()).toEqual([])
         expect(existsSync(snapshot)).toBe(false)
+        expect(
+          JSON.parse(readFileSync(path.join(dbPath, 'instance_status.json'), 'utf8')),
+        ).toMatchObject({ startup_reason: 'bootstrap', is_restart: false })
 
         const app = createApp({
           config: cfg,
@@ -137,6 +142,7 @@ describe('bootstrap startup intent', () => {
           channels: booted.channels,
           openaiChannel: booted.openaiChannel,
           bootstrapReconnectProof: booted.startupIntent?.reconnectProof ?? '',
+          adminToken: 'adm-bootstrap',
         })
         const res = await app.request('/api/bootstrap/reconnect', {
           headers: { origin: 'https://old-admin.example' },
@@ -145,6 +151,14 @@ describe('bootstrap startup intent', () => {
         expect(await res.json()).toEqual({ proof: PROOF })
         expect(res.headers.get('cache-control')).toBe('no-store')
         expect(res.headers.get('access-control-allow-origin')).toBe('*')
+        // The admin console keys its first-run hints off this label.
+        const overview = await app.request('/api/admin/overview', {
+          headers: { authorization: 'Bearer adm-bootstrap' },
+        })
+        expect(overview.status).toBe(200)
+        expect(
+          ((await overview.json()) as { status: { startup_reason: string } }).status.startup_reason,
+        ).toBe('bootstrap')
 
         // What `main()` does once the instance is up.
         expect(booted.memoryDbPath).toBe(dbPath)

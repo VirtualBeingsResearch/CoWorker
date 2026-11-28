@@ -901,7 +901,7 @@ export async function createRuntimeFromConfig(
     startupEnvironmentDiff: envSnapshot.envDiff,
     startupLocaleDiff: envSnapshot.localeDiff,
     // A bootstrap clean start has no snapshot to resume, so it is not reported as a restart.
-    startupReason: startupIntent ? 'start' : cliOverrides.startupReason,
+    startupReason: startupIntent ? 'bootstrap' : cliOverrides.startupReason,
     concurrencyHint: {
       windowSeconds:
         typeof effAgent['concurrency_hint_window_seconds'] === 'number'
@@ -927,7 +927,9 @@ export async function createRuntimeFromConfig(
   // Tell the agent that it restarted or that its environment changed, write the
   // hand-over marker, and reshape a restored memory tree for the current budget.
   runtime.emitStartupNotice()
-  runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'))
+  runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'), {
+    startupReason: startupIntent ? 'bootstrap' : undefined,
+  })
   runtime.scheduleTreeRebalance()
 
   // Folded Desktop prompts and actor snapshots live in the configured registry

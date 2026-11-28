@@ -119,7 +119,12 @@ export interface AgentRuntimeOptions {
   startupEnvironmentDiff?: string | null
   /** How the runtime language changed since the previous run. */
   startupLocaleDiff?: string | null
-  startupReason?: 'start' | 'restart'
+  /**
+   * `bootstrap` is the first start after first-run setup: the supervisor may
+   * have asked for a restart, but the pre-setup snapshot was discarded, so it
+   * is a clean start and the admin console shows its first-run hints.
+   */
+  startupReason?: 'start' | 'restart' | 'bootstrap'
   onRestartRequested?: () => void
 }
 
@@ -180,7 +185,7 @@ export class AgentRuntime {
     ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void) | null =
     null
   readonly recoveredFromRestartTool: boolean
-  readonly startupReason: 'start' | 'restart'
+  readonly startupReason: 'start' | 'restart' | 'bootstrap'
   /** The model the agent runs on came from the restored snapshot. */
   readonly restoredSnapshotModel: boolean
 
@@ -225,7 +230,11 @@ export class AgentRuntime {
       },
     })
     this.startupReason =
-      options.startupReason === 'restart' || this.recoveredFromRestartTool ? 'restart' : 'start'
+      options.startupReason === 'bootstrap'
+        ? 'bootstrap'
+        : options.startupReason === 'restart' || this.recoveredFromRestartTool
+          ? 'restart'
+          : 'start'
     this.shortTerm.cleanupIncompleteToolCalls()
     // A pin an older version relied on; nothing refreshes it any more, so
     // left in place it would be reinjected into every context
