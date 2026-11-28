@@ -12,6 +12,7 @@ import {
   ChannelRegistry,
   ChannelTrafficStore,
   createClientTool,
+  createRegistryExtraTokenStore,
   DesktopDispatcher,
   DesktopRegistry,
   OpenAIChannel,
@@ -74,6 +75,7 @@ import {
   ToolRegistry,
   TunnelManager,
   UsageStatsStore,
+  loadAdminOverrides,
   writeAdminOverrides,
   type RuntimeConfig,
   type WebSearchProviderConfig,
@@ -114,6 +116,18 @@ function asRec(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val)
     ? (val as Record<string, unknown>)
     : {}
+}
+
+/** Keeps extra communication tokens the model issues through `openai:control` across restarts. */
+export function persistExtraCommunicationTokens(
+  config: RuntimeConfig,
+  snapshot: Record<string, string>,
+): void {
+  const overrides = loadAdminOverrides(config.admin.configFile)
+  writeAdminOverrides(config.admin.configFile, {
+    ...overrides,
+    api: { ...asRec(overrides['api']), communication_tokens: { ...snapshot } },
+  })
 }
 
 function createConfiguredBrain(
@@ -546,6 +560,9 @@ export async function createRuntimeFromConfig(
     toolResultFoldChars: compatFoldChars,
     detailsDir: path.join(config.dataDir, 'memory', 'openai_details'),
   })
+  // Images sent with a request are stored under the data directory, not the
+  // system temporary directory.
+  openaiChannel.setAttachmentsDir(path.join(config.dataDir, 'attachments'))
 
   const weixinEnabled =
     typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
@@ -982,6 +999,16 @@ export async function createRuntimeFromConfig(
     explicit: rawApiCommToken.length > 0,
     extraTokens,
   })
+  // The channel pins request slices in the agent's short-term memory, resolves
+  // people for `openai:control` token bindings, and issues tokens that survive
+  // a restart.
+  openaiChannel.setShortTerm(runtime.shortTerm)
+  openaiChannel.setPersonStore(persons ?? null)
+  openaiChannel.setExtraTokenStore(
+    createRegistryExtraTokenStore(tokens, {
+      onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+    }),
+  )
   if (rawApiCommToken) {
     config.api.communicationToken = rawApiCommToken
   }

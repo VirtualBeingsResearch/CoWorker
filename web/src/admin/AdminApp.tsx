@@ -326,7 +326,10 @@ async function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new ApiError(typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status })), response.status);
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item: Json) => (typeof item === 'string' ? item : String(item?.msg ?? JSON.stringify(item)))).join('；')
+      : typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status }));
+    throw new ApiError(detail, response.status);
   }
   return response.status === 204 ? ({} as T) : response.json();
 }
