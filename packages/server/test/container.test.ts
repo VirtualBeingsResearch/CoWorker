@@ -246,7 +246,6 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
       ],
       { stdio: 'ignore' },
     )
-    git(workspace, 'config', 'core.autocrlf', 'false')
     writeFileSync(path.join(workspace, '.coworker-image-workspace'), first + '\n', 'utf8')
     mkdirSync(path.join(workspace, 'node_modules'))
     mkdirSync(path.join(workspace, 'packages/server/dist'), { recursive: true })
@@ -259,6 +258,12 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
           ...process.env,
           PATH: stubDir + path.delimiter + (process.env['PATH'] ?? ''),
           STUB_PNPM_LOG: pnpmLog,
+          // The workspace is no repository yet, so Git is configured through the
+          // environment of every command the entrypoint runs: line endings must
+          // not make a fast-forwarded tree look modified.
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'core.autocrlf',
+          GIT_CONFIG_VALUE_0: 'false',
           COWORKER_WORKSPACE_PATH: workspace,
           COWORKER_STATE_PATH: state,
           COWORKER_BUNDLED_REPOSITORY_PATH: bundle,
