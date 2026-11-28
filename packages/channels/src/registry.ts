@@ -1,4 +1,9 @@
-import { tr, type CommunicateDispatchRequest, type ConnectionSummary } from '@coworker/core'
+import {
+  getLogger,
+  tr,
+  type CommunicateDispatchRequest,
+  type ConnectionSummary,
+} from '@coworker/core'
 import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator } from './progress.js'
@@ -13,6 +18,8 @@ import {
   type InboundHandler,
   type OutboundChannelMessage,
 } from './types.js'
+
+const log = getLogger('channels.registry')
 
 const PARTICIPANT_SUGGESTION_DISTANCE = 4
 
@@ -369,7 +376,7 @@ export class ChannelRegistry {
         source: inboundSource,
         reason: 'policy',
       })
-      console.info(
+      log.info(
         tr('channel.access.inbound_denied', {
           channel: msg.channel,
           participant: msg.participant_id,
@@ -379,7 +386,9 @@ export class ChannelRegistry {
     }
     if (this.progressCoordinator) {
       void this.progressCoordinator.onInbound(msg).catch((err) => {
-        console.warn('[channel-progress] inbound error:', err)
+        log.warn('[channel-progress] inbound error:', {
+          error: err instanceof Error ? err.message : String(err),
+        })
       })
     }
     try {

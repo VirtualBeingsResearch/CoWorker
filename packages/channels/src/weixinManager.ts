@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import { ChannelDeliveryError, sendFailedError } from './delivery.js'
@@ -47,6 +47,8 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
 } from './types.js'
+
+const log = getLogger('channels.weixinManager')
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const DEFAULT_CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'
@@ -352,7 +354,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         })
       }
     } catch (err) {
-      console.warn(tr('channel.weixin.connections_load_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.connections_load_failed', { error: describeError(err) }))
     }
   }
 
@@ -360,7 +362,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     try {
       writeJsonAtomic(this.connectionsPath, { connections: [...this.connections.values()] })
     } catch (err) {
-      console.warn(tr('channel.weixin.connections_save_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.connections_save_failed', { error: describeError(err) }))
     }
   }
 
@@ -382,7 +384,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         }
       }
     } catch (err) {
-      console.warn(tr('channel.weixin.state_load_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.state_load_failed', { error: describeError(err) }))
     }
   }
 
@@ -394,7 +396,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       }
       writeJsonAtomic(this.statePath, { connections: out })
     } catch (err) {
-      console.warn(tr('channel.weixin.state_save_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.state_save_failed', { error: describeError(err) }))
     }
   }
 
@@ -682,7 +684,7 @@ export class WeixinChannelManager implements ChannelAdapter {
             }),
           )
         } else {
-          console.warn(
+          log.warn(
             tr('channel.weixin.download_failed', {
               account,
               filename: label,
@@ -709,13 +711,13 @@ export class WeixinChannelManager implements ChannelAdapter {
       try {
         await this.pollAccountOnce(conn, signal)
         if (this.pollingDegraded.delete(conn.bot_instance_id)) {
-          console.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
+          log.info(tr('channel.weixin.poll_recovered', { account: conn.bot_instance_id }))
         }
       } catch (err) {
         if (signal.aborted) break
         if (!this.pollingDegraded.has(conn.bot_instance_id)) {
           this.pollingDegraded.add(conn.bot_instance_id)
-          console.warn(
+          log.warn(
             tr('channel.weixin.poll_failed', {
               account: conn.bot_instance_id,
               error: err instanceof Error ? err.message : String(err),
@@ -798,7 +800,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     this.activity.recordReceived(participantId)
     const inboundHandler = this.onInbound
     if (!inboundHandler) {
-      console.warn(tr('channel.weixin.inbound_unhandled'))
+      log.warn(tr('channel.weixin.inbound_unhandled'))
       return
     }
 
@@ -868,7 +870,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         source: this.name,
         reason: 'policy',
       })
-      console.info(
+      log.info(
         tr('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
       )
     }
@@ -896,7 +898,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         source: 'access_policy',
         reason: 'rejection_notice',
       })
-      console.warn(
+      log.warn(
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
@@ -936,16 +938,16 @@ export class WeixinChannelManager implements ChannelAdapter {
         signal: reqSignal,
       })
     } catch {
-      console.warn(tr('channel.weixin.delivery_transport_failed'))
+      log.warn(tr('channel.weixin.delivery_transport_failed'))
       throw new WeixinDeliveryError(tr('channel.weixin.delivery_failed'))
     }
     if (!res.ok) {
-      console.warn(tr('channel.weixin.delivery_http_failed', { status: res.status }))
+      log.warn(tr('channel.weixin.delivery_http_failed', { status: res.status }))
       throw new WeixinDeliveryError(tr('channel.weixin.delivery_failed'))
     }
     const data = (await res.json().catch(() => ({}))) as { ret?: number }
     if (data.ret !== undefined && data.ret !== null && data.ret !== 0) {
-      console.warn(tr('channel.weixin.send_rejected', { ret: data.ret }))
+      log.warn(tr('channel.weixin.send_rejected', { ret: data.ret }))
       throw new WeixinDeliveryError(tr('channel.weixin.send_rejected', { ret: data.ret }))
     }
   }
@@ -1023,11 +1025,11 @@ export class WeixinChannelManager implements ChannelAdapter {
         signal: reqSignal,
       })
     } catch {
-      console.warn(tr('channel.weixin.upload_transport_failed', { attempt: 1 }))
+      log.warn(tr('channel.weixin.upload_transport_failed', { attempt: 1 }))
       throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
     }
     if (!res.ok) {
-      console.warn(tr('channel.weixin.upload_attempt_failed', { attempt: 1, status: res.status }))
+      log.warn(tr('channel.weixin.upload_attempt_failed', { attempt: 1, status: res.status }))
       throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
     }
     const data = (await res.json().catch(() => ({}))) as {
@@ -1041,7 +1043,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     if (uploadParam) {
       return `${DEFAULT_CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadParam)}&filekey=${encodeURIComponent(params.filekey)}`
     }
-    console.warn(tr('channel.weixin.upload_url_missing_log', { ret: data.ret ?? '' }))
+    log.warn(tr('channel.weixin.upload_url_missing_log', { ret: data.ret ?? '' }))
     throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
   }
 
@@ -1066,7 +1068,7 @@ export class WeixinChannelManager implements ChannelAdapter {
           signal: reqSignal,
         })
       } catch {
-        console.warn(tr('channel.weixin.upload_transport_failed', { attempt }))
+        log.warn(tr('channel.weixin.upload_transport_failed', { attempt }))
         if (attempt === UPLOAD_ATTEMPTS) {
           throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
         }
@@ -1074,16 +1076,16 @@ export class WeixinChannelManager implements ChannelAdapter {
       }
       await res.arrayBuffer().catch(() => {})
       if (res.status >= 400 && res.status < 500) {
-        console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+        log.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
         throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
       }
       if (res.status !== 200) {
-        console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+        log.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
         continue
       }
       const downloadParam = String(res.headers.get('x-encrypted-param') ?? '').trim()
       if (downloadParam) return downloadParam
-      console.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
+      log.warn(tr('channel.weixin.upload_attempt_failed', { attempt, status: res.status }))
     }
     throw new WeixinDeliveryError(tr('channel.weixin.upload_failed'))
   }
@@ -1273,7 +1275,7 @@ export class WeixinChannelManager implements ChannelAdapter {
               } catch (deliveryErr) {
                 const errorType =
                   deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
-                console.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+                log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
               }
             }
             await pushUploadStatus(this.onInbound, {

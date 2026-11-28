@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import type { TelegramChatKind, TelegramContactInfo } from './telegramAdapter.js'
+
+const log = getLogger('channels.telegramState')
 
 const SCHEMA_VERSION = 1
 const CHAT_KINDS: ReadonlySet<string> = new Set(['private', 'group', 'channel'])
@@ -79,7 +81,7 @@ export class TelegramStateStore {
         contacts,
       })
     } catch (err) {
-      console.warn(
+      log.warn(
         tr('channel.telegram.state_load_failed', {
           error: err instanceof Error ? err.message : String(err),
         }),
@@ -121,7 +123,7 @@ export class TelegramStateStore {
       } catch {
         // nothing more to do about it
       }
-      console.warn(
+      log.warn(
         tr('channel.telegram.state_save_failed', {
           error: err instanceof Error ? err.message : String(err),
         }),

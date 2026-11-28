@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
-import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   TelegramUpdateFormatError,
@@ -38,6 +38,8 @@ import type {
   OutboundChannelMessage,
   ProgressTransport,
 } from './types.js'
+
+const log = getLogger('channels.telegram')
 
 const TELEGRAM_TEXT_LIMIT = 4096
 /** Pause before a failed update or poll is tried again (Python `_RETRY_SECONDS`). */
@@ -527,7 +529,7 @@ export class TelegramChannel implements ChannelAdapter {
         this.ready = true
         if (degraded) {
           degraded = false
-          console.info(tr('channel.telegram.poll_recovered', { instance: this.instanceId }))
+          log.info(tr('channel.telegram.poll_recovered', { instance: this.instanceId }))
         }
         if (await this.pollBatch(bot, signal)) continue
         // An update failed mid-batch: fetch it again after a pause, offset unchanged.
@@ -537,7 +539,7 @@ export class TelegramChannel implements ChannelAdapter {
         if (signal.aborted) break
         if (!degraded) {
           degraded = true
-          console.warn(
+          log.warn(
             tr('channel.telegram.poll_failed', {
               instance: this.instanceId,
               error: describeError(err),
@@ -603,7 +605,7 @@ export class TelegramChannel implements ChannelAdapter {
       if (signal.aborted) return false
       if (err instanceof TelegramUpdateFormatError) {
         // The update can never become a valid event: log it and move on.
-        console.warn(
+        log.warn(
           tr('channel.telegram.update_invalid', {
             instance: this.instanceId,
             update: updateId,
@@ -612,7 +614,7 @@ export class TelegramChannel implements ChannelAdapter {
         )
         return true
       }
-      console.warn(
+      log.warn(
         tr('channel.telegram.update_retrying', {
           instance: this.instanceId,
           update: updateId,
@@ -657,7 +659,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   private logPollFailure(err: unknown): void {
-    console.warn(
+    log.warn(
       tr('channel.telegram.poll_failed', {
         instance: this.instanceId,
         error: describeError(err),
@@ -707,7 +709,7 @@ export class TelegramChannel implements ChannelAdapter {
         if (err instanceof TelegramFileTooLargeError) {
           content = `${content}\n${tr('channel.telegram.attachment_skipped', { filename: media.filename })}`
         } else {
-          console.warn(
+          log.warn(
             tr('channel.telegram.download_failed', {
               instance: this.instanceId,
               filename: media.filename,
@@ -757,7 +759,7 @@ export class TelegramChannel implements ChannelAdapter {
         source: this.name,
         reason: 'policy',
       })
-      console.info(
+      log.info(
         tr('channel.access.inbound_denied', {
           channel: this.name,
           participant: participantId,
@@ -784,7 +786,7 @@ export class TelegramChannel implements ChannelAdapter {
         source: 'access_policy',
         reason: 'rejection_notice',
       })
-      console.warn(
+      log.warn(
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
@@ -1058,7 +1060,7 @@ export class TelegramChannel implements ChannelAdapter {
             } catch (deliveryErr) {
               const errorType =
                 deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr
-              console.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+              log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
             }
           }
           await pushUploadStatus(this.inboundHandler, {
@@ -1300,7 +1302,7 @@ export class TelegramChannel implements ChannelAdapter {
     try {
       await this.closeProgress(transport, '')
     } catch (err) {
-      console.warn(
+      log.warn(
         `telegram placeholder cleanup failed participant=${transport.participant_id}: ${describeSendError(err)}`,
       )
     }

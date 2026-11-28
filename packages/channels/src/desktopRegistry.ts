@@ -1,6 +1,8 @@
 import path from 'node:path'
-import { atomicWriteJsonSync, tr } from '@coworker/core'
+import { atomicWriteJsonSync, tr, getLogger } from '@coworker/core'
 import { DetailStore, safeDetailKey, type DetailStoreOptions } from './detailStore.js'
+
+const log = getLogger('channels.desktopRegistry')
 
 const PIN_ID = 'coworker_desktop_registry'
 const RECENT_CONVERSATIONS_PER_ACTOR = 4
@@ -249,7 +251,7 @@ export class DesktopRegistry {
     const desktopId = String(rec['desktop_id'] ?? '').trim()
     const actorId = String(rec['actor_id'] ?? '').trim()
     if (!desktopId || !VALID_ACTORS.has(actorId)) {
-      console.warn('[desktop] Ignored invalid CoWorker Desktop actor snapshot')
+      log.warn('[desktop] Ignored invalid CoWorker Desktop actor snapshot')
       return true
     }
     const state: DesktopActorState = {

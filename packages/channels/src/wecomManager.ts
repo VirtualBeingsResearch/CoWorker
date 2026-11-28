@@ -1,7 +1,7 @@
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   resolveAttachmentMeta,
@@ -36,6 +36,8 @@ import type {
   OutboundChannelMessage,
   ProgressTransport,
 } from './types.js'
+
+const log = getLogger('channels.wecomManager')
 
 export const DEFAULT_WECOM_WS_URL = 'wss://openws.work.weixin.qq.com'
 
@@ -1064,13 +1066,13 @@ export class WeComChannelManager implements ChannelAdapter {
         ? (url) => this.options.createWebSocket!(url, instanceId)
         : undefined,
       onAuthenticated: () => {
-        console.log(`[wecom] authenticated instance=${instanceId} bot=${botId}`)
+        log.info(`[wecom] authenticated instance=${instanceId} bot=${botId}`)
       },
       onDisconnected: (reason) => {
-        console.warn(`[wecom] disconnected instance=${instanceId}: ${reason}`)
+        log.warn(`[wecom] disconnected instance=${instanceId}: ${reason}`)
       },
       onError: (err) => {
-        console.error(`[wecom] error instance=${instanceId}: ${err.message}`)
+        log.error(`[wecom] error instance=${instanceId}: ${err.message}`)
       },
       onMessageFrame: async (frame) => {
         await this.handleInboundFrame(inst, frame)
@@ -1175,7 +1177,7 @@ export class WeComChannelManager implements ChannelAdapter {
         return
       }
       // A failed delivery is logged and dropped; it must not take the process down.
-      console.error(
+      log.error(
         tr('channel.wecom.inbound_handler_failed', {
           instance: inst.instanceId,
           error: err instanceof Error ? err.message : String(err),
@@ -1201,7 +1203,7 @@ export class WeComChannelManager implements ChannelAdapter {
         source: this.name,
         reason: 'policy',
       })
-      console.info(
+      log.info(
         tr('channel.access.inbound_denied', { channel: this.name, participant: participantId }),
       )
     }
@@ -1229,7 +1231,7 @@ export class WeComChannelManager implements ChannelAdapter {
         source: 'access_policy',
         reason: 'rejection_notice',
       })
-      console.warn(
+      log.warn(
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
@@ -1665,7 +1667,7 @@ export class WeComChannelManager implements ChannelAdapter {
     try {
       await inst.conn.sendMarkdown(chatId, text)
     } catch (deliveryErr) {
-      console.warn(
+      log.warn(
         tr('channel.upload.status_delivery_failed', {
           error_type:
             deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr,

@@ -1,3 +1,4 @@
+import { getLogger } from '@coworker/core'
 import {
   appendFileSync,
   closeSync,
@@ -10,6 +11,8 @@ import {
   statSync,
 } from 'node:fs'
 import path from 'node:path'
+
+const log = getLogger('channels.traffic')
 
 export type TrafficDirection = 'inbound' | 'outbound'
 export type TrafficStatus = 'received' | 'sent' | 'denied' | 'failed' | 'duplicate'
@@ -113,7 +116,9 @@ export class ChannelTrafficStore {
       try {
         this.appendLine(entry)
       } catch (err) {
-        console.warn('[channel-traffic] write failed:', err)
+        log.warn('[channel-traffic] write failed:', {
+          error: err instanceof Error ? err.message : String(err),
+        })
       }
     }
     return entry
@@ -172,7 +177,9 @@ export class ChannelTrafficStore {
           }
         }
       } catch (err) {
-        console.warn('[channel-traffic] read failed:', err)
+        log.warn('[channel-traffic] read failed:', {
+          error: err instanceof Error ? err.message : String(err),
+        })
       }
     }
     return out

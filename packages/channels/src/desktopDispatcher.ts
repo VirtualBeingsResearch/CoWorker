@@ -1,5 +1,7 @@
-import { tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import type { DesktopRegistry } from './desktopRegistry.js'
+
+const log = getLogger('channels.desktopDispatcher')
 
 const DETAIL_LIMIT = 240
 const FOLD_THRESHOLD = 600
@@ -154,7 +156,7 @@ export class DesktopDispatcher {
       envelope.protocol_version !== null &&
       envelope.protocol_version !== 1
     ) {
-      console.warn('[desktop] Ignored unsupported CoWorker Desktop protocol envelope')
+      log.warn('[desktop] Ignored unsupported CoWorker Desktop protocol envelope')
       return null
     }
 

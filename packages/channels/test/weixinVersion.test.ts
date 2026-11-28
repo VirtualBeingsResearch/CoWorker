@@ -67,7 +67,7 @@ describe('the version the Weixin channel reports', () => {
       found: false,
     })
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toBe(
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
       tr('channel.weixin.version_fallback', { fallback: FALLBACK_WORKSPACE_VERSION }),
     )
   })

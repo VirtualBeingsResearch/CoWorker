@@ -1,3 +1,4 @@
+import { getLogger } from '@coworker/core'
 import { randomBytes } from 'node:crypto'
 import {
   existsSync,
@@ -30,6 +31,8 @@ import type {
   IncomingAttachment,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+
+const log = getLogger('server.streamHub')
 
 const DUPLICATE_CLOSE_CODE = 1008
 const ACCESS_DENIED_CLOSE_CODE = 1008
@@ -464,7 +467,7 @@ export class StreamHub {
         source: 'websocket',
         reason: 'policy',
       })
-      console.info(
+      log.info(
         tr('channel.access.inbound_denied', {
           channel: policyChannel,
           participant: participantId,
@@ -476,7 +479,7 @@ export class StreamHub {
           ws.send(tr('channel.access.inbound_denied_reply'))
           noticeSent = true
         } catch (err) {
-          console.warn(
+          log.warn(
             tr('channel.access.inbound_denied_reply_failed', {
               channel: policyChannel,
               participant: participantId,

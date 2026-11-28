@@ -1,5 +1,8 @@
+import { getLogger } from '@coworker/core'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+
+const log = getLogger('channels.activity')
 
 const SCHEMA_VERSION = 1
 
@@ -111,7 +114,7 @@ export class ChannelActivityStore {
         })
       }
     } catch (err) {
-      console.warn(
+      log.warn(
         `Failed to read channel activity: ${err instanceof Error ? err.message : String(err)}`,
       )
     }
@@ -149,7 +152,7 @@ export class ChannelActivityStore {
       renameSync(temporary, this.filePath)
     } catch (err) {
       removeQuietly(temporary)
-      console.warn(
+      log.warn(
         `Failed to persist channel activity: ${err instanceof Error ? err.message : String(err)}`,
       )
     }

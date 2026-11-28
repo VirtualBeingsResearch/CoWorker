@@ -35,6 +35,8 @@ import {
   CommunicationTokenRegistry,
   createAlarmTools,
   createBrowserTools,
+  configureLogging,
+  flushLogging,
   createBubbleTools,
   createCodeTools,
   createCommunicateTools,
@@ -52,9 +54,12 @@ import {
   effectiveAdminToken,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
+  getLogger,
   Identity,
   InteractionLogger,
   InteractionLogStore,
+  type LegacyModelMigrationPlan,
+  loadAdminOverrides,
   loadAndUpdateEnvSnapshot,
   loadConfig,
   loadDotEnvFile,
@@ -68,8 +73,8 @@ import {
   PersonStore,
   RelayClient,
   type RelayWebSocketLike,
-  type LegacyModelMigrationPlan,
   type RestartCheckResult,
+  type RuntimeConfig,
   RuntimeEventCollector,
   SubconsciousModeLoader,
   SubconsciousScheduler,
@@ -78,10 +83,8 @@ import {
   ToolRegistry,
   TunnelManager,
   UsageStatsStore,
-  loadAdminOverrides,
-  writeAdminOverrides,
-  type RuntimeConfig,
   type WebSearchProviderConfig,
+  writeAdminOverrides,
 } from '@coworker/core'
 import { configureLocale, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
@@ -114,6 +117,15 @@ import {
   type BootstrapStartupIntent,
 } from './startupIntent.js'
 import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+
+const log = getLogger('server.cli')
+
+type ConsoleLogLevel = 'debug' | 'info' | 'warn' | 'error'
+
+function parseConsoleLogLevel(raw: string | undefined): ConsoleLogLevel {
+  const value = raw?.trim().toLowerCase()
+  return value === 'debug' || value === 'warn' || value === 'error' ? value : 'info'
+}
 
 function asRec(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val)
@@ -437,7 +449,7 @@ export async function createRuntimeFromConfig(
 }> {
   const inheritedConfig = structuredClone(config)
   pinLegacyMemoryBackend(config, process.env, (message) => {
-    console.log(`[memory] ${message}`)
+    log.info(`[memory] ${message}`)
   })
   const layers = buildEffectiveConfig(config, '')
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
@@ -504,7 +516,7 @@ export async function createRuntimeFromConfig(
   configureLocale(effectiveLocale)
 
   for (const migration of modelMigration.changes) {
-    console.log(`[llm] ${tr('startup.model_migrated', { ...migration })}`)
+    log.info(`[llm] ${tr('startup.model_migrated', { ...migration })}`)
   }
   // Written back so a later start reads the replacement from the files.
   modelMigration.persist({ inherited: layers.inherited })
@@ -535,7 +547,7 @@ export async function createRuntimeFromConfig(
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
     onWarning: (warning) =>
-      console.warn(
+      log.warn(
         tr(
           warning.code === 'embedding_dimension_mismatch'
             ? 'system.chroma_dimension_mismatch'
@@ -547,9 +559,9 @@ export async function createRuntimeFromConfig(
   const embedder = createEmbedder(config, effMemory, {
     onEmbedderStatus: (status) => {
       if (status.state === 'unavailable') {
-        console.warn(tr('system.embedder_unavailable', { reason: status.reason }))
+        log.warn(tr('system.embedder_unavailable', { reason: status.reason }))
       } else if (status.state === 'ready') {
-        console.log(
+        log.info(
           tr('system.embedder_ready', {
             model: config.memory.localEmbedModel,
             dimension: status.dimension,
@@ -565,6 +577,12 @@ export async function createRuntimeFromConfig(
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
   const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
   const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
+  // Same sinks as the Python runtime: INFO on the console (`COWORKER_LOG_LEVEL`
+  // lowers it) and DEBUG in `<logs>/coworker.log`, rotated by size.
+  configureLogging({
+    filePath: path.join(logsDir, 'coworker.log'),
+    consoleLevel: parseConsoleLogLevel(process.env['COWORKER_LOG_LEVEL']),
+  })
   const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
   const personaEnabled =
@@ -768,7 +786,7 @@ export async function createRuntimeFromConfig(
     runtimeLocale: effectiveLocale,
   })
   if (envSnapshot.envDiff) {
-    console.log(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
+    log.info(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
   }
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
@@ -1101,8 +1119,9 @@ export async function createRuntimeFromConfig(
       },
     }
     writeAdminOverrides(config.admin.configFile, updatedOverrides)
-    console.log(
-      `[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}`,
+    // The token is a credential: it goes to the console only, never to the log file.
+    process.stderr.write(
+      `[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}\n`,
     )
   }
 
@@ -1234,7 +1253,7 @@ export async function createRuntimeFromConfig(
     },
     startChannels: async () => {
       await channels.startAll(async (msg) => {
-        console.log(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
+        log.info(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
         runtime.enqueue({
           sender_id: msg.participant_id,
           content: msg.content,
@@ -1268,6 +1287,7 @@ export async function createRuntimeFromConfig(
       if (managedChroma) {
         await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
       }
+      await flushLogging()
     },
   }
 }
@@ -1300,11 +1320,13 @@ export async function runTeardownStep(
       }),
     ])
     if (!completed) {
-      console.warn(`[teardown] Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
+      log.warn(`[teardown] Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
     }
     return completed
   } catch (err) {
-    console.warn(`[teardown] Step "${name}" failed:`, err)
+    log.warn(`[teardown] Step "${name}" failed:`, {
+      error: err instanceof Error ? err.message : String(err),
+    })
     return false
   } finally {
     if (timer) clearTimeout(timer)
@@ -1376,12 +1398,14 @@ export function performInPlaceRestart(
   cleanEnv[STARTUP_REASON_ENV] = 'restart'
 
   if (platform !== 'win32' && typeof execveFn === 'function') {
-    console.log('[coworker] Replacing process via process.execve...')
+    log.info('[coworker] Replacing process via process.execve...')
     try {
       execveFn(execPath, [execPath, ...execArgv, ...argv.slice(1)], cleanEnv)
       return
     } catch (err) {
-      console.warn('[coworker] process.execve failed, falling back to detached spawn:', err)
+      log.warn('[coworker] process.execve failed, falling back to detached spawn:', {
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -1466,7 +1490,7 @@ async function runSupervisor(): Promise<void> {
     const exitCode = await new Promise<number>((resolve) => {
       child.on('exit', (code) => resolve(code ?? 0))
       child.on('error', (err) => {
-        console.error('[supervisor] Worker spawn error:', err)
+        log.error('[supervisor] Worker spawn error:', err)
         resolve(1)
       })
     })
@@ -1475,7 +1499,7 @@ async function runSupervisor(): Promise<void> {
       process.exit(exitCode)
     }
     nextStartupReason = 'restart'
-    console.log('[supervisor] Restarting CoWorker worker...')
+    log.info('[supervisor] Restarting CoWorker worker...')
   }
 }
 
@@ -1521,20 +1545,21 @@ async function main(): Promise<void> {
   if (migrateCheckOnly || migrateApply) {
     const report = runMigrationPreflight({ dataDir: config.dataDir })
     if (migrateCheckOnly) {
-      console.log(JSON.stringify(report, null, 2))
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
       return
     }
     const result = await applyMigration(report, {
       ...(args.includes('--import-chroma') ? { memory_chroma_transition: 'sqlite_import' } : {}),
     })
-    console.log(JSON.stringify(result, null, 2))
+
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
     return
   }
 
   if (checkOnly) {
     const check = runConfigCheck(config)
-    console.log(
-      `[check] OK profile=${check.profile} store=${check.storeName} embedder=${check.embedderName} providers=${check.providers.join(',') || 'none'}`,
+    process.stdout.write(
+      `[check] OK profile=${check.profile} store=${check.storeName} embedder=${check.embedderName} providers=${check.providers.join(',') || 'none'}\n`,
     )
     return
   }
@@ -1630,13 +1655,13 @@ async function main(): Promise<void> {
     (info) => {
       const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
       const url = `http://${host}:${info.port}`
-      console.log(
+      process.stdout.write(
         `COWORKER_READY url=${url} profile=${config.profile} provider=${runtime.brain.currentProvider || 'none'}/${runtime.brain.currentModel || 'none'} channels=${
           channels
             .listStatus()
             .map((c) => c.name)
             .join(',') || 'none'
-        }`,
+        }\n`,
       )
       const parentPort = (
         process as NodeJS.Process & {
@@ -1732,13 +1757,15 @@ const isEntrypoint = process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.end
 if (isEntrypoint) {
   const { useSupervisor } = resolveRestartStrategy()
   if (useSupervisor) {
-    runSupervisor().catch((err) => {
-      console.error(err)
+    runSupervisor().catch(async (err) => {
+      log.error('Supervisor failed', err)
+      await flushLogging()
       process.exit(1)
     })
   } else {
-    main().catch((err) => {
-      console.error(err)
+    main().catch(async (err) => {
+      log.error('CoWorker exited with an error', err)
+      await flushLogging()
       process.exit(1)
     })
   }

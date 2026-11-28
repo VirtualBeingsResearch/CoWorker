@@ -1,4 +1,4 @@
-import { tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import { ChannelDeliveryError } from './delivery.js'
 import { attachmentDisplayName } from './outboundUpload.js'
 import type { ChannelRegistry } from './registry.js'
@@ -8,6 +8,8 @@ import type {
   OutboundChannelMessage,
   ProgressTransport,
 } from './types.js'
+
+const log = getLogger('channels.progress')
 
 const OPEN_TIMEOUT_MS = 10_000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5_000
@@ -187,7 +189,9 @@ export class ChannelProgressCoordinator {
     if (this.maintenanceTimer) return
     this.maintenanceTimer = setInterval(() => {
       void this.maintain().catch((err) => {
-        console.warn('[channel-progress] maintenance failed:', err)
+        log.warn('[channel-progress] maintenance failed:', {
+          error: err instanceof Error ? err.message : String(err),
+        })
       })
     }, this.maintenanceIntervalMs)
     this.maintenanceTimer.unref?.()
@@ -247,7 +251,9 @@ export class ChannelProgressCoordinator {
         await this.openPlaceholder(event)
       })
     } catch (err) {
-      console.warn(`[channel-progress] skipped participant=${event.participant_id}:`, err)
+      log.warn(`[channel-progress] skipped participant=${event.participant_id}:`, {
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -272,7 +278,9 @@ export class ChannelProgressCoordinator {
         OPEN_TIMEOUT_MS,
       )
     } catch (err) {
-      console.warn(`[channel-progress] open failed participant=${canonical}:`, err)
+      log.warn(`[channel-progress] open failed participant=${canonical}:`, {
+        error: err instanceof Error ? err.message : String(err),
+      })
       return
     }
     if (!transport) return
@@ -310,7 +318,9 @@ export class ChannelProgressCoordinator {
         // reply that went out only in part) is passed on as is. Sending again
         // would repeat what did reach the recipient.
         if (err instanceof ChannelDeliveryError) throw err
-        console.warn(`[channel-progress] overwrite failed participant=${canonical}:`, err)
+        log.warn(`[channel-progress] overwrite failed participant=${canonical}:`, {
+          error: err instanceof Error ? err.message : String(err),
+        })
         return adapter.send(outbound)
       }
     })
@@ -382,7 +392,7 @@ export class ChannelProgressCoordinator {
     if (target) {
       await withTimeout(this.closeTransport(placeholder, target, text), OPEN_TIMEOUT_MS).catch(
         (err) => {
-          console.warn(
+          log.warn(
             `[channel-progress] expiry close failed participant=${placeholder.participant_id}:`,
             err,
           )
@@ -401,10 +411,9 @@ export class ChannelProgressCoordinator {
     try {
       await adapter.closeProgress(placeholder.transport, text)
     } catch (err) {
-      console.warn(
-        `[channel-progress] close failed participant=${placeholder.participant_id}:`,
-        err,
-      )
+      log.warn(`[channel-progress] close failed participant=${placeholder.participant_id}:`, {
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -422,10 +431,9 @@ export class ChannelProgressCoordinator {
         content,
       })
     } catch (err) {
-      console.warn(
-        `[channel-progress] notice failed participant=${placeholder.participant_id}:`,
-        err,
-      )
+      log.warn(`[channel-progress] notice failed participant=${placeholder.participant_id}:`, {
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 

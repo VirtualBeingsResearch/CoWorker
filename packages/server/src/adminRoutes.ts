@@ -29,42 +29,43 @@ import type {
 } from '@coworker/channels'
 import type { RelayClient, TunnelManager } from '@coworker/core'
 import {
+  type AgentRuntime,
   AlarmStore,
   applyPricingToWindow,
   BubbleManager,
   bubbleToDict,
   bubbleToSnapshotEvent,
   buildSystemPrompt,
+  type CommunicationTokenRegistry,
   completedBubbleSummaries,
   createLLMProvider,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
   estimateMessageTokens,
   fetchProviderRemoteModelsDetailed,
+  getLogger,
   Identity,
+  type InteractionLogEntry,
   InteractionLogStore,
   listSupportedProviderTypes,
   loadAdminOverrides,
   loadIdentityDocument,
   loadMarkdownAsset,
   localDateKey,
+  type ModelPriceSpec,
   parseModelCapabilities,
   parseUsageDateKey,
   readBubbleLog,
   renderQrPng,
   resolveSystemPromptTemplate,
+  type RuntimeConfig,
   saveAdminOverrides,
   SubconsciousModeLoader,
+  type SubconsciousScheduler,
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
   tr,
   TunnelError,
-  type AgentRuntime,
-  type CommunicationTokenRegistry,
-  type InteractionLogEntry,
-  type ModelPriceSpec,
-  type RuntimeConfig,
-  type SubconsciousScheduler,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -97,6 +98,8 @@ import {
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
 import type { StreamHub } from './streamHub.js'
+
+const log = getLogger('server.adminRoutes')
 
 const RotateTokenPayloadSchema = z.object({
   token: z.string().min(8),
@@ -1399,7 +1402,9 @@ export function createAdminRouter(options: {
           else writeFileSync(nameFile, previousName)
           syncRuntimeIdentity()
         } catch (rollbackError) {
-          console.warn('[admin] Failed to roll back bootstrap identity name:', rollbackError)
+          log.warn('[admin] Failed to roll back bootstrap identity name', {
+            error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+          })
         }
       }
       if (restartPending) pendingRestartReasons.delete('bootstrap')
@@ -2101,7 +2106,7 @@ export function createAdminRouter(options: {
         config.memory.treeBackfillConcurrency,
       )
       .catch((err) => {
-        console.error('[coworker] memory backfill failed:', err)
+        log.error('[coworker] memory backfill failed:', err)
         runtime.shortTerm.backfillProgress.running = false
       })
     audit(c, 'memory.backfill', 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)

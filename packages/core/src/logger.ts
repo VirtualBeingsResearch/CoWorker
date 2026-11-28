@@ -6,6 +6,9 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 /** `silent` disables a sink entirely. */
 export type SinkLevel = LogLevel | 'silent'
 
+/** Receives every formatted console line together with its level. */
+export type ConsoleWriter = (line: string, level: LogLevel) => void
+
 export interface LoggerOptions {
   /** Lowest level written to the console (stderr). Default `info`. */
   consoleLevel?: SinkLevel
@@ -23,7 +26,7 @@ export interface LoggerOptions {
   onError?: (error: Error) => void
   /** Clock and output hooks for tests. */
   now?: () => Date
-  writeConsole?: (line: string) => void
+  writeConsole?: ConsoleWriter
 }
 
 export interface ScopedLogger {
@@ -250,14 +253,23 @@ export class Logger {
   private file: RotatingFileSink | null
   private colorize: boolean
   private readonly now: () => Date
-  private readonly writeConsole: (line: string) => void
+  private readonly writeConsole: (line: string, level: LogLevel) => void
 
   constructor(options: LoggerOptions = {}) {
     this.consoleLevel = options.consoleLevel ?? 'info'
     this.fileLevel = options.fileLevel ?? (options.filePath ? 'debug' : 'silent')
     this.colorize = options.colorize ?? Boolean(process.stderr.isTTY)
     this.now = options.now ?? (() => new Date())
-    this.writeConsole = options.writeConsole ?? ((line) => process.stderr.write(`${line}\n`))
+    // Each level uses its console method, so process managers and test spies
+    // see runtime output where console output is expected.
+    this.writeConsole =
+      options.writeConsole ??
+      ((line, level) => {
+        if (level === 'error') console.error(line)
+        else if (level === 'warn') console.warn(line)
+        else if (level === 'info') console.info(line)
+        else console.debug(line)
+      })
     this.file = options.filePath
       ? new RotatingFileSink(options.filePath, {
           maxBytes: options.maxBytes,
@@ -290,7 +302,15 @@ export class Logger {
     const date = this.now()
     if (LEVEL_PRIORITY[level] >= LEVEL_PRIORITY[this.consoleLevel]) {
       try {
-        this.writeConsole(formatConsoleLine(date, level, scope, message, this.colorize))
+        // The console shows the cause on the same line; the file keeps the stack.
+        const consoleMessage =
+          error === undefined
+            ? message
+            : `${message}: ${error instanceof Error ? error.message : String(error)}`
+        this.writeConsole(
+          formatConsoleLine(date, level, scope, consoleMessage, this.colorize),
+          level,
+        )
       } catch {
         // A closed console must never break logging.
       }

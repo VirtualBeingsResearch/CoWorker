@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
+
+const log = getLogger('channels.version')
 
 /** The package whose `version` is the product version (Python `coworker.version.__version__`). */
 const WORKSPACE_PACKAGE_NAME = '@coworker/workspace'
@@ -73,7 +75,7 @@ export interface WorkspaceVersionResolution {
 export function resolveWorkspaceVersion(startDir: string): WorkspaceVersionResolution {
   const version = findWorkspaceVersion(startDir)
   if (version !== null) return { version, found: true }
-  console.warn(tr('channel.weixin.version_fallback', { fallback: FALLBACK_WORKSPACE_VERSION }))
+  log.warn(tr('channel.weixin.version_fallback', { fallback: FALLBACK_WORKSPACE_VERSION }))
   return { version: FALLBACK_WORKSPACE_VERSION, found: false }
 }
 

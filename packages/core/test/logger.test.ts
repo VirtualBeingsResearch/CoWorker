@@ -70,7 +70,7 @@ describe('logger', () => {
     expect(consoleLines).toEqual([
       '09:05:07 | INFO     | [memory] store ready',
       '09:05:07 | WARNING  | [memory] slow query',
-      '09:05:07 | ERROR    | [memory] query failed',
+      '09:05:07 | ERROR    | [memory] query failed: disk offline',
     ])
     const fileLine = (level: string, scope: string, message: string, tail = '') =>
       `2026-11-27 09:05:07.123 | ${level.padEnd(8)} | ${scope} | ${message}${tail}`

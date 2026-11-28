@@ -1,3 +1,4 @@
+import { getLogger } from '@coworker/core'
 import {
   closeSync,
   existsSync,
@@ -10,6 +11,8 @@ import {
   writeSync,
 } from 'node:fs'
 import path from 'node:path'
+
+const log = getLogger('server.startupIntent')
 
 /**
  * Bootstrap startup intent, ported from Python `core/startup_intent.py`.
@@ -80,7 +83,7 @@ export function loadBootstrapStartupIntent(
   const target = startupIntentPath(dbPath)
   if (!existsSync(target)) return null
   const discard = (reason: string): null => {
-    console.warn(`[startup] Discarding bootstrap startup intent: ${reason}`)
+    log.warn(`[startup] Discarding bootstrap startup intent: ${reason}`)
     rmSync(target, { force: true })
     return null
   }

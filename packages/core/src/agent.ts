@@ -1,3 +1,4 @@
+import { getLogger } from './logger.js'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
@@ -19,6 +20,8 @@ import type { TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
+
+const log = getLogger('core.agent')
 
 const MAX_CONSECUTIVE_ERRORS = 5
 const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
@@ -203,7 +206,7 @@ export class AgentRuntime {
             onPollError:
               options.inbox.onPollError ??
               ((err, filePath) => {
-                console.error(
+                log.error(
                   tr('log.inbox_file_failed', { path: filePath, error: describeError(err) }),
                 )
               }),
@@ -399,7 +402,7 @@ export class AgentRuntime {
       try {
         await this.shortTerm.rebalanceTreeIfNeeded(this.brain)
       } catch (err) {
-        console.error(`[memory] Background memory-tree rebalance failed: ${describeError(err)}`)
+        log.error(`[memory] Background memory-tree rebalance failed: ${describeError(err)}`)
       } finally {
         this.treeRebalancePromise = null
       }

@@ -1,6 +1,8 @@
 import path from 'node:path'
-import { tr } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import type { InboundHandler } from './types.js'
+
+const log = getLogger('channels.outboundUpload')
 
 export const CHANNEL_UPLOAD_SOURCE = 'channel_upload'
 
@@ -39,7 +41,9 @@ export class UploadTracker {
       .then(() => operation(signal))
       .catch((err) => {
         if (!signal.aborted) {
-          console.warn('[channel-upload] background task failed:', err)
+          log.warn('[channel-upload] background task failed:', {
+            error: err instanceof Error ? err.message : String(err),
+          })
         }
       })
       .finally(() => {
@@ -103,9 +107,9 @@ export function safeUploadError(error: unknown): string {
     if (code === 'ENOENT' && !error.message.includes('://')) {
       return error.message
     }
-    console.warn(tr('channel.upload.failed_type', { error_type: error.name || 'Error' }))
+    log.warn(tr('channel.upload.failed_type', { error_type: error.name || 'Error' }))
   } else {
-    console.warn(tr('channel.upload.failed_type', { error_type: typeof error }))
+    log.warn(tr('channel.upload.failed_type', { error_type: typeof error }))
   }
   return tr('channel.upload.failed')
 }
@@ -175,6 +179,6 @@ export async function pushUploadStatus(
     })
   } catch (err) {
     const errorType = err instanceof Error ? err.name || 'Error' : typeof err
-    console.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
+    log.warn(tr('channel.upload.status_delivery_failed', { error_type: errorType }))
   }
 }

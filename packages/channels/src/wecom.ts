@@ -1,4 +1,4 @@
-import { tr, type ConnectionSummary } from '@coworker/core'
+import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
 import { sendFailedError } from './delivery.js'
 import { invokeInboundSafely } from './types.js'
 import type {
@@ -8,6 +8,8 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
 } from './types.js'
+
+const log = getLogger('channels.wecom')
 
 export interface WeComSdkClientLike {
   connect(
@@ -125,7 +127,7 @@ export class WeComChannel implements ChannelAdapter {
           content: evt.text,
         },
         (err) => {
-          console.error(
+          log.error(
             tr('channel.wecom.inbound_handler_failed', {
               instance: this.instanceId,
               error: err instanceof Error ? err.message : String(err),
