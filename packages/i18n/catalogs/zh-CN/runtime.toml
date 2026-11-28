@@ -170,6 +170,7 @@ delivery_failed_type = "微信消息发送失败：{{error_type}}"
 delivery_http_failed = "微信消息发送失败，HTTP 状态 {{status}}"
 delivery_transport_failed = "微信消息发送因网络错误失败"
 send_rejected = "微信拒绝了这条消息（ret={{ret}}）"
+version_fallback = "找不到 workspace 的 package.json，向微信上报的 Coworker 版本回退为 {{fallback}}"
 
 [channel.openai]
 control_name = "OpenAI 兼容额外令牌控制"

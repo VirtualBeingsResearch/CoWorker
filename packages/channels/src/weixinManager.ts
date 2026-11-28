@@ -29,6 +29,8 @@ import {
   resolveOutboundAttachmentPath,
   safeUploadError,
 } from './outboundUpload.js'
+// The product version is read from the workspace package.json at start-up.
+import { CHANNEL_VERSION, CLIENT_VERSION } from './version.js'
 import {
   aesEcbPaddedSize,
   decryptWeixinMedia,
@@ -49,8 +51,6 @@ import type {
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const DEFAULT_CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'
 const DEFAULT_BOT_TYPE = '3'
-const CHANNEL_VERSION = '0.4.9'
-const CLIENT_VERSION = (0 << 16) | (4 << 8) | 9
 const MESSAGE_TYPE_USER = 1
 const MESSAGE_TYPE_BOT = 2
 const MESSAGE_STATE_FINISH = 2

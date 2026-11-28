@@ -170,6 +170,7 @@ delivery_failed_type = "Weixin message delivery failed: {{error_type}}"
 delivery_http_failed = "Weixin message delivery failed with HTTP status {{status}}"
 delivery_transport_failed = "Weixin message delivery failed because of a network error"
 send_rejected = "Weixin rejected the message (ret={{ret}})"
+version_fallback = "The workspace package.json was not found, so version {{fallback}} of Coworker is reported to Weixin"
 
 [channel.openai]
 control_name = "OpenAI-compatible extra-token control"
