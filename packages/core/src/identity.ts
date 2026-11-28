@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { tr } from '@coworker/i18n'
+import type { SupportedLocale } from '@coworker/contracts'
+import { currentLocale, tr } from '@coworker/i18n'
 
 const IDENTITY_FILES = {
   name: 'name.txt',
@@ -8,7 +9,16 @@ const IDENTITY_FILES = {
   current_location: 'current_location.txt',
 } as const
 
+/** Free IP geolocation endpoint Python uses; `lang` takes `zh-CN` or `en-US`. */
+const IP_LOCATION_URL = 'http://ip-api.com/json/'
+const IP_LOCATION_TIMEOUT_MS = 5_000
+
 export type IdentityField = keyof typeof IDENTITY_FILES
+
+/** Language the IP geolocation service answers in, following the runtime locale. */
+function locationLookupLanguage(locale?: SupportedLocale): 'zh-CN' | 'en-US' {
+  return (locale ?? currentLocale()) === 'en' ? 'en-US' : 'zh-CN'
+}
 
 /**
  * Python-compatible Identity store (`identity/name.txt`, `personality.md`,
@@ -46,6 +56,46 @@ export class Identity {
       writeFileSync(path.join(this.dir, IDENTITY_FILES[key]), val.trim(), 'utf8')
     }
     this.load()
+  }
+
+  /**
+   * Infers the current city from the public IP address and records it, but
+   * only while no location has been recorded yet
+   * (`identity.py:detect_location`). The place names come back in the
+   * runtime language. A recorded location is never overwritten, and being
+   * offline or refused simply leaves the location unknown.
+   *
+   * Returns whether a location was recorded.
+   */
+  async detectLocation(
+    options: { locale?: SupportedLocale; fetchImpl?: typeof fetch } = {},
+  ): Promise<boolean> {
+    const locationFile = path.join(this.dir, IDENTITY_FILES.current_location)
+    if (existsSync(locationFile)) return false
+    try {
+      const url = new URL(IP_LOCATION_URL)
+      url.searchParams.set('fields', 'status,city,regionName,country')
+      url.searchParams.set('lang', locationLookupLanguage(options.locale))
+      const fetchImpl = options.fetchImpl ?? globalThis.fetch
+      const response = await fetchImpl(url, {
+        signal: AbortSignal.timeout(IP_LOCATION_TIMEOUT_MS),
+      })
+      if (!response.ok) return false
+      const data = (await response.json()) as Record<string, unknown>
+      if (data['status'] !== 'success') return false
+      const location = [data['country'], data['regionName'], data['city']]
+        .map((part) => (typeof part === 'string' ? part.trim() : ''))
+        .filter(Boolean)
+        .join(' · ')
+      if (!location) return false
+      mkdirSync(this.dir, { recursive: true })
+      writeFileSync(locationFile, location, 'utf8')
+      this.currentLocation = location
+      return true
+    } catch {
+      // Offline, blocked or timed out: the location stays unknown.
+      return false
+    }
   }
 
   toSystemPromptSection(): string {
