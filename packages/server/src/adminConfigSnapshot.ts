@@ -216,6 +216,35 @@ function parseBoolEnv(raw: string | undefined, fallback: boolean): boolean {
   return fallback
 }
 
+/** A byte size; an empty or malformed value falls back to the default. */
+function parseByteSizeEnv(raw: string | undefined, fallback: number): number {
+  if (!raw?.trim()) return fallback
+  const value = Number(raw.trim())
+  return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : fallback
+}
+
+/** A JSON list of strings, the way the admin console stores it; `[]` stays empty. */
+function parseJsonStringList(raw: string | undefined, fallback: string[]): string[] {
+  if (!raw?.trim()) return fallback
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** A JSON list; anything that is not a list yields an empty one. */
+function parseOptionalJsonList(raw: string | undefined): unknown[] {
+  if (!raw?.trim()) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 function parseOptionalJsonObject(raw: string | undefined): JsonObject {
   if (!raw?.trim()) return {}
   try {
@@ -363,7 +392,10 @@ export function buildInheritedConfig(
         env['AGENT__DESKTOP_REGISTRY_DIR']?.trim() || defaultDesktopRegistryDir(config.dataDir),
       identity_dir: env['AGENT__IDENTITY_DIR']?.trim() || path.join(config.dataDir, 'identity'),
       logs_dir: env['AGENT__LOGS_DIR']?.trim() || path.join(config.dataDir, 'logs'),
-      interaction_log_rotation_bytes: 50 * 1024 * 1024,
+      interaction_log_rotation_bytes: parseByteSizeEnv(
+        env['AGENT__INTERACTION_LOG_ROTATION_BYTES'],
+        50 * 1024 * 1024,
+      ),
       skills_dir: env['AGENT__SKILLS_DIR']?.trim() || '.coworker/skills',
       palaces_dir: env['AGENT__PALACES_DIR']?.trim() || '.coworker/palaces',
       subconscious_dir: env['AGENT__SUBCONSCIOUS_DIR']?.trim() || '.coworker/subconscious',
@@ -385,14 +417,14 @@ export function buildInheritedConfig(
       concurrency_hint_window_seconds: config.agent.concurrencyHintWindowSeconds,
       concurrency_hint_threshold: config.agent.concurrencyHintThreshold,
       concurrency_hint_cooldown_seconds: config.agent.concurrencyHintCooldownSeconds,
-      bubble_handoff_transparency_participant_matches: [
-        'wecom:*',
-        'weixin:*',
-        'telegram:*',
-        'tg:*',
-        'coworker-desktop:*:local:*',
-      ],
-      bubble_handoff_transparency_stream_transports: ['websocket', 'sse'],
+      bubble_handoff_transparency_participant_matches: parseJsonStringList(
+        env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES'],
+        ['wecom:*', 'weixin:*', 'telegram:*', 'tg:*', 'coworker-desktop:*:local:*'],
+      ),
+      bubble_handoff_transparency_stream_transports: parseJsonStringList(
+        env['AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS'],
+        ['websocket', 'sse'],
+      ),
       bubble_timeout_resume_seconds: 300,
       subconscious_thinking: parseBoolEnv(env['AGENT__SUBCONSCIOUS_THINKING'], true),
       subconscious_summarize_before_compress: parseBoolEnv(
@@ -484,14 +516,20 @@ export function buildInheritedConfig(
     desktop_updates: {
       dir: env['DESKTOP_UPDATES__DIR']?.trim() || path.join(config.dataDir, 'desktop_updates'),
       admin_token: env['DESKTOP_UPDATES__ADMIN_TOKEN']?.trim() || '',
-      sync_sources: [],
+      sync_sources: parseOptionalJsonList(env['DESKTOP_UPDATES__SYNC_SOURCES']),
       sync_active_source: env['DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE']?.trim() || null,
       feed_token: env['DESKTOP_UPDATES__FEED_TOKEN']?.trim() || '',
       sync_interval_seconds:
         Number(env['DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS'] || String(6 * 3600)) || 6 * 3600,
       sync_on_start: parseBoolEnv(env['DESKTOP_UPDATES__SYNC_ON_START'], true),
-      sync_max_asset_bytes: 2 * 1024 * 1024 * 1024,
-      sync_max_run_bytes: 4 * 1024 * 1024 * 1024,
+      sync_max_asset_bytes: parseByteSizeEnv(
+        env['DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES'],
+        2 * 1024 * 1024 * 1024,
+      ),
+      sync_max_run_bytes: parseByteSizeEnv(
+        env['DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES'],
+        4 * 1024 * 1024 * 1024,
+      ),
     },
     admin: {
       token: adminToken || config.admin.token,
