@@ -671,6 +671,7 @@ export async function createRuntimeFromConfig(
       : config.weixin.uploadTimeoutSeconds
   const weixinManager = new WeixinChannelManager({
     dataDir: config.dataDir,
+    stateDir: memoryDbPath,
     workspaceRoot,
     enabled: weixinEnabled,
     maxDownloadMb: weixinMaxDownloadMb,
@@ -681,6 +682,7 @@ export async function createRuntimeFromConfig(
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
   const telegramManager = new TelegramChannelManager({
     dataDir: config.dataDir,
+    stateDir: memoryDbPath,
     workspaceRoot,
     bots: telegramBots,
   })
@@ -688,6 +690,7 @@ export async function createRuntimeFromConfig(
   const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
   const wecomManager = new WeComChannelManager({
     dataDir: config.dataDir,
+    stateDir: memoryDbPath,
     workspaceRoot,
     bots: wecomBots,
     createWebSocket: (url): WeComWebSocketLike => {
@@ -781,7 +784,8 @@ export async function createRuntimeFromConfig(
     effAgent['system_prompt_template'] ?? config.agent.systemPromptTemplate ?? '',
   )
   // Taken before the prompt is built: its environment section names the revision.
-  const envSnapshotPath = path.join(config.dataDir, 'memory', 'env_snapshot.json')
+  // The snapshot lives with the memory database, like Python's `memory.db_path`.
+  const envSnapshotPath = path.join(memoryDbPath, 'env_snapshot.json')
   const envSnapshot = loadAndUpdateEnvSnapshot(envSnapshotPath, {
     runtimeLocale: effectiveLocale,
   })

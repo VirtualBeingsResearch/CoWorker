@@ -42,9 +42,19 @@ function removeQuietly(filePath: string): void {
   }
 }
 
-/** `memory/channel_activity.json` under the data directory, where Python keeps it. */
-export function channelActivityPath(dataDir: string): string {
-  return path.join(dataDir, 'memory', 'channel_activity.json')
+/**
+ * Directory that holds channel state files (poll offsets, contact maps, pairing
+ * state). Python keeps them under `memory.db_path`, which is `<dataDir>/memory`
+ * unless `MEMORY__DB_PATH` points somewhere else; `stateDir` is that setting.
+ */
+export function channelStateDir(dataDir: string, stateDir?: string): string {
+  const custom = stateDir?.trim()
+  return custom ? path.join(custom) : path.join(dataDir, 'memory')
+}
+
+/** `channel_activity.json` in the channel state directory, where Python keeps it. */
+export function channelActivityPath(dataDir: string, stateDir?: string): string {
+  return path.join(channelStateDir(dataDir, stateDir), 'channel_activity.json')
 }
 
 /**

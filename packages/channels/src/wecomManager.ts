@@ -8,7 +8,7 @@ import {
   safeAttachmentFilename,
   saveInboundAttachment,
 } from './attachments.js'
-import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from './activity.js'
 import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
 import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
 import {
@@ -855,6 +855,8 @@ interface ManagedWeComInstance {
 
 export interface WeComChannelManagerOptions {
   dataDir: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  stateDir?: string
   workspaceRoot?: string
   bots?: Record<string, WeComBotEntry>
   heartbeatIntervalMs?: number
@@ -894,7 +896,9 @@ export class WeComChannelManager implements ChannelAdapter {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     const dataDir = options.dataDir.trim()
-    this.activity = new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
+    this.activity = new ChannelActivityStore(
+      dataDir ? channelActivityPath(dataDir, options.stateDir) : null,
+    )
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -991,12 +995,18 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   private contactsFileFor(instanceId: string): string {
-    return path.join(this.options.dataDir, 'memory', `wecom_contacts_${instanceId}.json`)
+    return path.join(
+      channelStateDir(this.options.dataDir, this.options.stateDir),
+      `wecom_contacts_${instanceId}.json`,
+    )
   }
 
   private loadContacts(instanceId: string): Map<string, WeComContactEntry> {
     const filePath = this.contactsFileFor(instanceId)
-    const legacyPath = path.join(this.options.dataDir, 'memory', LEGACY_CONTACTS_FILE)
+    const legacyPath = path.join(
+      channelStateDir(this.options.dataDir, this.options.stateDir),
+      LEGACY_CONTACTS_FILE,
+    )
     const target = existsSync(filePath)
       ? filePath
       : instanceId === 'default' && existsSync(legacyPath)

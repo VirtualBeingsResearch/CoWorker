@@ -13,6 +13,7 @@ import {
   WeComChannelManager,
   WeixinChannelManager,
   channelActivityPath,
+  channelStateDir,
   formatLocalTimestamp,
   telegramStatePath,
   type TelegramBotLike,
@@ -248,6 +249,92 @@ const update = (updateId: number, chat: TelegramChatLike, text: string): Telegra
     from: { id: 1 },
     text,
   },
+})
+
+describe('channel state directory (Python memory.db_path)', () => {
+  it('keeps channel state in the configured directory instead of <dataDir>/memory', async () => {
+    const dir = tmpDir('coworker-channel-state-dir-')
+    const stateDir = path.join(dir, 'elsewhere', 'memory')
+    mkdirSync(stateDir, { recursive: true })
+
+    // Unset or blank keeps the default next to the data directory.
+    expect(channelStateDir(dir)).toBe(path.join(dir, 'memory'))
+    expect(channelStateDir(dir, '  ')).toBe(path.join(dir, 'memory'))
+    expect(channelActivityPath(dir, stateDir)).toBe(path.join(stateDir, 'channel_activity.json'))
+    expect(telegramStatePath(dir, 'default', stateDir)).toBe(
+      path.join(stateDir, 'telegram', 'default.json'),
+    )
+
+    // Telegram writes its offset and the activity times there.
+    const polling = createPollingBot([[update(10, { id: 42, first_name: 'Ada' }, 'hello')]])
+    const telegram = new TelegramChannel({
+      botToken: 'tok',
+      dataDir: dir,
+      stateDir,
+      retrySeconds: 0.02,
+      createBot: () => polling.bot,
+    })
+    const telegramRegistry = new ChannelRegistry()
+    telegramRegistry.register(telegram)
+    await telegramRegistry.startAll(async () => {})
+    await waitFor(() => polling.offsets.length >= 2)
+    await telegramRegistry.stopAll()
+    const saved = JSON.parse(
+      readFileSync(path.join(stateDir, 'telegram', 'default.json'), 'utf8'),
+    ) as { bot_user_id: number; offset: number }
+    expect(saved).toMatchObject({ bot_user_id: 424242, offset: 11 })
+    const activity = JSON.parse(
+      readFileSync(path.join(stateDir, 'channel_activity.json'), 'utf8'),
+    ) as { participants: Record<string, { last_received_at: string }> }
+    expect(activity.participants['tg:default:42']?.last_received_at).toMatch(LOCAL_ISO)
+
+    // Weixin reads the accounts it was paired with from there.
+    writeFileSync(
+      path.join(stateDir, 'weixin_connections.json'),
+      JSON.stringify({
+        connections: [
+          {
+            bot_instance_id: 'wx-bot-1',
+            token: 'tok',
+            base_url: 'https://ilink.invalid',
+            weixin_user_id: 'owner',
+            display_name: 'Main',
+            enabled: true,
+          },
+        ],
+      }),
+    )
+    const weixin = new WeixinChannelManager({ dataDir: dir, stateDir })
+    expect(weixin.listConnections().map((c) => c.participant_id)).toContain('weixin:wx-bot-1')
+
+    // WeCom reads the chat map of each Bot from there as well.
+    writeFileSync(
+      path.join(stateDir, 'wecom_contacts_corp.json'),
+      JSON.stringify({ alice: 'single' }),
+    )
+    const ws: WeComWebSocketLike = {
+      readyState: 1,
+      addEventListener(type: string, listener: (ev: never) => void) {
+        if (type === 'open') queueMicrotask(() => listener(undefined as never))
+      },
+      send() {},
+      close() {},
+    }
+    const wecom = new WeComChannelManager({
+      dataDir: dir,
+      stateDir,
+      bots: { corp: { enabled: true, bot_id: 'bot', secret: 'sec' } },
+      createWebSocket: () => ws,
+    })
+    const wecomRegistry = new ChannelRegistry()
+    wecomRegistry.register(wecom)
+    await wecomRegistry.startAll(async () => {})
+    expect(wecom.knownParticipantIds()).toContain('wecom:corp:single:alice')
+    await wecomRegistry.stopAll()
+
+    // The default location is left alone.
+    expect(existsSync(path.join(dir, 'memory'))).toBe(false)
+  })
 })
 
 describe('channel state across restarts', () => {

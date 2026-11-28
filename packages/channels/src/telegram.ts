@@ -15,7 +15,7 @@ import {
   type TelegramMedia,
 } from './telegramAdapter.js'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
-import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from './activity.js'
 import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
 import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
 import {
@@ -70,6 +70,11 @@ export function splitTelegramText(text: string, maxLen = TELEGRAM_TEXT_LIMIT): s
 export interface TelegramChannelOptions {
   botToken: string
   dataDir?: string
+  /**
+   * Where the offset and contact state is kept; `<dataDir>/memory` unless set
+   * (Python's `memory.db_path`). Only used when `dataDir` is set.
+   */
+  stateDir?: string
   workspaceRoot?: string
   instanceId?: string
   displayName?: string
@@ -90,9 +95,9 @@ export interface TelegramChannelOptions {
   activity?: ChannelActivityStore
 }
 
-/** `memory/telegram/<instance>.json` under the data directory, like Python's `state_dir`. */
-export function telegramStatePath(dataDir: string, instanceId: string): string {
-  return path.join(dataDir, 'memory', 'telegram', `${instanceId}.json`)
+/** `telegram/<instance>.json` under the channel state directory, like Python's `state_dir`. */
+export function telegramStatePath(dataDir: string, instanceId: string, stateDir?: string): string {
+  return path.join(channelStateDir(dataDir, stateDir), 'telegram', `${instanceId}.json`)
 }
 
 export interface TelegramFilePayload {
@@ -350,12 +355,14 @@ export class TelegramChannel implements ChannelAdapter {
     this.instanceId = options.instanceId?.trim() || 'default'
     this.access = options.accessController ?? null
     const dataDir = options.dataDir?.trim()
+    const stateDir = options.stateDir
     this.stateStore = new TelegramStateStore(
-      dataDir ? telegramStatePath(dataDir, this.instanceId) : null,
+      dataDir ? telegramStatePath(dataDir, this.instanceId, stateDir) : null,
     )
     this.state = this.stateStore.load()
     this.activity =
-      options.activity ?? new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
+      options.activity ??
+      new ChannelActivityStore(dataDir ? channelActivityPath(dataDir, stateDir) : null)
   }
 
   setAccessController(access: ChannelAccessController): void {

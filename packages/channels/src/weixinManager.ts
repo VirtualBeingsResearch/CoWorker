@@ -12,7 +12,7 @@ import {
 import path from 'node:path'
 import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
-import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from './activity.js'
 import { ChannelDeliveryError, sendFailedError } from './delivery.js'
 import {
   ATTACHMENT_EXT_TO_MIME,
@@ -134,6 +134,8 @@ interface PairingSession {
 
 export interface WeixinManagerOptions {
   dataDir: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  stateDir?: string
   workspaceRoot?: string
   enabled?: boolean
   maxDownloadMb?: number
@@ -279,6 +281,7 @@ export class WeixinChannelManager implements ChannelAdapter {
 
   private readonly connectionsPath: string
   private readonly statePath: string
+  private readonly attachmentsDir: string
   private readonly workspaceRoot?: string
   private readonly fetchImpl: typeof fetch
   private readonly retryMs: number
@@ -303,16 +306,17 @@ export class WeixinChannelManager implements ChannelAdapter {
   private pairingAbort: AbortController | null = null
 
   constructor(options: WeixinManagerOptions) {
-    const memoryDir = path.join(path.resolve(options.dataDir), 'memory')
+    const memoryDir = path.resolve(channelStateDir(options.dataDir, options.stateDir))
     this.connectionsPath = path.join(memoryDir, 'weixin_connections.json')
     this.statePath = path.join(memoryDir, 'weixin_state.json')
+    this.attachmentsDir = options.dataDir
     this.workspaceRoot = options.workspaceRoot
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.retryMs =
       typeof options.retrySeconds === 'number' && options.retrySeconds >= 0
         ? options.retrySeconds * 1000
         : POLL_RETRY_MS
-    this.activity = new ChannelActivityStore(channelActivityPath(options.dataDir))
+    this.activity = new ChannelActivityStore(channelActivityPath(options.dataDir, options.stateDir))
     this.enabled = Boolean(options.enabled)
     this.maxDownloadMb =
       typeof options.maxDownloadMb === 'number' && options.maxDownloadMb >= 1
@@ -666,7 +670,8 @@ export class WeixinChannelManager implements ChannelAdapter {
         })
         attachments.push(
           saveInboundAttachment({
-            dataDir: path.dirname(path.dirname(this.connectionsPath)),
+            // Attachments belong to the data directory, not to the state directory.
+            dataDir: this.attachmentsDir,
             buffer: buf,
             filename,
             mediaType,

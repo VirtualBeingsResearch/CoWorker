@@ -26,6 +26,8 @@ export interface TelegramBotEntry {
 
 export interface TelegramChannelManagerOptions {
   dataDir?: string
+  /** Directory for channel state files; `<dataDir>/memory` unless set. */
+  stateDir?: string
   workspaceRoot?: string
   bots?: Record<string, TelegramBotEntry>
   createBot?: (token: string, instanceId: string) => TelegramBotLike
@@ -76,7 +78,9 @@ export class TelegramChannelManager implements ChannelAdapter {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
     // One time-keeping store for every Bot instance of this manager.
     const dataDir = options.dataDir?.trim()
-    this.activity = new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
+    this.activity = new ChannelActivityStore(
+      dataDir ? channelActivityPath(dataDir, options.stateDir) : null,
+    )
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -128,6 +132,7 @@ export class TelegramChannelManager implements ChannelAdapter {
     const channel = new TelegramChannel({
       botToken,
       dataDir: this.options.dataDir,
+      stateDir: this.options.stateDir,
       workspaceRoot: this.options.workspaceRoot,
       instanceId,
       displayName,
