@@ -208,7 +208,13 @@ describe('emergency backup locations', () => {
         expect(await waitUntil(() => backupsIn(booted.memoryDbPath).length > 0, 10_000)).toBe(true)
         expect(backupsIn(path.join(cfg.dataDir, 'backups'))).toEqual([])
         const [written] = backupsIn(booted.memoryDbPath)
-        expect(written).toMatch(/^emergency_backup_.*\.json$/)
+        // Named like Python's `%Y%m%d_%H%M%S` in local time, not an ISO stamp.
+        expect(written).toMatch(/^emergency_backup_\d{8}_\d{6}\.json$/)
+        expect(written!.slice(17, 25)).toBe(
+          [new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()]
+            .map((n) => String(n).padStart(2, '0'))
+            .join(''),
+        )
         expect(
           (
             JSON.parse(readFileSync(path.join(booted.memoryDbPath, written!), 'utf8')) as {

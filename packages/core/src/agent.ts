@@ -1331,8 +1331,10 @@ export class AgentRuntime {
     if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
       let backupStatus = tr('loop.backup_empty')
       if (this.shortTerm.all().length > 0 && this.backupDir) {
-        const ts = new Date().toISOString().replace(/[:.]/g, '-')
-        const backupPath = path.join(this.backupDir, `emergency_backup_${ts}.json`)
+        const backupPath = path.join(
+          this.backupDir,
+          `emergency_backup_${backupTimestamp(new Date())}.json`,
+        )
         try {
           this.shortTerm.saveBackup(backupPath)
           backupStatus = tr('loop.backup_created', { path: backupPath })
@@ -1431,6 +1433,19 @@ export class AgentRuntime {
 
 function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+}
+
+/**
+ * Local time as Python's `%Y%m%d_%H%M%S`, the stamp of an emergency backup
+ * file name. The listing in the admin console reads both this and the ISO
+ * form earlier TypeScript versions wrote.
+ */
+function backupTimestamp(now: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  )
 }
 
 /** Privacy-safe task facts written to the interaction log with a reminder. */
