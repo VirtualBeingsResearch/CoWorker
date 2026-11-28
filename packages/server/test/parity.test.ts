@@ -311,8 +311,17 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
 
   it('P0 #3 + #5 + P1 #7: ChannelRegistry filters unsupported capabilities, resolves shorthands, and provides localized channel instructions', async () => {
     const sent: Array<{ chatId: number | string; text: string }> = []
+    let handler:
+      | ((ctx: {
+          chat: { id: number; type?: string }
+          from?: { id: number }
+          message: { text: string }
+        }) => Promise<void> | void)
+      | null = null
     const fakeBot: TelegramBotLike = {
-      on() {},
+      on(_filter, h) {
+        handler = h
+      },
       api: {
         async sendMessage(chatId, text) {
           sent.push({ chatId, text })
@@ -330,6 +339,12 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     registry.register(tg)
     await registry.startAll(() => {})
     cleanups.push(() => registry.stopAll())
+    // Only a chat the Bot has heard from may be written to.
+    await handler!({
+      chat: { id: 555, type: 'private' },
+      from: { id: 555 },
+      message: { text: 'hi' },
+    })
 
     // Dynamic localized channel instructions
     const instructions = registry.agentInstructions()

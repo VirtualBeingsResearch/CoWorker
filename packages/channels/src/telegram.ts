@@ -330,12 +330,12 @@ export class TelegramChannel implements ChannelAdapter {
   readonly name = 'telegram'
   readonly participantPrefix = 'tg:'
   /**
-   * A single Bot instance accepts any chat id: it knows nothing about other
-   * instances and is also used on its own. The guarantee of Python's
-   * `TelegramChannel.requires_known_participant` is carried by
-   * `TelegramChannelManager`, the adapter the runtime registers.
+   * Only a chat this Bot has heard from may be written to (Python's
+   * `TelegramChannel.requires_known_participant`), so the agent cannot
+   * message an arbitrary chat id. The manager that registers several Bots
+   * carries the same guarantee for all of them.
    */
-  readonly requiresKnownParticipant = false
+  readonly requiresKnownParticipant = true
   readonly instanceId: string
   private bot: TelegramBotLike | null = null
   private inboundHandler: InboundHandler | null = null

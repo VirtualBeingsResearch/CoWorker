@@ -73,10 +73,10 @@ class VouchingProbe extends Probe {
 }
 
 describe('channels vouch for the participants they can reach', () => {
-  it('require a known participant everywhere but the single-instance Telegram building block', () => {
+  it('require a known participant on every channel', () => {
     expect(new TelegramChannelManager({}).requiresKnownParticipant).toBe(true)
-    // The single Bot instance is registered through the manager, which carries the guarantee.
-    expect(new TelegramChannel({ botToken: 'tok' }).requiresKnownParticipant).toBe(false)
+    // A single Bot instance registered on its own gives the same guarantee.
+    expect(new TelegramChannel({ botToken: 'tok' }).requiresKnownParticipant).toBe(true)
     const noopClient: WeComSdkClientLike = {
       connect: () => {},
       disconnect: () => {},
