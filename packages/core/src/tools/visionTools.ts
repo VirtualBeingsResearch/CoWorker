@@ -361,6 +361,8 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
               visionModel,
               requireVideo: isVideo,
               signal: allowBlock ? ctx.signal : undefined,
+              // The usage log names the file the vision model was shown.
+              label: filename,
             },
           )
           return {

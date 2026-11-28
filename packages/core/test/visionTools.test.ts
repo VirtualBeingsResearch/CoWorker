@@ -325,7 +325,8 @@ describe('visual_analyze prepares the media before asking the vision model (T5)'
         }),
       }),
     })
-    expect(callOptions).toMatchObject({ requireVideo: false })
+    // The usage log entry of the call names the file (Python `usage_context={"label": ...}`).
+    expect(callOptions).toMatchObject({ requireVideo: false, label: 'photo.png' })
   })
 
   it('sends a small image with the plain question when nothing had to change', async () => {
