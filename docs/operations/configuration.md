@@ -127,6 +127,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `MEMORY__MEM0_LLM_MODEL` | `""`（跟随主线） | mem0 记忆提取的独立模型 ID；provider 也留空时跟随运行态主线模型。显式指定 provider 但留空模型时，使用该 provider 的 `default_model`（无则 `LLM__DEFAULT_MODEL`）。模型 ID 原样传给对应 API 方言；修改后热生效，无需重启 |
 | `MEMORY__MEM0_LLM_THINKING` | `false` | mem0 抽取 LLM 的 thinking 开关；对已知思考模型注入对应参数（抽取是结构化 JSON 任务，默认关闭避免思考占用 token）。修改后热生效，无需重启 |
 | `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | mem0 使用的嵌入模型；已有数据时直接切换会让旧向量与新模型不匹配 |
+| `MEMORY__EMBEDDER` | mem0 后端为 `local`，其余为 `noop` | 嵌入方式：`local`（复用容器记忆栈打包的 sentence-transformers 模型，需要 Python 运行时）、`openai_compat`（通过 `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL` 调用嵌入 API）或 `noop`（不产生向量）。没有嵌入模型时检索退化为词法排序，并保留排序内的全部结果直到条数上限 |
 
 ### Agent
 
@@ -136,6 +137,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `AGENT__OUTBOX_DIR` | `data/outbox` | 文件消息输出目录 |
 | `AGENT__IDENTITY_DIR` | `data/identity` | 身份文件目录 |
 | `AGENT__LOGS_DIR` | `data/logs` | 日志目录 |
+| `COWORKER_LOG_LEVEL` | `info` | 控制台日志的最低级别（`debug` / `info` / `warn` / `error`）。文件日志固定写入 `<AGENT__LOGS_DIR>/coworker.log`（debug 级别，10 MiB 轮转，保留 7 天） |
 | `AGENT__SYSTEM_PROMPT_TEMPLATE` | 空 | System Prompt 模板；空值或纯空白使用产品标准模板，最长 100,000 字符。保存管理端覆盖后需安全重启 |
 | `AGENT__INTERACTION_LOG_ROTATION_BYTES` | `52428800` | 单个交互日志分片的最大字节数；达到阈值后当前 `interactions.jsonl` 会归档为递增编号分片并继续写入新文件。设为 `0` 可关闭轮转。 |
 | `AGENT__IDLE_SLEEP_SECONDS` | `30` | 空闲休眠秒数 |

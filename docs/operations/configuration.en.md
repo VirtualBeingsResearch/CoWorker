@@ -144,6 +144,7 @@ as codes.
 | `MEMORY__MEM0_LLM_MODEL` | `""` (follows main line) | Independent model ID for mem0 extraction. When the provider is also empty, it follows the runtime active model. With an explicit provider and an empty model, it uses that provider's `default_model` (or `LLM__DEFAULT_MODEL`). The model ID is passed through to the API dialect; changes are hot-applied with no restart needed |
 | `MEMORY__MEM0_LLM_THINKING` | `false` | Thinking toggle for the mem0 extraction LLM; injects the matching parameter for known thinking models (extraction is a structured JSON task, so thinking is off by default to avoid burning tokens). Hot-applied, no restart needed |
 | `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | Embedding model used by mem0; switching directly while data exists leaves old vectors mismatched with the new model |
+| `MEMORY__EMBEDDER` | `local` for the mem0 backend, otherwise `noop` | How memories are embedded: `local` (reuses the sentence-transformers model bundled with the container memory stack; needs the Python runtime), `openai_compat` (an embedding API configured through `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL`), or `noop` (no vectors). Without an embedding model, retrieval falls back to lexical ranking and keeps every ranked hit up to the result limit |
 
 ### Agent
 
@@ -153,6 +154,7 @@ as codes.
 | `AGENT__OUTBOX_DIR` | `data/outbox` | Directory for outgoing file messages |
 | `AGENT__IDENTITY_DIR` | `data/identity` | Identity file directory |
 | `AGENT__LOGS_DIR` | `data/logs` | Log directory |
+| `COWORKER_LOG_LEVEL` | `info` | Lowest level printed to the console (`debug` / `info` / `warn` / `error`). The file log is always written to `<AGENT__LOGS_DIR>/coworker.log` at debug level, rotated at 10 MiB and kept for seven days |
 | `AGENT__SYSTEM_PROMPT_TEMPLATE` | Empty | System prompt template. Empty or whitespace-only values use the product-standard template; maximum 100,000 characters. A saved administration override requires a safe restart |
 | `AGENT__INTERACTION_LOG_ROTATION_BYTES` | `52428800` | Maximum bytes in one interaction-log shard. At the limit, the active `interactions.jsonl` is archived under an increasing number and a new file is used. Set to `0` to disable rotation. |
 | `AGENT__IDLE_SLEEP_SECONDS` | `30` | Idle sleep interval in seconds |
