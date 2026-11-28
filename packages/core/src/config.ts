@@ -49,12 +49,13 @@ export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
 
 /**
  * Model a provider instance starts on when the configuration names none
- * (`switch_model` without a model, a fallback entry without one). The
- * official DeepSeek, Zhipu, Qwen, MiniMax and OpenCode Go IDs are the ones
- * Python's providers start on (`_DEFAULT_MODEL`); the earlier IDs were retired.
+ * (`switch_model` without a model, a fallback entry without one). Each entry
+ * is the provider catalog's default (`listSupportedProviderTypes`); for the
+ * official DeepSeek, Zhipu, Qwen, MiniMax and OpenCode Go that is also the
+ * model Python's providers start on (`_DEFAULT_MODEL`).
  */
 export const DEFAULT_PROVIDER_MODELS: Record<string, string> = {
-  openai: 'gpt-4o-mini',
+  openai: 'gpt-5.4',
   anthropic: 'claude-sonnet-4-6',
   deepseek: 'deepseek-flash',
   'opencode-go': 'deepseek-v4.1-flash',

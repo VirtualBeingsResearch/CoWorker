@@ -14,12 +14,14 @@ import {
   createFileTools,
   createMemoryTools,
   createSystemTools,
+  DEFAULT_PROVIDER_MODELS,
   foldLegacyWeComConfig,
   InteractionLogger,
   InteractionLogStore,
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  listSupportedProviderTypes,
   mergeConfigLayers,
   MockLLMProvider,
   parseDotEnv,
@@ -355,6 +357,8 @@ describe('@coworker/core', () => {
     try {
       const providers = loadExternalProviders(
         {
+          LLM__OPENAI_API_KEY: 'k-openai',
+          LLM__ANTHROPIC_API_KEY: 'k-anthropic',
           LLM__DEEPSEEK_API_KEY: 'k-deepseek',
           LLM__QWEN_API_KEY: 'k-qwen',
           LLM__ZHIPU_API_KEY: 'k-zhipu',
@@ -363,16 +367,22 @@ describe('@coworker/core', () => {
         },
         path.join(tmpDir, 'missing-providers.json'),
       )
-      // The IDs Python's providers start on; the ones before them were retired.
       expect(Object.fromEntries(providers.map((p) => [p.name, p.defaultModel]))).toEqual({
-        deepseek: 'deepseek-flash',
-        qwen: 'qwen3.8-max',
-        zhipu: 'glm-5.3',
-        minimax: 'MiniMax-M3',
-        'opencode-go': 'deepseek-v4.1-flash',
+        ...DEFAULT_PROVIDER_MODELS,
       })
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('takes every default model from the provider catalog', () => {
+    // The model a key-only configuration starts on is the one the console
+    // pre-fills when that provider is added.
+    const catalog = new Map(
+      listSupportedProviderTypes().map((type) => [type.type, type.default_model]),
+    )
+    for (const [type, model] of Object.entries(DEFAULT_PROVIDER_MODELS)) {
+      expect(catalog.get(type), type).toBe(model)
     }
   })
 
