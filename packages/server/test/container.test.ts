@@ -73,6 +73,14 @@ describe('Container image & compose definitions', () => {
     expect(dockerfile).toContain('ENTRYPOINT ["/usr/local/bin/coworker-container-entrypoint"]')
   })
 
+  it('keeps the pnpm store out of the workspace the entrypoint rebuilds in', () => {
+    const dockerfile = readFileSync(DOCKERFILE, 'utf8')
+
+    // On a volume, pnpm otherwise creates an empty `.pnpm-store` inside the
+    // Agent's Git workspace and downloads every package again to fill it.
+    expect(dockerfile).toContain('ENV npm_config_store_dir=/root/.local/share/pnpm/store')
+  })
+
   it('keeps the uv cache in a BuildKit cache mount', () => {
     const dockerfile = readFileSync(DOCKERFILE, 'utf8')
 

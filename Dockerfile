@@ -122,6 +122,13 @@ COPY packages/server/package.json packages/server/
 RUN pnpm install --frozen-lockfile \
     && pnpm run browser:install --with-deps chromium
 
+# The store just populated lives in the image, outside the /app volume. Left to
+# its default, pnpm sees the workspace on another filesystem, silently creates
+# an empty `.pnpm-store` inside the Agent's Git workspace, and downloads every
+# package again when the entrypoint rebuilds. Pinning the store keeps that
+# rebuild offline, fast, and the workspace clean for later fast-forwards.
+ENV npm_config_store_dir=/root/.local/share/pnpm/store
+
 # Copy source and build TypeScript packages
 COPY . .
 RUN pnpm run build
