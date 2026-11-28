@@ -1,4 +1,5 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
+import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import { TelegramChannel, type TelegramBotLike } from './telegram.js'
 import type {
   ChannelAccessController,
@@ -59,6 +60,7 @@ export class TelegramChannelManager implements ChannelAdapter {
   private readonly activeInstances = new Map<string, ManagedBotInstance>()
   private inboundHandler: InboundHandler | null = null
   private access: ChannelAccessController | null = null
+  private readonly activity: ChannelActivityStore
   private rootSignal: AbortSignal | null = null
   private started = false
   private readonly createBot?: (token: string, instanceId: string) => TelegramBotLike
@@ -66,6 +68,9 @@ export class TelegramChannelManager implements ChannelAdapter {
   constructor(private readonly options: TelegramChannelManagerOptions = {}) {
     this.createBot = options.createBot
     this.configuredBots = normalizeBotMap(options.bots ?? {})
+    // One time-keeping store for every Bot instance of this manager.
+    const dataDir = options.dataDir?.trim()
+    this.activity = new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -129,6 +134,7 @@ export class TelegramChannelManager implements ChannelAdapter {
       fetchImpl: this.options.fetchImpl,
       createBot: this.createBot ? (token) => this.createBot!(token, instanceId) : undefined,
       accessController: this.access ?? undefined,
+      activity: this.activity,
     })
     await channel.start(this.inboundHandler, controller.signal)
     this.activeInstances.set(instanceId, {

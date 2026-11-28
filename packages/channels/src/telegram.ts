@@ -15,6 +15,7 @@ import {
   type TelegramMedia,
 } from './telegramAdapter.js'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
+import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -24,6 +25,7 @@ import {
   resolveOutboundAttachmentPath,
   safeUploadError,
 } from './outboundUpload.js'
+import { TelegramStateStore, type TelegramState } from './telegramState.js'
 import type {
   ChannelAccessController,
   ChannelAdapter,
@@ -80,6 +82,13 @@ export interface TelegramChannelOptions {
   accessController?: ChannelAccessController
   /** Pause between polling retries in seconds; defaults to 5 like Python. */
   retrySeconds?: number
+  /** Shared last-send / last-receive times; defaults to `memory/channel_activity.json` under `dataDir`. */
+  activity?: ChannelActivityStore
+}
+
+/** `memory/telegram/<instance>.json` under the data directory, like Python's `state_dir`. */
+export function telegramStatePath(dataDir: string, instanceId: string): string {
+  return path.join(dataDir, 'memory', 'telegram', `${instanceId}.json`)
 }
 
 export interface TelegramFilePayload {
@@ -276,10 +285,7 @@ interface PreparedTelegramAttachment {
 }
 
 /** A chat the Bot instance has already heard from (Python `telegram/state.py::TelegramContact`). */
-export interface TelegramContact extends TelegramContactInfo {
-  lastSentAt: string | null
-  lastReceivedAt: string | null
-}
+export type TelegramContact = TelegramContactInfo
 
 export function telegramParticipantId(instanceId: string, chatId: number | string): string {
   return `tg:${instanceId}:${chatId}`
@@ -322,15 +328,24 @@ export class TelegramChannel implements ChannelAdapter {
   private running = false
   /** True while the Bot API answered the last identity/poll request. */
   private ready = false
-  private offset = 0
   private announcedAllowedUpdates = false
   private pollController: AbortController | null = null
-  private readonly contacts = new Map<number, TelegramContact>()
+  /** Update offset and known chats; persisted per Bot instance when a data directory is set. */
+  private readonly state: TelegramState
+  private readonly stateStore: TelegramStateStore | null
+  private readonly activity: ChannelActivityStore
   private readonly uploads = new UploadTracker()
 
   constructor(private readonly options: TelegramChannelOptions) {
     this.instanceId = options.instanceId?.trim() || 'default'
     this.access = options.accessController ?? null
+    const dataDir = options.dataDir?.trim()
+    this.stateStore = new TelegramStateStore(
+      dataDir ? telegramStatePath(dataDir, this.instanceId) : null,
+    )
+    this.state = this.stateStore.load()
+    this.activity =
+      options.activity ?? new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -370,7 +385,9 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   knownParticipantIds(): string[] {
-    return [...this.contacts.values()].map((c) => telegramParticipantId(this.instanceId, c.chatId))
+    return [...this.state.contacts.values()].map((c) =>
+      telegramParticipantId(this.instanceId, c.chatId),
+    )
   }
 
   resolveParticipant(participantId: string): string | null {
@@ -381,31 +398,32 @@ export class TelegramChannel implements ChannelAdapter {
     }
     const candidate = telegramParticipantId(this.instanceId, participantId)
     const chatId = Number(participantId)
-    if (Number.isInteger(chatId) && this.contacts.has(chatId)) return candidate
+    if (Number.isInteger(chatId) && this.state.contacts.has(chatId)) return candidate
     return null
   }
 
   recordReceived(participantId: string): void {
-    const existing = this.findContact(participantId)
-    if (existing) {
-      existing.lastReceivedAt = new Date().toISOString()
-    }
+    this.activity.recordReceived(participantId)
   }
 
   listConnections(): ConnectionSummary[] {
-    return [...this.contacts.values()].map((c) => ({
-      participant_id: telegramParticipantId(this.instanceId, c.chatId),
-      channel: this.name,
-      kind: `telegram:${c.kind}`,
-      display_name: c.displayName,
-      active: this.ready,
-      last_sent_at: c.lastSentAt,
-      last_received_at: c.lastReceivedAt,
-    }))
+    return [...this.state.contacts.values()].map((c) => {
+      const participantId = telegramParticipantId(this.instanceId, c.chatId)
+      const activity = this.activity.activityFor(participantId)
+      return {
+        participant_id: participantId,
+        channel: this.name,
+        kind: `telegram:${c.kind}`,
+        display_name: c.displayName,
+        active: this.ready,
+        last_sent_at: activity.last_sent_at,
+        last_received_at: activity.last_received_at,
+      }
+    })
   }
 
   contactsList(): TelegramContact[] {
-    return [...this.contacts.values()]
+    return [...this.state.contacts.values()]
   }
 
   async start(onInbound: InboundHandler, signal: AbortSignal): Promise<void> {
@@ -522,6 +540,8 @@ export class TelegramChannel implements ChannelAdapter {
     if (typeof botUserId !== 'number') {
       throw new Error(tr('channel.telegram.bot_identity_invalid'))
     }
+    // Another Bot behind the same instance id must not resume the old offset or chats.
+    if (this.state.resetForBot(botUserId)) this.stateStore?.save(this.state)
   }
 
   /** Fetch and deliver one batch. Resolves `false` when an update must be retried. */
@@ -530,7 +550,7 @@ export class TelegramChannel implements ChannelAdapter {
     const allowedUpdates = this.announcedAllowedUpdates ? undefined : [...TELEGRAM_ALLOWED_UPDATES]
     const updates = (await getUpdates(
       {
-        offset: this.offset,
+        offset: this.state.offset,
         timeout: this.pollTimeoutSeconds(),
         ...(allowedUpdates ? { allowed_updates: allowedUpdates } : {}),
       },
@@ -541,9 +561,10 @@ export class TelegramChannel implements ChannelAdapter {
     for (const raw of updates) {
       const update = (raw ?? {}) as TelegramUpdateLike
       const updateId = update.update_id
-      if (typeof updateId !== 'number' || updateId < this.offset) continue
+      if (typeof updateId !== 'number' || updateId < this.state.offset) continue
       if (!(await this.consumeUpdate(bot, update, updateId, signal))) return false
-      this.offset = updateId + 1
+      this.state.offset = updateId + 1
+      this.stateStore?.save(this.state)
     }
     return true
   }
@@ -770,18 +791,15 @@ export class TelegramChannel implements ChannelAdapter {
 
   /** Remember an admitted chat once its message was accepted (Python `_publish_update`). */
   private rememberContact(contact: TelegramContactInfo): void {
-    const existing = this.contacts.get(contact.chatId)
-    this.contacts.set(contact.chatId, {
-      ...contact,
-      lastSentAt: existing?.lastSentAt ?? null,
-      lastReceivedAt: existing?.lastReceivedAt ?? new Date().toISOString(),
-    })
+    this.state.contacts.set(contact.chatId, contact)
+    this.stateStore?.save(this.state)
+    this.activity.recordReceived(telegramParticipantId(this.instanceId, contact.chatId))
   }
 
   private findContact(participantId: string): TelegramContact | null {
     try {
       const { chatId } = parseTelegramParticipant(participantId)
-      return this.contacts.get(chatId) ?? null
+      return this.state.contacts.get(chatId) ?? null
     } catch {
       return null
     }
@@ -901,10 +919,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   private recordSentActivity(participantId: string): void {
-    const existing = this.findContact(participantId)
-    if (existing) {
-      existing.lastSentAt = new Date().toISOString()
-    }
+    this.activity.recordSent(participantId)
   }
 
   private prepareAttachment(attachment: Record<string, unknown>): PreparedTelegramAttachment {

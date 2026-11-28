@@ -12,6 +12,7 @@ import {
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
+import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
@@ -220,7 +221,11 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
     writeFileSync(temporary, JSON.stringify(payload, null, 2), 'utf8')
     renameSync(temporary, filePath)
   } catch (err) {
-    rmSync(temporary, { force: true })
+    try {
+      rmSync(temporary, { force: true })
+    } catch {
+      // nothing more to do about it
+    }
     throw err
   }
 }
@@ -276,8 +281,8 @@ export class WeixinChannelManager implements ChannelAdapter {
   private uploadTimeoutSeconds: number
   private connections = new Map<string, WeixinConnectionRecord>()
   private states = new Map<string, WeixinAccountState>()
-  private lastSentAt = new Map<string, string>()
-  private lastReceivedAt = new Map<string, string>()
+  /** Last-send / last-receive times per participant, kept across restarts. */
+  private readonly activity: ChannelActivityStore
   private access: ChannelAccessController | null = null
   /** Accounts whose last long poll failed; each failure streak is logged once. */
   private readonly pollingDegraded = new Set<string>()
@@ -299,6 +304,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       typeof options.retrySeconds === 'number' && options.retrySeconds >= 0
         ? options.retrySeconds * 1000
         : POLL_RETRY_MS
+    this.activity = new ChannelActivityStore(channelActivityPath(options.dataDir))
     this.enabled = Boolean(options.enabled)
     this.maxDownloadMb =
       typeof options.maxDownloadMb === 'number' && options.maxDownloadMb >= 1
@@ -423,7 +429,7 @@ export class WeixinChannelManager implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    this.lastReceivedAt.set(participantId, new Date().toISOString())
+    this.activity.recordReceived(participantId)
   }
 
   listConnections(): ConnectionSummary[] {
@@ -444,8 +450,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         kind: 'weixin:direct',
         display_name: c.display_name || c.weixin_user_id || c.bot_instance_id,
         active: this.enabled && c.enabled && this.accountAborts.has(c.bot_instance_id),
-        last_sent_at: this.lastSentAt.get(pid) ?? null,
-        last_received_at: this.lastReceivedAt.get(pid) ?? null,
+        ...this.activity.activityFor(pid),
       })
     }
     return out
@@ -774,7 +779,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       st.context_tokens[fromUserId] = ctxTok
       this.dirtyAccounts.add(conn.bot_instance_id)
     }
-    this.lastReceivedAt.set(participantId, new Date().toISOString())
+    this.activity.recordReceived(participantId)
     const inboundHandler = this.onInbound
     if (!inboundHandler) {
       console.warn(tr('channel.weixin.inbound_unhandled'))
@@ -1176,7 +1181,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         contextToken,
       )
       textSent = true
-      this.lastSentAt.set(message.participant_id, new Date().toISOString())
+      this.activity.recordSent(message.participant_id)
     }
 
     if (attachments.length > 0) {
@@ -1212,7 +1217,7 @@ export class WeixinChannelManager implements ChannelAdapter {
                 timeoutMs,
                 trackerSignal,
               )
-              this.lastSentAt.set(participantId, new Date().toISOString())
+              this.activity.recordSent(participantId)
               notice = tr('channel.upload.succeeded_notice', { filename: item.filename })
             } catch (err) {
               if (trackerSignal.aborted) return
@@ -1228,7 +1233,7 @@ export class WeixinChannelManager implements ChannelAdapter {
                   contextToken,
                   trackerSignal,
                 )
-                this.lastSentAt.set(participantId, new Date().toISOString())
+                this.activity.recordSent(participantId)
               } catch (deliveryErr) {
                 const errorType =
                   deliveryErr instanceof Error ? deliveryErr.name || 'Error' : typeof deliveryErr

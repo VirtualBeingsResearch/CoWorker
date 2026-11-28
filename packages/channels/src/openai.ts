@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment, type Tool } from '@coworker/core'
+import { ChannelActivityStore } from './activity.js'
 import { DetailStore } from './detailStore.js'
 import {
   imageAttachmentsFromMessages,
@@ -506,7 +507,8 @@ export class OpenAIChannel implements ChannelAdapter {
   private readonly promptPins: OpenAIPromptPins
   private inboundHandler: InboundHandler | null = null
   private running = true
-  private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
+  /** Last-send / last-receive times per participant (in memory, like Python's OpenAI channel). */
+  private readonly activity = new ChannelActivityStore()
   /** Token holders the HTTP layer authenticated for at least one turn. */
   private readonly seenParticipants = new Set<string>()
 
@@ -608,15 +610,11 @@ export class OpenAIChannel implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    const cur = this.activity.get(participantId) ?? { sent: null, received: null }
-    cur.received = new Date().toISOString()
-    this.activity.set(participantId, cur)
+    this.activity.recordReceived(participantId)
   }
 
   private recordSent(participantId: string): void {
-    const cur = this.activity.get(participantId) ?? { sent: null, received: null }
-    cur.sent = new Date().toISOString()
-    this.activity.set(participantId, cur)
+    this.activity.recordSent(participantId)
   }
 
   private noteParticipant(participantId: string): void {
@@ -627,10 +625,7 @@ export class OpenAIChannel implements ChannelAdapter {
 
   /** The control address, the primary token, every extra token, and any holder seen in a turn. */
   listConnections(): ConnectionSummary[] {
-    const activityOf = (participantId: string) => {
-      const act = this.activity.get(participantId)
-      return { last_sent_at: act?.sent ?? null, last_received_at: act?.received ?? null }
-    }
+    const activityOf = (participantId: string) => this.activity.activityFor(participantId)
     const out: ConnectionSummary[] = [
       {
         participant_id: CONTROL_PARTICIPANT_ID,

@@ -8,6 +8,7 @@ import {
   safeAttachmentFilename,
   saveInboundAttachment,
 } from './attachments.js'
+import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -796,8 +797,6 @@ export class WeComWsConnection {
 
 interface WeComContactEntry {
   chatType: 'single' | 'group'
-  lastSentAt: string | null
-  lastReceivedAt: string | null
 }
 
 interface CachedFrame {
@@ -879,10 +878,14 @@ export class WeComChannelManager implements ChannelAdapter {
   private access: ChannelAccessController | null = null
   private started = false
   private readonly fetchImpl: typeof fetch
+  /** Last-send / last-receive times per participant, kept across restarts. */
+  private readonly activity: ChannelActivityStore
 
   constructor(private readonly options: WeComChannelManagerOptions) {
     this.configuredBots = normalizeBotMap(options.bots ?? {})
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    const dataDir = options.dataDir.trim()
+    this.activity = new ChannelActivityStore(dataDir ? channelActivityPath(dataDir) : null)
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -1003,7 +1006,7 @@ export class WeComChannelManager implements ChannelAdapter {
                 ? 'single'
                 : null
           if (chatType) {
-            map.set(chatId, { chatType, lastSentAt: null, lastReceivedAt: null })
+            map.set(chatId, { chatType })
           }
         }
       }
@@ -1125,19 +1128,14 @@ export class WeComChannelManager implements ChannelAdapter {
       return
     }
 
-    const nowIso = new Date().toISOString()
     const existing = inst.contacts.get(chatId)
     if (existing) {
       existing.chatType = chattype
-      existing.lastReceivedAt = nowIso
     } else {
-      inst.contacts.set(chatId, {
-        chatType: chattype,
-        lastSentAt: null,
-        lastReceivedAt: nowIso,
-      })
+      inst.contacts.set(chatId, { chatType: chattype })
       this.saveContacts(inst)
     }
+    this.activity.recordReceived(participantId)
 
     // Cache inbound frame for passive stream reply
     this.sweepFrames(inst.frameCache)
@@ -1407,14 +1405,7 @@ export class WeComChannelManager implements ChannelAdapter {
   }
 
   recordReceived(participantId: string): void {
-    try {
-      const { instanceId, chatId } = parseWeComParticipant(participantId)
-      const inst = this.instances.get(instanceId)
-      const contact = inst?.contacts.get(chatId)
-      if (contact) contact.lastReceivedAt = new Date().toISOString()
-    } catch {
-      // ignore invalid participant_id
-    }
+    this.activity.recordReceived(participantId)
   }
 
   knownParticipantIds(): string[] {
@@ -1439,13 +1430,15 @@ export class WeComChannelManager implements ChannelAdapter {
         if (now - cached.cachedAt < FRAME_TTL_MS) answerable.add(cached.chatId)
       }
       for (const [chatId, entry] of inst.contacts.entries()) {
+        const participantId = `wecom:${inst.instanceId}:${entry.chatType}:${chatId}`
+        const activity = this.activity.activityFor(participantId)
         out.push({
-          participant_id: `wecom:${inst.instanceId}:${entry.chatType}:${chatId}`,
+          participant_id: participantId,
           channel: this.name,
           kind: `wecom:${entry.chatType}`,
           active: answerable.has(chatId),
-          last_sent_at: entry.lastSentAt,
-          last_received_at: entry.lastReceivedAt,
+          last_sent_at: activity.last_sent_at,
+          last_received_at: activity.last_received_at,
         })
       }
     }
@@ -1666,7 +1659,9 @@ export class WeComChannelManager implements ChannelAdapter {
   /** Note a successful send for a chat that is already a contact. */
   private recordSent(inst: ManagedWeComInstance, chatId: string): void {
     const contact = inst.contacts.get(chatId)
-    if (contact) contact.lastSentAt = new Date().toISOString()
+    if (contact) {
+      this.activity.recordSent(`wecom:${inst.instanceId}:${contact.chatType}:${chatId}`)
+    }
   }
 
   private async ensureUploadedMedia(
