@@ -6,8 +6,8 @@ import {
   catalogFromOpenAITools,
   extractTextFromContent,
   extractTurnUserImages,
+  extractToolMessageImages,
   extractTurnUserText,
-  fingerprintOpenAIConversation,
   OpenAIChannel,
   type OpenAICompletion,
   type OpenAITurn,
@@ -65,31 +65,6 @@ function trailingToolMessages(messages: ChatMessageLike[]): ChatMessageLike[] {
     out.push(m)
   }
   return out.reverse()
-}
-
-function lastUserMessage(messages: ChatMessageLike[]): ChatMessageLike | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const m = messages[i]
-    if (m && m.role === 'user') return m
-  }
-  return null
-}
-
-/** Collect assistant `tool_calls[].id` and tool `tool_call_id` values across the history. */
-function toolCallIdsFromMessages(messages: ChatMessageLike[]): Set<string> {
-  const ids = new Set<string>()
-  for (const item of messages) {
-    const callId = String(item.tool_call_id ?? '').trim()
-    if (callId) ids.add(callId)
-    const rawCalls = (item as { tool_calls?: unknown }).tool_calls
-    if (!Array.isArray(rawCalls)) continue
-    for (const call of rawCalls) {
-      if (!isRecord(call)) continue
-      const found = String(call['id'] ?? '').trim()
-      if (found) ids.add(found)
-    }
-  }
-  return ids
 }
 
 function imageUrlFromBlock(block: Record<string, unknown>): string | null {
@@ -175,17 +150,6 @@ export function imageAttachmentsFromMessages(
   return attachments
 }
 
-function isImageUserFollowup(messages: ChatMessageLike[], pending: OpenAITurn | null): boolean {
-  if (!pending || messages.length === 0) return false
-  const last = messages[messages.length - 1]!
-  if (last.role !== 'user') return false
-  const pendingIds = new Set(pending.pendingCalls.map((call) => call.id))
-  if (pendingIds.size === 0) return false
-  const historyIds = toolCallIdsFromMessages(messages)
-  if (![...pendingIds].some((id) => historyIds.has(id))) return false
-  return imageAttachmentsFromMessages([last]).length > 0
-}
-
 function toolResults(messages: ChatMessageLike[]): Record<string, string> {
   const results: Record<string, string> = {}
   for (const item of trailingToolMessages(messages)) {
@@ -197,32 +161,6 @@ function toolResults(messages: ChatMessageLike[]): Record<string, string> {
     throw new Error(tr('api.openai.tool_results_missing'))
   }
   return results
-}
-
-function followupResults(
-  messages: ChatMessageLike[],
-  pending: OpenAITurn | null,
-): { results: Record<string, string>; attachments: IncomingAttachment[] } {
-  const last = messages[messages.length - 1]
-  if (last && last.role === 'tool') {
-    const trailing = trailingToolMessages(messages)
-    return {
-      results: toolResults(trailing),
-      attachments: imageAttachmentsFromMessages(trailing),
-    }
-  }
-  if (!pending) throw new Error(tr('api.openai.tool_followup_unexpected'))
-  const lastUser = lastUserMessage(messages)
-  const text = lastUser ? extractTextFromContent(lastUser.content) : ''
-  const results: Record<string, string> = {}
-  for (const call of pending.pendingCalls) results[call.id] = text
-  if (Object.keys(results).length === 0) {
-    throw new Error(tr('api.openai.tool_results_missing'))
-  }
-  return {
-    results,
-    attachments: lastUser ? imageAttachmentsFromMessages([lastUser]) : [],
-  }
 }
 
 function completionBody(model: string, completion: OpenAICompletion) {
@@ -388,19 +326,28 @@ export function createOpenAICompatRouter(options: {
     const convId =
       c.req.header('x-coworker-conversation-id')?.trim() ||
       req.conversation_id?.trim() ||
-      fingerprintOpenAIConversation(req.messages)
+      channel.resolveImplicitConversationId(auth.participantId, req.messages)
 
     const lastMsg = req.messages.at(-1)
     const isToolFollowup = lastMsg?.role === 'tool'
-    const pendingTurn = channel.sessions.pendingToolTurn(auth.participantId, convId)
     // An image sent as a user message while client tools are still pending is
-    // the client's answer to those tool calls, not a new turn.
-    const imageUserFollowup = isImageUserFollowup(req.messages, pendingTurn)
+    // the client's answer to those tool calls, not a new turn. The channel owns
+    // that decision because it knows the participant's pending turn.
+    const imageUserFollowup = isToolFollowup
+      ? null
+      : channel.imageUserFollowup(auth.participantId, convId, req.messages)
 
     let turn: OpenAITurn
     try {
       if (isToolFollowup || imageUserFollowup) {
-        const followup = followupResults(req.messages, pendingTurn)
+        const toolFollowup = isToolFollowup
+          ? {
+              results: toolResults(trailingToolMessages(req.messages)),
+              attachments: extractToolMessageImages(req.messages),
+            }
+          : null
+        const followup = toolFollowup ?? imageUserFollowup
+        if (!followup) throw new Error(tr('api.openai.tool_followup_unexpected'))
         const followupOptions: ToolFollowupOptions = {
           participantId: auth.participantId,
           conversationId: convId,
