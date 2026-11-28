@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -186,6 +186,41 @@ describe('start-up notice', () => {
         tr('startup.environment_fragment', { changes: envDiff }) +
         tr('startup.environment_fragment', { changes: localeDiff }),
     )
+  })
+
+  it('says how late an alarm is that was overdue when the instance came back', async () => {
+    const file = path.join(makeTempDir('alarm-overdue'), 'alarms.json')
+    writeFileSync(
+      file,
+      JSON.stringify([
+        {
+          alarm_id: 'overdue',
+          next_trigger_at: new Date(Date.now() - 90_000).toISOString(),
+          message: 'take the pill',
+        },
+        {
+          alarm_id: 'later',
+          next_trigger_at: new Date(Date.now() + 3_600_000).toISOString(),
+          message: 'stand-up',
+        },
+      ]),
+    )
+    const runtime = await makeRuntime({ alarms: new AlarmStore(file) })
+
+    // The alarm fires at once and carries the time it lost while nothing ran.
+    expect(runtime.checkDueAlarms()).toBe(1)
+    const [event] = runtime.inboxWatcher.getPending()
+    expect(event?.content).toBe(
+      tr('tool_result.alarm.reminder', {
+        id: 'overdue',
+        message: tr('tool_result.alarm.display', {
+          message: 'take the pill',
+          note: tr('tool_result.alarm.overdue', { seconds: 90 }),
+        }),
+      }),
+    )
+    // The alarm still in the future is left alone.
+    expect(runtime.checkDueAlarms()).toBe(0)
   })
 
   it('treats a requested restart without a snapshot as a fresh start', async () => {

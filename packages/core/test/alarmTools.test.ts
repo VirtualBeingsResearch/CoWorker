@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
 import { describe, expect, it } from 'vitest'
 import { AlarmStore, createAlarmTools } from '../src/tools/alarmTools.js'
@@ -162,6 +165,49 @@ describe('set_alarm rejects the past and confirms in words (T14)', () => {
     expect(viaFireAt).toMatch(
       confirmationPattern({ id: 'f1', time: target.local, mode: tr('tool_result.alarm.once') }),
     )
+  })
+})
+
+describe('an alarm that was overdue when its file was loaded (T14)', () => {
+  it('fires at once, is late only that first time, and loses the note when replaced', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-alarm-late-'))
+    try {
+      const file = path.join(dir, 'alarms.json')
+      const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
+      writeFileSync(
+        file,
+        JSON.stringify([
+          { alarm_id: 'repeat', next_trigger_at: ago(120), message: 'stretch', repeat_seconds: 60 },
+          { alarm_id: 'once', next_trigger_at: ago(30), message: 'call' },
+          {
+            alarm_id: 'later',
+            next_trigger_at: new Date(Date.now() + 3_600_000).toISOString(),
+            message: 'not yet',
+          },
+        ]),
+      )
+
+      const store = new AlarmStore(file)
+      const first = store.claimDue()
+      expect(first.map((a) => [a.id, a.restored_late_seconds])).toEqual([
+        ['repeat', 120],
+        ['once', 30],
+      ])
+
+      // The repeat is scheduled from its original time and is on time again.
+      const second = store.claimDue(new Date(Date.now() + 61_000))
+      expect(second).toMatchObject([{ id: 'repeat', repeat_seconds: 60 }])
+      expect(second[0]).not.toHaveProperty('restored_late_seconds')
+
+      // Scheduling the same id again is a new alarm, not a restored one.
+      const replaced = new AlarmStore(file)
+      replaced.set(new Date(Date.now() - 5_000), 'again', null, 'once')
+      const again = replaced.claimDue()
+      expect(again.map((a) => a.id)).toEqual(['once'])
+      expect(again[0]).not.toHaveProperty('restored_late_seconds')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -11,6 +11,13 @@ export interface AlarmRecord {
   repeat_seconds: number | null
   created_at: string
   fired: boolean
+  /**
+   * Seconds an alarm was already overdue when its file was loaded, because the
+   * process that should have fired it was not running. Only the record
+   * `claimDue` hands out for that first firing carries it; a later repeat of
+   * the same alarm is on time again.
+   */
+  restored_late_seconds?: number
 }
 
 function normalizeRepeat(value: unknown): number | null {
@@ -57,16 +64,23 @@ function parseRawAlarm(raw: unknown): AlarmRecord | null {
 export class AlarmStore {
   private readonly filePath: string | null
   private readonly alarms = new Map<string, AlarmRecord>()
+  /** Alarms that were already overdue when the file was loaded, and by how many seconds. */
+  private readonly restoredLate = new Map<string, number>()
 
   constructor(filePath = ':memory:') {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     if (this.filePath) {
       const parsed = readJsonFileSync<unknown>(this.filePath)
       if (Array.isArray(parsed)) {
+        // Python `AlarmManager.restore`: an alarm whose time passed while the
+        // process was down still fires, and says how late it is.
+        const loadedAt = Date.now()
         for (const item of parsed) {
           const record = parseRawAlarm(item)
           if (record) {
             this.alarms.set(record.id, record)
+            const lateMs = loadedAt - Date.parse(record.fire_at)
+            if (lateMs > 0) this.restoredLate.set(record.id, Math.trunc(lateMs / 1000))
           }
         }
       }
@@ -109,6 +123,7 @@ export class AlarmStore {
       created_at: new Date().toISOString(),
       fired: false,
     }
+    this.restoredLate.delete(alarmId)
     this.alarms.set(alarmId, record)
     this.persist()
     return { ...record }
@@ -122,6 +137,7 @@ export class AlarmStore {
   }
 
   cancel(id: string): boolean {
+    this.restoredLate.delete(id)
     const deleted = this.alarms.delete(id)
     if (deleted) {
       this.persist()
@@ -139,7 +155,13 @@ export class AlarmStore {
 
     const claimed: AlarmRecord[] = []
     for (const alarm of due) {
-      claimed.push({ ...alarm, fired: true })
+      const late = this.restoredLate.get(alarm.id)
+      this.restoredLate.delete(alarm.id)
+      claimed.push(
+        late === undefined
+          ? { ...alarm, fired: true }
+          : { ...alarm, fired: true, restored_late_seconds: late },
+      )
       const repeat = alarm.repeat_seconds
       if (repeat !== null && repeat > 0) {
         const stepMs = repeat * 1000

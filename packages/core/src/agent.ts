@@ -717,9 +717,17 @@ export class AgentRuntime {
     if (!this.alarms) return 0
     const due = this.alarms.claimDue(now)
     for (const alarm of due) {
+      const late = alarm.restored_late_seconds
+      const message =
+        late === undefined
+          ? alarm.message
+          : tr('tool_result.alarm.display', {
+              message: alarm.message,
+              note: tr('tool_result.alarm.overdue', { seconds: late }),
+            })
       const content = tr('tool_result.alarm.reminder', {
         id: alarm.id,
-        message: alarm.message,
+        message,
       })
       this.inboxWatcher.push({
         participant_id: 'alarm',
