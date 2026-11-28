@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { ContentBlock, ToolCall, WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import {
-  clampThinkingLevel,
   createModels,
   createProvider,
   type Api,
@@ -57,6 +56,253 @@ const QWEN_VIDEO_MODELS = new Set([
   'qwen3.8-max',
   'qwen4-max',
 ])
+
+/** GLM models that take CoWorker's thinking parameters (`zhipu_provider.py`). */
+const ZHIPU_THINKING_MODELS = new Set([
+  'glm-4.5-air',
+  'glm-4.7',
+  'glm-5',
+  'glm-5v-turbo',
+  'glm-5.1',
+  'glm-5.2',
+  'glm-5.3',
+  'glm-5.3-flash',
+])
+/** `reasoning_effort` is only accepted by GLM 5.2 and later. */
+const ZHIPU_EFFORT_MODELS = new Set(['glm-5.2', 'glm-5.3', 'glm-5.3-flash'])
+/** These cannot turn thinking off and accept `low` / `high` / `max` only. */
+const ZHIPU_MAX_EFFORT_MODELS = new Set(['glm-5.3', 'glm-5.3-flash'])
+
+/** Python `_mapped_effort`: the effort levels each GLM family accepts. */
+function mapZhipuEffort(modelId: string, effort: string): string {
+  const table: Record<string, string> = ZHIPU_MAX_EFFORT_MODELS.has(modelId)
+    ? {
+        none: 'low',
+        minimal: 'low',
+        low: 'low',
+        medium: 'high',
+        high: 'high',
+        xhigh: 'max',
+        max: 'max',
+      }
+    : { minimal: 'disabled', low: 'high', medium: 'high', xhigh: 'max' }
+  return table[effort] ?? effort
+}
+
+/** MiniMax M3.1 accepts standard levels but `none` / `minimal` mean `low`. */
+const MINIMAX_EFFORT_ALIASES: Record<string, string> = { none: 'low', minimal: 'low' }
+
+/** Qwen models with extended thinking (`qwen_provider.py`); 3.6+ also take an effort. */
+const QWEN_THINKING_MODELS = new Set([
+  'qwen3.6-flash',
+  'qwen3.6-plus',
+  'qwen3.6-max-preview',
+  'qwen3.7-plus',
+  'qwen3.7-max',
+  'qwen3.8-flash',
+  'qwen3.8-max',
+])
+/** Qwen has no `high` / `max`; these and everything above are `xhigh`. */
+const QWEN_EFFORT_ALIASES: Record<string, string> = { minimal: 'low', high: 'xhigh', max: 'xhigh' }
+
+/** DeepSeek models with extended thinking (`deepseek_provider.py`). */
+const DEEPSEEK_THINKING_MODELS = new Set([
+  'deepseek-flash',
+  'deepseek-v4-flash',
+  'deepseek-v4-pro',
+  'deepseek-v4-flash-vision-exp',
+])
+/** DeepSeek only knows `low` / `high` / `max`. */
+const DEEPSEEK_EFFORT_ALIASES: Record<string, string> = {
+  minimal: 'low',
+  medium: 'high',
+  xhigh: 'high',
+}
+
+const THINKING_ENABLED = { type: 'enabled', clear_thinking: false }
+const THINKING_DISABLED = { type: 'disabled' }
+/** DeepSeek's switch has no `clear_thinking`. */
+const DEEPSEEK_THINKING_ENABLED = { type: 'enabled' }
+
+/** Longest `prompt_cache_key` OpenAI accepts. */
+const PROMPT_CACHE_KEY_MAX_LENGTH = 64
+
+export interface ThinkingRequest {
+  /** Lower-cased effort, `''` when none was configured. */
+  effort: string
+  /** Nothing was configured: the provider's default request shape is kept. */
+  unset: boolean
+  /** Thinking was explicitly switched off. */
+  disabled: boolean
+}
+
+export function parseThinkingRequest(raw: string | null | undefined): ThinkingRequest {
+  const effort = raw?.trim().toLowerCase() || ''
+  return {
+    effort,
+    unset: effort === '' || effort === 'auto',
+    disabled: effort === 'none' || effort === 'off',
+  }
+}
+
+/** What pi-ai's catalog knows about a model, `null` when it is not listed. */
+export type ThinkingCatalogFact = { reasoning: boolean; hasThinkingLevelMap: boolean }
+
+/** Request parameters that select or size thinking, in every chat-completions dialect pi-ai emits. */
+const THINKING_PARAMETER_KEYS = [
+  'thinking',
+  'reasoning_effort',
+  'enable_thinking',
+  'reasoning_split',
+  'reasoning',
+] as const
+
+function dropKeys(payload: Record<string, unknown>, keys: readonly string[]): void {
+  for (const key of keys) delete payload[key]
+}
+
+/**
+ * Rewrites the thinking parameters of a chat-completions request with the
+ * rules of the Python providers, which pi-ai's generic catalog does not know.
+ * `request.unset` means no effort was configured.
+ *
+ * - GLM: older models (`glm-4-plus`, ...) take no thinking parameters at all;
+ *   `reasoning_effort` goes only to GLM 5.2+ with the levels each family
+ *   accepts; thinking is on unless switched off, and GLM 5.3 cannot switch it off.
+ * - MiniMax: M3 takes `reasoning_split` + `thinking: adaptive | disabled`,
+ *   M3.1 a standard `reasoning_effort`; other models take nothing.
+ * - Qwen: `enable_thinking` (on unless switched off); `high` and above are `xhigh`.
+ * - DeepSeek: `thinking` on unless switched off; only `low` / `high` / `max` exist.
+ * - Every other provider: an unset effort leaves the request in the endpoint's
+ *   own default shape instead of the level pi-ai would pick.
+ *
+ * Returns the same object, mutated.
+ */
+export function applyThinkingPolicy(
+  payload: Record<string, unknown>,
+  context: {
+    providerType: string
+    api: string
+    modelId: string
+    catalog: ThinkingCatalogFact | null
+    request: ThinkingRequest
+  },
+): Record<string, unknown> {
+  const { providerType, api, modelId, catalog, request } = context
+  const id = modelId.toLowerCase()
+  const effortKeys: readonly string[] = ['reasoning_effort', 'enable_thinking']
+
+  if (providerType === 'zhipu' || providerType === 'zai') {
+    const known = ZHIPU_THINKING_MODELS.has(id) || Boolean(catalog?.reasoning)
+    if (!known) {
+      dropKeys(payload, THINKING_PARAMETER_KEYS)
+      return payload
+    }
+    const alwaysThinking = ZHIPU_MAX_EFFORT_MODELS.has(id)
+    const effortCapable = ZHIPU_EFFORT_MODELS.has(id) || Boolean(catalog?.hasThinkingLevelMap)
+    if (!effortCapable || request.unset) {
+      payload['thinking'] =
+        request.disabled && !alwaysThinking ? THINKING_DISABLED : THINKING_ENABLED
+      dropKeys(payload, effortKeys)
+      return payload
+    }
+    if (request.disabled) {
+      payload['thinking'] = alwaysThinking ? THINKING_ENABLED : THINKING_DISABLED
+      dropKeys(payload, effortKeys)
+      return payload
+    }
+    const mapped = ZHIPU_EFFORT_MODELS.has(id)
+      ? mapZhipuEffort(id, request.effort)
+      : payload['reasoning_effort']
+    if (mapped === 'disabled') {
+      payload['thinking'] = THINKING_DISABLED
+      dropKeys(payload, effortKeys)
+      return payload
+    }
+    payload['thinking'] = THINKING_ENABLED
+    dropKeys(payload, ['enable_thinking'])
+    if (typeof mapped === 'string' && mapped) payload['reasoning_effort'] = mapped
+    else dropKeys(payload, ['reasoning_effort'])
+    return payload
+  }
+
+  if (providerType === 'minimax' && api === 'openai-completions') {
+    if (/^minimax-m3\.1/.test(id)) {
+      dropKeys(payload, ['reasoning_split', 'thinking'])
+      if (request.unset) dropKeys(payload, ['reasoning_effort'])
+      else {
+        payload['reasoning_effort'] = MINIMAX_EFFORT_ALIASES[request.effort] ?? request.effort
+      }
+      return payload
+    }
+    if (/^minimax-m3(?:$|[-_])/.test(id)) {
+      dropKeys(payload, ['reasoning_effort'])
+      payload['reasoning_split'] = true
+      payload['thinking'] = request.disabled ? 'disabled' : 'adaptive'
+      return payload
+    }
+    dropKeys(payload, THINKING_PARAMETER_KEYS)
+    return payload
+  }
+
+  if (providerType === 'qwen' || providerType === 'qwen-token-plan-cn') {
+    if (!QWEN_THINKING_MODELS.has(id) && !catalog?.reasoning) {
+      dropKeys(payload, THINKING_PARAMETER_KEYS)
+      return payload
+    }
+    dropKeys(payload, ['thinking', 'reasoning_split', 'reasoning'])
+    payload['enable_thinking'] = !request.disabled
+    if (request.disabled || request.unset) dropKeys(payload, ['reasoning_effort'])
+    else payload['reasoning_effort'] = QWEN_EFFORT_ALIASES[request.effort] ?? request.effort
+    return payload
+  }
+
+  if (providerType === 'deepseek') {
+    if (!DEEPSEEK_THINKING_MODELS.has(id) && !catalog?.reasoning) {
+      dropKeys(payload, THINKING_PARAMETER_KEYS)
+      return payload
+    }
+    dropKeys(payload, ['reasoning_split', 'reasoning', 'enable_thinking'])
+    if (request.disabled) {
+      payload['thinking'] = THINKING_DISABLED
+      dropKeys(payload, ['reasoning_effort'])
+      return payload
+    }
+    payload['thinking'] = DEEPSEEK_THINKING_ENABLED
+    if (request.unset) dropKeys(payload, ['reasoning_effort'])
+    else payload['reasoning_effort'] = DEEPSEEK_EFFORT_ALIASES[request.effort] ?? request.effort
+    return payload
+  }
+
+  if (request.unset) dropKeys(payload, THINKING_PARAMETER_KEYS)
+  return payload
+}
+
+/**
+ * `prompt_cache_key` for OpenAI, derived from what prefixes every request of
+ * a given model (system prompt and tools) so the cache route survives a
+ * restart, instead of pi-ai's per-process random session id
+ * (`openai_provider.py:_build_prompt_cache_key`).
+ */
+export function stablePromptCacheKey(options: {
+  provider: string
+  model: string
+  systemPrompt: string
+  tools: Array<{ name: string; description: string; parameters: Record<string, unknown> }>
+}): string {
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify({
+        provider: options.provider,
+        model: options.model,
+        system_prompt: options.systemPrompt,
+        tools: options.tools,
+      }),
+      'utf8',
+    )
+    .digest('hex')
+  return `coworker:openai:${digest}`.slice(0, PROMPT_CACHE_KEY_MAX_LENGTH)
+}
 
 const BUILTIN_PROVIDERS_BY_ID: Map<string, Provider> = (() => {
   const map = new Map<string, Provider>()
@@ -883,24 +1129,6 @@ export class PiAIProvider implements LLMProvider {
     return { piMessages, payloadReplacements }
   }
 
-  private resolveThinkingLevel(
-    requestEffort: string | null | undefined,
-    model: Model<Api>,
-  ): ThinkingLevel | undefined {
-    const effort = requestEffort?.trim().toLowerCase() || ''
-    if (effort === 'none' || effort === 'off') {
-      return undefined
-    }
-    if (THINKING_LEVEL_SET.has(effort as ThinkingLevel)) {
-      return effort as ThinkingLevel
-    }
-    if ((effort === '' || effort === 'auto') && model.reasoning) {
-      const clamped = clampThinkingLevel(model, 'medium')
-      return clamped === 'off' ? undefined : clamped
-    }
-    return undefined
-  }
-
   async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
     const modelId = request.model?.trim() || this.defaultModel
     const model = this.resolveModel(modelId)
@@ -936,7 +1164,19 @@ export class PiAIProvider implements LLMProvider {
         : {}),
     }
 
-    const reasoning = this.resolveThinkingLevel(request.thinkingEffort, model)
+    // An unset effort sends no reasoning level at all, keeping the provider's
+    // default request shape (Python `thinking.py:resolve_effort`); it used to
+    // force `medium` on every reasoning model.
+    const thinkingRequest = parseThinkingRequest(request.thinkingEffort)
+    const reasoning = THINKING_LEVEL_SET.has(thinkingRequest.effort as ThinkingLevel)
+      ? (thinkingRequest.effort as ThinkingLevel)
+      : undefined
+    const catalogModel = this.findCatalogModel(modelId)
+    const toolsForCacheKey = (request.tools ?? []).map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+    }))
     const streamOpts: SimpleStreamOptions = {
       apiKey: this.apiKey || undefined,
       maxTokens: request.maxTokens,
@@ -945,11 +1185,36 @@ export class PiAIProvider implements LLMProvider {
       sessionId: this.sessionId,
       headers,
       ...(reasoning ? { reasoning } : {}),
-      ...(payloadReplacements.size > 0
-        ? {
-            onPayload: (payload) => replaceSentinelsDeep(payload, payloadReplacements),
-          }
-        : {}),
+      onPayload: (payload) => {
+        let next = payload
+        if (payloadReplacements.size > 0) {
+          next = replaceSentinelsDeep(next, payloadReplacements)
+        }
+        if (!next || typeof next !== 'object' || Array.isArray(next)) return next
+        const body = next as Record<string, unknown>
+        applyThinkingPolicy(body, {
+          providerType: this.type.toLowerCase(),
+          api: String(model.api),
+          modelId,
+          catalog: catalogModel
+            ? {
+                reasoning: Boolean(catalogModel.reasoning),
+                hasThinkingLevelMap: catalogModel.thinkingLevelMap != null,
+              }
+            : null,
+          request: thinkingRequest,
+        })
+        // Only where pi-ai itself would send a cache key (OpenAI family).
+        if (body['prompt_cache_key'] !== undefined) {
+          body['prompt_cache_key'] = stablePromptCacheKey({
+            provider: this.name,
+            model: modelId,
+            systemPrompt: request.systemPrompt ?? '',
+            tools: toolsForCacheKey,
+          })
+        }
+        return body
+      },
     }
 
     const res = await this.modelsHub.completeSimple(model, context, streamOpts)
