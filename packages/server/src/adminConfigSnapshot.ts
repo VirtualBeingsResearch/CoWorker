@@ -227,6 +227,31 @@ function parseOptionalJsonObject(raw: string | undefined): JsonObject {
 }
 
 /**
+ * Default directory of the Desktop connection registry, laid out like Python's
+ * `AgentConfig.desktop_registry_dir` (`data/coworker_desktop/registry`).
+ */
+export function defaultDesktopRegistryDir(dataDir: string): string {
+  return path.join(dataDir, 'coworker_desktop', 'registry')
+}
+
+/**
+ * Resolve the directory the Desktop registry works in (folded prompt details and
+ * the latest actor snapshots), honouring `agent.desktop_registry_dir`, which
+ * `AGENT__DESKTOP_REGISTRY_DIR` or an admin override sets. A relative value is
+ * taken from the workspace root, as Python resolves it from the working directory.
+ */
+export function resolveDesktopRegistryDir(options: {
+  configured?: unknown
+  dataDir: string
+  workspaceRoot?: string
+}): string {
+  const configured = typeof options.configured === 'string' ? options.configured.trim() : ''
+  if (!configured) return defaultDesktopRegistryDir(options.dataDir)
+  if (path.isAbsolute(configured)) return path.resolve(configured)
+  return path.resolve(options.workspaceRoot ?? process.cwd(), configured)
+}
+
+/**
  * Build the base (`.env` + process env + Python-aligned defaults) configuration object
  * matching all 14 sections of Python's `Config` model.
  */
@@ -335,8 +360,7 @@ export function buildInheritedConfig(
       inbox_dir: env['AGENT__INBOX_DIR']?.trim() || path.join(config.dataDir, 'inbox'),
       outbox_dir: env['AGENT__OUTBOX_DIR']?.trim() || path.join(config.dataDir, 'outbox'),
       desktop_registry_dir:
-        env['AGENT__DESKTOP_REGISTRY_DIR']?.trim() ||
-        path.join(config.dataDir, 'coworker_desktop', 'registry'),
+        env['AGENT__DESKTOP_REGISTRY_DIR']?.trim() || defaultDesktopRegistryDir(config.dataDir),
       identity_dir: env['AGENT__IDENTITY_DIR']?.trim() || path.join(config.dataDir, 'identity'),
       logs_dir: env['AGENT__LOGS_DIR']?.trim() || path.join(config.dataDir, 'logs'),
       interaction_log_rotation_bytes: 50 * 1024 * 1024,

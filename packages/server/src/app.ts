@@ -45,7 +45,7 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
-import { buildEffectiveConfig } from './adminConfigSnapshot.js'
+import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
 import { listBackupEntries, restoreEmergencyBackup } from './backupHelpers.js'
@@ -201,7 +201,10 @@ export function createApp(options: ServerAppOptions): Hono {
     })
   const desktopRegistry =
     options.desktopRegistry ??
-    new DesktopRegistry(runtime.shortTerm, path.join(config.dataDir, 'desktop'))
+    new DesktopRegistry(
+      runtime.shortTerm,
+      resolveDesktopRegistryDir({ dataDir: config.dataDir, workspaceRoot: options.workspaceRoot }),
+    )
   const desktopDispatcher = options.desktopDispatcher ?? new DesktopDispatcher(desktopRegistry)
   if (!options.desktopRegistry) {
     streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))

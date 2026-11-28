@@ -89,7 +89,11 @@ import {
   resolveEmbedderKind,
   resolveMemoryBackend,
 } from './memorySetup.js'
-import { buildEffectiveConfig, webSearchConfigFromSection } from './adminConfigSnapshot.js'
+import {
+  buildEffectiveConfig,
+  resolveDesktopRegistryDir,
+  webSearchConfigFromSection,
+} from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
 import {
@@ -768,9 +772,15 @@ export async function createRuntimeFromConfig(
   }))
   runtime.setOnActivityInterrupted((evt) => eventCollector.notifyInterrupted(evt))
 
+  // Folded Desktop prompts and actor snapshots live in the configured registry
+  // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
   const desktopRegistry = new DesktopRegistry(
     runtime.shortTerm,
-    path.join(config.dataDir, 'desktop'),
+    resolveDesktopRegistryDir({
+      configured: effAgent['desktop_registry_dir'],
+      dataDir: config.dataDir,
+      workspaceRoot,
+    }),
   )
   const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
   streamAdapter.setDesktopRegistry(desktopRegistry)
