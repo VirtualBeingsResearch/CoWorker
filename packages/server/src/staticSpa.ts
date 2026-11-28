@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, promises as fs, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Hono } from 'hono'
@@ -49,15 +49,50 @@ function safeJoin(root: string, reqPath: string): string | null {
   return target
 }
 
-function sendStaticFile(filePath: string, cacheControl: string): Response {
+interface StaticAsset {
+  mtimeMs: number
+  bytes: Uint8Array
+  contentType: string
+}
+
+/**
+ * Files read from disk, kept until their modification time changes. Hashed
+ * assets never change, and `index.html` is revalidated with one `stat` per
+ * request instead of being read again.
+ */
+const assetCache = new Map<string, StaticAsset>()
+
+async function loadAsset(filePath: string): Promise<StaticAsset | null> {
+  let mtimeMs: number
+  try {
+    const stat = await fs.stat(filePath)
+    if (!stat.isFile()) return null
+    mtimeMs = stat.mtimeMs
+  } catch {
+    assetCache.delete(filePath)
+    return null
+  }
+  const cached = assetCache.get(filePath)
+  if (cached && cached.mtimeMs === mtimeMs) return cached
+  const bytes = await fs.readFile(filePath)
   const ext = path.extname(filePath).toLowerCase()
-  const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream'
-  const bytes = readFileSync(filePath)
-  return new Response(new Uint8Array(bytes), {
+  const asset: StaticAsset = {
+    mtimeMs,
+    bytes: new Uint8Array(bytes),
+    contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
+  }
+  assetCache.set(filePath, asset)
+  return asset
+}
+
+async function sendStaticFile(filePath: string, cacheControl: string): Promise<Response> {
+  const asset = await loadAsset(filePath)
+  if (!asset) return new Response('Not Found', { status: 404 })
+  return new Response(asset.bytes, {
     status: 200,
     headers: {
-      'content-type': contentType,
-      'content-length': String(bytes.byteLength),
+      'content-type': asset.contentType,
+      'content-length': String(asset.bytes.byteLength),
       'cache-control': cacheControl,
     },
   })
@@ -71,28 +106,20 @@ export function mountStaticSpa(app: Hono, webDistDir?: string): void {
   const root = resolveWebDistDir(webDistDir)
   if (!root) return
 
-  const serveIndex = () => {
-    const indexPath = path.join(root, 'index.html')
-    if (!existsSync(indexPath)) return new Response('Not Found', { status: 404 })
-    return sendStaticFile(indexPath, 'no-cache')
-  }
+  const serveIndex = () => sendStaticFile(path.join(root, 'index.html'), 'no-cache')
 
-  app.get('/', () => serveIndex())
-  app.get('/index.html', () => serveIndex())
-  app.get('/admin', () => serveIndex())
-  app.get('/admin/*', () => serveIndex())
+  app.get('/', serveIndex)
+  app.get('/index.html', serveIndex)
+  app.get('/admin', serveIndex)
+  app.get('/admin/*', serveIndex)
 
-  app.get('/favicon.png', () => {
-    const icon = path.join(root, 'favicon.png')
-    if (!existsSync(icon)) return new Response('Not Found', { status: 404 })
-    return sendStaticFile(icon, 'public, max-age=86400')
-  })
+  app.get('/favicon.png', () =>
+    sendStaticFile(path.join(root, 'favicon.png'), 'public, max-age=86400'),
+  )
 
   app.get('/assets/*', (c) => {
     const target = safeJoin(root, c.req.path)
-    if (!target || !existsSync(target) || !statSync(target).isFile()) {
-      return c.text('Not Found', 404)
-    }
+    if (!target) return c.text('Not Found', 404)
     return sendStaticFile(target, 'public, max-age=31536000, immutable')
   })
 }
