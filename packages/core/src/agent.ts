@@ -30,6 +30,8 @@ const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 const TASK_BOARD_PIN_ID = 'task_board'
 const TASK_BOARD_MAX_TASKS = 20
 const DEFAULT_TASK_REMINDER_SECONDS = 300
+/** Pin ID a previous version kept for the desktop registry. */
+export const LEGACY_STARTUP_PIN_ID = 'codex_registry'
 
 export interface AgentState {
   is_running: boolean
@@ -215,6 +217,10 @@ export class AgentRuntime {
     this.startupReason =
       options.startupReason === 'restart' || this.recoveredFromRestartTool ? 'restart' : 'start'
     this.shortTerm.cleanupIncompleteToolCalls()
+    // A pin an older version relied on; nothing refreshes it any more, so
+    // left in place it would be reinjected into every context
+    // (`application.py`: `short_term.unpin("codex_registry")`).
+    this.shortTerm.unpin(LEGACY_STARTUP_PIN_ID)
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
