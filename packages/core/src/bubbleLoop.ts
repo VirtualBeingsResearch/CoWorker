@@ -148,6 +148,12 @@ export interface BubbleMiniLoopOptions {
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
+  /**
+   * Longest image edge the bubble's `visual_analyze` sends to the vision
+   * model. The main thread's tool is rebuilt on the bubble's brain, so its
+   * limit has to be passed again or the configured one is lost.
+   */
+  imageMaxDimension?: number
 }
 
 /**
@@ -171,6 +177,7 @@ export class BubbleMiniLoop {
   protected readonly maintainPlaceholdersFn: (() => Promise<void>) | null
   protected readonly workspaceRoot?: string
   protected readonly usageStats: UsageStatsStore | null
+  protected readonly imageMaxDimension?: number
 
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
@@ -199,6 +206,7 @@ export class BubbleMiniLoop {
     this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
+    this.imageMaxDimension = options.imageMaxDimension
   }
 
   protected toolIntercepts(): Record<string, string> {
@@ -365,6 +373,7 @@ export class BubbleMiniLoop {
           inbox: this.inboxWatcher,
           allowBlock: true,
           workspaceRoot: this.workspaceRoot,
+          imageMaxDimension: this.imageMaxDimension,
         }).filter((t) => t.definition.name === 'visual_analyze')
       : []
     // `switch_model` and `get_context` close over a brain, a state and a

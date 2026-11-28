@@ -138,6 +138,8 @@ export interface SubconsciousSchedulerOptions {
   maxCycles?: number
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
+  /** Longest image edge for the `visual_analyze` a mode bubble rebuilds on its brain. */
+  imageMaxDimension?: number
 }
 
 /**
@@ -159,6 +161,7 @@ export class SubconsciousScheduler {
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string
   private readonly usageStats: UsageStatsStore | null
+  private readonly imageMaxDimension?: number
 
   private thinking: boolean
   private summarizeBeforeCompress: boolean
@@ -200,6 +203,7 @@ export class SubconsciousScheduler {
     this.skillsDir = options.skillsDir ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
+    this.imageMaxDimension = options.imageMaxDimension
     this.thinking = options.thinking ?? true
     this.summarizeBeforeCompress = options.summarizeBeforeCompress ?? true
     this.defaultMaxCycles = Math.max(1, options.maxCycles ?? 5)
@@ -449,6 +453,7 @@ export class SubconsciousScheduler {
       memory: this.memory,
       workspaceRoot: this.workspaceRoot,
       usageStats: this.usageStats,
+      imageMaxDimension: this.imageMaxDimension,
     })
 
     this.activeByMode.set(mode.name, bubble.id)

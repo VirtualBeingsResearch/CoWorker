@@ -1071,6 +1071,7 @@ export async function createRuntimeFromConfig(
           workspaceRoot,
           defaultThinking: () => liveBubbleThinking,
           usageStats,
+          imageMaxDimension,
         })
       : []),
   ]) {
@@ -1106,6 +1107,7 @@ export async function createRuntimeFromConfig(
         : 5,
     workspaceRoot,
     usageStats,
+    imageMaxDimension,
   })
   runtime.setSubconscious(subconscious)
 

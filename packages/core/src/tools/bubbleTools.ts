@@ -32,6 +32,8 @@ export interface BubbleToolsOptions {
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
   usageStats?: UsageStatsStore | null
+  /** Longest image edge for the `visual_analyze` a bubble rebuilds on its brain. */
+  imageMaxDimension?: number
 }
 
 function resolveBubbleModelConfig(
@@ -65,6 +67,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
+    imageMaxDimension?: number
   },
 ): void {
   if (!bubble.brain) {
@@ -83,6 +86,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
+    imageMaxDimension: options.imageMaxDimension,
   })
   bubble.promise = miniLoop.run()
 }
@@ -109,6 +113,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     maintainPlaceholders,
     workspaceRoot,
     usageStats,
+    imageMaxDimension,
   } = options
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
 
@@ -297,6 +302,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             maintainPlaceholders,
             workspaceRoot,
             usageStats,
+            imageMaxDimension,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -449,6 +455,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         maintainPlaceholders,
         workspaceRoot,
         usageStats,
+        imageMaxDimension,
       })
 
       const contextDesc = freshStart

@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
-import { afterEach, describe, expect, it } from 'vitest'
+import path from 'node:path'
+import sharp from 'sharp'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
 import {
   Brain,
@@ -11,6 +14,7 @@ import {
   ToolRegistry,
   UsageStatsStore,
   createSystemTools,
+  createVisionTools,
   tr,
   type AgentState,
   type Bubble,
@@ -185,6 +189,60 @@ describe('bubble tool scope', () => {
 
     expect(seen[0]).not.toContain('switch_model')
     expect(seen[0]).not.toContain('get_context')
+  })
+
+  it('keeps the image size limit when visual_analyze is rebuilt on the bubble brain', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-vision-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    writeFileSync(
+      path.join(root, 'wide.png'),
+      await sharp({
+        create: { width: 1200, height: 300, channels: 3, background: { r: 40, g: 110, b: 190 } },
+      })
+        .png()
+        .toBuffer(),
+    )
+
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.updateModelConfig({ vision: { provider: 'mock', model: 'm1' } })
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () =>
+        toolResponse(
+          toolCall('c1', 'visual_analyze', { media_path: 'wide.png', question: 'What is it?' }),
+          toolCall('c2', 'bubble_done', { result: 'ok' }),
+        ),
+      ),
+    )
+    const bubble = newBubble('look at a picture', 1)
+    bubble.brain = brain.cloneForBubble()
+    const vision = vi.spyOn(bubble.brain, 'queryWithVision').mockResolvedValue('a calm landscape')
+
+    // The main thread has the tool, which is what makes the bubble rebuild it.
+    const registry = new ToolRegistry()
+    for (const tool of createVisionTools({ brain, workspaceRoot: root })) registry.register(tool)
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: new InboxWatcher(),
+      logsDir: os.tmpdir(),
+      workspaceRoot: root,
+      imageMaxDimension: 480,
+    }).run()
+
+    expect(bubble.status).toBe('done')
+    expect(vision).toHaveBeenCalledTimes(1)
+    const content = vision.mock.calls[0]![0][0]!.content as unknown as Array<{
+      source: { data: string }
+    }>
+    // 1200x300 scaled down to the limit the main thread was configured with.
+    expect(await sharp(Buffer.from(content[0]!.source.data, 'base64')).metadata()).toMatchObject({
+      width: 480,
+      height: 120,
+    })
   })
 
   it('counts the critical skills of a mounted palace as automatic loads', async () => {
