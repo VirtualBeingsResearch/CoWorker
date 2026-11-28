@@ -3,6 +3,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { MemoryRecord } from '@coworker/contracts'
 import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import { rankLexically } from '../lexical.js'
 import { canonicalUserId, userIdsEquivalentTo } from '../users.js'
 
 interface MemoryRow {
@@ -46,20 +47,6 @@ function cosineSimilarity(a: number[], b: Float32Array): number {
   const denom = Math.sqrt(normA) * Math.sqrt(normB)
   if (denom === 0) return 0
   return Math.max(0, Math.min(1, (dot / denom + 1) / 2))
-}
-
-function lexicalScore(query: string, content: string): number {
-  const q = query.trim().toLowerCase()
-  const c = content.toLowerCase()
-  if (!q || !c) return 0
-  if (c.includes(q)) return 0.9
-  const tokens = q.split(/[\s,.;:!?/\\]+/).filter((t) => t.length > 0)
-  if (tokens.length === 0) return 0
-  let hits = 0
-  for (const token of tokens) {
-    if (c.includes(token)) hits += 1
-  }
-  return hits / tokens.length
 }
 
 function rowToRecord(row: MemoryRow, score?: number): MemoryRecord {
@@ -188,16 +175,31 @@ export class SqliteMemoryStore implements MemoryStore {
 
     const queryVec = options.queryVector ?? null
     const filterTags = options.tags && options.tags.length > 0 ? options.tags : null
-    const scored: Array<{ record: MemoryRecord; score: number }> = []
-
+    const candidates: Array<{ record: MemoryRecord; vector: Uint8Array | null }> = []
     for (const row of rows) {
       const record = rowToRecord(row)
       if (filterTags) {
         const tagSet = new Set(record.tags)
         if (!filterTags.some((t) => tagSet.has(t))) continue
       }
-      const lex = lexicalScore(options.query, row.content)
-      const storedVec = queryVec ? decodeVector(row.vector) : null
+      candidates.push({ record, vector: row.vector })
+    }
+
+    // Lexical relevance uses the tokenizer every store shares: Latin word
+    // stems plus CJK unigrams and bigrams, weighted by how rare each term is
+    // among the candidates. Scoring used to split on whitespace and
+    // punctuation only, which made a Chinese sentence a single token that a
+    // shorter or rephrased Chinese query could never match.
+    const lexical = rankLexically(
+      options.query,
+      candidates.map(({ record }) => ({ content: record.content, tags: record.tags })),
+    )
+    const threshold = options.threshold ?? 0.1
+    const scored: Array<{ record: MemoryRecord; score: number }> = []
+
+    for (const [index, candidate] of candidates.entries()) {
+      const lex = lexical[index] ?? 0
+      const storedVec = queryVec ? decodeVector(candidate.vector) : null
       let score: number
       if (queryVec && storedVec && storedVec.length === queryVec.length) {
         const vecScore = cosineSimilarity(queryVec, storedVec)
@@ -205,15 +207,18 @@ export class SqliteMemoryStore implements MemoryStore {
       } else {
         score = lex
       }
-      if (score >= (options.threshold ?? 0.1)) {
+      if (score >= threshold) {
         scored.push({
-          record: { ...record, score: Number(score.toFixed(4)) },
+          record: { ...candidate.record, score: Number(score.toFixed(4)) },
           score,
         })
       }
     }
 
-    scored.sort((a, b) => b.score - a.score)
+    // Newest first among equals, as the file and Chroma stores rank ties.
+    scored.sort(
+      (a, b) => b.score - a.score || b.record.updated_at.localeCompare(a.record.updated_at),
+    )
     return scored.slice(0, options.top_k).map((item) => item.record)
   }
 

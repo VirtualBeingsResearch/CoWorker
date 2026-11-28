@@ -246,7 +246,10 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
             ],
           })
         }
-        return '```json\n["User drinks espresso daily", "User prefers dark themes"]\n```'
+        // The second fact overlaps the stored "lives in Beijing" memory, so the
+        // store finds it as a candidate to reconcile (rarity-weighted scoring
+        // no longer pairs memories that only share a common word).
+        return '```json\n["User drinks espresso daily", "User moved out of Beijing", "User prefers dark themes"]\n```'
       }),
     )
 
