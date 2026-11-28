@@ -16,6 +16,7 @@ import {
   loadExternalProviders,
   listSupportedProviderTypes,
   mergeConfigLayers,
+  migrateLegacyModelIds,
   parseModelCapabilities,
   parseModelPrices,
   parseSearchProviders,
@@ -630,7 +631,12 @@ export function buildAdminConfigSnapshot(
   adminToken: string,
   options?: { pendingRestart?: boolean },
 ): JsonObject {
-  const { overrides, effective: merged } = buildEffectiveConfig(config, adminToken)
+  const { overrides, effective } = buildEffectiveConfig(config, adminToken)
+  // A model ID its provider retired is shown the way start-up replaces it
+  // (`migrate_model_configuration`): the value is rewritten when the new
+  // configuration starts, and until then the console would offer an ID the
+  // instance does not use. The view only reads; nothing is written here.
+  const merged = migrateLegacyModelIds(config, effective, { overrides }).effective
   const relOverride = path.relative(process.cwd(), config.admin.configFile).replace(/\\/g, '/')
   const overridePath =
     relOverride && !relOverride.startsWith('..') ? relOverride : config.admin.configFile

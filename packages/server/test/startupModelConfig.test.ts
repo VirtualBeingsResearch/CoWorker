@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '@coworker/core'
 import { createRuntimeFromConfig, runConfigCheck } from '../src/index.js'
+import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 /**
  * Start-up wiring in `cli.ts` that only shows when the runtime is booted the
@@ -99,5 +100,43 @@ describe('model IDs a provider has retired', () => {
       llm: Record<string, unknown>
     }
     expect(stored.llm['default_model']).toBe('deepseek-v4.1-flash')
+  })
+
+  it('are shown replaced in the admin configuration before the restart that applies them', async () => {
+    const dataDir = makeDataDir((dir) => {
+      writeFileSync(
+        path.join(dir, 'admin_config.json'),
+        JSON.stringify({
+          llm: { default_provider: 'opencode-go', default_model: 'deepseek-flash' },
+        }),
+        'utf8',
+      )
+    })
+    const adminPath = path.join(dataDir, 'admin_config.json')
+    const before = readFileSync(adminPath, 'utf8')
+    withEnv({ COWORKER_IGNORE_DOTENV: '1' })
+
+    // An instance still running on its previous configuration: the file holds
+    // what was just saved, and nothing has rewritten it yet.
+    const harness = await createHarness({
+      env: { ADMIN__CONFIG_FILE: adminPath },
+      adminToken: 'adm-model',
+    })
+    cleanups.push(() => harness.close())
+    const res = await mountApp(harness).request('/api/admin/config', {
+      headers: { authorization: 'Bearer adm-model' },
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      config: { llm: { default_provider: string; default_model: string } }
+    }
+    expect(body.config.llm).toMatchObject({
+      default_provider: 'opencode-go',
+      default_model: 'deepseek-v4.1-flash',
+    })
+
+    // Reading the configuration writes nothing; the file changes when the
+    // new configuration starts.
+    expect(readFileSync(adminPath, 'utf8')).toBe(before)
   })
 })
