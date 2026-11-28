@@ -5,6 +5,7 @@ import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { MarkdownAssetLoader } from './assets.js'
 import type { Identity } from './identity.js'
+import { estimateTextTokens } from './tokenUtils.js'
 
 export const TICK_TAG = 'heartbeat'
 
@@ -197,7 +198,8 @@ export class SystemPromptBuilder {
     if (!existsSync(this.thinkingPath)) return 0
     try {
       const raw = readFileSync(this.thinkingPath, 'utf8').trim()
-      return raw ? Math.max(1, Math.ceil(raw.length / 4)) : 0
+      // Same estimator as the rest of the budget, so CJK text is not understated.
+      return estimateTextTokens(raw)
     } catch {
       return 0
     }

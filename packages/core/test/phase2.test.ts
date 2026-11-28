@@ -48,11 +48,12 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
   it('measures model pins + thinking.md, pushes wake=false budget notice, and cancels stale notice on compressGeneration bump', async () => {
     const tmp = makeTempDir('budget')
     const thinkingPath = path.join(tmp, 'thinking.md')
-    writeFileSync(thinkingPath, 'X'.repeat(400), 'utf8') // 100 tokens
+    // One unbroken 600-character run is 100 tokens under estimateTextTokens (6 per token).
+    writeFileSync(thinkingPath, 'X'.repeat(600), 'utf8') // 100 tokens
 
     const stm = new ShortTermMemory(undefined, { maxTokens: 500, treeEnabled: true })
     stm.pin('sys_tasks', 'Task board', 'S'.repeat(2000), { systemManaged: true })
-    stm.pin('model_notes', 'Model notes', 'M'.repeat(400), { systemManaged: false }) // 100 tokens
+    stm.pin('model_notes', 'Model notes', 'M'.repeat(600), { systemManaged: false }) // 100 tokens
 
     const identity = new Identity(path.join(tmp, 'identity'))
     const promptBuilder = new SystemPromptBuilder({ identity, thinkingPath })

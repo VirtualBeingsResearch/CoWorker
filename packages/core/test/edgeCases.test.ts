@@ -85,8 +85,9 @@ describe('@coworker/core edge cases', () => {
     expect(monitor.snapshot?.over_budget).toBe(false)
     expect(inbox.size).toBe(0)
 
-    // User pin pushes over threshold on next compress generation
-    stm.pin('user_pin', 'Rules', 'y'.repeat(1000), { systemManaged: false })
+    // User pin pushes over threshold on next compress generation.
+    // One unbroken 1200-character run is 200 tokens (6 per token): 20% of 1000.
+    stm.pin('user_pin', 'Rules', 'y'.repeat(1200), { systemManaged: false })
     ;(stm as unknown as { _compressGeneration: number })._compressGeneration += 1
     monitor.onCycle()
     expect(monitor.snapshot?.over_budget).toBe(true)

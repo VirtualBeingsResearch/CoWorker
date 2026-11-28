@@ -2,6 +2,7 @@ import { tr } from '@coworker/i18n'
 import type { InboxWatcher } from './inboxWatcher.js'
 import type { ContextBudgetSnapshotLike, ShortTermMemory } from './shortTerm.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
+import { estimateTextTokens } from './tokenUtils.js'
 
 export const DEFAULT_BUDGET_THRESHOLD = 0.19
 
@@ -67,7 +68,9 @@ export class ContextBudgetMonitor {
     let modelPins = 0
     for (const item of this.shortTerm.listPinned()) {
       if (item.system_managed) continue
-      modelPins += item.content ? Math.max(1, Math.ceil(item.content.length / 4)) : 0
+      // The shared estimator counts a CJK character as a token; characters / 4
+      // understated Chinese pins about fourfold and hid real overruns.
+      modelPins += estimateTextTokens(item.content)
     }
     const thinkingTokens = this.promptBuilder.thinkingTokens()
     const windowTokens = this.shortTerm.maxTokens
