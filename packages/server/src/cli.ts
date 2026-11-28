@@ -193,11 +193,6 @@ function createConfiguredBrain(
   if (effectiveThinking) {
     brain.updateModelConfig({ thinking_effort: effectiveThinking })
   }
-  if (Array.isArray(effLlm['fallbacks'])) {
-    brain.updateModelConfig({
-      fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean),
-    })
-  }
   brain.updateModelConfig({
     summary: {
       provider: String(effLlm['summary_provider'] || '').trim() || null,
@@ -278,6 +273,15 @@ function createConfiguredBrain(
         modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
       }),
     )
+  }
+
+  // Fallback entries are checked against the registered providers, so they
+  // are configured only once every provider is (`_register_providers`
+  // precedes `_validate_model_runtime_config` in application.py).
+  if (Array.isArray(effLlm['fallbacks'])) {
+    brain.updateModelConfig({
+      fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean),
+    })
   }
 
   // Only a configured default activates a provider, and only when it is
