@@ -5,21 +5,11 @@ import { tr } from '@coworker/i18n'
 
 import { readChromaSqliteMemories } from './chromaReader.js'
 
-export interface MigrationOption {
-  id: string
-  label: string
-  description: string
-  recommended?: boolean
-}
-
-export interface MigrationDecisionItem {
-  id: 'memory_chroma_transition'
-  severity: 'action_required' | 'warning' | 'info'
+export interface MigrationNotice {
+  id: 'legacy_chroma'
+  severity: 'warning' | 'info'
   title: string
   reason: string
-  options: MigrationOption[]
-  defaultOptionId: string
-  details?: Record<string, unknown>
 }
 
 export interface MigrationReport {
@@ -28,7 +18,7 @@ export interface MigrationReport {
   seamlessAssets: string[]
   chromaSqlitePath: string | null
   chromaRecordCount: number
-  decisionsRequired: MigrationDecisionItem[]
+  notices: MigrationNotice[]
 }
 
 /** Everything a Python instance owned that the TypeScript runtime reads in place. */
@@ -49,8 +39,8 @@ const SEAMLESS_CANDIDATES = [
 
 /**
  * Read-only pre-flight audit of an existing Python CoWorker data directory.
- * Never modifies files; surfaces only the behavioral differences that actually
- * affect this user so the CLI or the admin console can ask for explicit choices.
+ * Never modifies files; explains only what happens to this user's data so the
+ * CLI or the admin console can show it.
  */
 export function runMigrationPreflight(options: { dataDir: string }): MigrationReport {
   const dataDir = path.resolve(options.dataDir)
@@ -65,29 +55,14 @@ export function runMigrationPreflight(options: { dataDir: string }): MigrationRe
   const chromaSqlitePath = chromaCandidates.find((p) => existsSync(p)) ?? null
   const chromaRecordCount = chromaSqlitePath ? readChromaSqliteMemories(chromaSqlitePath).length : 0
 
-  const decisionsRequired: MigrationDecisionItem[] = []
+  const notices: MigrationNotice[] = []
 
   if (chromaSqlitePath !== null) {
-    decisionsRequired.push({
-      id: 'memory_chroma_transition',
+    notices.push({
+      id: 'legacy_chroma',
       severity: 'info',
       title: tr('migrate.legacy_chroma_title', { count: chromaRecordCount }),
       reason: tr('migrate.legacy_chroma_reason'),
-      defaultOptionId: 'keep_chroma',
-      details: { chromaSqlitePath, chromaRecordCount },
-      options: [
-        {
-          id: 'keep_chroma',
-          label: tr('migrate.legacy_chroma_keep'),
-          description: tr('migrate.legacy_chroma_keep_desc'),
-          recommended: true,
-        },
-        {
-          id: 'sqlite_import',
-          label: tr('migrate.legacy_chroma_import'),
-          description: tr('migrate.legacy_chroma_import_desc'),
-        },
-      ],
     })
   }
 
@@ -97,6 +72,6 @@ export function runMigrationPreflight(options: { dataDir: string }): MigrationRe
     seamlessAssets,
     chromaSqlitePath,
     chromaRecordCount,
-    decisionsRequired,
+    notices,
   }
 }

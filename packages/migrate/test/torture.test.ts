@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SqliteMemoryStore } from '@coworker/memory'
 import { applyMigration, readChromaSqliteMemories, runMigrationPreflight } from '../src/index.js'
 
 describe('@coworker/migrate torture & edge cases', () => {
@@ -24,6 +23,7 @@ describe('@coworker/migrate torture & edge cases', () => {
     expect(report.alreadyMigrated).toBe(false)
     expect(report.chromaRecordCount).toBe(0)
     expect(report.seamlessAssets).toEqual([])
+    expect(report.notices).toEqual([])
 
     // Empty SQLite file with no Chroma tables
     const emptyDbPath = path.join(tmp, 'empty.sqlite3')
@@ -33,8 +33,8 @@ describe('@coworker/migrate torture & edge cases', () => {
     expect(readChromaSqliteMemories(emptyDbPath)).toEqual([])
   })
 
-  it('is idempotent on repeated applyMigration and handles chroma:document + bad tags + preserves source bytes', async () => {
-    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-mig-idemp-'))
+  it('handles chroma:document + bad tags + blank memories and preserves source bytes across repeated applies', () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-mig-repeat-'))
     dirs.push(tmp)
 
     const chromaPath = path.join(tmp, 'memory', 'chroma.sqlite3')
@@ -58,22 +58,21 @@ describe('@coworker/migrate torture & edge cases', () => {
     db.close()
 
     const originalBytes = readFileSync(chromaPath)
+
+    const records = readChromaSqliteMemories(chromaPath)
+    expect(records).toHaveLength(1)
+    expect(records[0]?.content).toBe('Fallback document content')
+    expect(records[0]?.tags).toEqual([])
+
     const report = runMigrationPreflight({ dataDir: tmp })
     expect(report.chromaRecordCount).toBe(1)
 
-    const first = await applyMigration(report, { memory_chroma_transition: 'sqlite_import' })
-    expect(first.importedMemoryCount).toBe(1)
-
-    // Second apply must not duplicate the record
-    const second = await applyMigration(report, { memory_chroma_transition: 'sqlite_import' })
-    expect(second.importedMemoryCount).toBe(0)
+    for (const result of [applyMigration(report), applyMigration(report)]) {
+      expect(existsSync(path.join(result.backupDir, 'chroma.sqlite3'))).toBe(true)
+      expect(existsSync(result.stateFilePath)).toBe(true)
+    }
 
     // Original chroma.sqlite3 is completely untouched
     expect(readFileSync(chromaPath).equals(originalBytes)).toBe(true)
-
-    const store = new SqliteMemoryStore(first.targetSqlitePath!)
-    await store.init()
-    expect(await store.list('coworker')).toHaveLength(1)
-    await store.close()
   })
 })

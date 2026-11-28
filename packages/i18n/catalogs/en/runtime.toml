@@ -612,7 +612,3 @@ allowed_email_invalid = "Invalid email in TUNNEL__QUICK_ALLOWED_EMAILS: {{email}
 [migrate]
 legacy_chroma_title = "Found {{count}} long-term memories left in Chroma by a Python installation"
 legacy_chroma_reason = "On first start the memory backend is explicitly set to mem0 and this Chroma directory keeps being used; nothing else is required."
-legacy_chroma_keep = "Keep using Chroma (recommended)"
-legacy_chroma_keep_desc = "Starts the local Chroma server on the same data directory; existing memories stay searchable."
-legacy_chroma_import = "Copy into embedded SQLite"
-legacy_chroma_import_desc = "Imports the records from chroma.sqlite3 into memory/coworker.sqlite; the runtime reads it only with MEMORY__STORE=sqlite."

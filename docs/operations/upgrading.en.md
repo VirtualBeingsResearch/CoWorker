@@ -249,8 +249,7 @@ current checkout only after its contents have been migrated safely.
 - When upgrading from Python and the old instance used the default `mem0` backend, the first start
   explicitly sets the memory backend to `mem0` and keeps using the existing Chroma directory.
   `node packages/server/dist/cli.js --migrate-check` prints the read-only migration preflight;
-  `--migrate` backs up inherited files and `--import-chroma` additionally copies legacy memories
-  into embedded SQLite.
+  `--migrate` backs up inherited files.
 - After a memory-tree upgrade, new compression events extend the tree by default. To backfill
   historical logs, use the management console or `POST /backfill_tree`. Backfill makes model calls.
 - Changing the embedding model changes the vector space of long-term memory. For an existing

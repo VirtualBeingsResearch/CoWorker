@@ -5,12 +5,10 @@ import {
   EmbedderKindSchema,
   LEGACY_EMBEDDER_ALIASES,
   MemoryBackendSchema,
-  MemoryStoreKindSchema,
   SupportedLocaleSchema,
   type DeploymentProfile,
   type EmbedderKind,
   type MemoryBackend,
-  type MemoryStoreKind,
   type SupportedLocale,
 } from '@coworker/contracts'
 
@@ -121,8 +119,6 @@ export interface RuntimeConfig {
   }
   memory: {
     backend: MemoryBackend
-    store: MemoryStoreKind
-    sqlitePath: string
     chromaUrl: string
     chromaDataPath: string
     embedder: EmbedderKind
@@ -550,11 +546,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     ? MemoryBackendSchema.parse(rawMemoryBackend)
     : defaultBackend
 
-  const defaultStore: MemoryStoreKind = memoryBackend === 'file' ? 'file' : 'chroma'
-  const store = MemoryStoreKindSchema.parse(
-    (env['MEMORY__STORE'] ?? defaultStore).trim().toLowerCase(),
-  )
-
   const embedBaseUrl = env['MEMORY__EMBED_BASE_URL']?.trim() ?? ''
   // The Chroma backend has always embedded locally through the bundled
   // sentence-transformers runtime; file-backed memory never needs vectors.
@@ -627,9 +618,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     },
     memory: {
       backend: memoryBackend,
-      store,
-      sqlitePath:
-        env['MEMORY__SQLITE_PATH']?.trim() || path.join(dataDir, 'memory', 'coworker.sqlite'),
       chromaUrl,
       chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
       embedder,

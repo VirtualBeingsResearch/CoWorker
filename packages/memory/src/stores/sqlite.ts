@@ -65,9 +65,10 @@ function rowToRecord(row: MemoryRow, score?: number): MemoryRecord {
 }
 
 /**
- * Desktop/Lite default memory store: single-file embedded SQLite (node:sqlite)
- * with FTS5 full-text indexing + dense Float32 vector hybrid scoring.
- * Zero external processes, zero Python dependencies.
+ * Single-file embedded SQLite (node:sqlite) memory store with FTS5 full-text
+ * indexing + dense Float32 vector hybrid scoring. Not selectable at runtime:
+ * the `file` backend uses the file store and the `mem0` backend uses Chroma.
+ * Tests rely on it as an in-process store that also accepts vectors.
  */
 export class SqliteMemoryStore implements MemoryStore {
   readonly name = 'sqlite'

@@ -41,7 +41,6 @@ describe('@coworker/core', () => {
     expect(desktop.profile).toBe('desktop')
     expect(desktop.api.host).toBe('127.0.0.1')
     expect(desktop.memory.backend).toBe('file')
-    expect(desktop.memory.store).toBe('file')
     expect(desktop.memory.embedder).toBe('noop')
 
     const containerChroma = loadConfig({
@@ -49,7 +48,6 @@ describe('@coworker/core', () => {
       MEMORY_DEFAULT_BACKEND: 'mem0',
     })
     expect(containerChroma.memory.backend).toBe('mem0')
-    expect(containerChroma.memory.store).toBe('chroma')
     // The Chroma backend embeds through the bundled sentence-transformers runtime,
     // while file-backed memory needs no embedder at all.
     expect(containerChroma.memory.embedder).toBe('local')
@@ -73,7 +71,7 @@ describe('@coworker/core', () => {
     expect(loadConfig({ COWORKER_PROFILE: 'server', API__HOST: '0.0.0.0' }).api.host).toBe(
       '0.0.0.0',
     )
-    expect(server.memory.store).toBe('chroma')
+    expect(server.memory.backend).toBe('mem0')
     expect(server.memory.chromaUrl).toBe('http://chroma:8001')
     expect(server.memory.embedder).toBe('openai_compat')
 

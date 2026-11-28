@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 /**
  * Deployment profile governing default storage, embedding, and network posture.
- * - `desktop`: single-user local all-in-one (SQLite + FTS5/vector, zero external services)
+ * - `desktop`: single-user local all-in-one (file-backed memory, zero external services)
  * - `server`: multi-client hub (supports external vector stores, heavy embedders, relay/channels)
  */
 export const DeploymentProfileSchema = z.enum(['desktop', 'server'])
@@ -130,9 +130,6 @@ export const DebugTasksResponseSchema = z.object({
   pending: z.number().int().nonnegative(),
   tasks: z.array(z.record(z.string(), z.unknown())),
 })
-
-export const MemoryStoreKindSchema = z.enum(['sqlite', 'chroma', 'file'])
-export type MemoryStoreKind = z.infer<typeof MemoryStoreKindSchema>
 
 export const MemoryBackendSchema = z.enum(['mem0', 'file'])
 export type MemoryBackend = z.infer<typeof MemoryBackendSchema>

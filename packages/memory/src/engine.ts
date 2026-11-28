@@ -55,7 +55,7 @@ function mergeUsage(
 /**
  * First-party lightweight MemoryEngine replacing the opaque mem0ai black box.
  * - Fact extraction & reconciliation delegates to Coworker's own Brain (preserving usage, fallback, AbortSignal).
- * - Embedding & vector storage are cleanly pluggable for both Desktop (SQLite/FTS5) and Server (Chroma/TEI).
+ * - Embedding & vector storage are cleanly pluggable for both Desktop (file store) and Server (Chroma/TEI).
  */
 export class MemoryEngine {
   private readonly store: MemoryStore

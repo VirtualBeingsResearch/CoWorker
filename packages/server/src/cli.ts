@@ -329,7 +329,7 @@ function createConfiguredBrain(
 /**
  * Strictly read-only preflight check matching Python `--check` (`application.py:_run_check`):
  * validates effective config, locale, providers/model selection, and optional identity
- * without opening mutable SQLite/short-term stores, writing `env_snapshot.json`, or consuming
+ * without opening mutable memory/short-term stores, writing `env_snapshot.json`, or consuming
  * pending `restart_self` / `sleep` tool recovery.
  */
 export function runConfigCheck(config: RuntimeConfig): {
@@ -367,8 +367,7 @@ export function runConfigCheck(config: RuntimeConfig): {
   // Read-only: an instance upgraded from Python's default mem0 backend is
   // reported as mem0 here and pinned explicitly on the next real start.
   const memoryBackend = resolveMemoryBackend(config, overrides).backend
-  const storeName =
-    memoryBackend === 'file' ? 'file' : config.memory.store === 'sqlite' ? 'sqlite' : 'chroma'
+  const storeName = memoryBackend === 'file' ? 'file' : 'chroma'
   const embedderName = resolveEmbedderKind(config, memoryBackend)
   const setupIssue = describeMemorySetupIssue(config, {
     ...effMemory,
@@ -1529,8 +1528,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
   const migrateCheckOnly = args.includes('--migrate-check')
-  // Applies the recommended migration steps: back up inherited files and, with
-  // --import-chroma, copy legacy Chroma memories into embedded SQLite.
+  // Backs up the files inherited from a Python instance.
   const migrateApply = args.includes('--migrate')
   const profileIdx = args.indexOf('--profile')
   if (profileIdx >= 0 && args[profileIdx + 1]) {
@@ -1560,9 +1558,7 @@ async function main(): Promise<void> {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
       return
     }
-    const result = await applyMigration(report, {
-      ...(args.includes('--import-chroma') ? { memory_chroma_transition: 'sqlite_import' } : {}),
-    })
+    const result = applyMigration(report)
 
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
     return

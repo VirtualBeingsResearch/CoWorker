@@ -612,7 +612,3 @@ allowed_email_invalid = "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{ema
 [migrate]
 legacy_chroma_title = "发现 {{count}} 条 Python 版遗留的 Chroma 长期记忆"
 legacy_chroma_reason = "首次启动时会把记忆后端显式设置为 mem0，并继续使用这个 Chroma 数据目录，无需额外操作。"
-legacy_chroma_keep = "继续使用 Chroma（推荐）"
-legacy_chroma_keep_desc = "在同一个数据目录上启动本地 Chroma，已有记忆保持可检索。"
-legacy_chroma_import = "复制到内嵌 SQLite"
-legacy_chroma_import_desc = "把 chroma.sqlite3 中的记录导入 memory/coworker.sqlite；只有 MEMORY__STORE=sqlite 时运行时才读取它。"

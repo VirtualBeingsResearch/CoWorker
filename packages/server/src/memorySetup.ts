@@ -16,7 +16,6 @@ import {
   ManagedChromaProcess,
   NoopEmbedder,
   OpenAICompatEmbedder,
-  SqliteMemoryStore,
   type ChromaStoreWarning,
   type Embedder,
   type LocalEmbedderStatus,
@@ -114,16 +113,9 @@ export async function createMemoryStore(
     .trim()
     .toLowerCase()
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
-  const effectiveSqlitePath =
-    memoryDbPath !== config.memory.chromaDataPath
-      ? path.join(memoryDbPath, 'coworker.sqlite')
-      : config.memory.sqlitePath
 
   if (memoryBackend === 'file') {
     return { store: new FileMemoryStore(path.join(memoryDbPath, 'long_term')), managedChroma: null }
-  }
-  if (config.memory.store === 'sqlite') {
-    return { store: new SqliteMemoryStore(effectiveSqlitePath), managedChroma: null }
   }
 
   let chromaUrl = config.memory.chromaUrl
@@ -197,7 +189,7 @@ export function describeMemorySetupIssue(
   const memoryBackend = String(effMemory['backend'] || config.memory.backend)
     .trim()
     .toLowerCase()
-  if (memoryBackend === 'file' || config.memory.store === 'sqlite' || config.memory.chromaUrl) {
+  if (memoryBackend === 'file' || config.memory.chromaUrl) {
     return null
   }
   // Delegates to the same lookup the managed process performs on start.

@@ -225,8 +225,7 @@ docker compose up --no-build -d
 - 降级版本不能假定能够读取新版本写入的数据。
 - 从 Python 版升级且旧实例使用默认 `mem0` 后端时，首次启动会把记忆后端显式设置为 `mem0`
   并继续使用原有 Chroma 数据目录；`node packages/server/dist/cli.js --migrate-check` 只读地
-  列出迁移预检结果，`--migrate` 备份继承的文件，加 `--import-chroma` 可把旧记忆复制到内嵌
-  SQLite。
+  列出迁移预检结果，`--migrate` 备份继承的文件。
 - 记忆树升级后默认只从新的压缩事件继续增长；若需要把历史日志回填为多分辨率树，
   在管理后台运行回溯，或使用 `POST /backfill_tree`。回溯会产生模型调用。
 - 更换 embedding 模型会改变长期记忆向量空间。对已有记忆的实例，版本说明没有提供明确
