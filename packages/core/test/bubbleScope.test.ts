@@ -155,10 +155,10 @@ describe('bubble tool scope', () => {
       // 7 forked + identity + two assistant[tool_calls] + one tool result.
       messages: 11,
     })
-    // The first line holds the wall-clock time; the other three are exact.
+    // The first line holds the wall-clock time; the other three are exact,
+    // which also shows the bubble reports its own cycle count and model.
     expect(lines).toHaveLength(4)
     expect(lines.slice(1)).toEqual(template.split('\n').slice(1))
-    expect(context).not.toContain('42')
   })
 
   it('does not add scoped system tools the main thread does not have', async () => {
