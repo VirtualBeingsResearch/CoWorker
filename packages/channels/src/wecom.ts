@@ -42,6 +42,8 @@ interface WeComContact {
 export class WeComChannel implements ChannelAdapter {
   readonly name = 'wecom'
   readonly participantPrefix = 'wecom:'
+  /** Only a chat this Bot has already heard from may be written to. */
+  readonly requiresKnownParticipant = true
   readonly instanceId: string
   private client: WeComSdkClientLike | null = null
   private running = false

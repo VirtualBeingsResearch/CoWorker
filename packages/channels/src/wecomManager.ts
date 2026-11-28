@@ -870,7 +870,12 @@ export interface WeComChannelManagerOptions {
 export class WeComChannelManager implements ChannelAdapter {
   readonly name = 'wecom'
   readonly participantPrefix = 'wecom:'
-  readonly requiresKnownParticipant = false
+  /**
+   * Only a chat or group the Bot has already heard from may be written to
+   * (Python `WeComChannel.requires_known_participant`): a mistyped address is
+   * refused with a hint instead of going to someone unintended.
+   */
+  readonly requiresKnownParticipant = true
 
   private configuredBots: Record<string, WeComBotEntry> = {}
   private readonly instances = new Map<string, ManagedWeComInstance>()
@@ -1393,15 +1398,30 @@ export class WeComChannelManager implements ChannelAdapter {
     return null
   }
 
+  /**
+   * Resolve a known chat id, optionally preceded by an instance id
+   * (`<instance>:<chat_id>`, Python `resolve_participant`). It resolves only
+   * when exactly one Bot knows that chat; a chat two Bots know needs the full id.
+   */
   resolveParticipant(participantId: string): string | null {
-    const target = participantId.trim()
-    for (const inst of this.instances.values()) {
-      const contact = inst.contacts.get(target)
-      if (contact) {
-        return `wecom:${inst.instanceId}:${contact.chatType}:${target}`
+    const trimmed = participantId.trim()
+    let instanceHint = ''
+    let chatHint = trimmed
+    const separator = trimmed.indexOf(':')
+    if (separator >= 0) {
+      const candidate = trimmed.slice(0, separator)
+      if (this.instances.has(candidate)) {
+        instanceHint = candidate
+        chatHint = trimmed.slice(separator + 1)
       }
     }
-    return null
+    const matches: string[] = []
+    for (const inst of this.instances.values()) {
+      if (instanceHint && inst.instanceId !== instanceHint) continue
+      const contact = inst.contacts.get(chatHint)
+      if (contact) matches.push(`wecom:${inst.instanceId}:${contact.chatType}:${chatHint}`)
+    }
+    return matches.length === 1 ? (matches[0] ?? null) : null
   }
 
   recordReceived(participantId: string): void {

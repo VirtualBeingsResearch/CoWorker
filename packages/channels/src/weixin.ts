@@ -29,6 +29,8 @@ export interface WeixinChannelOptions {
 export class WeixinChannel implements ChannelAdapter {
   readonly name = 'weixin'
   readonly participantPrefix = 'weixin:'
+  /** Only this Bot instance's own address may be written to. */
+  readonly requiresKnownParticipant = true
   readonly instanceId: string
   private running = false
   private cursor = ''

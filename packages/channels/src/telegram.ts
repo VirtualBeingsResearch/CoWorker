@@ -320,6 +320,12 @@ export function parseTelegramParticipant(participantId: string): {
 export class TelegramChannel implements ChannelAdapter {
   readonly name = 'telegram'
   readonly participantPrefix = 'tg:'
+  /**
+   * A single Bot instance accepts any chat id: it knows nothing about other
+   * instances and is also used on its own. The guarantee of Python's
+   * `TelegramChannel.requires_known_participant` is carried by
+   * `TelegramChannelManager`, the adapter the runtime registers.
+   */
   readonly requiresKnownParticipant = false
   readonly instanceId: string
   private bot: TelegramBotLike | null = null
@@ -390,16 +396,26 @@ export class TelegramChannel implements ChannelAdapter {
     )
   }
 
+  /**
+   * Resolve a shorthand against the chats this Bot knows (Python
+   * `resolve_participant`): a bare `<chat_id>`, or `<instance>:<chat_id>`
+   * naming this instance. The legacy `telegram:<chat_id>` is an alias for the
+   * `default` instance. A chat nothing has been heard from does not resolve.
+   */
   resolveParticipant(participantId: string): string | null {
-    // Allow legacy `telegram:<chat_id>` or bare `<chat_id>` shorthand when known
-    if (participantId.startsWith('telegram:')) {
-      const chatId = participantId.slice('telegram:'.length)
-      return telegramParticipantId(this.instanceId, chatId)
+    let instanceHint = ''
+    let chatHint = participantId.trim()
+    const separator = chatHint.indexOf(':')
+    if (separator >= 0) {
+      instanceHint = chatHint.slice(0, separator)
+      chatHint = chatHint.slice(separator + 1)
     }
-    const candidate = telegramParticipantId(this.instanceId, participantId)
-    const chatId = Number(participantId)
-    if (Number.isInteger(chatId) && this.state.contacts.has(chatId)) return candidate
-    return null
+    if (instanceHint === 'telegram') instanceHint = 'default'
+    if (instanceHint && instanceHint !== this.instanceId) return null
+    if (!/^[+-]?\d+$/.test(chatHint)) return null
+    const chatId = Number(chatHint)
+    if (!Number.isSafeInteger(chatId) || !this.state.contacts.has(chatId)) return null
+    return telegramParticipantId(this.instanceId, chatId)
   }
 
   recordReceived(participantId: string): void {

@@ -1,6 +1,6 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
-import { TelegramChannel, type TelegramBotLike } from './telegram.js'
+import { TelegramChannel, parseTelegramParticipant, type TelegramBotLike } from './telegram.js'
 import type {
   ChannelAccessController,
   ChannelAdapter,
@@ -54,7 +54,13 @@ interface ManagedBotInstance {
 export class TelegramChannelManager implements ChannelAdapter {
   readonly name = 'telegram'
   readonly participantPrefix = 'tg:'
-  readonly requiresKnownParticipant = false
+  /**
+   * Only a chat one of the configured Bots has already heard from may be
+   * written to (Python `TelegramChannel.requires_known_participant`): a mistyped
+   * or never-seen address is refused with a hint instead of being delivered
+   * somewhere unintended.
+   */
+  readonly requiresKnownParticipant = true
 
   private configuredBots: Record<string, TelegramBotEntry> = {}
   private readonly activeInstances = new Map<string, ManagedBotInstance>()
@@ -237,34 +243,28 @@ export class TelegramChannelManager implements ChannelAdapter {
     }
   }
 
+  /**
+   * The running instance a `tg:{instance}:{chat_id}` address names, or `null`
+   * when that instance is not running. An address always names exactly one Bot:
+   * it is never answered by another instance (Python `TelegramRunner.send`).
+   */
   private resolveTargetInstance(participantId: string): ManagedBotInstance | null {
-    if (participantId.startsWith('tg:')) {
-      const parts = participantId.split(':')
-      if (parts.length >= 3 && parts[1]) {
-        return this.activeInstances.get(parts[1]) ?? null
-      }
+    try {
+      const { instanceId } = parseTelegramParticipant(participantId)
+      return this.activeInstances.get(instanceId) ?? null
+    } catch {
+      return null
     }
-    if (this.activeInstances.has('default')) {
-      return this.activeInstances.get('default') ?? null
-    }
-    const first = this.activeInstances.values().next().value
-    return first ?? null
   }
 
+  /** A shorthand resolves only when exactly one Bot knows that chat. */
   resolveParticipant(participantId: string): string | null {
+    const matches: string[] = []
     for (const inst of this.activeInstances.values()) {
       const resolved = inst.channel.resolveParticipant(participantId)
-      if (resolved) return resolved
+      if (resolved) matches.push(resolved)
     }
-    if (participantId.startsWith('telegram:')) {
-      const firstId = this.activeInstances.has('default')
-        ? 'default'
-        : this.activeInstances.keys().next().value
-      if (firstId) {
-        return `tg:${firstId}:${participantId.slice('telegram:'.length)}`
-      }
-    }
-    return null
+    return matches.length === 1 ? (matches[0] ?? null) : null
   }
 
   recordReceived(participantId: string): void {
@@ -281,9 +281,10 @@ export class TelegramChannelManager implements ChannelAdapter {
   }
 
   async send(message: OutboundChannelMessage): Promise<string> {
-    const inst = this.resolveTargetInstance(message.participant_id)
+    const { instanceId } = parseTelegramParticipant(message.participant_id)
+    const inst = this.activeInstances.get(instanceId)
     if (!inst) {
-      throw new Error('TelegramChannel is not configured or has no active bot instance')
+      throw new Error(tr('channel.telegram.instance_unknown', { instance: instanceId }))
     }
     return inst.channel.send(message)
   }

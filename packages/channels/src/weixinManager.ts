@@ -268,6 +268,11 @@ function extractMessageText(msg: Record<string, unknown>): string {
 export class WeixinChannelManager implements ChannelAdapter {
   readonly name = 'weixin'
   readonly participantPrefix = 'weixin:'
+  /**
+   * Only the control address and a connected account may be written to (Python
+   * `WeixinChannel.requires_known_participant`).
+   */
+  readonly requiresKnownParticipant = true
 
   private readonly connectionsPath: string
   private readonly statePath: string
@@ -414,6 +419,16 @@ export class WeixinChannelManager implements ChannelAdapter {
 
   agentInstructions(): string {
     return tr('prompt.channel.weixin')
+  }
+
+  /** The control address and every usable connection. */
+  knownParticipantIds(): string[] {
+    return [
+      WEIXIN_CONTROL_PARTICIPANT_ID,
+      ...[...this.connections.values()]
+        .filter(isConnectionAvailable)
+        .map((c) => `weixin:${c.bot_instance_id}`),
+    ]
   }
 
   /** A bot instance id or display name that names exactly one usable connection. */

@@ -493,7 +493,12 @@ export interface OpenAIPersonStoreLike {
 export class OpenAIChannel implements ChannelAdapter {
   readonly name = 'openai'
   readonly participantPrefix = 'openai:'
-  readonly requiresKnownParticipant = false
+  /**
+   * Only the control address, the primary token, an extra token, or a holder
+   * the HTTP layer admitted may be written to (Python
+   * `OpenAIChannel.requires_known_participant`).
+   */
+  readonly requiresKnownParticipant = true
   readonly sessions = new OpenAISessionTable()
   timeoutMs: number
   toolResultFoldChars: number

@@ -222,13 +222,16 @@ export class ChannelRegistry {
     }
 
     if (target.requiresKnownParticipant) {
+      // Every channel contributes the participants it can vouch for: its own
+      // `knownParticipantIds()` when it defines one, otherwise its listed
+      // connections (Python `BaseChannel.known_participant_ids`).
       const knownSet = new Set<string>()
       for (const ch of this.adapters.values()) {
-        for (const id of ch.knownParticipantIds?.() ?? []) {
+        const known =
+          ch.knownParticipantIds?.() ??
+          (ch.listConnections?.() ?? []).map((conn) => conn.participant_id)
+        for (const id of known) {
           if (id) knownSet.add(id)
-        }
-        for (const conn of ch.listConnections?.() ?? []) {
-          if (conn.participant_id) knownSet.add(conn.participant_id)
         }
       }
       if (!knownSet.has(canonical)) {
