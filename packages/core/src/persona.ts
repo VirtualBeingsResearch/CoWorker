@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
+import { writeFileAtomic } from './overrides.js'
 import type { Tool } from './tools/registry.js'
 
 export interface PersonAlias {
@@ -104,14 +105,10 @@ export class PersonStore {
     }
   }
 
+  /** The whole file is replaced atomically, so a crash cannot leave it half written. */
   private save(): void {
     if (!this.filePath) return
-    mkdirSync(path.dirname(this.filePath), { recursive: true })
-    writeFileSync(
-      this.filePath,
-      JSON.stringify({ persons: [...this.persons.values()] }, null, 2),
-      'utf8',
-    )
+    writeFileAtomic(this.filePath, JSON.stringify({ persons: [...this.persons.values()] }, null, 2))
   }
 
   list(): PersonRecord[] {
@@ -208,6 +205,10 @@ export class PersonStore {
     return null
   }
 
+  /**
+   * Attaches an address to a person. With `personId` that person must exist:
+   * an unknown id is an error rather than a silently created person.
+   */
   bind(options: {
     participantId: string
     conversationId?: string | null
@@ -218,6 +219,9 @@ export class PersonStore {
   }): { person: PersonRecord; created: boolean } {
     const now = new Date().toISOString()
     let person = options.personId ? this.persons.get(options.personId) : undefined
+    if (options.personId && !person) {
+      throw new Error(tr('tool_result.persona.person_missing', { person_id: options.personId }))
+    }
     let created = false
     if (!person) {
       person = this.findByParticipant(options.participantId, options.conversationId) ?? undefined
@@ -251,29 +255,65 @@ export class PersonStore {
         notes: [],
       })
     }
-    if (options.note?.trim()) {
-      person.notes.push(options.note.trim())
+    const note = options.note?.trim() ?? ''
+    if (note && !person.notes.includes(note)) {
+      person.notes.push(note)
     }
     person.updated_at = now
     this.save()
     return { person, created }
   }
 
-  unbind(personId: string, participantId: string): boolean {
+  /**
+   * Removes an address from a person; returns whether one was removed.
+   *
+   * Matching follows `findByParticipant`: without `conversationId` only an
+   * address bound to every conversation is removed; with it, an address bound to
+   * that conversation or to any conversation matches.
+   */
+  /**
+   * Removes an address from a person; returns whether one was removed.
+   *
+   * With `conversationId`, the address bound to that conversation goes, or
+   * else the address bound to every conversation. Without it only an address
+   * bound to every conversation is removed, so a conversation-specific one is
+   * never dropped by accident.
+   */
+  unbind(personId: string, participantId: string, conversationId?: string | null): boolean {
     const person = this.persons.get(personId)
     if (!person) return false
-    const before = person.aliases.length
-    person.aliases = person.aliases.filter((a) => a.participant_id !== participantId)
-    if (person.aliases.length === before) return false
+    const addresses = person.aliases
+      .map((alias, index) => ({ alias, index }))
+      .filter(({ alias }) => alias.participant_id === participantId)
+    const exact = (bound: string | null): number | undefined =>
+      addresses.find(({ alias }) => alias.conversation_id === bound)?.index
+    const target = conversationId ? (exact(conversationId) ?? exact(null)) : exact(null)
+    if (target === undefined) return false
+    person.aliases.splice(target, 1)
     person.updated_at = new Date().toISOString()
     this.save()
     return true
   }
 
+  /** Appends a person-level note unless the person already has it. */
   addNote(personId: string, note: string): boolean {
     const person = this.persons.get(personId)
     if (!person) return false
-    person.notes.push(note)
+    const cleaned = note.trim()
+    if (!cleaned || person.notes.includes(cleaned)) return true
+    person.notes.push(cleaned)
+    person.updated_at = new Date().toISOString()
+    this.save()
+    return true
+  }
+
+  /** Removes a person-level note; returns whether the person exists. */
+  removeNote(personId: string, note: string): boolean {
+    const person = this.persons.get(personId)
+    if (!person) return false
+    const index = person.notes.indexOf(note.trim())
+    if (index === -1) return true
+    person.notes.splice(index, 1)
     person.updated_at = new Date().toISOString()
     this.save()
     return true
@@ -329,6 +369,26 @@ export class PersonStore {
 }
 
 export function createPersonaTools(store: PersonStore): Tool[] {
+  const strArg = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+
+  /** A note is one line by design: the card renders one note per line. */
+  const isMultiline = (note: string): boolean => note.includes('\n') || note.includes('\r')
+
+  /**
+   * Collects the notes of a `note` call from `notes` (a list, or a single
+   * string) or the older `note`. Nothing is written when one of them spans
+   * several lines.
+   */
+  const collectNotes = (args: Record<string, unknown>): string[] | string => {
+    const raw = args['notes']
+    const list = Array.isArray(raw) ? raw.map(String) : raw ? [String(raw)] : []
+    const cleaned = list.map((note) => note.trim()).filter(Boolean)
+    for (const note of cleaned) {
+      if (isMultiline(note)) return tr('tool_result.persona.note_must_be_single_line')
+    }
+    return cleaned
+  }
+
   const personaTool: Tool = {
     definition: {
       name: 'persona',
@@ -338,49 +398,59 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         properties: {
           action: {
             type: 'string',
-            enum: ['bind', 'unbind', 'note', 'card', 'list', 'delete'],
+            enum: ['bind', 'card', 'note', 'unbind', 'delete', 'merge', 'list'],
           },
-          person_id: { type: 'string' },
           participant_id: { type: 'string' },
           conversation_id: { type: 'string' },
+          person_id: { type: 'string' },
           name: { type: 'string' },
           note: { type: 'string' },
+          notes: { type: 'array', items: { type: 'string' } },
+          remove: { type: 'boolean' },
+          keep_person_id: { type: 'string' },
+          drop_person_id: { type: 'string' },
         },
         required: ['action'],
       },
     },
     async execute(args) {
       const action = String(args['action'] ?? '')
+      const participantId = strArg(args['participant_id'])
+      const conversationId = strArg(args['conversation_id']) || null
+      const personId = strArg(args['person_id'])
+      const person = personId ? store.get(personId) : null
+
       if (action === 'list') {
         return JSON.stringify(store.list(), null, 2)
       }
       if (action === 'bind') {
-        const participantId = String(args['participant_id'] ?? '').trim()
         if (!participantId) throw new Error(tr('tool_result.persona.bind_needs_participant'))
         if (participantId === 'openai:control') {
           throw new Error(tr('tool_result.persona.control_not_bindable'))
         }
-        const { person, created } = store.bind({
+        const note = strArg(args['note'])
+        // A multi-line note is refused before anything is written.
+        if (note && isMultiline(note)) {
+          throw new Error(tr('tool_result.persona.note_must_be_single_line'))
+        }
+        const { person: bound, created } = store.bind({
           participantId,
-          conversationId:
-            typeof args['conversation_id'] === 'string' ? args['conversation_id'] : null,
-          personId: typeof args['person_id'] === 'string' ? args['person_id'] : undefined,
-          name: typeof args['name'] === 'string' ? args['name'] : undefined,
-          note: typeof args['note'] === 'string' ? args['note'] : undefined,
+          conversationId,
+          personId: personId || undefined,
+          name: strArg(args['name']) || undefined,
+          note: note || undefined,
         })
         return tr(
           created ? 'tool_result.persona.bind_created' : 'tool_result.persona.bind_attached',
           {
-            name: person.display_name || person.person_id,
-            person_id: person.person_id,
+            name: bound.display_name || bound.person_id,
+            person_id: bound.person_id,
             participant_id: participantId,
           },
         )
       }
       if (action === 'card') {
-        const personId = String(args['person_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.card_needs_person'))
-        const person = store.get(personId)
         if (!person)
           throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
         const card = store.renderCard(person)
@@ -393,42 +463,46 @@ export function createPersonaTools(store: PersonStore): Tool[] {
         )
       }
       if (action === 'note') {
-        const personId = String(args['person_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.note_needs_person'))
-        const note = String(args['note'] ?? '').trim()
-        if (!note) throw new Error(tr('tool_result.persona.note_needs_content'))
-        if (note.includes('\n')) throw new Error(tr('tool_result.persona.note_must_be_single_line'))
-        const person = store.get(personId)
+        const collected = collectNotes(args)
+        if (typeof collected === 'string') throw new Error(collected)
+        // `note` is the older single-note spelling of `notes`.
+        const notes = collected.length > 0 ? collected : [strArg(args['note'])].filter(Boolean)
+        if (notes.some(isMultiline)) {
+          throw new Error(tr('tool_result.persona.note_must_be_single_line'))
+        }
+        if (notes.length === 0) throw new Error(tr('tool_result.persona.note_needs_content'))
         if (!person)
           throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
-        store.addNote(personId, note)
-        return tr('tool_result.persona.note_added', {
+        const remove = args['remove'] === true
+        for (const note of notes) {
+          if (remove) store.removeNote(personId, note)
+          else store.addNote(personId, note)
+        }
+        return tr(remove ? 'tool_result.persona.note_removed' : 'tool_result.persona.note_added', {
           name: person.display_name || person.person_id,
           person_id: person.person_id,
-          count: 1,
+          count: notes.length,
         })
       }
       if (action === 'unbind') {
-        const personId = String(args['person_id'] ?? '').trim()
-        const participantId = String(args['participant_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.unbind_needs_person'))
-        if (!participantId) throw new Error(tr('tool_result.persona.unbind_needs_address'))
-        const person = store.get(personId)
+        const address = strArg(args['participant_id'])
+        if (!address) throw new Error(tr('tool_result.persona.unbind_needs_address'))
         if (!person)
           throw new Error(tr('tool_result.persona.person_missing', { person_id: personId }))
-        if (!store.unbind(personId, participantId)) {
-          throw new Error(
-            tr('tool_result.persona.unbind_not_found', { participant_id: participantId }),
-          )
+        // With conversation_id only that conversation's address goes; without it
+        // only an address bound to every conversation does.
+        if (!store.unbind(personId, address, conversationId)) {
+          throw new Error(tr('tool_result.persona.unbind_not_found', { participant_id: address }))
         }
         return tr('tool_result.persona.unbound', {
           name: person.display_name || person.person_id,
           person_id: person.person_id,
-          participant_id: participantId,
+          participant_id: address,
         })
       }
       if (action === 'delete') {
-        const personId = String(args['person_id'] ?? '').trim()
         if (!personId) throw new Error(tr('tool_result.persona.delete_needs_person'))
         const deleted = store.delete(personId)
         if (!deleted)
@@ -438,7 +512,24 @@ export function createPersonaTools(store: PersonStore): Tool[] {
           person_id: deleted.person_id,
         })
       }
-      throw new Error(`Unknown persona action: ${action}`)
+      if (action === 'merge') {
+        const keepId = strArg(args['keep_person_id'])
+        const dropId = strArg(args['drop_person_id'])
+        if (!keepId || !dropId) throw new Error(tr('tool_result.persona.merge_needs_both'))
+        const keep = store.get(keepId)
+        const drop = store.get(dropId)
+        if (!keep || !drop || keepId === dropId) {
+          throw new Error(tr('tool_result.persona.merge_invalid'))
+        }
+        store.merge(keepId, dropId)
+        return tr('tool_result.persona.merge_done', {
+          drop_name: drop.display_name || drop.person_id,
+          drop_id: drop.person_id,
+          keep_name: keep.display_name || keep.person_id,
+          keep_id: keep.person_id,
+        })
+      }
+      throw new Error(tr('tool_result.common.unknown_action', { action }))
     },
   }
 
