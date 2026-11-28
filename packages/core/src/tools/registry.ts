@@ -49,11 +49,23 @@ export interface ToolOutputObject {
 /** What a tool returns. */
 export type ToolExecuteOutput = string | ToolOutputObject
 
+/** One call of the batch the agent loop is about to execute. */
+export interface BatchToolCall {
+  name: string
+  arguments?: Record<string, unknown>
+}
+
 export interface Tool {
   readonly definition: ToolDefinition
   readonly visionModelOnly?: boolean
   readonly textModelOnly?: boolean
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
+  /**
+   * Told which calls the agent loop will execute in the current batch, before
+   * any of them runs (Python `Tool.prepare_batch`). A tool that hands several
+   * calls to one waiter flushes only after the last one because of it.
+   */
+  prepareBatch?(calls: ReadonlyArray<BatchToolCall>): void
 }
 
 /**
@@ -111,6 +123,19 @@ export class ToolRegistry {
 
   get(name: string): Tool | undefined {
     return this.tools.get(name)
+  }
+
+  /**
+   * Offers the batch to every tool in it that defines `prepareBatch`, once per
+   * tool and before any call runs (Python `ToolRegistry.prepare_batch`).
+   */
+  prepareBatch(calls: ReadonlyArray<BatchToolCall>): void {
+    const visited = new Set<string>()
+    for (const call of calls) {
+      if (visited.has(call.name)) continue
+      visited.add(call.name)
+      this.tools.get(call.name)?.prepareBatch?.(calls)
+    }
   }
 
   /**

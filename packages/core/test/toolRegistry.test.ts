@@ -213,4 +213,31 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
       is_error: false,
     })
   })
+
+  it('offers each batch to every tool that prepares for it, once per tool', () => {
+    const seen: Array<[string, number]> = []
+    const batchTool = (name: string): Tool => ({
+      ...echoTool(name),
+      prepareBatch(calls) {
+        seen.push([name, calls.length])
+      },
+    })
+    const registry = new ToolRegistry()
+    registry.register(batchTool('first'))
+    registry.register(batchTool('second'))
+    registry.register(echoTool('plain'))
+
+    registry.prepareBatch([
+      { name: 'first', arguments: { n: 1 } },
+      { name: 'plain', arguments: {} },
+      { name: 'second', arguments: {} },
+      { name: 'first', arguments: { n: 2 } },
+      { name: 'missing' },
+    ])
+
+    expect(seen).toEqual([
+      ['first', 5],
+      ['second', 5],
+    ])
+  })
 })
