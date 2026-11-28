@@ -60,6 +60,19 @@ describe('Container image & compose definitions', () => {
     expect(compose).toContain('\n  coworker-workspace:\n')
   })
 
+  it('runs the image entrypoint from outside the workspace volume', () => {
+    const dockerfile = readFileSync(DOCKERFILE, 'utf8')
+
+    // /app is the workspace volume. After an in-place upgrade it still holds the
+    // previous release's script, which cannot know that this image needs a
+    // rebuild before its runtime exists.
+    expect(dockerfile).not.toContain('ENTRYPOINT ["/app/')
+    expect(dockerfile).toContain(
+      'COPY --chmod=0755 scripts/container-entrypoint.sh /usr/local/bin/coworker-container-entrypoint',
+    )
+    expect(dockerfile).toContain('ENTRYPOINT ["/usr/local/bin/coworker-container-entrypoint"]')
+  })
+
   it('keeps the uv cache in a BuildKit cache mount', () => {
     const dockerfile = readFileSync(DOCKERFILE, 'utf8')
 

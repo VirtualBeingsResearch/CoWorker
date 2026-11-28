@@ -131,6 +131,11 @@ COPY --from=repository-bundle /repository.branch /opt/coworker/repository.branch
 RUN chmod +x /app/scripts/container-entrypoint.sh \
     && cp /opt/coworker/repository.revision /app/.coworker-image-workspace
 
+# /app is the workspace volume. On an in-place upgrade it still holds the previous
+# release's entrypoint, which knows nothing about the newer image, so Docker has to
+# run the copy that belongs to this image.
+COPY --chmod=0755 scripts/container-entrypoint.sh /usr/local/bin/coworker-container-entrypoint
+
 # Runtime state and model data live outside the Git workspace.
 RUN mkdir -p "$HF_HOME" "$COWORKER_STATE_PATH"
 
@@ -139,7 +144,7 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/status || exit 1
 
-ENTRYPOINT ["/app/scripts/container-entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/coworker-container-entrypoint"]
 CMD ["node", "/app/packages/server/dist/cli.js"]
 
 # Optional release target. Build it with:
