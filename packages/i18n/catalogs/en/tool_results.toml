@@ -381,6 +381,9 @@ keenable_rate_limit = "Keenable rate limit reached. Configure an API key to rais
 searxng_missing = "SearXNG instance URL is not configured."
 searxng_auth = "SearXNG instance requires authentication."
 searxng_forbidden = "SearXNG instance refused access."
+url_required = "fetch_url requires a url."
+url_invalid = "Invalid URL: {{url}}"
+fetch_empty = "No content could be extracted from the page."
 
 [tool_result.web_async]
 pending = '''[{{tool}} running in background] Still running after {{seconds}}s, so it continues in the background; the result will arrive later as an asynchronous message. Continue with other work and do not repeat the same request; if that asynchronous result never arrives (for example after a service restart), you may start it once more.

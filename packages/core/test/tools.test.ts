@@ -69,10 +69,30 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
   })
 
   it('search_web fails clearly when unconfigured and parses Tavily results when configured', async () => {
-    const [unconfiguredSearch] = createWebTools({})
-    await expect(unconfiguredSearch!.execute({ query: 'hello' }, {})).rejects.toThrow(
-      /Web search is not configured/,
+    // With every backend disabled the tool reports a localized error without any request.
+    const [unconfiguredSearch] = createWebTools(
+      {
+        disabledProviders: [
+          'bocha',
+          'qianfan',
+          'zhipu',
+          'zhipu_prime',
+          'deepseek',
+          'linkai',
+          'anysearch',
+          'serply',
+          'tavily',
+          'searxng',
+          'keenable',
+          'ddgs',
+        ],
+      },
+      async () => {
+        throw new Error('the network must not be used')
+      },
     )
+    const unconfigured = await unconfiguredSearch!.execute({ query: 'hello' }, {})
+    expect(toolText(unconfigured)).toBe(tr('tool_result.web_search.none_available'))
 
     const [tavilySearch] = createWebTools(
       { tavilyApiKey: 'tvly-test' },

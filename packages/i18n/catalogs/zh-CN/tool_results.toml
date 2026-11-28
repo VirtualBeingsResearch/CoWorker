@@ -381,6 +381,9 @@ keenable_rate_limit = "Keenable 触发了速率限制。配置 API Key 可以提
 searxng_missing = "SearXNG 实例地址未配置。"
 searxng_auth = "SearXNG 实例需要认证。"
 searxng_forbidden = "SearXNG 实例拒绝访问。"
+url_required = "fetch_url 需要 url。"
+url_invalid = "无效的网址: {{url}}"
+fetch_empty = "未能从该网页提取到正文。"
 
 [tool_result.web_async]
 pending = '''[{{tool}} 后台运行中] 已等待 {{seconds}} 秒仍未返回，已转入后台继续执行；结果完成后会自动作为异步消息送达。可先继续其他工作，不要重复发起同一请求；若长时间没有收到该异步结果（例如服务重启），可以重新发起一次。
