@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyThinkingPolicy,
   createLLMProvider,
+  fetchProviderRemoteModelsDetailed,
   parseThinkingRequest,
   stablePromptCacheKey,
   type LLMCompleteRequest,
@@ -357,5 +358,77 @@ describe('prompt cache key', () => {
     expect(first.bodies[0]!['prompt_cache_key']).toBe(key)
     expect(second.bodies[0]!['prompt_cache_key']).toBe(key)
     expect(second.bodies[1]!['prompt_cache_key']).not.toBe(key)
+  })
+})
+
+describe('remote model listing', () => {
+  it('follows cursor pages until the server says there are no more', async () => {
+    const urls: string[] = []
+    const pages: Record<
+      string,
+      { data: Array<{ id: string }>; has_more: boolean; last_id?: string }
+    > = {
+      '': { data: [{ id: 'm-1' }, { id: 'm-2' }], has_more: true, last_id: 'm-2' },
+      'm-2': { data: [{ id: 'm-3' }], has_more: true, last_id: 'm-3' },
+      'm-3': { data: [{ id: 'm-4' }], has_more: false },
+    }
+    const result = await fetchProviderRemoteModelsDetailed({
+      providerType: 'anthropic',
+      apiKey: 'k',
+      baseUrl: 'https://api.anthropic.test',
+      fetchImpl: async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        urls.push(url)
+        const after = new URL(url).searchParams.get('after_id')
+        return new Response(JSON.stringify(pages[after ?? ''] ?? { data: [], has_more: false }), {
+          status: 200,
+        })
+      },
+    })
+
+    expect(result.models).toEqual(['m-1', 'm-2', 'm-3', 'm-4'])
+    expect(urls).toEqual([
+      'https://api.anthropic.test/v1/models?limit=1000',
+      'https://api.anthropic.test/v1/models?limit=1000&after_id=m-2',
+      'https://api.anthropic.test/v1/models?limit=1000&after_id=m-3',
+    ])
+  })
+
+  it('stops when a server keeps repeating the same cursor', async () => {
+    let calls = 0
+    const result = await fetchProviderRemoteModelsDetailed({
+      providerType: 'anthropic',
+      apiKey: 'k',
+      baseUrl: 'https://api.anthropic.test',
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(
+          JSON.stringify({ data: [{ id: `m-${calls}` }], has_more: true, last_id: 'same' }),
+          { status: 200 },
+        )
+      },
+    })
+
+    expect(calls).toBe(2)
+    expect(result.models).toEqual(['m-1', 'm-2'])
+  })
+
+  it('makes a single request without query parameters for a plain OpenAI-compatible listing', async () => {
+    const urls: string[] = []
+    const result = await fetchProviderRemoteModelsDetailed({
+      providerType: 'openai_compatible',
+      apiKey: 'k',
+      baseUrl: 'https://router.example.test/v1',
+      fetchImpl: async (input) => {
+        urls.push(
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+        )
+        return new Response(JSON.stringify({ data: [{ id: 'vendor/plain' }] }), { status: 200 })
+      },
+    })
+
+    expect(result.models).toEqual(['vendor/plain'])
+    expect(urls).toEqual(['https://router.example.test/v1/models'])
   })
 })

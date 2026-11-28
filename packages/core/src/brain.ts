@@ -547,6 +547,9 @@ export class OpenAICompatProvider implements LLMProvider {
   }
 }
 
+/** Most pages of a remote model listing that are followed. */
+const REMOTE_MODEL_LIST_MAX_PAGES = 20
+
 const ANTHROPIC_ALWAYS_THINKING_MODELS = new Set([
   'claude-fable-5-1',
   'claude-opus-5-5',
@@ -902,49 +905,69 @@ export async function fetchProviderRemoteModelsDetailed(options: {
       endpoint = `${cleanBase}/models`
       if (options.apiKey) headers['authorization'] = `Bearer ${options.apiKey}`
     }
-    const res = await fetchFn(endpoint, { headers, signal: controller.signal })
-    if (!res.ok) {
-      const detail = await res.text().catch(() => res.statusText)
-      throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`)
-    }
-    const payload = (await res.json()) as {
-      data?: Array<Record<string, unknown>>
-      models?: Array<Record<string, unknown>>
-    }
     const ids = new Set<string>()
     const capabilities: ModelCapabilityDeclaration[] = []
-    if (isGoogle) {
-      for (const item of payload.models ?? []) {
-        const rawName = typeof item?.['name'] === 'string' ? item['name'].trim() : ''
-        const id = rawName.replace(/^models\//, '')
-        if (id) ids.add(id)
+    // Anthropic and some compatible gateways return the listing in cursor
+    // pages (`has_more` + `last_id`); follow them like the SDKs do in Python
+    // (`brain/model_fetch.py`), with a bound against a server that never ends.
+    const seenCursors = new Set<string>()
+    let pageParams = new URLSearchParams(isAnthropic ? { limit: '1000' } : {})
+    for (let page = 0; page < REMOTE_MODEL_LIST_MAX_PAGES; page += 1) {
+      const query = pageParams.toString()
+      const res = await fetchFn(query ? `${endpoint}?${query}` : endpoint, {
+        headers,
+        signal: controller.signal,
+      })
+      if (!res.ok) {
+        const detail = await res.text().catch(() => res.statusText)
+        throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`)
       }
-    } else {
-      for (const item of payload.data ?? []) {
-        const id = typeof item?.['id'] === 'string' ? item['id'].trim() : ''
-        if (!id) continue
-        ids.add(id)
-        const arch =
-          item['architecture'] && typeof item['architecture'] === 'object'
-            ? (item['architecture'] as Record<string, unknown>)
-            : null
-        const modalitiesRaw =
-          (Array.isArray(arch?.['input_modalities']) ? arch['input_modalities'] : null) ??
-          (item['modalities'] &&
-          typeof item['modalities'] === 'object' &&
-          Array.isArray((item['modalities'] as Record<string, unknown>)['input'])
-            ? ((item['modalities'] as Record<string, unknown>)['input'] as unknown[])
-            : null)
-        if (modalitiesRaw) {
-          const modalities = modalitiesRaw.map((m) => String(m).toLowerCase())
-          capabilities.push({
-            model: id,
-            tools: true,
-            vision: modalities.includes('image'),
-            video: modalities.includes('video'),
-          })
+      const payload = (await res.json()) as {
+        data?: Array<Record<string, unknown>>
+        models?: Array<Record<string, unknown>>
+        has_more?: boolean | number
+        last_id?: unknown
+      }
+      if (isGoogle) {
+        for (const item of payload.models ?? []) {
+          const rawName = typeof item?.['name'] === 'string' ? item['name'].trim() : ''
+          const id = rawName.replace(/^models\//, '')
+          if (id) ids.add(id)
+        }
+      } else {
+        for (const item of payload.data ?? []) {
+          const id = typeof item?.['id'] === 'string' ? item['id'].trim() : ''
+          if (!id) continue
+          ids.add(id)
+          const arch =
+            item['architecture'] && typeof item['architecture'] === 'object'
+              ? (item['architecture'] as Record<string, unknown>)
+              : null
+          const modalitiesRaw =
+            (Array.isArray(arch?.['input_modalities']) ? arch['input_modalities'] : null) ??
+            (item['modalities'] &&
+            typeof item['modalities'] === 'object' &&
+            Array.isArray((item['modalities'] as Record<string, unknown>)['input'])
+              ? ((item['modalities'] as Record<string, unknown>)['input'] as unknown[])
+              : null)
+          if (modalitiesRaw) {
+            const modalities = modalitiesRaw.map((m) => String(m).toLowerCase())
+            capabilities.push({
+              model: id,
+              tools: true,
+              vision: modalities.includes('image'),
+              video: modalities.includes('video'),
+            })
+          }
         }
       }
+      const cursor = typeof payload.last_id === 'string' ? payload.last_id : ''
+      const hasMore = payload.has_more === true || payload.has_more === 1
+      if (!hasMore || !cursor || seenCursors.has(cursor)) break
+      seenCursors.add(cursor)
+      pageParams = new URLSearchParams(
+        isAnthropic ? { limit: '1000', after_id: cursor } : { after: cursor },
+      )
     }
     return { models: [...ids].sort(), capabilities }
   } finally {
