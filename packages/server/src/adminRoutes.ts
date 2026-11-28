@@ -109,7 +109,12 @@ const INTERACTION_DETAIL_ITEMS = 200
 const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
 const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
 const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
-const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+/**
+ * Content directory name, as Python's `_SAFE_SLUG` (`^[\w.-]{1,80}$` with the
+ * Unicode flag): letters and digits of any script, `_`, `.`, `-`, up to 80
+ * characters, so a skill, palace, or mode may be named in Chinese.
+ */
+const SAFE_SLUG = /^[\p{L}\p{N}_.-]{1,80}$/u
 const ADMIN_PREVIEW_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 const BOOTSTRAP_MANAGED_PATHS = new Set([
   'admin.token',
@@ -121,7 +126,9 @@ const BOOTSTRAP_MANAGED_PATHS = new Set([
   'llm.providers_file',
   'llm.runtime_config_file',
 ])
-const MAX_CONTENT_FILE_BYTES = 512 * 1024
+/** Python `_MAX_CONTENT_FILE_BYTES`. */
+const MAX_CONTENT_FILE_BYTES = 1_000_000
+/** Python `_EDITABLE_CONTENT_SUFFIXES`. */
 const EDITABLE_CONTENT_SUFFIXES = new Set([
   '.md',
   '.txt',
@@ -136,14 +143,16 @@ const EDITABLE_CONTENT_SUFFIXES = new Set([
   '.yaml',
   '.yml',
   '.toml',
+  '.ini',
+  '.cfg',
   '.sh',
+  '.ps1',
+  '.bat',
   '.css',
   '.html',
   '.xml',
+  '.sql',
   '.csv',
-  '.ini',
-  '.cfg',
-  '.env',
 ])
 const CONTENT_FILENAME: Record<
   'skills' | 'palaces' | 'subconscious',
@@ -964,7 +973,9 @@ export function createAdminRouter(options: {
     kind: 'skills' | 'palaces' | 'subconscious',
     slug: string,
   ): string | null => {
-    if (!SAFE_SLUG.test(slug) || slug === '.' || slug === '..' || slug === 'archived') {
+    // `.` and `..` are excluded like in Python; a name made of dots only is never a
+    // content directory and is refused so a recursive delete cannot target one.
+    if (!SAFE_SLUG.test(slug) || /^\.+$/.test(slug) || slug === 'archived') {
       return null
     }
     const root = resolveContentRoot(kind)
@@ -982,18 +993,27 @@ export function createAdminRouter(options: {
     const normalized = relRaw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     const parts = normalized ? normalized.split('/') : []
     if (parts.length === 0 || parts.some((p) => !p || p === '.' || p === '..')) {
-      return { ok: false, status: 400, detail: 'Invalid file path' }
+      return { ok: false, status: 400, detail: tr('api.admin.file_path_invalid') }
     }
     const resolvedRoot = path.resolve(slugDir)
     const target = path.resolve(resolvedRoot, normalized)
     if (!target.startsWith(resolvedRoot + path.sep)) {
-      return { ok: false, status: 400, detail: 'Path escapes content directory' }
+      return { ok: false, status: 400, detail: tr('api.admin.file_outside_root') }
     }
     const ext = path.extname(target).toLowerCase()
     if (!EDITABLE_CONTENT_SUFFIXES.has(ext)) {
-      return { ok: false, status: 415, detail: `Unsupported file suffix: ${ext || '(none)'}` }
+      return { ok: false, status: 415, detail: tr('api.admin.file_type_unsupported') }
     }
     return { ok: true, filePath: target, relative: parts.join('/') }
+  }
+
+  /** Strict UTF-8 decode; Python reads with `encoding="utf-8"` and rejects other bytes. */
+  const readUtf8Content = (filePath: string): string | null => {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(filePath))
+    } catch {
+      return null
+    }
   }
 
   const collectContentFiles = (
@@ -1033,7 +1053,13 @@ export function createAdminRouter(options: {
       }
     }
     walk(resolvedRoot)
-    out.sort((a, b) => String(a['path']).localeCompare(String(b['path'])))
+    // Python `_content_files`: the primary definition file first, then a case-insensitive path order.
+    out.sort((a, b) => {
+      const aPrimary = a['primary'] ? 0 : 1
+      const bPrimary = b['primary'] ? 0 : 1
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary
+      return String(a['path']).toLowerCase().localeCompare(String(b['path']).toLowerCase())
+    })
     return out
   }
 
@@ -2733,7 +2759,7 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
     const body = (await c.req.json().catch(() => null)) as { raw?: string } | null
     if (typeof body?.raw !== 'string') {
       return c.json({ detail: 'raw markdown string is required' }, 422)
@@ -2745,7 +2771,7 @@ export function createAdminRouter(options: {
     const check = validatePrimaryContentFile(kind, tmpPath)
     if (!check.valid) {
       unlinkSync(tmpPath)
-      return c.json({ detail: check.warning || 'Invalid content format' }, 422)
+      return c.json({ detail: check.warning || tr('api.admin.content_format_invalid') }, 422)
     }
     renameSync(tmpPath, targetPath)
     runtime.refreshSystemPrompt()
@@ -2758,18 +2784,24 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
-    if (!existsSync(slugDir)) return c.json({ detail: 'Content directory not found' }, 404)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
+    if (!existsSync(slugDir)) return c.json({ detail: tr('api.admin.content_root_missing') }, 404)
     return c.json({ files: collectContentFiles(kind, slugDir) })
   })
 
   const extractSubFilePath = (reqPath: string, kind: string, slug: string): string => {
-    const marker = `/content/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}/files/`
     const idx = reqPath.indexOf('/files/')
     if (idx >= 0) {
-      return decodeURIComponent(reqPath.slice(idx + '/files/'.length))
+      const raw = reqPath.slice(idx + '/files/'.length)
+      // `c.req.path` is already percent-decoded; decode again only for a still-encoded path.
+      try {
+        return decodeURIComponent(raw)
+      } catch {
+        return raw
+      }
     }
-    void marker
+    void kind
+    void slug
     return ''
   }
 
@@ -2778,21 +2810,25 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
     const rel = extractSubFilePath(c.req.path, kind, slug)
     const resolved = resolveContentSubFile(slugDir, rel)
     if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
     if (!existsSync(resolved.filePath) || lstatSync(resolved.filePath).isSymbolicLink()) {
-      return c.json({ detail: 'File not found' }, 404)
+      return c.json({ detail: tr('api.admin.file_missing') }, 404)
     }
     const st = statSync(resolved.filePath)
-    if (!st.isFile()) return c.json({ detail: 'File not found' }, 404)
+    if (!st.isFile()) return c.json({ detail: tr('api.admin.file_missing') }, 404)
     if (st.size > MAX_CONTENT_FILE_BYTES) {
-      return c.json({ detail: 'File too large' }, 413)
+      return c.json({ detail: tr('api.admin.file_too_large') }, 413)
+    }
+    const content = readUtf8Content(resolved.filePath)
+    if (content === null) {
+      return c.json({ detail: tr('api.admin.file_not_utf8') }, 415)
     }
     return c.json({
       path: resolved.relative,
-      content: readFileSync(resolved.filePath, 'utf8'),
+      content,
     })
   })
 
@@ -2801,7 +2837,7 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
     const rel = extractSubFilePath(c.req.path, kind, slug)
     const resolved = resolveContentSubFile(slugDir, rel)
     if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
@@ -2811,7 +2847,7 @@ export function createAdminRouter(options: {
     }
     const buf = Buffer.from(body.content, 'utf8')
     if (buf.byteLength > MAX_CONTENT_FILE_BYTES) {
-      return c.json({ detail: 'File too large' }, 413)
+      return c.json({ detail: tr('api.admin.file_too_large') }, 413)
     }
     mkdirSync(path.dirname(resolved.filePath), { recursive: true })
     const tmpPath = `${resolved.filePath}.${randomBytes(4).toString('hex')}.tmp`
@@ -2823,7 +2859,7 @@ export function createAdminRouter(options: {
       const check = validatePrimaryContentFile(kind, tmpPath)
       if (!check.valid) {
         unlinkSync(tmpPath)
-        return c.json({ detail: check.warning || 'Invalid content format' }, 422)
+        return c.json({ detail: check.warning || tr('api.admin.content_format_invalid') }, 422)
       }
     }
     renameSync(tmpPath, resolved.filePath)
@@ -2837,7 +2873,7 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
     const rel = extractSubFilePath(c.req.path, kind, slug)
     const resolved = resolveContentSubFile(slugDir, rel)
     if (!resolved.ok) return c.json({ detail: resolved.detail }, resolved.status)
@@ -2845,10 +2881,10 @@ export function createAdminRouter(options: {
       path.basename(resolved.filePath) === CONTENT_FILENAME[kind] &&
       path.dirname(resolved.filePath) === path.resolve(slugDir)
     if (isPrimary) {
-      return c.json({ detail: 'Cannot delete primary content file directly' }, 409)
+      return c.json({ detail: tr('api.admin.main_file_delete_forbidden') }, 409)
     }
     if (!existsSync(resolved.filePath) || lstatSync(resolved.filePath).isSymbolicLink()) {
-      return c.json({ detail: 'File not found' }, 404)
+      return c.json({ detail: tr('api.admin.file_missing') }, 404)
     }
     unlinkSync(resolved.filePath)
     let parent = path.dirname(resolved.filePath)
@@ -2874,15 +2910,15 @@ export function createAdminRouter(options: {
     if (!kind) return c.json({ detail: 'Unknown content kind' }, 404)
     const slug = c.req.param('slug')
     const slugDir = resolveContentSlugDir(kind, slug)
-    if (!slugDir) return c.json({ detail: 'Invalid content slug' }, 400)
+    if (!slugDir) return c.json({ detail: tr('api.admin.content_identity_invalid') }, 400)
     const primaryPath = path.join(slugDir, CONTENT_FILENAME[kind])
     if (!existsSync(primaryPath)) {
-      return c.json({ detail: 'Content not found' }, 404)
+      return c.json({ detail: tr('api.admin.content_missing') }, 404)
     }
     if (kind === 'subconscious') {
       const check = validatePrimaryContentFile(kind, primaryPath)
       if (check.protectedMode) {
-        return c.json({ detail: 'Protected subconscious mode cannot be deleted' }, 409)
+        return c.json({ detail: tr('api.admin.protected_mode_delete_forbidden') }, 409)
       }
     }
     rmSync(slugDir, { recursive: true, force: true })
