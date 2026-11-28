@@ -85,6 +85,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55
 WORKDIR /app
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy \
     PATH="/opt/venv/bin:${PATH}" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     HF_HOME=/opt/huggingface \
@@ -96,9 +97,13 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     COWORKER_WORKSPACE_PATH=/app \
     COWORKER_STATE_PATH=/var/lib/coworker
 
-# Install Python/Chroma dependencies only when WITH_MEM0=true (cached unless lock changes)
+# Install Python/Chroma dependencies only when WITH_MEM0=true (cached unless lock
+# changes). The uv cache is a BuildKit cache mount rather than an image layer, so a
+# wheel that fails on an unreliable network is retried on its own instead of
+# downloading the whole Python stack again.
 COPY pyproject.toml uv.lock ./
-RUN if [ "$WITH_MEM0" = "true" ]; then \
+RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv \
+    if [ "$WITH_MEM0" = "true" ]; then \
       uv sync --frozen --no-install-project --extra mem0; \
     else \
       uv sync --frozen --no-install-project; \

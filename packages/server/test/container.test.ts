@@ -60,6 +60,14 @@ describe('Container image & compose definitions', () => {
     expect(compose).toContain('\n  coworker-workspace:\n')
   })
 
+  it('keeps the uv cache in a BuildKit cache mount', () => {
+    const dockerfile = readFileSync(DOCKERFILE, 'utf8')
+
+    // One failed wheel download must not discard the whole Python stack.
+    expect(dockerfile).toContain('RUN --mount=type=cache,id=coworker-uv,target=/root/.cache/uv')
+    expect(dockerfile).toContain('UV_LINK_MODE=copy')
+  })
+
   it('container-entrypoint.sh uses the TS runtime description and preserves POSIX structure', () => {
     const script = readFileSync(ENTRYPOINT, 'utf8').replaceAll('\r\n', '\n')
     expect(script.startsWith('#!/bin/sh\n')).toBe(true)
