@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
@@ -141,10 +141,17 @@ export class RotatingFileSink {
   private readonly maxBytes: number
   private readonly retentionMs: number
   private readonly report: (error: Error) => void
+  private readonly now: () => Date
 
   constructor(
     filePath: string,
-    options: { maxBytes?: number; retentionMs?: number; onError?: (error: Error) => void } = {},
+    options: {
+      maxBytes?: number
+      retentionMs?: number
+      onError?: (error: Error) => void
+      /** Clock the rotated file names are stamped with; the wall clock by default. */
+      now?: () => Date
+    } = {},
   ) {
     this.filePath = path.resolve(filePath)
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
@@ -156,6 +163,7 @@ export class RotatingFileSink {
       this.bytes = 0
     }
     this.report = options.onError ?? (() => {})
+    this.now = options.now ?? (() => new Date())
   }
 
   get isBroken(): boolean {
@@ -208,7 +216,14 @@ export class RotatingFileSink {
     const dir = path.dirname(this.filePath)
     const ext = path.extname(this.filePath)
     const base = path.basename(this.filePath, ext)
-    const rotated = path.join(dir, `${base}.${formatRotationStamp(new Date())}${ext}`)
+    // Rotations can land in the same millisecond. A rename onto an existing
+    // file would replace it and drop the lines it holds, so the later
+    // rotations of an instant are counted.
+    const stamp = formatRotationStamp(this.now())
+    let rotated = path.join(dir, `${base}.${stamp}${ext}`)
+    for (let copy = 1; existsSync(rotated); copy += 1) {
+      rotated = path.join(dir, `${base}.${stamp}-${copy}${ext}`)
+    }
     try {
       await fs.rename(this.filePath, rotated)
     } catch {
@@ -275,6 +290,7 @@ export class Logger {
           maxBytes: options.maxBytes,
           retentionMs: options.retentionMs,
           onError: options.onError,
+          now: this.now,
         })
       : null
   }

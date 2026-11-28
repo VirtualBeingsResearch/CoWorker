@@ -17,9 +17,11 @@ import {
   formatConsoleTime,
   formatFileLine,
   formatFileTime,
+  formatRotationStamp,
   getLogger,
   Logger,
   resetLogging,
+  RotatingFileSink,
 } from '../src/index.js'
 
 const FIXED = new Date(2026, 10, 27, 9, 5, 7, 123)
@@ -131,6 +133,37 @@ describe('logger', () => {
     for (const name of files) {
       if (name === 'coworker.20261127080000.log') continue
       expect(readFileSync(path.join(logsDir, name), 'utf8').length).toBeLessThan(400)
+    }
+  })
+
+  it('keeps every line when rotations fall into the same millisecond', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-logger-collision-'))
+    dirs.push(dir)
+    const logsDir = path.join(dir, 'logs')
+    mkdirSync(logsDir, { recursive: true })
+    // A frozen clock gives every rotation the same stamp.
+    const sink = new RotatingFileSink(path.join(logsDir, 'coworker.log'), {
+      maxBytes: 40,
+      now: () => FIXED,
+    })
+    // About forty bytes per file, so this rotates several times.
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`)
+    for (const line of lines) sink.write(`${line}\n`)
+    await sink.flush()
+
+    const stamp = formatRotationStamp(FIXED)
+    const files = readdirSync(logsDir).sort()
+    // The first rotation keeps the plain stamp; the later ones are counted.
+    expect(files).toContain(`coworker.${stamp}.log`)
+    expect(files).toContain(`coworker.${stamp}-1.log`)
+    expect(files).toContain(`coworker.${stamp}-2.log`)
+    expect(files.at(-1)).toBe('coworker.log')
+    expect(files.length).toBeGreaterThan(4)
+    const onDisk = files.flatMap((name) =>
+      readFileSync(path.join(logsDir, name), 'utf8').split('\n'),
+    )
+    for (const line of lines) {
+      expect(onDisk.filter((entry) => entry === line)).toHaveLength(1)
     }
   })
 
