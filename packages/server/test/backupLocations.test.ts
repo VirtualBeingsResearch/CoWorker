@@ -218,8 +218,13 @@ describe('emergency backup locations', () => {
         ).toBeGreaterThan(0)
         // The same file is visible to the listing used by the API.
         expect(
-          listAllBackupEntries(
-            resolveBackupSearchDirs({ dataDir: cfg.dataDir, memoryDbDir: booted.memoryDbPath }),
+          (
+            await listAllBackupEntries(
+              resolveBackupSearchDirs({
+                dataDir: cfg.dataDir,
+                memoryDbDir: booted.memoryDbPath,
+              }),
+            )
           ).map((entry) => entry.filename),
         ).toContain(written)
       } finally {

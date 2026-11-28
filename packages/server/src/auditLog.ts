@@ -1,5 +1,5 @@
 import { getLogger } from '@coworker/core'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 
 const log = getLogger('server.auditLog')
@@ -53,13 +53,13 @@ export class AdminAuditStore {
     return normalized
   }
 
-  recent(limit = 100): AdminAuditEntry[] {
+  async recent(limit = 100): Promise<AdminAuditEntry[]> {
     const bounded = Math.max(0, Math.min(500, Math.trunc(limit)))
     if (bounded === 0 || !this.filePath || !existsSync(this.filePath)) {
       return []
     }
     try {
-      const lines = readFileSync(this.filePath, 'utf8')
+      const lines = (await fs.readFile(this.filePath, 'utf8'))
         .split(/\r?\n/)
         .filter((line) => line.trim().length > 0)
       const tail = lines.slice(-bounded)

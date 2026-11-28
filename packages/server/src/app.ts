@@ -752,8 +752,8 @@ export function createApp(options: ServerAppOptions): Hono {
     return c.json(runtime.shortTerm.backfillProgress)
   })
 
-  app.get('/backups', (c) => {
-    return c.json({ backups: listAllBackupEntries(backupDirs) })
+  app.get('/backups', async (c) => {
+    return c.json({ backups: await listAllBackupEntries(backupDirs) })
   })
 
   app.post('/backups/restore', async (c) => {

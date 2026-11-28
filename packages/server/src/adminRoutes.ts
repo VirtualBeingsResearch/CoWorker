@@ -2461,8 +2461,8 @@ export function createAdminRouter(options: {
     return c.json({ detail: 'Subconscious record not found' }, 404)
   })
 
-  app.get('/backups', (c) => {
-    return c.json({ backups: listAllBackupEntries(backupDirs) })
+  app.get('/backups', async (c) => {
+    return c.json({ backups: await listAllBackupEntries(backupDirs) })
   })
 
   app.post('/backups/restore', async (c) => {
@@ -2608,10 +2608,10 @@ export function createAdminRouter(options: {
     )
   })
 
-  app.get('/audit', (c) => {
+  app.get('/audit', async (c) => {
     const rawLimit = Number(c.req.query('limit') ?? '100')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.trunc(rawLimit))) : 100
-    return c.json({ entries: auditStore.recent(limit) })
+    return c.json({ entries: await auditStore.recent(limit) })
   })
 
   app.get('/channel-traffic', (c) => {

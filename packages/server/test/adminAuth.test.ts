@@ -76,7 +76,7 @@ describe('administrator authentication and audit source', () => {
     expect(res.status).toBe(200)
     // Both headers can be set freely by whoever opens the connection; the audit
     // log names the address the connection actually came from.
-    expect(auditStore.recent(10).map((entry) => [entry.action, entry.source])).toEqual([
+    expect((await auditStore.recent(10)).map((entry) => [entry.action, entry.source])).toEqual([
       ['runtime.pause', '127.0.0.1'],
     ])
 
@@ -85,10 +85,16 @@ describe('administrator authentication and audit source', () => {
       headers: { 'x-forwarded-for': '203.0.113.7' },
     })
     expect(rejected.status).toBe(401)
-    expect(auditStore.recent(1)[0]).toMatchObject({ action: 'auth.denied', source: '127.0.0.1' })
+    expect((await auditStore.recent(1))[0]).toMatchObject({
+      action: 'auth.denied',
+      source: '127.0.0.1',
+    })
 
     // In-process requests have no socket, so there is no peer to report.
     await app.request('/api/admin/resume', { method: 'POST', headers: ADMIN })
-    expect(auditStore.recent(1)[0]).toMatchObject({ action: 'runtime.resume', source: 'unknown' })
+    expect((await auditStore.recent(1))[0]).toMatchObject({
+      action: 'runtime.resume',
+      source: 'unknown',
+    })
   })
 })

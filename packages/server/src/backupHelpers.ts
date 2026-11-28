@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import type { AgentRuntime, RuntimeConfig } from '@coworker/core'
@@ -43,10 +43,15 @@ export function resolveBackupFile(
  * List available emergency backups sorted newest-first without letting a single
  * corrupted JSON file break the response.
  */
-export function listBackupEntries(backupDir: string): BackupEntrySummary[] {
-  if (!existsSync(backupDir)) return []
+export async function listBackupEntries(backupDir: string): Promise<BackupEntrySummary[]> {
+  let names: string[]
+  try {
+    names = await fs.readdir(backupDir)
+  } catch {
+    return []
+  }
   const out: BackupEntrySummary[] = []
-  const files = readdirSync(backupDir)
+  const files = names
     .filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith('.json'))
     .sort()
     .reverse()
@@ -70,7 +75,7 @@ export function listBackupEntries(backupDir: string): BackupEntrySummary[] {
     }
     let messageCount: number | null = null
     try {
-      const parsed = JSON.parse(readFileSync(path.join(backupDir, filename), 'utf8')) as {
+      const parsed = JSON.parse(await fs.readFile(path.join(backupDir, filename), 'utf8')) as {
         primary?: unknown[]
       }
       if (Array.isArray(parsed.primary)) messageCount = parsed.primary.length
@@ -123,11 +128,11 @@ export function memoryDbDirOf(options: {
 }
 
 /** Backups from every search directory, newest first, each filename listed once. */
-export function listAllBackupEntries(dirs: readonly string[]): BackupEntrySummary[] {
+export async function listAllBackupEntries(dirs: readonly string[]): Promise<BackupEntrySummary[]> {
   const seen = new Set<string>()
   const out: BackupEntrySummary[] = []
   for (const dir of dirs) {
-    for (const entry of listBackupEntries(dir)) {
+    for (const entry of await listBackupEntries(dir)) {
       if (seen.has(entry.filename)) continue
       seen.add(entry.filename)
       out.push(entry)
@@ -198,7 +203,9 @@ export async function restoreEmergencyBackup(options: {
   }
   let primary: WireMessage[]
   try {
-    const parsed = JSON.parse(readFileSync(resolved.filePath, 'utf8')) as { primary?: unknown }
+    const parsed = JSON.parse(await fs.readFile(resolved.filePath, 'utf8')) as {
+      primary?: unknown
+    }
     primary = Array.isArray(parsed.primary) ? (parsed.primary as WireMessage[]) : []
   } catch (err) {
     return {
