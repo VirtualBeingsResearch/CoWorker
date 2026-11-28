@@ -807,14 +807,26 @@ export async function createRuntimeFromConfig(
     screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
   })
 
+  // Longest image edge sent to the model; `AGENT__IMAGE_MAX_DIMENSION` in Python.
+  const imageMaxDimension =
+    (typeof effAgent['image_max_dimension'] === 'number' && effAgent['image_max_dimension']) ||
+    Number(process.env['AGENT__IMAGE_MAX_DIMENSION']) ||
+    960
+
   for (const t of [
     ...createCommunicateTools({
       send: (req) => channels.dispatch(req),
       listConnections: () => channels.listConnections(),
     }),
     createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
-    ...createFileTools(workspaceRoot),
-    ...createMemoryTools(memory),
+    // Screenshots, attachments, and memory snapshots live in the data
+    // directory, so the file tools may read and write there as well.
+    ...createFileTools(workspaceRoot, { extraRoots: [config.dataDir] }),
+    ...createMemoryTools(memory, {
+      shortTerm: runtime.shortTerm,
+      brain,
+      snapshotDir: path.join(config.dataDir, 'memory', 'query-memory'),
+    }),
     ...createAlarmTools(alarms),
     ...createTaskTools(tasks),
     ...(persons ? createPersonaTools(persons) : []),
@@ -827,16 +839,21 @@ export async function createRuntimeFromConfig(
       validateBeforeRestart: cliOverrides.validateBeforeRestart,
       onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
       onModelSwitched: () => runtime.syncModelState(),
+      onPreCompress: (compressing, fullSnapshot) =>
+        runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
     }),
-    ...createCodeTools(codeRunner, workspaceRoot),
-    ...createWebTools(() => liveWebSearchConfig),
+    ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
+    ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {
+      inbox: runtime.inboxWatcher,
+    }),
     ...createVisionTools({
       brain,
       inbox: runtime.inboxWatcher,
       workspaceRoot,
       allowBlock: false,
+      imageMaxDimension,
     }),
-    ...createBrowserTools(browserSessions),
+    ...createBrowserTools(browserSessions, { imageMaxDimension }),
     ...createBubbleTools({
       store: bubbles.store,
       shortTerm: runtime.shortTerm,

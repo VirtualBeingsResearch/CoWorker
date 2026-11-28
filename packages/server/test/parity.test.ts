@@ -33,6 +33,7 @@ import {
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
+  tr,
   UsageStatsStore,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
@@ -471,7 +472,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     expect(skillRes.content).toBe('Skill body here')
 
     const brRes = await tools.invoke('br1', 'breathe', {})
-    expect(brRes.content).toBe('...')
+    expect(brRes.content).toBe(tr('tool_result.common.breathe'))
 
     const ffRes = await tools.invoke('ff1', 'find_files', { pattern: 'SKILL.md' })
     expect(ffRes.content).toContain('SKILL.md')

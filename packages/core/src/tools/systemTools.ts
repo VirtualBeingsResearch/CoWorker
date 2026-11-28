@@ -242,7 +242,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       parameters: { type: 'object', properties: {}, required: [] },
     },
     async execute() {
-      return '...'
+      return tr('tool_result.common.breathe')
     },
   }
 
