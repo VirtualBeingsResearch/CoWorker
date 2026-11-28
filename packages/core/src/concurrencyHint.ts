@@ -4,6 +4,11 @@ const DEFAULT_WINDOW_SECONDS = 180
 const DEFAULT_THRESHOLD = 2
 const DEFAULT_COOLDOWN_SECONDS = 600
 
+/**
+ * Events of internal producers do not stand for an external conversation.
+ * Every channel source counts by default; a new internal source has to be
+ * registered here.
+ */
 const INTERNAL_SOURCES = new Set([
   'system',
   'system_recovery',
@@ -17,12 +22,18 @@ const INTERNAL_SOURCES = new Set([
   'tick',
   'channel_upload',
   'web_async',
-  'progress_reminder',
-  'progress_expired',
 ])
 
 export interface ConcurrencyHint {
   count: number
+}
+
+/** What the tracker needs to know about the active bubbles (`BubbleStore`). */
+export interface ConcurrencyHintBubbles {
+  /** The one active bubble an inbound message is bound to, if there is exactly one. */
+  findActiveForMessage(participantId: string, conversationId: string | null): unknown
+  listActive(): readonly unknown[]
+  readonly maxConcurrent: number
 }
 
 export interface ConcurrencyHintTrackerOptions {
@@ -41,7 +52,11 @@ export class ConcurrencyHintTracker {
   private threshold: number
   private cooldownSeconds: number
   private readonly clock: () => number
-  private readonly events: Array<{ ts: number; key: string }> = []
+  private readonly events: Array<{
+    ts: number
+    participantId: string
+    conversationId: string
+  }> = []
   private lastCount = 0
   private lastHintAt: number | null = null
 
@@ -85,35 +100,57 @@ export class ConcurrencyHintTracker {
     }
   }
 
+  /**
+   * Records a batch of events and tells whether the concurrency hint should
+   * be injected now.
+   *
+   * A conversation an active bubble has taken over is not counted, so the
+   * hint condition goes away by itself once the partner binds a bubble as
+   * asked. Without `bubbles` nothing is excluded and capacity is unlimited.
+   */
   observe(
     events: Iterable<IncomingEvent>,
-    activeBubbles = 0,
-    maxConcurrentBubbles = Number.POSITIVE_INFINITY,
+    bubbles?: ConcurrencyHintBubbles,
   ): ConcurrencyHint | null {
     const now = this.clock()
     for (const event of events) {
       if (INTERNAL_SOURCES.has(event.source)) continue
-      const key = `${event.participant_id}\0${event.conversation_id ?? ''}`
-      this.events.push({ ts: now, key })
+      this.events.push({
+        ts: now,
+        participantId: event.participant_id,
+        conversationId: event.conversation_id ?? '',
+      })
     }
     const cutoff = now - this.windowSeconds
     while (this.events.length > 0 && this.events[0]!.ts < cutoff) {
       this.events.shift()
     }
 
-    const conversations = new Set<string>()
+    const conversations = new Map<string, { participantId: string; conversationId: string }>()
     for (const item of this.events) {
-      conversations.add(item.key)
+      conversations.set(`${item.participantId}\0${item.conversationId}`, item)
+    }
+    let active = [...conversations.values()]
+    if (bubbles) {
+      active = active.filter(
+        (conversation) =>
+          bubbles.findActiveForMessage(
+            conversation.participantId,
+            conversation.conversationId || null,
+          ) == null,
+      )
     }
 
-    const count = conversations.size
+    const count = active.length
     const risingEdge = count >= this.threshold && this.lastCount < this.threshold
     this.lastCount = count
     if (!risingEdge) return null
     if (this.lastHintAt !== null && now - this.lastHintAt < this.cooldownSeconds) {
       return null
     }
-    if (activeBubbles >= maxConcurrentBubbles) {
+    if (bubbles && bubbles.listActive().length >= bubbles.maxConcurrent) {
+      // At capacity the hint would only ask for a bubble that cannot be
+      // started: start the edge over once there is room again.
       this.lastCount = 0
       return null
     }

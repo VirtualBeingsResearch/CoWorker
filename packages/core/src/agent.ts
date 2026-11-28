@@ -988,11 +988,8 @@ export class AgentRuntime {
         source: sources,
       })
       if (this.bubbles) {
-        const concurrencyHint = this.concurrencyHints.observe(
-          batch,
-          this.bubbles.activeCount(),
-          this.bubbles.maxConcurrent,
-        )
+        // Conversations an active bubble has taken over do not count.
+        const concurrencyHint = this.concurrencyHints.observe(batch, this.bubbles.store)
         if (concurrencyHint) {
           this.shortTerm.append({
             role: 'user',
