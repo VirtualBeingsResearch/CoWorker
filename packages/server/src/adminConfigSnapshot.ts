@@ -10,6 +10,7 @@ import type {
 } from '@coworker/channels'
 import {
   createLLMProvider,
+  defaultModelForType,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   loadAdminOverrides,
@@ -1288,10 +1289,11 @@ async function patchAdminConfig(
       const type = String(spec['type'] || name).trim()
       const apiKey = String(spec['api_key'] || '').trim()
       const baseUrl = String(spec['base_url'] || '').trim() || undefined
-      const defaultModel = String(
-        spec['default_model'] || desiredLlm['default_model'] || 'gpt-4o-mini',
-      ).trim()
-      if (apiKey && defaultModel) {
+      // Resolved the way the start-up resolves it.
+      const defaultModel =
+        String(spec['default_model'] || desiredLlm['default_model'] || '').trim() ||
+        defaultModelForType(type)
+      if (apiKey) {
         runtime.brain.upsertProvider(
           createLLMProvider({
             name,

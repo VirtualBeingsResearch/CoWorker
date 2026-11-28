@@ -40,6 +40,32 @@ describe('PATCH /api/admin/config validation', () => {
     return { harness, app, patch, snapshot, savedOverrides, overridesFile }
   }
 
+  it('gives a managed provider without a model the same default the start-up gives it', async () => {
+    const providers = [
+      { name: 'zhipu-main', type: 'zhipu', api_key: 'sk-zhipu' },
+      {
+        name: 'gateway',
+        type: 'openai_compatible',
+        api_key: 'sk-gateway',
+        base_url: 'https://gateway.invalid/v1',
+      },
+    ]
+    const added = await boot()
+    const res = await added.patch({ changes: { llm: { managed_providers: providers } } })
+    expect(res.status).toBe(200)
+    expect(added.harness.runtime.brain.getProvider('zhipu-main')?.defaultModel).toBe('glm-5.3')
+    expect(added.harness.runtime.brain.getProvider('gateway')?.defaultModel).toBe('gpt-5.4')
+
+    // A configured default model still comes before the catalog.
+    const shared = await boot({ env: { LLM__DEFAULT_MODEL: 'shared-model' } })
+    const inherited = await shared.patch({ changes: { llm: { managed_providers: providers } } })
+    expect(inherited.status).toBe(200)
+    expect(shared.harness.runtime.brain.getProvider('zhipu-main')?.defaultModel).toBe(
+      'shared-model',
+    )
+    expect(shared.harness.runtime.brain.getProvider('gateway')?.defaultModel).toBe('shared-model')
+  })
+
   it('refuses secrets outside the writable paths with 400 and persists nothing', async () => {
     const { patch, savedOverrides } = await boot()
     for (const secretPath of [

@@ -50,7 +50,6 @@ import {
   createWebTools,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
   DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
-  DEFAULT_PROVIDER_MODELS,
   effectiveAdminToken,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
@@ -64,6 +63,7 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  defaultModelForType,
   MarkdownAssetLoader,
   migrateLegacyModelIds,
   migrateModelId,
@@ -254,8 +254,7 @@ function createConfiguredBrain(
     const defaultModel =
       (String(effLlm['default_provider'] ?? '').trim() === spec.name &&
         String(effLlm['default_model'] ?? '').trim()) ||
-      DEFAULT_PROVIDER_MODELS[spec.name] ||
-      'gpt-4o-mini'
+      defaultModelForType(spec.name)
     brain.upsertProvider(
       createLLMProvider({
         name: spec.name,
@@ -275,8 +274,13 @@ function createConfiguredBrain(
     const type = String(entry['type'] || name).trim()
     const apiKey = String(entry['api_key'] || '').trim()
     const baseUrl = String(entry['base_url'] || '').trim() || undefined
-    const defaultModel = String(entry['default_model'] || effLlm['default_model'] || '').trim()
-    if (!name || !apiKey || !defaultModel) continue
+    // The provider's own model, else the configured default model, else what
+    // the catalog starts this type on; the admin console resolves it the same
+    // way, so a provider does not change its default model after a restart.
+    const defaultModel =
+      String(entry['default_model'] || effLlm['default_model'] || '').trim() ||
+      defaultModelForType(type)
+    if (!name || !apiKey) continue
     brain.upsertProvider(
       createLLMProvider({
         name,

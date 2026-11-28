@@ -52,7 +52,9 @@ export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
  * (`switch_model` without a model, a fallback entry without one). Each entry
  * is the provider catalog's default (`listSupportedProviderTypes`); for the
  * official DeepSeek, Zhipu, Qwen, MiniMax and OpenCode Go that is also the
- * model Python's providers start on (`_DEFAULT_MODEL`).
+ * model Python's providers start on (`_DEFAULT_MODEL`). The `openai` entry is
+ * also the last resort for a type the catalog gives no default, because such
+ * a type is an OpenAI-compatible endpoint (`defaultModelForType`).
  */
 export const DEFAULT_PROVIDER_MODELS: Record<string, string> = {
   openai: 'gpt-5.4',
@@ -404,6 +406,17 @@ function parseOptionalFloat(
 }
 
 /**
+ * The model a flat environment provider starts on when no model names one:
+ * its entry in `DEFAULT_PROVIDER_MODELS`, else the OpenAI default. A generic
+ * endpoint configured through `LLM__DEFAULT_PROVIDER` / `LLM__API_KEY` is a
+ * name the table may not have; `defaultModelForType` in piProvider.ts extends
+ * the same rule to every catalog type, and this module cannot import it.
+ */
+function flatProviderDefaultModel(type: string): string {
+  return DEFAULT_PROVIDER_MODELS[type] ?? DEFAULT_PROVIDER_MODELS.openai ?? ''
+}
+
+/**
  * Load external LLM providers from Python-compatible flat `LLM__*_API_KEY` env vars
  * and optional `providers.json` file.
  */
@@ -437,8 +450,7 @@ export function loadExternalProviders(
       (def.name === 'opencode-go' ? '' : DEFAULT_PROVIDER_BASE_URLS[def.name] || '')
     const defaultModel =
       (env['LLM__DEFAULT_PROVIDER']?.trim() === def.name && env['LLM__DEFAULT_MODEL']?.trim()) ||
-      DEFAULT_PROVIDER_MODELS[def.name] ||
-      'gpt-4o-mini'
+      flatProviderDefaultModel(def.name)
     byName.set(def.name, {
       name: def.name,
       type: def.name,
@@ -458,7 +470,7 @@ export function loadExternalProviders(
       type: genericProvider,
       apiKey: genericKey,
       baseUrl: genericUrl,
-      defaultModel: env['LLM__DEFAULT_MODEL']?.trim() || 'gpt-4o-mini',
+      defaultModel: env['LLM__DEFAULT_MODEL']?.trim() || flatProviderDefaultModel(genericProvider),
     })
   }
 

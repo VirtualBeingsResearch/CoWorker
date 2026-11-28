@@ -139,4 +139,36 @@ describe('model IDs a provider has retired', () => {
     // new configuration starts.
     expect(readFileSync(adminPath, 'utf8')).toBe(before)
   })
+
+  it('are not the only way a managed provider gets a default model', async () => {
+    const dataDir = makeDataDir((dir) => {
+      writeFileSync(
+        path.join(dir, 'admin_config.json'),
+        JSON.stringify({
+          llm: {
+            managed_providers: [
+              { name: 'zhipu-main', type: 'zhipu', api_key: 'sk-zhipu' },
+              {
+                name: 'gateway',
+                type: 'openai_compatible',
+                api_key: 'sk-gateway',
+                base_url: 'https://gateway.invalid/v1',
+              },
+            ],
+          },
+        }),
+        'utf8',
+      )
+    })
+    withEnv({ COWORKER_IGNORE_DOTENV: '1' })
+
+    const rt = await createRuntimeFromConfig(configFor(dataDir))
+    cleanups.push(() => rt.close())
+
+    // Neither names a model and no default model is configured: each starts on
+    // what the catalog gives its type. A compatible endpoint, which the catalog
+    // gives none, gets the OpenAI default instead of being dropped.
+    expect(rt.runtime.brain.getProvider('zhipu-main')?.defaultModel).toBe('glm-5.3')
+    expect(rt.runtime.brain.getProvider('gateway')?.defaultModel).toBe('gpt-5.4')
+  })
 })

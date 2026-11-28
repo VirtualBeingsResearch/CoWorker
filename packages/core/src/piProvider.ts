@@ -38,7 +38,7 @@ import type {
   LLMResponse,
   ModelCapabilityDeclaration,
 } from './brain.js'
-import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
+import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
 
 const THINKING_LEVEL_SET = new Set<ThinkingLevel>([
   'minimal',
@@ -565,6 +565,21 @@ export function listSupportedProviderTypes(
     if (desc) out.push(desc)
   }
   return out
+}
+
+/**
+ * The model a provider of `type` starts on when nothing names one: the
+ * catalog's default for the type. A type the catalog gives no default, a
+ * generic compatible endpoint or a name it does not know, gets the OpenAI
+ * default, the model such an endpoint is most likely to serve.
+ */
+export function defaultModelForType(type: string): string {
+  const name = type.trim()
+  const catalogDefault = name
+    ? listSupportedProviderTypes({ includeModels: false }).find((entry) => entry.type === name)
+        ?.default_model
+    : undefined
+  return catalogDefault || DEFAULT_PROVIDER_MODELS.openai || ''
 }
 
 function safeParseJsonObject(raw: string): Record<string, unknown> {

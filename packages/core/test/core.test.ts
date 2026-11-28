@@ -15,6 +15,7 @@ import {
   createMemoryTools,
   createSystemTools,
   DEFAULT_PROVIDER_MODELS,
+  defaultModelForType,
   foldLegacyWeComConfig,
   InteractionLogger,
   InteractionLogStore,
@@ -383,6 +384,51 @@ describe('@coworker/core', () => {
     )
     for (const [type, model] of Object.entries(DEFAULT_PROVIDER_MODELS)) {
       expect(catalog.get(type), type).toBe(model)
+    }
+  })
+
+  it('gives a type the catalog has no default for the OpenAI default, and no other', () => {
+    const catalog = listSupportedProviderTypes({ includeModels: false })
+    const catalogDefault = (type: string) =>
+      catalog.find((entry) => entry.type === type)?.default_model
+    // A type with a catalog default keeps it, whether or not the table lists it.
+    expect(defaultModelForType('zhipu')).toBe('glm-5.3')
+    expect(defaultModelForType(' google ')).toBe(catalogDefault('google'))
+    expect(defaultModelForType('google')).not.toBe(DEFAULT_PROVIDER_MODELS.openai)
+    // A compatible endpoint, an unknown name, or nothing at all.
+    for (const type of ['openai_compatible', 'anthropic_compatible', 'my-gateway', '  ']) {
+      expect(defaultModelForType(type), JSON.stringify(type)).toBe(DEFAULT_PROVIDER_MODELS.openai)
+    }
+  })
+
+  it('starts a generic endpoint configured through the environment on a catalog default', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-generic-provider-'))
+    try {
+      const load = (env: NodeJS.ProcessEnv) =>
+        loadExternalProviders(env, path.join(tmpDir, 'missing-providers.json'))[0]
+      const gateway = {
+        LLM__DEFAULT_PROVIDER: 'my-gateway',
+        LLM__API_KEY: 'k-gateway',
+        LLM__BASE_URL: 'https://gateway.invalid/v1',
+      }
+      // A name the catalog does not know is an OpenAI-compatible endpoint.
+      expect(load(gateway)).toMatchObject({
+        name: 'my-gateway',
+        type: 'my-gateway',
+        apiKey: 'k-gateway',
+        defaultModel: DEFAULT_PROVIDER_MODELS.openai,
+      })
+      // A model of its own always wins.
+      expect(load({ ...gateway, LLM__DEFAULT_MODEL: 'some-model' })).toMatchObject({
+        defaultModel: 'some-model',
+      })
+      // Named after a provider type, it starts on that type's default.
+      expect(load({ ...gateway, LLM__DEFAULT_PROVIDER: 'zhipu' })).toMatchObject({
+        type: 'zhipu',
+        defaultModel: 'glm-5.3',
+      })
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
