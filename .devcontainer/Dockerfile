@@ -14,12 +14,16 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list \
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
     /uv /uvx /usr/local/bin/
 
+# The workspace is a bind mount on another filesystem. Left to its default, pnpm
+# keeps a separate `.pnpm-store` inside the checkout for the remote user and
+# never reads the store warmed below.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:${PATH}" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     HF_HOME=/home/vscode/.cache/huggingface \
     COWORKER_CHROMA_BIN=/opt/venv/bin/chroma \
-    COWORKER_EMBED_PYTHON=/opt/venv/bin/python
+    COWORKER_EMBED_PYTHON=/opt/venv/bin/python \
+    npm_config_store_dir=/opt/pnpm-store
 
 # Cache optional Chroma/mem0 Python dependencies and Chromium browser deps.
 WORKDIR /tmp/coworker-dependencies
@@ -28,4 +32,4 @@ COPY packages/core/package.json packages/core/
 RUN uv sync --frozen --no-install-project --extra chroma \
     && pnpm --filter @coworker/core install --frozen-lockfile \
     && pnpm run browser:install --with-deps chromium \
-    && chown -R vscode:vscode /opt/venv /opt/ms-playwright
+    && chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store

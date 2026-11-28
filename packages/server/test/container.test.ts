@@ -95,6 +95,14 @@ describe('Container image & compose definitions', () => {
     // On a volume, pnpm otherwise creates an empty `.pnpm-store` inside the
     // Agent's Git workspace and downloads every package again to fill it.
     expect(dockerfile).toContain('ENV npm_config_store_dir=/root/.local/share/pnpm/store')
+
+    // The Dev Container's remote user installs into a bind-mounted workspace
+    // and has to reach the store the image warmed.
+    const devcontainer = readFileSync(path.join(ROOT, '.devcontainer', 'Dockerfile'), 'utf8')
+    expect(devcontainer).toContain('npm_config_store_dir=/opt/pnpm-store')
+    expect(devcontainer).toContain(
+      'chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store',
+    )
   })
 
   it('keeps the uv cache in a BuildKit cache mount', () => {
