@@ -74,6 +74,7 @@ video_unsupported = "Vision model '{{model}}' does not support native video inpu
 model_missing = "No model was specified and provider '{{provider}}' has no default_model"
 model_tool_unsupported = "Model '{{model}}' does not support tool use through provider '{{provider}}'"
 provider_not_found = "Provider '{{provider}}' is not registered"
+no_active_model = "No model is active. Complete the first-run setup, or set the default provider to one that is registered."
 
 [notification]
 admin_compress_hint = "manual full compression from the management console"

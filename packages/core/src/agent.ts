@@ -169,6 +169,8 @@ export class AgentRuntime {
     null
   readonly recoveredFromRestartTool: boolean
   readonly startupReason: 'start' | 'restart'
+  /** The model the agent runs on came from the restored snapshot. */
+  readonly restoredSnapshotModel: boolean
 
   constructor(options: AgentRuntimeOptions) {
     this.brain = options.brain
@@ -228,24 +230,33 @@ export class AgentRuntime {
     this.usageStats = options.usageStats ?? null
     this.bubbles = options.bubbles ?? null
     this._subconscious = options.subconscious ?? null
-    if (this.startupReason === 'restart') {
+    // The snapshot records the model the agent was last running on. It is
+    // restored whenever a snapshot is restored, be it a requested restart, a
+    // crash recovery or a plain stop and start (`is_restart = snapshot_valid` in
+    // Python), so an instance that never spelled out a default provider keeps
+    // the model it had selected instead of landing in setup mode.
+    let restoredSnapshotModel = false
+    if (this.snapshotRestored) {
       const saved = this.shortTerm.getModelState()
       if (saved.activeProvider && saved.activeModel) {
-        if (
-          saved.activeProvider !== this.brain.currentProvider ||
-          saved.activeModel !== this.brain.currentModel
-        ) {
-          try {
+        try {
+          if (
+            saved.activeProvider !== this.brain.currentProvider ||
+            saved.activeModel !== this.brain.currentModel
+          ) {
             this.brain.switchModel(saved.activeProvider, saved.activeModel)
-          } catch {
-            // Provider may no longer be registered after config edit
           }
-        }
-        if (saved.preferredProvider && saved.preferredModel) {
-          this.brain.restoreFallbackState(saved.preferredProvider, saved.preferredModel)
+          restoredSnapshotModel = true
+          // The snapshot also remembers the primary model a fallback moved away from.
+          if (saved.preferredProvider && saved.preferredModel) {
+            this.brain.restoreFallbackState(saved.preferredProvider, saved.preferredModel)
+          }
+        } catch {
+          // Provider may no longer be registered after config edit
         }
       }
     }
+    this.restoredSnapshotModel = restoredSnapshotModel
     if (this.bubbles?.store) {
       this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
     }
@@ -271,10 +282,12 @@ export class AgentRuntime {
       passive_mode: options.passiveMode ?? false,
       tick: options.tick ?? true,
       idle_sleep_seconds: options.idleSleepSeconds ?? 30,
-      current_provider: options.brain.currentProvider,
-      current_model: options.brain.currentModel,
+      current_provider: this.brain.currentProvider,
+      current_model: this.brain.currentModel,
       cycle_count: 0,
-      setup_mode: options.setupMode ?? false,
+      // Setup mode only waits for a first model; a model restored from the
+      // snapshot is one.
+      setup_mode: (options.setupMode ?? false) && !restoredSnapshotModel,
       restart_requested: false,
     }
     // The model restored from the snapshot above is the starting point, not a switch.
@@ -357,6 +370,8 @@ export class AgentRuntime {
    */
   scheduleTreeRebalance(): boolean {
     if (this.treeRebalancePromise) return false
+    // Without a model there is nothing to merge the nodes with.
+    if (this.state.setup_mode) return false
     if (!this.shortTerm.treeEnabled || !this.shortTerm.tree.needsRebalance()) return false
     this.treeRebalancePromise = (async () => {
       try {

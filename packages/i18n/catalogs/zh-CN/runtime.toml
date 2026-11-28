@@ -74,6 +74,7 @@ video_unsupported = "Vision model '{{model}}' does not support native video inpu
 model_missing = "未指定模型，且 provider '{{provider}}' 没有配置 default_model"
 model_tool_unsupported = "Model '{{model}}' does not support tool use on provider '{{provider}}'"
 provider_not_found = "Provider '{{provider}}' 未注册"
+no_active_model = "当前没有生效的模型：请先完成首次初始化，或把默认 Provider 指向一个已注册的实例。"
 
 [notification]
 admin_compress_hint = "管理控制台手动全量压缩"

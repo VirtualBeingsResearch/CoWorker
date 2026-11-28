@@ -130,11 +130,33 @@ export function persistExtraCommunicationTokens(
   })
 }
 
+/**
+ * The default provider and model that were actually configured, through the
+ * environment (`LLM__DEFAULT_PROVIDER`) or an admin override.
+ *
+ * The effective config fills both in with the first provider that has a key.
+ * That fallback must not choose the model: an instance whose default provider
+ * was not configured, or is not registered, stays in first-run setup mode as
+ * in Python (`setup_required = brain.active_provider is None`).
+ */
+function explicitDefaultModel(
+  config: RuntimeConfig,
+  adminLlm: Record<string, unknown>,
+): { provider: string; model: string } {
+  const text = (value: unknown, fallback: string) =>
+    typeof value === 'string' && value.trim() ? value.trim() : fallback
+  return {
+    provider: text(adminLlm['default_provider'], config.llm.defaultProvider),
+    model: text(adminLlm['default_model'], config.llm.defaultModel),
+  }
+}
+
 function createConfiguredBrain(
   config: RuntimeConfig,
   effLlm: Record<string, unknown>,
   effMemory: Record<string, unknown>,
   effAgent: Record<string, unknown>,
+  adminLlm: Record<string, unknown> = {},
 ): Brain {
   const messageTimePrefix =
     typeof effAgent['message_time_prefix'] === 'boolean'
@@ -144,11 +166,13 @@ function createConfiguredBrain(
     typeof effLlm['fallback_recovery_seconds'] === 'number'
       ? effLlm['fallback_recovery_seconds']
       : config.llm.fallbackRecoverySeconds
-  const brain = new Brain(
-    String(effLlm['default_provider'] || config.llm.defaultProvider || '').trim(),
-    String(effLlm['default_model'] || config.llm.defaultModel || '').trim(),
-    { messageTimePrefix, fallbackRecoverySeconds },
-  )
+  const explicitDefault = explicitDefaultModel(config, adminLlm)
+  const brain = new Brain(explicitDefault.provider, explicitDefault.model, {
+    messageTimePrefix,
+    fallbackRecoverySeconds,
+    // Registering a provider never makes it the active model by itself.
+    autoActivateProvider: false,
+  })
   brain.setMemoryExtractConfig({
     provider: String(effMemory['mem0_llm_provider'] || '').trim() || null,
     model: String(effMemory['mem0_llm_model'] || '').trim() || null,
@@ -250,10 +274,11 @@ function createConfiguredBrain(
     )
   }
 
-  const preferredProvider = String(effLlm['default_provider'] || '').trim()
-  const preferredModel = String(effLlm['default_model'] || '').trim()
-  if (preferredProvider && brain.listProviders().includes(preferredProvider)) {
-    brain.switchModel(preferredProvider, preferredModel)
+  // Only a configured default activates a provider, and only when it is
+  // registered. A configured default whose key is missing leaves the instance
+  // in setup mode instead of silently running on another provider.
+  if (explicitDefault.provider && brain.listProviders().includes(explicitDefault.provider)) {
+    brain.switchModel(explicitDefault.provider, explicitDefault.model)
   }
 
   // 3) Apply model_runtime_config.json (highest priority for runtime model switch/thinking)
@@ -264,7 +289,9 @@ function createConfiguredBrain(
 
   if (brain.listProviders().length === 0) {
     if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
+      // The mock provider is an explicit opt-in for tests and development.
       brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
+      brain.switchModel('mock', 'mock-model')
     }
   }
 
@@ -295,7 +322,7 @@ export function runConfigCheck(config: RuntimeConfig): {
       : config.locale
   configureLocale(effectiveLocale)
 
-  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
+  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent, asRec(overrides['llm']))
 
   // Read-only: an instance upgraded from Python's default mem0 backend is
   // reported as mem0 here and pinned explicitly on the next real start.
@@ -443,7 +470,7 @@ export async function createRuntimeFromConfig(
       : config.locale
   configureLocale(effectiveLocale)
 
-  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent)
+  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent, asRec(overrides['llm']))
 
   // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
@@ -783,7 +810,12 @@ export async function createRuntimeFromConfig(
         : config.agent.passiveMode,
     paused: typeof effAgent['paused'] === 'boolean' ? effAgent['paused'] : config.agent.paused,
     tick: typeof effAgent['tick'] === 'boolean' ? effAgent['tick'] : config.agent.tick,
-    setupMode: brain.listProviders().length === 0,
+    // Keys alone do not select a model: without a configured default provider
+    // the instance waits in setup mode, even when providers are registered.
+    // A configured default whose own key is missing counts as absent too
+    // (Python `setup_required = brain.active_provider is None`); the name
+    // alone is not a usable model.
+    setupMode: brain.getProvider(brain.currentProvider) === undefined,
     alarms,
     tasks,
     persons,

@@ -1080,6 +1080,18 @@ export class ModelCallInterruptedError extends Error {
   }
 }
 
+/**
+ * No model was ever selected: providers may be registered, but the default
+ * provider was not configured or is not among them, so the instance is
+ * waiting for its first-run setup (`setup_required` in Python).
+ */
+export class NoActiveModelError extends Error {
+  constructor() {
+    super(tr('brain.validation.no_active_model'))
+    this.name = 'NoActiveModelError'
+  }
+}
+
 export interface BrainSummaryResult {
   content: string
   usage: Record<string, number>
@@ -1526,6 +1538,7 @@ export class Brain implements MemoryFactExtractor {
     const clone = new Brain(chosenProvider, chosenModel, {
       messageTimePrefix: this.messageTimePrefix,
       fallbackRecoverySeconds: this.fallbackRecoverySeconds,
+      autoActivateProvider: this.autoActivateProvider,
       retryBackoffMs: this.retryBackoffMs,
     })
     for (const p of this.providers.values()) {
@@ -2108,13 +2121,17 @@ export class Brain implements MemoryFactExtractor {
         ? prependMessageTimestamps(messages)
         : messages
 
-    let lastError: unknown = new Error('No LLM provider configured')
+    let lastError: unknown = new NoActiveModelError()
     let interruptions = 0
     for (;;) {
       // Recorded with the candidate list: a switch between resolving and
       // calling is detected and the list is resolved again from the new model.
       const generation = this.switchGeneration
       const { candidates, thinkingEffort, thinking } = this.resolveScopedCandidate(scope)
+      if (!candidates[0]?.provider) {
+        // Say what is missing instead of "provider '' is not registered".
+        throw new NoActiveModelError()
+      }
       const effort =
         options.thinking === false ? 'none' : (options.thinkingEffort ?? thinkingEffort)
       let interrupted: ModelCallInterruptedError | null = null
