@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
+import { DEFAULT_IMAGE_MAX_DIMENSION, resizeImage } from './imageResize.js'
 import type { Tool } from './registry.js'
 
 const GET_CONTENT_MAX_CHARS = 3000
@@ -268,10 +269,23 @@ async function runWithTimeout<T>(
   }
 }
 
+export interface BrowserToolsOptions {
+  /**
+   * Longest side a screenshot may have before it is scaled down for the model
+   * (Python's `agent.image_max_dimension`). `full_resolution` bypasses it.
+   */
+  imageMaxDimension?: number
+}
+
 /**
  * Create the 7 browser_* automation tools aligned with Python `src/coworker/tools/browser_tools.py`.
  */
-export function createBrowserTools(store: BrowserSessionStore): Tool[] {
+export function createBrowserTools(
+  store: BrowserSessionStore,
+  options: BrowserToolsOptions = {},
+): Tool[] {
+  const imageMaxDimension = options.imageMaxDimension ?? DEFAULT_IMAGE_MAX_DIMENSION
+
   const browserOpenTool: Tool = {
     definition: {
       name: 'browser_open',
@@ -581,8 +595,12 @@ export function createBrowserTools(store: BrowserSessionStore): Tool[] {
         type: 'object',
         properties: {
           session_id: { type: 'string', description: 'browser_open 返回的 session_id' },
-          full_page: { type: 'boolean', default: false },
-          full_resolution: { type: 'boolean', default: false },
+          full_page: { type: 'boolean', default: false, description: '是否截取整页' },
+          full_resolution: {
+            type: 'boolean',
+            default: false,
+            description: '是否使用原始分辨率而不缩放',
+          },
         },
         required: ['session_id'],
       },
@@ -593,21 +611,27 @@ export function createBrowserTools(store: BrowserSessionStore): Tool[] {
       if (!session || !session.page) {
         throw new Error(`Session ${sessionId} not found`)
       }
-      const raw = await session.page.screenshot({
-        fullPage: Boolean(args['full_page']),
-      })
+      const raw = Buffer.from(
+        await session.page.screenshot({ fullPage: Boolean(args['full_page']) }),
+      )
+      // full_resolution keeps every pixel; otherwise the long side is capped like view_image.
+      const prepared =
+        args['full_resolution'] === true
+          ? { data: raw, mediaType: 'image/png', note: '' }
+          : await resizeImage(raw, 'image/png', imageMaxDimension)
       const desc = tr('tool_result.browser.view', {
         id: sessionId,
         url: session.url,
-        note: isVisionNoteSupported(''),
+        // isVisionNoteSupported adds the parentheses around a non-empty note.
+        note: isVisionNoteSupported(prepared.note),
       })
       const content_blocks: ContentBlock[] = [
         {
           type: 'image',
           source: {
             type: 'base64',
-            media_type: 'image/png',
-            data: Buffer.from(raw).toString('base64'),
+            media_type: prepared.mediaType,
+            data: prepared.data.toString('base64'),
           },
         },
         { type: 'text', text: desc },

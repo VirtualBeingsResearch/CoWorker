@@ -4,6 +4,12 @@ import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import {
+  DEFAULT_IMAGE_MAX_DIMENSION,
+  prepareVideo,
+  resizeImage,
+  type PreparedMedia,
+} from './imageResize.js'
 import type { Tool } from './registry.js'
 
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
@@ -33,7 +39,6 @@ const EXT_TO_MEDIA: Record<string, string> = {
   '.wmv': 'video/x-ms-wmv',
 }
 
-const VIDEO_BASE64_LIMIT = 10 * 1024 * 1024
 const VIDEO_SOURCE_LIMIT = 100 * 1024 * 1024
 
 function sniffImageMediaType(buf: Buffer): string | null {
@@ -102,8 +107,12 @@ async function loadMedia(
         throw new Error(`HTTP ${res.status}`)
       }
       declaredType = res.headers.get('content-type') ?? ''
-      const arr = Buffer.from(await res.arrayBuffer())
-      raw = arr
+      raw = await readBodyLimited(res, {
+        limit: looksLikeVideo(declaredType, mediaPath)
+          ? VIDEO_SOURCE_LIMIT
+          : Number.POSITIVE_INFINITY,
+        onLimitExceeded: () => controller.abort(),
+      })
     } catch (err) {
       throw new Error(
         tr('vision.download_failed', { error: err instanceof Error ? err.message : String(err) }),
@@ -143,8 +152,49 @@ async function loadMedia(
   return { raw, mediaType, filename }
 }
 
-function videoDataUrlSize(raw: Buffer, mediaType: string): number {
-  return Buffer.byteLength(`data:${mediaType};base64,`, 'utf8') + 4 * Math.ceil(raw.length / 3)
+/** Whether a download should be treated as a video, from its headers or its name. */
+function looksLikeVideo(declaredType: string, source: string): boolean {
+  const base = (declaredType.split(';')[0] ?? '').trim().toLowerCase()
+  if (SUPPORTED_VIDEO_MEDIA_TYPES.has(base)) return true
+  let ext: string
+  try {
+    ext = path.extname(source.startsWith('http') ? new URL(source).pathname : source).toLowerCase()
+  } catch {
+    ext = path.extname(source).toLowerCase()
+  }
+  return SUPPORTED_VIDEO_MEDIA_TYPES.has(EXT_TO_MEDIA[ext] ?? '')
+}
+
+/**
+ * Reads a response body while refusing to buffer more than `limit` bytes. A
+ * known over-long video is rejected from its Content-Length alone, so a huge
+ * file is not downloaded first.
+ */
+async function readBodyLimited(
+  res: Response,
+  options: { limit: number; onLimitExceeded: () => void },
+): Promise<Buffer> {
+  const tooLarge = (): never => {
+    options.onLimitExceeded()
+    throw new Error(tr('vision.source_too_large_download'))
+  }
+  const declared = Number(res.headers.get('content-length') ?? '')
+  if (Number.isFinite(declared) && declared > options.limit) tooLarge()
+  if (!res.body) return Buffer.from(await res.arrayBuffer())
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let downloaded = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    downloaded += value.byteLength
+    if (downloaded > options.limit) {
+      await reader.cancel().catch(() => {})
+      tooLarge()
+    }
+    chunks.push(Buffer.from(value))
+  }
+  return Buffer.concat(chunks)
 }
 
 export interface VisionToolsOptions {
@@ -154,6 +204,11 @@ export interface VisionToolsOptions {
   visionModel?: string
   allowBlock?: boolean
   workspaceRoot?: string
+  /**
+   * Longest side an image may have before it is scaled down for the model
+   * (Python's `agent.image_max_dimension`). `full_resolution` bypasses it.
+   */
+  imageMaxDimension?: number
 }
 
 /**
@@ -163,6 +218,7 @@ export interface VisionToolsOptions {
 export function createVisionTools(options: VisionToolsOptions): Tool[] {
   const { brain, inbox, workspaceRoot } = options
   const allowBlock = options.allowBlock ?? false
+  const imageMaxDimension = options.imageMaxDimension ?? DEFAULT_IMAGE_MAX_DIMENSION
 
   const viewImageTool: Tool = {
     visionModelOnly: true,
@@ -193,14 +249,20 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
       if (!SUPPORTED_IMAGE_MEDIA_TYPES.has(mediaType)) {
         throw new Error(tr('vision.unsupported_image', { filename }))
       }
-      const loaded = tr('vision.image_loaded', { filename, note: '' })
+      // full_resolution keeps the pixels as they are; otherwise the long side is capped.
+      const prepared: PreparedMedia =
+        args['full_resolution'] === true
+          ? { data: raw, mediaType, note: '' }
+          : await resizeImage(raw, mediaType, imageMaxDimension)
+      const note = prepared.note ? tr('vision.parenthesized_note', { note: prepared.note }) : ''
+      const loaded = tr('vision.image_loaded', { filename, note })
       const content_blocks: ContentBlock[] = [
         {
           type: 'image',
           source: {
             type: 'base64',
-            media_type: mediaType,
-            data: raw.toString('base64'),
+            media_type: prepared.mediaType,
+            data: prepared.data.toString('base64'),
           },
           _filename: filename,
         },
@@ -249,19 +311,33 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
 
       const { raw, mediaType, filename } = await loadMedia(mediaPath, workspaceRoot, ctx.signal)
       const isVideo = SUPPORTED_VIDEO_MEDIA_TYPES.has(mediaType)
-      if (isVideo && videoDataUrlSize(raw, mediaType) >= VIDEO_BASE64_LIMIT) {
-        throw new Error(tr('vision.compressed_too_large'))
-      }
       const kind = tr(isVideo ? 'vision.video' : 'vision.image')
 
       const runAnalysis = async (): Promise<{ content: string; isError: boolean }> => {
         try {
+          // Images are scaled down up front. A video whose Base64 form reaches the
+          // limit is compressed with ffmpeg; without it this becomes an analysis
+          // failure instead of a crash.
+          let prepared: PreparedMedia = { data: raw, mediaType, note: '' }
+          try {
+            prepared = isVideo
+              ? await prepareVideo(raw, mediaType, filename)
+              : await resizeImage(raw, mediaType, imageMaxDimension)
+          } catch (err) {
+            if (isVideo) throw err
+            return {
+              content: tr('vision.image_read_failed', {
+                error: err instanceof Error ? err.message : String(err),
+              }),
+              isError: true,
+            }
+          }
           const mediaBlock: ContentBlock = {
             type: isVideo ? 'video' : 'image',
             source: {
               type: 'base64',
-              media_type: mediaType,
-              data: raw.toString('base64'),
+              media_type: prepared.mediaType,
+              data: prepared.data.toString('base64'),
             },
             _filename: filename,
           }
@@ -269,7 +345,15 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
             [
               {
                 role: 'user',
-                content: [mediaBlock, { type: 'text', text: question }],
+                content: [
+                  mediaBlock,
+                  {
+                    type: 'text',
+                    text: prepared.note
+                      ? tr('vision.preparation_note', { question, kind, note: prepared.note })
+                      : question,
+                  },
+                ],
               },
             ],
             {
