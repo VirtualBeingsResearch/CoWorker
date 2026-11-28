@@ -195,3 +195,7 @@ tool_results_incomplete = "Missing tool results for: {{ids}}"
 image_data_url_required = "OpenAI-compatible image parts must use a data:image/...;base64 URL"
 image_unsupported_media = "Unsupported image media type: {{media_type}}"
 image_invalid_data = "OpenAI-compatible image data URL is not valid Base64"
+
+[api.logs]
+query_integer = "{{param}} must be an integer"
+query_range = "{{param}} must be between {{min}} and {{max}}"

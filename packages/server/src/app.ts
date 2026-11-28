@@ -83,6 +83,10 @@ const DESKTOP_DEDUP_LIMIT = 4096
 const PROFILE_README_INTERVAL_DAYS = 14
 const PROFILE_README_INTERVAL_MS = PROFILE_README_INTERVAL_DAYS * 24 * 60 * 60 * 1000
 const PROFILE_README_MAX_CHARS = 200
+/** `/logs/stream` history replay bounds, as declared by the Python API (`Query(..., ge, le)`). */
+const LOG_HISTORY_LIMIT_RANGE = { fallback: 40, min: 0, max: 200 }
+const LOG_HISTORY_DAYS_RANGE = { fallback: 1, min: 1, max: 30 }
+const LOG_HISTORY_LINES_RANGE = { fallback: 2000, min: 0, max: 20_000 }
 
 /** Read the model-authored profile readme and decide whether it is due for a refresh. */
 function readProfileReadme(readmePath: string): { readme: string | null; needsUpdate: boolean } {
@@ -885,17 +889,41 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/logs/stream', (c) => {
+    // Python declares these as validated query parameters: an out-of-range or
+    // non-integer value is a 422, it is never silently clamped.
+    const issues: Array<Record<string, unknown>> = []
+    const queryInt = (param: string, spec: { fallback: number; min: number; max: number }) => {
+      const raw = c.req.query(param)?.trim() ?? ''
+      if (raw === '') return spec.fallback
+      if (!/^[+-]?\d+$/.test(raw)) {
+        issues.push({
+          type: 'int_parsing',
+          loc: ['query', param],
+          msg: tr('api.logs.query_integer', { param }),
+          input: raw,
+        })
+        return spec.fallback
+      }
+      const value = Number(raw)
+      if (value < spec.min || value > spec.max) {
+        issues.push({
+          type: value < spec.min ? 'greater_than_equal' : 'less_than_equal',
+          loc: ['query', param],
+          msg: tr('api.logs.query_range', { param, min: spec.min, max: spec.max }),
+          input: raw,
+        })
+        return spec.fallback
+      }
+      return value
+    }
+    const historyLimit = queryInt('history_limit', LOG_HISTORY_LIMIT_RANGE)
+    const historyDays = queryInt('history_days', LOG_HISTORY_DAYS_RANGE)
+    const historyLines = queryInt('history_lines', LOG_HISTORY_LINES_RANGE)
+    if (issues.length > 0) return c.json({ detail: issues }, 422)
     if (tokens.isExplicit) {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     }
-    const clamp = (raw: string | undefined, def: number, min: number, max: number) => {
-      const n = Number(raw)
-      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : def
-    }
-    const historyLimit = clamp(c.req.query('history_limit'), 100, 0, 500)
-    const historyDays = clamp(c.req.query('history_days'), 7, 1, 90)
-    const historyLines = clamp(c.req.query('history_lines'), 2000, 0, 10_000)
 
     const encoder = new TextEncoder()
     let cleanup = () => {}

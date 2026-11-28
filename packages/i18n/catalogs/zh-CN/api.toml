@@ -195,3 +195,7 @@ tool_results_incomplete = "缺少这些工具结果：{{ids}}"
 image_data_url_required = "OpenAI 兼容图片内容必须使用 data:image/...;base64 URL"
 image_unsupported_media = "不支持的图片媒体类型：{{media_type}}"
 image_invalid_data = "OpenAI 兼容图片 data URL 不是有效的 Base64"
+
+[api.logs]
+query_integer = "{{param}} 必须是整数"
+query_range = "{{param}} 必须在 {{min}} 到 {{max}} 之间"
