@@ -710,7 +710,7 @@ export class AgentRuntime {
         message: alarm.message,
       })
       this.inboxWatcher.push({
-        participant_id: 'system',
+        participant_id: 'alarm',
         content,
         conversation_id: null,
         source: 'alarm',
@@ -1120,11 +1120,16 @@ export class AgentRuntime {
     const hadToolCalls = response.toolCalls.length > 0
     if (hadToolCalls) {
       this.consecutiveNoToolResponses = 0
+      // Tools that hand several calls to one waiter flush after the last one.
+      this.tools.prepareBatch(
+        response.toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })),
+      )
       for (const tc of response.toolCalls) {
         this.interactionLog?.logToolCall(tc.id, tc.name, tc.arguments)
         let resultContent: string
         let resultBlocks: ContentBlock[] | undefined
         let isError: boolean
+        let recalledMemoryIds: string[] | undefined
         this._activeToolCallId = tc.id
         try {
           if ('__parse_error__' in tc.arguments) {
@@ -1137,6 +1142,7 @@ export class AgentRuntime {
             resultContent = result.content
             resultBlocks = result.content_blocks
             isError = result.is_error
+            recalledMemoryIds = result.recalled_memory_ids
           }
         } catch (err) {
           this.onActivityInterruptedCallback?.({ kind: 'tool_call', id: tc.id, name: tc.name })
@@ -1164,6 +1170,10 @@ export class AgentRuntime {
           tool_call_id: tc.id,
           content: resultBlocks ?? resultContent,
           source: 'tool',
+          // Memories this tool brought in are not recalled a second time.
+          ...(recalledMemoryIds && recalledMemoryIds.length > 0
+            ? { recalled_memory_ids: recalledMemoryIds }
+            : {}),
         })
       }
       const recallQuery = response.reasoningContent || response.content

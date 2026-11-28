@@ -385,7 +385,7 @@ export class BubbleMiniLoop {
     )
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
-      ...createCodeTools(jobRunner, this.workspaceRoot),
+      ...createCodeTools(jobRunner, this.workspaceRoot, { inbox: this.inboxWatcher }),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
       ...scopedSystemTools,
@@ -543,6 +543,7 @@ export class BubbleMiniLoop {
     ilog: InteractionLogger,
   ): Promise<boolean> {
     const bubble = this.bubble
+    scopedTools.prepareBatch(toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })))
     for (const tc of toolCalls) {
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
       let content: string

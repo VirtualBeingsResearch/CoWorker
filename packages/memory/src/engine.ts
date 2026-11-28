@@ -252,10 +252,17 @@ export class MemoryEngine {
       user_id: this.defaultUserId,
       ...input,
     })
+    // Lexical ranking has no calibrated similarity: without a real embedder every
+    // ranked hit is kept and only `top_k` bounds the result, as Python's file
+    // backend does. Documents that share nothing with the query never match.
+    const lexicalOnly = this.embedder.dimension === null
+    const defaultThreshold = input.threshold === undefined
+    if (lexicalOnly && defaultThreshold) parsed.threshold = 0
     const queryVector = this.store.usesVectors
       ? await this.embedder.embed(parsed.query, signal)
       : null
-    return this.store.search({ ...parsed, queryVector })
+    const hits = await this.store.search({ ...parsed, queryVector })
+    return lexicalOnly && defaultThreshold ? hits.filter((hit) => (hit.score ?? 0) > 0) : hits
   }
 
   async get(id: string): Promise<MemoryRecord | null> {

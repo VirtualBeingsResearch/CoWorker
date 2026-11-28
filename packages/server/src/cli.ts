@@ -385,6 +385,8 @@ export async function createRuntimeFromConfig(
     startupReason?: 'start' | 'restart'
     validateBeforeRestart?: () => Promise<RestartCheckResult>
     onRestartRequested?: () => void
+    /** Asks a public IP geolocation service for the current location at start-up. */
+    detectLocation?: boolean
     /** Backoff base between retries of a failing model; tests shorten it. */
     retryBackoffMs?: number
   } = {},
@@ -741,6 +743,10 @@ export async function createRuntimeFromConfig(
     String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
   const identity = new Identity(identityDir)
   identity.load()
+  if (cliOverrides.detectLocation) {
+    // One request to a public IP geolocation service, as Python made at start.
+    await identity.detectLocation({ locale: effectiveLocale })
+  }
   const channelProgressEnabled =
     typeof effAgent['channel_progress_enabled'] === 'boolean'
       ? effAgent['channel_progress_enabled']
@@ -1573,6 +1579,7 @@ async function main(): Promise<void> {
     cliPort,
     startupReason: envStartupReason,
     validateBeforeRestart: () => runCliValidationCheck(),
+    detectLocation: true,
   })
 
   const app = createApp({
