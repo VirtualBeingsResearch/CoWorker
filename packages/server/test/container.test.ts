@@ -12,6 +12,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import YAML from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -58,6 +59,21 @@ describe('Container image & compose definitions', () => {
 
     expect(compose).toContain('- "${COWORKER_WORKSPACE_SOURCE:-.}:/app"')
     expect(compose).toContain('\n  coworker-workspace:\n')
+  })
+
+  it('installs the Linux native optional packages the Compose image runs on', () => {
+    // docker-compose.yaml bind-mounts the checkout into a Linux image, so an
+    // install on macOS or Windows has to carry the Linux `sharp` binary too.
+    const workspace = YAML.parse(readFileSync(path.join(ROOT, 'pnpm-workspace.yaml'), 'utf8')) as {
+      supportedArchitectures?: { os?: string[]; cpu?: string[] }
+    }
+
+    expect(workspace.supportedArchitectures?.os).toEqual(
+      expect.arrayContaining(['current', 'linux']),
+    )
+    expect(workspace.supportedArchitectures?.cpu).toEqual(
+      expect.arrayContaining(['current', 'x64']),
+    )
   })
 
   it('runs the image entrypoint from outside the workspace volume', () => {
