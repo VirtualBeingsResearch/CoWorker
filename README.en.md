@@ -164,7 +164,7 @@ git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 pnpm start
 ```
 
@@ -213,7 +213,7 @@ integrations may still access the network.
 > [!NOTE]
 > Container images bundle `mem0`/Chroma and Hugging Face embedding models (`WITH_MEM0=true`). For platforms without local PyTorch wheel support, use the
 > [Dev Container](docs/development/development.en.md#dev-container) or Docker.
-> On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` if Chromium reports
+> On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` if Chromium reports
 > missing system libraries.
 
 ### 2. Complete first-time setup

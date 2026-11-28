@@ -34,10 +34,10 @@ uv sync --extra chroma
 如果要修改浏览器工具或运行浏览器集成测试，需要安装一次 Chromium：
 
 ```bash
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 ```
 
-Debian 或 Ubuntu 缺少所需系统库时，使用 `pnpm exec playwright install --with-deps chromium`。
+Debian 或 Ubuntu 缺少所需系统库时，使用 `pnpm run browser:install --with-deps chromium`。
 
 只安装本次改动所需的额外前端依赖：
 

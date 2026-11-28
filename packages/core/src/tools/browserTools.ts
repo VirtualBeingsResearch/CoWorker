@@ -116,7 +116,7 @@ async function defaultLoadPlaywrightDriver(): Promise<BrowserDriver> {
     }
   }
   throw new Error(
-    'Playwright is not installed. Install `playwright` (and run `npx playwright install chromium`) to use browser_* tools.',
+    'Playwright is not installed. Run `pnpm install` and `pnpm run browser:install chromium` to use browser_* tools.',
   )
 }
 

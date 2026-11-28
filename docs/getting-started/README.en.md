@@ -59,7 +59,7 @@ git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 pnpm start
 ```
 

@@ -122,7 +122,7 @@ Fetch and review the intended upstream through your normal Git workflow. When de
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 pnpm run check
 ```
 

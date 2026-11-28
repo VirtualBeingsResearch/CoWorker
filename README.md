@@ -162,7 +162,7 @@ git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 pnpm start
 ```
 
@@ -206,7 +206,7 @@ docker compose up --pull always --no-build
 > 容器镜像内置 `mem0`/Chroma 与 Hugging Face 预置模型（`WITH_MEM0=true`）；如部分老平台无法安装 PyTorch wheel，可通过
 > [Dev Container](docs/development/development.md#dev-container) 或 Docker 运行。
 > Debian / Ubuntu 缺少 Chromium 系统库时，改用
-> `pnpm exec playwright install --with-deps chromium`。
+> `pnpm run browser:install --with-deps chromium`。
 
 ### 2. 完成首次设置
 

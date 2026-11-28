@@ -108,7 +108,7 @@ git remote -v
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 pnpm run check
 ```
 

@@ -41,7 +41,7 @@ describe('Container image & compose definitions', () => {
     expect(dockerfile).toContain('MEMORY_DEFAULT_BACKEND=mem0')
     expect(dockerfile).toContain('COWORKER_CHROMA_BIN=/opt/venv/bin/chroma')
     expect(dockerfile).toContain('pnpm install --frozen-lockfile')
-    expect(dockerfile).toContain('pnpm exec playwright install --with-deps chromium')
+    expect(dockerfile).toContain('pnpm run browser:install --with-deps chromium')
     expect(dockerfile).toContain('pnpm run build')
     expect(dockerfile).toContain('CMD ["node", "/app/packages/server/dist/cli.js"]')
     expect(dockerfile).toContain('FROM base AS lite-offline')
@@ -71,6 +71,52 @@ describe('Container image & compose definitions', () => {
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 }
+
+describe('Chromium installer', () => {
+  const read = (file: string) => readFileSync(path.join(ROOT, file), 'utf8')
+
+  it('is a root script, because pnpm links the Playwright CLI into the package that declares it', () => {
+    const root = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
+    const core = JSON.parse(read(path.join('packages', 'core', 'package.json'))) as {
+      dependencies: Record<string, string>
+    }
+    // `pnpm exec playwright` at the root finds nothing.
+    expect(core.dependencies['playwright']).toBeTruthy()
+    expect(root.scripts['browser:install']).toBe(
+      'pnpm --filter @coworker/core exec playwright install',
+    )
+    // CI, both images and the guides go through the script.
+    for (const file of ['.github/workflows/ci.yml', 'Dockerfile', '.devcontainer/Dockerfile']) {
+      expect(read(file), file).toContain('pnpm run browser:install --with-deps chromium')
+      expect(read(file), file).not.toContain('pnpm exec playwright')
+    }
+    for (const file of ['CONTRIBUTING.md', 'CONTRIBUTING.en.md', 'README.md', 'README.en.md']) {
+      const text = read(file)
+      expect(text, file).toContain('pnpm run browser:install chromium')
+      expect(text, file).not.toContain('pnpm exec playwright')
+    }
+  })
+
+  it('forwards its flags to the installer and reaches the Playwright CLI', () => {
+    // A dry run prints what would be downloaded, so this needs no network.
+    const run = (args: string[]) =>
+      spawnSync('pnpm', ['run', 'browser:install', ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        shell: process.platform === 'win32',
+        timeout: 60_000,
+      })
+    for (const args of [
+      ['--dry-run', 'chromium'],
+      ['--with-deps', '--dry-run', 'chromium'],
+    ]) {
+      const result = run(args)
+      expect(result.status, result.stderr || String(result.error)).toBe(0)
+      expect(result.stdout, args.join(' ')).toContain('chromium')
+      expect(result.stdout, args.join(' ')).not.toContain('Invalid installation targets')
+    }
+  }, 120_000)
+})
 
 describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution on POSIX', () => {
   it('initializes git workspace from bundle, links data state, and launches in workspace cwd', () => {

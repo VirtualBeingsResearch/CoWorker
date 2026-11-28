@@ -12,7 +12,7 @@ pnpm install --frozen-lockfile
 pnpm run build
 
 # Install Chromium for the browser tool (once)
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 
 # Type-check
 pnpm run typecheck
@@ -44,7 +44,7 @@ npm --prefix web run build
 git status --short -- packages/server/public
 ```
 
-On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` if the required browser system libraries are missing.
+On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` if the required browser system libraries are missing.
 
 ### Dev Container
 

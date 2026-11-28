@@ -27,5 +27,5 @@ COPY pyproject.toml uv.lock package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/core/package.json packages/core/
 RUN uv sync --frozen --no-install-project --extra chroma \
     && pnpm --filter @coworker/core install --frozen-lockfile \
-    && pnpm --filter @coworker/core exec playwright install --with-deps chromium \
+    && pnpm run browser:install --with-deps chromium \
     && chown -R vscode:vscode /opt/venv /opt/ms-playwright

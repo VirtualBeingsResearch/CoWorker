@@ -48,13 +48,13 @@ pnpm run version:check
 If only browser tools fail while the Agent starts, install Chromium:
 
 ```bash
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 ```
 
 On Debian or Ubuntu with missing system libraries:
 
 ```bash
-pnpm exec playwright install --with-deps chromium
+pnpm run browser:install --with-deps chromium
 ```
 
 Memory and identity data are unrelated to a browser dependency failure.

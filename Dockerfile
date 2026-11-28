@@ -115,7 +115,7 @@ COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
 COPY packages/server/package.json packages/server/
 RUN pnpm install --frozen-lockfile \
-    && pnpm exec playwright install --with-deps chromium
+    && pnpm run browser:install --with-deps chromium
 
 # Copy source and build TypeScript packages
 COPY . .

@@ -8,6 +8,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "browser:install": "pnpm --filter @coworker/core exec playwright install",
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.tests.json",
     "lint": "eslint .",

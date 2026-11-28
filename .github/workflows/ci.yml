@@ -228,7 +228,7 @@ jobs:
       - name: Check formatting
         run: pnpm run format:check
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm run browser:install --with-deps chromium
       - name: Test CoWorker
         run: pnpm test
       - name: Run conformance suite

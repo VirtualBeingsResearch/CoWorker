@@ -35,10 +35,10 @@ uv sync --extra chroma
 Install Chromium once if you work on the browser tool or run browser integration tests:
 
 ```bash
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 ```
 
-On Debian or Ubuntu, use `pnpm exec playwright install --with-deps chromium` when the required system
+On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` when the required system
 libraries are not already installed.
 
 Install only the additional frontend dependencies needed for your change:

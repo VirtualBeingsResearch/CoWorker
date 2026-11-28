@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm run build
 
 # 安装 browser 工具使用的 Chromium（只需一次）
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 
 # 类型检查
 pnpm run typecheck
@@ -45,7 +45,7 @@ git status --short -- packages/server/public
 ```
 
 Debian/Ubuntu 如果缺少浏览器系统库，使用
-`pnpm exec playwright install --with-deps chromium`。
+`pnpm run browser:install --with-deps chromium`。
 
 ### Dev Container
 

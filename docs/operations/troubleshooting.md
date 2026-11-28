@@ -42,13 +42,13 @@ pnpm run version:check
 浏览器工具单独失败但 Agent 能启动时，通常只需安装 Chromium：
 
 ```bash
-pnpm exec playwright install chromium
+pnpm run browser:install chromium
 ```
 
 Debian/Ubuntu 缺少系统库时：
 
 ```bash
-pnpm exec playwright install --with-deps chromium
+pnpm run browser:install --with-deps chromium
 ```
 
 浏览器依赖失败与记忆、身份数据无关。
