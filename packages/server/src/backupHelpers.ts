@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
-import type { AgentRuntime } from '@coworker/core'
+import type { AgentRuntime, RuntimeConfig } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { buildEffectiveConfig } from './adminConfigSnapshot.js'
 
 export const BACKUP_PREFIX = 'emergency_backup_'
 
@@ -81,6 +82,90 @@ export function listBackupEntries(backupDir: string): BackupEntrySummary[] {
   return out
 }
 
+/**
+ * Directories that may hold emergency backups, in lookup order:
+ *
+ * 1. next to the short-term snapshot (the memory database directory), which is
+ *    where Python writes them and where the TypeScript runtime now writes them;
+ * 2. `<dataDir>/backups`, where earlier TypeScript versions wrote them.
+ *
+ * Both are read so backups written by either runtime stay listed, restorable,
+ * and deletable.
+ */
+export function resolveBackupSearchDirs(options: {
+  dataDir: string
+  memoryDbDir: string
+}): string[] {
+  return [...new Set([path.resolve(options.memoryDbDir), path.resolve(options.dataDir, 'backups')])]
+}
+
+/** Directory of the short-term snapshot, i.e. the effective `memory.db_path`. */
+export function memoryDbDirOf(options: {
+  config: RuntimeConfig
+  inheritedConfig?: RuntimeConfig
+  adminToken?: string
+  workspaceRoot?: string
+}): string {
+  const { effective } = buildEffectiveConfig(
+    options.inheritedConfig ?? options.config,
+    options.adminToken ?? '',
+  )
+  const memory = effective['memory'] as Record<string, unknown> | null | undefined
+  const dbPath = memory?.['db_path']
+  const raw =
+    typeof dbPath === 'string' && dbPath.trim()
+      ? dbPath.trim()
+      : options.config.memory.chromaDataPath
+  if (path.isAbsolute(raw)) return raw
+  const workspaceRoot =
+    options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
+  return path.join(workspaceRoot, raw)
+}
+
+/** Backups from every search directory, newest first, each filename listed once. */
+export function listAllBackupEntries(dirs: readonly string[]): BackupEntrySummary[] {
+  const seen = new Set<string>()
+  const out: BackupEntrySummary[] = []
+  for (const dir of dirs) {
+    for (const entry of listBackupEntries(dir)) {
+      if (seen.has(entry.filename)) continue
+      seen.add(entry.filename)
+      out.push(entry)
+    }
+  }
+  // `listBackupEntries` already orders each directory newest first; a stable sort
+  // by timestamp interleaves the directories without breaking that order.
+  return out
+    .map((entry, index) => ({ entry, index }))
+    .sort(
+      (a, b) =>
+        (b.entry.timestamp ?? '').localeCompare(a.entry.timestamp ?? '') || a.index - b.index,
+    )
+    .map((item) => item.entry)
+}
+
+/** Find one emergency backup by filename across the search directories. */
+export function locateBackupFile(
+  dirs: readonly string[],
+  name: string,
+): ReturnType<typeof resolveBackupFile> {
+  const validName =
+    Boolean(name) &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    !name.includes('..') &&
+    name.startsWith(BACKUP_PREFIX) &&
+    name.endsWith('.json')
+  if (!validName) {
+    return { ok: false, status: 400, detail: 'Invalid backup filename' }
+  }
+  for (const dir of dirs) {
+    const resolved = resolveBackupFile(dir, name)
+    if (resolved.ok) return resolved
+  }
+  return { ok: false, status: 404, detail: 'Backup file not found' }
+}
+
 export type BackupRestoreOutcome =
   | { ok: true; body: Record<string, unknown> }
   | { ok: false; status: 400 | 404 | 500; detail: string }
@@ -95,12 +180,14 @@ export type BackupRestoreOutcome =
  */
 export async function restoreEmergencyBackup(options: {
   runtime: AgentRuntime
-  backupDir: string
+  /** One directory or the search directories of `resolveBackupSearchDirs`. */
+  backupDir: string | readonly string[]
   filename: string
   mode: 'full' | 'summarize'
 }): Promise<BackupRestoreOutcome> {
-  const { runtime, backupDir, filename, mode } = options
-  const resolved = resolveBackupFile(backupDir, filename)
+  const { runtime, filename, mode } = options
+  const searchDirs = typeof options.backupDir === 'string' ? [options.backupDir] : options.backupDir
+  const resolved = locateBackupFile(searchDirs, filename)
   if (!resolved.ok) {
     return {
       ok: false,

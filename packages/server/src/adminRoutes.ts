@@ -81,8 +81,10 @@ import {
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
 import {
-  listBackupEntries,
-  resolveBackupFile as resolveBackupInDir,
+  listAllBackupEntries,
+  locateBackupFile,
+  memoryDbDirOf,
+  resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
 import {
@@ -756,6 +758,8 @@ export function createAdminRouter(options: {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   auditStore?: AdminAuditStore
+  /** Directories searched for emergency backups; derived from the config when omitted. */
+  backupDirs?: readonly string[]
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
   workspaceRoot?: string
@@ -804,7 +808,18 @@ export function createAdminRouter(options: {
   const adminToken = (options.adminToken ?? process.env['ADMIN__TOKEN'] ?? '').trim()
   const startedAt = new Date().toISOString()
   const pendingRestartReasons = new Set<string>()
-  const backupDir = path.join(config.dataDir, 'backups')
+  // Emergency backups are read next to the short-term snapshot and, for
+  // installations that ran earlier TypeScript versions, from `<dataDir>/backups`.
+  const backupDirs =
+    options.backupDirs ??
+    resolveBackupSearchDirs({
+      dataDir: config.dataDir,
+      memoryDbDir: memoryDbDirOf({
+        config: inheritedConfig,
+        adminToken,
+        workspaceRoot,
+      }),
+    })
   const remoteCatalogCache = new Map<
     string,
     { models: string[]; fetchedAt: string | null; error: string | null }
@@ -948,7 +963,7 @@ export function createAdminRouter(options: {
     }
   }
 
-  const resolveBackupFile = (name: string) => resolveBackupInDir(backupDir, name)
+  const resolveBackupFile = (name: string) => locateBackupFile(backupDirs, name)
 
   const parseContentKind = (kind: string): 'skills' | 'palaces' | 'subconscious' | null => {
     if (kind === 'skills' || kind === 'palaces' || kind === 'subconscious') return kind
@@ -2442,7 +2457,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/backups', (c) => {
-    return c.json({ backups: listBackupEntries(backupDir) })
+    return c.json({ backups: listAllBackupEntries(backupDirs) })
   })
 
   app.post('/backups/restore', async (c) => {
@@ -2468,7 +2483,12 @@ export function createAdminRouter(options: {
       if (errDetail) return c.json({ detail: errDetail }, 400)
     }
     // Same restore routine as the public `POST /backups/restore`, with its response shape.
-    const outcome = await restoreEmergencyBackup({ runtime, backupDir, filename, mode })
+    const outcome = await restoreEmergencyBackup({
+      runtime,
+      backupDir: backupDirs,
+      filename,
+      mode,
+    })
     if (!outcome.ok) return c.json({ detail: outcome.detail }, outcome.status)
     audit(c, 'backup.restore', filename, 'ok', `mode=${mode}`)
     return c.json(outcome.body)

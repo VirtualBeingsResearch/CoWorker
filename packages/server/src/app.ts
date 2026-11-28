@@ -48,7 +48,12 @@ import { runMigrationPreflight } from '@coworker/migrate'
 import { buildEffectiveConfig, resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
-import { listBackupEntries, restoreEmergencyBackup } from './backupHelpers.js'
+import {
+  listAllBackupEntries,
+  memoryDbDirOf,
+  resolveBackupSearchDirs,
+  restoreEmergencyBackup,
+} from './backupHelpers.js'
 import {
   buildDesktopVersionStatistics,
   buildPublishedReleaseManifest,
@@ -209,7 +214,17 @@ export function createApp(options: ServerAppOptions): Hono {
   if (!options.desktopRegistry) {
     streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
   }
-  const backupDir = path.join(config.dataDir, 'backups')
+  // Emergency backups live next to the short-term snapshot (Python layout) and, for
+  // installations that ran earlier TypeScript versions, in `<dataDir>/backups`.
+  const backupDirs = resolveBackupSearchDirs({
+    dataDir: config.dataDir,
+    memoryDbDir: memoryDbDirOf({
+      config,
+      inheritedConfig: options.inheritedConfig,
+      adminToken: options.adminToken,
+      workspaceRoot: options.workspaceRoot,
+    }),
+  })
   const trafficStore = options.trafficStore ?? options.channels?.traffic
   const logsDir = options.resolvedDirs?.logsDir ?? path.join(config.dataDir, 'logs')
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
@@ -744,7 +759,7 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   app.get('/backups', (c) => {
-    return c.json({ backups: listBackupEntries(backupDir) })
+    return c.json({ backups: listAllBackupEntries(backupDirs) })
   })
 
   app.post('/backups/restore', async (c) => {
@@ -768,7 +783,7 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!filename || mode === null) {
       return c.json({ detail: 'filename and valid mode are required' }, 422)
     }
-    const outcome = await restoreEmergencyBackup({ runtime, backupDir, filename, mode })
+    const outcome = await restoreEmergencyBackup({ runtime, backupDir: backupDirs, filename, mode })
     return outcome.ok ? c.json(outcome.body) : c.json({ detail: outcome.detail }, outcome.status)
   })
 
@@ -1451,6 +1466,7 @@ export function createApp(options: ServerAppOptions): Hono {
       bubbles: options.bubbles,
       subconscious: options.subconscious,
       auditStore: options.auditStore,
+      backupDirs,
       trafficStore,
       interactionLogStore,
       workspaceRoot: options.workspaceRoot,

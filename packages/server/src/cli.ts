@@ -764,7 +764,8 @@ export async function createRuntimeFromConfig(
           ? effAgent['concurrency_hint_cooldown_seconds']
           : config.agent.concurrencyHintCooldownSeconds,
     },
-    backupDir: path.join(config.dataDir, 'backups'),
+    // Emergency backups are written next to the short-term snapshot, as Python does.
+    backupDir: memoryDbPath,
   })
   eventCollector.setLiveActivityProvider(() => ({
     isThinking: runtime.isThinking,
