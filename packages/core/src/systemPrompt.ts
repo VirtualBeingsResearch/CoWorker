@@ -212,8 +212,10 @@ export class SystemPromptBuilder {
         '[ENVIRONMENT]',
         tr('prompt.environment.os', { value: `${os.type()} ${os.release()}` }),
         tr('prompt.environment.architecture', { value: process.arch }),
-        tr('prompt.environment.python_version', { value: `Node ${process.versions.node}` }),
-        tr('prompt.environment.python_executable', { value: process.execPath }),
+        // The runtime is Node.js: say so instead of labelling its version and
+        // executable as Python's.
+        tr('prompt.environment.runtime_version', { value: `Node ${process.versions.node}` }),
+        tr('prompt.environment.runtime_executable', { value: process.execPath }),
         tr('prompt.environment.working_directory', { value: process.cwd() }),
         tr('prompt.environment.timezone', { value: timezoneLabel() }),
       ]

@@ -4,9 +4,20 @@ import os from 'node:os'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 
+/**
+ * Environment of the running instance, kept in `env_snapshot.json`.
+ *
+ * The key names are the ones Python uses. Both runtimes share the data
+ * directory across an upgrade or a downgrade, and the runtime version and
+ * executable are exactly what differs then: under runtime-specific names each
+ * side ignored the other's keys and the agent was never told that its runtime
+ * had changed.
+ */
 export interface EnvSnapshot {
-  runtime_version: string
-  runtime_executable: string
+  /** Version of the runtime executable: the Node.js version under TypeScript. */
+  python_version: string
+  /** Path of the runtime executable. */
+  python_executable: string
   os: string
   machine: string
   cwd: string
@@ -22,21 +33,27 @@ export interface EnvSnapshotDiffResult {
   environmentFragment: string
 }
 
-const ENV_LABELS: Array<[key: keyof EnvSnapshot, labelKey: string]> = [
-  ['runtime_version', 'startup.env_python_version'],
-  ['runtime_executable', 'startup.env_python_executable'],
+const ENV_LABELS: Array<[keyof EnvSnapshot, labelKey: string]> = [
+  ['python_version', 'startup.env_runtime_version'],
+  ['python_executable', 'startup.env_runtime_executable'],
   ['os', 'startup.env_os'],
   ['machine', 'startup.env_machine'],
   ['cwd', 'startup.env_cwd'],
   ['git_commit', 'startup.env_git_commit'],
 ]
 
+/** Key names earlier TypeScript versions wrote instead of the Python ones. */
+const LEGACY_RUNTIME_KEYS: Partial<Record<keyof EnvSnapshot, string>> = {
+  python_version: 'runtime_version',
+  python_executable: 'runtime_executable',
+}
+
 export function collectEnvSnapshot(
   options: { runtimeLocale?: string; cwd?: string } = {},
 ): EnvSnapshot {
   const snapshot: EnvSnapshot = {
-    runtime_version: process.version,
-    runtime_executable: process.execPath,
+    python_version: process.version,
+    python_executable: process.execPath,
     os: `${os.type()} ${os.release()}`,
     machine: os.arch(),
     cwd: options.cwd ?? process.cwd(),
@@ -60,13 +77,21 @@ export function collectEnvSnapshot(
   return snapshot
 }
 
+/** Value of one environment item in a stored snapshot, under either key name. */
+function storedValue(snapshot: Record<string, unknown>, key: keyof EnvSnapshot): unknown {
+  const value = snapshot[key]
+  if (value !== undefined && value !== null) return value
+  const legacyKey = LEGACY_RUNTIME_KEYS[key]
+  return legacyKey ? snapshot[legacyKey] : undefined
+}
+
 export function diffEnvSnapshot(
   oldSnap: Record<string, unknown>,
   newSnap: EnvSnapshot,
 ): string | null {
   const changes: string[] = []
   for (const [key, labelKey] of ENV_LABELS) {
-    const ov = oldSnap[key]
+    const ov = storedValue(oldSnap, key)
     const nv = newSnap[key]
     if (
       ov !== undefined &&

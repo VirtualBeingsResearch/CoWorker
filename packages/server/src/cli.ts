@@ -712,17 +712,7 @@ export async function createRuntimeFromConfig(
   const systemPromptTemplate = String(
     effAgent['system_prompt_template'] ?? config.agent.systemPromptTemplate ?? '',
   )
-  const systemPromptBuilder = new SystemPromptBuilder({
-    identity,
-    skills: skillsLoader,
-    palaces: palacesLoader,
-    channelInstructions: channels.agentInstructions(),
-    thinkingPath: path.join(config.dataDir, 'thinking.md'),
-    template: systemPromptTemplate,
-    locale: effectiveLocale,
-    channelProgressEnabled,
-  })
-
+  // Taken before the prompt is built: its environment section names the revision.
   const envSnapshotPath = path.join(config.dataDir, 'memory', 'env_snapshot.json')
   const envSnapshot = loadAndUpdateEnvSnapshot(envSnapshotPath, {
     runtimeLocale: effectiveLocale,
@@ -730,6 +720,17 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     console.log(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
   }
+  const systemPromptBuilder = new SystemPromptBuilder({
+    identity,
+    skills: skillsLoader,
+    palaces: palacesLoader,
+    channelInstructions: channels.agentInstructions(),
+    thinkingPath: path.join(config.dataDir, 'thinking.md'),
+    gitCommit: envSnapshot.current.git_commit ?? null,
+    template: systemPromptTemplate,
+    locale: effectiveLocale,
+    channelProgressEnabled,
+  })
 
   const runtime = new AgentRuntime({
     brain,

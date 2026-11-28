@@ -13,6 +13,8 @@ python_executable = "Python executable: {{value}}"
 working_directory = "Working directory: {{value}}"
 timezone = "Time zone: {{value}}"
 git_commit = "Code revision: {{value}}"
+runtime_version = "Runtime version: {{value}}"
+runtime_executable = "Runtime executable: {{value}}"
 
 [prompt]
 count_five = "five"

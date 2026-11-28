@@ -13,6 +13,8 @@ python_executable = "Python 解释器：{{value}}"
 working_directory = "工作目录：{{value}}"
 timezone = "时区：{{value}}"
 git_commit = "代码版本：{{value}}"
+runtime_version = "运行时版本：{{value}}"
+runtime_executable = "运行时可执行文件：{{value}}"
 
 [prompt]
 count_five = "五"
