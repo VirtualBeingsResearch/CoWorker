@@ -101,9 +101,11 @@ const RotateTokenPayloadSchema = z.object({
   explicit: z.boolean().optional(),
 })
 
-const INTERACTION_PREVIEW_CHARS = 180
-const INTERACTION_DETAIL_DEPTH = 6
-const INTERACTION_DETAIL_STRING_CHARS = 12_000
+// Bounds shared with Python `api/admin/router.py` for interaction listings and details.
+const INTERACTION_PREVIEW_CHARS = 480
+const INTERACTION_DETAIL_DEPTH = 10
+const INTERACTION_DETAIL_STRING_CHARS = 32_000
+const INTERACTION_DETAIL_ITEMS = 200
 const INTERACTION_TIME_RANGE_MS = 24 * 60 * 60 * 1000
 const SAFE_BUBBLE_ID = /^[A-Za-z0-9_.-]{1,164}$/
 const BUBBLE_ID_IN_TEXT = /\b(bbl_[A-Za-z0-9_-]{1,160}|bubble_[A-Za-z0-9_-]{1,160})\b/
@@ -304,6 +306,12 @@ function formatInteractionContextItems(
   })
 }
 
+/**
+ * Bound one interaction record for the detail view the way Python's
+ * `_bounded_interaction_value` does: strings past 32 000 characters, arrays and
+ * objects past 200 items, and nesting past 10 levels are cut with a localized
+ * marker, and the cut itself is cheap instead of walking unbounded content.
+ */
 function boundedInteractionValue(
   value: unknown,
   state: { truncated: boolean },
@@ -311,22 +319,30 @@ function boundedInteractionValue(
 ): unknown {
   if (depth >= INTERACTION_DETAIL_DEPTH) {
     state.truncated = true
-    return '[nested object truncated]'
+    return tr('api.admin.nested_truncated')
   }
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value
   if (typeof value === 'string') {
     if (value.length > INTERACTION_DETAIL_STRING_CHARS) {
       state.truncated = true
-      return `${value.slice(0, INTERACTION_DETAIL_STRING_CHARS)}… [truncated]`
+      return value.slice(0, INTERACTION_DETAIL_STRING_CHARS) + tr('api.admin.field_truncated')
     }
     return value
   }
   if (Array.isArray(value)) {
-    return value.map((v) => boundedInteractionValue(v, state, depth + 1))
+    const items = value.slice(0, INTERACTION_DETAIL_ITEMS)
+    if (value.length > items.length) state.truncated = true
+    return items.map((v) => boundedInteractionValue(v, state, depth + 1))
   }
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const entries = Object.entries(value as Record<string, unknown>)
+    for (const [index, [k, v]] of entries.entries()) {
+      if (index >= INTERACTION_DETAIL_ITEMS) {
+        state.truncated = true
+        out['…'] = tr('api.admin.more_fields_truncated')
+        break
+      }
       out[k] = boundedInteractionValue(v, state, depth + 1)
     }
     return out
