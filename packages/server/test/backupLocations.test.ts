@@ -164,7 +164,10 @@ describe('emergency backup locations', () => {
         COWORKER_PROFILE: 'desktop',
         COWORKER_ENABLE_MOCK_PROVIDER: '1',
       })
-      const booted = await createRuntimeFromConfig(cfg, { onRestartRequested: () => {} })
+      const booted = await createRuntimeFromConfig(cfg, {
+        onRestartRequested: () => {},
+        retryBackoffMs: 0,
+      })
       try {
         const { runtime } = booted
         runtime.brain.upsertProvider(

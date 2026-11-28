@@ -365,18 +365,17 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
         }
       }
 
+      // A pass that ran during the notification may already have taken everything.
+      if (shortTerm.compressPreview(0).length === 0) {
+        return tr('tool_result.system.compress_empty')
+      }
+
       // Half in the background: the tool returns at once, the next model request
       // already sees the compressed context, and the inbox learns when it is done.
+      // `keepTailCount: 0` makes this a full compression; left undefined, the
+      // store would select a proportional slice as it does for automatic passes.
       const startedAt = Date.now()
-      const pass = shortTerm.compressMessages(brain, { trigger: 'tool' })
-      // compressMessages marks the pass as running before its first await, or
-      // resolves at once when it found nothing to do.
-      if (!shortTerm.compressionInProgress) {
-        // A pass that ran during the notification already took everything.
-        return messagesToCompress(shortTerm).length === 0
-          ? tr('tool_result.system.compress_empty')
-          : tr('tool_result.system.compress_busy')
-      }
+      const pass = shortTerm.compressMessages(brain, { trigger: 'tool', keepTailCount: 0 })
       void pass.then(
         (count) => {
           inbox.push({

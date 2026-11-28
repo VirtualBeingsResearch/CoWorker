@@ -350,8 +350,8 @@ describe('clear_short_term_memory compresses in the background (T10)', () => {
 
   it('gives way when the notification itself already compressed everything', async () => {
     const { clear, shortTerm, inbox } = compressionHarness(({ brain, shortTerm }) => async () => {
-      // A subconscious mode that starts its own pass while being notified.
-      await shortTerm.compressMessages(brain, { trigger: 'automatic' })
+      // A subconscious mode that starts its own full pass while being notified.
+      await shortTerm.compressMessages(brain, { trigger: 'automatic', keepTailCount: 0 })
     })
     fill(shortTerm, 3)
 

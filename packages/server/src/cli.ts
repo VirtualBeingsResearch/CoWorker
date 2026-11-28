@@ -160,6 +160,7 @@ function createConfiguredBrain(
   effMemory: Record<string, unknown>,
   effAgent: Record<string, unknown>,
   adminLlm: Record<string, unknown> = {},
+  brainOptions: { retryBackoffMs?: number } = {},
 ): Brain {
   // `config` and `effLlm` already name the replacement of every legacy model ID.
   const config = modelMigration.config
@@ -177,6 +178,7 @@ function createConfiguredBrain(
     fallbackRecoverySeconds,
     // Registering a provider never makes it the active model by itself.
     autoActivateProvider: false,
+    retryBackoffMs: brainOptions.retryBackoffMs,
   })
   brain.setMemoryExtractConfig({
     provider: String(effMemory['mem0_llm_provider'] || '').trim() || null,
@@ -383,6 +385,8 @@ export async function createRuntimeFromConfig(
     startupReason?: 'start' | 'restart'
     validateBeforeRestart?: () => Promise<RestartCheckResult>
     onRestartRequested?: () => void
+    /** Backoff base between retries of a failing model; tests shorten it. */
+    retryBackoffMs?: number
   } = {},
 ): Promise<{
   runtime: AgentRuntime
@@ -509,6 +513,7 @@ export async function createRuntimeFromConfig(
     effMemory,
     effAgent,
     asRec(overrides['llm']),
+    { retryBackoffMs: cliOverrides.retryBackoffMs },
   )
 
   // Short-term state, alarms, and subconscious state live beside long-term memory.
