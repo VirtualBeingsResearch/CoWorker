@@ -77,6 +77,13 @@ export interface AgentRuntimeOptions {
   logStore?: InteractionLogStore
   identityName?: string
   setupMode?: boolean
+  /**
+   * Replacement ID for a model the snapshot still names under a provider
+   * that no longer serves it (`migrate_provider_model_reference`). Applied
+   * to the model restored from the snapshot and to the primary a fallback
+   * moved away from.
+   */
+  migrateModelReference?: (providerName: string, modelId: string) => string
   maxToolRounds?: number
   inboxBatchMax?: number
   /** Polls a drop directory for messages and files (`data/inbox`). */
@@ -245,17 +252,26 @@ export class AgentRuntime {
     if (this.snapshotRestored) {
       const saved = this.shortTerm.getModelState()
       if (saved.activeProvider && saved.activeModel) {
+        // The saved ID may be one the provider replaced since.
+        const migrate = options.migrateModelReference
+        const activeModel = migrate
+          ? migrate(saved.activeProvider, saved.activeModel)
+          : saved.activeModel
+        const preferredModel =
+          saved.preferredProvider && saved.preferredModel && migrate
+            ? migrate(saved.preferredProvider, saved.preferredModel)
+            : saved.preferredModel
         try {
           if (
             saved.activeProvider !== this.brain.currentProvider ||
-            saved.activeModel !== this.brain.currentModel
+            activeModel !== this.brain.currentModel
           ) {
-            this.brain.switchModel(saved.activeProvider, saved.activeModel)
+            this.brain.switchModel(saved.activeProvider, activeModel)
           }
           restoredSnapshotModel = true
           // The snapshot also remembers the primary model a fallback moved away from.
-          if (saved.preferredProvider && saved.preferredModel) {
-            this.brain.restoreFallbackState(saved.preferredProvider, saved.preferredModel)
+          if (saved.preferredProvider && preferredModel) {
+            this.brain.restoreFallbackState(saved.preferredProvider, preferredModel)
           }
         } catch {
           // Provider may no longer be registered after config edit

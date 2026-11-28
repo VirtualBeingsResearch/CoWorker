@@ -1473,12 +1473,21 @@ export class Brain implements MemoryFactExtractor {
     }
   }
 
-  loadRuntimeModelConfigFile(filePath: string): boolean {
+  /**
+   * `options.migrateRuntimeModelConfig`, when given, rewrites legacy model
+   * IDs in the loaded record before it is applied (it returns whether
+   * anything changed and is otherwise ignored).
+   */
+  loadRuntimeModelConfigFile(
+    filePath: string,
+    options: { migrateRuntimeModelConfig?: (raw: Record<string, unknown>) => boolean } = {},
+  ): boolean {
     if (!filePath || !existsSync(filePath)) return false
     try {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
       const rec = parsed as Record<string, unknown>
+      options.migrateRuntimeModelConfig?.(rec)
       const patch: ModelConfigPatch = {
         ...(rec['thinking_effort'] !== undefined
           ? {

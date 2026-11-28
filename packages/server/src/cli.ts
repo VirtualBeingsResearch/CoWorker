@@ -60,12 +60,15 @@ import {
   loadDotEnvFile,
   loadExternalProviders,
   MarkdownAssetLoader,
+  migrateLegacyModelIds,
+  migrateModelId,
   MockLLMProvider,
   parseModelCapabilities,
   parseModelPrices,
   PersonStore,
   RelayClient,
   type RelayWebSocketLike,
+  type LegacyModelMigrationPlan,
   type RestartCheckResult,
   RuntimeEventCollector,
   SubconsciousModeLoader,
@@ -152,12 +155,14 @@ function explicitDefaultModel(
 }
 
 function createConfiguredBrain(
-  config: RuntimeConfig,
+  modelMigration: LegacyModelMigrationPlan,
   effLlm: Record<string, unknown>,
   effMemory: Record<string, unknown>,
   effAgent: Record<string, unknown>,
   adminLlm: Record<string, unknown> = {},
 ): Brain {
+  // `config` and `effLlm` already name the replacement of every legacy model ID.
+  const config = modelMigration.config
   const messageTimePrefix =
     typeof effAgent['message_time_prefix'] === 'boolean'
       ? effAgent['message_time_prefix']
@@ -217,7 +222,8 @@ function createConfiguredBrain(
         type: ext.type,
         apiKey: ext.apiKey,
         baseUrl: ext.baseUrl || undefined,
-        defaultModel: ext.defaultModel,
+        // The catalog default of a provider may itself be a retired ID.
+        defaultModel: migrateModelId(ext.type, ext.defaultModel),
         modelCapabilities: ext.modelCapabilities,
       }),
     )
@@ -247,7 +253,7 @@ function createConfiguredBrain(
         type: spec.name,
         apiKey,
         baseUrl,
-        defaultModel,
+        defaultModel: migrateModelId(spec.name, defaultModel),
       }),
     )
   }
@@ -268,7 +274,7 @@ function createConfiguredBrain(
         type,
         apiKey,
         baseUrl,
-        defaultModel,
+        defaultModel: migrateModelId(type, defaultModel),
         modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
       }),
     )
@@ -285,7 +291,7 @@ function createConfiguredBrain(
   const runtimeModelConfigFile = String(
     effLlm['runtime_config_file'] || config.llm.runtimeConfigFile,
   ).trim()
-  brain.loadRuntimeModelConfigFile(runtimeModelConfigFile)
+  brain.loadRuntimeModelConfigFile(runtimeModelConfigFile, modelMigration)
 
   if (brain.listProviders().length === 0) {
     if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
@@ -310,7 +316,13 @@ export function runConfigCheck(config: RuntimeConfig): {
   embedderName: string
   providers: string[]
 } {
-  const { overrides, effective } = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '')
+  // Read-only: the model-ID migration is applied in memory only.
+  const modelMigration = migrateLegacyModelIds(config, layers.effective, {
+    overrides: layers.overrides,
+  })
+  const overrides = modelMigration.overrides
+  const effective = modelMigration.effective
   const effI18n = asRec(effective['i18n'])
   const effLlm = asRec(effective['llm'])
   const effMemory = asRec(effective['memory'])
@@ -322,7 +334,13 @@ export function runConfigCheck(config: RuntimeConfig): {
       : config.locale
   configureLocale(effectiveLocale)
 
-  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent, asRec(overrides['llm']))
+  const brain = createConfiguredBrain(
+    modelMigration,
+    effLlm,
+    effMemory,
+    effAgent,
+    asRec(overrides['llm']),
+  )
 
   // Read-only: an instance upgraded from Python's default mem0 backend is
   // reported as mem0 here and pinned explicitly on the next real start.
@@ -411,7 +429,12 @@ export async function createRuntimeFromConfig(
   pinLegacyMemoryBackend(config, process.env, (message) => {
     console.log(`[memory] ${message}`)
   })
-  const { overrides, effective } = buildEffectiveConfig(config, '')
+  const layers = buildEffectiveConfig(config, '')
+  const modelMigration = migrateLegacyModelIds(config, layers.effective, {
+    overrides: layers.overrides,
+  })
+  const overrides = modelMigration.overrides
+  const effective = modelMigration.effective
   const effI18n = asRec(effective['i18n'])
   const effLlm = asRec(effective['llm'])
   const effMemory = asRec(effective['memory'])
@@ -470,7 +493,19 @@ export async function createRuntimeFromConfig(
       : config.locale
   configureLocale(effectiveLocale)
 
-  const brain = createConfiguredBrain(config, effLlm, effMemory, effAgent, asRec(overrides['llm']))
+  for (const migration of modelMigration.changes) {
+    console.log(`[llm] ${tr('startup.model_migrated', { ...migration })}`)
+  }
+  // Written back so a later start reads the replacement from the files.
+  modelMigration.persist({ inherited: layers.inherited })
+
+  const brain = createConfiguredBrain(
+    modelMigration,
+    effLlm,
+    effMemory,
+    effAgent,
+    asRec(overrides['llm']),
+  )
 
   // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
@@ -817,6 +852,8 @@ export async function createRuntimeFromConfig(
     // (Python `setup_required = brain.active_provider is None`); the name
     // alone is not a usable model.
     setupMode: brain.getProvider(brain.currentProvider) === undefined,
+    // The snapshot may still name a model ID its provider has retired.
+    migrateModelReference: modelMigration.migrateModelReference,
     alarms,
     tasks,
     persons,
