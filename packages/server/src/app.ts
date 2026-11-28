@@ -1,14 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import {
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -54,6 +47,7 @@ import {
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
+import { buildAssetFileResponse } from './desktopAssetResponse.js'
 import {
   buildDesktopVersionStatistics,
   buildPublishedReleaseManifest,
@@ -1352,9 +1346,9 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
-  app.get('/api/desktop-updates/assets/:version/:filename', async (c) => {
+  const serveDesktopAsset = async (c: Context) => {
     try {
-      const normalized = normalizeVersion(c.req.param('version'))
+      const normalized = normalizeVersion(c.req.param('version') ?? '')
       const release = await desktopReleaseStore.readRelease(normalized)
       if (release.published !== true) {
         const auth = requireDesktopAdminAuth(c.req.header('authorization'))
@@ -1365,28 +1359,16 @@ export function createApp(options: ServerAppOptions): Hono {
           return c.json({ detail: auth.detail }, auth.status)
         }
       }
-      const assetFile = desktopReleaseStore.assetPath(normalized, c.req.param('filename'))
+      const assetFile = desktopReleaseStore.assetPath(normalized, c.req.param('filename') ?? '')
       if (!existsSync(assetFile) || !statSync(assetFile).isFile()) {
         return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
       }
-      const size = statSync(assetFile).size
-      const nodeStream = createReadStream(assetFile)
-      const webStream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          nodeStream.on('data', (chunk) => controller.enqueue(Buffer.from(chunk)))
-          nodeStream.on('end', () => controller.close())
-          nodeStream.on('error', (err) => controller.error(err))
-        },
-        cancel() {
-          nodeStream.destroy()
-        },
-      })
-      return new Response(webStream, {
-        status: 200,
-        headers: {
-          'content-type': 'application/octet-stream',
-          'content-length': String(size),
-        },
+      // Same headers as Python's `FileResponse`: media type, ETag, Last-Modified, Range.
+      return buildAssetFileResponse({
+        filePath: assetFile,
+        range: c.req.header('range'),
+        ifRange: c.req.header('if-range'),
+        head: c.req.method === 'HEAD',
       })
     } catch (err) {
       if (err instanceof DesktopReleaseStoreError) {
@@ -1395,7 +1377,9 @@ export function createApp(options: ServerAppOptions): Hono {
       }
       return c.json({ detail: tr('api.desktop.update_asset_missing') }, 404)
     }
-  })
+  }
+  // A GET route also answers HEAD, as Starlette's `Route` does.
+  app.on(['GET', 'HEAD'], '/api/desktop-updates/assets/:version/:filename', serveDesktopAsset)
 
   app.get('/api/desktop-updates/statistics', async (c) => {
     const auth = requireDesktopAdminAuth(c.req.header('authorization'))
