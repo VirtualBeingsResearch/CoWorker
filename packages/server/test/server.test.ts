@@ -128,6 +128,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       streamHub,
       channels,
       openaiChannel,
+      adminToken: 'slice3-admin-token',
       getTunnelUrl: () => 'https://demo.trycloudflare.com',
     })
 
@@ -149,7 +150,14 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       await memory.close()
     })
 
-    return { baseUrl, port, streamHub, tokens }
+    // The admin API refuses requests without the configured administrator token.
+    return {
+      baseUrl,
+      port,
+      streamHub,
+      tokens,
+      adminHeaders: { authorization: 'Bearer slice3-admin-token' },
+    }
   }
 
   it('serves /v1/chat/completions in both sync JSON and SSE streaming modes', async () => {
@@ -191,9 +199,17 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
   })
 
   it('returns a real 256x256 scannable PNG from /api/admin/tunnel/qr and rotates tokens live', async () => {
-    const { baseUrl } = await bootTestServer()
+    const { baseUrl, adminHeaders } = await bootTestServer()
 
-    const qrRes = await fetch(`${baseUrl}/api/admin/tunnel/qr`)
+    // The admin API distinguishes a missing token (401) from a wrong one (403).
+    const anonymous = await fetch(`${baseUrl}/api/admin/tunnel/qr`)
+    expect(anonymous.status).toBe(401)
+    const forged = await fetch(`${baseUrl}/api/admin/tunnel/qr`, {
+      headers: { authorization: 'Bearer not-the-admin-token' },
+    })
+    expect(forged.status).toBe(403)
+
+    const qrRes = await fetch(`${baseUrl}/api/admin/tunnel/qr`, { headers: adminHeaders })
     expect(qrRes.status).toBe(200)
     expect(qrRes.headers.get('content-type')).toBe('image/png')
     const png = Buffer.from(await qrRes.arrayBuffer())
@@ -203,7 +219,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     // Rotate primary token via Admin API -> old token immediately rejected, new token accepted
     const rot = await fetch(`${baseUrl}/api/admin/tokens/primary`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...adminHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({ token: 'rotated-secret-token-999' }),
     })
     expect(rot.status).toBe(200)
@@ -369,6 +385,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     channels.register(telegramManager)
     const tokens = new CommunicationTokenRegistry({ primaryToken: 'init-tok' })
     let updatedSearchProvider = ''
+    const adminHeaders = { authorization: 'Bearer cfg-admin-token' }
 
     const app = createApp({
       config,
@@ -377,6 +394,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       channels,
       openaiChannel,
       telegramManager,
+      adminToken: 'cfg-admin-token',
       onWebSearchChange: (next) => {
         updatedSearchProvider = next.provider ?? ''
       },
@@ -399,7 +417,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(tmp, { recursive: true, force: true })
     })
 
-    const getRes = await fetch(`${baseUrl}/api/admin/config`)
+    const getRes = await fetch(`${baseUrl}/api/admin/config`, { headers: adminHeaders })
     expect(getRes.status).toBe(200)
     const snap = (await getRes.json()) as {
       config: Record<string, unknown>
@@ -431,7 +449,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     // Patch runtime-reloadable fields while submitting masked empty telegram bot_token
     const patchRes = await fetch(`${baseUrl}/api/admin/config`, {
       method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
+      headers: { ...adminHeaders, 'content-type': 'application/json' },
       body: JSON.stringify({
         changes: {
           llm: { max_tokens: 16384 },
@@ -654,7 +672,18 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       telegramManager,
       weixinManager,
       bubbles,
+      adminToken: 'hot-admin-token',
     })
+    // Admin calls in this suite carry the configured administrator token.
+    const adminRequest = (p: string, init?: RequestInit) =>
+      app.request(p, {
+        ...init,
+        headers: {
+          'content-type': 'application/json',
+          ...((init?.headers as Record<string, string> | undefined) ?? {}),
+          authorization: 'Bearer hot-admin-token',
+        },
+      })
 
     cleanups.push(async () => {
       runtime.close()
@@ -664,7 +693,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
 
     // 1) Hot-enable channel_progress_* + other hot options
-    const patchRes = await app.request('/api/admin/config', {
+    const patchRes = await adminRequest('/api/admin/config', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -723,7 +752,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
     // Verify live effects
     expect(promptBuilder.isChannelProgressEnabled).toBe(true)
-    const promptSnap = (await (await app.request('/api/admin/system-prompt')).json()) as {
+    const promptSnap = (await (await adminRequest('/api/admin/system-prompt')).json()) as {
       content: string
       default_template: string
       prompt_pending_restart: boolean
@@ -749,7 +778,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
 
     // /api/admin/memory/short-term reflects configured maxTokens & treeEnabled
-    const stSnap = (await (await app.request('/api/admin/memory/short-term')).json()) as {
+    const stSnap = (await (await adminRequest('/api/admin/memory/short-term')).json()) as {
       token_watermark: { capacity: number }
       stats: { tree_enabled: boolean }
     }
@@ -757,13 +786,13 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(stSnap.stats.tree_enabled).toBe(false)
 
     // /api/admin/model reflects mem0_llm_*
-    const modelSnap = (await (await app.request('/api/admin/model')).json()) as {
+    const modelSnap = (await (await adminRequest('/api/admin/model')).json()) as {
       mem0: { provider: string; model: string; thinking: boolean }
     }
     expect(modelSnap.mem0).toMatchObject({ provider: 'mock', model: 'm1', thinking: true })
 
     // Invalid system_prompt_template rejected with 422
-    const badTpl = await app.request('/api/admin/config', {
+    const badTpl = await adminRequest('/api/admin/config', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ changes: { agent: { system_prompt_template: '{{UNKNOWN_VAR}}' } } }),
@@ -771,7 +800,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(badTpl.status).toBe(422)
 
     // desktop_updates sync settings hot-apply, while desktop_updates.dir requires restart
-    const duPatch = await app.request('/api/admin/config', {
+    const duPatch = await adminRequest('/api/admin/config', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ changes: { desktop_updates: { sync_interval_seconds: 1800 } } }),
@@ -785,7 +814,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(duRes.pending_restart).toBe(false)
     expect(duRes.applied_now).toContain('desktop_updates')
 
-    const duDirPatch = await app.request('/api/admin/config', {
+    const duDirPatch = await adminRequest('/api/admin/config', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({

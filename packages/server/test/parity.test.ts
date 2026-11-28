@@ -493,32 +493,43 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
       streamHub: new StreamHub(),
       alarms,
       workspaceRoot: tmp,
+      adminToken: 'parity-admin-token',
     })
+    // The admin API requires the configured administrator token.
+    const adminRequest = (p: string, init?: RequestInit) =>
+      app.request(p, {
+        ...init,
+        headers: {
+          'content-type': 'application/json',
+          ...((init?.headers as Record<string, string> | undefined) ?? {}),
+          authorization: 'Bearer parity-admin-token',
+        },
+      })
 
-    const putId = await app.request('/api/admin/identity', {
+    const putId = await adminRequest('/api/admin/identity', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Beta', personality: 'Sharp engineer' }),
     })
     expect(putId.status).toBe(200)
     expect(runtime.identity.name).toBe('Beta')
-    const promptRes = await app.request('/api/admin/system-prompt')
+    const promptRes = await adminRequest('/api/admin/system-prompt')
     const promptJson = (await promptRes.json()) as { rendered: string }
     expect(promptJson.rendered).toContain('Beta')
     expect(promptJson.rendered).toContain('Sharp engineer')
 
-    const pauseRes = await app.request('/api/admin/pause', { method: 'POST' })
+    const pauseRes = await adminRequest('/api/admin/pause', { method: 'POST' })
     expect(pauseRes.status).toBe(200)
     expect(runtime.state.paused).toBe(true)
-    const resumeRes = await app.request('/api/admin/resume', { method: 'POST' })
+    const resumeRes = await adminRequest('/api/admin/resume', { method: 'POST' })
     expect(resumeRes.status).toBe(200)
     expect(runtime.state.paused).toBe(false)
 
-    const usageRes = await app.request('/api/admin/usage')
+    const usageRes = await adminRequest('/api/admin/usage')
     const usageJson = (await usageRes.json()) as { today: { llm_calls: number } }
     expect(usageJson.today.llm_calls).toBeGreaterThanOrEqual(1)
 
-    const contentRes = await app.request('/api/admin/content/skills')
+    const contentRes = await adminRequest('/api/admin/content/skills')
     const contentJson = (await contentRes.json()) as { items: Array<{ name: string }> }
     expect(contentJson.items.map((i) => i.name)).toContain('demo')
   })

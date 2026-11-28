@@ -40,7 +40,6 @@ import {
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
   estimateMessageTokens,
-  extractBearerToken,
   fetchProviderRemoteModelsDetailed,
   Identity,
   InteractionLogStore,
@@ -322,8 +321,7 @@ function boundedInteractionValue(
 }
 
 function adminTokenMatches(provided: string | null, expected: string): boolean {
-  if (!expected) return true
-  if (!provided) return false
+  if (!provided || !expected) return false
   const a = createHash('sha256').update(provided, 'utf8').digest()
   const b = createHash('sha256').update(expected, 'utf8').digest()
   return timingSafeEqual(a, b)
@@ -1059,15 +1057,21 @@ export function createAdminRouter(options: {
     })
   }
 
+  // Python `require_admin`: without a configured token the console cannot be
+  // used at all (503); a missing Bearer token is a challenge (401) and a wrong
+  // one is a rejection (403).
   app.use('*', async (c, next) => {
     if (!adminToken) {
-      await next()
-      return
+      return c.json({ detail: tr('api.auth.admin_token_unconfigured') }, 503)
     }
-    const provided = extractBearerToken(c.req.header('authorization'))
-    if (!adminTokenMatches(provided, adminToken)) {
-      audit(c, 'auth.denied', c.req.path, 'failed', 'Invalid or missing admin token')
-      return c.json({ detail: 'Admin authentication required' }, 401)
+    const authorization = c.req.header('authorization')
+    if (!authorization?.startsWith('Bearer ')) {
+      audit(c, 'auth.denied', c.req.path, 'failed', 'Missing admin token')
+      return c.json({ detail: tr('api.auth.admin_token_missing') }, 401)
+    }
+    if (!adminTokenMatches(authorization.slice('Bearer '.length), adminToken)) {
+      audit(c, 'auth.denied', c.req.path, 'failed', 'Invalid admin token')
+      return c.json({ detail: tr('api.auth.admin_token_invalid') }, 403)
     }
     await next()
   })

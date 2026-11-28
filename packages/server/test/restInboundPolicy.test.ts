@@ -146,7 +146,7 @@ describe('setup-mode redirect is always wired', () => {
   })
 
   it('redirects every non-setup route to /admin and answers /v1 with setup_required', async () => {
-    const harness = await createHarness({ setupMode: true })
+    const harness = await createHarness({ setupMode: true, adminToken: 'adm-setup' })
     cleanups.push(() => harness.close())
     // No `enforceSetupRedirect` style opt-in: production wiring is the default.
     const app = createApp({
@@ -156,6 +156,7 @@ describe('setup-mode redirect is always wired', () => {
       streamHub: harness.streamHub,
       channels: harness.channels,
       trafficStore: harness.traffic,
+      adminToken: 'adm-setup',
     })
     const auth = { authorization: 'Bearer comm-tok' }
 
@@ -198,10 +199,14 @@ describe('setup-mode redirect is always wired', () => {
     const preflight = await app.request('/v1/models', { method: 'OPTIONS' })
     expect(preflight.status).not.toBe(503)
 
-    // Setup endpoints stay reachable.
-    const verify = await app.request('/api/admin/session/verify', { method: 'POST' })
+    // Setup endpoints stay reachable for the administrator token.
+    const adminHeaders = { authorization: 'Bearer adm-setup' }
+    const verify = await app.request('/api/admin/session/verify', {
+      method: 'POST',
+      headers: adminHeaders,
+    })
     expect(verify.status).toBe(200)
-    const bootstrap = await app.request('/api/admin/bootstrap')
+    const bootstrap = await app.request('/api/admin/bootstrap', { headers: adminHeaders })
     expect(bootstrap.status).toBe(200)
     expect(((await bootstrap.json()) as { required: boolean }).required).toBe(true)
     const reconnect = await app.request('/api/bootstrap/reconnect')
