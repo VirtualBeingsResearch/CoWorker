@@ -47,14 +47,20 @@ export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
   minimax: 'https://api.minimax.chat/v1',
 }
 
+/**
+ * Model a provider instance starts on when the configuration names none
+ * (`switch_model` without a model, a fallback entry without one). The
+ * official DeepSeek, Zhipu, Qwen, MiniMax and OpenCode Go IDs are the ones
+ * Python's providers start on (`_DEFAULT_MODEL`); the earlier IDs were retired.
+ */
 export const DEFAULT_PROVIDER_MODELS: Record<string, string> = {
   openai: 'gpt-4o-mini',
   anthropic: 'claude-sonnet-4-6',
-  deepseek: 'deepseek-chat',
+  deepseek: 'deepseek-flash',
   'opencode-go': 'deepseek-v4.1-flash',
-  zhipu: 'glm-4-plus',
-  qwen: 'qwen-plus',
-  minimax: 'MiniMax-M1',
+  zhipu: 'glm-5.3',
+  qwen: 'qwen3.8-max',
+  minimax: 'MiniMax-M3',
 }
 
 export const WEB_SEARCH_PROVIDER_ORDER = [

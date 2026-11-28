@@ -350,6 +350,32 @@ describe('@coworker/core', () => {
     }
   })
 
+  it('starts a provider on its current default model when the configuration names none', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-default-models-'))
+    try {
+      const providers = loadExternalProviders(
+        {
+          LLM__DEEPSEEK_API_KEY: 'k-deepseek',
+          LLM__QWEN_API_KEY: 'k-qwen',
+          LLM__ZHIPU_API_KEY: 'k-zhipu',
+          LLM__MINIMAX_API_KEY: 'k-minimax',
+          LLM__OPENCODE_GO_API_KEY: 'k-opencode',
+        },
+        path.join(tmpDir, 'missing-providers.json'),
+      )
+      // The IDs Python's providers start on; the ones before them were retired.
+      expect(Object.fromEntries(providers.map((p) => [p.name, p.defaultModel]))).toEqual({
+        deepseek: 'deepseek-flash',
+        qwen: 'qwen3.8-max',
+        zhipu: 'glm-5.3',
+        minimax: 'MiniMax-M3',
+        'opencode-go': 'deepseek-v4.1-flash',
+      })
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
   it('reconciles WeCom legacy layers, sparsifies admin overrides, and calls native AnthropicProvider', async () => {
     const baseWecom = foldLegacyWeComConfig({
       enabled: true,
