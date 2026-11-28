@@ -1,4 +1,5 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
+import { sendFailedError } from './delivery.js'
 import { invokeInboundSafely } from './types.js'
 import type {
   ChannelAdapter,
@@ -158,7 +159,11 @@ export class WeComChannel implements ChannelAdapter {
   async send(message: OutboundChannelMessage): Promise<string> {
     if (!this.client) throw new Error('WeComChannel is not started')
     const target = this.parseTarget(message.participant_id)
-    await this.client.sendText(target, message.content, message.conversation_id)
+    try {
+      await this.client.sendText(target, message.content, message.conversation_id)
+    } catch (err) {
+      throw sendFailedError('wecom', err)
+    }
     const now = new Date().toISOString()
     const existing = this.contacts.get(message.participant_id)
     if (existing) {

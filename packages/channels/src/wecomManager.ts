@@ -9,6 +9,8 @@ import {
   saveInboundAttachment,
 } from './attachments.js'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
+import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -1472,10 +1474,24 @@ export class WeComChannelManager implements ChannelAdapter {
    * inbound frame by stream the first time; later messages go out proactively.
    * The files upload in the background, so the result reports what started.
    */
+  /**
+   * Deliver text now and upload attachments in the background (Python
+   * `WeComChannel.send`). A failed send is reported with the localized
+   * `wecom_failed` text and its reason.
+   */
   async send(message: OutboundChannelMessage): Promise<string> {
     if (!message.content.trim() && !(message.attachments && message.attachments.length > 0)) {
       throw new Error(tr('tool_result.communicate.message_empty'))
     }
+    try {
+      return await this.deliver(message)
+    } catch (err) {
+      throw sendFailedError('wecom', err)
+    }
+  }
+
+  /** The delivery itself; `send` wraps whatever this throws. */
+  private async deliver(message: OutboundChannelMessage): Promise<string> {
     const { instanceId, chatType, chatId } = parseWeComParticipant(message.participant_id)
     const inst = this.instances.get(instanceId)
     if (!inst) {
@@ -1672,7 +1688,7 @@ export class WeComChannelManager implements ChannelAdapter {
       sentKey: 'tool_result.communicate.wecom_sent',
       failedKey: 'tool_result.communicate.wecom_failed',
     })
-    if (outcome.isError) throw new Error(outcome.content)
+    if (outcome.isError) throw new ChannelDeliveryError(outcome.content)
     return outcome.content
   }
 
@@ -1817,8 +1833,20 @@ export class WeComChannelManager implements ChannelAdapter {
       return { ok: false }
     }
     this.recordSent(inst, chatId)
-    for (const chunk of chunks.slice(1)) {
-      await inst.conn.sendMarkdown(chatId, chunk)
+    const delivery = await this.sendProgressTail(inst, chatId, chunks.slice(1))
+    if (!tailDeliveryComplete(delivery)) {
+      // 正文开头已经在原占位流里：整条重发会重复，如实报告送到了哪一块、
+      // 从哪一段起没送到，让模型只补发缺的部分。附件还没开始上传。
+      return {
+        ok: true,
+        result: partialDeliveryNote(
+          'tool_result.communicate.wecom_sent_partial',
+          message.participant_id,
+          chunks,
+          attachments,
+          { ...delivery, attachmentsTotal: attachments.length },
+        ),
+      }
     }
     if (attachments.length > 0) {
       const scheduled = this.scheduleAttachmentUploads(
@@ -1838,6 +1866,33 @@ export class WeComChannelManager implements ChannelAdapter {
       ok: true,
       result: tr('tool_result.communicate.wecom_sent', { participant: message.participant_id }),
     }
+  }
+
+  /**
+   * Send what did not fit into the placeholder stream, one chunk at a time,
+   * and report how far it got instead of throwing (Python
+   * `_send_progress_tail`). Sending one by one is what names the exact break.
+   */
+  private async sendProgressTail(
+    inst: ManagedWeComInstance,
+    chatId: string,
+    extraChunks: readonly string[],
+  ): Promise<ProgressTailDelivery> {
+    const delivery: ProgressTailDelivery = {
+      chunksSent: 0,
+      chunksTotal: extraChunks.length,
+      attachmentsSent: 0,
+      attachmentsTotal: 0,
+    }
+    try {
+      for (const chunk of extraChunks) {
+        await inst.conn.sendMarkdown(chatId, chunk)
+        delivery.chunksSent += 1
+      }
+    } catch (err) {
+      delivery.error = describeSendError(err)
+    }
+    return delivery
   }
 
   async closeProgress(transport: ProgressTransport, text: string): Promise<void> {

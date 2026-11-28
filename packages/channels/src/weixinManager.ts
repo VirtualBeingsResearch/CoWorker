@@ -13,6 +13,7 @@ import path from 'node:path'
 import { tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelDeliveryError, sendFailedError } from './delivery.js'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
@@ -1161,7 +1162,27 @@ export class WeixinChannelManager implements ChannelAdapter {
     return safeUploadError(error)
   }
 
+  /**
+   * Deliver text now and upload attachments in the background (Python
+   * `WeixinChannel.send`). A failed send is reported with the localized
+   * `weixin_failed` text and its reason; control actions answer for themselves.
+   */
   async send(message: OutboundChannelMessage): Promise<string> {
+    if (message.participant_id === WEIXIN_CONTROL_PARTICIPANT_ID) {
+      return this.deliver(message)
+    }
+    if (!message.content.trim() && (message.attachments ?? []).length === 0) {
+      throw new Error(tr('tool_result.communicate.message_empty'))
+    }
+    try {
+      return await this.deliver(message)
+    } catch (err) {
+      throw sendFailedError('weixin', err)
+    }
+  }
+
+  /** The delivery itself; `send` wraps whatever this throws. */
+  private async deliver(message: OutboundChannelMessage): Promise<string> {
     if (message.participant_id === WEIXIN_CONTROL_PARTICIPANT_ID) {
       const result = await this.control(message.extra)
       if (result.isError) throw new Error(result.content)
@@ -1275,7 +1296,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         failedKey: 'tool_result.communicate.weixin_failed',
       })
       if (outcome.isError) {
-        throw new Error(outcome.content)
+        throw new ChannelDeliveryError(outcome.content)
       }
       return outcome.content
     }

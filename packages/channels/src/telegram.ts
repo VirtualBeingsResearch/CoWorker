@@ -16,6 +16,8 @@ import {
 } from './telegramAdapter.js'
 import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
+import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
+import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -1076,24 +1078,34 @@ export class TelegramChannel implements ChannelAdapter {
     }
   }
 
+  /**
+   * Deliver text now and upload attachments in the background (Python
+   * `TelegramChannel.send`). A failed send is reported with the localized
+   * `telegram_failed` text and its reason.
+   */
   async send(message: OutboundChannelMessage): Promise<string> {
+    if (!message.content.trim() && (message.attachments ?? []).length === 0) {
+      throw new Error(tr('tool_result.communicate.message_empty'))
+    }
+    try {
+      return await this.deliver(message)
+    } catch (err) {
+      throw sendFailedError('telegram', err)
+    }
+  }
+
+  /** The delivery itself; `send` wraps whatever this throws. */
+  private async deliver(message: OutboundChannelMessage): Promise<string> {
     if (!this.bot || !this.ready) {
       throw new Error(tr('channel.telegram.bot_unavailable', { instance: this.instanceId }))
     }
     const attachments = message.attachments ?? []
-    if (!message.content.trim() && attachments.length === 0) {
-      throw new Error(tr('tool_result.communicate.message_empty'))
-    }
     const chatId = this.parseChatId(message.participant_id)
     const other = this.parseThreadOptions(message.conversation_id)
     const chunks = message.content.trim() ? splitTelegramText(message.content) : []
     let textSent = false
     for (const chunk of chunks) {
-      if (Object.keys(other).length > 0) {
-        await this.bot.api.sendMessage(chatId, chunk, other)
-      } else {
-        await this.bot.api.sendMessage(chatId, chunk)
-      }
+      await this.sendText(this.bot, chatId, chunk, other)
       textSent = true
     }
     if (textSent) {
@@ -1101,29 +1113,39 @@ export class TelegramChannel implements ChannelAdapter {
     }
 
     if (attachments.length > 0) {
-      const { started, rejected } = this.scheduleAttachmentUploads(
-        this.bot,
+      return this.uploadToolResult(
         message.participant_id,
-        chatId,
-        message.conversation_id ?? null,
-        other,
-        attachments,
-      )
-      const outcome = formatUploadToolResult({
-        participant: message.participant_id,
         textSent,
-        started,
-        rejected,
-        sentKey: 'tool_result.communicate.telegram_sent',
-        failedKey: 'tool_result.communicate.telegram_failed',
-      })
-      if (outcome.isError) {
-        throw new Error(outcome.content)
-      }
-      return outcome.content
+        this.scheduleAttachmentUploads(
+          this.bot,
+          message.participant_id,
+          chatId,
+          message.conversation_id ?? null,
+          other,
+          attachments,
+        ),
+      )
     }
 
     return tr('tool_result.communicate.telegram_sent', { participant: message.participant_id })
+  }
+
+  /** `communicate` result for a send whose files continue in the background (Python `upload_tool_result`). */
+  private uploadToolResult(
+    participantId: string,
+    textSent: boolean,
+    scheduled: { started: string[]; rejected: Array<[string, string]> },
+  ): string {
+    const outcome = formatUploadToolResult({
+      participant: participantId,
+      textSent,
+      started: scheduled.started,
+      rejected: scheduled.rejected,
+      sentKey: 'tool_result.communicate.telegram_sent',
+      failedKey: 'tool_result.communicate.telegram_failed',
+    })
+    if (outcome.isError) throw new ChannelDeliveryError(outcome.content)
+    return outcome.content
   }
 
   async openProgress(
@@ -1165,33 +1187,29 @@ export class TelegramChannel implements ChannelAdapter {
     const other = this.parseThreadOptions(message.conversation_id)
 
     if (chunks.length === 0) {
-      await this.closeProgress(transport, '')
+      // 没有正文就没什么可覆盖的：撤掉占位，再按普通发送的语义回报。
+      await this.discardPlaceholder(transport)
       if (attachments.length === 0) {
         return { ok: false }
       }
-      const { started, rejected } = this.scheduleAttachmentUploads(
-        this.bot,
-        message.participant_id,
-        chatId,
-        message.conversation_id ?? null,
-        other,
-        attachments,
-      )
-      const outcome = formatUploadToolResult({
-        participant: message.participant_id,
-        textSent: false,
-        started,
-        rejected,
-        sentKey: 'tool_result.communicate.telegram_sent',
-        failedKey: 'tool_result.communicate.telegram_failed',
-      })
-      if (outcome.isError) {
-        return { ok: false }
+      return {
+        ok: true,
+        result: this.uploadToolResult(
+          message.participant_id,
+          false,
+          this.scheduleAttachmentUploads(
+            this.bot,
+            message.participant_id,
+            chatId,
+            message.conversation_id ?? null,
+            other,
+            attachments,
+          ),
+        ),
       }
-      return { ok: true, result: outcome.content }
     }
     if (!this.bot.api.editMessageText) {
-      await this.closeProgress(transport, '')
+      await this.discardPlaceholder(transport)
       return { ok: false }
     }
     try {
@@ -1201,43 +1219,90 @@ export class TelegramChannel implements ChannelAdapter {
         chunks[0]!,
       )
     } catch {
-      await this.closeProgress(transport, '')
+      // 正文没能写进占位，用户什么也没收到：撤掉占位后交给协调器降级为普通发送。
+      await this.discardPlaceholder(transport)
       return { ok: false }
-    }
-
-    for (const extra of chunks.slice(1)) {
-      if (Object.keys(other).length > 0) {
-        await this.bot.api.sendMessage(transport.telegram_chat_id, extra, other)
-      } else {
-        await this.bot.api.sendMessage(transport.telegram_chat_id, extra)
-      }
     }
 
     this.recordSentActivity(message.participant_id)
 
+    const delivery = await this.sendProgressTail(chatId, other, chunks.slice(1))
+    if (!tailDeliveryComplete(delivery)) {
+      // 正文开头已经在原占位消息里：删掉它等于撤回已送达的回复，整条重发又会
+      // 重复。如实报告送到了哪一块、从哪一段起没送到，让模型只补发缺的部分。
+      // 正文中断时附件还没开始上传。
+      return {
+        ok: true,
+        result: partialDeliveryNote(
+          'tool_result.communicate.telegram_sent_partial',
+          message.participant_id,
+          chunks,
+          attachments,
+          { ...delivery, attachmentsSent: 0, attachmentsTotal: attachments.length },
+        ),
+      }
+    }
+
     if (attachments.length > 0) {
-      const { started, rejected } = this.scheduleAttachmentUploads(
-        this.bot,
-        message.participant_id,
-        chatId,
-        message.conversation_id ?? null,
-        other,
-        attachments,
-      )
-      const outcome = formatUploadToolResult({
-        participant: message.participant_id,
-        textSent: true,
-        started,
-        rejected,
-        sentKey: 'tool_result.communicate.telegram_sent',
-        failedKey: 'tool_result.communicate.telegram_failed',
-      })
-      return { ok: true, result: outcome.content }
+      return {
+        ok: true,
+        result: this.uploadToolResult(
+          message.participant_id,
+          true,
+          this.scheduleAttachmentUploads(
+            this.bot,
+            message.participant_id,
+            chatId,
+            message.conversation_id ?? null,
+            other,
+            attachments,
+          ),
+        ),
+      }
     }
 
     return {
       ok: true,
       result: tr('tool_result.communicate.telegram_sent', { participant: message.participant_id }),
+    }
+  }
+
+  /**
+   * Send what did not fit into the placeholder, one chunk at a time, and
+   * report how far it got instead of throwing (Python `send_progress_tail`):
+   * the reply already began in the placeholder, so a plain failure would make
+   * the caller resend everything. Setup failures are the caller's problem.
+   */
+  private async sendProgressTail(
+    chatId: string,
+    other: Record<string, unknown>,
+    extraChunks: readonly string[],
+  ): Promise<ProgressTailDelivery> {
+    const delivery: ProgressTailDelivery = {
+      chunksSent: 0,
+      chunksTotal: extraChunks.length,
+      attachmentsSent: 0,
+      attachmentsTotal: 0,
+    }
+    try {
+      for (const chunk of extraChunks) {
+        await this.sendText(this.bot!, chatId, chunk, other)
+        delivery.chunksSent += 1
+      }
+    } catch (err) {
+      delivery.error = describeSendError(err)
+    }
+    return delivery
+  }
+
+  /** Remove a placeholder whose reply goes out another way (Python `_discard_placeholder`). */
+  private async discardPlaceholder(transport: ProgressTransport): Promise<void> {
+    try {
+      await this.closeProgress(transport, '')
+    } catch (err) {
+      console.warn(
+        `telegram placeholder cleanup failed participant=${transport.participant_id}: ${describeSendError(err)}`,
+      )
     }
   }
 

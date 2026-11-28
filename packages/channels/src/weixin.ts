@@ -1,4 +1,5 @@
 import { tr, type ConnectionSummary } from '@coworker/core'
+import { sendFailedError } from './delivery.js'
 import type {
   ChannelAdapter,
   ChannelCapabilities,
@@ -152,7 +153,9 @@ export class WeixinChannel implements ChannelAdapter {
       },
       body: JSON.stringify(body),
     })
-    if (!res.ok) throw new Error(`Weixin sendmessage HTTP ${res.status}`)
+    if (!res.ok) {
+      throw sendFailedError('weixin', new Error(`Weixin sendmessage HTTP ${res.status}`))
+    }
     this.lastSentAt = new Date().toISOString()
     return tr('tool_result.communicate.weixin_sent', { participant: message.participant_id })
   }

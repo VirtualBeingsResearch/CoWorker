@@ -1,4 +1,6 @@
 import { tr } from '@coworker/core'
+import { ChannelDeliveryError } from './delivery.js'
+import { attachmentDisplayName } from './outboundUpload.js'
 import type { ChannelRegistry } from './registry.js'
 import type {
   ChannelAdapter,
@@ -10,6 +12,73 @@ import type {
 const OPEN_TIMEOUT_MS = 10_000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5_000
 const NO_PLACEHOLDER_SOURCES = new Set(['channel_upload', 'progress_reminder', 'progress_expired'])
+const CUT_PREVIEW_LIMIT = 60
+
+/**
+ * How far a placeholder reply's remaining content got (Python
+ * `ProgressTailDelivery`). The counts cover only what this delivery was asked
+ * to send: the first text chunk already went into the placeholder itself.
+ */
+export interface ProgressTailDelivery {
+  chunksSent: number
+  chunksTotal: number
+  attachmentsSent: number
+  attachmentsTotal: number
+  /** Why delivery stopped; absent when everything was sent. */
+  error?: string
+}
+
+export function tailDeliveryComplete(delivery: ProgressTailDelivery): boolean {
+  return delivery.error === undefined
+}
+
+/** Name the first piece of content that never reached the recipient (Python `cut_point_note`). */
+export function cutPointNote(
+  chunks: readonly string[],
+  attachments: readonly Record<string, unknown>[],
+  delivery: ProgressTailDelivery,
+): string {
+  if (delivery.chunksSent < delivery.chunksTotal) {
+    const firstMissingChunk = chunks[delivery.chunksSent + 1] ?? ''
+    return tr('tool_result.communicate.cut_at_text', {
+      preview: previewText(firstMissingChunk),
+    })
+  }
+  const firstMissingAttachment = attachments[delivery.attachmentsSent] ?? {}
+  return tr('tool_result.communicate.cut_at_attachment', {
+    filename: attachmentDisplayName(firstMissingAttachment),
+  })
+}
+
+/**
+ * Describe exactly where a partial reply stopped, so the model can resume from
+ * there (Python `partial_delivery_note`). Naming the first unsent chunk or
+ * attachment by content is what makes "resend only the rest" possible.
+ */
+export function partialDeliveryNote(
+  sentKey:
+    'tool_result.communicate.telegram_sent_partial' | 'tool_result.communicate.wecom_sent_partial',
+  participantId: string,
+  chunks: readonly string[],
+  attachments: readonly Record<string, unknown>[],
+  delivery: ProgressTailDelivery,
+): string {
+  return tr(sentKey, {
+    participant: participantId,
+    chunks_sent: delivery.chunksSent + 1,
+    chunks_total: delivery.chunksTotal + 1,
+    attachments_sent: delivery.attachmentsSent,
+    attachments_total: delivery.attachmentsTotal,
+    cut: cutPointNote(chunks, attachments, delivery),
+    error: delivery.error ?? '',
+  })
+}
+
+function previewText(text: string, limit = CUT_PREVIEW_LIMIT): string {
+  const collapsed = text.split(/\s+/).join(' ').trim()
+  if (collapsed.length <= limit) return collapsed
+  return `${collapsed.slice(0, limit)}…`
+}
 
 export interface ChannelProgressConfig {
   enabled: boolean
@@ -232,10 +301,16 @@ export class ChannelProgressCoordinator {
         if (outcome.ok) {
           return outcome.result
         }
+        // The channel could not put the reply into the placeholder and tidied
+        // it up itself: send normally.
         return adapter.send(outbound)
       } catch (err) {
-        console.warn(`[channel-progress] overwrite failed participant=${canonical}:`, err)
         this.discard(placeholder)
+        // A send the channel has already reported (a delivery failure, or a
+        // reply that went out only in part) is passed on as is. Sending again
+        // would repeat what did reach the recipient.
+        if (err instanceof ChannelDeliveryError) throw err
+        console.warn(`[channel-progress] overwrite failed participant=${canonical}:`, err)
         return adapter.send(outbound)
       }
     })
