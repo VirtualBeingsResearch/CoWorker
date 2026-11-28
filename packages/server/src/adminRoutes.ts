@@ -152,12 +152,26 @@ const CONTENT_FILENAME: Record<
   subconscious: 'MODE.md',
 }
 
-function requestSourceIp(c: { req: { header: (name: string) => string | undefined } }): string {
-  const fwd = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-  if (fwd) return fwd
-  const realIp = c.req.header('x-real-ip')?.trim()
-  if (realIp) return realIp
-  return 'local'
+/**
+ * Peer address of the connection, like Python's `request.client.host`.
+ *
+ * `X-Forwarded-For` and `X-Real-IP` are deliberately not consulted: a client that
+ * reaches the server directly can set them freely and would be able to forge the
+ * `source` recorded in the audit log.
+ */
+function requestSourceIp(c: { env?: unknown }): string {
+  try {
+    const env = c.env as
+      | {
+          server?: { incoming?: { socket?: { remoteAddress?: string } } }
+          incoming?: { socket?: { remoteAddress?: string } }
+        }
+      | undefined
+    const bindings = env?.server ?? env
+    return bindings?.incoming?.socket?.remoteAddress || 'unknown'
+  } catch {
+    return 'unknown'
+  }
 }
 
 function interactionText(value: unknown, limit = INTERACTION_PREVIEW_CHARS): string {
@@ -1042,7 +1056,7 @@ export function createAdminRouter(options: {
   const app = new Hono()
 
   const audit = (
-    c: { req: { header: (name: string) => string | undefined } },
+    c: { req: { path: string; header: (name: string) => string | undefined }; env?: unknown },
     action: string,
     target: string,
     result = 'ok',
