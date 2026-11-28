@@ -139,9 +139,16 @@ describe('memory backend resolution on upgrade', () => {
     // read-only.
     const previousCwd = process.cwd()
     vi.stubEnv('PATH', '')
+    // The lookup also accepts /opt/venv, where the container images and the Dev
+    // Container keep Chroma. Its absence can only be staged where that copy is
+    // not configured.
+    const absenceStaged =
+      process.platform !== 'win32' &&
+      !process.env['COWORKER_CHROMA_BIN'] &&
+      !existsSync('/opt/venv/bin/chroma')
     try {
       process.chdir(dataDir)
-      expect(() => runConfigCheck(config)).toThrow(/Chroma/i)
+      if (absenceStaged) expect(() => runConfigCheck(config)).toThrow(/Chroma/i)
     } finally {
       process.chdir(previousCwd)
       vi.unstubAllEnvs()
