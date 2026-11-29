@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.5.0 - Unreleased
+## 0.5.0 - 2026-11-29
 
 - docs(release): finalize v0.4.9 changelog (#263)
 - feat(memory): warn the model when the irreducible context exceeds budget bands (#265)
