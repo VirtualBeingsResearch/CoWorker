@@ -107,6 +107,28 @@ upgrade changes the container image, system dependencies, launch command, or Nod
 the host or orchestrator must perform that outer upgrade. `restart_self` can restart only the
 current runtime environment.
 
+### Telling whether an upgrade took effect
+
+After every package builds, `pnpm run build` writes a build stamp to
+`packages/server/dist/.coworker-build.json` recording the code version the build was made from and a
+fingerprint of every build input. The previous stamp is removed before the build starts, so a failed or
+interrupted build leaves none.
+
+At start-up Coworker reads the stamp and compares it with the workspace sources. The environment section
+of the system prompt then names two versions:
+
+- **Running code version**: the commit the running build was made from;
+- **Workspace code version**: the workspace's `git HEAD`.
+
+When they differ, a build status line explains why and what follows. After pulling code and restarting
+without rebuilding, the running code version stays where it was and only the workspace code version
+moves. The environment change reported after a restart uses the same names: new code is in effect only
+when the running code version changed.
+
+Both versions name commits only and do not reflect uncommitted edits. A container image builds without
+Git metadata, so its stamp records no code version; when such a build matches the sources, the running
+code version shows the workspace code version.
+
 ## Manually upgrade a source checkout
 
 Stop Coworker, then inspect the current branch and remotes:
@@ -126,7 +148,7 @@ pnpm run browser:install chromium
 pnpm run check
 ```
 
-`pnpm run check` (`node packages/server/dist/cli.js --check`) validates the startup environment without entering the persistent Agent loop. After it
+`node packages/server/dist/cli.js --check` validates the startup environment from the built `dist` without entering the persistent Agent loop. The root `pnpm run check` performs the same validation but runs the sources through tsx, so the two validate different things. After it
 passes, start with `pnpm start` (`node packages/server/dist/cli.js`), then inspect `/status` and management diagnostics.
 
 ## Upgrade a direct Docker run

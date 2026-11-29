@@ -93,6 +93,24 @@ Provider 注册”，不能证明所有集成测试、数据迁移或外部服�
 启动命令或 Node.js 环境，仍需由宿主机或编排系统完成外层升级；`restart_self` 只能重启当前
 运行环境。
 
+### 判断升级是否生效
+
+`pnpm run build` 在全部包构建成功后写入构建印章 `packages/server/dist/.coworker-build.json`，
+记录这次构建对应的代码版本和全部构建输入的指纹。构建开始前旧印章会被删除，失败或中断的构建
+不会留下印章。
+
+Coworker 启动时读取印章并与工作区源码比对，系统提示词的环境段据此显示两个版本：
+
+- **当前运行代码版本**：运行中的构建是从哪个提交构建的；
+- **工作区代码版本**：工作区的 `git HEAD`。
+
+两者不一致时另有一行“构建状态”说明原因和后果。拉取代码后没有重新构建就重启，当前运行代码版本
+保持不变，只有工作区代码版本前进；重启后的环境变化使用同样的名称，只有当前运行代码版本发生变化
+才表示新代码已经生效。
+
+两个版本都只显示提交，不反映未提交的修改。容器镜像在构建时没有 Git 元数据，镜像内的印章不记录
+代码版本；这种构建与源码一致时，当前运行代码版本显示工作区代码版本。
+
 ## 人工升级源码 checkout
 
 先停止 Coworker，再检查当前分支和远端：
@@ -112,7 +130,7 @@ pnpm run browser:install chromium
 pnpm run check
 ```
 
-`pnpm run check`（等价于 `node packages/server/dist/cli.js --check`）只验证启动环境，不进入持续 Agent 循环。验证通过后再正常启动
+`node packages/server/dist/cli.js --check` 只验证启动环境，读取的是已构建的 `dist`，不进入持续 Agent 循环。根目录的 `pnpm run check` 做同样的检查，但通过 tsx 运行的是源码，校验对象不同。验证通过后再正常启动
 `pnpm start`（或 `node packages/server/dist/cli.js`），并检查 `/status` 和管理后台诊断。
 
 ## 直接 Docker 升级

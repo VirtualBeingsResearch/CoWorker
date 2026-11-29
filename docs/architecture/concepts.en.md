@@ -142,6 +142,8 @@ At the end of each cycle, short-term memory is snapshotted automatically to `dat
 
 The agent can trigger a safe restart through `restart_self`, for example after updating its own code. The restart flow first validates the code environment with `--check`, then saves a snapshot and replaces the process in place. The new process restores short-term memory, and the `restart_self` tool result is replaced with a real success message containing the number of restored messages and alarms.
 
+The environment change names the running code version (the commit recorded in the build stamp) and the workspace code version (`git HEAD`) separately: new code is in effect only when the running code version changed, and the environment section of the system prompt carries a build status line whenever the two differ.
+
 Alarm state is persisted to `data/memory/alarms.json` and rescheduled after restart. Missed alarms fire immediately with their lateness included in the message. Repeating alarms fire only once to catch up, then continue on their original interval.
 
 For a clean start, delete the snapshot files:

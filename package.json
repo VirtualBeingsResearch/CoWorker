@@ -9,7 +9,7 @@
   },
   "scripts": {
     "browser:install": "pnpm --filter @coworker/core exec playwright install",
-    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "build": "tsx scripts/build-stamp.ts begin && pnpm -r --workspace-concurrency=1 run build && tsx scripts/build-stamp.ts finish",
     "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.tests.json",
     "lint": "eslint .",
     "format": "prettier --write \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",

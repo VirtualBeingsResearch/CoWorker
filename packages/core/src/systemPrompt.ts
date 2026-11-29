@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { MarkdownAssetLoader } from './assets.js'
+import type { RunningBuildDescription } from './envSnapshot.js'
 import type { Identity } from './identity.js'
 import { estimateTextTokens } from './tokenUtils.js'
 
@@ -135,6 +136,8 @@ export interface SystemPromptBuilderOptions {
   channelInstructions?: string[]
   thinkingPath?: string
   gitCommit?: string | null
+  /** How the running build relates to the workspace sources (`describeRunningBuild`). */
+  build?: RunningBuildDescription | null
   template?: string
   locale?: SupportedLocale
   channelProgressEnabled?: boolean
@@ -151,6 +154,8 @@ export class SystemPromptBuilder {
   private readonly channelInstructions: string[]
   private readonly thinkingPath: string
   private readonly gitCommit: string | null
+  // Not `build`: that name is the method below.
+  private readonly runningBuild: RunningBuildDescription | null
   private readonly template: string
   private readonly locale: SupportedLocale
   private channelProgressEnabled: boolean
@@ -164,6 +169,7 @@ export class SystemPromptBuilder {
     this.channelInstructions = options.channelInstructions ?? []
     this.thinkingPath = options.thinkingPath ?? path.join('data', 'thinking.md')
     this.gitCommit = options.gitCommit ?? null
+    this.runningBuild = options.build ?? null
     this.template = validateSystemPromptTemplate(options.template ?? '')
     this.locale = options.locale ?? currentLocale()
     this.channelProgressEnabled = options.channelProgressEnabled ?? false
@@ -219,8 +225,29 @@ export class SystemPromptBuilder {
         tr('prompt.environment.working_directory', { value: process.cwd() }),
         tr('prompt.environment.timezone', { value: timezoneLabel() }),
       ]
+      // Two separately named versions: the one the running build was made from
+      // and the one the workspace is at. They differ after a pull without a
+      // rebuild, which is what the build status line then explains.
+      if (this.runningBuild?.runningVersion) {
+        envLines.push(
+          tr('prompt.environment.build_commit', { value: this.runningBuild.runningVersion }),
+        )
+      }
       if (this.gitCommit) {
         envLines.push(tr('prompt.environment.git_commit', { value: this.gitCommit }))
+      }
+      switch (this.runningBuild?.status) {
+        case 'stale':
+          envLines.push(tr('prompt.environment.build_stale'))
+          break
+        case 'stale_unversioned':
+          envLines.push(tr('prompt.environment.build_stale_unversioned'))
+          break
+        case 'unknown':
+          envLines.push(tr('prompt.environment.build_unknown'))
+          break
+        default:
+          break
       }
 
       const instinctParts = [

@@ -22,6 +22,8 @@ export interface EnvSnapshot {
   machine: string
   cwd: string
   git_commit?: string
+  /** Commit of the build that is running, when it can be named. */
+  build_commit?: string
   runtime_locale?: string
 }
 
@@ -31,6 +33,64 @@ export interface EnvSnapshotDiffResult {
   envDiff: string | null
   localeDiff: string | null
   environmentFragment: string
+  /** How the running build relates to the workspace sources. */
+  runningBuild: RunningBuildDescription
+}
+
+/** What is known about the compiled build the process was started from. */
+export interface RunningBuildInfo {
+  /** Commit the build was made from; `null` when the build could not resolve it. */
+  commit: string | null
+  /** Whether the workspace sources differ from what the build was made from. */
+  stale: boolean
+}
+
+/**
+ * - `source`: the entry point is not compiled output, so the sources are what runs.
+ * - `unknown`: compiled output without a stamp this runtime can read.
+ * - `fresh`: the build matches the workspace sources.
+ * - `stale`: the workspace sources changed since the build.
+ * - `stale_unversioned`: as `stale`, and the build did not record its commit.
+ */
+export type RunningBuildStatus = 'source' | 'unknown' | 'fresh' | 'stale' | 'stale_unversioned'
+
+export interface RunningBuildDescription {
+  /** The commit to name as the running code version; `null` when it cannot be named. */
+  runningVersion: string | null
+  status: RunningBuildStatus
+}
+
+export interface EnvSnapshotOptions {
+  runtimeLocale?: string
+  cwd?: string
+  /** The compiled build the process runs from; omitted when running from source. */
+  build?: RunningBuildInfo | null
+  /** The process runs compiled output that carries no stamp this runtime can read. */
+  buildUnknown?: boolean
+}
+
+/**
+ * The single place that turns a build stamp and the workspace `HEAD` into what
+ * the agent is told, so the system prompt and the environment snapshot cannot
+ * disagree.
+ */
+export function describeRunningBuild(options: {
+  build?: RunningBuildInfo | null
+  /** The process runs compiled output that carries no stamp this runtime can read. */
+  buildUnknown?: boolean
+  head: string | null
+}): RunningBuildDescription {
+  const build = options.build ?? null
+  if (!build) {
+    return { runningVersion: null, status: options.buildUnknown ? 'unknown' : 'source' }
+  }
+  if (!build.stale) {
+    // The running build was made from exactly these sources, so it carries their version.
+    return { runningVersion: build.commit ?? options.head, status: 'fresh' }
+  }
+  return build.commit
+    ? { runningVersion: build.commit, status: 'stale' }
+    : { runningVersion: null, status: 'stale_unversioned' }
 }
 
 const ENV_LABELS: Array<[keyof EnvSnapshot, labelKey: string]> = [
@@ -40,6 +100,7 @@ const ENV_LABELS: Array<[keyof EnvSnapshot, labelKey: string]> = [
   ['machine', 'startup.env_machine'],
   ['cwd', 'startup.env_cwd'],
   ['git_commit', 'startup.env_git_commit'],
+  ['build_commit', 'startup.env_build_commit'],
 ]
 
 /** Key names earlier TypeScript versions wrote instead of the Python ones. */
@@ -48,9 +109,10 @@ const LEGACY_RUNTIME_KEYS: Partial<Record<keyof EnvSnapshot, string>> = {
   python_executable: 'runtime_executable',
 }
 
-export function collectEnvSnapshot(
-  options: { runtimeLocale?: string; cwd?: string } = {},
-): EnvSnapshot {
+function snapshotWithBuild(options: EnvSnapshotOptions): {
+  snapshot: EnvSnapshot
+  runningBuild: RunningBuildDescription
+} {
   const snapshot: EnvSnapshot = {
     python_version: process.version,
     python_executable: process.execPath,
@@ -71,10 +133,20 @@ export function collectEnvSnapshot(
   } catch {
     // Git metadata may be unavailable outside a repo
   }
+  const runningBuild = describeRunningBuild({
+    build: options.build,
+    buildUnknown: options.buildUnknown,
+    head: snapshot.git_commit ?? null,
+  })
+  if (runningBuild.runningVersion) snapshot.build_commit = runningBuild.runningVersion
   if (options.runtimeLocale) {
     snapshot.runtime_locale = options.runtimeLocale
   }
-  return snapshot
+  return { snapshot, runningBuild }
+}
+
+export function collectEnvSnapshot(options: EnvSnapshotOptions = {}): EnvSnapshot {
+  return snapshotWithBuild(options).snapshot
 }
 
 /** Value of one environment item in a stored snapshot, under either key name. */
@@ -140,9 +212,9 @@ export function formatStartupEnvironmentFragment(
 
 export function loadAndUpdateEnvSnapshot(
   snapshotPath: string,
-  options: { runtimeLocale?: string; cwd?: string } = {},
+  options: EnvSnapshotOptions = {},
 ): EnvSnapshotDiffResult {
-  const current = collectEnvSnapshot(options)
+  const { snapshot: current, runningBuild } = snapshotWithBuild(options)
   let previous: Record<string, unknown> | null = null
   if (existsSync(snapshotPath)) {
     try {
@@ -171,5 +243,6 @@ export function loadAndUpdateEnvSnapshot(
     envDiff,
     localeDiff,
     environmentFragment,
+    runningBuild,
   }
 }

@@ -74,6 +74,7 @@ import {
   RelayClient,
   type RelayWebSocketLike,
   type RestartCheckResult,
+  type RunningBuildInfo,
   type RuntimeConfig,
   RuntimeEventCollector,
   SubconsciousModeLoader,
@@ -89,6 +90,7 @@ import {
 import { configureLocale, tr } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
+import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
   createMemoryStore,
@@ -404,6 +406,10 @@ export async function createRuntimeFromConfig(
     detectLocation?: boolean
     /** Backoff base between retries of a failing model; tests shorten it. */
     retryBackoffMs?: number
+    /** The compiled build the process runs from; omitted when running from source. */
+    build?: RunningBuildInfo | null
+    /** The process runs compiled output that carries no stamp this runtime can read. */
+    buildUnknown?: boolean
   } = {},
 ): Promise<{
   runtime: AgentRuntime
@@ -791,6 +797,8 @@ export async function createRuntimeFromConfig(
   const envSnapshotPath = path.join(memoryDbPath, 'env_snapshot.json')
   const envSnapshot = loadAndUpdateEnvSnapshot(envSnapshotPath, {
     runtimeLocale: effectiveLocale,
+    build: cliOverrides.build ?? null,
+    buildUnknown: cliOverrides.buildUnknown,
   })
   if (envSnapshot.envDiff) {
     log.info(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
@@ -802,6 +810,7 @@ export async function createRuntimeFromConfig(
     channelInstructions: channels.agentInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
+    build: envSnapshot.runningBuild,
     template: systemPromptTemplate,
     locale: effectiveLocale,
     channelProgressEnabled,
@@ -1572,6 +1581,8 @@ async function main(): Promise<void> {
     return
   }
 
+  // Read once at start-up: the build does not change under a running process.
+  const runningBuild = resolveRunningBuild(CLI_ENTRY_PATH)
   const {
     runtime,
     inheritedConfig,
@@ -1613,6 +1624,8 @@ async function main(): Promise<void> {
     startupReason: envStartupReason,
     validateBeforeRestart: () => runCliValidationCheck(),
     detectLocation: true,
+    build: runningBuild.kind === 'stamped' ? runningBuild : null,
+    buildUnknown: runningBuild.kind === 'unknown',
   })
 
   const app = createApp({
