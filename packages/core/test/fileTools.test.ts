@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,7 +17,9 @@ import { createFileTools, type FileToolsOptions } from '../src/tools/builtin.js'
 const dirs: string[] = []
 
 function tempDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), `coworker-file-tools-${prefix}-`))
+  // The tools report the real path of a directory, and `os.tmpdir()` is a
+  // symbolic link on macOS.
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), `coworker-file-tools-${prefix}-`)))
   dirs.push(dir)
   return dir
 }

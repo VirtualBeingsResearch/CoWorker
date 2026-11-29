@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
@@ -364,7 +372,9 @@ describe('kill_code_job and job retention (T3)', () => {
 
 describe('execute_code working directory (T3)', () => {
   it('runs in cwd, resolved against the workspace, and defaults to it', async () => {
-    const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-cwd-'))
+    // A job reports `process.cwd()`, which the operating system has resolved;
+    // `os.tmpdir()` is a symbolic link on macOS.
+    const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'coworker-code-cwd-')))
     dirs.push(workspace)
     mkdirSync(path.join(workspace, 'sub', 'inner'), { recursive: true })
     const { executeCode } = makeTools(makeRunner(), { cwd: workspace })
