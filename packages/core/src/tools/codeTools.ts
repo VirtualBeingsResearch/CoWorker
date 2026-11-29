@@ -60,14 +60,22 @@ const QUICK_WAIT_MS = 2_000
  */
 const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
 
-/**
- * Environment variable through which a Windows shell command reaches its shell.
- * The shell that switched the code page must not parse the command itself.
- */
-const SHELL_COMMAND_ENV = 'COWORKER_SHELL_COMMAND'
+// The PowerShell parts below follow the `powershell` tool of the pi coding
+// agent (MIT), https://github.com/earendil-works/pi.
 
-/** A Windows environment variable holds at most 32,767 characters. */
-const SHELL_COMMAND_MAX_LENGTH = 30_000
+/** Goes before every Windows shell command, so that PowerShell writes UTF-8. */
+const POWERSHELL_UTF8_PREFIX =
+  'try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n'
+
+const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command']
+
+/**
+ * Goes after every command that Windows PowerShell 5.1 runs. It turns the
+ * redirected stderr of a native command into an error record, which fails a
+ * command that succeeded; PowerShell 7 does not.
+ */
+const WINDOWS_POWERSHELL_EXIT_SUFFIX =
+  '\n;\nif ($?) { exit 0 }\nif (($LASTEXITCODE -eq 0) -and ("$($Error[0].FullyQualifiedErrorId)" -like "NativeCommandError*")) { exit 0 }\nexit 1'
 
 function killProcessTree(pid: number | undefined): void {
   if (!pid) return
@@ -119,32 +127,55 @@ function displayOutput(snapshot: CodeJobSnapshot): string {
   return jobOutput(snapshot) || tr('tool_result.code.no_output')
 }
 
+/** The first `name` found in a directory of the PATH. */
+function findOnPath(name: string): string | undefined {
+  const directories = (process.env['PATH'] ?? '').split(path.delimiter)
+  return directories
+    .filter(Boolean)
+    .map((directory) => path.join(directory, name))
+    .find((file) => existsSync(file))
+}
+
+/** PowerShell 7 where it is installed, otherwise Windows PowerShell. */
+function findPowerShell(): string {
+  const seven = path.join(
+    process.env['ProgramFiles'] ?? 'C:\\Program Files',
+    'PowerShell',
+    '7',
+    'pwsh.exe',
+  )
+  return (
+    findOnPath('pwsh.exe') ??
+    (existsSync(seven) ? seven : undefined) ??
+    findOnPath('powershell.exe') ??
+    path.join(
+      process.env['SystemRoot'] ?? 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    )
+  )
+}
+
 /**
  * Starts a shell command as `shell: true` would, with Python writing UTF-8.
- *
- * On Windows the command's shell starts with its console switched to UTF-8,
- * so `cmd`, the console tools and PowerShell write UTF-8 instead of the
- * system code page. The switch only takes effect for shells started after it,
- * so an outer `cmd` runs `chcp` and then starts the command's own shell. That
- * shell receives the command through delayed expansion, which keeps the outer
- * one from parsing quotes, `&` or `|` in it. A job gets a console of its own,
- * so the switch does not reach the runtime's terminal.
+ * On Windows the shell is PowerShell.
  */
 function spawnShell(command: string, options: SpawnOptions): ChildProcess {
   const env = { ...process.env, ...UTF8_ENV }
-  const wrappable =
-    process.platform === 'win32' &&
-    command.length <= SHELL_COMMAND_MAX_LENGTH &&
-    !command.includes('\0')
-  if (!wrappable) {
+  if (process.platform !== 'win32') {
     return spawn(command, { ...options, shell: true, env })
   }
-  const comspec = process.env['ComSpec'] || 'cmd.exe'
-  const script = `chcp 65001 >nul 2>&1 & "${comspec}" /d /s /c "!${SHELL_COMMAND_ENV}!"`
-  return spawn(comspec, ['/d', '/v:on', '/s', '/c', `"${script}"`], {
+  const shell = findPowerShell()
+  // A final backtick would continue the last line of the command into the suffix.
+  const suffix =
+    path.basename(shell).toLowerCase() === 'powershell.exe' && !command.endsWith('`')
+      ? WINDOWS_POWERSHELL_EXIT_SUFFIX
+      : ''
+  return spawn(shell, [...POWERSHELL_ARGS, POWERSHELL_UTF8_PREFIX + command + suffix], {
     ...options,
-    env: { ...env, [SHELL_COMMAND_ENV]: command },
-    windowsVerbatimArguments: true,
+    env,
   })
 }
 
@@ -422,10 +453,7 @@ export interface CodeToolsOptions {
 function environmentTag(language: CodeLanguage, python: string): string {
   if (language === 'node') return `node=${process.execPath}`
   if (language === 'python') return `python=${python}`
-  const shell =
-    process.platform === 'win32'
-      ? process.env['COMSPEC'] || 'cmd.exe'
-      : process.env['SHELL'] || 'sh'
+  const shell = process.platform === 'win32' ? findPowerShell() : process.env['SHELL'] || 'sh'
   return `shell=${shell}`
 }
 

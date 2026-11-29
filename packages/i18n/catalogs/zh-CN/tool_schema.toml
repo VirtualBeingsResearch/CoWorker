@@ -124,7 +124,7 @@ checkpoint = "是否提交阶段检查点并继续；false（默认）表示提�
 
 [tool_schema.parameter.execute_code]
 code = "要执行的代码。"
-language = "代码语言。"
+language = "代码语言：node、shell 或 python；shell 在 Windows 上是 PowerShell，其他系统上是 /bin/sh，需要 cmd 语法时可用 cmd /c。"
 timeout = "超时秒数；省略时使用系统硬超时。"
 cwd = "执行目录；默认为当前工作目录。"
 output_limit = "直接返回的输出字符上限；超出部分可用 get_code_result 分页查看。"

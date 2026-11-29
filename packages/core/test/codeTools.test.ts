@@ -489,35 +489,51 @@ describe('execute_code Python interpreter (T3)', () => {
 })
 
 describe.skipIf(process.platform !== 'win32')('execute_code shell jobs on Windows (T3)', () => {
+  /** The snapshot of a shell command once it has finished. */
+  function shell(runner: CodeJobRunner, code: string, cwd?: string) {
+    return runner.whenDone(runner.start({ language: 'shell', code, cwd }))
+  }
+
   /** The trimmed, non-empty lines a shell command wrote to stdout. */
   async function shellLines(runner: CodeJobRunner, code: string, cwd?: string): Promise<string[]> {
-    const snapshot = await runner.whenDone(runner.start({ language: 'shell', code, cwd }))
+    const snapshot = await shell(runner, code, cwd)
     return (snapshot?.stdout ?? '')
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
   }
 
-  it('reads what cmd writes as UTF-8 instead of the system code page', async () => {
+  it('runs in PowerShell and reads what it writes as UTF-8', async () => {
     const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-shell-'))
     dirs.push(workspace)
     writeFileSync(path.join(workspace, '中文.txt'), '')
     const runner = makeRunner()
-    expect(await shellLines(runner, 'echo 你好')).toEqual(['你好'])
-    expect(await shellLines(runner, 'dir /b', workspace)).toEqual(['中文.txt'])
+    expect(await shellLines(runner, "Write-Output '你好'")).toEqual(['你好'])
+    expect(await shellLines(runner, 'Get-ChildItem -Name', workspace)).toEqual(['中文.txt'])
+    // A console tool started from the shell follows the console code page as well.
+    expect(await shellLines(runner, 'cmd /c dir /b', workspace)).toEqual(['中文.txt'])
   })
 
-  it('keeps what a command means on the way through the UTF-8 shell', async () => {
+  it('passes a command to PowerShell unchanged', async () => {
     const runner = makeRunner()
-    expect(await shellLines(runner, 'echo "a & b"')).toEqual(['"a & b"'])
+    // The quotes are the string's delimiters, as in any shell but cmd.
+    expect(await shellLines(runner, 'Write-Output "a & b"')).toEqual(['a & b'])
+    expect(await shellLines(runner, '$x = 3; Write-Output "x=$x"')).toEqual(['x=3'])
+    expect(await shellLines(runner, "Write-Output 'it''s \"q\"'")).toEqual(['it\'s "q"'])
     expect(await shellLines(runner, 'node -e "console.log(6 * 7)"')).toEqual(['42'])
-    expect(await shellLines(runner, 'echo a ^& b')).toEqual(['a & b'])
-    expect(await shellLines(runner, 'echo !PATH!')).toEqual(['!PATH!'])
-    expect(await shellLines(runner, 'echo 100% & echo %%')).toEqual(['100%', '%%'])
-    expect(await shellLines(runner, 'echo first && echo second')).toEqual(['first', 'second'])
-    expect(await shellLines(runner, 'echo hello | findstr ell')).toEqual(['hello'])
-    const exited = await runner.whenDone(runner.start({ language: 'shell', code: 'exit /b 3' }))
-    expect(exited?.exit_code).toBe(3)
+    expect(await shellLines(runner, "Write-Output hello | ForEach-Object { $_ + '!' }")).toEqual([
+      'hello!',
+    ])
+  })
+
+  it('returns the exit code of the command', async () => {
+    const runner = makeRunner()
+    const codeOf = async (code: string) => (await shell(runner, code))?.exit_code
+    expect(await codeOf('Write-Output ok')).toBe(0)
+    expect(await codeOf('exit 3')).toBe(3)
+    // Any failed statement makes PowerShell exit with 1, whatever the tool returned.
+    expect(await codeOf('cmd /c exit 3')).toBe(1)
+    expect(await codeOf('Get-Item definitely-missing-item')).toBe(1)
   })
 
   it.skipIf(!hasPython)('starts Python in UTF-8 mode as well', async () => {

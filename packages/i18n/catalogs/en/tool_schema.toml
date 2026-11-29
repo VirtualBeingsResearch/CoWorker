@@ -124,7 +124,7 @@ checkpoint = "Whether to submit an interim checkpoint and continue; false (defau
 
 [tool_schema.parameter.execute_code]
 code = "Code to execute."
-language = "Programming language of the code."
+language = "Language of the code: node, shell, or python. shell is PowerShell on Windows and /bin/sh elsewhere; use cmd /c when cmd syntax is needed."
 timeout = "Timeout in seconds; the system hard timeout is used when omitted."
 cwd = "Execution directory; defaults to the current working directory."
 output_limit = "Maximum output characters returned directly; use get_code_result to page through overflow."
