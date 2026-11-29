@@ -16,14 +16,17 @@ import {
   CodeJobRunner,
   configureLogging,
   createBrowserTools,
+  createBubbleTools,
   createCodeTools,
   createSystemTools,
   createVisionTools,
   createWebTools,
+  Identity,
   InboxWatcher,
   MockLLMProvider,
   resetLogging,
   ShortTermMemory,
+  SystemPromptBuilder,
   ToolRegistry,
   UsageStatsStore,
   tr,
@@ -321,6 +324,55 @@ describe('bubble tool scope', () => {
     )
     // The main thread hears about the bubble, never about the jobs it started.
     expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+  })
+
+  it("bounds the code jobs of a bubble_spawn bubble by the main thread's hard timeout", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-timeout-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () =>
+        toolResponse(
+          toolCall('c1', 'execute_code', {
+            code: "setTimeout(() => console.log('never'), 30000)",
+            block: true,
+          }),
+          toolCall('c2', 'bubble_done', { result: 'ok' }),
+        ),
+      ),
+    )
+    const inbox = new InboxWatcher()
+    const store = new BubbleStore()
+    const registry = new ToolRegistry()
+    for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox })) {
+      registry.register(tool)
+    }
+    registry.registerMany(
+      createBubbleTools({
+        store,
+        shortTerm: new ShortTermMemory(':memory:'),
+        parentBrain: brain,
+        fullRegistry: registry,
+        systemPromptBuilder: new SystemPromptBuilder({ identity: new Identity(root) }),
+        inbox,
+        logsDir: root,
+        workspaceRoot: root,
+        // The runner's own default is 300 seconds, which no test would outwait.
+        codeHardTimeoutMs: 1_200,
+      }),
+    )
+
+    const spawned = await registry.invoke('s1', 'bubble_spawn', {
+      goal: 'run a job that overstays',
+    })
+    expect(spawned.is_error).toBe(false)
+    const bubble = store.listActive()[0]!
+    await bubble.promise
+
+    // The job was cut off by the configured limit, not left to the runner's default.
+    expect(bubble.status).toBe('done')
+    const result = bubble.inner_messages.find((message) => message.role === 'tool')!
+    expect(JSON.parse(String(result.content))).toMatchObject({ status: 'timed_out' })
   })
 
   it("keeps a bubble's slow web search out of the main thread's inbox", async () => {

@@ -34,6 +34,8 @@ export interface BubbleToolsOptions {
   usageStats?: UsageStatsStore | null
   /** Longest image edge for the `visual_analyze` a bubble rebuilds on its brain. */
   imageMaxDimension?: number
+  /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
+  codeHardTimeoutMs?: number
 }
 
 function resolveBubbleModelConfig(
@@ -68,6 +70,7 @@ export function startBubbleMiniLoop(
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
     imageMaxDimension?: number
+    codeHardTimeoutMs?: number
   },
 ): void {
   if (!bubble.brain) {
@@ -87,6 +90,7 @@ export function startBubbleMiniLoop(
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
     imageMaxDimension: options.imageMaxDimension,
+    codeHardTimeoutMs: options.codeHardTimeoutMs,
   })
   bubble.promise = miniLoop.run()
 }
@@ -114,6 +118,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     workspaceRoot,
     usageStats,
     imageMaxDimension,
+    codeHardTimeoutMs,
   } = options
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
 
@@ -303,6 +308,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             workspaceRoot,
             usageStats,
             imageMaxDimension,
+            codeHardTimeoutMs,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -456,6 +462,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         workspaceRoot,
         usageStats,
         imageMaxDimension,
+        codeHardTimeoutMs,
       })
 
       const contextDesc = freshStart

@@ -148,7 +148,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `AGENT__INBOX_POLL_INTERVAL` | `2.0` | inbox 轮询间隔 |
 | `AGENT__TICK` | `true` | 是否启用无外部消息时的自主 tick |
 | `AGENT__PASSIVE_MODE` | `false` | 是否启用 Passive 模式；启用后首次启动和重启都保持休息，启动通知静默保留到下一次真实唤醒，不再按空闲超时自唤醒 |
-| `AGENT__CODE_HARD_TIMEOUT` | `300` | 代码执行工具硬超时秒数 |
+| `AGENT__CODE_HARD_TIMEOUT` | `300` | 代码执行工具硬超时秒数；主线与 Bubble 的代码作业都适用，修改后重启生效 |
 | `COWORKER_PYTHON` | 空（自动查找） | `execute_code` 的 Python 任务与本地嵌入共用的 Python 解释器路径。留空时依次查找工作区根目录下的项目 `.venv`（Windows 为 `.venv\Scripts\python.exe`，其他平台为 `.venv/bin/python`）、容器镜像的 `/opt/venv/bin/python`，最后回退到 `PATH` 上的 `python`（Windows）或 `python3` |
 | `AGENT__IMAGE_MAX_DIMENSION` | `960` | 图片发送给模型前的最大长边像素，超出则等比缩放 |
 | `AGENT__MESSAGE_TIME_PREFIX` | `true` | 是否给发往模型的用户消息添加本地时间前缀 |

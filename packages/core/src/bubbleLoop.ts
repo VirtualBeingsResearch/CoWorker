@@ -157,6 +157,12 @@ export interface BubbleMiniLoopOptions {
    * limit has to be passed again or the configured one is lost.
    */
   imageMaxDimension?: number
+  /**
+   * Hard timeout of the bubble's code jobs: the main thread's
+   * `AGENT__CODE_HARD_TIMEOUT`. The bubble has a job runner of its own, so the
+   * configured limit has to be passed again or the runner keeps its default.
+   */
+  codeHardTimeoutMs?: number
 }
 
 /**
@@ -181,6 +187,7 @@ export class BubbleMiniLoop {
   protected readonly workspaceRoot?: string
   protected readonly usageStats: UsageStatsStore | null
   protected readonly imageMaxDimension?: number
+  protected readonly codeHardTimeoutMs: number | undefined
 
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
@@ -210,6 +217,7 @@ export class BubbleMiniLoop {
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
     this.imageMaxDimension = options.imageMaxDimension
+    this.codeHardTimeoutMs = options.codeHardTimeoutMs
   }
 
   protected toolIntercepts(): Record<string, string> {
@@ -369,7 +377,10 @@ export class BubbleMiniLoop {
       }
     }
 
-    const jobRunner = new CodeJobRunner({ pythonCwd: this.workspaceRoot })
+    const jobRunner = new CodeJobRunner({
+      hardTimeoutMs: this.codeHardTimeoutMs,
+      pythonCwd: this.workspaceRoot,
+    })
     this.jobRunner = jobRunner
     const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
     const bubbleVisionTools = this.tools.get('visual_analyze')

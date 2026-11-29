@@ -1123,6 +1123,8 @@ export async function createRuntimeFromConfig(
           defaultThinking: () => liveBubbleThinking,
           usageStats,
           imageMaxDimension,
+          // A bubble runs code jobs in a runner of its own, bound like the main thread's.
+          codeHardTimeoutMs: codeRunner.hardTimeoutMs,
         })
       : []),
   ]) {
@@ -1159,6 +1161,7 @@ export async function createRuntimeFromConfig(
     workspaceRoot,
     usageStats,
     imageMaxDimension,
+    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
   })
   runtime.setSubconscious(subconscious)
 

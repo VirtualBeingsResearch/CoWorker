@@ -165,7 +165,7 @@ as codes.
 | `AGENT__INBOX_POLL_INTERVAL` | `2.0` | Inbox polling interval |
 | `AGENT__TICK` | `true` | Whether autonomous ticks run when no external message is present |
 | `AGENT__PASSIVE_MODE` | `false` | Enable Passive mode. On first startup and restart, the main loop remains at rest and retains startup notices silently until the next real wakeup; idle timeouts do not wake it |
-| `AGENT__CODE_HARD_TIMEOUT` | `300` | Hard timeout in seconds for the code execution tool |
+| `AGENT__CODE_HARD_TIMEOUT` | `300` | Hard timeout in seconds for the code execution tool; it bounds the code jobs of the main line and of bubbles alike, and takes effect after a restart |
 | `COWORKER_PYTHON` | Unset (auto-detected) | Python interpreter shared by `execute_code` Python jobs and local embeddings. When unset, Coworker tries the project `.venv` under the workspace root (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere), then the container image's `/opt/venv/bin/python`, and finally `python` (Windows) or `python3` from the `PATH` |
 | `AGENT__IMAGE_MAX_DIMENSION` | `960` | Maximum image dimension in pixels before sending it to a model; larger images are scaled proportionally |
 | `AGENT__MESSAGE_TIME_PREFIX` | `true` | Whether to prefix user messages sent to the model with local time |
