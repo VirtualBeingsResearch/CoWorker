@@ -8,15 +8,17 @@ import {
   Brain,
   BubbleMiniLoop,
   BubbleStore,
+  CodeJobRunner,
   configureLogging,
+  createCodeTools,
+  createSystemTools,
+  createVisionTools,
   InboxWatcher,
   MockLLMProvider,
   resetLogging,
   ShortTermMemory,
   ToolRegistry,
   UsageStatsStore,
-  createSystemTools,
-  createVisionTools,
   tr,
   type AgentState,
   type Bubble,
@@ -247,6 +249,70 @@ describe('bubble tool scope', () => {
       width: 480,
       height: 120,
     })
+  })
+
+  it("keeps a bubble's code jobs out of the main thread's inbox and lets it block for a result", async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const toolResults: string[] = []
+    let turn = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        turn += 1
+        for (const message of req.messages) {
+          if (message.role === 'tool') toolResults.push(String(message.content))
+        }
+        if (turn > 1) return toolResponse(toolCall('c3', 'bubble_done', { result: 'ok' }))
+        return toolResponse(
+          // Longer than the quick wait, so only `block` brings the result back here.
+          toolCall('c1', 'execute_code', {
+            code: "setTimeout(() => console.log('late output'), 2600)",
+            timeout_seconds: 20,
+            block: true,
+          }),
+          toolCall('c2', 'execute_code', {
+            code: "setTimeout(() => console.log('never'), 30000)",
+            timeout_seconds: 20,
+          }),
+        )
+      }),
+    )
+    const inbox = new InboxWatcher()
+    // The main thread's code tools report to its inbox; the bubble builds its own.
+    const registry = new ToolRegistry()
+    const root = os.tmpdir()
+    for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox })) {
+      registry.register(tool)
+    }
+    const bubble = newBubble('run two jobs', 1)
+    bubble.brain = brain.cloneForBubble()
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: inbox,
+      logsDir: root,
+      workspaceRoot: root,
+    }).run()
+    // The second job is killed as the bubble ends; let its process close and a late notice land.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    expect(bubble.status).toBe('done')
+    // `block=true` waited past the quick wait and returned the output to the bubble itself.
+    expect(JSON.parse(toolResults[0]!)).toMatchObject({ status: 'done', stdout: 'late output\n' })
+    const runningId = /job_id=([0-9a-f]{8})/.exec(toolResults[1]!)?.[1]
+    expect(toolResults[1]).toBe(
+      tr('tool_result.code.running_no_notify', {
+        id: runningId,
+        timeout: 20,
+        cwd: path.resolve(root),
+        environment: `node=${process.execPath}`,
+      }),
+    )
+    // The main thread hears about the bubble, never about the jobs it started.
+    expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
   })
 
   it('counts the critical skills of a mounted palace as automatic loads', async () => {

@@ -258,11 +258,26 @@ export class CodeJobRunner {
     return this.snapshot(id)
   }
 
-  /** Resolves when the job has finished, immediately so when it already has. */
-  whenDone(id: string): Promise<CodeJobSnapshot | null> {
+  /**
+   * Resolves when the job has finished, immediately so when it already has; a
+   * running job resolves early, as still running, when `signal` aborts.
+   */
+  whenDone(id: string, signal?: AbortSignal): Promise<CodeJobSnapshot | null> {
     const job = this.jobs.get(id)
     if (!job) return Promise.resolve(null)
-    return job.donePromise.then(() => this.snapshot(id))
+    if (job.status !== 'running') return job.donePromise.then(() => this.snapshot(id))
+    if (signal?.aborted) return Promise.resolve(this.snapshot(id))
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener('abort', finish)
+        resolve(this.snapshot(id))
+      }
+      signal?.addEventListener('abort', finish, { once: true })
+      void job.donePromise.then(finish)
+    })
   }
 
   isFinished(id: string): boolean {
@@ -349,6 +364,11 @@ export interface CodeToolsOptions {
   inbox?: InboxWatcher | null
   /** How long `execute_code` waits for a quick job before handing back a job id. */
   quickWaitMs?: number
+  /**
+   * Lets `block=true` wait for the job to end instead. Offered to bubbles,
+   * which have no inbox to report a late result; the main loop ignores `block`.
+   */
+  allowBlock?: boolean
 }
 
 function environmentTag(language: CodeLanguage, python: string): string {
@@ -375,7 +395,10 @@ function outputPageLimit(value: unknown): number {
  * A job that finishes within the quick wait returns its snapshot as JSON, with
  * `stdout`/`stderr` cut to `output_limit` characters of combined output and a
  * `notice` telling how to read on. Longer jobs return a job id and, when an
- * `inbox` is wired in, report their completion as a `code_job` event.
+ * `inbox` is wired in, report their completion as a `code_job` event. With
+ * `allowBlock` a call passing `block=true` waits for the job instead, as Python's
+ * bubble scope does: a bubble has no inbox, so a late result could only be
+ * polled for.
  */
 export function createCodeTools(
   runner: CodeJobRunner,
@@ -384,6 +407,7 @@ export function createCodeTools(
 ): Tool[] {
   const inbox = options.inbox ?? null
   const quickWaitMs = options.quickWaitMs ?? QUICK_WAIT_MS
+  const allowBlock = options.allowBlock ?? false
   const baseCwd = path.resolve(defaultCwd ?? process.cwd())
   /** Jobs whose completion notice is waiting in the inbox, mapped to the event id. */
   const delivered = new Map<string, string>()
@@ -459,6 +483,11 @@ export function createCodeTools(
           timeout_seconds: { type: 'number' },
           cwd: { type: 'string' },
           output_limit: { type: 'integer', default: PAGE_CHAR_LIMIT },
+          block: {
+            type: 'boolean',
+            description:
+              'Wait for the job to end instead of returning a job id after the quick wait. Only takes effect in a bubble; the main thread ignores it.',
+          },
         },
         required: ['code'],
       },
@@ -481,7 +510,11 @@ export function createCodeTools(
       const limit = outputLimit(args)
 
       const id = runner.start({ language, code, cwd, timeoutMs })
-      const snapshot = await runner.waitFor(id, quickWaitMs, ctx.signal)
+      // `block` waits for the job to end on its own; the job's timeout bounds the wait.
+      const block = allowBlock && args['block'] === true
+      const snapshot = block
+        ? await runner.whenDone(id, ctx.signal)
+        : await runner.waitFor(id, quickWaitMs, ctx.signal)
       if (!snapshot) throw new Error(tr('tool_result.code.missing', { id }))
 
       if (snapshot.status === 'running') {
@@ -564,7 +597,11 @@ export function createCodeTools(
       }
 
       const statusLine = `[${snapshot.status}] elapsed=${runner.elapsedSeconds(id).toFixed(1)}s  job_id=${id}\n`
-      const pollHint = snapshot.status === 'running' ? `${tr('tool_result.code.poll_hint')}\n` : ''
+      // Without an inbox no completion notice ever arrives, so polling is the only way.
+      const pollHint =
+        snapshot.status === 'running'
+          ? `${tr(inbox ? 'tool_result.code.poll_hint' : 'tool_result.code.poll_hint_no_notify')}\n`
+          : ''
       return (
         statusLine +
         pollHint +

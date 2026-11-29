@@ -397,9 +397,13 @@ export class BubbleMiniLoop {
         BUBBLE_SCOPED_SYSTEM_TOOLS.has(tool.definition.name) &&
         this.tools.get(tool.definition.name) !== undefined,
     )
+    // A bubble has no inbox of its own, as Python's `ToolScope(inbox=None)`:
+    // wired to the main thread's, a late job would report there, to a thread
+    // that never started it and cannot look the job up. The bubble polls its
+    // own job store instead, or waits with `block=true`.
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
-      ...createCodeTools(jobRunner, this.workspaceRoot, { inbox: this.inboxWatcher }),
+      ...createCodeTools(jobRunner, this.workspaceRoot, { allowBlock: true }),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
       ...scopedSystemTools,

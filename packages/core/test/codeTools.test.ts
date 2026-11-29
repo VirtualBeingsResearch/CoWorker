@@ -61,11 +61,13 @@ function makeTools(
     cwd?: string
     /** Short only for jobs that must outlive the quick wait. */
     quickWaitMs?: number
+    allowBlock?: boolean
   } = {},
 ) {
   const [executeCode, getCodeResult, killCodeJob] = createCodeTools(runner, options.cwd, {
     inbox: options.inbox ?? null,
     quickWaitMs: options.quickWaitMs ?? 8_000,
+    allowBlock: options.allowBlock,
   })
   return {
     executeCode: withDefaultContext(executeCode!),
@@ -467,7 +469,110 @@ describe('code tools keep their schema contract (T3)', () => {
       'timeout_seconds',
       'cwd',
       'output_limit',
+      'block',
     ])
     expect(definition.parameters['required']).toEqual(['code'])
+  })
+
+  it('describes block in the active language through the tool_schema catalog', () => {
+    const registry = new ToolRegistry()
+    for (const tool of createCodeTools(makeRunner())) registry.register(tool)
+    const description = (locale: 'zh-CN' | 'en'): string | undefined =>
+      withLocale(locale, () => {
+        const definition = registry.definitions().find((d) => d.name === 'execute_code')!
+        return (definition.parameters['properties'] as Record<string, { description?: string }>)[
+          'block'
+        ]?.description
+      })
+
+    expect(description('zh-CN')).toBe(tr('tool_schema.parameter.execute_code.block'))
+    expect(description('en')).toBe(
+      withLocale('en', () => tr('tool_schema.parameter.execute_code.block')),
+    )
+    expect(description('en')).not.toBe(description('zh-CN'))
+  })
+})
+
+describe('execute_code block (bubble scope)', () => {
+  it('waits for a long job and returns its result inline when block is allowed', async () => {
+    const { executeCode } = makeTools(makeRunner(), { quickWaitMs: 300, allowBlock: true })
+    const out = await executeCode.execute({ language: 'node', code: LONG_JOB, block: true })
+    const snap = JSON.parse(text(out)) as { status: string; stdout: string }
+    // Without the wait the job had come back as running after 300 ms.
+    expect(snap).toMatchObject({ status: 'done', exit_code: 0 })
+    expect(snap.stdout.trim()).toBe('late output')
+    expect(isError(out)).toBe(false)
+  })
+
+  it('ignores block on the main thread, which has an inbox for the late result', async () => {
+    const runner = makeRunner()
+    const inbox = new InboxWatcher()
+    const { executeCode } = makeTools(runner, { inbox, quickWaitMs: 300 })
+
+    const started = text(
+      await executeCode.execute({ language: 'node', code: LONG_JOB, block: true }),
+    )
+    const id = jobId(started)
+    expect(started).toBe(
+      tr('tool_result.code.running', {
+        id,
+        timeout: runner.hardTimeoutMs / 1000,
+        cwd: process.cwd(),
+        environment: `node=${process.execPath}`,
+      }),
+    )
+    await runner.whenDone(id)
+    expect(inbox.getPending()).toHaveLength(1)
+  })
+
+  it('returns a blocked job that hits its timeout as an error with its output', async () => {
+    const { executeCode } = makeTools(makeRunner({ hardTimeoutMs: 1_200 }), {
+      allowBlock: true,
+    })
+    const out = await executeCode.execute({
+      language: 'node',
+      code: "console.log('started'); " + SLOW_CODE,
+      block: true,
+    })
+    expect(isError(out)).toBe(true)
+    const snap = JSON.parse(text(out)) as { status: string; stdout: string }
+    expect(snap.status).toBe('timed_out')
+    expect(snap.stdout).toContain('started')
+  })
+
+  it('stops waiting when the call is cancelled and leaves the job to the caller', async () => {
+    const runner = makeRunner()
+    const start = vi.spyOn(runner, 'start')
+    const { executeCode } = makeTools(runner, { allowBlock: true })
+    const controller = new AbortController()
+    const waiting = executeCode.execute(
+      { language: 'node', code: "console.log('started'); " + SLOW_CODE, block: true },
+      { signal: controller.signal },
+    )
+    const id = start.mock.results[0]!.value
+    // The job is running once its first line is out, so the wait is really in progress.
+    await vi.waitFor(() => expect(runner.snapshot(id)?.stdout).toContain('started'))
+
+    controller.abort()
+    // Still running: the wait ended, the job did not.
+    expect(jobId(text(await waiting))).toBe(id)
+    expect(runner.snapshot(id)?.status).toBe('running')
+  })
+
+  it('tells a caller without an inbox to poll, not to wait for a notice', async () => {
+    const runner = makeRunner()
+    const { executeCode, getCodeResult } = makeTools(runner, { quickWaitMs: 300 })
+    const id = jobId(text(await executeCode.execute({ language: 'node', code: SLOW_CODE })))
+
+    const polled = text(await getCodeResult.execute({ job_id: id }))
+    expect(polled).toContain(tr('tool_result.code.poll_hint_no_notify'))
+    expect(polled).not.toContain(tr('tool_result.code.poll_hint'))
+
+    // The hint is catalog text, so the English caller reads it in English.
+    const english = withLocale('en', () => tr('tool_result.code.poll_hint_no_notify'))
+    expect(english).not.toBe(tr('tool_result.code.poll_hint_no_notify'))
+    expect(text(await withLocale('en', () => getCodeResult.execute({ job_id: id })))).toContain(
+      english,
+    )
   })
 })
