@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-11-29
+
+- docs(release): finalize v0.4.9 changelog (#263)
+- feat(memory): warn the model when the irreducible context exceeds budget bands (#265)
+- fix(channels): keep placeholders and reply reminders moving (#266)
+- feat(brain): switch back to the primary model after a fallback (#267)
+- fix(openai): preserve history context and omit fabricated reasoning IDs (#269)
+
 ## 0.4.9 - 2026-10-29
 
 - docs(release): finalize v0.4.8 changelog (#259)

@@ -1,6 +1,6 @@
 [project]
 name = "coworker"
-version = "0.4.9"
+version = "0.5.0"
 description = "Container and optional local Chroma/embedding runtime dependencies for CoWorker"
 readme = "README.md"
 license = "MIT"
