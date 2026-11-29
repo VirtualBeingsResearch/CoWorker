@@ -4,9 +4,11 @@ import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
 import { DEFAULT_IMAGE_MAX_DIMENSION, resizeImage } from './imageResize.js'
-import type { Tool } from './registry.js'
+import type { Tool, ToolContext } from './registry.js'
 
 const GET_CONTENT_MAX_CHARS = 3000
+/** Owner of a session opened by the main loop, which names no owner in its calls. */
+const MAIN_THREAD = 'main'
 
 export interface BrowserLocator {
   click(options?: { timeout?: number }): Promise<void>
@@ -53,6 +55,8 @@ export interface BrowserDriver {
 
 export interface BrowserSession {
   session_id: string
+  /** Thread that opened the session and alone may use it: the main loop or a bubble. */
+  owner: string
   url: string
   created_at: number
   screenshot_count: number
@@ -152,6 +156,8 @@ export class BrowserSessionStore {
 
   async open(options: {
     url: string
+    /** Thread the session belongs to; the main loop when omitted. */
+    owner?: string
     headless?: boolean
     viewportWidth?: number
     viewportHeight?: number
@@ -166,6 +172,7 @@ export class BrowserSessionStore {
     const sessionId = randomBytes(4).toString('hex')
     const session: BrowserSession = {
       session_id: sessionId,
+      owner: options.owner ?? MAIN_THREAD,
       url: options.url,
       created_at: Date.now(),
       screenshot_count: 0,
@@ -279,12 +286,30 @@ export interface BrowserToolsOptions {
 
 /**
  * Create the 7 browser_* automation tools aligned with Python `src/coworker/tools/browser_tools.py`.
+ * A session belongs to the thread that opened it (`ToolContext.owner`): the
+ * tools refuse another thread's session and list only the caller's own.
  */
 export function createBrowserTools(
   store: BrowserSessionStore,
   options: BrowserToolsOptions = {},
 ): Tool[] {
   const imageMaxDimension = options.imageMaxDimension ?? DEFAULT_IMAGE_MAX_DIMENSION
+
+  /** The thread a call runs for: the main loop names no owner, a bubble names itself. */
+  const ownerOf = (ctx: ToolContext): string => ctx.owner ?? MAIN_THREAD
+  /**
+   * The session a call names when the calling thread opened it, `undefined`
+   * when there is none. A bubble inherits the main thread's session ids with
+   * its context; another thread's session is refused here, so a bubble can
+   * neither drive nor close its pages.
+   */
+  const ownSession = (sessionId: string, ctx: ToolContext): BrowserSession | undefined => {
+    const session = store.get(sessionId)
+    if (session && session.owner !== ownerOf(ctx)) {
+      throw new Error(tr('tool_result.browser.foreign_session', { id: sessionId }))
+    }
+    return session
+  }
 
   const browserOpenTool: Tool = {
     definition: {
@@ -335,11 +360,12 @@ export function createBrowserTools(
         required: ['url'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const url = String(args['url'] ?? '').trim()
       if (!url) throw new Error('url is required')
       const { session, title } = await store.open({
         url,
+        owner: ownerOf(ctx),
         headless: typeof args['headless'] === 'boolean' ? args['headless'] : true,
         viewportWidth: typeof args['viewport_width'] === 'number' ? args['viewport_width'] : 1280,
         viewportHeight: typeof args['viewport_height'] === 'number' ? args['viewport_height'] : 720,
@@ -377,9 +403,9 @@ export function createBrowserTools(
         required: ['session_id'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const sessionId = String(args['session_id'] ?? '')
-      const session = store.get(sessionId)
+      const session = ownSession(sessionId, ctx)
       if (!session || !session.page) {
         throw new Error(`Session ${sessionId} not found`)
       }
@@ -435,9 +461,9 @@ export function createBrowserTools(
         required: ['session_id', 'action'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const sessionId = String(args['session_id'] ?? '')
-      const session = store.get(sessionId)
+      const session = ownSession(sessionId, ctx)
       if (!session || !session.page) {
         throw new Error(`Session ${sessionId} not found`)
       }
@@ -518,9 +544,9 @@ export function createBrowserTools(
         required: ['session_id'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const sessionId = String(args['session_id'] ?? '')
-      const session = store.get(sessionId)
+      const session = ownSession(sessionId, ctx)
       if (!session || !session.page) {
         throw new Error(`Session ${sessionId} not found`)
       }
@@ -560,9 +586,9 @@ export function createBrowserTools(
         required: ['session_id'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const sessionId = String(args['session_id'] ?? '')
-      const session = store.get(sessionId)
+      const session = ownSession(sessionId, ctx)
       if (!session) {
         throw new Error(`Session ${sessionId} not found`)
       }
@@ -605,9 +631,9 @@ export function createBrowserTools(
         required: ['session_id'],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const sessionId = String(args['session_id'] ?? '')
-      const session = store.get(sessionId)
+      const session = ownSession(sessionId, ctx)
       if (!session || !session.page) {
         throw new Error(`Session ${sessionId} not found`)
       }
@@ -646,8 +672,9 @@ export function createBrowserTools(
       description: '列出当前所有活跃的浏览器 session 及其 URL',
       parameters: { type: 'object', properties: {} },
     },
-    async execute() {
-      const sessions = store.all()
+    async execute(_args, ctx) {
+      // Only the calling thread's sessions: another thread's are not its business.
+      const sessions = store.all().filter((session) => session.owner === ownerOf(ctx))
       if (sessions.length === 0) {
         return tr('tool_result.browser.none')
       }

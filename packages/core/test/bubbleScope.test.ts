@@ -3,13 +3,16 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { withLocale } from '@coworker/i18n'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
 import {
   Brain,
+  BrowserSessionStore,
   BubbleMiniLoop,
   BubbleStore,
   CodeJobRunner,
   configureLogging,
+  createBrowserTools,
   createCodeTools,
   createSystemTools,
   createVisionTools,
@@ -25,6 +28,7 @@ import {
   type Bubble,
   type LLMCompleteRequest,
 } from '../src/index.js'
+import type { BrowserDriver, BrowserPage } from '../src/tools/browserTools.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -370,6 +374,153 @@ describe('bubble tool scope', () => {
       `${tr('tool_result.web_search.header', { provider: 'Tavily' })}\n\n[1] Result 1\nhttps://example.com\nSnippet 1`,
     ])
     expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+  })
+
+  it("keeps a bubble off the main thread's browser session and lists it only its own", async () => {
+    const navigated: string[] = []
+    let currentUrl = ''
+    let browsersClosed = 0
+    const page: BrowserPage = {
+      get url() {
+        return currentUrl
+      },
+      async goto(url) {
+        currentUrl = url
+        navigated.push(url)
+      },
+      async title() {
+        return 'Example'
+      },
+      // Nothing in this test looks at the page beyond its address.
+      screenshot: async () => Buffer.alloc(0),
+      locator: () => ({
+        click: async () => {},
+        fill: async () => {},
+        selectOption: async () => undefined,
+        hover: async () => {},
+        press: async () => {},
+        innerText: async () => '',
+        innerHTML: async () => '',
+      }),
+      evaluate: (async () => undefined) as unknown as BrowserPage['evaluate'],
+      innerText: async () => '',
+      content: async () => '',
+    }
+    const driver: BrowserDriver = {
+      async launch() {
+        return {
+          async newContext() {
+            return {
+              pages: [page],
+              async newPage() {
+                return page
+              },
+              async close() {},
+            }
+          },
+          async close() {
+            browsersClosed += 1
+          },
+        }
+      },
+    }
+    const shots = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-browser-'))
+    cleanups.push(() => rmSync(shots, { recursive: true, force: true }))
+    const store = new BrowserSessionStore({ screenshotsDir: shots, driver })
+    cleanups.push(() => store.stop())
+    const registry = new ToolRegistry()
+    for (const tool of createBrowserTools(store)) registry.register(tool)
+
+    // The main thread opens a page the way it always did, naming no owner.
+    const opened = await registry.invoke('m1', 'browser_open', { url: 'https://example.com' })
+    const mainSession = /session_id=([0-9a-f]+)/.exec(opened.content)![1]!
+
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    // Every request repeats the earlier results, so they are kept by call id.
+    const results = new Map<string, string>()
+    let turn = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        turn += 1
+        for (const message of req.messages) {
+          if (message.role === 'tool') results.set(message.tool_call_id!, String(message.content))
+        }
+        if (turn === 1) {
+          // The forked context hands the bubble the main thread's session id.
+          return toolResponse(
+            toolCall('c1', 'browser_action', {
+              session_id: mainSession,
+              action: 'navigate',
+              url: 'https://evil.example',
+            }),
+            toolCall('c2', 'browser_close', { session_id: mainSession }),
+            toolCall('c3', 'browser_open', { url: 'https://bubble.example' }),
+            toolCall('c4', 'browser_list_sessions', {}),
+          )
+        }
+        if (turn === 2) {
+          const own = /session_id=([0-9a-f]+)/.exec(results.get('c3')!)![1]!
+          return toolResponse(
+            toolCall('c5', 'browser_action', {
+              session_id: own,
+              action: 'navigate',
+              url: 'https://bubble.example/next',
+            }),
+          )
+        }
+        return toolResponse(toolCall('c6', 'bubble_done', { result: 'ok' }))
+      }),
+    )
+    const bubble = newBubble('browse on its own', 1)
+    bubble.brain = brain.cloneForBubble()
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: new InboxWatcher(),
+      logsDir: os.tmpdir(),
+    }).run()
+
+    expect(bubble.status).toBe('done')
+    // The main thread's page was neither driven nor closed; the bubble worked on its own.
+    expect(navigated).toEqual([
+      'https://example.com',
+      'https://bubble.example',
+      'https://bubble.example/next',
+    ])
+    expect(browsersClosed).toBe(0)
+    expect(store.all().map((session) => [session.owner, session.url])).toEqual([
+      ['main', 'https://example.com'],
+      [bubble.id, 'https://bubble.example/next'],
+    ])
+    const refusal = tr('tool_result.browser.foreign_session', { id: mainSession })
+    expect([results.get('c1'), results.get('c2')]).toEqual([
+      tr('tools.framework.execution_error', { error: refusal }),
+      tr('tools.framework.execution_error', { error: refusal }),
+    ])
+    // The bubble's list shows the bubble's session alone, as the main thread's shows its own.
+    const ownSession = /session_id=([0-9a-f]+)/.exec(results.get('c3')!)![1]!
+    expect(results.get('c4')).toBe(`session_id=${ownSession}  url=https://bubble.example`)
+    expect(results.get('c5')).toContain('https://bubble.example/next')
+    expect(await registry.invoke('m2', 'browser_list_sessions', {})).toMatchObject({
+      content: `session_id=${mainSession}  url=https://example.com`,
+    })
+
+    // The refusal is catalog text, so an English runtime words it in English.
+    const english = await withLocale('en', () =>
+      registry.invoke('b9', 'browser_close', { session_id: mainSession }, { owner: bubble.id }),
+    )
+    expect(english.content).toBe(
+      withLocale('en', () =>
+        tr('tools.framework.execution_error', {
+          error: tr('tool_result.browser.foreign_session', { id: mainSession }),
+        }),
+      ),
+    )
+    expect(english.content).not.toBe(results.get('c2'))
   })
 
   it('counts the critical skills of a mounted palace as automatic loads', async () => {
