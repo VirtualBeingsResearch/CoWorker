@@ -5,6 +5,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { TimelineMessage } from "../lib/bridgeLogic";
+import { terminalText } from "../lib/terminalText";
 import { useI18n } from "../i18n";
 import { readDesktopImagePreview } from "../tauri";
 
@@ -153,7 +154,7 @@ export function ToolResultDisclosure({ result }: { result: TimelineMessage }) {
         <span className="messageToolResultLabel">{result.author_label}</span>
         {!expanded && <span className="messageToolResultHint">{t("common.clickToExpand")}</span>}
       </button>
-      {expanded && <MessageText text={result.text} />}
+      {expanded && <MessageText text={terminalText(result.text)} />}
     </div>
   );
 }
