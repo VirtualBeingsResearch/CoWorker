@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0 - Unreleased
+
+- docs(release): finalize v0.5.0 changelog (#273)
+- feat(runtime): move Coworker from Python to TypeScript (#271)
+
 ## 0.5.0 - 2026-11-29
 
 - docs(release): finalize v0.4.9 changelog (#263)
