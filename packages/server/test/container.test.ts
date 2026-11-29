@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const DOCKERFILE = path.join(ROOT, 'Dockerfile')
@@ -21,8 +21,23 @@ const COMPOSE_FILE = path.join(ROOT, 'docker-compose.yaml')
 const ENTRYPOINT = path.join(ROOT, 'scripts/container-entrypoint.sh')
 const PYPROJECT = path.join(ROOT, 'pyproject.toml')
 
+/**
+ * The environment the entrypoint runs with: the ambient one without any
+ * `COWORKER_*` setting. A release image, a Dev Container or a shell may carry
+ * settings such as `COWORKER_BUNDLED_REPOSITORY_URL`, and the script would then
+ * take the path they select instead of the one under test.
+ */
+function entrypointEnv(settings: Record<string, string | undefined>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!name.startsWith('COWORKER_')) env[name] = value
+  }
+  return { ...env, ...settings }
+}
+
 const tmpDirs: string[] = []
 afterEach(() => {
+  vi.unstubAllEnvs()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   }
@@ -210,14 +225,13 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
       ENTRYPOINT,
       ['/bin/sh', '-c', 'printf "%s" "$PWD" > "$COWORKER_TEST_OUTPUT"'],
       {
-        env: {
-          ...process.env,
+        env: entrypointEnv({
           COWORKER_WORKSPACE_PATH: workspace,
           COWORKER_STATE_PATH: state,
           COWORKER_TEST_OUTPUT: output,
           COWORKER_REPOSITORY_BUNDLE: bundle,
           COWORKER_IMAGE_REVISION_FILE: revFile,
-        },
+        }),
         encoding: 'utf8',
       },
     )
@@ -306,11 +320,14 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
     mkdirSync(path.join(workspace, 'packages/server/dist'), { recursive: true })
     writeFileSync(path.join(workspace, 'packages/server/dist/cli.js'), 'built\n', 'utf8')
 
+    // The ambient environment of an image built for another repository. The
+    // entrypoint must not see it: only the settings passed below reach it.
+    vi.stubEnv('COWORKER_BUNDLED_REPOSITORY_URL', 'https://example.invalid/CoWorker.git')
+
     const run = () =>
       spawnSync(ENTRYPOINT, ['/bin/sh', '-c', 'true'], {
         encoding: 'utf8',
-        env: {
-          ...process.env,
+        env: entrypointEnv({
           PATH: stubDir + path.delimiter + (process.env['PATH'] ?? ''),
           STUB_PNPM_LOG: pnpmLog,
           // The workspace is no repository yet, so Git is configured through the
@@ -324,7 +341,7 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
           COWORKER_BUNDLED_REPOSITORY_PATH: bundle,
           COWORKER_IMAGE_REVISION_FILE: revisionFile,
           COWORKER_IMAGE_BRANCH_FILE: branchFile,
-        },
+        }),
       })
     const builds = () =>
       existsSync(pnpmLog)
@@ -387,15 +404,14 @@ describe.skipIf(process.platform === 'win32')('container-entrypoint.sh execution
 
     const res = spawnSync(ENTRYPOINT, ['/bin/sh', '-c', 'echo STARTED'], {
       encoding: 'utf8',
-      env: {
-        ...process.env,
+      env: entrypointEnv({
         PATH: stubDir + path.delimiter + (process.env['PATH'] ?? ''),
         COWORKER_WORKSPACE_PATH: workspace,
         COWORKER_STATE_PATH: state,
         COWORKER_BUNDLED_REPOSITORY_PATH: bundle,
         COWORKER_IMAGE_REVISION_FILE: revisionFile,
         COWORKER_IMAGE_BRANCH_FILE: branchFile,
-      },
+      }),
     })
     expect(res.status).not.toBe(0)
     expect(res.stdout).not.toContain('STARTED')
