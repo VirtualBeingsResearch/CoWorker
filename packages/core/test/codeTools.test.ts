@@ -390,6 +390,13 @@ describe('execute_code working directory (T3)', () => {
   })
 })
 
+// Whether an interpreter the runner finds on this machine really starts.
+const hasPython =
+  spawnSync(new CodeJobRunner({ pythonCwd: os.tmpdir() }).python, ['--version'], {
+    stdio: 'ignore',
+    timeout: 10_000,
+  }).status === 0
+
 describe('execute_code output chunks (T3)', () => {
   it('keeps a character whole that arrives split across two chunks', async () => {
     const runner = makeRunner()
@@ -405,13 +412,6 @@ describe('execute_code output chunks (T3)', () => {
 })
 
 describe('execute_code Python interpreter (T3)', () => {
-  // Whether an interpreter the runner finds on this machine really starts.
-  const hasPython =
-    spawnSync(new CodeJobRunner({ pythonCwd: os.tmpdir() }).python, ['--version'], {
-      stdio: 'ignore',
-      timeout: 10_000,
-    }).status === 0
-
   it('resolves the interpreter from COWORKER_PYTHON, then the venv of the runner root', () => {
     const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-python-'))
     dirs.push(workspace)
@@ -485,6 +485,64 @@ describe('execute_code Python interpreter (T3)', () => {
     ) as { stdout: string; stderr: string }
     expect(snap.stdout.trim()).toBe('你好')
     expect(snap.stderr.trim()).toBe('错误')
+  })
+})
+
+describe.skipIf(process.platform !== 'win32')('execute_code shell jobs on Windows (T3)', () => {
+  /** The trimmed, non-empty lines a shell command wrote to stdout. */
+  async function shellLines(runner: CodeJobRunner, code: string, cwd?: string): Promise<string[]> {
+    const snapshot = await runner.whenDone(runner.start({ language: 'shell', code, cwd }))
+    return (snapshot?.stdout ?? '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+  }
+
+  it('reads what cmd writes as UTF-8 instead of the system code page', async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-shell-'))
+    dirs.push(workspace)
+    writeFileSync(path.join(workspace, '中文.txt'), '')
+    const runner = makeRunner()
+    expect(await shellLines(runner, 'echo 你好')).toEqual(['你好'])
+    expect(await shellLines(runner, 'dir /b', workspace)).toEqual(['中文.txt'])
+  })
+
+  it('keeps what a command means on the way through the UTF-8 shell', async () => {
+    const runner = makeRunner()
+    expect(await shellLines(runner, 'echo "a & b"')).toEqual(['"a & b"'])
+    expect(await shellLines(runner, 'node -e "console.log(6 * 7)"')).toEqual(['42'])
+    expect(await shellLines(runner, 'echo a ^& b')).toEqual(['a & b'])
+    expect(await shellLines(runner, 'echo !PATH!')).toEqual(['!PATH!'])
+    expect(await shellLines(runner, 'echo 100% & echo %%')).toEqual(['100%', '%%'])
+    expect(await shellLines(runner, 'echo first && echo second')).toEqual(['first', 'second'])
+    expect(await shellLines(runner, 'echo hello | findstr ell')).toEqual(['hello'])
+    const exited = await runner.whenDone(runner.start({ language: 'shell', code: 'exit /b 3' }))
+    expect(exited?.exit_code).toBe(3)
+  })
+
+  it.skipIf(!hasPython)('starts Python in UTF-8 mode as well', async () => {
+    // Empty values leave Python with its locale default, as on a machine that
+    // sets neither variable: a Chinese Windows then writes GBK.
+    vi.stubEnv('PYTHONUTF8', '')
+    vi.stubEnv('PYTHONIOENCODING', '')
+    expect(await shellLines(makeRunner(), 'python -c "print(\'你好\')"')).toEqual(['你好'])
+  })
+
+  it('stops a running shell job together with the processes it started', async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-shell-'))
+    dirs.push(workspace)
+    const runner = makeRunner()
+    const id = runner.start({
+      language: 'shell',
+      cwd: workspace,
+      code: "node -e \"setTimeout(() => require('fs').writeFileSync('late.txt', 'x'), 1500)\"",
+    })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(runner.kill(id)).toBe(true)
+    await runner.whenDone(id)
+    // The process inside the shell outlives the kill if the tree was not stopped.
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    expect(existsSync(path.join(workspace, 'late.txt'))).toBe(false)
   })
 })
 

@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -54,6 +54,21 @@ export interface CodeJobRunnerOptions {
 const STDERR_SEPARATOR = '\n[stderr]\n'
 const QUICK_WAIT_MS = 2_000
 
+/**
+ * Makes Python write UTF-8 on its pipes. Left alone it uses the system
+ * encoding there, which is not UTF-8 on a Chinese Windows.
+ */
+const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+
+/**
+ * Environment variable through which a Windows shell command reaches its shell.
+ * The shell that switched the code page must not parse the command itself.
+ */
+const SHELL_COMMAND_ENV = 'COWORKER_SHELL_COMMAND'
+
+/** A Windows environment variable holds at most 32,767 characters. */
+const SHELL_COMMAND_MAX_LENGTH = 30_000
+
 function killProcessTree(pid: number | undefined): void {
   if (!pid) return
   if (process.platform === 'win32') {
@@ -102,6 +117,35 @@ function jobOutput(snapshot: CodeJobSnapshot): string {
 
 function displayOutput(snapshot: CodeJobSnapshot): string {
   return jobOutput(snapshot) || tr('tool_result.code.no_output')
+}
+
+/**
+ * Starts a shell command as `shell: true` would, with Python writing UTF-8.
+ *
+ * On Windows the command's shell starts with its console switched to UTF-8,
+ * so `cmd`, the console tools and PowerShell write UTF-8 instead of the
+ * system code page. The switch only takes effect for shells started after it,
+ * so an outer `cmd` runs `chcp` and then starts the command's own shell. That
+ * shell receives the command through delayed expansion, which keeps the outer
+ * one from parsing quotes, `&` or `|` in it. A job gets a console of its own,
+ * so the switch does not reach the runtime's terminal.
+ */
+function spawnShell(command: string, options: SpawnOptions): ChildProcess {
+  const env = { ...process.env, ...UTF8_ENV }
+  const wrappable =
+    process.platform === 'win32' &&
+    command.length <= SHELL_COMMAND_MAX_LENGTH &&
+    !command.includes('\0')
+  if (!wrappable) {
+    return spawn(command, { ...options, shell: true, env })
+  }
+  const comspec = process.env['ComSpec'] || 'cmd.exe'
+  const script = `chcp 65001 >nul 2>&1 & "${comspec}" /d /s /c "!${SHELL_COMMAND_ENV}!"`
+  return spawn(comspec, ['/d', '/v:on', '/s', '/c', `"${script}"`], {
+    ...options,
+    env: { ...env, [SHELL_COMMAND_ENV]: command },
+    windowsVerbatimArguments: true,
+  })
 }
 
 export class CodeJobRunner {
@@ -158,17 +202,14 @@ export class CodeJobRunner {
     } else if (options.language === 'python') {
       proc = spawn(this.python, ['-c', options.code], {
         cwd: options.cwd,
-        // Left alone Python writes its pipes in the system encoding, which is
-        // not UTF-8 on a Chinese Windows. The embedding sidecar sets the same pair.
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+        env: { ...process.env, ...UTF8_ENV },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: process.platform !== 'win32',
       })
     } else {
-      proc = spawn(options.code, {
+      proc = spawnShell(options.code, {
         cwd: options.cwd,
-        shell: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: process.platform !== 'win32',
