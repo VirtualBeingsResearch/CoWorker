@@ -297,7 +297,7 @@ The interrupted turn does not retry and does not consume a message twice. Bubble
 subconscious background keep running. The paused state survives restarts until you click
 **Resume** in the administration console or call `POST /api/admin/resume`, which clears the flag.
 
-Saving WeCom settings in the admin console immediately enables, disables, or rebuilds the WebSocket connection without restarting Coworker. A reconnect clears reply frames that belong only to the old connection while preserving discovered contacts and recent activity. If WeCom reports that a newer connection has taken over, the runtime waits for the next configuration change instead of competing with that connection.
+Saving WeCom settings in the admin console immediately enables, disables, or rebuilds the WebSocket connection without restarting Coworker. A reconnect clears reply frames that belong only to the old connection while preserving discovered contacts and recent activity. After a dropped connection, a network outage, or a rejected subscription, the runtime keeps reconnecting on its own with exponential backoff (doubling from 1 second up to 30 seconds) for as long as the process runs, with no attempt limit and no restart needed. If WeCom reports that a newer connection has taken over, the runtime instead waits for the next configuration change rather than competing with that connection.
 
 Telegram supports multiple Bots at once, and the administration console hot-adds, removes,
 enables, disables, or rebuilds individual instances. Each instance defaults to

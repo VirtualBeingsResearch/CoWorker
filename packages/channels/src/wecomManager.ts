@@ -105,6 +105,8 @@ export function inferWeComMediaType(
 }
 
 const FRAME_TTL_MS = 10 * 60 * 1000
+/** Longest wait between two reconnect attempts. */
+const WECOM_RECONNECT_MAX_DELAY_MS = 30_000
 const MARKDOWN_MAX_BYTES = 20480
 const INLINE_BASE64_LIMIT = 10 * 1024 * 1024
 const LEGACY_CONTACTS_FILE = 'wecom_contacts.json'
@@ -243,8 +245,6 @@ export interface WeComWsConnectionOptions {
   wsUrl?: string
   heartbeatIntervalMs?: number
   reconnectBaseDelayMs?: number
-  maxReconnectAttempts?: number
-  maxAuthFailureAttempts?: number
   ackTimeoutMs?: number
   createWebSocket?: (url: string) => WeComWebSocketLike
   onAuthenticated?: () => void
@@ -273,8 +273,6 @@ export class WeComWsConnection {
 
   private readonly heartbeatIntervalMs: number
   private readonly reconnectBaseDelayMs: number
-  private readonly maxReconnectAttempts: number
-  private readonly maxAuthFailureAttempts: number
   private readonly ackTimeoutMs: number
   private readonly createWebSocket: (url: string) => WeComWebSocketLike
   private readonly options: WeComWsConnectionOptions
@@ -299,8 +297,6 @@ export class WeComWsConnection {
     this.wsUrl = options.wsUrl?.trim() || DEFAULT_WECOM_WS_URL
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 30_000
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000
-    this.maxReconnectAttempts = options.maxReconnectAttempts ?? 10
-    this.maxAuthFailureAttempts = options.maxAuthFailureAttempts ?? 5
     this.ackTimeoutMs = options.ackTimeoutMs ?? 5000
     this.createWebSocket =
       options.createWebSocket ??
@@ -753,6 +749,13 @@ export class WeComWsConnection {
     }
   }
 
+  /**
+   * The runtime is long-lived, so a lost connection is retried for as long as
+   * the instance exists rather than abandoned after a fixed number of tries.
+   * The wait doubles from the base delay up to `WECOM_RECONNECT_MAX_DELAY_MS`
+   * and starts over once a subscribe succeeds. Only `disconnect()` and being
+   * kicked by a newer connection end it.
+   */
   private scheduleReconnect(): void {
     if (this.manualClose || this.kicked) return
     if (this.reconnectTimer) return
@@ -761,25 +764,16 @@ export class WeComWsConnection {
     if (this.lastCloseWasAuthFailure) {
       this.lastCloseWasAuthFailure = false
       this.authFailureAttempts += 1
-      if (
-        this.maxAuthFailureAttempts !== -1 &&
-        this.authFailureAttempts > this.maxAuthFailureAttempts
-      ) {
-        this.options.onError?.(
-          new Error(`WeCom max auth failure attempts (${this.maxAuthFailureAttempts}) reached`),
-        )
-        return
-      }
-      delayMs = Math.min(this.reconnectBaseDelayMs * 2 ** (this.authFailureAttempts - 1), 30_000)
+      delayMs = Math.min(
+        this.reconnectBaseDelayMs * 2 ** (this.authFailureAttempts - 1),
+        WECOM_RECONNECT_MAX_DELAY_MS,
+      )
     } else {
       this.reconnectAttempts += 1
-      if (this.maxReconnectAttempts !== -1 && this.reconnectAttempts > this.maxReconnectAttempts) {
-        this.options.onError?.(
-          new Error(`WeCom max reconnect attempts (${this.maxReconnectAttempts}) reached`),
-        )
-        return
-      }
-      delayMs = Math.min(this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1), 30_000)
+      delayMs = Math.min(
+        this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1),
+        WECOM_RECONNECT_MAX_DELAY_MS,
+      )
     }
 
     this.reconnectTimer = setTimeout(() => {
