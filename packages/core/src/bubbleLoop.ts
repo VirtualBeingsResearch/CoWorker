@@ -607,8 +607,12 @@ export class BubbleMiniLoop {
           String(tc.arguments['message'] ?? ''),
         )
       } else {
+        // The call names the bubble as its owner, so an inherited tool that
+        // reports through the inbox or holds live handles keeps it apart from
+        // the main thread and from other bubbles.
         const res = await scopedTools.invoke(tc.id, tc.name, tc.arguments, {
           signal: bubble.controller.signal,
+          owner: bubble.id,
         })
         content = res.content
         contentBlocks = res.content_blocks

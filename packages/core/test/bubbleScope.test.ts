@@ -13,6 +13,7 @@ import {
   createCodeTools,
   createSystemTools,
   createVisionTools,
+  createWebTools,
   InboxWatcher,
   MockLLMProvider,
   resetLogging,
@@ -312,6 +313,62 @@ describe('bubble tool scope', () => {
       }),
     )
     // The main thread hears about the bubble, never about the jobs it started.
+    expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+  })
+
+  it("keeps a bubble's slow web search out of the main thread's inbox", async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const toolResults: string[] = []
+    let turn = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        turn += 1
+        for (const message of req.messages) {
+          if (message.role === 'tool') toolResults.push(String(message.content))
+        }
+        if (turn > 1) return toolResponse(toolCall('c2', 'bubble_done', { result: 'ok' }))
+        return toolResponse(toolCall('c1', 'search_web', { query: 'slow topic' }))
+      }),
+    )
+    const inbox = new InboxWatcher()
+    // The main thread's search tool hands a slow request to the background and reports to its inbox.
+    const slowFetch = (async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      return new Response(
+        JSON.stringify({
+          results: [{ title: 'Result 1', url: 'https://example.com', content: 'Snippet 1' }],
+        }),
+        { status: 200 },
+      )
+    }) as typeof fetch
+    const registry = new ToolRegistry()
+    for (const tool of createWebTools(
+      { strategy: 'fixed', provider: 'tavily', tavilyApiKey: 'k' },
+      slowFetch,
+      { inbox, inlineWaitMs: 20 },
+    )) {
+      registry.register(tool)
+    }
+    const bubble = newBubble('search the web', 1)
+    bubble.brain = brain.cloneForBubble()
+
+    await new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: new BubbleStore(),
+      inboxWatcher: inbox,
+      logsDir: os.tmpdir(),
+    }).run()
+    // A background delivery would have landed by now.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    expect(bubble.status).toBe('done')
+    // The bubble read the hits itself instead of being told to await a message.
+    expect(toolResults).toEqual([
+      `${tr('tool_result.web_search.header', { provider: 'Tavily' })}\n\n[1] Result 1\nhttps://example.com\nSnippet 1`,
+    ])
     expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
   })
 

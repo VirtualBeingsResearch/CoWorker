@@ -159,6 +159,32 @@ describe('search_web returns inline or hands a slow request to the inbox (T4)', 
     expect(out).toBe(TAVILY_RESULT)
   })
 
+  it('waits for the result when the call belongs to a bubble, which has no inbox', async () => {
+    const inbox = new InboxWatcher()
+    const searchFetch = fakeFetch(async () => {
+      await sleep(150)
+      return tavilyHits()
+    })
+    const pageFetch = fakeFetch(async () => {
+      await sleep(150)
+      return plain('late page')()
+    })
+    // The main thread's tools: wired to its inbox, they hand their own slow calls to the background.
+    const [search] = createWebTools(TAVILY, searchFetch.fetchImpl, { inbox, inlineWaitMs: 30 })
+    const [, fetchUrl] = createWebTools({}, pageFetch.fetchImpl, { inbox, inlineWaitMs: 30 })
+
+    const out = text(await search!.execute({ query: 'in a bubble' }, { owner: 'bbl_1' }))
+    expect(out).toBe(TAVILY_RESULT)
+    expect(
+      text(await fetchUrl!.execute({ url: 'https://example.com/slow' }, { owner: 'bbl_1' })),
+    ).toBe('late page')
+    // Nothing was handed to the main thread's inbox, now or later, and nothing was requested twice.
+    await sleep(250)
+    expect(inbox.size).toBe(0)
+    expect(searchFetch.calls).toHaveLength(1)
+    expect(pageFetch.calls).toHaveLength(1)
+  })
+
   it('composes the asynchronous message in the locale of the call that started it', async () => {
     const inbox = new InboxWatcher()
     const { fetchImpl } = fakeFetch(async () => {

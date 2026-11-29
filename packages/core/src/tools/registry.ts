@@ -34,6 +34,13 @@ export interface ToolExecutionResult {
 
 export interface ToolContext {
   signal?: AbortSignal
+  /**
+   * The thread the call runs for: a bubble's id inside that bubble, absent in
+   * the main loop. Tools that report through the inbox or hold live handles use
+   * it to keep threads apart; a bubble has no inbox, so such a tool answers
+   * inline instead.
+   */
+  owner?: string
 }
 
 /** Structured output of a tool; a string is the shorthand for `{ content }`. */

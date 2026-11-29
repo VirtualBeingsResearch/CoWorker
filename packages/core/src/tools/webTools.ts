@@ -5,7 +5,7 @@ import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { getLogger } from '../logger.js'
 import { paginateText } from './paginate.js'
-import type { Tool, ToolDefinition, ToolExecuteOutput } from './registry.js'
+import type { Tool, ToolContext, ToolDefinition, ToolExecuteOutput } from './registry.js'
 
 const log = getLogger('core.tools.web')
 
@@ -1207,9 +1207,10 @@ export interface WebToolsOptions {
  *
  * A call that does not return within the inline wait keeps running in the
  * background and its result is delivered to the inbox as a `web_async` event;
- * without an inbox the call simply blocks until it finishes. Failures that may
- * be transient are retried with a short backoff and reported through the
- * localized `tool_result.web_search.*` texts.
+ * without an inbox, or for a caller other than the main loop (a bubble, which
+ * has no inbox of its own), the call simply blocks until it finishes. Failures
+ * that may be transient are retried with a short backoff and reported through
+ * the localized `tool_result.web_search.*` texts.
  */
 export function createWebTools(
   searchConfig: WebSearchProviderConfig | (() => WebSearchProviderConfig),
@@ -1257,9 +1258,11 @@ export function createWebTools(
     action: () => Promise<WebResult>,
     toolName: string,
     request: string,
-    signal?: AbortSignal,
+    ctx: ToolContext,
   ): Promise<ToolExecuteOutput> => {
-    if (!inbox) {
+    // Only the main loop receives background results: a bubble has no inbox of
+    // its own, so there the call waits for the result, as it does without any.
+    if (!inbox || ctx.owner !== undefined) {
       const result = await executeWithRetries(action, toolName)
       return result.isError ? { content: result.content, is_error: true } : result.content
     }
@@ -1271,7 +1274,7 @@ export function createWebTools(
       // Compose the asynchronous message in the locale of the call that started it.
       const locale = currentLocale()
       void pending.then((result) => {
-        if (signal?.aborted) return
+        if (ctx.signal?.aborted) return
         withLocale(locale, () => {
           inbox.push({
             participant_id: toolName,
@@ -1389,7 +1392,7 @@ export function createWebTools(
         },
         'fetch_url',
         requestLabel(`url=${rawUrl}`),
-        ctx.signal,
+        ctx,
       )
     },
   }
@@ -1440,7 +1443,7 @@ export function createWebTools(
         },
         'search_web',
         requestLabel(`query=${query}`),
-        ctx.signal,
+        ctx,
       )
     },
   }
