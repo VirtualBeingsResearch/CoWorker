@@ -118,6 +118,8 @@ export class BubbleStore {
   private history: Bubble[] = []
   private _maxConcurrent: number
   private _timeoutResumeSeconds: number
+  private _paused = false
+  private readonly resumeWaiters = new Set<() => void>()
 
   constructor(options: { maxConcurrent?: number; timeoutResumeSeconds?: number } = {}) {
     this._maxConcurrent =
@@ -149,6 +151,45 @@ export class BubbleStore {
     if (typeof seconds === 'number' && Number.isFinite(seconds)) {
       this._timeoutResumeSeconds = Math.max(0, Math.trunc(seconds))
     }
+  }
+
+  /** Whether running bubbles are parked; see `setPaused`. */
+  get paused(): boolean {
+    return this._paused
+  }
+
+  /**
+   * Parks every running bubble until `setPaused(false)`: each stops before its
+   * next cycle or tool call, the way an admin pause stops the main loop. A
+   * model request or tool call already in progress is left to finish.
+   */
+  setPaused(paused: boolean): void {
+    this._paused = paused
+    if (paused) return
+    for (const resolve of [...this.resumeWaiters]) {
+      this.resumeWaiters.delete(resolve)
+      resolve()
+    }
+  }
+
+  /**
+   * Resolves once the store is not paused. A cancelled bubble must still clean
+   * up, so an abort of `signal` ends the wait as well.
+   */
+  waitWhilePaused(signal?: AbortSignal): Promise<void> {
+    if (!this._paused || signal?.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        this.resumeWaiters.delete(finish)
+        signal?.removeEventListener('abort', finish)
+        resolve()
+      }
+      this.resumeWaiters.add(finish)
+      signal?.addEventListener('abort', finish, { once: true })
+    })
   }
 
   activeCount(): number {

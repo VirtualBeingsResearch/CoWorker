@@ -416,6 +416,8 @@ export class BubbleMiniLoop {
 
     let cycle = bubble.cycles_used
     while (cycle < maxCycles) {
+      // An admin pause parks the bubble here, and again before each tool call.
+      await this.store.waitWhilePaused(bubble.controller.signal)
       if (bubble.controller.signal.aborted || bubble.isTerminal()) {
         if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
           bubble.status = 'cancelled'
@@ -505,7 +507,9 @@ export class BubbleMiniLoop {
     }
 
     if (!bubble.isTerminal() && cycle >= maxCycles) {
-      await this.autoSummarize(stm)
+      // A pause holds the closing summary too; a bubble cancelled meanwhile is left as it is.
+      await this.store.waitWhilePaused(bubble.controller.signal)
+      if (!bubble.isTerminal()) await this.autoSummarize(stm)
     }
   }
 
@@ -607,6 +611,10 @@ export class BubbleMiniLoop {
           String(tc.arguments['message'] ?? ''),
         )
       } else {
+        // A pause holds the rest of the batch here. So does a cancellation, which
+        // must not let a tool run once the bubble is cancelled.
+        await this.store.waitWhilePaused(bubble.controller.signal)
+        if (bubble.controller.signal.aborted) break
         // The call names the bubble as its owner, so an inherited tool that
         // reports through the inbox or holds live handles keeps it apart from
         // the main thread and from other bubbles.

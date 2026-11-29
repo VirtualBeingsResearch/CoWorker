@@ -296,7 +296,9 @@ calls that follow the main model are aborted as well). The main loop then parks:
 model calls, processes no new messages, and stops self-waking on idle timeouts, while incoming
 messages stay queued in the inbox and are handled together after resuming, from the same context.
 The interrupted turn does not retry and does not consume a message twice. Bubble thinking and the
-subconscious background keep running. The paused state survives restarts until you click
+subconscious background park as well: each bubble stops before its next model call or tool call, a
+call already in progress is left to finish, and it continues from where it stopped once you resume.
+The paused state survives restarts until you click
 **Resume** in the administration console or call `POST /api/admin/resume`, which clears the flag.
 
 Saving WeCom settings in the admin console immediately enables, disables, or rebuilds the WebSocket connection without restarting Coworker. A reconnect clears reply frames that belong only to the old connection while preserving discovered contacts and recent activity. After a dropped connection, a network outage, or a rejected subscription, the runtime keeps reconnecting on its own with exponential backoff (doubling from 1 second up to 30 seconds) for as long as the process runs, with no attempt limit and no restart needed. If WeCom reports that a newer connection has taken over, the runtime instead waits for the next configuration change rather than competing with that connection.

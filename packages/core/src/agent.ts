@@ -595,6 +595,8 @@ export class AgentRuntime {
   pause(): number {
     this.state.paused = true
     this.inboxWatcher.wake()
+    // Bubbles are not stopped by suspending the main calls; they park at their next step.
+    this.bubbles?.store.setPaused(true)
     const cancelled = this.brain.suspendMainCalls()
     if (cancelled > 0) log.info(tr('loop.pause_interrupted', { count: cancelled }))
     return cancelled
@@ -602,6 +604,7 @@ export class AgentRuntime {
 
   resume(): void {
     this.state.paused = false
+    this.bubbles?.store.setPaused(false)
     this.brain.resumeMainCalls()
     for (const resolve of [...this.resumeResolvers]) {
       this.resumeResolvers.delete(resolve)

@@ -5,9 +5,12 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withLocale } from '@coworker/i18n'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
+import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
+  AgentRuntime,
   Brain,
   BrowserSessionStore,
+  BubbleManager,
   BubbleMiniLoop,
   BubbleStore,
   CodeJobRunner,
@@ -614,5 +617,198 @@ describe('bubble tool scope', () => {
         /\| INFO\s+\| \[core\.bubbleLoop\] Bubble bbl_\d+ timed out after 3 cycles$/,
       ),
     ])
+  })
+})
+
+describe('an admin pause parks bubbles', () => {
+  const tick = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+  /** A runtime whose bubble store is the one the bubble under test runs in. */
+  async function runtime() {
+    const memory = new MemoryEngine({
+      store: new SqliteMemoryStore(':memory:'),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    cleanups.push(() => memory.close())
+    const runtime = new AgentRuntime({
+      brain: new Brain('mock', 'm1'),
+      memory,
+      bubbles: new BubbleManager(),
+    })
+    return {
+      runtime,
+      brain: runtime.brain,
+      store: runtime.bubbles!.store,
+      inbox: runtime.inboxWatcher,
+    }
+  }
+
+  /** A bubble registered in `store`, as one spawned by the runtime would be. */
+  function spawnIn(store: BubbleStore, goal: string): Bubble {
+    const created = store.create({
+      goal,
+      forkedContext: forkedMessages(1),
+      maxCycles: 3,
+      provider: 'mock',
+      model: 'm1',
+    })
+    if (typeof created === 'string') throw new Error(created)
+    return created
+  }
+
+  /** Runs `bubble` in `store`, sharing the runtime's brain and inbox. */
+  function run(
+    bubble: Bubble,
+    brain: Brain,
+    store: BubbleStore,
+    inbox: InboxWatcher,
+    registry = new ToolRegistry(),
+  ) {
+    bubble.brain = brain.cloneForBubble()
+    return new BubbleMiniLoop({
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: store,
+      inboxWatcher: inbox,
+      logsDir: os.tmpdir(),
+    }).run()
+  }
+
+  it('holds a bubble started while paused until the runtime resumes', async () => {
+    const { runtime: loop, brain, store, inbox } = await runtime()
+    let requests = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => {
+        requests += 1
+        return toolResponse(toolCall('c1', 'bubble_done', { result: 'ok' }))
+      }),
+    )
+    const bubble = spawnIn(store, 'wait out the pause')
+
+    loop.pause()
+    const done = run(bubble, brain, store, inbox)
+    await tick()
+    expect(store.paused).toBe(true)
+    expect(requests).toBe(0)
+    expect(bubble.status).toBe('running')
+
+    loop.resume()
+    await done
+    expect(store.paused).toBe(false)
+    expect(requests).toBe(1)
+    expect(bubble.status).toBe('done')
+  })
+
+  it('holds the tool calls of a response that arrives during the pause', async () => {
+    const { runtime: loop, brain, store, inbox } = await runtime()
+    let release!: () => void
+    const inFlight = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let requests = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', async () => {
+        requests += 1
+        if (requests > 1) return toolResponse(toolCall('c3', 'bubble_done', { result: 'ok' }))
+        // The pause lands while this request is out.
+        await inFlight
+        return toolResponse(
+          toolCall('c1', 'probe', {}),
+          toolCall('c2', 'bubble_done', { result: 'ok' }),
+        )
+      }),
+    )
+    let probeRuns = 0
+    const registry = new ToolRegistry()
+    registry.register({
+      definition: {
+        name: 'probe',
+        description: 'Records that it ran.',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+      async execute() {
+        probeRuns += 1
+        return 'probed'
+      },
+    })
+    const bubble = spawnIn(store, 'act on a late response')
+
+    const done = run(bubble, brain, store, inbox, registry)
+    await vi.waitFor(() => expect(requests).toBe(1))
+    loop.pause()
+    release()
+    await tick()
+    // The response came back and was read; the tools it asked for did not run.
+    expect(probeRuns).toBe(0)
+    expect(bubble.status).toBe('running')
+
+    loop.resume()
+    await done
+    expect(probeRuns).toBe(1)
+    expect(requests).toBe(1)
+    expect(bubble.status).toBe('done')
+  })
+
+  it('lets a bubble cancelled while parked finish as cancelled', async () => {
+    const { runtime: loop, brain, store, inbox } = await runtime()
+    let requests = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => {
+        requests += 1
+        return toolResponse(toolCall('c1', 'bubble_done', { result: 'ok' }))
+      }),
+    )
+    const bubble = spawnIn(store, 'cancelled while parked')
+
+    loop.pause()
+    const done = run(bubble, brain, store, inbox)
+    await tick()
+    expect(loop.bubbles!.cancel(bubble.id)).toBe(true)
+    await done
+
+    expect(bubble.status).toBe('cancelled')
+    expect(requests).toBe(0)
+    // The main thread is still told how the bubble ended.
+    expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+    expect(store.activeCount()).toBe(0)
+    expect(store.paused).toBe(true)
+  })
+
+  it('holds the closing summary of a bubble that runs out of cycles during the pause', async () => {
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const store = new BubbleStore()
+    const noTool = () => ({
+      content: '',
+      toolCalls: [],
+      stopReason: 'end_turn' as const,
+      model: 'm1',
+      provider: 'mock',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      reasoningContent: null,
+    })
+    let requests = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => {
+        requests += 1
+        // The pause lands with the answer that uses up the last cycle.
+        if (requests === 3) store.setPaused(true)
+        return noTool()
+      }),
+    )
+    const bubble = spawnIn(store, 'never calls a tool')
+
+    const done = run(bubble, brain, store, new InboxWatcher())
+    await vi.waitFor(() => expect(requests).toBe(3))
+    await tick()
+    expect(requests).toBe(3)
+
+    store.setPaused(false)
+    await done
+    // The fourth request is the summary of the three idle cycles.
+    expect(requests).toBe(4)
+    expect(bubble.status).toBe('timeout')
   })
 })
