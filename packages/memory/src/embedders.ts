@@ -295,8 +295,12 @@ export class LocalSentenceTransformerEmbedder implements Embedder {
       }, this.startupTimeoutMs)
       timer.unref?.()
 
-      child.stdout?.on('data', (chunk: Buffer) => {
-        this.stdoutBuffer += chunk.toString('utf8')
+      // Decoding each chunk on its own would turn a character split between two
+      // chunks into replacement characters.
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
+      child.stdout?.on('data', (chunk: string) => {
+        this.stdoutBuffer += chunk
         let newline = this.stdoutBuffer.indexOf(String.fromCharCode(10))
         while (newline >= 0) {
           const line = this.stdoutBuffer.slice(0, newline).trim()
@@ -305,8 +309,8 @@ export class LocalSentenceTransformerEmbedder implements Embedder {
           newline = this.stdoutBuffer.indexOf(String.fromCharCode(10))
         }
       })
-      child.stderr?.on('data', (chunk: Buffer) => {
-        this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-STDERR_LIMIT)
+      child.stderr?.on('data', (chunk: string) => {
+        this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_LIMIT)
       })
       child.stdin?.on('error', (err) => {
         this.failPending(err instanceof Error ? err : new Error(String(err)))

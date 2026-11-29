@@ -158,6 +158,9 @@ export class CodeJobRunner {
     } else if (options.language === 'python') {
       proc = spawn(this.python, ['-c', options.code], {
         cwd: options.cwd,
+        // Left alone Python writes its pipes in the system encoding, which is
+        // not UTF-8 on a Chinese Windows. The embedding sidecar sets the same pair.
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: process.platform !== 'win32',
@@ -200,11 +203,15 @@ export class CodeJobRunner {
       this.ensureSweep()
     }
 
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      job.stdout += chunk.toString('utf8')
+    // Decoding each chunk on its own would turn a character split between two
+    // chunks into replacement characters.
+    proc.stdout?.setEncoding('utf8')
+    proc.stderr?.setEncoding('utf8')
+    proc.stdout?.on('data', (chunk: string) => {
+      job.stdout += chunk
     })
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      job.stderr += chunk.toString('utf8')
+    proc.stderr?.on('data', (chunk: string) => {
+      job.stderr += chunk
     })
     proc.on('close', (code) => {
       job.exitCode = code

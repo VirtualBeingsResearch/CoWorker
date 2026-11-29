@@ -401,6 +401,24 @@ describe('LocalSentenceTransformerEmbedder', () => {
     ).toBe('/embed/python')
   })
 
+  it('keeps a character whole that arrives split across two chunks', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-embedder-'))
+    dirs.push(dir)
+    const script = path.join(dir, 'chunked-sidecar.cjs')
+    // One long line, so the reason arrives in several chunks with a character split between them.
+    writeFileSync(
+      script,
+      "process.stdout.write(JSON.stringify({ ready: false, error: '\\u4e2d'.repeat(100000) }) + String.fromCharCode(10));",
+      'utf8',
+    )
+    const embedder = new LocalSentenceTransformerEmbedder({
+      python: process.execPath,
+      interpreterArgs: () => [script],
+    })
+    await embedder.embed('anything')
+    expect(embedder.lastUnavailableReason).toBe('中'.repeat(100_000))
+  })
+
   it('keeps lexical ranking for stores that never use vectors', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-lexical-'))
     dirs.push(dir)

@@ -390,6 +390,20 @@ describe('execute_code working directory (T3)', () => {
   })
 })
 
+describe('execute_code output chunks (T3)', () => {
+  it('keeps a character whole that arrives split across two chunks', async () => {
+    const runner = makeRunner()
+    const expected = '中'.repeat(100_000)
+    const id = runner.start({
+      language: 'node',
+      code: "process.stdout.write('中'.repeat(100000)); process.stderr.write('中'.repeat(100000))",
+    })
+    const snapshot = await runner.whenDone(id)
+    expect(snapshot?.stdout).toBe(expected)
+    expect(snapshot?.stderr).toBe(expected)
+  })
+})
+
 describe('execute_code Python interpreter (T3)', () => {
   // Whether an interpreter the runner finds on this machine really starts.
   const hasPython =
@@ -452,6 +466,26 @@ describe('execute_code Python interpreter (T3)', () => {
       expect((await runner.whenDone(id))?.stdout.trim()).toBe('from python')
     },
   )
+
+  it.skipIf(!hasPython)('has Python jobs write UTF-8 whatever the system encoding', async () => {
+    // Empty values leave Python with its locale default, as on a machine that
+    // sets neither variable: a Chinese Windows then writes GBK.
+    vi.stubEnv('PYTHONUTF8', '')
+    vi.stubEnv('PYTHONIOENCODING', '')
+    const { executeCode } = makeTools(makeRunner({ pythonCwd: os.tmpdir() }), {
+      cwd: os.tmpdir(),
+    })
+    const snap = JSON.parse(
+      text(
+        await executeCode.execute({
+          language: 'python',
+          code: "import sys; print('你好'); sys.stderr.write('错误')",
+        }),
+      ),
+    ) as { stdout: string; stderr: string }
+    expect(snap.stdout.trim()).toBe('你好')
+    expect(snap.stderr.trim()).toBe('错误')
+  })
 })
 
 describe('code tools keep their schema contract (T3)', () => {
