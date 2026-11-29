@@ -2,8 +2,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { SupportedLocale } from '@coworker/contracts'
+import { tr } from '@coworker/i18n'
 import { asStringList } from './assets.js'
 import type { Bubble } from './bubble.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.subconsciousMode')
 
 export type SubconsciousTrigger = 'periodic' | 'garden' | 'cold_floor' | 'manual'
 export type SubconsciousContextBuilder = 'short_term' | 'garden'
@@ -101,20 +105,56 @@ export class SubconsciousMode {
   }
 }
 
-function splitFrontMatter(raw: string): { fm: Record<string, unknown>; body: string } | null {
-  if (!raw.startsWith('---')) return null
+type SplitFrontMatter =
+  | { status: 'ok'; fm: Record<string, unknown>; body: string }
+  | { status: 'missing' }
+  | { status: 'incomplete' }
+  | { status: 'invalid'; reason: string }
+
+/** Why the front matter of a file cannot be used. */
+type UnusableFrontMatter = Exclude<SplitFrontMatter, { status: 'ok' }>
+
+function errorText(err: unknown): { type: string; message: string } {
+  if (err instanceof Error) return { type: err.name, message: err.message }
+  return { type: typeof err, message: String(err) }
+}
+
+function splitFrontMatter(raw: string): SplitFrontMatter {
+  if (!raw.startsWith('---')) return { status: 'missing' }
   const second = raw.indexOf('---', 3)
-  if (second < 0) return null
+  if (second < 0) return { status: 'incomplete' }
+  let parsed: unknown
   try {
-    const parsed = (parseYaml(raw.slice(3, second)) ?? {}) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    return {
-      fm: parsed as Record<string, unknown>,
-      body: raw.slice(second + 3).trim(),
-    }
-  } catch {
-    return null
+    parsed = (parseYaml(raw.slice(3, second)) ?? {}) as unknown
+  } catch (err) {
+    return { status: 'invalid', reason: errorText(err).message }
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { status: 'invalid', reason: tr('assets.frontmatter_not_mapping') }
+  }
+  return {
+    status: 'ok',
+    fm: parsed as Record<string, unknown>,
+    body: raw.slice(second + 3).trim(),
+  }
+}
+
+/** Says why `filePath`, loaded as a `kind` of asset, was skipped. */
+function frontMatterWarning(kind: string, filePath: string, split: UnusableFrontMatter): string {
+  if (split.status === 'missing') {
+    return tr('assets.asset_frontmatter_missing', { kind, path: filePath })
+  }
+  if (split.status === 'incomplete') {
+    return tr('assets.asset_frontmatter_incomplete', { kind, path: filePath })
+  }
+  return tr('assets.yaml_failed', { kind, path: filePath, error: split.reason })
+}
+
+/** Why a localized companion was dropped (Python `load_markdown_companion`). */
+function companionReason(split: UnusableFrontMatter): string {
+  if (split.status === 'missing') return tr('assets.frontmatter_missing')
+  if (split.status === 'incomplete') return tr('assets.frontmatter_incomplete')
+  return split.reason
 }
 
 /**
@@ -123,6 +163,8 @@ function splitFrontMatter(raw: string): { fm: Record<string, unknown>; body: str
  */
 export class SubconsciousModeLoader {
   private readonly modes = new Map<string, SubconsciousMode>()
+  /** Warnings of the previous load; one is reported again only after it changed or went away. */
+  private activeWarnings = new Set<string>()
 
   constructor(
     private readonly modesDir: string,
@@ -133,10 +175,20 @@ export class SubconsciousModeLoader {
     this.locale = locale
   }
 
+  /**
+   * Reports a problem with a MODE file. The loader runs every minute, so a
+   * problem that stays is written once instead of on each load.
+   */
+  private warn(warnings: Set<string>, message: string): void {
+    warnings.add(message)
+    if (!this.activeWarnings.has(message)) log.warn(message)
+  }
+
   loadAll(localeOverride?: SupportedLocale): void {
     if (!existsSync(this.modesDir)) return
     const activeLocale = localeOverride ?? this.locale
     this.modes.clear()
+    const warnings = new Set<string>()
     const dirs = readdirSync(this.modesDir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name !== 'archived')
       .map((e) => e.name)
@@ -145,18 +197,61 @@ export class SubconsciousModeLoader {
     for (const dirName of dirs) {
       const modePath = path.join(this.modesDir, dirName, 'MODE.md')
       if (!existsSync(modePath)) continue
-      const parsed = this.parseFile(modePath, activeLocale)
-      if (!parsed || this.modes.has(parsed.name)) continue
+      const parsed = this.parseFile(modePath, activeLocale, warnings)
+      if (!parsed) continue
+      if (this.modes.has(parsed.name)) {
+        this.warn(
+          warnings,
+          tr('assets.duplicate', {
+            kind: 'SubconsciousMode',
+            name: parsed.name,
+            path: modePath,
+          }),
+        )
+        continue
+      }
       this.modes.set(parsed.name, parsed)
+    }
+    this.activeWarnings = warnings
+    if (log.isEnabled('debug')) {
+      log.debug(`Loaded ${this.modes.size} subconscious modes`, {
+        names: [...this.modes.keys()],
+      })
     }
   }
 
-  private parseFile(filePath: string, locale: SupportedLocale): SubconsciousMode | null {
-    const base = splitFrontMatter(readFileSync(filePath, 'utf8'))
-    if (!base) return null
+  private parseFile(
+    filePath: string,
+    locale: SupportedLocale,
+    warnings: Set<string>,
+  ): SubconsciousMode | null {
+    let raw: string
+    try {
+      raw = readFileSync(filePath, 'utf8')
+    } catch (err) {
+      const info = errorText(err)
+      this.warn(
+        warnings,
+        tr('assets.read_failed', {
+          kind: 'MODE',
+          path: filePath,
+          error_type: info.type,
+          error: info.message,
+        }),
+      )
+      return null
+    }
+    const base = splitFrontMatter(raw)
+    if (base.status !== 'ok') {
+      this.warn(warnings, frontMatterWarning('MODE', filePath, base))
+      return null
+    }
     const fm = base.fm
     const name = String(fm['name'] ?? '').trim()
-    if (!name) return null
+    if (!name) {
+      this.warn(warnings, tr('assets.name_missing', { kind: 'MODE', path: filePath }))
+      return null
+    }
 
     let body = base.body
     let goal = String(fm['goal'] ?? '')
@@ -170,8 +265,13 @@ export class SubconsciousModeLoader {
         `${path.basename(filePath, ext)}.en${ext}`,
       )
       if (existsSync(companionPath)) {
-        const comp = splitFrontMatter(readFileSync(companionPath, 'utf8'))
-        if (comp) {
+        let comp: SplitFrontMatter
+        try {
+          comp = splitFrontMatter(readFileSync(companionPath, 'utf8'))
+        } catch (err) {
+          comp = { status: 'invalid', reason: errorText(err).message }
+        }
+        if (comp.status === 'ok') {
           if (comp.body) body = comp.body
           if (typeof comp.fm['goal'] === 'string' && comp.fm['goal']) goal = comp.fm['goal']
           if (typeof comp.fm['purpose'] === 'string' && comp.fm['purpose']) {
@@ -180,14 +280,32 @@ export class SubconsciousModeLoader {
           if (typeof comp.fm['retire_after'] === 'string' && comp.fm['retire_after']) {
             retireAfter = comp.fm['retire_after']
           }
+        } else {
+          // The original file stays in use; only the localized copy is dropped.
+          this.warn(
+            warnings,
+            tr('assets.companion_invalid', {
+              path: companionPath,
+              reason: companionReason(comp),
+            }),
+          )
         }
       }
     }
 
     const rawTrigger = String(fm['trigger'] ?? 'periodic') as SubconsciousTrigger
+    if (!VALID_TRIGGERS.has(rawTrigger)) {
+      this.warn(warnings, tr('log.mode_invalid_trigger', { path: filePath, value: rawTrigger }))
+    }
     const trigger: SubconsciousTrigger = VALID_TRIGGERS.has(rawTrigger) ? rawTrigger : 'periodic'
 
     const rawBuilder = String(fm['context_builder'] ?? 'short_term') as SubconsciousContextBuilder
+    if (!VALID_CONTEXT_BUILDERS.has(rawBuilder)) {
+      this.warn(
+        warnings,
+        tr('log.mode_invalid_context_builder', { path: filePath, value: rawBuilder }),
+      )
+    }
     const contextBuilder: SubconsciousContextBuilder = VALID_CONTEXT_BUILDERS.has(rawBuilder)
       ? rawBuilder
       : 'short_term'
@@ -195,6 +313,15 @@ export class SubconsciousModeLoader {
     const rawPreCompressCtx = String(
       fm['pre_compress_context'] ?? 'full',
     ) as SubconsciousPreCompressContext
+    if (!VALID_PRE_COMPRESS_CONTEXTS.has(rawPreCompressCtx)) {
+      this.warn(
+        warnings,
+        tr('log.mode_invalid_pre_compress_context', {
+          path: filePath,
+          value: rawPreCompressCtx,
+        }),
+      )
+    }
     const preCompressContext: SubconsciousPreCompressContext = VALID_PRE_COMPRESS_CONTEXTS.has(
       rawPreCompressCtx,
     )

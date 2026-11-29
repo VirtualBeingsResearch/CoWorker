@@ -10,8 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import { getLogger } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import type { CommunicateRegistration, StreamHub } from './streamHub.js'
+
+const log = getLogger('server.desktopUpdates')
 
 export const PRODUCT_NAME = 'CoWorker.Desktop'
 export const CHECKSUM_FILENAME = 'SHA256SUMS.txt'
@@ -1707,7 +1710,10 @@ export class GitHubReleaseSource implements ReleaseSource {
     for (const rawItem of list.slice(0, 20)) {
       const [candidate, reason] = this.filterRelease(rawItem)
       if (candidate) releases.push(candidate)
-      else skipped.push(reason)
+      else {
+        log.debug(`Skipped GitHub desktop release: ${reason}`)
+        skipped.push(reason)
+      }
     }
     return {
       releases,
@@ -2380,6 +2386,15 @@ export class DesktopUpdateSyncService {
   }
 
   /**
+   * Python `_scheduler`: a scheduler iteration that raised (planning the next
+   * run or queueing the scheduled one) is reported at error, and scheduling
+   * goes on.
+   */
+  private schedulerIterationFailed(err: unknown): void {
+    log.error('Desktop release sync scheduler iteration failed', err)
+  }
+
+  /**
    * Arm the next scheduled run the way Python's `_scheduler` loop does: honour the
    * `next_run_at` a previous run (or a previous process) left behind — a rate-limit
    * back-off survives restarts this way — and otherwise record `now + interval`.
@@ -2415,13 +2430,16 @@ export class DesktopUpdateSyncService {
         () => {
           this.schedulerTimer = null
           if (!stillCurrent()) return
-          void this.requestSync('scheduled').catch(() => {})
+          void this.requestSync('scheduled').catch((err: unknown) => {
+            this.schedulerIterationFailed(err)
+          })
         },
         Math.max(0, nextRunAt - Date.now()),
       )
       this.schedulerTimer.unref?.()
-    })().catch(() => {
+    })().catch((err: unknown) => {
       // A failed state read leaves nothing armed; the next trigger re-arms the timer.
+      this.schedulerIterationFailed(err)
     })
   }
 
@@ -2429,7 +2447,9 @@ export class DesktopUpdateSyncService {
     await this.ensureInitialized()
     if (this.closed || !this.enabled || !this.ready || !this.source) return
     if (opts.runImmediately) {
-      await this.requestSync('scheduled').catch(() => {})
+      await this.requestSync('scheduled').catch((err: unknown) => {
+        this.schedulerIterationFailed(err)
+      })
     }
     this.scheduleNextTimer()
   }
@@ -2753,8 +2773,9 @@ export class DesktopUpdateSyncService {
         await this.store.publishRelease(version)
         try {
           await this.onReleasePublished?.(version)
-        } catch {
+        } catch (err) {
           // Notification failure never turns a published release into sync failure
+          log.warn(`Desktop release publish notification failed for ${version}`, err)
         }
       }
 
@@ -2788,6 +2809,7 @@ export class DesktopUpdateSyncService {
           nextRunAt,
         })
       }
+      log.error('Desktop release synchronization failed', err)
       return await this.finish(running, runId, {
         outcome: 'failed',
         checked,

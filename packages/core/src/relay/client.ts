@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import { Duplex } from 'node:stream'
 import * as tls from 'node:tls'
 import { tr } from '@coworker/i18n'
+import { getLogger } from '../logger.js'
 import type { RuntimeConfig } from '../config.js'
 import { deepMerge, loadAdminOverrides, writeAdminOverrides } from '../overrides.js'
 import {
@@ -38,6 +39,13 @@ const MAX_TARGET_BYTES = 16 * 1024
 const HTTP_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const INSTANCE_ID_RE = /^cw_[A-Za-z0-9_-]{8,80}$/
 const PAIRING_CODE_RE = /^pair_([A-Za-z0-9_-]{8,80})\.([A-Za-z0-9_-]{40,80})$/
+
+const log = getLogger('core.relay.client')
+
+/** An error's text the way Python's relay logged it: `str(error)[:300]`. */
+function rejectionText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 300)
+}
 
 export class RelayConnectionError extends Error {
   constructor(message: string) {
@@ -186,12 +194,14 @@ class RelayTlsSession {
     })
 
     this.tlsSocket.on('data', (chunk: Buffer) => {
-      void this.onPlaintext(chunk).catch(() => {
+      void this.onPlaintext(chunk).catch((err: unknown) => {
+        log.warn('Relay E2EE session rejected:', rejectionText(err))
         void this.close()
       })
     })
 
-    this.tlsSocket.on('error', () => {
+    this.tlsSocket.on('error', (err) => {
+      if (!this.closed) log.warn('Relay E2EE session rejected:', rejectionText(err))
       void this.close()
     })
 
@@ -377,6 +387,7 @@ class RelayTlsSession {
       })
     } catch (err) {
       if (!st.controller.signal.aborted) {
+        log.error('Relay E2EE request failed', err)
         const name = err instanceof Error ? err.name : 'Error'
         this.sendFrame({
           kind: RelayFrameType.RESPONSE_ERROR,
@@ -947,6 +958,7 @@ export class RelayClient {
           this._lastError = (err instanceof Error ? err.message : String(err)).slice(0, 500)
           this._status = 'disconnected'
           this._authKeySynced = false
+          log.warn('Relay E2EE connection lost:', this._lastError)
         }
       } finally {
         this.currentSocket?.close(1000, 'cycle end')

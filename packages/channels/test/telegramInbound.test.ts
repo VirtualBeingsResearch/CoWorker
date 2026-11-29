@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   TelegramChannel,
   TelegramUpdateFormatError,
@@ -18,11 +18,27 @@ import {
 const tmpDirs: string[] = []
 
 afterEach(() => {
+  resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   }
 })
+
+/** The logger's console lines for one test, every level included. */
+function captureLogs() {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'debug',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
+
+/** The warnings the Telegram channel wrote to the console. */
+const telegramWarnings = (lines: string[]) =>
+  lines.filter((line) => line.includes('| WARNING  | [channels.telegram] '))
 
 function tmpDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -474,7 +490,7 @@ describe('Telegram inbound media and malformed updates through the channel', () 
   })
 
   it('keeps the message and explains why a media item was not downloaded', async () => {
-    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     const { channel, received, deliver, state, start } = createBot()
     await start()
 
@@ -501,13 +517,14 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     state.fetchStatus = 404
     await deliver({ document: { file_id: 'd1', file_unique_id: 'du1', file_name: 'x.pdf' } })
     expect(received.at(-1)?.content).toContain(unavailable('x.pdf'))
-    expect(logs.mock.calls.some((c) => String(c[0]).includes(String(404)))).toBe(true)
+    // An HTTP failure is a warning that carries the status.
+    expect(telegramWarnings(lines).some((w) => w.includes(String(404)))).toBe(true)
 
     state.fileInfo = { file_path: undefined, file_size: undefined }
     await deliver({ document: { file_id: 'd1', file_unique_id: 'du1', file_name: 'x.pdf' } })
     expect(received.at(-1)?.content).toContain(unavailable('x.pdf'))
     expect(
-      logs.mock.calls.some((c) => String(c[0]).includes(tr('channel.telegram.file_path_missing'))),
+      telegramWarnings(lines).some((w) => w.includes(tr('channel.telegram.file_path_missing'))),
     ).toBe(true)
     expect(received.at(-1)?.attachments).toBeUndefined()
 
@@ -537,7 +554,7 @@ describe('Telegram inbound media and malformed updates through the channel', () 
   })
 
   it('drops an update whose chat cannot be used instead of retrying it forever', async () => {
-    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     const updates: TelegramUpdateLike[][] = [
       // Unsupported chat type: can never become an event.
       [{ update_id: 1, message: { chat: { id: 1, type: 'sender' }, text: 'x' } }],
@@ -585,7 +602,7 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     // Both malformed updates were skipped over: the offset moved past each of
     // them instead of fetching them again.
     expect(offsets).toEqual([0, 2, 3, 4])
-    const warnings = logs.mock.calls.map((c) => String(c[0]))
+    const warnings = telegramWarnings(lines)
     expect(
       warnings.filter((w) =>
         w.includes(tr('channel.telegram.chat_type_invalid', { type: 'sender' })),

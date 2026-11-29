@@ -5,6 +5,7 @@ import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { InteractionLogEntry, InteractionLogStore } from './interactionLog.js'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
+import { getLogger } from './logger.js'
 import {
   MemoryBlockTree,
   type MemoryTreeNode,
@@ -18,6 +19,8 @@ import {
   normalizeMemoryTreeNode,
 } from './memoryTree.js'
 import { estimateContentTokens, estimateTextTokens } from './tokenUtils.js'
+
+const log = getLogger('core.shortTerm')
 
 export type { MemoryTreeNode, TokenCountSource }
 
@@ -251,7 +254,12 @@ export class ShortTermMemory {
             if (!rawPin || typeof rawPin !== 'object' || Array.isArray(rawPin)) continue
             const p = rawPin as Record<string, unknown>
             const pinId = String(p['pin_id'] ?? '').trim()
-            if (!pinId) continue
+            if (!pinId) {
+              log.warn('Failed to restore pinned item: pin_id is missing', {
+                label: typeof p['label'] === 'string' ? p['label'] : '',
+              })
+              continue
+            }
             this.pinned.push({
               pin_id: pinId,
               label: String(p['label'] ?? ''),
@@ -334,7 +342,10 @@ export class ShortTermMemory {
         }
       }
     }
-    if (healed > 0) this.persist()
+    if (healed > 0) {
+      this.persist()
+      log.info(`Healed ${healed} legacy memory-tree node fixup(s) on load`)
+    }
     return healed
   }
 
@@ -454,8 +465,12 @@ export class ShortTermMemory {
       if (item.file_path && existsSync(item.file_path)) {
         try {
           content = readFileSync(item.file_path, 'utf8')
-        } catch {
+        } catch (err) {
           // keep cached content
+          log.warn(
+            `Pin '${item.pin_id}': failed to re-read ${item.file_path}, using cached content:`,
+            err,
+          )
         }
       }
       return {
@@ -597,8 +612,12 @@ export class ShortTermMemory {
         try {
           content = readFileSync(item.file_path, 'utf8')
           item.content = content
-        } catch {
+        } catch (err) {
           // keep cached content
+          log.warn(
+            `Pin '${item.pin_id}': failed to re-read ${item.file_path}, using cached content:`,
+            err,
+          )
         }
       }
       this.append({
@@ -608,6 +627,11 @@ export class ShortTermMemory {
         source: 'pinned_context',
       })
       reinjected.push(item)
+    }
+    if (reinjected.length > 0) {
+      log.debug(`Reinjected ${reinjected.length} pinned message(s)`, undefined, {
+        pin_ids: reinjected.map((item) => item.pin_id),
+      })
     }
     return reinjected
   }
@@ -930,15 +954,33 @@ export class ShortTermMemory {
     const context = tr(
       options.trigger === 'automatic' ? 'memory.autonomous_context' : 'memory.manual_context',
     )
+    // A full pass (the tool and the admin endpoint) keeps nothing but an open
+    // tool-call tail and is reported in its own words.
+    const fullPass =
+      options.expectedSlice === undefined &&
+      !options.proportional &&
+      (options.keepTailCount ?? 0) === 0
 
     if (!this.treeEnabled) {
       // Legacy single-anchor path (tree_enabled=False).
+      log.debug(
+        fullPass
+          ? `Compressing all ${slice.length} live messages to summary anchor`
+          : `Compressing ${slice.length} messages`,
+      )
       const summary = await brain.summarizeDetailed(slice, {
         contextHint: context,
         agentSystemPrompt,
       })
       if (usage) recordCompressionUsage(usage, summary)
-      if (!this.promotedSliceIntact(slice)) return 0
+      if (!this.promotedSliceIntact(slice)) {
+        log.warn(
+          fullPass
+            ? 'Full compression aborted: primary prefix changed during summarize'
+            : 'Compress aborted: primary prefix changed during summarize',
+        )
+        return 0
+      }
       this.messages.splice(0, cutoff, {
         role: 'user',
         content: tr('memory.legacy_anchor', { summary: summary.content }),
@@ -946,12 +988,22 @@ export class ShortTermMemory {
       })
       this.persist()
       this._compressGeneration += 1
+      log.info(
+        fullPass
+          ? `Compressed all ${slice.length} live messages to summary anchor`
+          : `Compressed ${slice.length} messages to summary anchor`,
+      )
       return slice.length
     }
 
     // The leaf is summarized from the live slice; in subjective mode the
     // rendered spine is injected first so old material can be placed against
     // what the agent already knows.
+    log.debug(
+      fullPass
+        ? `Promoting all ${slice.length} live messages into memory tree`
+        : `Promoting ${slice.length} messages into memory tree`,
+    )
     const budget = this.tree.nodeBudget()
     const leafSummary: SummarizeOutcome = await this.tree.summarizeMessagesWithBudget(
       slice,
@@ -966,7 +1018,14 @@ export class ShortTermMemory {
     )
     // The main loop may have changed the head of primary while summarizing:
     // abandon the pass rather than splicing by a stale index.
-    if (!this.promotedSliceIntact(slice)) return 0
+    if (!this.promotedSliceIntact(slice)) {
+      log.warn(
+        fullPass
+          ? 'Full promotion aborted: primary prefix changed during summarize'
+          : 'Promotion aborted: primary prefix changed during summarize',
+      )
+      return 0
+    }
     const { tStart, tEnd } = this.sliceSpan(slice)
     const leaf: MemoryTreeNode = {
       id: `node_${randomBytes(4).toString('hex')}`,
@@ -985,12 +1044,24 @@ export class ShortTermMemory {
     const temp = this.tree.cloneEmpty()
     temp.nodes.push(...this.tree.nodes)
     await temp.promoteLeaf(leaf, this.makeSummarizeFn(brain, agentSystemPrompt, usage))
-    if (!this.promotedSliceIntact(slice)) return 0
+    if (!this.promotedSliceIntact(slice)) {
+      log.warn(
+        fullPass
+          ? 'Full promotion aborted: primary prefix changed during fib_carry'
+          : 'Promotion aborted: primary prefix changed during fib_carry',
+      )
+      return 0
+    }
     // Atomic replace: there is no await between here and the splice.
     this.tree.nodes = temp.nodes
     this.messages.splice(0, cutoff)
     this.persist()
     this._compressGeneration += 1
+    log.info(
+      fullPass
+        ? `Promoted all ${slice.length} live messages; tree now ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`
+        : `Promoted ${slice.length} messages; tree now ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`,
+    )
     return slice.length
   }
 
@@ -1014,8 +1085,12 @@ export class ShortTermMemory {
     try {
       const before = this.messages[0]?.timestamp ?? null
       const chunks = logStore.backfillChunks({ before, maxChunks: maxLeaves })
-      if (chunks.length === 0) return 0
+      if (chunks.length === 0) {
+        log.info(tr('log.backfill_empty'))
+        return 0
+      }
       this.backfillProgress.total = chunks.length
+      log.info(tr('log.backfill_summarizing', { count: chunks.length }))
 
       const temp = this.tree.cloneEmpty()
       const budget = temp.nodeBudget()
@@ -1077,6 +1152,7 @@ export class ShortTermMemory {
       await Promise.all(workers)
 
       const builtLeaves = leaves.filter((n): n is MemoryTreeNode => n !== null)
+      log.info(tr('log.backfill_reducing', { count: builtLeaves.length }))
       if (builtLeaves.length === 0) return 0
 
       await temp.buildBalanced(builtLeaves, summarize, limit)
@@ -1099,6 +1175,9 @@ export class ShortTermMemory {
         this.persist()
         this._compressGeneration += 1
       })
+      log.info(
+        `Online-backfilled ${builtLeaves.length} leaves; spine now ${this.tree.nodes.length} node(s)`,
+      )
       return builtLeaves.length
     } finally {
       this.backfillProgress.running = false
@@ -1133,8 +1212,19 @@ export class ShortTermMemory {
         this._compressGeneration += 1
         return true
       })
-      if (applied) return true
+      if (applied) {
+        log.info(
+          `Rebalanced memory tree for current budget: ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`,
+        )
+        // Only a store backed by a snapshot file has anything to save.
+        if (this.filePath) log.debug('Snapshot saved after background memory-tree rebalance')
+        return true
+      }
+      log.info(
+        `Memory tree changed during budget rebalance; retrying on latest tree (${attempt + 1}/2)`,
+      )
     }
+    log.warn('Skipped memory tree budget rebalance because the tree changed repeatedly')
     return false
   }
 

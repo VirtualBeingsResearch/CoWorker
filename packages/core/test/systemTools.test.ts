@@ -6,11 +6,13 @@ import { tr } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
+  configureLogging,
   createPinnedContextTool,
   createSystemTools,
   InboxWatcher,
   MarkdownAssetLoader,
   MockLLMProvider,
+  resetLogging,
   ShortTermMemory,
   type AgentState,
 } from '../src/index.js'
@@ -341,11 +343,57 @@ describe('clear_short_term_memory compresses in the background (T10)', () => {
       throw new Error('subconscious offline')
     })
     fill(shortTerm, 3)
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
 
-    expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_started'))
-    await waitForCompression(shortTerm)
+    try {
+      expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_started'))
+      await waitForCompression(shortTerm)
+    } finally {
+      resetLogging()
+    }
     expect(shortTerm.all()).toHaveLength(1)
     expect(inbox.getPending()[0]?.content).toMatch(completionNotice(3))
+    // The failure only kept the subconscious out of the compression: a warning with its cause.
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /WARNING +\| \[core\.tools\.system\] Pre-compress subconscious notification failed: subconscious offline$/,
+      ),
+    )
+  })
+
+  it('reports a failed background compression with its cause, and still tells the inbox', async () => {
+    const { clear, shortTerm, inbox } = compressionHarness()
+    fill(shortTerm, 3)
+    vi.spyOn(shortTerm, 'compressMessages').mockRejectedValue(new Error('summary model down'))
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+
+    // `getPending()` drains the inbox, so the notice is kept as soon as it is there.
+    let notices: string[] = []
+    try {
+      expect(text(await clear.execute({}, {}))).toBe(tr('tool_result.system.compress_started'))
+      await vi.waitFor(() => {
+        notices = inbox.getPending().map((event) => event.content)
+        expect(notices).toHaveLength(1)
+      })
+    } finally {
+      resetLogging()
+      vi.restoreAllMocks()
+    }
+    const notice = tr('memory.full_compression_failed', { error: 'Error: summary model down' })
+    expect(notices).toEqual([notice])
+    expect(lines).toContainEqual(
+      expect.stringMatching(new RegExp(`WARNING +\\| \\[core\\.tools\\.system\\] ${notice}`)),
+    )
   })
 
   it('gives way when the notification itself already compressed everything', async () => {
@@ -359,5 +407,37 @@ describe('clear_short_term_memory compresses in the background (T10)', () => {
     expect(out).toBe(tr('tool_result.system.compress_empty'))
     expect(inbox.size).toBe(0)
     await waitForCompression(shortTerm)
+  })
+})
+
+describe('sleep says what it is waiting for', () => {
+  it('reports an ignored sleep(0) and the start of a timed sleep', async () => {
+    const { brain, shortTerm, state } = harness()
+    const inbox = new InboxWatcher()
+    const sleep = createSystemTools({ brain, shortTerm, state, inbox }).find(
+      (tool) => tool.definition.name === 'sleep',
+    )!
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+
+    try {
+      // Outside passive mode, sleeping until the next event means nothing.
+      await sleep.execute({ seconds: 0 }, {})
+      const waiting = sleep.execute({ seconds: 30 }, {})
+      inbox.push({ participant_id: 'u1', content: 'wake up', source: 'test' })
+      await waiting
+    } finally {
+      resetLogging()
+    }
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /INFO +\| \[core\.tools\.system\] sleep\(0\) ignored \(not in passive mode\)$/,
+      ),
+      expect.stringMatching(/INFO +\| \[core\.tools\.system\] Entering sleep mode for 30s$/),
+    ])
   })
 })

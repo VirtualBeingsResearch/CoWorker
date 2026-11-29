@@ -1,28 +1,69 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import * as overrides from '../src/overrides.js'
 import {
   AgentRuntime,
   Brain,
+  configureLogging,
   LEGACY_MODEL_ALIASES,
   loadConfig,
   migrateLegacyModelIds,
   migrateModelId,
   MockLLMProvider,
+  resetLogging,
   ShortTermMemory,
   type RuntimeConfig,
 } from '../src/index.js'
 
+// Both writers write for real unless a test makes one of them throw.
+vi.mock('../src/overrides.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof overrides>()
+  return {
+    ...actual,
+    writeFileAtomic: vi.fn(actual.writeFileAtomic),
+    writeAdminOverrides: vi.fn(actual.writeAdminOverrides),
+  }
+})
+
+const writeAtomicMock = vi.mocked(overrides.writeFileAtomic)
+const writeAdminMock = vi.mocked(overrides.writeAdminOverrides)
+/** The real writers, put back after every test so nothing leaks between them. */
+const realWriteAtomic = writeAtomicMock.getMockImplementation()!
+const realWriteAdmin = writeAdminMock.getMockImplementation()!
+
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  resetLogging()
+  writeAtomicMock.mockReset()
+  writeAtomicMock.mockImplementation(realWriteAtomic)
+  writeAdminMock.mockReset()
+  writeAdminMock.mockImplementation(realWriteAdmin)
   while (cleanups.length > 0) {
     await cleanups.pop()?.()
   }
 })
 
+/**
+ * Captures what the runtime logger writes to the console at `info` and above.
+ * The returned function yields the lines without their time stamp and scope,
+ * for example `WARNING Could not read runtime model configuration <path>: …`.
+ */
+function captureLogs(): () => string[] {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'info',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return () =>
+    lines.map((line) =>
+      line.replace(/^\d\d:\d\d:\d\d \| (\w+)\s+\| \[core\.modelMigrations\] /, '$1 '),
+    )
+}
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), `coworker-model-migration-${prefix}-`))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -343,6 +384,7 @@ describe('persisting the migration', () => {
   })
 
   it('ignores missing and malformed files', () => {
+    const logLines = captureLogs()
     const dir = makeTempDir('missing')
     const runtimePath = path.join(dir, 'model_runtime_config.json')
     writeFileSync(runtimePath, 'not json', 'utf8')
@@ -354,6 +396,56 @@ describe('persisting the migration', () => {
       adminConfig: false,
       runtimeModelConfig: false,
     })
+    // The missing file is not worth a line; the malformed one says why it was
+    // skipped. The parse error's wording follows the Node version, so it is cut.
+    expect(
+      logLines().map((line) => line.replace(/(model_runtime_config\.json): .*$/, '$1')),
+    ).toEqual([`WARNING Could not read runtime model configuration ${runtimePath}`])
+  })
+
+  it('warns when a migrated file cannot be written back and still writes the other', () => {
+    const logLines = captureLogs()
+
+    // The admin overrides cannot be saved: the runtime model configuration still is.
+    const failingAdmin = makeFiles()
+    const adminConfig = makeConfig({ runtimeConfigFile: failingAdmin.runtimePath })
+    adminConfig.admin.configFile = failingAdmin.adminPath
+    const adminPlan = migrateLegacyModelIds(
+      adminConfig,
+      { llm: { ...legacyLlm(), runtime_config_file: failingAdmin.runtimePath } },
+      { env: CLEAN_ENV },
+    )
+    writeAdminMock.mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+
+    expect(adminPlan.persist({ inherited: {} })).toEqual({
+      adminConfig: false,
+      runtimeModelConfig: true,
+    })
+
+    // The runtime model configuration cannot be saved: the admin overrides still are.
+    const failingRuntime = makeFiles()
+    const runtimeConfig = makeConfig({ runtimeConfigFile: failingRuntime.runtimePath })
+    runtimeConfig.admin.configFile = failingRuntime.adminPath
+    const runtimePlan = migrateLegacyModelIds(
+      runtimeConfig,
+      { llm: { ...legacyLlm(), runtime_config_file: failingRuntime.runtimePath } },
+      { env: CLEAN_ENV },
+    )
+    writeAtomicMock.mockImplementationOnce(() => {
+      throw new Error('disk full')
+    })
+
+    expect(runtimePlan.persist({ inherited: {} })).toEqual({
+      adminConfig: true,
+      runtimeModelConfig: false,
+    })
+    expect(readFileSync(failingRuntime.adminPath, 'utf8')).toContain(NEW)
+    expect(logLines()).toEqual([
+      `WARNING Could not persist migrated model configuration to ${failingAdmin.adminPath}: disk full`,
+      `WARNING Could not persist migrated runtime model configuration ${failingRuntime.runtimePath}: disk full`,
+    ])
   })
 })
 

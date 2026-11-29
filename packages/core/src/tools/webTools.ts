@@ -3,8 +3,11 @@ import { parseHTML } from 'linkedom'
 import TurndownService from 'turndown'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import { getLogger } from '../logger.js'
 import { paginateText } from './paginate.js'
 import type { Tool, ToolDefinition, ToolExecuteOutput } from './registry.js'
+
+const log = getLogger('core.tools.web')
 
 const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' })
 
@@ -777,6 +780,12 @@ async function searchLinkai(ctx: SearchContext, query: string): Promise<SearchHi
 
 async function searchAnysearch(ctx: SearchContext, query: string): Promise<SearchHit[]> {
   const config = ctx.config
+  if (ctx.freshness !== 'noLimit') {
+    log.warn(`anysearch ignores freshness='${ctx.freshness}'`)
+  }
+  if (ctx.summary) {
+    log.warn('anysearch ignores summary')
+  }
   const headers: Record<string, string> = { ...BEARER_HEADERS }
   if (config.anysearchApiKey) headers['authorization'] = `Bearer ${config.anysearchApiKey}`
   const payload: Record<string, unknown> = {
@@ -1067,22 +1076,33 @@ export function providerChoices(
   return available.length >= 2 ? available : null
 }
 
-/** Picks the backend for one search and the ones to fall back to. */
-function resolveCandidates(config: WebSearchProviderConfig, requested?: string): string[] {
+/** Why the first candidate of a search was chosen (Python's `resolve_provider`). */
+type SearchReason = 'caller-requested' | 'fixed-strategy' | 'auto-fallback'
+
+/**
+ * Picks the backend for one search and the ones to fall back to. `reason`
+ * says how the first of them was chosen.
+ */
+function resolveCandidates(
+  config: WebSearchProviderConfig,
+  requested?: string,
+): { candidates: string[]; reason: SearchReason } {
   const available = configuredProviders(config)
   if (requested) {
     const name = requested.trim().toLowerCase()
-    if (available.includes(name)) return [name]
+    if (available.includes(name)) return { candidates: [name], reason: 'caller-requested' }
+    log.warn(`search_web requested provider ${requested} is unavailable`)
   }
   if ((config.strategy ?? 'auto') === 'fixed' && config.provider) {
     const pinned = config.provider.trim().toLowerCase()
     // A pinned backend that is not configured falls back to the remaining ones.
-    if (available.includes(pinned)) return [pinned]
+    if (available.includes(pinned)) return { candidates: [pinned], reason: 'fixed-strategy' }
+    log.warn(`search_web pinned provider ${config.provider} is unavailable; falling back`)
   }
   if (available.length === 0) {
     throw new WebSearchError(tr('tool_result.web_search.none_available'))
   }
-  return available
+  return { candidates: available, reason: 'auto-fallback' }
 }
 
 export interface WebSearchOptions {
@@ -1109,15 +1129,22 @@ export async function executeWebSearch(
 ): Promise<{ provider: string; hits: SearchHit[] }> {
   const text = query.trim()
   if (!text) throw new WebSearchError(tr('tool_result.web_search.query_required'))
-  const candidates = resolveCandidates(config, options.provider)
+  const { candidates, reason } = resolveCandidates(config, options.provider)
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const timeoutSeconds = Math.max(1, config.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)
   const timeout = AbortSignal.timeout(timeoutSeconds * 1000)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  const count = normalizeCount(options.maxResults)
+  const freshness = normalizeFreshness(options.freshness)
+  // The query reaches the log only as the short preview Python wrote.
+  const preview = text.length <= 60 ? text : `${text.slice(0, 57)}...`
+  log.info(
+    `search_web provider=${candidates[0]} reason=${reason} query='${preview}' count=${count} freshness=${freshness}`,
+  )
   const ctx: SearchContext = {
     config,
-    count: normalizeCount(options.maxResults),
-    freshness: normalizeFreshness(options.freshness),
+    count,
+    freshness,
     summary: options.summary === true,
     fetchImpl,
     signal,

@@ -7,7 +7,10 @@ import {
   AgentRuntime,
   Brain,
   InboxWatcher,
+  configureLogging,
   extractInboxSender,
+  flushLogging,
+  resetLogging,
   type InboxWatcherOptions,
 } from '../src/index.js'
 
@@ -220,6 +223,46 @@ describe('InboxWatcher drop-directory polling', () => {
     expect(existsSync(path.join(dataDir, 'data', 'attachments'))).toBe(true)
   })
 
+  it('reports starting and stopping on the console, and each received file only in the log file', async () => {
+    const logPath = path.join(makeTempDir('log'), 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const { inboxDir, watcher } = makeInbox('logged', { pollIntervalSeconds: 2 })
+    writeFileSync(path.join(inboxDir, '20240101_120000_alice.md'), 'hello', 'utf8')
+    writeFileSync(path.join(inboxDir, '20240101_120000_bob.png'), Buffer.from([137, 80]))
+    writeFileSync(path.join(inboxDir, '20240101_120000_carol.zip'), Buffer.from([0x50]))
+
+    watcher.start()
+    watcher.stop()
+    await flushLogging()
+
+    // Starting and stopping are lifecycle facts; what arrived is per-file detail.
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.inboxWatcher\] InboxWatcher started, polling .*[/\\]inbox$/,
+      ),
+      expect.stringMatching(/\| INFO\s+\| \[core\.inboxWatcher\] InboxWatcher stopped$/),
+    ])
+    // The file keeps the same two lines and, between them, every file that arrived.
+    const entries = readFileSync(logPath, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.replace(/^\S+ \S+ /, ''))
+    expect(entries).toEqual([
+      `| INFO     | core.inboxWatcher | InboxWatcher started, polling ${inboxDir}`,
+      '| DEBUG    | core.inboxWatcher | Inbox: received message from alice',
+      '| DEBUG    | core.inboxWatcher | Inbox: received attachment 20240101_120000_bob.png from bob',
+      '| DEBUG    | core.inboxWatcher | Inbox: received file attachment 20240101_120000_carol.zip from carol',
+      '| INFO     | core.inboxWatcher | InboxWatcher stopped',
+    ])
+  })
+
   it('wakes a resting loop when a file arrives', async () => {
     vi.useFakeTimers()
     const { inboxDir, watcher } = makeInbox('wake', { pollIntervalSeconds: 1 })
@@ -284,5 +327,67 @@ describe('AgentRuntime inbox wiring', () => {
 
     await runtime.stopLoop()
     expect(runtime.inboxWatcher.isPolling).toBe(false)
+  })
+
+  it('logs a file it cannot process as an error that names the file and carries the failure as its cause', async () => {
+    const memory = new MemoryEngine({
+      store: new SqliteMemoryStore(':memory:'),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    cleanups.push(() => memory.close())
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider({
+      name: 'mock',
+      defaultModel: 'm1',
+      complete: async () => ({
+        content: '',
+        toolCalls: [],
+        stopReason: 'end_turn' as const,
+        model: 'm1',
+        provider: 'mock',
+        usage: {},
+        reasoningContent: null,
+      }),
+    })
+    const dataDir = makeTempDir('runtime-failure')
+    const inboxDir = path.join(dataDir, 'inbox')
+    mkdirSync(inboxDir, { recursive: true })
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const runtime = new AgentRuntime({ brain, memory, inbox: { inboxDir, dataDir } })
+    cleanups.push(() => runtime.close())
+    const name = '20240101_120000_alice.md'
+    const file = path.join(inboxDir, name)
+    writeFileSync(file, 'hello', 'utf8')
+    // A directory in the way makes the move into processed/ fail.
+    mkdirSync(path.join(inboxDir, 'processed', name), { recursive: true })
+
+    const failures = () => lines.filter((line) => /\| ERROR\s+\| \[core\.agent\] /.test(line))
+    runtime.inboxWatcher.poll()
+
+    expect(failures()).toHaveLength(1)
+    expect(failures()[0]).toContain(file)
+    // The failure is the cause, named once rather than repeated inside the message.
+    expect(failures()[0]!.match(/rename/g)).toHaveLength(1)
+
+    // Every poll retries the file; while it stays, the console is not flooded with it.
+    runtime.inboxWatcher.poll()
+    runtime.inboxWatcher.poll()
+    expect(failures()).toHaveLength(1)
+
+    // Taken away and put back, it is a new failure.
+    rmSync(path.join(inboxDir, 'processed'), { recursive: true, force: true })
+    rmSync(file, { force: true })
+    runtime.inboxWatcher.poll()
+    writeFileSync(file, 'hello', 'utf8')
+    mkdirSync(path.join(inboxDir, 'processed', name), { recursive: true })
+    runtime.inboxWatcher.poll()
+    expect(failures()).toHaveLength(2)
   })
 })

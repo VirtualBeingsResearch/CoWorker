@@ -1,6 +1,9 @@
 import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
+import { getLogger } from '../logger.js'
 import { localizeToolDefinition } from './schema.js'
+
+const log = getLogger('core.tools.registry')
 
 /**
  * Thrown by `restart_self` to abort the current tool loop cleanly before a premature
@@ -224,6 +227,9 @@ export class ToolRegistry {
       if (err instanceof RestartRequestedError) {
         throw err
       }
+      // Tools also throw to hand the model an error result, as Python's did by
+      // returning one, so this is a handled failure rather than always a crash.
+      log.warn(`Tool '${name}' raised:`, err)
       return {
         tool_call_id: toolCallId,
         content: tr('tools.framework.execution_error', {
@@ -288,6 +294,7 @@ export class ToolRegistry {
   private commit(entries: Array<[string, Tool]>): void {
     for (const [name, tool] of entries) {
       this.tools.set(name, tool)
+      log.debug(`Registered tool: ${name}`)
     }
   }
 }

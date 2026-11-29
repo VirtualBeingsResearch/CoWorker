@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import type { IncomingAttachment, IncomingEvent } from './incomingContent.js'
+import { getLogger } from './logger.js'
 
 export type InboundInterceptor = (event: IncomingEvent) => boolean
 
@@ -29,11 +30,16 @@ export interface InboxWatcherOptions {
    * Python's layout (`Path(inbox_dir).parent / "attachments"`).
    */
   dataDir?: string
-  /** Reported for a file that could not be processed; the file is retried on the next poll. */
+  /**
+   * Reported for a file that could not be processed. The file is retried on
+   * every poll, so its failure is reported once while it stays.
+   */
   onPollError?: (error: unknown, filePath: string) => void
 }
 
 const DEFAULT_POLL_INTERVAL_SECONDS = 2
+
+const log = getLogger('core.inboxWatcher')
 
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp'])
 const PDF_EXTENSIONS = new Set(['.pdf'])
@@ -91,6 +97,8 @@ export class InboxWatcher {
   private pollIntervalSeconds: number
   private pollTimer: NodeJS.Timeout | null = null
   private readonly onPollError: ((error: unknown, filePath: string) => void) | null
+  /** Files whose failure was reported; one that stays is not reported on every poll. */
+  private readonly reportedFailures = new Set<string>()
 
   constructor(options: InboxWatcherOptions = {}) {
     const inboxDir = options.inboxDir?.trim()
@@ -184,6 +192,7 @@ export class InboxWatcher {
     mkdirSync(this.inboxDir, { recursive: true })
     mkdirSync(this.processedDir, { recursive: true })
     mkdirSync(this.attachmentsDir, { recursive: true })
+    log.info(`InboxWatcher started, polling ${this.inboxDir}`)
     this.poll()
     const intervalMs = Math.max(50, Math.trunc(this.pollIntervalSeconds * 1000))
     this.pollTimer = setInterval(() => {
@@ -196,6 +205,7 @@ export class InboxWatcher {
     if (this.pollTimer) {
       clearInterval(this.pollTimer)
       this.pollTimer = null
+      log.info('InboxWatcher stopped')
     }
   }
 
@@ -239,8 +249,16 @@ export class InboxWatcher {
           processed += 1
         }
       } catch (err) {
-        this.onPollError?.(err, filePath)
+        // Every poll retries the file, so its failure is said once while it stays.
+        if (!this.reportedFailures.has(filePath)) {
+          this.reportedFailures.add(filePath)
+          this.onPollError?.(err, filePath)
+        }
       }
+    }
+    // A file that was fixed or taken away is reported again if it fails anew.
+    for (const reported of this.reportedFailures) {
+      if (!names.includes(path.basename(reported))) this.reportedFailures.delete(reported)
     }
     return processed
   }
@@ -255,11 +273,13 @@ export class InboxWatcher {
     // Move first: if that fails nothing was queued, so the retry on the next
     // poll cannot deliver the message twice.
     renameSync(filePath, path.join(this.processedDir, name))
+    const senderId = extractInboxSender(path.basename(name, path.extname(name)))
     this.push({
-      participant_id: extractInboxSender(path.basename(name, path.extname(name))),
+      participant_id: senderId,
       content,
       source: 'file',
     })
+    log.debug(`Inbox: received message from ${senderId}`)
     return true
   }
 
@@ -280,13 +300,15 @@ export class InboxWatcher {
       data,
     }
     // Attachments always go to the main loop; interceptors only route text.
+    const senderId = extractInboxSender(path.basename(name, suffix))
     this.enqueue({
-      participant_id: extractInboxSender(path.basename(name, suffix)),
+      participant_id: senderId,
       content: '',
       source: 'file',
       attachments: [attachment],
     })
     this.wake()
+    log.debug(`Inbox: received ${withData ? '' : 'file '}attachment ${name} from ${senderId}`)
   }
 
   cancel(eventId: string): boolean {

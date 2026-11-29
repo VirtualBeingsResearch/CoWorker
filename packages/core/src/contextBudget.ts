@@ -3,6 +3,9 @@ import type { InboxWatcher } from './inboxWatcher.js'
 import type { ContextBudgetSnapshotLike, ShortTermMemory } from './shortTerm.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import { estimateTextTokens } from './tokenUtils.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.contextBudget')
 
 export const DEFAULT_BUDGET_THRESHOLD = 0.19
 
@@ -61,6 +64,10 @@ export class ContextBudgetMonitor {
         timestamp: new Date().toISOString(),
       },
       { wake: false },
+    )
+    log.debug(
+      `Context budget reminder: model-authored ~${snap.model_authored_tokens} tokens ` +
+        `(${(snap.ratio * 100).toFixed(1)}% > ${(snap.threshold * 100).toFixed(0)}% of ${snap.window_tokens})`,
     )
   }
 

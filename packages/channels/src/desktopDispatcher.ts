@@ -156,7 +156,7 @@ export class DesktopDispatcher {
       envelope.protocol_version !== null &&
       envelope.protocol_version !== 1
     ) {
-      log.warn('[desktop] Ignored unsupported CoWorker Desktop protocol envelope')
+      log.warn('Ignored unsupported CoWorker Desktop protocol envelope')
       return null
     }
 

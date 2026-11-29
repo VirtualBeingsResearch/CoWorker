@@ -13,6 +13,7 @@ import {
 import path from 'node:path'
 
 const log = getLogger('server.startupIntent')
+const startup = log.child('startup')
 
 /**
  * Bootstrap startup intent, ported from Python `core/startup_intent.py`.
@@ -82,11 +83,6 @@ export function loadBootstrapStartupIntent(
 ): BootstrapStartupIntent | null {
   const target = startupIntentPath(dbPath)
   if (!existsSync(target)) return null
-  const discard = (reason: string): null => {
-    log.warn(`[startup] Discarding bootstrap startup intent: ${reason}`)
-    rmSync(target, { force: true })
-    return null
-  }
   try {
     const payload = JSON.parse(readFileSync(target, 'utf8')) as unknown
     if (!isRecord(payload)) throw new Error('startup intent must be a JSON object')
@@ -111,11 +107,15 @@ export function loadBootstrapStartupIntent(
       model !== options.model ||
       !options.availableProviders.has(provider)
     ) {
-      return discard('it does not match the effective model configuration')
+      startup.warn('Discarding startup intent that does not match effective model config')
+      rmSync(target, { force: true })
+      return null
     }
     return { reason: 'bootstrap', provider, model, reconnectProof: rawProof }
   } catch (err) {
-    return discard(err instanceof Error ? err.message : String(err))
+    startup.warn('Discarding invalid startup intent', err)
+    rmSync(target, { force: true })
+    return null
   }
 }
 

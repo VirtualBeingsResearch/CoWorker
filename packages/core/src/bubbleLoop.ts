@@ -15,6 +15,7 @@ import { buildCompletedBubbleSummary, upsertCompletedBubbleIndex } from './bubbl
 import type { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
+import { getLogger } from './logger.js'
 import { ShortTermMemory } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
@@ -23,6 +24,8 @@ import { createPinnedContextTool, createSystemTools } from './tools/systemTools.
 import { createVisionTools } from './tools/visionTools.js'
 import type { UsageStatsStore } from './usageStats.js'
 import type { AgentState } from './agent.js'
+
+const log = getLogger('core.bubbleLoop')
 
 /** System tools that must be bound to the bubble's own brain and memory. */
 const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
@@ -253,9 +256,11 @@ export class BubbleMiniLoop {
       if (bubble.controller.signal.aborted || bubble.status === 'cancelled') {
         bubble.status = 'cancelled'
         bubble.error = bubble.error || tr('bubble.cancelled')
+        log.info(`Bubble ${bubble.id} cancelled`)
       } else {
         bubble.status = 'error'
         bubble.error = err instanceof Error ? err.message : String(err)
+        log.error(`Bubble ${bubble.id} failed`, err)
       }
     } finally {
       const forkPlusIdentity = bubble.forked_context.length + 1
@@ -411,6 +416,7 @@ export class BubbleMiniLoop {
         if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
           bubble.status = 'cancelled'
           bubble.error = bubble.error || tr('bubble.cancelled')
+          log.info(`Bubble ${bubble.id} cancelled`)
         }
         break
       }
@@ -687,6 +693,7 @@ export class BubbleMiniLoop {
         error: err instanceof Error ? err.message : String(err),
       })
     }
+    log.info(`Bubble ${bubble.id} timed out after ${bubble.max_cycles} cycles`)
   }
 
   private async persistLog(): Promise<void> {
@@ -712,15 +719,17 @@ export class BubbleMiniLoop {
         last_resumed_at: bubble.last_resumed_at ? bubble.last_resumed_at.toISOString() : null,
         result: bubble.result,
       })
-    } catch {
+    } catch (err) {
+      log.warn(`Failed to persist bubble log for ${bubble.id}:`, err)
       return
     }
     try {
       if (!bubble.finished_at) bubble.finished_at = new Date()
       const record = buildCompletedBubbleSummary(bubble, this.logPath)
       upsertCompletedBubbleIndex(this.logsDir, record)
-    } catch {
+    } catch (err) {
       // ignore index write failure
+      log.warn(`Failed to update Bubble log index for ${bubble.id}:`, err)
     }
   }
 
@@ -739,8 +748,12 @@ export class BubbleMiniLoop {
         category: 'experience',
         tags: [...bubble.palace_tags],
       })
-    } catch {
+      log.debug(`Bubble ${bubble.id} result written back to palace tags`, {
+        palace_tags: bubble.palace_tags,
+      })
+    } catch (err) {
       // non-fatal palace write-back
+      log.warn(`Bubble ${bubble.id} palace write-back failed:`, err)
     }
   }
 

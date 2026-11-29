@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { tr } from '@coworker/i18n'
-import { atomicWriteJsonSync, readJsonFileSync } from '../jsonPersistence.js'
+import { atomicWriteJsonSync } from '../jsonPersistence.js'
+import { getLogger } from '../logger.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.tools.alarm')
 
 export interface AlarmRecord {
   id: string
@@ -70,19 +74,33 @@ export class AlarmStore {
   constructor(filePath = ':memory:') {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     if (this.filePath) {
-      const parsed = readJsonFileSync<unknown>(this.filePath)
+      // Python `AlarmManager.restore`: an alarm whose time passed while the
+      // process was down still fires, and says how late it is.
+      // The file is read here, not through `readJsonFileSync`, so a failure can be reported.
+      let parsed: unknown = null
+      if (existsSync(this.filePath)) {
+        try {
+          const raw = readFileSync(this.filePath, 'utf8')
+          if (raw.trim()) parsed = JSON.parse(raw)
+        } catch (err) {
+          log.warn(`Failed to read alarm state from ${this.filePath}:`, err)
+        }
+      }
+      let restored = 0
       if (Array.isArray(parsed)) {
-        // Python `AlarmManager.restore`: an alarm whose time passed while the
-        // process was down still fires, and says how late it is.
         const loadedAt = Date.now()
         for (const item of parsed) {
           const record = parseRawAlarm(item)
           if (record) {
             this.alarms.set(record.id, record)
+            restored += 1
             const lateMs = loadedAt - Date.parse(record.fire_at)
             if (lateMs > 0) this.restoredLate.set(record.id, Math.trunc(lateMs / 1000))
           }
         }
+      }
+      if (restored > 0) {
+        log.info(`Restored ${restored} alarm(s) from ${this.filePath}`)
       }
     }
   }
@@ -99,7 +117,13 @@ export class AlarmStore {
         repeat_seconds: a.repeat_seconds,
         created_at: a.created_at,
       }))
-    atomicWriteJsonSync(this.filePath, active)
+    try {
+      atomicWriteJsonSync(this.filePath, active)
+    } catch (err) {
+      // Python went on after this failure; here it still reaches the caller.
+      log.warn('Failed to save alarm state:', err)
+      throw err
+    }
   }
 
   /**
@@ -179,6 +203,9 @@ export class AlarmStore {
       }
     }
     this.persist()
+    for (const alarm of claimed) {
+      log.info(`Alarm fired: [${alarm.id}] ${alarm.message}`)
+    }
     return claimed
   }
 

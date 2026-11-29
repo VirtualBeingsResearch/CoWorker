@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   ChannelActivityStore,
   ChannelRegistry,
@@ -25,11 +25,27 @@ import {
 const tmpDirs: string[] = []
 
 afterEach(() => {
+  resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   }
 })
+
+/** The logger's console lines for one test, every level included. */
+function captureLogs() {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'debug',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
+
+/** What a console line carries after its time: the level and the scope. */
+const logPrefix = (level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR', scope: string) =>
+  `| ${level.padEnd(8)} | [${scope}] `
 
 function tmpDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -102,12 +118,20 @@ describe('channel activity (Python channel_activity.json)', () => {
     const dir = tmpDir('coworker-activity-bad-')
     const file = channelActivityPath(dir)
     mkdirSync(path.dirname(file), { recursive: true })
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     for (const content of ['{not json', '{"version": 2, "participants": {}}', '[]']) {
       writeFileSync(file, content)
       const store = new ChannelActivityStore(file)
       expect(store.participantIds()).toEqual([])
     }
+    // The unreadable file is logged as a warning; the other two are merely not used.
+    expect(
+      lines.filter(
+        (line) =>
+          line.includes(logPrefix('WARNING', 'channels.activity')) &&
+          line.includes('Failed to read channel activity'),
+      ),
+    ).toHaveLength(1)
     // Entries that are not objects are dropped, valid ones kept.
     writeFileSync(
       file,
@@ -124,7 +148,10 @@ describe('channel activity (Python channel_activity.json)', () => {
     mkdirSync(path.join(dir, 'memory', '.channel_activity.json.tmp'), { recursive: true })
     const store = new ChannelActivityStore(file)
     expect(() => store.recordSent('tg:default:1')).not.toThrow()
-    expect(warn.mock.calls.length).toBeGreaterThan(0)
+    // The warning names the store and carries the reason on the line.
+    expect(lines.at(-1)).toMatch(
+      /WARNING {2}\| \[channels\.activity\] Failed to persist channel activity: \S/,
+    )
     expect(new ChannelActivityStore(file).activityFor('ok').last_sent_at).toBe(
       '2026-11-28T09:00:00+08:00',
     )
@@ -184,14 +211,15 @@ describe('Telegram state (Python telegram/state.py)', () => {
     const dir = tmpDir('coworker-telegram-state-bad-')
     const file = telegramStatePath(dir, 'main')
     mkdirSync(path.dirname(file), { recursive: true })
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     writeFileSync(file, '{not json')
     expect(new TelegramStateStore(file).load()).toEqual(new TelegramState())
-    expect(
-      warn.mock.calls.some((c) =>
-        String(c[0]).includes(tr('channel.telegram.state_load_failed', { error: '' }).slice(0, 6)),
-      ),
-    ).toBe(true)
+    // The unusable file is one warning of the state store, with the reason after the text.
+    expect(lines).toHaveLength(1)
+    const text = tr('channel.telegram.state_load_failed', { error: '' }).trimEnd()
+    const line = lines[0] ?? ''
+    expect(line).toContain(`${logPrefix('WARNING', 'channels.telegramState')}${text}`)
+    expect(line.slice(line.indexOf(text) + text.length)).toMatch(/^:? ?\S/)
     writeFileSync(file, JSON.stringify({ version: 9, offset: 5 }))
     expect(new TelegramStateStore(file).load()).toEqual(new TelegramState())
     writeFileSync(

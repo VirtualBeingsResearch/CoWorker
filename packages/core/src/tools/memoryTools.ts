@@ -7,8 +7,11 @@ import type { MemoryEngine } from '@coworker/memory'
 import type { Brain } from '../brain.js'
 import type { MemoryTreeNode } from '../memoryTree.js'
 import type { ShortTermMemory } from '../shortTerm.js'
+import { getLogger } from '../logger.js'
 import { PAGE_CHAR_LIMIT, paginateText } from './paginate.js'
 import type { Tool, ToolExecuteOutput } from './registry.js'
+
+const log = getLogger('core.tools.memory')
 
 const QUERY_MEMORY_MAX_RESULTS = 10
 const COMPACT_TEXT_LIMIT = 320
@@ -186,6 +189,32 @@ function parseSummary(raw: string): string {
     // plain text summary
   }
   return raw
+}
+
+/**
+ * Reports a failed `manage_memory` call together with the action it was
+ * running (Python `ManageMemoryTool.execute`). The error still goes on to the
+ * registry, which turns it into the error result the model sees.
+ */
+function reportManageMemoryFailures(tool: Tool): Tool {
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      try {
+        return await tool.execute(args, ctx)
+      } catch (err) {
+        const action = String(args['action'] ?? '')
+        const memoryId = strArg(args['memory_id'])
+        const context = [
+          `action='${action}'`,
+          ...(memoryId ? [`memory_id='${memoryId}'`] : []),
+          ...(action === 'write' ? [`category='${strArg(args['category']) || 'general'}'`] : []),
+        ].join(', ')
+        log.error(`manage_memory failed (${context}):`, err)
+        throw err
+      }
+    },
+  }
 }
 
 /**
@@ -540,5 +569,5 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
     },
   }
 
-  return [queryMemoryTool, manageMemoryTool]
+  return [queryMemoryTool, reportManageMemoryFailures(manageMemoryTool)]
 }

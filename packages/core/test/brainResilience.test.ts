@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,9 @@ import {
   ModelNotSupportedError,
   ProviderNotFoundError,
   configureLocale,
+  configureLogging,
+  flushLogging,
+  resetLogging,
   tr,
   type LLMCompleteRequest,
 } from '../src/index.js'
@@ -20,6 +23,7 @@ const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  resetLogging()
   configureLocale('zh-CN')
   while (cleanups.length > 0) {
     await cleanups.pop()?.()
@@ -46,6 +50,22 @@ function makeTempDir(prefix: string): string {
   mkdirSync(dir, { recursive: true })
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
+}
+
+/**
+ * Captures what the runtime logger writes to the console at `info` and above.
+ * The returned function yields the lines without their time stamp and scope,
+ * for example `WARNING Fell back to backup/b1 after primary/p1 failed`.
+ */
+function captureLogs(): () => string[] {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'info',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return () =>
+    lines.map((line) => line.replace(/^\d\d:\d\d:\d\d \| (\w+)\s+\| \[core\.brain\] /, '$1 '))
 }
 
 /** A provider that only answers once `release()` is called, and rejects when aborted. */
@@ -121,6 +141,7 @@ describe('per-candidate retries', () => {
   })
 
   it('does not retry a caller abort or an unregistered fallback', async () => {
+    const logLines = captureLogs()
     let calls = 0
     const brain = new Brain('primary', 'p1', { retryBackoffMs: 0 })
     brain.registerProvider(
@@ -138,6 +159,8 @@ describe('per-candidate retries', () => {
 
     expect(calls).toBe(1)
     expect(brain.modelConfigSnapshot().fallbacks).toEqual([])
+    // The caller's cancellation is not a provider failure, so none is reported.
+    expect(logLines()).toEqual(['INFO Registered LLM provider: primary'])
   })
 
   it('adopts a fallback only after the active model is exhausted and records the cause', async () => {
@@ -260,10 +283,39 @@ describe('fallback recovery probing', () => {
     expect(brain.getRecoveryTarget()).toBeNull()
     expect(brain.consumeSwitchCause()).toBe('recovery')
   })
+
+  it('logs each step of a degradation, a failed probe and the recovery, once', async () => {
+    const logLines = captureLogs()
+    let now = 1_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const brain = new Brain('primary', 'p1', { fallbackRecoverySeconds: 0, retryBackoffMs: 0 })
+    let primaryDown = true
+    degraded(brain, () => primaryDown)
+
+    await brain.think([{ role: 'user', content: '1' }])
+    now += FALLBACK_RECOVERY_MIN_DELAY_SECONDS * 1000
+    await brain.think([{ role: 'user', content: '2' }])
+    now += FALLBACK_RECOVERY_MIN_DELAY_SECONDS * 1000
+    primaryDown = false
+    await brain.think([{ role: 'user', content: '3' }])
+
+    expect(logLines()).toEqual([
+      'INFO Registered LLM provider: primary',
+      'INFO Registered LLM provider: backup',
+      'WARNING LLM call primary/p1 failed (attempt 1/3), retrying in 0s: primary down',
+      'WARNING LLM call primary/p1 failed (attempt 2/3), retrying in 0s: primary down',
+      'WARNING Provider primary/p1 exhausted (3 tries): primary down',
+      'WARNING Fell back to backup/b1 after primary/p1 failed',
+      'WARNING Recovery probe primary/p1 failed: primary down',
+      'INFO Recovery probe primary/p1 succeeded (input_tokens=1, output_tokens=1)',
+      'WARNING Recovered to primary/p1 after running on backup/b1',
+    ])
+  })
 })
 
 describe('model switch during an in-flight call', () => {
   it('retries the turn on the new model instead of failing it', async () => {
+    const logLines = captureLogs()
     const brain = new Brain('primary', 'p1', { retryBackoffMs: 0 })
     const primary = gatedProvider('primary', 'p1')
     brain.registerProvider(primary.provider)
@@ -277,6 +329,13 @@ describe('model switch during an in-flight call', () => {
     await expect(pending).resolves.toMatchObject({ content: 'from backup' })
     expect(brain.currentProvider).toBe('backup')
     expect(brain.consumeSwitchCause()).toBeNull()
+    expect(logLines()).toEqual([
+      'INFO Registered LLM provider: primary',
+      'INFO Registered LLM provider: backup',
+      'INFO Switched model: primary/p1 → backup/b1',
+      `INFO ${tr('brain.switch.interrupted_calls', { count: 1, provider: 'backup', model: 'b1' })}`,
+      `INFO ${tr('brain.switch.retry_with_active', { provider: 'primary', model: 'p1' })}`,
+    ])
   })
 
   it('retries a summary that follows the main model on the new model', async () => {
@@ -352,6 +411,27 @@ describe('admin pause', () => {
     await expect(brain.think([{ role: 'user', content: 'resumed' }])).resolves.toMatchObject({
       content: 'from primary',
     })
+  })
+})
+
+describe('provider registration and usage listeners', () => {
+  it('reports a replaced provider and keeps serving when a usage listener raises', async () => {
+    const logLines = captureLogs()
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => ok('fine')))
+    brain.upsertProvider(new MockLLMProvider('mock', 'm1', () => ok('fine')))
+    brain.onUsage(() => {
+      throw new Error('listener broke')
+    })
+
+    await expect(brain.think([{ role: 'user', content: 'hi' }])).resolves.toMatchObject({
+      content: 'fine',
+    })
+    expect(logLines()).toEqual([
+      'INFO Registered LLM provider: mock',
+      'INFO Hot-updated LLM provider: mock',
+      'WARNING Brain usage listener raised, ignored: listener broke',
+    ])
   })
 })
 
@@ -498,6 +578,30 @@ describe('summary role', () => {
     expect(String(request.messages[1]!.content)).toContain('[user] hello')
     expect(String(request.messages[2]!.content)).toContain(
       tr('brain.summary.subjective_instruction'),
+    )
+  })
+
+  it('keeps a summary that is not JSON as written, recording that in the log file only', async () => {
+    const consoleLines: string[] = []
+    const logFile = path.join(makeTempDir('summary-log'), 'coworker.log')
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => ok('The user said hi')))
+
+    await expect(brain.summarize([{ role: 'user', content: 'hello' }])).resolves.toBe(
+      'The user said hi',
+    )
+    await flushLogging()
+
+    // It happens on every plain-text summary, so the console stays quiet.
+    expect(consoleLines.filter((line) => line.includes('Summary parsing failed'))).toEqual([])
+    expect(readFileSync(logFile, 'utf8')).toContain(
+      '| DEBUG    | core.brain | Summary parsing failed, using raw text: {"raw":"The user said hi"}',
     )
   })
 

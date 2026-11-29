@@ -8,8 +8,10 @@ import {
   Brain,
   BubbleMiniLoop,
   BubbleStore,
+  configureLogging,
   InboxWatcher,
   MockLLMProvider,
+  resetLogging,
   ShortTermMemory,
   ToolRegistry,
   UsageStatsStore,
@@ -82,6 +84,8 @@ function newBubble(goal: string, forked: number, mode?: string): Bubble {
   if (typeof created === 'string') throw new Error(created)
   return created
 }
+
+type MockResponder = ConstructorParameters<typeof MockLLMProvider>[2]
 
 describe('bubble tool scope', () => {
   it('binds switch_model and get_context to the bubble, not to the main thread', async () => {
@@ -282,5 +286,59 @@ describe('bubble tool scope', () => {
     expect(today.automatic_skill_loads).toBe(2)
     expect(today.skills['review']?.automatic_loads).toBe(1)
     expect(today.skills['testing']?.automatic_loads).toBe(1)
+  })
+
+  it('reports a bubble that failed as an error carrying the cause, and one out of cycles as info', async () => {
+    const logDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-log-'))
+    cleanups.push(() => rmSync(logDir, { recursive: true, force: true }))
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const run = async (bubble: Bubble, responder: MockResponder): Promise<void> => {
+      const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+      brain.registerProvider(new MockLLMProvider('mock', 'm1', responder))
+      bubble.brain = brain.cloneForBubble()
+      await new BubbleMiniLoop({
+        bubble,
+        brain: bubble.brain,
+        toolRegistry: new ToolRegistry(),
+        systemPrompt: 'SYS',
+        bubbleStore: new BubbleStore(),
+        inboxWatcher: new InboxWatcher(),
+        logsDir: logDir,
+      }).run()
+    }
+    const noTool = () => ({
+      content: '',
+      toolCalls: [],
+      stopReason: 'end_turn' as const,
+      model: 'm1',
+      provider: 'mock',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      reasoningContent: null,
+    })
+    const failed = newBubble('fail loudly', 1)
+    const timedOut = newBubble('never answers with a tool', 1)
+
+    await run(failed, () => {
+      throw new Error('provider exploded')
+    })
+    await run(timedOut, noTool)
+
+    expect([failed.status, timedOut.status]).toEqual(['error', 'timeout'])
+    const reported = lines.filter((line) => line.includes('[core.bubbleLoop]'))
+    expect(reported).toEqual([
+      expect.stringMatching(
+        /\| ERROR\s+\| \[core\.bubbleLoop\] Bubble bbl_\d+ failed: .*provider exploded$/,
+      ),
+      // `newBubble` gives a bubble three cycles.
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.bubbleLoop\] Bubble bbl_\d+ timed out after 3 cycles$/,
+      ),
+    ])
   })
 })

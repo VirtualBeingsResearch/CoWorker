@@ -3,10 +3,15 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import path from 'node:path'
 import type { MemoryRecord } from '@coworker/contracts'
 import { tokenizeMemoryText } from '../lexical.js'
-import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import type { MemorySearchOptions, MemoryLogger, MemoryStore } from '../interfaces.js'
 import { canonicalUserId, isSameMemoryUser } from '../users.js'
 
 export { tokenizeMemoryText }
+
+export interface FileMemoryStoreOptions {
+  /** Receives the files skipped while loading; nothing is reported without it. */
+  logger?: MemoryLogger
+}
 
 function contentSha256(content: string): string {
   return createHash('sha256').update(content.trim(), 'utf8').digest('hex')
@@ -29,8 +34,14 @@ export class FileMemoryStore implements MemoryStore {
   private readonly records = new Map<string, MemoryRecord>()
   private readonly postings = new Map<string, Set<string>>()
   private readonly docTerms = new Map<string, Set<string>>()
+  private readonly logger: MemoryLogger | undefined
 
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    options: FileMemoryStoreOptions = {},
+  ) {
+    this.logger = options.logger
+  }
 
   async init(): Promise<void> {
     mkdirSync(this.directory, { recursive: true })
@@ -88,6 +99,7 @@ export class FileMemoryStore implements MemoryStore {
         this.indexAdd(record)
       } catch {
         // Ignore unreadable file
+        this.logger?.warn(`Skipping unreadable memory file: ${fullPath}`)
       }
     }
   }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -9,7 +9,14 @@ import {
   NoopEmbedder,
   type MemoryEngine as MemoryEngineType,
 } from '@coworker/memory'
-import { AgentRuntime, Brain, MockLLMProvider } from '../src/index.js'
+import {
+  AgentRuntime,
+  Brain,
+  MockLLMProvider,
+  configureLogging,
+  flushLogging,
+  resetLogging,
+} from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -109,5 +116,41 @@ describe('automatic recall threshold', () => {
       { store: 'chroma', embedder: 'local', threshold: 0.7 },
       { store: 'sqlite', embedder: 'noop', threshold: 0 },
     ])
+  })
+
+  it('carries on with the turn and warns with the cause when the recall query fails', async () => {
+    const logPath = path.join(makeTempDir('log'), 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const broken = {
+      storeName: 'chroma',
+      embedderName: 'local',
+      search: async () => {
+        throw new Error('vector store offline')
+      },
+    } as unknown as MemoryEngineType
+    const runtime = runtimeWith(broken)
+
+    runtime.enqueue({ sender_id: 'a', content: 'q', conversation_id: null, source: 'rest' })
+    await runtime.stepOnce()
+    await flushLogging()
+
+    expect(runtime.state.cycle_count).toBe(1)
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /\| WARNING\s+\| \[core\.agent\] Long-term auto-recall query failed, skipping: vector store offline$/,
+      ),
+    )
+    // The lookup itself happens on every turn, so only the file records it.
+    expect(lines.some((line) => line.includes('Starting long-term auto-recall'))).toBe(false)
+    expect(readFileSync(logPath, 'utf8')).toContain(
+      'DEBUG    | core.agent | Starting long-term auto-recall',
+    )
   })
 })

@@ -16,6 +16,9 @@ import path from 'node:path'
 import type { ToolCall } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { IncomingAttachment } from './incomingContent.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.interactionLog')
 
 export interface InteractionLogEntry extends Record<string, unknown> {
   seq: number
@@ -217,8 +220,9 @@ export class InteractionLogger {
   private persistSeq(): void {
     try {
       writeFileSync(this.seqPath, String(this.seq), 'utf8')
-    } catch {
+    } catch (err) {
       // Best-effort sidecar persistence
+      log.warn(`Failed to persist interaction-log seq to ${this.seqPath}:`, err)
     }
   }
 
@@ -257,15 +261,17 @@ export class InteractionLogger {
     let size: number
     try {
       size = statSync(this.filePath).size
-    } catch {
+    } catch (err) {
+      log.warn(`Failed to stat interaction log ${this.filePath} for rotation:`, err)
       return
     }
     if (size === 0 || size + incomingBytes <= this.rotationBytes) return
     const archivePath = this.nextArchivePath()
     try {
       renameSync(this.filePath, archivePath)
-    } catch {
+    } catch (err) {
       // Best-effort rotation
+      log.warn(`Failed to rotate interaction log ${this.filePath} to ${archivePath}:`, err)
     }
   }
 
@@ -286,8 +292,9 @@ export class InteractionLogger {
     for (const listener of this.listeners) {
       try {
         listener(entry)
-      } catch {
+      } catch (err) {
         // Listener errors must never affect logging
+        log.warn('InteractionLogger listener raised, ignored:', err)
       }
     }
     return entry
@@ -869,8 +876,9 @@ export class InteractionLogStore {
           const entry = parseLogLine(line)
           if (entry) entries.push(entry)
         }
-      } catch {
+      } catch (err) {
         // Ignore unreadable shard
+        log.warn(`Failed to stream log shard ${shard.filePath}:`, err)
       }
     }
     entries.sort((a, b) => {
@@ -1240,19 +1248,31 @@ export class RuntimeEventCollector {
   ): Array<Record<string, unknown>> {
     if (limit <= 0) return []
     let raw: InteractionLogEntry[]
-    if (typeof tailLines === 'number' && tailLines >= 0) {
-      raw = this.logStore.readTail(tailLines)
-      if (typeof days === 'number' && days > 0) {
-        const cutoff = Date.now() - days * 86_400_000
-        raw = raw.filter((e) => {
-          const ms = Date.parse(e.ts)
-          return !Number.isFinite(ms) || ms >= cutoff
-        })
+    try {
+      if (typeof tailLines === 'number' && tailLines >= 0) {
+        raw = this.logStore.readTail(tailLines)
+        if (typeof days === 'number' && days > 0) {
+          const cutoff = Date.now() - days * 86_400_000
+          raw = raw.filter((e) => {
+            const ms = Date.parse(e.ts)
+            return !Number.isFinite(ms) || ms >= cutoff
+          })
+        }
+      } else if (typeof days === 'number') {
+        raw = this.logStore.readRecentDays(days)
+      } else {
+        raw = this.logStore.readTail(2000)
       }
-    } else if (typeof days === 'number') {
-      raw = this.logStore.readRecentDays(days)
-    } else {
-      raw = this.logStore.readTail(2000)
+    } catch (err) {
+      // Python answered with no history here; this runtime still hands the error on.
+      const source =
+        typeof tailLines === 'number' && tailLines >= 0
+          ? `read_tail(${tailLines})`
+          : typeof days === 'number'
+            ? `read_recent_days(${days})`
+            : 'read_tail(2000)'
+      log.warn(`RuntimeEventCollector.recent ${source} failed:`, err)
+      throw err
     }
 
     const mapped: Array<Record<string, unknown>> = []

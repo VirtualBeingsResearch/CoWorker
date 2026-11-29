@@ -1,5 +1,9 @@
+import { existsSync, readFileSync } from 'node:fs'
 import type { ModelPriceSpec } from './config.js'
-import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
+import { atomicWriteJsonSync } from './jsonPersistence.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.usageStats')
 
 const SCHEMA_VERSION = 11
 const DEFAULT_SCOPES = ['main', 'summary', 'vision', 'bubble', 'subconscious', 'long_term'] as const
@@ -940,7 +944,15 @@ export class UsageStatsStore {
   }
 
   private loadState(filePath: string): void {
-    const data = readJsonFileSync<Record<string, unknown>>(filePath)
+    // A missing file is a first run; one that exists but cannot be parsed is not.
+    if (!existsSync(filePath)) return
+    let data: Record<string, unknown> | null
+    try {
+      data = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
+    } catch (err) {
+      log.warn(`Failed to read usage stats state ${filePath}:`, err)
+      return
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return
     if (data['schema_version'] !== SCHEMA_VERSION) return
 
@@ -1068,7 +1080,12 @@ export class UsageStatsStore {
       lifetime_by_scope: this.lifetimeByScope,
       days_by_scope: sortRecord(this.daysByScope),
     }
-    atomicWriteJsonSync(this.filePath, payload)
+    try {
+      atomicWriteJsonSync(this.filePath, payload)
+    } catch (err) {
+      log.warn(`Failed to persist usage stats state ${this.filePath}:`, err)
+      throw err
+    }
   }
 
   private dayBucket(dayKey: string): RawUsageBucket {

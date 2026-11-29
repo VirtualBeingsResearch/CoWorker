@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
+import { getLogger } from '../logger.js'
 import type { Brain } from '../brain.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import type { ShortTermMemory } from '../shortTerm.js'
@@ -14,6 +15,8 @@ const MAX_SINGLE_PIN_TOKENS = 5_000
 const MAX_TOTAL_PINNED_TOKENS = 15_000
 /** Characters of a pinned item's content shown as its one-line preview. */
 const PIN_PREVIEW_CHARS = 80
+
+const log = getLogger('core.tools.system')
 
 export interface RestartCheckResult {
   ok: boolean
@@ -218,10 +221,16 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       const indefinite = rawSec <= 0
       const isPassive = options.passiveMode !== undefined ? options.passiveMode : state.passive_mode
       if (indefinite && !isPassive) {
+        log.info('sleep(0) ignored (not in passive mode)')
         return tr('tool_result.system.sleep_zero', { time: nowStr })
       }
       state.is_sleeping = true
       try {
+        if (indefinite) {
+          log.info('Sleeping until next external event')
+        } else {
+          log.info(`Entering sleep mode for ${rawSec}s`)
+        }
         const woken = indefinite
           ? await inbox.waitForMessage(undefined, ctx.signal)
           : await inbox.waitForMessage(rawSec * 1000, ctx.signal)
@@ -356,8 +365,9 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
       if (options.onPreCompress) {
         try {
           await options.onPreCompress(toSummarize, [...shortTerm.all()])
-        } catch {
+        } catch (err) {
           // The subconscious must never keep the compression from happening.
+          log.warn('Pre-compress subconscious notification failed:', err)
         }
         // The notification can take a while; another pass may have started meanwhile.
         if (shortTerm.compressionInProgress) {
@@ -388,12 +398,12 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
           })
         },
         (err: unknown) => {
+          const error = `${err instanceof Error ? err.name : 'Error'}: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`
+          log.warn(tr('memory.full_compression_failed', { error }), err)
           inbox.push({
             participant_id: 'system',
             source: 'memory_compression',
-            content: tr('memory.full_compression_failed', {
-              error: `${err instanceof Error ? err.name : 'Error'}: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`,
-            }),
+            content: tr('memory.full_compression_failed', { error }),
           })
         },
       )

@@ -189,9 +189,7 @@ export class ChannelProgressCoordinator {
     if (this.maintenanceTimer) return
     this.maintenanceTimer = setInterval(() => {
       void this.maintain().catch((err) => {
-        log.warn('[channel-progress] maintenance failed:', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        log.warn('maintenance failed:', err)
       })
     }, this.maintenanceIntervalMs)
     this.maintenanceTimer.unref?.()
@@ -251,9 +249,7 @@ export class ChannelProgressCoordinator {
         await this.openPlaceholder(event)
       })
     } catch (err) {
-      log.warn(`[channel-progress] skipped participant=${event.participant_id}:`, {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      log.warn(`skipped participant=${event.participant_id}:`, err)
     }
   }
 
@@ -278,9 +274,7 @@ export class ChannelProgressCoordinator {
         OPEN_TIMEOUT_MS,
       )
     } catch (err) {
-      log.warn(`[channel-progress] open failed participant=${canonical}:`, {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      log.warn(`open failed participant=${canonical}:`, err)
       return
     }
     if (!transport) return
@@ -318,9 +312,7 @@ export class ChannelProgressCoordinator {
         // reply that went out only in part) is passed on as is. Sending again
         // would repeat what did reach the recipient.
         if (err instanceof ChannelDeliveryError) throw err
-        log.warn(`[channel-progress] overwrite failed participant=${canonical}:`, {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        log.warn(`overwrite failed participant=${canonical}:`, err)
         return adapter.send(outbound)
       }
     })
@@ -387,15 +379,18 @@ export class ChannelProgressCoordinator {
   }
 
   private async closePlaceholder(placeholder: ProgressPlaceholder, text: string): Promise<void> {
-    const { adapter } = this.registry.resolveParticipant(placeholder.participant_id)
-    const target = adapter ?? this.registry.fallbackChannel
+    let target: ChannelAdapter | null
+    try {
+      const { adapter } = this.registry.resolveParticipant(placeholder.participant_id)
+      target = adapter ?? this.registry.fallbackChannel
+    } catch (err) {
+      log.warn(`expiry could not resolve participant=${placeholder.participant_id}:`, err)
+      throw err
+    }
     if (target) {
       await withTimeout(this.closeTransport(placeholder, target, text), OPEN_TIMEOUT_MS).catch(
         (err) => {
-          log.warn(
-            `[channel-progress] expiry close failed participant=${placeholder.participant_id}:`,
-            err,
-          )
+          log.warn(`expiry close failed participant=${placeholder.participant_id}:`, err)
         },
       )
     }
@@ -411,9 +406,7 @@ export class ChannelProgressCoordinator {
     try {
       await adapter.closeProgress(placeholder.transport, text)
     } catch (err) {
-      log.warn(`[channel-progress] close failed participant=${placeholder.participant_id}:`, {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      log.warn(`close failed participant=${placeholder.participant_id}:`, err)
     }
   }
 
@@ -422,7 +415,10 @@ export class ChannelProgressCoordinator {
     content: string,
     source: 'progress_reminder' | 'progress_expired',
   ): Promise<void> {
-    if (!this.onNotice) return
+    if (!this.onNotice) {
+      log.warn(`notice dropped (no inbound sink) participant=${placeholder.participant_id}`)
+      return
+    }
     try {
       await this.onNotice({
         channel: source,
@@ -431,9 +427,7 @@ export class ChannelProgressCoordinator {
         content,
       })
     } catch (err) {
-      log.warn(`[channel-progress] notice failed participant=${placeholder.participant_id}:`, {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      log.warn(`notice failed participant=${placeholder.participant_id}:`, err)
     }
   }
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
@@ -26,6 +26,7 @@ const chatHeader = (kind: 'private' | 'group' | 'channel') =>
 const tmpDirs: string[] = []
 
 afterEach(() => {
+  resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
@@ -66,13 +67,19 @@ async function expectNoUnhandledRejection(run: () => Promise<void>): Promise<voi
   expect(seen).toEqual([])
 }
 
-function quietLogs() {
-  return {
-    warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
-    info: vi.spyOn(console, 'info').mockImplementation(() => {}),
-    error: vi.spyOn(console, 'error').mockImplementation(() => {}),
-  }
+/**
+ * The logger's console lines for one test, taken from the logger itself:
+ * every level by default, or what the console shows from `consoleLevel` up.
+ */
+function captureLogs(consoleLevel: 'debug' | 'info' = 'debug') {
+  const lines: string[] = []
+  configureLogging({ consoleLevel, colorize: false, writeConsole: (line) => lines.push(line) })
+  return lines
 }
+
+/** What a console line carries after its time: the level and the scope. */
+const logPrefix = (level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR', scope: string) =>
+  `| ${level.padEnd(8)} | [${scope}] `
 
 interface PollingBotScript {
   /** One entry per `getUpdates` call; the bot hangs (until aborted) once the script is exhausted. */
@@ -318,7 +325,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     const { bot, getCalls, state } = createPollingBot({
       updates: [[update1], [update1, update2]],
     })
-    const logs = quietLogs()
+    const lines = captureLogs()
     const channel = new TelegramChannel({
       botToken: 'tok',
       dataDir: dir,
@@ -350,7 +357,17 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     expect(getCalls.every((c) => c.timeout === 45)).toBe(true)
     expect(getCalls[0]?.allowed_updates).toEqual(['message', 'channel_post'])
     expect(getCalls.slice(1).some((c) => c.allowed_updates !== undefined)).toBe(false)
-    expect(logs.warn.mock.calls.some((c) => String(c[0]).includes('100'))).toBe(true)
+    // The update to be fetched again, 100, is named in a warning.
+    const retrying = tr('channel.telegram.update_retrying', {
+      instance: 'default',
+      update: 100,
+      error: '',
+    }).trimEnd()
+    expect(
+      lines.some((line) =>
+        line.includes(`${logPrefix('WARNING', 'channels.telegram')}${retrying}`),
+      ),
+    ).toBe(true)
 
     // grammY's error handler is installed and never rethrows.
     expect(typeof state.errorHandler).toBe('function')
@@ -384,7 +401,7 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
         ],
       ],
     })
-    const logs = quietLogs()
+    const lines = captureLogs()
     const channel = new TelegramChannel({
       botToken: 'bad',
       dataDir: dir,
@@ -403,8 +420,8 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     expect(received).toEqual([`${chatHeader('private')}back`])
     expect(meAttempts).toBe(2)
     // One warning for the whole failure streak, one recovery notice.
-    expect(logs.warn).toHaveBeenCalledTimes(1)
-    expect(logs.info).toHaveBeenCalledTimes(1)
+    expect(lines.filter((line) => line.includes('| WARNING'))).toHaveLength(1)
+    expect(lines.filter((line) => line.includes('| INFO'))).toHaveLength(1)
     expect(channel.status().running).toBe(true)
 
     ac.abort()
@@ -443,6 +460,8 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
       }
       close(): void {}
     }
+    // What the console shows by default: info and above.
+    const lines = captureLogs('info')
     const sockets = new Map<string, FakeWS>()
     const manager = new WeComChannelManager({
       dataDir: dir,
@@ -470,6 +489,12 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
     })
     const ws = sockets.get('corp')!
     ws.emit('open', {})
+    // The prepared runtime and the authenticated connection are on the console at info.
+    const wecom = logPrefix('INFO', 'channels.wecomManager')
+    expect(lines).toEqual([
+      expect.stringContaining(`${wecom}${tr('channel.wecom.prepared', { count: 1 })}`),
+      expect.stringContaining(`${wecom}authenticated instance=corp bot=b`),
+    ])
     const frame = (reqId: string, userid: string, text: string) => ({
       data: JSON.stringify({
         cmd: 'aibot_msg_callback',
@@ -510,6 +535,24 @@ describe('inbound safety: a rejected or failing inbound message never escapes a 
             e.status === 'denied',
         ),
     ).toBe(true)
+    // Alice's failing delivery was dropped, with an error that names the reason.
+    expect(
+      lines.filter(
+        (line) =>
+          line.includes(logPrefix('ERROR', 'channels.wecomManager')) &&
+          line.includes('enqueue exploded'),
+      ),
+    ).toHaveLength(1)
+    // A Bot displaced by a newer connection says so; it is not reconnected.
+    ws.emit('message', {
+      data: JSON.stringify({
+        cmd: 'aibot_event_callback',
+        body: { event: { eventtype: 'disconnected_event' } },
+      }),
+    })
+    expect(lines.at(-1)).toContain(
+      `${logPrefix('WARNING', 'channels.wecomManager')}bot corp kicked by a newer connection; will not auto-reconnect`,
+    )
     await registry.stopAll()
   })
 

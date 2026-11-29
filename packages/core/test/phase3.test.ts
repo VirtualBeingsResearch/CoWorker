@@ -1,6 +1,6 @@
 import { createHash, createHmac, generateKeyPairSync, X509Certificate } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as tls from 'node:tls'
@@ -9,10 +9,12 @@ import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   Brain,
   BrowserSessionStore,
+  configureLogging,
   createBrowserTools,
   createMemoryTools,
   deriveRelayServerCertificate,
   encodeRelayFrame,
+  flushLogging,
   generateRelayCommunicationToken,
   loadConfig,
   MockLLMProvider,
@@ -26,6 +28,7 @@ import {
   relayPublicKeyText,
   relayRouteAllowed,
   relaySessionPayload,
+  resetLogging,
   signRelayText,
   ToolRegistry,
   TunnelManager,
@@ -526,5 +529,111 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     expect(
       typeof relaySessionPayload('session-open', 'a', 'b', 'c', '127.0.0.1', 'https://x'),
     ).toBe('string')
+  })
+
+  it('reports a failed tunnel with its retry delay on the console, and cloudflared output only in the log file', async () => {
+    const tmp = makeTempDir('tunnel-log')
+    const logPath = path.join(tmp, 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp })
+    // The configuration asks for a tunnel whose connector dies as soon as it starts.
+    cfg.tunnel.mode = 'quick'
+    const mgr = new TunnelManager({
+      config: cfg,
+      port: 8123,
+      recordPath: path.join(tmp, 'tunnel_child.json'),
+      whichImpl: () => '/usr/local/bin/cloudflared',
+      probeBinaryImpl: async () => 'cloudflared version 2025.2.0',
+      spawnImpl: (): TunnelProcessHandle => {
+        const stderrCbs: Array<(line: string) => void> = []
+        const exitCbs: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = []
+        setTimeout(() => {
+          for (const cb of stderrCbs) cb('INF Starting tunnel tunnelID=abc')
+          for (const cb of stderrCbs) cb('ERR failed to connect to edge error="dial tcp: timeout"')
+          for (const cb of exitCbs) cb(1, null)
+        }, 5)
+        return {
+          pid: 4242,
+          onStderrLine: (cb) => stderrCbs.push(cb),
+          onExit: (cb) => exitCbs.push(cb),
+          kill: () => {},
+        }
+      },
+    })
+    cleanups.push(() => mgr.stop())
+
+    await mgr.startFromConfig()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(mgr.phase).toBe('failed')
+    await mgr.stop()
+    await flushLogging()
+
+    // One line says what happened and when the next try is; the connector's
+    // own output, which arrives line by line, stays in the file.
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /\| WARNING\s+\| \[core\.tunnel\] Cloudflare Tunnel failed \(attempt 1\); retrying in 5s: .*ERR failed to connect to edge/,
+      ),
+    ])
+    expect(readFileSync(logPath, 'utf8')).toContain(
+      'DEBUG    | core.tunnel | cloudflared: INF Starting tunnel tunnelID=abc',
+    )
+  })
+
+  it('reports a lost Relay connection on the console with its reason', async () => {
+    const tmp = makeTempDir('relay-lost')
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const cfg = loadConfig({ COWORKER_DATA_DIR: tmp })
+    cfg.api.communicationToken = generateRelayCommunicationToken()
+    cfg.api.communicationTokenExplicit = true
+    cfg.relay.enabled = true
+    cfg.relay.url = 'https://relay.example.com'
+    cfg.relay.instanceId = 'cw_testinstance123'
+    // Never reached: the control socket fails before the keys are used.
+    cfg.relay.instancePrivateKey = 'unused'
+    cfg.relay.relayPublicKey = 'unused'
+
+    /** A control socket that is open, and fails before the relay says anything. */
+    class DyingSocket implements RelayWebSocketLike {
+      readyState = 1
+      send(): void {}
+      close(): void {
+        this.readyState = 3
+      }
+      addEventListener(type: string, listener: (evt: never) => void): void {
+        if (type === 'error') {
+          queueMicrotask(() => listener(new Error('relay went away') as never))
+        }
+      }
+    }
+    const client = new RelayClient({
+      config: cfg,
+      onPersist: () => {},
+      createWebSocket: () => new DyingSocket(),
+    })
+    cleanups.push(() => client.stop())
+
+    await client.start()
+    await new Promise((r) => setTimeout(r, 30))
+    await client.stop()
+
+    expect(lines.filter((line) => line.includes('[core.relay.client]'))).toEqual([
+      expect.stringMatching(
+        /\| WARNING\s+\| \[core\.relay\.client\] Relay E2EE connection lost: relay went away$/,
+      ),
+    ])
   })
 })

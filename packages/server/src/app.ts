@@ -26,6 +26,7 @@ import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
 import {
   type AlarmStore,
   type BubbleManager,
+  getLogger,
   Identity,
   type IncomingAttachment,
   InteractionLogStore,
@@ -76,6 +77,8 @@ import {
   streamConnectionRejectedMessage,
   StreamHub,
 } from './streamHub.js'
+
+const log = getLogger('server.app')
 
 const DESKTOP_DEDUP_LIMIT = 4096
 /** How long a model-authored `/profile` readme stays fresh (Python `_PROFILE_README_INTERVAL`). */
@@ -506,6 +509,10 @@ export function createApp(options: ServerAppOptions): Hono {
         )
       }
       if (!desktopDedup.remember(message.message_id)) {
+        log.debug(`Duplicate desktop message_id ${message.message_id} ignored`, {
+          sender_id: message.sender_id,
+          type: message.type,
+        })
         trafficStore?.record({
           direction: 'inbound',
           channel: 'coworker_desktop',
@@ -720,6 +727,7 @@ export function createApp(options: ServerAppOptions): Hono {
                 leaves: n,
                 nodes: runtime.shortTerm.listTreeNodes().length,
               })
+        log.info(msg)
         runtime.enqueue({
           sender_id: 'system',
           content: msg,
@@ -731,6 +739,8 @@ export function createApp(options: ServerAppOptions): Hono {
         const msg = tr('notification.backfill_failed', {
           error: err instanceof Error ? err.message : String(err),
         })
+        // The log line names the failure itself; the notice above already quotes it.
+        log.error('Memory tree backfill failed', err)
         runtime.enqueue({
           sender_id: 'system',
           content: msg,
@@ -829,6 +839,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     }
     if (streamHub.hasLiveConnection(participantId)) {
+      log.info(`SSE rejected duplicate participant_id: ${participantId}`)
       return sseConnectionRejected(participantId)
     }
 
@@ -962,6 +973,9 @@ export function createApp(options: ServerAppOptions): Hono {
             pingTimer = null
           }
           unsubscribe()
+          // The administration console reconnects this stream on its own, so it
+          // is detail for the file rather than for the console.
+          log.debug('runtime-log SSE disconnected')
           c.req.raw.signal?.removeEventListener('abort', cleanup)
           try {
             controller.close()
@@ -974,6 +988,7 @@ export function createApp(options: ServerAppOptions): Hono {
           safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`)
         })
         c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
+        log.debug('runtime-log SSE connected')
 
         safeEnqueue(': connected\n\n')
         for (const ev of eventCollector.recent(historyLimit, historyDays, historyLines)) {

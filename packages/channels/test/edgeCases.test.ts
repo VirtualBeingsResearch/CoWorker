@@ -1,12 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   attachmentDisplayName,
   AttachmentValidationError,
   ChannelAccessDeniedError,
   ChannelAccessPolicy,
+  ChannelRegistry,
   ChannelTrafficStore,
   parseContentDispositionFilename,
   rejectionDetails,
@@ -16,14 +18,27 @@ import {
   saveInboundAttachment,
   sniffMediaFromBuffer,
   UploadTracker,
+  type ChannelAdapter,
 } from '../src/index.js'
 
 const tempDirs: string[] = []
 afterEach(() => {
+  resetLogging()
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
 })
+
+/** The logger's console lines for one test, every level included. */
+function captureLogs() {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'debug',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
 
 describe('@coworker/channels edge cases', () => {
   it('evaluates ChannelAccessPolicy denylist priority, direction overrides, and snapshot normalization', () => {
@@ -67,6 +82,70 @@ describe('@coworker/channels edge cases', () => {
     expect(denied[0]?.participant_id).toBe('p-5')
     expect(store.recent(10, { channel: 'telegram' }).length).toBeGreaterThanOrEqual(1)
     expect(store.recent(0)).toEqual([])
+  })
+
+  it('logs a traffic entry that could not reach its file with the localized line and the reason', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-traffic-'))
+    tempDirs.push(dir)
+    // A directory where the log file belongs: nothing can be appended to it.
+    const logPath = path.join(dir, 'channel_traffic.jsonl')
+    mkdirSync(logPath)
+    const lines = captureLogs()
+    const store = new ChannelTrafficStore(logPath)
+    expect(() =>
+      store.record({
+        direction: 'inbound',
+        channel: 'telegram',
+        participant_id: 'p-1',
+        status: 'received',
+      }),
+    ).not.toThrow()
+    // The Python line, as a warning of the traffic store, with the reason after the text.
+    const writeFailed = tr('channel.traffic.write_failed', { error: '' }).trimEnd()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(`| WARNING  | [channels.traffic] ${writeFailed}`)
+    expect(lines[0]?.slice(lines[0].indexOf(writeFailed) + writeFailed.length)).toMatch(/^:? ?\S/)
+  })
+
+  it('logs a message the access policy refuses at info, and a runtime that fails to start at error', async () => {
+    const probe: ChannelAdapter = {
+      name: 'probe',
+      participantPrefix: 'probe:',
+      async start() {},
+      async stop() {},
+      async send() {},
+      status: () => ({ name: 'probe', running: false }),
+    }
+    const registry = new ChannelRegistry(
+      new ChannelAccessPolicy({ probe: { outbound_deny: ['probe:muted'] } }),
+    )
+    registry.register(probe)
+    const lines = captureLogs()
+    const refused = tr('tool_result.communicate.channel_access_denied', {
+      channel: 'probe',
+      participant: 'probe:muted',
+    })
+    await expect(
+      registry.dispatch({ participant_id: 'probe:muted', message: 'x' }),
+    ).rejects.toThrow(refused)
+    const outboundDenied = tr('channel.access.outbound_denied', {
+      channel: 'probe',
+      participant: 'probe:muted',
+    })
+    expect(lines).toEqual([
+      expect.stringContaining(`| INFO     | [channels.registry] ${outboundDenied}`),
+    ])
+
+    registry.register({
+      ...probe,
+      start: async () => {
+        throw new Error('boot failed')
+      },
+    })
+    await expect(registry.startAll(async () => {})).rejects.toThrow('boot failed')
+    expect(lines.at(-1)).toContain(
+      '| ERROR    | [channels.registry] Channel runtime exited with error: boot failed',
+    )
   })
 
   it('sanitizes attachment filenames, sniffs magic headers, and guards outbound upload paths/errors', async () => {

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import {
+  getLogger,
   loadAdminOverrides,
   writeAdminOverrides,
   type JsonObject,
@@ -115,7 +116,12 @@ export async function createMemoryStore(
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
 
   if (memoryBackend === 'file') {
-    return { store: new FileMemoryStore(path.join(memoryDbPath, 'long_term')), managedChroma: null }
+    return {
+      store: new FileMemoryStore(path.join(memoryDbPath, 'long_term'), {
+        logger: getLogger('memory'),
+      }),
+      managedChroma: null,
+    }
   }
 
   let chromaUrl = config.memory.chromaUrl

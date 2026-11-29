@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   CHANNEL_VERSION,
   CLIENT_VERSION,
@@ -25,11 +25,23 @@ const rootVersion = (
 const tmpDirs: string[] = []
 
 afterEach(() => {
+  resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   }
 })
+
+/** The logger's console lines for one test, every level included. */
+function captureLogs() {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'debug',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
 
 function tmpDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -61,15 +73,16 @@ describe('the version the Weixin channel reports', () => {
   })
 
   it('falls back to a known version, with a warning, when the workspace cannot be found', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     expect(resolveWorkspaceVersion(tmpDir('coworker-version-less-'))).toEqual({
       version: FALLBACK_WORKSPACE_VERSION,
       found: false,
     })
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toContain(
-      tr('channel.weixin.version_fallback', { fallback: FALLBACK_WORKSPACE_VERSION }),
-    )
+    // One warning, from this module, naming the fallback version.
+    const fallback = tr('channel.weixin.version_fallback', {
+      fallback: FALLBACK_WORKSPACE_VERSION,
+    })
+    expect(lines).toEqual([expect.stringContaining(`| WARNING  | [channels.version] ${fallback}`)])
   })
 
   it('is what the channel sends to Weixin', async () => {

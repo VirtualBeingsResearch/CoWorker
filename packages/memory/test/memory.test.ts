@@ -1,11 +1,38 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ChromaHttpMemoryStore,
+  FileMemoryStore,
   MemoryEngine,
   NoopEmbedder,
   SqliteMemoryStore,
   type Embedder,
+  type MemoryLogger,
 } from '../src/index.js'
+
+/** Keeps what the package hands to its `logger` option, in order. */
+class RecordingLogger implements MemoryLogger {
+  readonly lines: Array<{ level: string; message: string; context?: Record<string, unknown> }> = []
+
+  private record(level: string, message: string, context?: Record<string, unknown>): void {
+    this.lines.push(context === undefined ? { level, message } : { level, message, context })
+  }
+
+  debug(message: string, _error?: unknown, context?: Record<string, unknown>): void {
+    this.record('debug', message, context)
+  }
+  info(message: string, _error?: unknown, context?: Record<string, unknown>): void {
+    this.record('info', message, context)
+  }
+  warn(message: string, _error?: unknown, context?: Record<string, unknown>): void {
+    this.record('warn', message, context)
+  }
+  error(message: string, _error?: unknown, context?: Record<string, unknown>): void {
+    this.record('error', message, context)
+  }
+}
 
 class DeterministicEmbedder implements Embedder {
   readonly name = 'deterministic'
@@ -28,11 +55,68 @@ class DeterministicEmbedder implements Embedder {
 
 describe('@coworker/memory', () => {
   const storesToClose: SqliteMemoryStore[] = []
+  const dirsToRemove: string[] = []
 
   afterEach(async () => {
     while (storesToClose.length > 0) {
       await storesToClose.pop()?.close()
     }
+    while (dirsToRemove.length > 0) {
+      rmSync(dirsToRemove.pop()!, { recursive: true, force: true })
+    }
+  })
+
+  it('reports each memory written, updated, tagged and deleted at debug', async () => {
+    const store = new SqliteMemoryStore(':memory:')
+    storesToClose.push(store)
+    const logger = new RecordingLogger()
+    const engine = new MemoryEngine({ store, embedder: new NoopEmbedder(), logger })
+    await engine.init()
+    // Longer than the 60-character preview the Python mem0 backend logged.
+    const content =
+      'User prefers pour-over coffee in the morning and always grinds the beans right before brewing'
+
+    const written = await engine.write(content, { category: 'preference', tags: ['coffee'] })
+    const id = written.ids[0]!
+    await engine.write(content, { category: 'preference' })
+    await engine.update(id, 'User prefers tea')
+    await engine.associateTags(id, ['tea'])
+    await engine.associateTags(id, ['tea'])
+    await engine.delete(id)
+
+    const preview = `${content.slice(0, 60)}...`
+    expect(logger.lines.map(({ level, message }) => [level, message])).toEqual([
+      ['debug', `Memory written [preference]: ${preview}`],
+      ['debug', `Memory already exists [preference]: ${preview}`],
+      ['debug', `Memory updated [${id}]: User prefers tea...`],
+      ['debug', `Memory tags associated [${id}]: +1 → 2`],
+      ['debug', `Memory deleted [${id}]`],
+    ])
+    expect(logger.lines[0]?.context).toEqual({ memory_id: id })
+    expect(logger.lines[3]?.context).toEqual({ added: ['tea'], tags: ['coffee', 'tea'] })
+  })
+
+  it('reports an unreadable memory file at warn and loads the rest', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-file-'))
+    dirsToRemove.push(dir)
+    writeFileSync(path.join(dir, 'broken.json'), '{not json', 'utf8')
+    writeFileSync(
+      path.join(dir, 'good.json'),
+      JSON.stringify({ id: 'good', content: 'Readable memory' }),
+      'utf8',
+    )
+    const logger = new RecordingLogger()
+    const store = new FileMemoryStore(dir, { logger })
+
+    await store.init()
+
+    expect(logger.lines).toEqual([
+      {
+        level: 'warn',
+        message: `Skipping unreadable memory file: ${path.join(dir, 'broken.json')}`,
+      },
+    ])
+    expect(await store.get('good')).toMatchObject({ content: 'Readable memory' })
   })
 
   it('Desktop profile: SQLite + NoopEmbedder falls back cleanly to lexical search & dedups', async () => {

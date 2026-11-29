@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   Brain,
+  configureLogging,
   createLLMProvider,
   fetchProviderRemoteModelsDetailed,
   listSupportedProviderTypes,
   PiAIProvider,
+  resetLogging,
 } from '../src/index.js'
 
 const TINY_PNG_B64 =
@@ -641,5 +643,78 @@ describe('PiAIProvider (@earendil-works/pi-ai integration)', () => {
     // Admin-declared capability still wins over discovery
     provider.declareModelCapabilities?.('vendor/vis', { vision: false })
     expect(provider.canUseVision?.('vendor/vis')).toBe(false)
+  })
+
+  it('warns about tool-call arguments that are not valid JSON and still hands the parse error to the model', async () => {
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      const chunk = (delta: Record<string, unknown>, finish_reason: string | null) => ({
+        id: 'chatcmpl-1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'deepseek-v4.1-flash',
+        choices: [{ index: 0, delta, finish_reason }],
+      })
+      const provider = createLLMProvider({
+        name: 'opencode-go',
+        type: 'opencode-go',
+        apiKey: 'sk-oc-test',
+        defaultModel: 'deepseek-v4.1-flash',
+        fetchImpl: async () =>
+          makeSseResponse([
+            {
+              data: chunk(
+                {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_1',
+                      type: 'function',
+                      function: { name: 'send_message', arguments: '{broken json' },
+                    },
+                  ],
+                },
+                null,
+              ),
+            },
+            { data: chunk({}, 'tool_calls') },
+            { data: '[DONE]' },
+          ]),
+      })
+
+      const response = await provider.complete({
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [
+          {
+            name: 'send_message',
+            description: 'send',
+            parameters: { type: 'object', properties: {} },
+          },
+        ],
+      })
+
+      expect(response.toolCalls).toEqual([
+        {
+          id: 'call_1',
+          name: 'send_message',
+          arguments: {
+            __parse_error__: expect.stringContaining('Received arguments:\n{broken json'),
+          },
+        },
+      ])
+      // One warning naming the tool, with the text the model sent as its cause.
+      expect(lines).toEqual([
+        expect.stringMatching(
+          /^\d\d:\d\d:\d\d \| WARNING\s+\| \[core\.piProvider\] Failed to parse tool call arguments for 'send_message': .+\\n\\nReceived arguments:\\n\{broken json$/,
+        ),
+      ])
+    } finally {
+      resetLogging()
+    }
   })
 })

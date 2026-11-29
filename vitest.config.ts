@@ -24,6 +24,8 @@ export default defineConfig({
     hookTimeout: 30_000,
     env: {
       COWORKER_IGNORE_DOTENV: '1',
+      // Runtime logs would otherwise fill the test output; raise it to see them.
+      COWORKER_LOG_LEVEL: process.env['COWORKER_LOG_LEVEL'] ?? 'error',
     },
   },
 })

@@ -8,6 +8,7 @@ import {
 import type {
   Embedder,
   MemoryFactExtractor,
+  MemoryLogger,
   MemoryStore,
   MemoryWriteOptions,
   MemoryWriteResult,
@@ -19,6 +20,13 @@ export interface MemoryEngineOptions {
   extractor?: MemoryFactExtractor | null
   defaultUserId?: string
   defaultInfer?: boolean
+  /** Receives one debug line per memory that already exists, is written, updated, tagged or deleted. */
+  logger?: MemoryLogger
+}
+
+/** The first 60 characters of a memory, the preview the Python mem0 backend logged. */
+function preview(text: string): string {
+  return `${text.slice(0, 60)}...`
 }
 
 function contentHash(text: string): string {
@@ -63,6 +71,7 @@ export class MemoryEngine {
   private readonly extractor: MemoryFactExtractor | null
   private readonly defaultUserId: string
   private readonly defaultInfer: boolean
+  private readonly logger: MemoryLogger | undefined
 
   constructor(options: MemoryEngineOptions) {
     this.store = options.store
@@ -70,6 +79,7 @@ export class MemoryEngine {
     this.extractor = options.extractor ?? null
     this.defaultUserId = options.defaultUserId ?? AGENT_USER_ID
     this.defaultInfer = options.defaultInfer ?? false
+    this.logger = options.logger
   }
 
   get storeName(): string {
@@ -137,6 +147,11 @@ export class MemoryEngine {
               const hash = contentHash(text)
               const existing = await this.store.findByHash(userId, hash)
               if (existing) {
+                this.logger?.debug(
+                  `Memory already exists [${op.category ?? options.category ?? 'general'}]: ${preview(text)}`,
+                  undefined,
+                  { memory_id: existing.id },
+                )
                 ids.push(existing.id)
                 continue
               }
@@ -155,6 +170,11 @@ export class MemoryEngine {
               }
               await this.store.upsert(record, vector)
               ids.push(record.id)
+              this.logger?.debug(
+                `Memory written [${record.category}]: ${preview(record.content)}`,
+                undefined,
+                { memory_id: record.id },
+              )
             } else if (op.action === 'UPDATE') {
               const targetId = (op.id ?? '').trim()
               const nextContent = (op.content ?? '').trim()
@@ -217,6 +237,11 @@ export class MemoryEngine {
       const hash = contentHash(item.content)
       const existing = await this.store.findByHash(userId, hash)
       if (existing) {
+        this.logger?.debug(
+          `Memory already exists [${item.category}]: ${preview(item.content)}`,
+          undefined,
+          { memory_id: existing.id },
+        )
         ids.push(existing.id)
         continue
       }
@@ -235,6 +260,11 @@ export class MemoryEngine {
       }
       await this.store.upsert(record, vector)
       ids.push(record.id)
+      this.logger?.debug(
+        `Memory written [${record.category}]: ${preview(record.content)}`,
+        undefined,
+        { memory_id: record.id },
+      )
     }
 
     return {
@@ -290,6 +320,7 @@ export class MemoryEngine {
       updated_at: new Date().toISOString(),
     }
     await this.store.upsert(updated, vector)
+    this.logger?.debug(`Memory updated [${id}]: ${preview(updated.content)}`)
     return updated
   }
 
@@ -304,6 +335,15 @@ export class MemoryEngine {
       updated_at: new Date().toISOString(),
     }
     await this.store.upsert(updated, vector)
+    // Reported only when the call added a tag, as the Python mem0 backend did.
+    const added = merged.filter((tag) => !existing.tags.includes(tag))
+    if (added.length > 0) {
+      this.logger?.debug(
+        `Memory tags associated [${id}]: +${added.length} → ${merged.length}`,
+        undefined,
+        { added, tags: merged },
+      )
+    }
     return merged
   }
 
@@ -312,7 +352,9 @@ export class MemoryEngine {
   }
 
   async delete(id: string): Promise<boolean> {
-    return this.store.delete(id)
+    const deleted = await this.store.delete(id)
+    if (deleted) this.logger?.debug(`Memory deleted [${id}]`)
+    return deleted
   }
 
   /** Stores that rank lexically never need a vector, so the embedder is left idle. */

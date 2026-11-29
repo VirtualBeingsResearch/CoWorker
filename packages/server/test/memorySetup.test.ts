@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { configureLogging, loadConfig, resetLogging } from '@coworker/core'
 import {
   createEmbedder,
+  createMemoryStore,
   legacyChromaDbPath,
   pinLegacyMemoryBackend,
   resolveEmbedderKind,
@@ -171,5 +172,34 @@ describe('memory backend resolution on upgrade', () => {
     expect(createEmbedder(loadConfig({}), { backend: 'mem0' }).name).toBe('local')
     expect(resolveEmbedderKind(loadConfig({}), 'mem0')).toBe('local')
     expect(resolveEmbedderKind(loadConfig({ MEMORY__EMBEDDER: 'noop' }), 'mem0')).toBe('noop')
+  })
+
+  it('hands the runtime logger to the file store, so a skipped memory file is reported', async () => {
+    const config = loadConfig({ COWORKER_DATA_DIR: makeDataDir() })
+    dirs.push(config.dataDir)
+    // A file in the long-term directory that is not a memory record is skipped on load.
+    const longTerm = path.join(config.memory.chromaDataPath, 'long_term')
+    mkdirSync(longTerm, { recursive: true })
+    writeFileSync(path.join(longTerm, 'broken.json'), '{not json', 'utf8')
+    const consoleLines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    try {
+      const { store } = await createMemoryStore(config, {})
+      await store.init()
+      // The store reports under the runtime's `memory` scope, as a warning.
+      expect(
+        consoleLines.filter((line) => line.includes('Skipping unreadable memory file')),
+      ).toEqual([
+        expect.stringMatching(
+          /^(\d{2}:){2}\d{2} \| WARNING +\| \[memory\] Skipping unreadable memory file: .*broken\.json$/,
+        ),
+      ])
+    } finally {
+      resetLogging()
+    }
   })
 })

@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
+import { configureLogging, resetLogging } from '../src/logger.js'
 import {
   applyUnifiedDiff,
   createTaskTools,
@@ -348,5 +349,41 @@ describe('task tools keep their schema contract (T7)', () => {
     >
     expect(properties['details_update_mode']?.['enum']).toEqual(['replace', 'append', 'patch'])
     expect(properties['status']?.['enum']).toContain('deleted')
+  })
+})
+
+describe('task store file failures', () => {
+  it('warns about a task file it cannot read and about one it cannot write', () => {
+    const dir = tempDir()
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      // A task file that is not JSON loads as nothing, and the next save replaces it.
+      const corrupt = path.join(dir, 'tasks.json')
+      writeFileSync(corrupt, '{ not json', 'utf8')
+
+      // A file where the task directory should be makes every write fail.
+      const blocker = path.join(dir, 'not-a-directory')
+      writeFileSync(blocker, '', 'utf8')
+      const blocked = new TaskStore(path.join(blocker, 'tasks.json'))
+
+      expect(new TaskStore(corrupt).list()).toEqual([])
+      // The mutation still fails; the store only says what could not be written.
+      expect(() => blocked.create('doomed')).toThrow()
+
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toMatch(
+        /\| WARNING\s+\| \[core\.taskStore\] Failed to load tasks from .*tasks\.json: the file is empty, unreadable or not valid JSON$/,
+      )
+      expect(lines[1]).toMatch(
+        /\| WARNING\s+\| \[core\.taskStore\] Failed to save tasks to .*tasks\.json: \S/,
+      )
+    } finally {
+      resetLogging()
+    }
   })
 })

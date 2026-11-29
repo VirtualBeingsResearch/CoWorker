@@ -10,6 +10,12 @@ mode_invalid_trigger = "MODE 文件 {{path}} 的 trigger='{{value}}' 无效，�
 mode_invalid_context_builder = "MODE 文件 {{path}} 的 context_builder='{{value}}' 无效，回退为 'short_term'。"
 mode_invalid_pre_compress_context = "MODE 文件 {{path}} 的 pre_compress_context='{{value}}' 无效，回退为 'full'。"
 inbox_file_failed = "处理 inbox 文件 {{path}} 失败：{{error}}"
+file_write_failed = "日志文件写入失败，恢复之前日志只输出到控制台"
+file_write_resumed = "日志文件恢复可写，期间丢弃了 {{batches}} 批日志"
+file_rotation_failed = "日志文件轮转失败，日志继续写入当前文件，稍后重试轮转"
+uncaught_exception = "未捕获的异常，进程即将退出"
+unhandled_rejection = "未处理的 Promise 拒绝，进程即将退出"
+node_warning = "Node.js 警告：{{name}}"
 
 [cli]
 first_run_token = '''Coworker 尚未完成初始化：请用下面的管理员令牌打开 {{admin_url}}

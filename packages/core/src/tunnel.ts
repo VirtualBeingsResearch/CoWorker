@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { RuntimeConfig } from './config.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.tunnel')
 
 export type TunnelMode = 'quick' | 'named'
 export type TunnelPhase = 'stopped' | 'starting' | 'running' | 'failed'
@@ -382,8 +385,9 @@ export class TunnelManager {
     if (!target) return
     try {
       await this.start(target)
-    } catch {
+    } catch (err) {
       // non-fatal during startup
+      log.warn('Cloudflare Tunnel not started:', err)
     }
   }
 
@@ -556,6 +560,7 @@ export class TunnelManager {
         const waiters = this._connectedWaiters.splice(0)
         for (const w of waiters) w()
       }
+      log.debug(`cloudflared: ${text}`)
     })
 
     proc.onExit(() => {
@@ -656,6 +661,9 @@ export class TunnelManager {
     this._phase = 'failed'
     this._attempts += 1
     const delayMs = Math.min(RESTART_BASE_MS * 2 ** Math.max(0, this._attempts - 1), RESTART_MAX_MS)
+    log.warn(
+      `Cloudflare Tunnel failed (attempt ${this._attempts}); retrying in ${Math.round(delayMs / 1000)}s: ${message}`,
+    )
     if (this._restartTimer) clearTimeout(this._restartTimer)
     this._restartTimer = setTimeout(() => {
       this._restartTimer = null

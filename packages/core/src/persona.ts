@@ -2,8 +2,11 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
+import { getLogger } from './logger.js'
 import { writeFileAtomic } from './overrides.js'
 import type { Tool } from './tools/registry.js'
+
+const log = getLogger('core.persona')
 
 export interface PersonAlias {
   participant_id: string
@@ -100,8 +103,9 @@ export class PersonStore {
         const normalized = normalizePerson(item as Record<string, unknown>)
         if (normalized) this.persons.set(normalized.person_id, normalized)
       }
-    } catch {
+    } catch (err) {
       // ignore corrupted file
+      log.warn(`Failed to load persons from ${this.filePath}:`, err)
     }
   }
 

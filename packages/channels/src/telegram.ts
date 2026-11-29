@@ -229,10 +229,6 @@ export class TelegramFileTooLargeError extends Error {
   }
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** Resolve after `ms`, or as soon as `signal` aborts. Yields `true` when aborted. */
 function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
@@ -546,11 +542,10 @@ export class TelegramChannel implements ChannelAdapter {
         if (signal.aborted) break
         if (!degraded) {
           degraded = true
+          // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
           log.warn(
-            tr('channel.telegram.poll_failed', {
-              instance: this.instanceId,
-              error: describeError(err),
-            }),
+            tr('channel.telegram.poll_failed', { instance: this.instanceId, error: '' }),
+            err,
           )
         }
         if (await pause(this.retryMs(), signal)) break
@@ -616,8 +611,9 @@ export class TelegramChannel implements ChannelAdapter {
           tr('channel.telegram.update_invalid', {
             instance: this.instanceId,
             update: updateId,
-            error: describeError(err),
+            error: '',
           }),
+          err,
         )
         return true
       }
@@ -625,8 +621,9 @@ export class TelegramChannel implements ChannelAdapter {
         tr('channel.telegram.update_retrying', {
           instance: this.instanceId,
           update: updateId,
-          error: describeError(err),
+          error: '',
         }),
+        err,
       )
       return false
     }
@@ -666,12 +663,7 @@ export class TelegramChannel implements ChannelAdapter {
   }
 
   private logPollFailure(err: unknown): void {
-    log.warn(
-      tr('channel.telegram.poll_failed', {
-        instance: this.instanceId,
-        error: describeError(err),
-      }),
-    )
+    log.warn(tr('channel.telegram.poll_failed', { instance: this.instanceId, error: '' }), err)
   }
 
   /**
@@ -720,8 +712,9 @@ export class TelegramChannel implements ChannelAdapter {
             tr('channel.telegram.download_failed', {
               instance: this.instanceId,
               filename: media.filename,
-              error: describeError(err),
+              error: '',
             }),
+            err,
           )
           content = `${content}\n${tr('channel.telegram.attachment_unavailable', { filename: media.filename })}`
         }
@@ -797,8 +790,9 @@ export class TelegramChannel implements ChannelAdapter {
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
-          error: describeError(error),
+          error: '',
         }),
+        error,
       )
     }
   }
@@ -1309,9 +1303,7 @@ export class TelegramChannel implements ChannelAdapter {
     try {
       await this.closeProgress(transport, '')
     } catch (err) {
-      log.warn(
-        `telegram placeholder cleanup failed participant=${transport.participant_id}: ${describeSendError(err)}`,
-      )
+      log.warn(`placeholder cleanup failed participant=${transport.participant_id}:`, err)
     }
   }
 

@@ -1,5 +1,20 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
 
+/**
+ * Where this package reports its diagnostic lines. It is the shape of a scoped
+ * logger of the runtime, so `getLogger('memory')` can be handed over directly;
+ * a store or engine without one reports nothing.
+ *
+ * `error` is the cause when it is an `Error` or text; any other value in that
+ * position is the context.
+ */
+export interface MemoryLogger {
+  debug(message: string, error?: unknown, context?: Record<string, unknown>): void
+  info(message: string, error?: unknown, context?: Record<string, unknown>): void
+  warn(message: string, error?: unknown, context?: Record<string, unknown>): void
+  error(message: string, error?: unknown, context?: Record<string, unknown>): void
+}
+
 export interface Embedder {
   readonly name: string
   readonly dimension: number | null

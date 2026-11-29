@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,7 +8,10 @@ import {
   InboxWatcher,
   ShortTermMemory,
   SystemPromptBuilder,
+  configureLogging,
   estimateTextTokens,
+  flushLogging,
+  resetLogging,
   tr,
 } from '../src/index.js'
 
@@ -141,5 +144,28 @@ describe('context budget token estimate', () => {
     const empty = monitorWith({ maxTokens: 1000, thinking: '   \n ' })
     empty.monitor.onCycle()
     expect(empty.monitor.snapshot!.thinking_tokens).toBe(0)
+  })
+
+  it('keeps the budget reminder out of the console and in the log file', async () => {
+    const logPath = path.join(makeTempDir('log'), 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const { monitor, inbox } = monitorWith({ maxTokens: 1000, pin: { content: CJK_NOTES } })
+
+    monitor.onCycle()
+    await flushLogging()
+
+    expect(inbox.size).toBe(1)
+    // The reminder can come back after every compression: the console stays quiet.
+    expect(lines).toEqual([])
+    expect(readFileSync(logPath, 'utf8')).toContain(
+      'DEBUG    | core.contextBudget | Context budget reminder: model-authored ~300 tokens (30.0% > 19% of 1000)',
+    )
   })
 })

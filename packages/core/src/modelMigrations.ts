@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { loadExternalProviders, type RuntimeConfig } from './config.js'
+import { getLogger } from './logger.js'
 import {
   loadAdminOverrides,
   sparseAdminOverrides,
@@ -7,6 +8,8 @@ import {
   writeAdminOverrides,
   type JsonObject,
 } from './overrides.js'
+
+const log = getLogger('core.modelMigrations')
 
 /**
  * One-time model-ID migrations for provider catalogs
@@ -331,21 +334,30 @@ export function migrateLegacyModelIds(
             result.adminConfig = true
           }
         }
-      } catch {
+      } catch (err) {
         // Unwritable or unreadable: the in-memory migration still applies.
+        log.warn(`Could not persist migrated model configuration to ${adminPath}:`, err)
       }
     }
 
     const runtimePath = text(llm['runtime_config_file']) || config.llm.runtimeConfigFile
     if (runtimePath && existsSync(runtimePath)) {
+      let raw: unknown
       try {
-        const raw = JSON.parse(readFileSync(runtimePath, 'utf8')) as unknown
+        raw = JSON.parse(readFileSync(runtimePath, 'utf8')) as unknown
+      } catch (err) {
+        // Unreadable or malformed: it is ignored at start-up anyway.
+        log.warn(`Could not read runtime model configuration ${runtimePath}:`, err)
+        return result
+      }
+      try {
         if (isRecord(raw) && migrateRuntimeModelConfig(raw)) {
           writeFileAtomic(runtimePath, `${JSON.stringify(raw, null, 2)}\n`)
           result.runtimeModelConfig = true
         }
-      } catch {
-        // Unreadable or malformed: it is ignored at start-up anyway.
+      } catch (err) {
+        // Unwritable: the in-memory migration still applies.
+        log.warn(`Could not persist migrated runtime model configuration ${runtimePath}:`, err)
       }
     }
     return result

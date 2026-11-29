@@ -81,11 +81,8 @@ export class TelegramStateStore {
         contacts,
       })
     } catch (err) {
-      log.warn(
-        tr('channel.telegram.state_load_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      )
+      // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+      log.warn(tr('channel.telegram.state_load_failed', { error: '' }), err)
       return new TelegramState()
     }
   }
@@ -123,11 +120,7 @@ export class TelegramStateStore {
       } catch {
         // nothing more to do about it
       }
-      log.warn(
-        tr('channel.telegram.state_save_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      )
+      log.warn(tr('channel.telegram.state_save_failed', { error: '' }), err)
     }
   }
 }

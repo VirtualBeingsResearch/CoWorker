@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Identity } from '../src/index.js'
+import { Identity, configureLogging, flushLogging, resetLogging } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -130,5 +130,43 @@ describe('Identity.detectLocation', () => {
     await identity.detectLocation({ fetchImpl: service.fetchImpl })
 
     expect(identity.currentLocation).toBe('Japan · Kyoto')
+  })
+
+  it('reports a detected location on the console, and a failed lookup only in the log file', async () => {
+    const logPath = path.join(makeTempDir('log'), 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const { identity: offline } = makeIdentity('offline')
+    const { identity: located } = makeIdentity('located')
+
+    expect(
+      await offline.detectLocation({
+        fetchImpl: async () => {
+          throw new TypeError('fetch failed')
+        },
+      }),
+    ).toBe(false)
+    expect(await located.detectLocation({ fetchImpl: locationService(SUCCESS).fetchImpl })).toBe(
+      true,
+    )
+    await flushLogging()
+
+    // Where the agent is is worth a console line; being offline is routine.
+    expect(lines).toEqual([
+      expect.stringMatching(/\| INFO\s+\| \[core\.identity\] Identity loaded: name=''/),
+      expect.stringMatching(/\| INFO\s+\| \[core\.identity\] Identity loaded: name=''/),
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.identity\] Location detected: China · Guangdong · Guangzhou$/,
+      ),
+    ])
+    const file = readFileSync(logPath, 'utf8')
+    expect(file).toContain('DEBUG    | core.identity | IP location detection failed:')
+    expect(file).toContain('TypeError: fetch failed')
   })
 })

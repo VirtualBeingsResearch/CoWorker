@@ -127,11 +127,10 @@ export class WeComChannel implements ChannelAdapter {
           content: evt.text,
         },
         (err) => {
+          // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
           log.error(
-            tr('channel.wecom.inbound_handler_failed', {
-              instance: this.instanceId,
-              error: err instanceof Error ? err.message : String(err),
-            }),
+            tr('channel.wecom.inbound_handler_failed', { instance: this.instanceId, error: '' }),
+            err,
           )
         },
       )

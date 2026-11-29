@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 
 const log = getLogger('server.auditLog')
+const writes = log.child('write')
 
 export interface AdminAuditEntry {
   ts: string
@@ -45,9 +46,7 @@ export class AdminAuditStore {
         mkdirSync(path.dirname(this.filePath), { recursive: true })
         appendFileSync(this.filePath, `${JSON.stringify(normalized)}\n`, 'utf8')
       } catch (err) {
-        log.warn('[admin-audit] write failed:', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        writes.warn('Failed to write admin audit entry', err, { action: normalized.action })
       }
     }
     return normalized

@@ -420,8 +420,8 @@ export class WeComWsConnection {
     if (this.ws) {
       try {
         this.ws.close(1000, 'Manual disconnect')
-      } catch {
-        // ignore close errors
+      } catch (err) {
+        log.debug('disconnect error:', err)
       }
       this.ws = null
     }
@@ -661,6 +661,7 @@ export class WeComWsConnection {
           ? (body['event'] as Record<string, unknown>)
           : {}
       if (event['eventtype'] === 'disconnected_event') {
+        log.warn(`bot ${this.instanceId} kicked by a newer connection; will not auto-reconnect`)
         this.kicked = true
         this.manualClose = true
         this.authenticated = false
@@ -899,6 +900,11 @@ export class WeComChannelManager implements ChannelAdapter {
     this.activity = new ChannelActivityStore(
       dataDir ? channelActivityPath(dataDir, options.stateDir) : null,
     )
+    // Said once when the runtime is created (Python `create_wecom_module`).
+    const ready = Object.values(this.configuredBots).filter((entry) =>
+      isBotConfigured(entry),
+    ).length
+    if (ready > 0) log.info(tr('channel.wecom.prepared', { count: ready }))
   }
 
   setAccessController(access: ChannelAccessController): void {
@@ -1029,8 +1035,8 @@ export class WeComChannelManager implements ChannelAdapter {
           }
         }
       }
-    } catch {
-      // ignore corrupt contacts file
+    } catch (err) {
+      log.warn('contacts load failed:', err)
     }
     return map
   }
@@ -1043,8 +1049,8 @@ export class WeComChannelManager implements ChannelAdapter {
         plain[chatId] = entry.chatType
       }
       writeFileSync(inst.contactsPath, JSON.stringify(plain, null, 2), 'utf8')
-    } catch {
-      // ignore disk errors
+    } catch (err) {
+      log.warn('contacts save failed:', err)
     }
   }
 
@@ -1076,13 +1082,13 @@ export class WeComChannelManager implements ChannelAdapter {
         ? (url) => this.options.createWebSocket!(url, instanceId)
         : undefined,
       onAuthenticated: () => {
-        log.info(`[wecom] authenticated instance=${instanceId} bot=${botId}`)
+        log.info(`authenticated instance=${instanceId} bot=${botId}`)
       },
       onDisconnected: (reason) => {
-        log.warn(`[wecom] disconnected instance=${instanceId}: ${reason}`)
+        log.warn(`disconnected instance=${instanceId}: ${reason}`)
       },
       onError: (err) => {
-        log.error(`[wecom] error instance=${instanceId}: ${err.message}`)
+        log.error(`error instance=${instanceId}:`, err)
       },
       onMessageFrame: async (frame) => {
         await this.handleInboundFrame(inst, frame)
@@ -1116,7 +1122,10 @@ export class WeComChannelManager implements ChannelAdapter {
 
   private async handleInboundFrame(inst: ManagedWeComInstance, frame: WeComWsFrame): Promise<void> {
     const inboundHandler = this.inboundHandler
-    if (!inboundHandler) return
+    if (!inboundHandler) {
+      log.warn('Dropping inbound event: no channel handler is configured')
+      return
+    }
     const body =
       frame.body && typeof frame.body === 'object' && !Array.isArray(frame.body)
         ? (frame.body as Record<string, unknown>)
@@ -1187,11 +1196,10 @@ export class WeComChannelManager implements ChannelAdapter {
         return
       }
       // A failed delivery is logged and dropped; it must not take the process down.
+      // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
       log.error(
-        tr('channel.wecom.inbound_handler_failed', {
-          instance: inst.instanceId,
-          error: err instanceof Error ? err.message : String(err),
-        }),
+        tr('channel.wecom.inbound_handler_failed', { instance: inst.instanceId, error: '' }),
+        err,
       )
     }
   }
@@ -1245,8 +1253,9 @@ export class WeComChannelManager implements ChannelAdapter {
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
-          error: error instanceof Error ? error.message : String(error),
+          error: '',
         }),
+        error,
       )
     }
   }
@@ -1355,7 +1364,8 @@ export class WeComChannelManager implements ChannelAdapter {
   ): Promise<IncomingAttachment | null> {
     try {
       const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
-      if (!res.ok) return null
+      // Python's SDK raises for an HTTP error, so it is logged like any other failure.
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       let buf: Buffer = Buffer.from(await res.arrayBuffer())
       if (typeof aeskey === 'string' && aeskey) {
         buf = decryptWeComFile(buf, aeskey)
@@ -1376,7 +1386,8 @@ export class WeComChannelManager implements ChannelAdapter {
         mediaType,
         inlineBase64LimitBytes: INLINE_BASE64_LIMIT,
       })
-    } catch {
+    } catch (err) {
+      log.error(`download failed url=${url.slice(0, 60)}...:`, err)
       return null
     }
   }

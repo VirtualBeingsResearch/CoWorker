@@ -1,9 +1,15 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createPersonaTools, PersonStore, ToolRegistry } from '../src/index.js'
+import {
+  configureLogging,
+  createPersonaTools,
+  PersonStore,
+  resetLogging,
+  ToolRegistry,
+} from '../src/index.js'
 import type { Tool } from '../src/tools/registry.js'
 
 const dirs: string[] = []
@@ -12,6 +18,26 @@ function tempFile(name = 'persons.json'): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-persona-'))
   dirs.push(dir)
   return path.join(dir, 'nested', name)
+}
+
+/**
+ * Captures what the runtime logger writes to the console at `info` and above.
+ * The returned function yields the lines without their time stamp and scope,
+ * and cuts the parse error, whose wording follows the Node version.
+ */
+function captureLogs(): () => string[] {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'info',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return () =>
+    lines.map((line) =>
+      line
+        .replace(/^\d\d:\d\d:\d\d \| (\w+)\s+\| \[core\.persona\] /, '$1 ')
+        .replace(/(persons\.json): .*$/, '$1'),
+    )
 }
 
 function isError(out: unknown): boolean {
@@ -44,6 +70,7 @@ function personaTool(store: PersonStore) {
 }
 
 afterEach(() => {
+  resetLogging()
   while (dirs.length > 0) {
     const dir = dirs.pop()
     if (dir) rmSync(dir, { recursive: true, force: true })
@@ -51,6 +78,19 @@ afterEach(() => {
 })
 
 describe('PersonStore keeps persons consistent (T8)', () => {
+  it('warns and starts empty when the persons file is corrupted', () => {
+    const logLines = captureLogs()
+    const file = tempFile()
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, '{not json', 'utf8')
+
+    const store = new PersonStore(file)
+
+    expect(store.list()).toEqual([])
+    expect(logLines()).toEqual([`WARNING Failed to load persons from ${path.resolve(file)}`])
+    // The corrupted file is left as it was, for the owner to look at.
+    expect(readFileSync(file, 'utf8')).toBe('{not json')
+  })
   it('writes the file atomically and leaves no temporary files behind', () => {
     const file = tempFile()
     const store = new PersonStore(file)

@@ -10,14 +10,17 @@ import {
   BubbleHandoffMatcher,
   BubbleMiniLoop,
   BubbleStore,
+  configureLogging,
   createBubbleMessageRouter,
   createBubbleTools,
   createSystemTools,
+  flushLogging,
   InboxWatcher,
   InteractionLogger,
   MarkdownAssetLoader,
   MockLLMProvider,
   readBubbleLog,
+  resetLogging,
   ShortTermMemory,
   SubconsciousMode,
   SubconsciousModeLoader,
@@ -25,6 +28,7 @@ import {
   SystemPromptBuilder,
   TaskStore,
   ToolRegistry,
+  tr,
   Identity,
   type LLMCompleteRequest,
 } from '../src/index.js'
@@ -288,8 +292,52 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     expect(customLoader.get('custom')?.body).toContain('English identity')
   })
 
+  it('reports a problem in a MODE file once, and again once it changes', () => {
+    const tmp = makeTempDir('mode-warning')
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const file = path.join(tmp, 'odd', 'MODE.md')
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, '---\nname: odd\ntrigger: sometimes\n---\nbody', 'utf8')
+
+    const loader = new SubconsciousModeLoader(tmp)
+    loader.loadAll()
+    // The loader runs every minute: a problem that stays is not written again.
+    loader.loadAll()
+    expect(lines).toEqual([
+      expect.stringContaining(
+        `WARNING  | [core.subconsciousMode] ${tr('log.mode_invalid_trigger', { path: file, value: 'sometimes' })}`,
+      ),
+    ])
+    expect(loader.get('odd')?.trigger).toBe('periodic')
+
+    lines.length = 0
+    writeFileSync(file, 'no frontmatter this time', 'utf8')
+    loader.loadAll()
+    expect(lines).toEqual([
+      expect.stringContaining(
+        `WARNING  | [core.subconsciousMode] ${tr('assets.asset_frontmatter_missing', { kind: 'MODE', path: file })}`,
+      ),
+    ])
+    expect(loader.get('odd')).toBeUndefined()
+  })
+
   it('triggers pre_compress + periodic subconscious silently and saves/loads state', async () => {
     const tmp = makeTempDir('scheduler')
+    const logFile = path.join(tmp, 'runtime.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
     const logsDir = path.join(tmp, 'logs')
     const modesDir = path.join(tmp, 'subconscious')
     const skillsDir = path.join(tmp, 'skills')
@@ -457,6 +505,20 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
       modeLoader,
     })
     expect(reloaded.getActiveByMode()).toHaveProperty('meta', null)
+
+    // A mode that ran is on the console; why one was skipped is detail for the file.
+    await flushLogging()
+    resetLogging()
+    const onConsole = lines.filter((line) => line.includes('| [core.subconsciousScheduler] '))
+    expect(onConsole.some((line) => /Subconscious meta spawned: \S+$/.test(line))).toBe(true)
+    expect(onConsole.some((line) => /Subconscious meta done: \S+, status=\w+$/.test(line))).toBe(
+      true,
+    )
+    expect(onConsole.some((line) => line.includes('skipped'))).toBe(false)
+    const file = readFileSync(logFile, 'utf8')
+    expect(file).toContain(
+      'DEBUG    | core.subconsciousScheduler | Subconscious scheduling state restored',
+    )
 
     void SubconsciousMode
     void BubbleMiniLoop

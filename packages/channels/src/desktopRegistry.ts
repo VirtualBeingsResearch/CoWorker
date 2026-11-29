@@ -251,7 +251,7 @@ export class DesktopRegistry {
     const desktopId = String(rec['desktop_id'] ?? '').trim()
     const actorId = String(rec['actor_id'] ?? '').trim()
     if (!desktopId || !VALID_ACTORS.has(actorId)) {
-      log.warn('[desktop] Ignored invalid CoWorker Desktop actor snapshot')
+      log.warn('Ignored invalid CoWorker Desktop actor snapshot')
       return true
     }
     const state: DesktopActorState = {

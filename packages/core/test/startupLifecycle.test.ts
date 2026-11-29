@@ -9,9 +9,11 @@ import {
   Brain,
   BubbleMiniLoop,
   BubbleStore,
+  configureLogging,
   InboxWatcher,
   InteractionLogger,
   MockLLMProvider,
+  resetLogging,
   ShortTermMemory,
   ToolRegistry,
   tr,
@@ -337,6 +339,72 @@ describe('instance status and tree rebalance after a snapshot restore', () => {
     expect(runtime.snapshotRestored).toBe(true)
   })
 
+  it('reports on the console what a snapshot restore brought back, and when there is no provider', async () => {
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const tmp = makeTempDir('restore-facts')
+    /** A snapshot holding one message and two tool calls, of which the earlier process answered one. */
+    const seedWith = (
+      name: string,
+      state: { activeProvider: string; activeModel: string; preferredModel?: string },
+    ): string => {
+      const shortTermDbPath = path.join(tmp, name, 'short_term_snapshot.json')
+      const seed = new ShortTermMemory(shortTermDbPath)
+      seed.append({ role: 'user', content: 'earlier message', source: 'rest' })
+      seed.append({
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+          { id: 'c2', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+        ],
+      })
+      seed.append({ role: 'tool', tool_call_id: 'c1', content: 'first file', source: 'tool' })
+      seed.saveModelState({ ...state, preferredProvider: state.preferredModel ? 'mock' : '' })
+      seed.close()
+      return shortTermDbPath
+    }
+
+    // The saved model and the one a fallback had moved away from are both put back.
+    await makeRuntime({
+      shortTermDbPath: seedWith('switched', {
+        activeProvider: 'mock',
+        activeModel: 'm9',
+        preferredModel: 'm1',
+      }),
+    })
+    // A provider that is no longer registered cannot be restored, which is not fatal.
+    await makeRuntime({
+      shortTermDbPath: seedWith('gone', { activeProvider: 'gone', activeModel: 'm1' }),
+    })
+    await makeRuntime({ setupMode: true })
+
+    const agent = lines.filter((line) => /\[core\.agent\]/.test(line))
+    expect(agent).toEqual([
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.agent\] Restored short-term memory: 1 messages \(cleaned 2 dangling\)$/,
+      ),
+      expect.stringMatching(/\| INFO\s+\| \[core\.agent\] Restored model from snapshot: mock\/m9$/),
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.agent\] Restored fallback recovery target from snapshot: mock\/m1$/,
+      ),
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.agent\] Restored short-term memory: 1 messages \(cleaned 2 dangling\)$/,
+      ),
+      expect.stringMatching(
+        /\| WARNING\s+\| \[core\.agent\] Could not restore previous model \(gone\/m1\): \S/,
+      ),
+      expect.stringMatching(
+        /\| WARNING\s+\| \[core\.agent\] No active LLM provider; running in first-run setup mode$/,
+      ),
+    ])
+  })
+
   it('rebases a restored tree in the background whenever a snapshot was restored', async () => {
     const tmp = makeTempDir('rebalance')
     const shortTermDbPath = path.join(tmp, 'short_term_snapshot.json')
@@ -360,6 +428,13 @@ describe('instance status and tree rebalance after a snapshot restore', () => {
         node('n4', 'fourth node summary', 40),
       ],
     })
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
     let summaryCalls = 0
     const runtime = await makeRuntime({
       shortTermDbPath,
@@ -373,6 +448,11 @@ describe('instance status and tree rebalance after a snapshot restore', () => {
     expect(runtime.shortTerm.tree.needsRebalance()).toBe(true)
 
     expect(runtime.scheduleTreeRebalance()).toBe(true)
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /\| INFO\s+\| \[core\.agent\.memory\] Scheduled memory tree budget rebalance in background$/,
+      ),
+    )
     // Nothing else to do while it runs, nor once it is done.
     expect(runtime.scheduleTreeRebalance()).toBe(false)
     await until(() => runtime.shortTerm.compressGeneration >= 1)
@@ -395,10 +475,19 @@ describe('instance status and tree rebalance after a snapshot restore', () => {
     const tmp = makeTempDir('fit')
     const shortTermDbPath = path.join(tmp, 'short_term_snapshot.json')
     seedSnapshot(shortTermDbPath)
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
     const runtime = await makeRuntime({ shortTermDbPath })
 
     expect(runtime.scheduleTreeRebalance()).toBe(false)
     expect(runtime.shortTerm.compressGeneration).toBe(0)
+    // Nothing was scheduled, so nothing was reported either.
+    expect(lines.filter((line) => line.includes('[core.agent.memory]'))).toEqual([])
   })
 })
 

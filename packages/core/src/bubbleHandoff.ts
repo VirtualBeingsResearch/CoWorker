@@ -1,7 +1,10 @@
 import { tr } from '@coworker/i18n'
 import type { Bubble } from './bubble.js'
+import { getLogger } from './logger.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import type { Tool } from './tools/registry.js'
+
+const log = getLogger('core.bubbleHandoff')
 
 export const BUBBLE_MESSAGE_METADATA_KEY = 'bubble'
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES = [
@@ -110,6 +113,7 @@ export class BubbleHandoffNotifier {
       bubble,
       formatHandoffStartMessage(bubble.id, resumed),
       bubbleHandoffMessageExtra(bubble.id, 'start', resumed),
+      'start',
     )
     if (announced) bubble.handoff_notice_active = true
     return announced
@@ -121,6 +125,7 @@ export class BubbleHandoffNotifier {
       bubble,
       formatHandoffEndMessage(bubble.id),
       bubbleHandoffMessageExtra(bubble.id, 'end'),
+      'end',
     )
     if (announced) bubble.handoff_notice_active = false
     return announced
@@ -130,6 +135,7 @@ export class BubbleHandoffNotifier {
     bubble: Bubble,
     message: string,
     extra: Record<string, unknown>,
+    phase: 'start' | 'end',
   ): Promise<boolean> {
     if (!bubble.handoff_transparency || !bubble.participant_id || !this.adapter) {
       return false
@@ -144,7 +150,8 @@ export class BubbleHandoffNotifier {
         ...(supportsExtra ? { extra } : {}),
       })
       return true
-    } catch {
+    } catch (err) {
+      log.warn(`Bubble ${bubble.id} handoff-${phase} notice raised:`, err)
       return false
     }
   }

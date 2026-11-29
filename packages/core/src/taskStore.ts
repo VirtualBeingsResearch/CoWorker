@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { tr } from '@coworker/i18n'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
+import { getLogger } from './logger.js'
 import type { Tool } from './tools/registry.js'
+
+const log = getLogger('core.taskStore')
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
 
@@ -325,6 +329,12 @@ export class TaskStore {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     if (this.filePath) {
       const parsed = readJsonFileSync<unknown>(this.filePath)
+      // The reader answers `null` for a missing file and for one it cannot parse alike.
+      if (parsed === null && existsSync(this.filePath)) {
+        log.warn(
+          `Failed to load tasks from ${this.filePath}: the file is empty, unreadable or not valid JSON`,
+        )
+      }
       const listRaw = Array.isArray(parsed)
         ? parsed
         : parsed &&
@@ -343,7 +353,13 @@ export class TaskStore {
 
   private persist(): void {
     if (!this.filePath) return
-    atomicWriteJsonSync(this.filePath, { tasks: this.list() })
+    try {
+      atomicWriteJsonSync(this.filePath, { tasks: this.list() })
+    } catch (err) {
+      // The tool call still fails with this error; the store says what could not be written.
+      log.warn(`Failed to save tasks to ${this.filePath}:`, err)
+      throw err
+    }
   }
 
   create(description: string, details = '', status: TaskStatus = 'pending'): TaskRecord {

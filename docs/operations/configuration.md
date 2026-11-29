@@ -137,7 +137,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `AGENT__OUTBOX_DIR` | `data/outbox` | 文件消息输出目录 |
 | `AGENT__IDENTITY_DIR` | `data/identity` | 身份文件目录 |
 | `AGENT__LOGS_DIR` | `data/logs` | 日志目录 |
-| `COWORKER_LOG_LEVEL` | `info` | 控制台日志的最低级别（`debug` / `info` / `warn` / `error`）。文件日志固定写入 `<AGENT__LOGS_DIR>/coworker.log`（debug 级别，10 MiB 轮转，保留 7 天） |
+| `COWORKER_LOG_LEVEL` | `info` | 控制台（stderr）日志的最低级别（`debug` / `info` / `warn` / `error`）。默认只输出启动与恢复、循环和信道的生命周期、模型与 Provider 切换、每条入站消息以及需要关注的失败；逐次工具调用、记忆写入与后台轮询这类高频细节只以 `debug` 写入文件。文件日志固定写入 `<AGENT__LOGS_DIR>/coworker.log`（debug 级别，10 MiB 轮转，保留 7 天），未捕获异常和未处理的 Promise 拒绝连同堆栈一并记录。日志走 stderr，stdout 只保留供程序读取的输出（`--check`、`--migrate-check`、`COWORKER_READY`） |
 | `AGENT__SYSTEM_PROMPT_TEMPLATE` | 空 | System Prompt 模板；空值或纯空白使用产品标准模板，最长 100,000 字符。保存管理端覆盖后需安全重启 |
 | `AGENT__INTERACTION_LOG_ROTATION_BYTES` | `52428800` | 单个交互日志分片的最大字节数；达到阈值后当前 `interactions.jsonl` 会归档为递增编号分片并继续写入新文件。设为 `0` 可关闭轮转。 |
 | `AGENT__IDLE_SLEEP_SECONDS` | `30` | 空闲休眠秒数 |

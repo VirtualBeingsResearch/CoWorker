@@ -22,6 +22,8 @@ import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const log = getLogger('core.agent')
+/** The memory-tree work this module starts on behalf of `memory/short_term.py`. */
+const memoryLog = log.child('memory')
 
 const MAX_CONSECUTIVE_ERRORS = 5
 const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
@@ -211,9 +213,8 @@ export class AgentRuntime {
             onPollError:
               options.inbox.onPollError ??
               ((err, filePath) => {
-                log.error(
-                  tr('log.inbox_file_failed', { path: filePath, error: describeError(err) }),
-                )
+                // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+                log.error(tr('log.inbox_file_failed', { path: filePath, error: '' }), err)
               }),
           }
         : undefined,
@@ -235,7 +236,13 @@ export class AgentRuntime {
         : options.startupReason === 'restart' || this.recoveredFromRestartTool
           ? 'restart'
           : 'start'
-    this.shortTerm.cleanupIncompleteToolCalls()
+    const dangling = this.shortTerm.cleanupIncompleteToolCalls()
+    if (this.snapshotRestored) {
+      log.info(
+        `Restored short-term memory: ${this.shortTerm.all().length} messages` +
+          (dangling > 0 ? ` (cleaned ${dangling} dangling)` : ''),
+      )
+    }
     // A pin an older version relied on; nothing refreshes it any more, so
     // left in place it would be reinjected into every context
     // (`application.py`: `short_term.unpin("codex_registry")`).
@@ -279,14 +286,22 @@ export class AgentRuntime {
             activeModel !== this.brain.currentModel
           ) {
             this.brain.switchModel(saved.activeProvider, activeModel)
+            log.info(`Restored model from snapshot: ${saved.activeProvider}/${activeModel}`)
           }
           restoredSnapshotModel = true
           // The snapshot also remembers the primary model a fallback moved away from.
           if (saved.preferredProvider && preferredModel) {
             this.brain.restoreFallbackState(saved.preferredProvider, preferredModel)
+            log.info(
+              `Restored fallback recovery target from snapshot: ${saved.preferredProvider}/${preferredModel}`,
+            )
           }
-        } catch {
+        } catch (err) {
           // Provider may no longer be registered after config edit
+          log.warn(
+            `Could not restore previous model (${saved.activeProvider}/${activeModel}):`,
+            err,
+          )
         }
       }
     }
@@ -323,6 +338,9 @@ export class AgentRuntime {
       // snapshot is one.
       setup_mode: (options.setupMode ?? false) && !restoredSnapshotModel,
       restart_requested: false,
+    }
+    if (this.state.setup_mode) {
+      log.warn('No active LLM provider; running in first-run setup mode')
     }
     // The model restored from the snapshot above is the starting point, not a switch.
     this.announcedModel = { provider: this.brain.currentProvider, model: this.brain.currentModel }
@@ -411,11 +429,12 @@ export class AgentRuntime {
       try {
         await this.shortTerm.rebalanceTreeIfNeeded(this.brain)
       } catch (err) {
-        log.error(`[memory] Background memory-tree rebalance failed: ${describeError(err)}`)
+        memoryLog.error('Background memory-tree rebalance failed', err)
       } finally {
         this.treeRebalancePromise = null
       }
     })()
+    memoryLog.info('Scheduled memory tree budget rebalance in background')
     return true
   }
 
@@ -576,7 +595,9 @@ export class AgentRuntime {
   pause(): number {
     this.state.paused = true
     this.inboxWatcher.wake()
-    return this.brain.suspendMainCalls()
+    const cancelled = this.brain.suspendMainCalls()
+    if (cancelled > 0) log.info(tr('loop.pause_interrupted', { count: cancelled }))
+    return cancelled
   }
 
   resume(): void {
@@ -633,6 +654,7 @@ export class AgentRuntime {
     const ac = new AbortController()
     this.loopAbort = ac
     this.state.is_running = true
+    log.info('AgentLoop started')
     // Dropped files keep queueing up while the loop rests or waits for setup.
     this.inboxWatcher.start()
 
@@ -677,6 +699,7 @@ export class AgentRuntime {
             break
           }
           if (ac.signal.aborted || err instanceof ModelCallSuspendedError) {
+            if (err instanceof ModelCallSuspendedError) log.info(tr('loop.pause_cycle_stopped'))
             this.consecutiveErrors = 0
             continue
           }
@@ -684,6 +707,7 @@ export class AgentRuntime {
         }
       }
       this.state.is_running = false
+      log.info('AgentLoop stopped')
     })()
   }
 
@@ -821,7 +845,8 @@ export class AgentRuntime {
     if (!cycleDue && !timeDue) return
     this.lastTaskReminderCycle = this.state.cycle_count
     this.lastTaskReminderTimeMs = Date.now()
-    this.tasks.purgeCompleted()
+    const purged = this.tasks.purgeCompleted()
+    if (purged > 0) log.debug(`Auto-purged ${purged} completed tasks`)
     const active = this.activeTasks()
     if (active.length === 0) return
     this.shortTerm.append({
@@ -830,6 +855,7 @@ export class AgentRuntime {
       source: 'task_reminder',
     })
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
+    log.debug(`Task reminder injected: ${active.length} active tasks`)
   }
 
   /**
@@ -876,6 +902,7 @@ export class AgentRuntime {
       source: 'task_reminder',
     })
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
+    log.debug(`Task watcher interrupted sleep: ${active.length} active tasks`)
   }
 
   private stopTaskWatcher(): void {
@@ -902,6 +929,7 @@ export class AgentRuntime {
         source: 'persona',
         person_id: person.person_id,
       })
+      log.debug(`Injected persona card for ${person.person_id}`)
     }
   }
 
@@ -931,6 +959,7 @@ export class AgentRuntime {
   private async autoRecall(queryText: string, signal?: AbortSignal): Promise<void> {
     if (!this.autoRecallEnabled || !queryText.trim()) return
     const excluded = this.getRecalledIds()
+    log.debug('Starting long-term auto-recall')
     try {
       const hits = await this.memory.search(
         {
@@ -961,8 +990,10 @@ export class AgentRuntime {
         source: 'auto_recall',
       })
       this.interactionLog?.logAutoRecall(queryText, fresh)
-    } catch {
+      log.debug(`Auto-recalled ${fresh.length} long-term memories`)
+    } catch (err) {
       // Auto-recall failure must never break the main loop
+      log.warn('Long-term auto-recall query failed, skipping:', err)
     }
   }
 
@@ -1016,7 +1047,17 @@ export class AgentRuntime {
             content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
             source: 'concurrency_hint',
           })
+          log.info(`Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`)
         }
+      }
+      if (batch.length > 1) {
+        const participants = new Set(batch.map((e) => e.participant_id))
+        log.debug(
+          `Processing ${batch.length} batched messages from ${participants.size} participant(s)`,
+          { participants: [...participants] },
+        )
+      } else {
+        log.debug(`Processing message from ${batch[0]!.participant_id}`)
       }
       const combinedText = batch
         .map((e) => e.content)
@@ -1046,6 +1087,7 @@ export class AgentRuntime {
         ].join('\n'),
         source: 'skill_warning',
       })
+      log.warn(`Injected ${skillWarnings.length} skill load warning(s) into model context`)
     }
 
     // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
@@ -1173,6 +1215,7 @@ export class AgentRuntime {
           }
         }
         this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
+        log.debug(`Tool ${tc.name}: ${resultContent.slice(0, 80)}`)
         this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: 'main' })
         if (tc.name === 'get_skill') {
           const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
@@ -1206,6 +1249,7 @@ export class AgentRuntime {
         content: tr('loop.tool_required'),
         source: 'system_reminder',
       })
+      log.warn('Model returned no tool call; injected an immediate correction')
     }
 
     this.state.cycle_count += 1
@@ -1229,6 +1273,7 @@ export class AgentRuntime {
     let shouldRest = false
     if (!hadToolCalls) {
       if (this.consecutiveNoToolResponses >= MAX_CONSECUTIVE_NO_TOOL_RESPONSES) {
+        log.warn('Model returned no tool call after 5 consecutive corrections; entering rest')
         this.consecutiveNoToolResponses = 0
         shouldRest = true
       } else if (batch.length === 0) {
@@ -1256,7 +1301,10 @@ export class AgentRuntime {
     // means messages that arrive in between stay in the tail instead of being
     // swept into the summary before the agent has answered them.
     const preview = this.shortTerm.compressPreview()
-    if (preview.length === 0) return
+    if (preview.length === 0) {
+      log.warn('Context compression budget reached, but no complete message slice is compressible')
+      return
+    }
 
     const fullSnapshot = [...this.shortTerm.all()]
     const usage = createCompressionUsage()
@@ -1274,6 +1322,10 @@ export class AgentRuntime {
           usage,
         })
         if (compressed > 0) {
+          const source = observedInputTokens > 0 ? 'provider' : 'estimated'
+          log.info(
+            `Context compression budget reached (${source}); compressed ${compressed} message(s)`,
+          )
           const durationMs = Date.now() - startedAt
           const usageFields = compressionUsageFields(usage)
           this.interactionLog?.logMemoryCompression({
@@ -1297,8 +1349,19 @@ export class AgentRuntime {
         }
       } catch (err) {
         // A failed summary leaves short-term memory untouched; retry later.
-        if (err instanceof ModelCallSuspendedError) return
+        if (err instanceof ModelCallSuspendedError) {
+          log.info(tr('loop.compression_paused'))
+          return
+        }
         this.compressRetryAtMs = Date.now() + COMPRESSION_RETRY_COOLDOWN_MS
+        // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+        log.warn(
+          tr('loop.compression_failed', {
+            seconds: COMPRESSION_RETRY_COOLDOWN_MS / 1000,
+            error: '',
+          }),
+          err,
+        )
       } finally {
         this.compressPromise = null
       }
@@ -1326,6 +1389,10 @@ export class AgentRuntime {
 
   private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
     this.consecutiveErrors += 1
+    log.error(
+      `Unexpected error in cycle (${this.consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})`,
+      err,
+    )
     const errText =
       err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
     if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
@@ -1337,8 +1404,10 @@ export class AgentRuntime {
         )
         try {
           this.shortTerm.saveBackup(backupPath)
+          log.warn(`Emergency backup saved to ${backupPath}`)
           backupStatus = tr('loop.backup_created', { path: backupPath })
         } catch (backupErr) {
+          log.error('Failed to save emergency backup:', backupErr)
           backupStatus = tr('loop.backup_failed', {
             path: backupPath,
             error: backupErr instanceof Error ? backupErr.message : String(backupErr),
@@ -1379,6 +1448,7 @@ export class AgentRuntime {
   private async pauseRest(signal: AbortSignal): Promise<void> {
     this.state.is_sleeping = true
     try {
+      log.info('Agent paused by admin; waiting for resume')
       await new Promise<void>((resolve) => {
         if (!this.state.paused || signal.aborted) {
           resolve()
@@ -1403,9 +1473,18 @@ export class AgentRuntime {
       if (this.state.passive_mode) {
         // Passive mode only wakes for a real external event. Notices queued
         // without a wake signal (context budget, start-up) wait for it.
+        log.debug('Agent entering passive rest; waiting for an external event')
         await this.inboxWatcher.waitForSignal(signal)
+        log.debug('Agent woke from passive rest after an external event')
       } else {
-        await this.inboxWatcher.waitForMessage(this.state.idle_sleep_seconds * 1000, signal)
+        const timeout = this.state.idle_sleep_seconds
+        log.debug(`Agent entering rest for ${timeout}s`)
+        const woken = await this.inboxWatcher.waitForMessage(timeout * 1000, signal)
+        log.debug(
+          woken
+            ? 'Agent woke from rest after an external event'
+            : `Agent rest timed out after ${timeout}s`,
+        )
       }
     } finally {
       this.state.is_sleeping = false
@@ -1429,10 +1508,6 @@ export class AgentRuntime {
     this.syncModelState()
     this.shortTerm.close()
   }
-}
-
-function describeError(err: unknown): string {
-  return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
 
 /**

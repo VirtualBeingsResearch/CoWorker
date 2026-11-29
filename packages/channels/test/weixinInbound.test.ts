@@ -3,17 +3,33 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tr } from '@coworker/core'
+import { configureLogging, flushLogging, resetLogging, tr } from '@coworker/core'
 import { ChannelRegistry, WeixinChannelManager, formatByteSize } from '../src/index.js'
 
 const tmpDirs: string[] = []
 
 afterEach(() => {
+  resetLogging()
   vi.restoreAllMocks()
   while (tmpDirs.length > 0) {
     rmSync(tmpDirs.pop()!, { recursive: true, force: true })
   }
 })
+
+/**
+ * The logger's console lines for one test, taken from the logger itself: every
+ * level by default, or what the console shows from `consoleLevel` up.
+ */
+function captureLogs(options: { consoleLevel?: 'debug' | 'info'; filePath?: string } = {}) {
+  const lines: string[] = []
+  configureLogging({
+    filePath: options.filePath,
+    consoleLevel: options.consoleLevel ?? 'debug',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
 
 function tmpDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -190,7 +206,7 @@ describe('Weixin inbound alignment', () => {
         }),
       },
     })
-    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     await start((content) => {
       if (content === 'first' && fail) {
         fail = false
@@ -204,9 +220,9 @@ describe('Weixin inbound alignment', () => {
     // Both attempts polled with the same cursor; only then did it advance.
     expect(cursors.slice(0, 2)).toEqual(['', ''])
     expect(cursors[2]).toBe('cur-1')
-    // The failure streak was logged once.
+    // The failure streak was logged once, as a warning that carries the reason.
     expect(
-      logs.mock.calls.filter((c) => String(c[0]).includes('agent loop exploded')),
+      lines.filter((line) => line.includes('| WARNING') && line.includes('agent loop exploded')),
     ).toHaveLength(1)
     await waitFor(() => state().connections['wx-bot-1']?.cursor === 'cur-1')
     expect(state().connections['wx-bot-1']).toEqual({
@@ -230,36 +246,73 @@ describe('Weixin inbound alignment', () => {
         },
       },
     })
-    const logs = {
-      warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
-      info: vi.spyOn(console, 'info').mockImplementation(() => {}),
-    }
+    const lines = captureLogs()
     await start()
     await waitFor(() => received.length === 1)
     expect(received[0]?.content).toBe('hello')
     // The cursor only moved once the message was delivered.
     expect(cursors.slice(0, 3)).toEqual(['', '', ''])
     expect(cursors[3]).toBe('cur-1')
-    expect(logs.warn.mock.calls.filter((c) => String(c[0]).includes('502'))).toHaveLength(1)
-    expect(logs.info.mock.calls.some((c) => String(c[0]).includes('wx-bot-1'))).toBe(true)
-    logs.warn.mockRestore()
-    logs.info.mockRestore()
+    // The first failure of the streak is the one warning ...
+    expect(lines.filter((line) => line.includes('| WARNING') && line.includes('502'))).toHaveLength(
+      1,
+    )
+    // ... the second failed poll repeats it at debug only (Python `_run_connection`).
+    expect(lines.filter((line) => line.includes('| DEBUG') && line.includes('502'))).toHaveLength(1)
+    // The recovery is noticed at info, naming the account.
+    expect(lines.some((line) => line.includes('| INFO') && line.includes('wx-bot-1'))).toBe(true)
     await stop()
 
     // An error code in an otherwise successful response is a poll failure as well.
     const failing = boot({
       polls: { '': () => ({ ret: -14, errcode: 9, errmsg: 'invalid cursor' }) },
     })
-    const failingLogs = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failingLines = captureLogs()
     await failing.start()
     await failing.waitFor(() => failing.cursors.length >= 3)
+    // Each failure streak is logged as a warning once.
     expect(
-      failingLogs.mock.calls.filter(
-        (c) => String(c[0]).includes('ret=-14') && String(c[0]).includes('invalid cursor'),
+      failingLines.filter(
+        (line) =>
+          line.includes('| WARNING') && line.includes('ret=-14') && line.includes('invalid cursor'),
       ),
     ).toHaveLength(1)
     expect(failing.received).toEqual([])
     await failing.stop()
+  })
+
+  it('shows a recovery on the console at info, and the repeats of a failure only in the file', async () => {
+    let httpFailures = 2
+    const { start, received, waitFor, stop, dir } = boot({
+      polls: {
+        '': () => {
+          // The API is unavailable twice, then answers.
+          if (httpFailures > 0) {
+            httpFailures -= 1
+            return new Response('bad gateway', { status: 502 })
+          }
+          return { ret: 0, get_updates_buf: 'cur-1', msgs: [textMessage('m1', 'hello')] }
+        },
+      },
+    })
+    // What the console shows by default, and the file that keeps debug as well.
+    const logFile = path.join(dir, 'runtime.log')
+    const lines = captureLogs({ consoleLevel: 'info', filePath: logFile })
+    await start()
+    await waitFor(() => received.length === 1)
+    // The recovery of the account is on the console at info, after one warning.
+    expect(lines.filter((line) => line.includes('| WARNING'))).toHaveLength(1)
+    expect(lines.filter((line) => line.includes('| INFO'))).toHaveLength(1)
+    expect(lines.some((line) => line.includes('| DEBUG'))).toBe(false)
+    // The second failed poll, which would repeat with every poll, is in the file only, at debug:
+    // one entry, with the error and its stack on the lines below the message.
+    await flushLogging()
+    const debugEntries =
+      readFileSync(logFile, 'utf8').match(/^[^\n]*\| DEBUG +\| [^\n]*(\n {4}[^\n]*)*/gm) ?? []
+    expect(debugEntries).toHaveLength(1)
+    expect(debugEntries[0]).toContain('| channels.weixinManager | ')
+    expect(debugEntries[0]).toContain('502')
+    await stop()
   })
 
   it('explains media that is too large or could not be downloaded instead of dropping it', async () => {
@@ -307,7 +360,7 @@ describe('Weixin inbound alignment', () => {
       media: (url) =>
         mediaByParam[new URL(url).searchParams.get('encrypted_query_param') ?? '']?.(),
     })
-    const logs = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const lines = captureLogs()
     await start()
     await waitFor(() => received.length === 1)
     const skipped = (size: string) =>
@@ -329,8 +382,9 @@ describe('Weixin inbound alignment', () => {
     expect(received[0]?.attachments).toBeUndefined()
     expect(mediaRequests).toHaveLength(3)
     // Only the transport failure is a download error worth a log line.
-    expect(logs.mock.calls).toHaveLength(1)
-    expect(String(logs.mock.calls[0]?.[0])).toContain('500')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('| WARNING  | [channels.weixinManager] ')
+    expect(lines[0]).toContain('500')
     await stop()
   })
 

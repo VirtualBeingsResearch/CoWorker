@@ -9,6 +9,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import { getLogger } from '@coworker/core'
+
+const log = getLogger('channels.detailStore')
 
 const DETAIL_SUBDIR = 'detail'
 export const DEFAULT_DETAIL_MAX_FILES = 200
@@ -83,7 +86,8 @@ export class DetailStore {
     let entries: string[]
     try {
       entries = readdirSync(directory)
-    } catch {
+    } catch (err) {
+      log.warn(`Failed to list detail dir ${directory}:`, err)
       return
     }
     const files: Array<{ full: string; name: string; mtimeMs: number }> = []
@@ -104,8 +108,8 @@ export class DetailStore {
       if (file.mtimeMs < cutoff) {
         try {
           rmSync(file.full, { force: true })
-        } catch {
-          // ignore unlink error
+        } catch (err) {
+          log.warn(`Failed to prune detail file ${file.full}:`, err)
         }
       } else {
         survivors.push(file)
@@ -118,8 +122,8 @@ export class DetailStore {
     for (const file of survivors.slice(0, excess)) {
       try {
         rmSync(file.full, { force: true })
-      } catch {
-        // ignore unlink error
+      } catch (err) {
+        log.warn(`Failed to prune detail file ${file.full}:`, err)
       }
     }
   }

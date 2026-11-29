@@ -1,4 +1,4 @@
-import { getLogger } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import {
   appendFileSync,
   closeSync,
@@ -116,9 +116,8 @@ export class ChannelTrafficStore {
       try {
         this.appendLine(entry)
       } catch (err) {
-        log.warn('[channel-traffic] write failed:', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+        log.warn(tr('channel.traffic.write_failed', { error: '' }), err)
       }
     }
     return entry
@@ -177,9 +176,7 @@ export class ChannelTrafficStore {
           }
         }
       } catch (err) {
-        log.warn('[channel-traffic] read failed:', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        log.warn(tr('channel.traffic.read_failed', { error: '' }), err)
       }
     }
     return out

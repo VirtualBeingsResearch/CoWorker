@@ -1,17 +1,26 @@
 import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  configureLogging,
   createWebTools,
   executeWebSearch,
   formatHits,
   InboxWatcher,
   providerChoices,
+  resetLogging,
   ToolRegistry,
   WebSearchError,
 } from '../src/index.js'
 import type { WebSearchProviderConfig } from '../src/tools/webTools.js'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** What the search tool wrote to the console, as `LEVEL message`. */
+function searchConsoleLines(lines: string[]): string[] {
+  return lines
+    .filter((line) => line.includes('| [core.tools.web] '))
+    .map((line) => line.replace(/^\S+ \| (\w+)\s+\| \[core\.tools\.web\] /, '$1 '))
+}
 
 function text(out: unknown): string {
   return typeof out === 'string' ? out : String((out as { content: string }).content)
@@ -329,6 +338,51 @@ describe('search_web falls back to the next configured backend in auto mode (T4)
     // Naming a backend that is not configured does not stop the search either.
     const [auto] = createWebTools(config, fetchImpl)
     expect(text(await auto!.execute({ query: 'c', provider: 'serply' }, {}))).toBe(TAVILY_RESULT)
+  })
+
+  it('says which backend takes a search, and warns about what it could not use', async () => {
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      // A requested and a pinned backend that are not configured both give way to Tavily.
+      const { fetchImpl } = fakeFetch(tavilyHits)
+      const config: WebSearchProviderConfig = {
+        strategy: 'fixed',
+        provider: 'searxng',
+        providerOrder: ['tavily'],
+        tavilyApiKey: 'k',
+      }
+      const result = await executeWebSearch('x'.repeat(80), config, {
+        maxResults: 8,
+        freshness: 'oneWeek',
+        provider: 'serply',
+        fetchImpl,
+      })
+      expect(result.provider).toBe('tavily')
+
+      // AnySearch takes neither a time window nor the summary request.
+      const anysearch = fakeFetch(okJson({ code: 0, data: { results: [] } }))
+      await executeWebSearch(
+        'q',
+        { strategy: 'fixed', provider: 'anysearch', anysearchApiKey: 'a' },
+        { freshness: 'oneDay', summary: true, fetchImpl: anysearch.fetchImpl },
+      )
+    } finally {
+      resetLogging()
+    }
+    // One line per request; a long query reaches the log only as a short preview.
+    expect(searchConsoleLines(lines)).toEqual([
+      'WARNING search_web requested provider serply is unavailable',
+      'WARNING search_web pinned provider searxng is unavailable; falling back',
+      `INFO search_web provider=tavily reason=auto-fallback query='${'x'.repeat(57)}...' count=8 freshness=oneWeek`,
+      "INFO search_web provider=anysearch reason=fixed-strategy query='q' count=5 freshness=oneDay",
+      "WARNING anysearch ignores freshness='oneDay'",
+      'WARNING anysearch ignores summary',
+    ])
   })
 
   it('uses keyless DDGS when nothing else is configured', async () => {

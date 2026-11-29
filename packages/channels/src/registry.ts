@@ -20,6 +20,8 @@ import {
 } from './types.js'
 
 const log = getLogger('channels.registry')
+/** Progress-placeholder failures that surface through the registry's inbound gate. */
+const progressLog = log.child('progress')
 
 const PARTICIPANT_SUGGESTION_DISTANCE = 4
 
@@ -282,6 +284,12 @@ export class ChannelRegistry {
         source: 'agent',
         reason: 'policy',
       })
+      log.info(
+        tr('channel.access.outbound_denied', {
+          channel: outboundAccessChannel,
+          participant: canonical,
+        }),
+      )
       throw new Error(
         tr('tool_result.communicate.channel_access_denied', {
           channel: outboundAccessChannel,
@@ -344,7 +352,15 @@ export class ChannelRegistry {
       const controller = new AbortController()
       this.controllers.set(adapter.name, controller)
       adapter.setAccessController?.(this.accessController)
-      await adapter.start((msg) => this.deliverInbound(adapter, onInbound, msg), controller.signal)
+      try {
+        await adapter.start(
+          (msg) => this.deliverInbound(adapter, onInbound, msg),
+          controller.signal,
+        )
+      } catch (err) {
+        log.error('Channel runtime exited with error:', err, { channel: adapter.name })
+        throw err
+      }
     }
   }
 
@@ -386,9 +402,7 @@ export class ChannelRegistry {
     }
     if (this.progressCoordinator) {
       void this.progressCoordinator.onInbound(msg).catch((err) => {
-        log.warn('[channel-progress] inbound error:', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        progressLog.warn('inbound error:', err)
       })
     }
     try {

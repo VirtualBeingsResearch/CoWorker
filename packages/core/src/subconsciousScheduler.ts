@@ -10,6 +10,7 @@ import type { Bubble, BubbleStore } from './bubble.js'
 import { BubbleMiniLoop, bubbleBaseIntercepts } from './bubbleLoop.js'
 import type { InboxWatcher } from './inboxWatcher.js'
 import type { InteractionLogger } from './interactionLog.js'
+import { getLogger } from './logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
@@ -17,6 +18,8 @@ import type { ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const MODE_RELOAD_INTERVAL_SECONDS = 60
+
+const log = getLogger('core.subconsciousScheduler')
 
 export function subconsciousExtraIntercepts(): Record<string, string> {
   return {
@@ -281,7 +284,10 @@ export class SubconsciousScheduler {
     compressingSnapshot: WireMessage[],
     fullSnapshot?: WireMessage[] | null,
   ): Promise<void> {
-    if (compressingSnapshot.length === 0) return
+    if (compressingSnapshot.length === 0) {
+      log.debug('Subconscious pre-compress skipped: nothing to be compressed yet')
+      return
+    }
     const nowSec = Date.now() / 1000
     this.maybeReloadModes(nowSec)
     this.compressionCount += 1
@@ -297,7 +303,10 @@ export class SubconsciousScheduler {
 
     for (const mode of modes) {
       if (mode.name === 'summarize' && !this.summarizeBeforeCompress) continue
-      if (this.hasActiveMode(mode.name)) continue
+      if (this.hasActiveMode(mode.name)) {
+        log.debug(`Subconscious pre-compress ${mode.name} skipped: already running`)
+        continue
+      }
       if (!this.preCompressDue(mode)) continue
       const source =
         mode.pre_compress_context === 'slice'
@@ -326,6 +335,7 @@ export class SubconsciousScheduler {
       if (oldHashes.get(mode.name) !== nextHash) {
         this.modeContentHash.set(mode.name, nextHash)
         this.modeLastChangedWall.set(mode.name, nowSec)
+        log.info(`Subconscious mode '${mode.name}' changed (content hash updated)`)
       }
     }
     for (const name of newEnabled) {
@@ -428,7 +438,10 @@ export class SubconsciousScheduler {
       model: this.brain.currentModel,
       mode: mode.name,
     })
-    if (typeof result === 'string') return false
+    if (typeof result === 'string') {
+      log.debug(`Subconscious ${mode.name} skipped: ${result}`)
+      return false
+    }
 
     const bubble = result
     bubble.mode = mode.name
@@ -461,6 +474,7 @@ export class SubconsciousScheduler {
       this.onDone(mode.name, bubble.id)
     })
     this.ilog?.logSubconsciousSpawned(mode.name, bubble.id, goal)
+    log.info(`Subconscious ${mode.name} spawned: ${bubble.id}`)
     return true
   }
 
@@ -556,11 +570,21 @@ export class SubconsciousScheduler {
 
   private async spawnGarden(nowSec: number): Promise<boolean> {
     const garden = this.modeLoader.get('garden')
-    if (!garden || !this.palaces || !this.memory) return false
+    if (!garden) {
+      log.debug("Subconscious garden skipped: 'garden' mode not loaded")
+      return false
+    }
+    if (!this.palaces || !this.memory) return false
     const allPalaces = this.palaces.loadAll()
-    if (allPalaces.length === 0) return false
+    if (allPalaces.length === 0) {
+      log.debug('Subconscious garden skipped: no palaces')
+      return false
+    }
     const palace = this.selectGardenPalace(allPalaces, nowSec)
-    if (!palace) return false
+    if (!palace) {
+      log.debug('Subconscious garden skipped: all candidate palaces in cooldown')
+      return false
+    }
 
     this.palaceUseCounts.set(palace.name, 0)
     this.palaceLastGardenTime.set(palace.name, nowSec)
@@ -571,6 +595,7 @@ export class SubconsciousScheduler {
         content: tr('subconscious.palace', { name: palace.name, body: palace.body }),
       },
     ]
+    let memCount = 0
     if (palace.memoryTags.length > 0) {
       let mems: MemoryRecord[]
       try {
@@ -582,6 +607,7 @@ export class SubconsciousScheduler {
       } catch {
         mems = []
       }
+      memCount = mems.length
       if (mems.length > 0) {
         const lines = [
           tr('subconscious.palace_memory_title', {
@@ -602,6 +628,11 @@ export class SubconsciousScheduler {
         })
         ctx.push({ role: 'system', content: lines.join('\n') })
       }
+    }
+    if (memCount === 0) {
+      log.debug(
+        `Subconscious garden '${palace.name}': no tagged memories yet, spawning for discovery`,
+      )
     }
     const goal = tr('subconscious.garden_goal', {
       name: palace.name,
@@ -734,6 +765,7 @@ export class SubconsciousScheduler {
       recent.push((bubble.result || '').slice(0, 200))
       this.modeRecentResults.set(mode, recent.slice(-5))
     }
+    log.info(`Subconscious ${mode} done: ${bubbleId}, status=${bubble ? bubble.status : 'unknown'}`)
     this.saveState()
   }
 
@@ -812,8 +844,9 @@ export class SubconsciousScheduler {
     try {
       mkdirSync(path.dirname(path.resolve(this.statePath)), { recursive: true })
       writeFileSync(this.statePath, JSON.stringify(payload), 'utf8')
-    } catch {
+    } catch (err) {
       // non-fatal state write
+      log.warn('Failed to save subconscious state:', err)
     }
   }
 
@@ -824,7 +857,8 @@ export class SubconsciousScheduler {
       const parsed = JSON.parse(readFileSync(this.statePath, 'utf8')) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
       data = parsed as Record<string, unknown>
-    } catch {
+    } catch (err) {
+      log.warn('Failed to load subconscious state:', err)
       return
     }
 
@@ -884,5 +918,6 @@ export class SubconsciousScheduler {
         this.modeLastChangedWall.set(modeName, md['last_changed_wall'])
       }
     }
+    log.debug('Subconscious scheduling state restored')
   }
 }

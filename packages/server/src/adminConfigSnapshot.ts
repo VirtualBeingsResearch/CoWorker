@@ -13,6 +13,7 @@ import {
   defaultModelForType,
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
+  getLogger,
   loadAdminOverrides,
   loadExternalProviders,
   listSupportedProviderTypes,
@@ -35,6 +36,9 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { validateDesktopUpdatesConfig } from './desktopUpdates.js'
+
+const log = getLogger('server.adminConfigSnapshot')
+const memory = log.child('memory')
 
 export interface SecretStatus {
   configured: boolean
@@ -1477,6 +1481,19 @@ async function patchAdminConfig(
   ) {
     runtime.brain.setMemoryExtractConfig({ thinking: desiredMemory['mem0_llm_thinking'] })
     appliedNow.push('memory.mem0_llm_thinking')
+  }
+  // One line per saved change (Python `MEM0_LLM_CONFIG_PATHS`), naming what is
+  // in effect now; `null` follows whichever provider and model are active.
+  if (
+    changedPaths.has('memory.mem0_llm_provider') ||
+    changedPaths.has('memory.mem0_llm_model') ||
+    (changedPaths.has('memory.mem0_llm_thinking') &&
+      typeof desiredMemory['mem0_llm_thinking'] === 'boolean')
+  ) {
+    const extract = runtime.brain.getMemoryExtractConfig()
+    memory.info(
+      `Long-term memory LLM reconfigured: provider=${extract.provider ?? 'follow the active provider'} model=${extract.model ?? 'follow the active model'}`,
+    )
   }
   if (
     changedPaths.has('memory.auto_recall_enabled') &&

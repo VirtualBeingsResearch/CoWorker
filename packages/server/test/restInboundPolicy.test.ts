@@ -1,5 +1,12 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CommunicationTokenRegistry } from '@coworker/core'
+import {
+  CommunicationTokenRegistry,
+  configureLogging,
+  flushLogging,
+  resetLogging,
+} from '@coworker/core'
 import { createApp } from '../src/app.js'
 import { createHarness } from './helpers/runtimeHarness.js'
 
@@ -20,6 +27,7 @@ function postMessage(
 describe('REST /messages inbound policy namespace and relay authentication', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    resetLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
 
@@ -136,6 +144,46 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     expect(harness.runtime.inboxWatcher.getPending().map((evt) => evt.content)).toEqual([
       'via relay',
     ])
+  })
+
+  it('acknowledges a repeated desktop message_id and keeps the notice at debug', async () => {
+    const { app, tmp } = await boot({})
+    const logFile = path.join(tmp, 'coworker.log')
+    const consoleLines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    const desktopMessage = {
+      sender_id: 'coworker-desktop:desk-1',
+      protocol_version: 1,
+      message_id: 'msg-retried-by-bridge',
+      type: 'desktop.thread.event',
+      payload: { message: 'check log' },
+    }
+    // Desktop envelopes always prove the communication token.
+    const bridge = { authorization: 'Bearer comm-tok' }
+    const first = await postMessage(app, desktopMessage, bridge)
+    expect(await first.json()).toMatchObject({ duplicate: false })
+
+    // The Bridge retries a delivery until it is acknowledged: the copy is
+    // acknowledged again, as a duplicate.
+    const retry = await postMessage(app, desktopMessage, bridge)
+    expect(await retry.json()).toEqual({
+      message_id: 'msg-retried-by-bridge',
+      accepted: true,
+      duplicate: true,
+    })
+
+    // The notice recurs with every retry, so the default console stays free of
+    // it while the file keeps what tells the deliveries apart.
+    expect(consoleLines.filter((line) => line.includes('Duplicate desktop message_id'))).toEqual([])
+    await flushLogging()
+    expect(readFileSync(logFile, 'utf8')).toContain(
+      `${'DEBUG'.padEnd(8)} | server.app | Duplicate desktop message_id msg-retried-by-bridge ignored {"sender_id":"coworker-desktop:desk-1","type":"desktop.thread.event"}`,
+    )
   })
 })
 

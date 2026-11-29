@@ -1,4 +1,4 @@
-import { getLogger } from '@coworker/core'
+import { getLogger, tr } from '@coworker/core'
 import { randomBytes } from 'node:crypto'
 import {
   existsSync,
@@ -30,7 +30,6 @@ import type {
   ConnectionSummary,
   IncomingAttachment,
 } from '@coworker/core'
-import { tr } from '@coworker/i18n'
 
 const log = getLogger('server.streamHub')
 
@@ -234,7 +233,8 @@ export class StreamHub {
                 }
               })
           }
-        } catch {
+        } catch (err) {
+          log.warn('Failed to read communicate registrations:', err)
           this.registrationsCache = []
         }
       }
@@ -408,12 +408,14 @@ export class StreamHub {
 
     // The first live SSE/WS connection owns the participant_id.
     if (this.hasLiveConnection(participantId)) {
+      log.info(`WS rejected duplicate participant_id: ${participantId}`)
       ws.send(streamConnectionRejectedMessage(participantId))
       ws.close(DUPLICATE_CLOSE_CODE, 'participant_id already connected')
       return
     }
 
     this.connections.set(participantId, ws)
+    log.info(`WS connected: ${participantId}`)
     this.notifyConnectionsChange()
 
     const heartbeatMs = options.heartbeatMs ?? DEFAULT_WS_HEARTBEAT_MS
@@ -443,6 +445,8 @@ export class StreamHub {
       if (this.connections.get(participantId) === ws) {
         this.connections.delete(participantId)
         this.notifyConnectionsChange()
+        // One line for the disconnect, whether the client or the server ended it.
+        log.info(`WS disconnected: ${participantId}`)
       }
     })
   }
@@ -479,12 +483,14 @@ export class StreamHub {
           ws.send(tr('channel.access.inbound_denied_reply'))
           noticeSent = true
         } catch (err) {
+          // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
           log.warn(
             tr('channel.access.inbound_denied_reply_failed', {
               channel: policyChannel,
               participant: participantId,
-              error: err instanceof Error ? err.message : String(err),
+              error: '',
             }),
+            err,
           )
         }
       }
@@ -548,8 +554,8 @@ export class StreamHub {
     for (const listener of [...this.connectionListeners]) {
       try {
         listener(snapshot)
-      } catch {
-        // Ignore broken listener
+      } catch (err) {
+        log.warn('Stream connection listener raised, ignored:', err)
       }
     }
   }
@@ -564,11 +570,15 @@ export class StreamHub {
     participantId: string,
     listener: (payload: StreamOutboundPayload) => void,
   ): (() => void) | null {
-    if (this.hasLiveConnection(participantId)) return null
+    if (this.hasLiveConnection(participantId)) {
+      log.info(`SSE rejected duplicate participant_id: ${participantId}`)
+      return null
+    }
     const set = new Set<(payload: StreamOutboundPayload) => void>()
     this.sseConnections.set(participantId, set)
     set.add(listener)
     this.notifyConnectionsChange()
+    log.info(`SSE connected: ${participantId}`)
     let removed = false
     return () => {
       if (removed) return
@@ -579,6 +589,7 @@ export class StreamHub {
       if (current.size === 0) {
         this.sseConnections.delete(participantId)
         this.notifyConnectionsChange()
+        log.info(`SSE disconnected: ${participantId}`)
       }
     }
   }
@@ -622,7 +633,12 @@ export class StreamHub {
     }
     let delivered = false
     if (hasWs && ws) {
-      ws.send(JSON.stringify(envelope))
+      try {
+        ws.send(JSON.stringify(envelope))
+      } catch (err) {
+        log.warn(`Failed to send WS message to ${participantId}:`, err)
+        throw err
+      }
       delivered = true
     }
     if (sseListeners) {

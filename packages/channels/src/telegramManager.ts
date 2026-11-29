@@ -1,4 +1,4 @@
-import { tr, type ConnectionSummary } from '@coworker/core'
+import { getLogger, tr, type ConnectionSummary } from '@coworker/core'
 import { ChannelActivityStore, channelActivityPath } from './activity.js'
 import { TelegramChannel, parseTelegramParticipant, type TelegramBotLike } from './telegram.js'
 import type {
@@ -11,6 +11,8 @@ import type {
   OutboundChannelMessage,
   ProgressTransport,
 } from './types.js'
+
+const log = getLogger('channels.telegramManager')
 
 export interface TelegramBotEntry {
   enabled?: boolean
@@ -76,6 +78,11 @@ export class TelegramChannelManager implements ChannelAdapter {
   constructor(private readonly options: TelegramChannelManagerOptions = {}) {
     this.createBot = options.createBot
     this.configuredBots = normalizeBotMap(options.bots ?? {})
+    // Said once when the runtime is created (Python `create_telegram_module`).
+    const enabled = Object.values(this.configuredBots).filter(
+      (entry) => entry.enabled !== false && Boolean(entry.bot_token?.trim()),
+    ).length
+    if (enabled > 0) log.info(tr('channel.telegram.prepared', { count: enabled }))
     // One time-keeping store for every Bot instance of this manager.
     const dataDir = options.dataDir?.trim()
     this.activity = new ChannelActivityStore(

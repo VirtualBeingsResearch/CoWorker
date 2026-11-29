@@ -1402,13 +1402,17 @@ export function createAdminRouter(options: {
           else writeFileSync(nameFile, previousName)
           syncRuntimeIdentity()
         } catch (rollbackError) {
-          log.warn('[admin] Failed to roll back bootstrap identity name', {
-            error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
-          })
+          log.warn('Failed to roll back bootstrap identity name', rollbackError)
         }
       }
       if (restartPending) pendingRestartReasons.delete('bootstrap')
-      if (intentPath) rmSync(intentPath, { force: true })
+      if (intentPath) {
+        try {
+          rmSync(intentPath, { force: true })
+        } catch (rollbackError) {
+          log.warn('Failed to clear bootstrap startup intent', rollbackError)
+        }
+      }
       const msg = err instanceof Error ? err.message : String(err)
       audit(c, 'bootstrap.complete', `${providerType}/${model}`, 'failed', msg)
       return c.json({ detail: msg }, 500)
@@ -2106,7 +2110,7 @@ export function createAdminRouter(options: {
         config.memory.treeBackfillConcurrency,
       )
       .catch((err) => {
-        log.error('[coworker] memory backfill failed:', err)
+        log.error('Memory backfill failed:', err)
         runtime.shortTerm.backfillProgress.running = false
       })
     audit(c, 'memory.backfill', 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)

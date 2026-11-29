@@ -3,7 +3,10 @@ import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor } from './inboxWatcher.js'
+import { getLogger } from './logger.js'
 import type { MemoryTreeNode, PinnedItem } from './shortTerm.js'
+
+const log = getLogger('core.bubble')
 
 export type BubbleRunStatus = 'running' | 'done' | 'error' | 'cancelled' | 'timeout'
 
@@ -334,6 +337,10 @@ export function createBubbleMessageRouter(store: BubbleStore): InboundIntercepto
     const bubble = store.findActiveForMessage(event.participant_id, event.conversation_id)
     if (!bubble) return false
     bubble.inbox.push({ kind: 'inbound_event', event })
+    log.info(
+      `Routed inbound message from ${event.participant_id}` +
+        `${event.conversation_id ? `/${event.conversation_id}` : ''} directly to bubble ${bubble.id}`,
+    )
     return true
   }
 }

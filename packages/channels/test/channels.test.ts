@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { InputFile } from 'grammy'
-import { describe, expect, it } from 'vitest'
-import { tr } from '@coworker/core'
+import { afterEach, describe, expect, it } from 'vitest'
+import { configureLogging, resetLogging, tr } from '@coworker/core'
 import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelAccessDeniedError,
@@ -35,6 +35,10 @@ import {
 // Every Telegram message now starts with the channel-owned chat header.
 const privateHeader = () =>
   tr('channel.telegram.chat_header', { type: tr('channel.telegram.chat_private') })
+
+afterEach(() => {
+  resetLogging()
+})
 
 describe('@coworker/channels', () => {
   it('enforces directional allowlist, denylist, and Python fnmatch glob policies', () => {
@@ -68,6 +72,13 @@ describe('@coworker/channels', () => {
       }) => Promise<void> | void
     >()
 
+    // Python logs the runtime as prepared once, counting the enabled Bots only.
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'debug',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
     const manager = new TelegramChannelManager({
       bots: {
         alpha: { enabled: true, bot_token: 'tok-alpha' },
@@ -96,6 +107,11 @@ describe('@coworker/channels', () => {
     }, ac.signal)
 
     expect(manager.status().details).toMatchObject({ accounts: 2, active: 1, instances: ['alpha'] })
+    expect(lines).toContainEqual(
+      expect.stringContaining(
+        `| INFO     | [channels.telegramManager] ${tr('channel.telegram.prepared', { count: 1 })}`,
+      ),
+    )
     await handlers.get('alpha')!({
       chat: { id: 10, type: 'private' },
       from: { id: 10 },

@@ -37,6 +37,7 @@ import {
   createBrowserTools,
   configureLogging,
   flushLogging,
+  flushLoggingSync,
   createBubbleTools,
   createCodeTools,
   createCommunicateTools,
@@ -70,6 +71,7 @@ import {
   MockLLMProvider,
   parseModelCapabilities,
   parseModelPrices,
+  parseConsoleLogLevel,
   PersonStore,
   RelayClient,
   type RelayWebSocketLike,
@@ -122,13 +124,6 @@ import { StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
-type ConsoleLogLevel = 'debug' | 'info' | 'warn' | 'error'
-
-function parseConsoleLogLevel(raw: string | undefined): ConsoleLogLevel {
-  const value = raw?.trim().toLowerCase()
-  return value === 'debug' || value === 'warn' || value === 'error' ? value : 'info'
-}
-
 function asRec(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val)
     ? (val as Record<string, unknown>)
@@ -165,6 +160,22 @@ function explicitDefaultModel(
   return {
     provider: text(adminLlm['default_provider'], config.llm.defaultProvider),
     model: text(adminLlm['default_model'], config.llm.defaultModel),
+  }
+}
+
+const llmLog = log.child('llm')
+
+/**
+ * Reports a provider that could not be built. The failure still goes on to
+ * stop the start, as it did before it was reported.
+ */
+function registerProviderReported<T>(name: string, register: () => T): T {
+  try {
+    return register()
+  } catch (err) {
+    // The catalog line ends where the cause begins.
+    llmLog.error(tr('log.provider_skipped', { provider: name, error: '' }), err)
+    throw err
   }
 }
 
@@ -227,16 +238,18 @@ function createConfiguredBrain(
   // 1) Register external providers from .env flat keys, providers.json, and flat admin_config overrides
   const providersFile = String(effLlm['providers_file'] || config.llm.providersFile).trim()
   for (const ext of loadExternalProviders(process.env, providersFile)) {
-    brain.registerProvider(
-      createLLMProvider({
-        name: ext.name,
-        type: ext.type,
-        apiKey: ext.apiKey,
-        baseUrl: ext.baseUrl || undefined,
-        // The catalog default of a provider may itself be a retired ID.
-        defaultModel: migrateModelId(ext.type, ext.defaultModel),
-        modelCapabilities: ext.modelCapabilities,
-      }),
+    registerProviderReported(ext.name, () =>
+      brain.registerProvider(
+        createLLMProvider({
+          name: ext.name,
+          type: ext.type,
+          apiKey: ext.apiKey,
+          baseUrl: ext.baseUrl || undefined,
+          // The catalog default of a provider may itself be a retired ID.
+          defaultModel: migrateModelId(ext.type, ext.defaultModel),
+          modelCapabilities: ext.modelCapabilities,
+        }),
+      ),
     )
   }
 
@@ -251,20 +264,26 @@ function createConfiguredBrain(
   ] as const
   for (const spec of flatAdminProviders) {
     const apiKey = String(effLlm[spec.keyField] ?? '').trim()
-    if (!apiKey) continue
+    if (!apiKey) {
+      // Most installs configure one or two keys, so this is no occasion for the console.
+      llmLog.debug(`Skipping LLM provider '${spec.name}': API key is empty`)
+      continue
+    }
     const baseUrl = String(effLlm[spec.urlField] ?? '').trim() || undefined
     const defaultModel =
       (String(effLlm['default_provider'] ?? '').trim() === spec.name &&
         String(effLlm['default_model'] ?? '').trim()) ||
       defaultModelForType(spec.name)
-    brain.upsertProvider(
-      createLLMProvider({
-        name: spec.name,
-        type: spec.name,
-        apiKey,
-        baseUrl,
-        defaultModel: migrateModelId(spec.name, defaultModel),
-      }),
+    registerProviderReported(spec.name, () =>
+      brain.upsertProvider(
+        createLLMProvider({
+          name: spec.name,
+          type: spec.name,
+          apiKey,
+          baseUrl,
+          defaultModel: migrateModelId(spec.name, defaultModel),
+        }),
+      ),
     )
   }
 
@@ -282,16 +301,21 @@ function createConfiguredBrain(
     const defaultModel =
       String(entry['default_model'] || effLlm['default_model'] || '').trim() ||
       defaultModelForType(type)
-    if (!name || !apiKey) continue
-    brain.upsertProvider(
-      createLLMProvider({
-        name,
-        type,
-        apiKey,
-        baseUrl,
-        defaultModel: migrateModelId(type, defaultModel),
-        modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
-      }),
+    if (!name || !apiKey) {
+      llmLog.debug(`Skipping managed provider '${name || type}': name or API key is empty`)
+      continue
+    }
+    registerProviderReported(name, () =>
+      brain.upsertProvider(
+        createLLMProvider({
+          name,
+          type,
+          apiKey,
+          baseUrl,
+          defaultModel: migrateModelId(type, defaultModel),
+          modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
+        }),
+      ),
     )
   }
 
@@ -457,8 +481,10 @@ export async function createRuntimeFromConfig(
   close: () => Promise<void>
 }> {
   const inheritedConfig = structuredClone(config)
+  // Reported once logging is configured below, so that it reaches the log file.
+  let pinnedBackendNotice: string | null = null
   pinLegacyMemoryBackend(config, process.env, (message) => {
-    log.info(`[memory] ${message}`)
+    pinnedBackendNotice = message
   })
   const layers = buildEffectiveConfig(config, '')
   const modelMigration = migrateLegacyModelIds(config, layers.effective, {
@@ -479,6 +505,12 @@ export async function createRuntimeFromConfig(
   const effChannelAccess = asRec(effective['channel_access'])
   const effRelay = asRec(effective['relay'])
   const effTunnel = asRec(effective['tunnel'])
+
+  // From here on every report reaches the log file and follows `COWORKER_LOG_LEVEL`.
+  const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
+  const logsDir = configureRuntimeLogging(config, effAgent, workspaceRoot)
+  log.info('Starting coworker')
+  if (pinnedBackendNotice) log.child('memory').info(pinnedBackendNotice)
 
   if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
   if (typeof effRelay['url'] === 'string')
@@ -525,7 +557,7 @@ export async function createRuntimeFromConfig(
   configureLocale(effectiveLocale)
 
   for (const migration of modelMigration.changes) {
-    log.info(`[llm] ${tr('startup.model_migrated', { ...migration })}`)
+    llmLog.info(tr('startup.model_migrated', { ...migration }))
   }
   // Written back so a later start reads the replacement from the files.
   modelMigration.persist({ inherited: layers.inherited })
@@ -552,25 +584,28 @@ export async function createRuntimeFromConfig(
   })
   if (startupIntent) {
     rmSync(path.join(memoryDbPath, 'short_term_snapshot.json'), { force: true })
+    log.child('memory').info('Discarded pre-bootstrap short-term snapshot')
   }
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
     onWarning: (warning) =>
-      log.warn(
-        tr(
-          warning.code === 'embedding_dimension_mismatch'
-            ? 'system.chroma_dimension_mismatch'
-            : 'system.memory_backend_warning',
-          { detail: warning.detail },
+      log
+        .child('memory')
+        .warn(
+          tr(
+            warning.code === 'embedding_dimension_mismatch'
+              ? 'system.chroma_dimension_mismatch'
+              : 'system.memory_backend_warning',
+            { detail: warning.detail },
+          ),
         ),
-      ),
   })
   const embedder = createEmbedder(config, effMemory, {
     onEmbedderStatus: (status) => {
       if (status.state === 'unavailable') {
-        log.warn(tr('system.embedder_unavailable', { reason: status.reason }))
+        log.child('memory').warn(tr('system.embedder_unavailable', { reason: status.reason }))
       } else if (status.state === 'ready') {
-        log.info(
+        log.child('memory').info(
           tr('system.embedder_ready', {
             model: config.memory.localEmbedModel,
             dimension: status.dimension,
@@ -580,18 +615,19 @@ export async function createRuntimeFromConfig(
     },
   })
 
-  const memory = new MemoryEngine({ store, embedder, extractor: brain })
-  await memory.init()
-
-  const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
-  const logsDirRaw = String(effAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
-  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
-  // Same sinks as the Python runtime: INFO on the console (`COWORKER_LOG_LEVEL`
-  // lowers it) and DEBUG in `<logs>/coworker.log`, rotated by size.
-  configureLogging({
-    filePath: path.join(logsDir, 'coworker.log'),
-    consoleLevel: parseConsoleLogLevel(process.env['COWORKER_LOG_LEVEL']),
+  const memory = new MemoryEngine({
+    store,
+    embedder,
+    extractor: brain,
+    logger: getLogger('memory'),
   })
+  await memory.init()
+  log
+    .child('memory')
+    .info(
+      `Long-term memory initialized at ${memoryDbPath}, store=${store.name}, embedder=${embedder.name}, relevance_threshold=${config.memory.autoRecallRelevanceThreshold}`,
+    )
+
   const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
   const personaEnabled =
@@ -801,7 +837,7 @@ export async function createRuntimeFromConfig(
     buildUnknown: cliOverrides.buildUnknown,
   })
   if (envSnapshot.envDiff) {
-    log.info(`[env] Environment changed since last run: ${envSnapshot.envDiff}`)
+    log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
@@ -1273,7 +1309,7 @@ export async function createRuntimeFromConfig(
     },
     startChannels: async () => {
       await channels.startAll(async (msg) => {
-        log.info(`[channel:${msg.channel}] inbound from=${msg.participant_id}`)
+        log.child('channels').info(`inbound from=${msg.participant_id} via ${msg.channel}`)
         runtime.enqueue({
           sender_id: msg.participant_id,
           content: msg.content,
@@ -1303,10 +1339,14 @@ export async function createRuntimeFromConfig(
       tasks.close()
       usageStats.close()
       runtime.close()
+      log
+        .child('teardown')
+        .info(`Short-term memory snapshot saved (${runtime.shortTerm.all().length} messages)`)
       await runTeardownStep('memory', () => memory.close(), 5_000)
       if (managedChroma) {
         await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
       }
+      log.child('teardown').info('Teardown complete')
       await flushLogging()
     },
   }
@@ -1340,13 +1380,13 @@ export async function runTeardownStep(
       }),
     ])
     if (!completed) {
-      log.warn(`[teardown] Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
+      log
+        .child('teardown')
+        .warn(`Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
     }
     return completed
   } catch (err) {
-    log.warn(`[teardown] Step "${name}" failed:`, {
-      error: err instanceof Error ? err.message : String(err),
-    })
+    log.child('teardown').warn(`Step "${name}" failed:`, err)
     return false
   } finally {
     if (timer) clearTimeout(timer)
@@ -1416,19 +1456,22 @@ export function performInPlaceRestart(
   const cleanEnv: NodeJS.ProcessEnv = { ...(options.env ?? proc.env) }
   delete cleanEnv[WORKER_ENV]
   cleanEnv[STARTUP_REASON_ENV] = 'restart'
+  const restart = log.child('restart')
 
   if (platform !== 'win32' && typeof execveFn === 'function') {
-    log.info('[coworker] Replacing process via process.execve...')
+    restart.info('Replacing process via process.execve...')
+    // The new image inherits none of this process, pending log writes included.
+    flushLoggingSync()
     try {
       execveFn(execPath, [execPath, ...execArgv, ...argv.slice(1)], cleanEnv)
       return
     } catch (err) {
-      log.warn('[coworker] process.execve failed, falling back to detached spawn:', {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      restart.warn('process.execve failed, falling back to detached spawn', err)
     }
   }
 
+  restart.info('Replacing process via a detached spawn...')
+  flushLoggingSync()
   const replacement = spawnFn(execPath, [...execArgv, ...argv.slice(1)], {
     stdio: 'inherit',
     detached: true,
@@ -1466,7 +1509,76 @@ export async function runCliValidationCheck(
   })
 }
 
+/**
+ * Installs the process-wide logger from the effective `logs_dir`, with the two
+ * sinks the Python runtime had: `info` and above on the console (stderr, and
+ * `COWORKER_LOG_LEVEL` lowers it) and `debug` detail in `<logs>/coworker.log`,
+ * rotated by size. Returns the log directory.
+ */
+export function configureRuntimeLogging(
+  config: RuntimeConfig,
+  effectiveAgent: Record<string, unknown>,
+  workspaceRoot: string = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd(),
+): string {
+  const logsDirRaw =
+    String(effectiveAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
+  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
+  configureLogging({
+    filePath: path.join(logsDir, 'coworker.log'),
+    consoleLevel: parseConsoleLogLevel(process.env['COWORKER_LOG_LEVEL']),
+  })
+  return logsDir
+}
+
+/**
+ * Records what takes the process down, in the log file as well as on the
+ * console. Node still prints the error and exits exactly as it would without
+ * this: a rejection nobody handled is thrown again once it is written. The
+ * lines reach the file through the logger's exit hook. Returns what removes
+ * the hooks.
+ */
+export function installCrashLogging(): () => void {
+  const node = log.child('node')
+  // A rejection is seen twice: here, then again as the exception it becomes.
+  let rejection: unknown
+  const onUncaught = (error: unknown, origin: NodeJS.UncaughtExceptionOrigin): void => {
+    if (error !== rejection) node.error(tr('log.uncaught_exception'), error, { origin })
+  }
+  const onUnhandled = (error: unknown): void => {
+    rejection = error
+    node.error(tr('log.unhandled_rejection'), error)
+    throw error
+  }
+  const onWarning = (warning: Error): void => {
+    const { code } = warning as NodeJS.ErrnoException
+    node.warn(
+      tr('log.node_warning', { name: warning.name }),
+      warning.message,
+      code ? { code } : undefined,
+    )
+  }
+  process.on('uncaughtExceptionMonitor', onUncaught)
+  process.on('unhandledRejection', onUnhandled)
+  process.on('warning', onWarning)
+  return () => {
+    process.off('uncaughtExceptionMonitor', onUncaught)
+    process.off('unhandledRejection', onUnhandled)
+    process.off('warning', onWarning)
+  }
+}
+
 async function runSupervisor(): Promise<void> {
+  // The supervisor outlives every worker, so it sets up logging itself. A
+  // worker then opens the same file for its own lines.
+  loadDotEnvFile()
+  const profileIdx = process.argv.indexOf('--profile')
+  if (profileIdx >= 0 && process.argv[profileIdx + 1]) {
+    process.env['COWORKER_PROFILE'] = process.argv[profileIdx + 1]
+  }
+  const config = loadConfig(process.env)
+  configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
+  const supervisor = log.child('supervisor')
+
   const args = [...process.execArgv, ...process.argv.slice(1)]
   let stopping = false
   let activeChild: ReturnType<typeof spawn> | null = null
@@ -1510,7 +1622,7 @@ async function runSupervisor(): Promise<void> {
     const exitCode = await new Promise<number>((resolve) => {
       child.on('exit', (code) => resolve(code ?? 0))
       child.on('error', (err) => {
-        log.error('[supervisor] Worker spawn error:', err)
+        supervisor.error('Worker spawn error', err)
         resolve(1)
       })
     })
@@ -1519,7 +1631,7 @@ async function runSupervisor(): Promise<void> {
       process.exit(exitCode)
     }
     nextStartupReason = 'restart'
-    log.info('[supervisor] Restarting CoWorker worker...')
+    supervisor.info('Restarting CoWorker worker')
   }
 }
 
@@ -1581,6 +1693,8 @@ async function main(): Promise<void> {
     return
   }
 
+  // Logs from here on reach the file, whatever happens while the runtime is built.
+  configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
   // Read once at start-up: the build does not change under a running process.
   const runningBuild = resolveRunningBuild(CLI_ENTRY_PATH)
   const {
@@ -1721,11 +1835,15 @@ async function main(): Promise<void> {
   void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
   void relayClient.start()
   runtime.startLoop()
+  log.info(`Instance ready (pid=${process.pid}, is_restart=${runtime.snapshotRestored})`)
 
   let terminating = false
-  const terminate = async (opts: { restart: boolean; exitCode: number }) => {
+  const terminate = async (opts: { restart: boolean; exitCode: number; reason: string }) => {
     if (terminating) return
     terminating = true
+    log
+      .child('teardown')
+      .info(`Teardown begin (reason=${opts.reason}); stopping server + background tasks`)
     if (opts.restart) {
       runtime.state.restart_requested = true
       if (isSupervisedWorker && typeof process.send === 'function') {
@@ -1759,16 +1877,16 @@ async function main(): Promise<void> {
 
   runtime.setOnRestartRequested(() => {
     setImmediate(() => {
-      void terminate({ restart: true, exitCode: 0 })
+      void terminate({ restart: true, exitCode: 0, reason: 'restart' })
     })
   })
 
-  process.on('SIGINT', () => void terminate({ restart: false, exitCode: 0 }))
-  process.on('SIGTERM', () => void terminate({ restart: false, exitCode: 0 }))
+  process.on('SIGINT', () => void terminate({ restart: false, exitCode: 0, reason: 'SIGINT' }))
+  process.on('SIGTERM', () => void terminate({ restart: false, exitCode: 0, reason: 'SIGTERM' }))
   if (isSupervisedWorker) {
     process.on('disconnect', () => {
       if (!terminating) {
-        void terminate({ restart: false, exitCode: 0 })
+        void terminate({ restart: false, exitCode: 0, reason: 'supervisor disconnected' })
       }
     })
   }
@@ -1776,6 +1894,7 @@ async function main(): Promise<void> {
 
 const isEntrypoint = process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
 if (isEntrypoint) {
+  installCrashLogging()
   const { useSupervisor } = resolveRestartStrategy()
   if (useSupervisor) {
     runSupervisor().catch(async (err) => {

@@ -1,6 +1,9 @@
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
+import { getLogger } from './logger.js'
 import { estimateTextTokens } from './tokenUtils.js'
+
+const log = getLogger('core.memoryTree')
 
 export type TokenCountSource = 'estimated' | 'exact'
 
@@ -388,6 +391,10 @@ export class MemoryBlockTree {
       })
     }
 
+    log.warn(
+      `Memory tree summary remained over budget after retries: ${lastTokens}>${budget} tokens`,
+    )
+
     if (!last.trim()) {
       const fallback = tr('memory.tree.empty_fallback')
       return {
@@ -466,6 +473,10 @@ export class MemoryBlockTree {
       }
       prompt = this.budgetRetryHint(contextHint, lastTokens, budget, !last.trim())
     }
+
+    log.warn(
+      `Memory tree leaf summary remained over budget after retries: ${lastTokens}>${budget} tokens`,
+    )
 
     if (!last.trim()) {
       const fallback = tr('memory.empty_messages')
@@ -556,7 +567,10 @@ export class MemoryBlockTree {
       }
       this.nodes.splice(idx, 2, merged)
       guard += 1
-      if (guard > 4096) break
+      if (guard > 4096) {
+        log.error('MemoryBlockTree._fib_carry exceeded guard, stopping')
+        break
+      }
     }
   }
 

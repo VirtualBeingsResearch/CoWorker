@@ -3,6 +3,9 @@ import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { SupportedLocale } from '@coworker/contracts'
 import { tr, withLocale } from '@coworker/i18n'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.assets')
 
 export interface MarkdownAsset {
   name: string
@@ -228,6 +231,11 @@ export class MarkdownAssetLoader {
         }
         this.items.set(asset.name, asset)
       }
+      if (log.isEnabled('debug')) {
+        log.debug(`Loaded ${this.items.size} ${this.kind.toLowerCase()}s`, {
+          names: [...this.items.keys()],
+        })
+      }
     }
     this.refreshLoadWarnings(warnings)
     return [...this.items.values()]
@@ -235,6 +243,11 @@ export class MarkdownAssetLoader {
 
   /** Queues the warnings that are new or changed since the previous load. */
   private refreshLoadWarnings(warnings: Map<string, string>): void {
+    // Python wrote every warning on every load. A file that stays broken is
+    // reported once, when it first fails: `loadAll()` runs on every prompt build.
+    for (const [key, message] of warnings) {
+      if (!this.activeWarnings.has(key)) log.warn(message)
+    }
     const fresh = [...warnings]
       .filter(([key, message]) => this.activeWarnings.get(key) !== message)
       .map(([, message]) => message)

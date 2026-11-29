@@ -2,12 +2,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
+import { getLogger } from './logger.js'
 
 const IDENTITY_FILES = {
   name: 'name.txt',
   personality: 'personality.md',
   current_location: 'current_location.txt',
 } as const
+
+const log = getLogger('core.identity')
 
 /** Free IP geolocation endpoint Python uses; `lang` takes `zh-CN` or `en-US`. */
 const IP_LOCATION_URL = 'http://ip-api.com/json/'
@@ -47,6 +50,7 @@ export class Identity {
     this.name = read(IDENTITY_FILES.name)
     this.personality = read(IDENTITY_FILES.personality)
     this.currentLocation = read(IDENTITY_FILES.current_location)
+    log.info(`Identity loaded: name='${this.name}'`)
   }
 
   update(values: Partial<Record<IdentityField, string>>): void {
@@ -91,9 +95,11 @@ export class Identity {
       mkdirSync(this.dir, { recursive: true })
       writeFileSync(locationFile, location, 'utf8')
       this.currentLocation = location
+      log.info(`Location detected: ${location}`)
       return true
-    } catch {
+    } catch (err) {
       // Offline, blocked or timed out: the location stays unknown.
+      log.debug('IP location detection failed:', err)
       return false
     }
   }

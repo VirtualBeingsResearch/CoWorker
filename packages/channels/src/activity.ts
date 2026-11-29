@@ -124,9 +124,7 @@ export class ChannelActivityStore {
         })
       }
     } catch (err) {
-      log.warn(
-        `Failed to read channel activity: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      log.warn('Failed to read channel activity:', err)
     }
   }
 
@@ -162,9 +160,7 @@ export class ChannelActivityStore {
       renameSync(temporary, this.filePath)
     } catch (err) {
       removeQuietly(temporary)
-      log.warn(
-        `Failed to persist channel activity: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      log.warn('Failed to persist channel activity:', err)
     }
   }
 }

@@ -9,9 +9,11 @@ import {
   MemoryBlockTree,
   MockLLMProvider,
   ShortTermMemory,
+  configureLogging,
   estimateContentTokens,
   estimateTextTokens,
   formatSpanLabel,
+  resetLogging,
 } from '../src/index.js'
 
 const cleanups: Array<() => void> = []
@@ -88,6 +90,44 @@ describe('tokenUtils & MemoryBlockTree', () => {
     expect(rendered[0]?.content).toContain(
       formatSpanLabel('2026-11-26T00:00:00.000Z', '2026-11-26T01:30:00.000Z'),
     )
+  })
+
+  it('warns when a summary is still over budget once the retries run out', async () => {
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const tree = new MemoryBlockTree({
+      spineCapTokens: 4000,
+      leafBudgetTokens: 400,
+      summaryBudgetRetries: 1,
+      summaryBudgetTolerance: 0,
+    })
+    // Every call answers with 401 exact tokens: one more than the budget allows.
+    const oversize = async () => ({ content: 'x'.repeat(2401), contentOutputTokens: 401 })
+
+    await tree.summarizeWithBudget('material', 'hint', 400, oversize)
+    const leaf = await tree.summarizeMessagesWithBudget(
+      [{ role: 'user', content: 'raw material' }],
+      'context',
+      400,
+      oversize,
+    )
+
+    const overBudget = lines.filter((line) => line.includes('over budget after retries'))
+    expect(overBudget).toEqual([
+      expect.stringMatching(
+        /^\d{2}:\d{2}:\d{2} \| WARNING\s+\| \[core\.memoryTree\] Memory tree summary remained over budget after retries: 401>400 tokens$/,
+      ),
+      expect.stringMatching(
+        /^\d{2}:\d{2}:\d{2} \| WARNING\s+\| \[core\.memoryTree\] Memory tree leaf summary remained over budget after retries: 401>400 tokens$/,
+      ),
+    ])
+    // A leaf that stays over budget is handed back unchanged for promoteLeaf to clamp.
+    expect(leaf).toMatchObject({ tokenEstimate: 401, tokenCountSource: 'exact' })
   })
 
   it('loads Python-compatible short_term_snapshot.json and supports Fibonacci compress + reload', async () => {

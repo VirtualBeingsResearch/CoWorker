@@ -81,6 +81,20 @@ traffic view. It excludes message bodies, attachment contents, and credentials, 
 potentially sensitive participant IDs. It rotates at 10 MiB with six backups; these files are also
 part of access control, retention, and cleanup scope when the overall log-backup policy changes.
 
+The runtime log `data/logs/coworker.log` records process-level events. By default the console
+(stderr) shows `info` and above only: start-up and recovery, loop and channel lifecycle, model and
+provider switches, one line per inbound message, and failures that need attention. Detail that
+repeats per tool call, memory write, or background poll is written to the file at `debug` only, as is
+the administration console's own log-stream reconnection; a channel participant connecting or
+disconnecting still shows on the console.
+`COWORKER_LOG_LEVEL` adjusts the console level (see [Configuration](configuration.en.md)).
+Uncaught exceptions and unhandled promise rejections are written to the file with their stacks
+while the process still exits as Node.js does by default, and lines not yet on disk when the
+process exits are written at that point. Log lines escape line breaks and terminal control
+characters, and tool results and memory content appear only as truncated previews; treat the file
+as sensitive material before sharing it. The first-run administrator token goes to the console
+only and never enters the file.
+
 Retention factors include:
 
 - incident audit and policy needs;

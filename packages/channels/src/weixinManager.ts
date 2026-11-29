@@ -331,6 +331,10 @@ export class WeixinChannelManager implements ChannelAdapter {
         ? options.uploadTimeoutSeconds
         : 300
     this.loadConnections()
+    // Said once when the runtime is created (Python `create_weixin_module`).
+    if (this.enabled && this.connections.size > 0) {
+      log.info(tr('channel.weixin.prepared', { count: this.connections.size }))
+    }
     this.loadStates()
   }
 
@@ -358,7 +362,8 @@ export class WeixinChannelManager implements ChannelAdapter {
         })
       }
     } catch (err) {
-      log.warn(tr('channel.weixin.connections_load_failed', { error: describeError(err) }))
+      // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+      log.warn(tr('channel.weixin.connections_load_failed', { error: '' }), err)
     }
   }
 
@@ -366,7 +371,7 @@ export class WeixinChannelManager implements ChannelAdapter {
     try {
       writeJsonAtomic(this.connectionsPath, { connections: [...this.connections.values()] })
     } catch (err) {
-      log.warn(tr('channel.weixin.connections_save_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.connections_save_failed', { error: '' }), err)
     }
   }
 
@@ -388,7 +393,7 @@ export class WeixinChannelManager implements ChannelAdapter {
         }
       }
     } catch (err) {
-      log.warn(tr('channel.weixin.state_load_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.state_load_failed', { error: '' }), err)
     }
   }
 
@@ -400,7 +405,7 @@ export class WeixinChannelManager implements ChannelAdapter {
       }
       writeJsonAtomic(this.statePath, { connections: out })
     } catch (err) {
-      log.warn(tr('channel.weixin.state_save_failed', { error: describeError(err) }))
+      log.warn(tr('channel.weixin.state_save_failed', { error: '' }), err)
     }
   }
 
@@ -690,11 +695,8 @@ export class WeixinChannelManager implements ChannelAdapter {
           )
         } else {
           log.warn(
-            tr('channel.weixin.download_failed', {
-              account,
-              filename: label,
-              error: describeError(err),
-            }),
+            tr('channel.weixin.download_failed', { account, filename: label, error: '' }),
+            err,
           )
           notices.push(tr('channel.weixin.attachment_unavailable', { filename: label }))
         }
@@ -720,15 +722,16 @@ export class WeixinChannelManager implements ChannelAdapter {
         }
       } catch (err) {
         if (signal.aborted) break
-        if (!this.pollingDegraded.has(conn.bot_instance_id)) {
-          this.pollingDegraded.add(conn.bot_instance_id)
-          log.warn(
-            tr('channel.weixin.poll_failed', {
-              account: conn.bot_instance_id,
-              error: err instanceof Error ? err.message : String(err),
-            }),
-          )
-        }
+        const firstFailure = !this.pollingDegraded.has(conn.bot_instance_id)
+        this.pollingDegraded.add(conn.bot_instance_id)
+        // The first failure of a streak is a warning; the repeats only reach the
+        // file (Python `_run_connection`).
+        const failed = tr('channel.weixin.poll_failed', {
+          account: conn.bot_instance_id,
+          error: '',
+        })
+        if (firstFailure) log.warn(failed, err)
+        else log.debug(failed, err)
         await this.pauseBeforeRetry(signal)
       }
     }
@@ -907,8 +910,9 @@ export class WeixinChannelManager implements ChannelAdapter {
         tr('channel.access.inbound_denied_reply_failed', {
           channel: this.name,
           participant: participantId,
-          error: error instanceof Error ? error.message : String(error),
+          error: '',
         }),
+        error,
       )
     }
   }
@@ -1600,8 +1604,9 @@ export class WeixinChannelManager implements ChannelAdapter {
       if (TERMINAL_PAIRING_STATUSES.has(this.pairing.status)) break
       try {
         await this.pollPairingOnce(sessionId, '', signal)
-      } catch {
+      } catch (err) {
         if (signal.aborted) break
+        log.debug(tr('channel.weixin.pairing_poll_failed', { session: sessionId, error: '' }), err)
       }
       if (!this.pairing || TERMINAL_PAIRING_STATUSES.has(this.pairing.status)) break
       await new Promise((r) => setTimeout(r, PAIRING_POLL_MS))

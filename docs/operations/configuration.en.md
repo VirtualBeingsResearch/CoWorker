@@ -154,7 +154,7 @@ as codes.
 | `AGENT__OUTBOX_DIR` | `data/outbox` | Directory for outgoing file messages |
 | `AGENT__IDENTITY_DIR` | `data/identity` | Identity file directory |
 | `AGENT__LOGS_DIR` | `data/logs` | Log directory |
-| `COWORKER_LOG_LEVEL` | `info` | Lowest level printed to the console (`debug` / `info` / `warn` / `error`). The file log is always written to `<AGENT__LOGS_DIR>/coworker.log` at debug level, rotated at 10 MiB and kept for seven days |
+| `COWORKER_LOG_LEVEL` | `info` | Lowest level printed to the console, which is stderr (`debug` / `info` / `warn` / `error`). By default it carries start-up and recovery, loop and channel lifecycle, model and provider switches, one line per inbound message, and failures that need attention; detail that repeats per tool call, memory write, or background poll is written to the file at `debug` only. The file log is always written to `<AGENT__LOGS_DIR>/coworker.log` at debug level, rotated at 10 MiB and kept for seven days, and it also records uncaught exceptions and unhandled promise rejections with their stacks. stdout holds only output meant for programs (`--check`, `--migrate-check`, `COWORKER_READY`) |
 | `AGENT__SYSTEM_PROMPT_TEMPLATE` | Empty | System prompt template. Empty or whitespace-only values use the product-standard template; maximum 100,000 characters. A saved administration override requires a safe restart |
 | `AGENT__INTERACTION_LOG_ROTATION_BYTES` | `52428800` | Maximum bytes in one interaction-log shard. At the limit, the active `interactions.jsonl` is archived under an increasing number and a new file is used. Set to `0` to disable rotation. |
 | `AGENT__IDLE_SLEEP_SECONDS` | `30` | Idle sleep interval in seconds |

@@ -14,8 +14,10 @@ import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
+  configureLogging,
   createMemoryTools,
   MockLLMProvider,
+  resetLogging,
   ShortTermMemory,
   ToolRegistry,
 } from '../src/index.js'
@@ -480,5 +482,30 @@ describe('manage_memory write reports what it stored (T15)', () => {
       expect(isError(out), JSON.stringify(args)).toBe(true)
       expect(text(out), JSON.stringify(args)).toBe(content)
     }
+  })
+
+  it('reports a failing action as an error naming the action, and still raises', async () => {
+    const memory = await newMemory()
+    vi.spyOn(memory, 'update').mockRejectedValue(new Error('database locked'))
+    const manage = createMemoryTools(memory)[1] as Tool
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+
+    try {
+      await expect(
+        manage.execute({ action: 'update', memory_id: 'm9', content: 'x' }, {}),
+      ).rejects.toThrow('database locked')
+    } finally {
+      resetLogging()
+    }
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /ERROR +\| \[core\.tools\.memory\] manage_memory failed \(action='update', memory_id='m9'\): database locked$/,
+      ),
+    ])
   })
 })

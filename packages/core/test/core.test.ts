@@ -10,6 +10,7 @@ import {
   Brain,
   BubbleManager,
   CommunicationTokenRegistry,
+  configureLogging,
   createCommunicateTools,
   createFileTools,
   createMemoryTools,
@@ -27,6 +28,7 @@ import {
   MockLLMProvider,
   parseDotEnv,
   RuntimeEventCollector,
+  resetLogging,
   ShortTermMemory,
   sparseAdminOverrides,
   TaskStore,
@@ -953,6 +955,49 @@ describe('@coworker/core', () => {
       expect(savedUsage.checkpoint.seq).toBe(42)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('warns when the usage stats state cannot be read or persisted, and still raises on a failed write', () => {
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-usage-logging-'))
+    try {
+      // A missing state file is a first run and is not reported.
+      new UsageStatsStore(path.join(tmp, 'missing.json'))
+
+      // One that exists but is not JSON is reported, then ignored.
+      const corruptPath = path.join(tmp, 'corrupt.json')
+      writeFileSync(corruptPath, 'not json', 'utf8')
+      const corrupt = new UsageStatsStore(corruptPath)
+      expect(corrupt.report().lifetime.llm_calls).toBe(0)
+
+      // A state file below a path that is a plain file cannot be written: the
+      // failure is reported and, as before, still reaches the caller.
+      const statePath = path.join(tmp, 'blocker', 'usage_stats.json')
+      writeFileSync(path.join(tmp, 'blocker'), 'not a directory', 'utf8')
+      const blocked = new UsageStatsStore(statePath)
+      expect(() =>
+        blocked.recordToolCall({ toolName: 'lookup', isError: false, scope: 'main' }),
+      ).toThrow('EEXIST')
+
+      // The error text follows the Node version, so it is cut.
+      const reported = lines.map((line) =>
+        line
+          .replace(/^\d\d:\d\d:\d\d \| (\w+)\s+\| \[core\.usageStats\] /, '$1 ')
+          .replace(/((?:corrupt|usage_stats)\.json): .*$/, '$1'),
+      )
+      expect(reported).toEqual([
+        `WARNING Failed to read usage stats state ${corruptPath}`,
+        `WARNING Failed to persist usage stats state ${statePath}`,
+      ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+      resetLogging()
     }
   })
 })

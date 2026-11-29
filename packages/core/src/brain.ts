@@ -3,7 +3,10 @@ import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworke
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
+import { getLogger } from './logger.js'
 import { PiAIProvider, resolveProviderBaseUrl } from './piProvider.js'
+
+const log = getLogger('core.brain')
 
 const WEEKDAY_KEYS = [
   'calendar.sunday',
@@ -121,7 +124,7 @@ export function prependMessageTimestamps(messages: WireMessage[]): WireMessage[]
   })
 }
 
-export function parseToolArguments(raw: string): Record<string, unknown> {
+export function parseToolArguments(raw: string, toolName = ''): Record<string, unknown> {
   const trimmed = raw.trim()
   if (!trimmed) return {}
   try {
@@ -131,6 +134,14 @@ export function parseToolArguments(raw: string): Record<string, unknown> {
     }
     return { __parse_error__: 'Tool arguments must be a JSON object', __raw_arguments__: raw }
   } catch (err) {
+    // The console gets a preview of the arguments; the file keeps all of them.
+    log.warn(
+      `Failed to parse tool call arguments for '${toolName}':`,
+      `${trimmed.slice(0, 200)}${trimmed.length > 200 ? '…' : ''}`,
+      {
+        raw,
+      },
+    )
     return {
       __parse_error__: err instanceof Error ? err.message : String(err),
       __raw_arguments__: raw,
@@ -515,7 +526,7 @@ export class OpenAICompatProvider implements LLMProvider {
     const toolCalls: ToolCall[] = (msg?.tool_calls ?? []).map((tc) => ({
       id: tc.id ?? '',
       name: tc.function?.name ?? '',
-      arguments: parseToolArguments(tc.function?.arguments ?? '{}'),
+      arguments: parseToolArguments(tc.function?.arguments ?? '{}', tc.function?.name),
     }))
     const usage: Record<string, number> = {
       input_tokens: data.usage?.prompt_tokens ?? 0,
@@ -1186,8 +1197,9 @@ export function parseSummaryText(raw: string): string {
       const inner = (parsed as Record<string, unknown>)['summary']
       if (typeof inner === 'string') return inner
     }
-  } catch {
+  } catch (err) {
     // Plain text summary
+    log.debug('Summary parsing failed, using raw text:', err, { raw })
   }
   return text
 }
@@ -1261,6 +1273,8 @@ interface ResolvedModelConfig {
 
 export class Brain implements MemoryFactExtractor {
   private readonly providers = new Map<string, LLMProvider>()
+  /** A bubble clone registers what its parent already reported on every spawn. */
+  private bubbleClone = false
   private activeProvider: string
   private activeModel: string
   private maxTokens = 8192
@@ -1370,8 +1384,8 @@ export class Brain implements MemoryFactExtractor {
     for (const listener of this.usageListeners) {
       try {
         listener(event)
-      } catch {
-        // ignore listener error
+      } catch (err) {
+        log.warn('Brain usage listener raised, ignored:', err)
       }
     }
   }
@@ -1442,6 +1456,9 @@ export class Brain implements MemoryFactExtractor {
 
   registerProvider(provider: LLMProvider): void {
     this.providers.set(provider.name, provider)
+    const line = `Registered LLM provider: ${provider.name}`
+    if (this.bubbleClone) log.debug(line)
+    else log.info(line)
     if (this.autoActivateProvider && !this.activeProvider) {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
@@ -1451,6 +1468,7 @@ export class Brain implements MemoryFactExtractor {
   upsertProvider(provider: LLMProvider): void {
     const isActive = this.activeProvider === provider.name
     this.providers.set(provider.name, provider)
+    log.info(`Hot-updated LLM provider: ${provider.name}`)
     if (this.autoActivateProvider && !this.activeProvider) {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
@@ -1550,6 +1568,7 @@ export class Brain implements MemoryFactExtractor {
       autoActivateProvider: this.autoActivateProvider,
       retryBackoffMs: this.retryBackoffMs,
     })
+    clone.bubbleClone = true
     for (const p of this.providers.values()) {
       clone.registerProvider(p)
     }
@@ -1567,8 +1586,8 @@ export class Brain implements MemoryFactExtractor {
       for (const listener of this.usageListeners) {
         try {
           listener({ ...evt, origin: 'bubble' })
-        } catch {
-          // ignore listener error
+        } catch (err) {
+          log.warn('Brain usage listener raised, ignored:', err)
         }
       }
     })
@@ -1722,6 +1741,7 @@ export class Brain implements MemoryFactExtractor {
         }),
       )
     }
+    const previous = { provider: this.activeProvider, model: this.activeModel }
     this.activeProvider = provider.name
     this.activeModel = model
     // A manual selection is the new primary model: stop probing the old one.
@@ -1729,12 +1749,24 @@ export class Brain implements MemoryFactExtractor {
     this.recoveryNotBeforeMs = 0
     this.recoveryAttempts = 0
     this.lastSwitchCause = null
+    log.info(`Switched model: ${previous.provider}/${previous.model} → ${provider.name}/${model}`)
     // Bumping the generation also makes retry loops abandon stale candidate lists.
     this.switchGeneration += 1
+    let interrupted = 0
     for (const call of [...this.inflight]) {
       if (!call.interruptible) continue
       this.inflight.delete(call)
       call.controller.abort(new ModelCallInterruptedError(call.provider, call.model))
+      interrupted += 1
+    }
+    if (interrupted > 0) {
+      log.info(
+        tr('brain.switch.interrupted_calls', {
+          count: interrupted,
+          provider: provider.name,
+          model,
+        }),
+      )
     }
   }
 
@@ -1998,14 +2030,19 @@ export class Brain implements MemoryFactExtractor {
 
   private adoptMainResult(candidate: ModelCandidate, resolvedModel: string): void {
     const previous = { provider: this.activeProvider, model: this.activeModel }
+    const changed = previous.provider !== candidate.provider || previous.model !== resolvedModel
     if (candidate.kind === 'recovery') {
-      const changed = previous.provider !== candidate.provider || previous.model !== resolvedModel
       this.activeProvider = candidate.provider
       this.activeModel = resolvedModel
       this.recoveryTarget = null
       this.recoveryAttempts = 0
       this.recoveryNotBeforeMs = 0
-      if (changed) this.lastSwitchCause = 'recovery'
+      if (changed) {
+        this.lastSwitchCause = 'recovery'
+        log.warn(
+          `Recovered to ${candidate.provider}/${resolvedModel} after running on ${previous.provider}/${previous.model}`,
+        )
+      }
       return
     }
     if (candidate.kind !== 'fallback') return
@@ -2018,6 +2055,11 @@ export class Brain implements MemoryFactExtractor {
     this.activeProvider = candidate.provider
     this.activeModel = resolvedModel
     this.lastSwitchCause = 'fallback'
+    if (changed) {
+      log.warn(
+        `Fell back to ${candidate.provider}/${resolvedModel} after ${previous.provider}/${previous.model} failed`,
+      )
+    }
   }
 
   /**
@@ -2078,6 +2120,10 @@ export class Brain implements MemoryFactExtractor {
         if (ctx.signal?.aborted) throw err
         lastError = err
         if (attempt < candidate.tries - 1) {
+          log.warn(
+            `LLM call ${candidate.provider}/${model} failed (attempt ${attempt + 1}/${candidate.tries}), retrying in ${(this.retryBackoffMs * 2 ** attempt) / 1000}s:`,
+            err,
+          )
           await this.waitRetryBackoff(attempt, ctx.signal)
         }
       } finally {
@@ -2168,6 +2214,11 @@ export class Brain implements MemoryFactExtractor {
               expectedGeneration: interruptible ? generation : null,
             },
           )
+          if (mainOwned && candidate.kind === 'recovery') {
+            log.info(
+              `Recovery probe ${candidate.provider}/${resolvedModel} succeeded (input_tokens=${response.usage['input_tokens'] ?? 0}, output_tokens=${response.usage['output_tokens'] ?? 0})`,
+            )
+          }
           if (mainOwned) this.adoptMainResult(candidate, resolvedModel)
           this.emitUsage(scope, response, startedAt, {
             thinking: options.thinking ?? thinking,
@@ -2182,10 +2233,21 @@ export class Brain implements MemoryFactExtractor {
             interrupted = err
             break
           }
+          // A caller that cancelled its own call is no provider failure; a
+          // cancellation is no `Exception` in Python either.
+          const cancelled = signal?.aborted === true
           if (mainOwned && candidate.kind === 'recovery') {
             // The primary model is still unavailable: keep the fallback and
             // back off before probing it again.
             this.noteRecoveryFailure()
+            if (!cancelled) {
+              log.warn(`Recovery probe ${candidate.provider}/${resolvedModel} failed:`, err)
+            }
+          } else if (!cancelled) {
+            log.warn(
+              `Provider ${candidate.provider}/${resolvedModel} exhausted (${candidate.tries} tries):`,
+              err,
+            )
           }
           lastError = err
         }
@@ -2193,6 +2255,12 @@ export class Brain implements MemoryFactExtractor {
       if (interrupted === null) throw lastError
       interruptions += 1
       if (interruptions > MAX_MODEL_SWITCH_INTERRUPTS) throw interrupted
+      log.info(
+        tr('brain.switch.retry_with_active', {
+          provider: interrupted.provider,
+          model: interrupted.model,
+        }),
+      )
     }
   }
 

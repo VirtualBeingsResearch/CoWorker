@@ -39,6 +39,9 @@ import type {
   ModelCapabilityDeclaration,
 } from './brain.js'
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
+import { getLogger } from './logger.js'
+
+const log = getLogger('core.piProvider')
 
 const THINKING_LEVEL_SET = new Set<ThinkingLevel>([
   'minimal',
@@ -201,6 +204,9 @@ export function applyThinkingPolicy(
     const alwaysThinking = ZHIPU_MAX_EFFORT_MODELS.has(id)
     const effortCapable = ZHIPU_EFFORT_MODELS.has(id) || Boolean(catalog?.hasThinkingLevelMap)
     if (!effortCapable || request.unset) {
+      if (request.disabled && alwaysThinking) {
+        log.warn(`Model ${modelId} always thinks; ignoring disabled thinking request`)
+      }
       payload['thinking'] =
         request.disabled && !alwaysThinking ? THINKING_DISABLED : THINKING_ENABLED
       dropKeys(payload, effortKeys)
@@ -1250,6 +1256,9 @@ export class PiAIProvider implements LLMProvider {
       } else if (block.type === 'thinking') {
         thinkingParts.push(block.thinking)
       } else if (block.type === 'toolCall') {
+        if (block.argumentsError) {
+          log.warn(`Failed to parse tool call arguments for '${block.name}':`, block.argumentsError)
+        }
         const args = block.argumentsError
           ? { __parse_error__: block.argumentsError }
           : block.arguments &&

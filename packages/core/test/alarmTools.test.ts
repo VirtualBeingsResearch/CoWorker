@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
 import { describe, expect, it } from 'vitest'
+import { configureLogging, flushLogging, resetLogging } from '../src/logger.js'
 import { AlarmStore, createAlarmTools } from '../src/tools/alarmTools.js'
 
 function text(out: unknown): string {
@@ -206,6 +207,52 @@ describe('an alarm that was overdue when its file was loaded (T14)', () => {
       expect(again.map((a) => a.id)).toEqual(['once'])
       expect(again[0]).not.toHaveProperty('restored_late_seconds')
     } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports an unusable state file, a restore and each firing on the console', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-alarm-log-'))
+    const file = path.join(dir, 'alarms.json')
+    const logFile = path.join(dir, 'runtime.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      writeFileSync(file, 'not json', 'utf8')
+      expect(new AlarmStore(file).list()).toEqual([])
+      expect(lines).toEqual([
+        expect.stringMatching(
+          /WARNING +\| \[core\.tools\.alarm\] Failed to read alarm state from .+/,
+        ),
+      ])
+      // The file keeps the cause itself.
+      await flushLogging()
+      expect(readFileSync(logFile, 'utf8')).toContain('SyntaxError')
+
+      lines.length = 0
+      writeFileSync(
+        file,
+        JSON.stringify([
+          {
+            alarm_id: 'a1',
+            next_trigger_at: new Date(Date.now() - 1_000).toISOString(),
+            message: 'stand up',
+          },
+        ]),
+      )
+      const store = new AlarmStore(file)
+      expect(store.claimDue()).toMatchObject([{ id: 'a1' }])
+      expect(lines).toEqual([
+        expect.stringMatching(/INFO +\| \[core\.tools\.alarm\] Restored 1 alarm\(s\) from /),
+        expect.stringMatching(/INFO +\| \[core\.tools\.alarm\] Alarm fired: \[a1\] stand up$/),
+      ])
+    } finally {
+      resetLogging()
       rmSync(dir, { recursive: true, force: true })
     }
   })

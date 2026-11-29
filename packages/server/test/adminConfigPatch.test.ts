@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
+import { configureLogging, resetLogging } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import type { ServerAppOptions } from '../src/app.js'
 import { createHarness, mountApp, type HarnessOptions } from './helpers/runtimeHarness.js'
@@ -410,5 +411,52 @@ describe('PATCH /api/admin/config validation', () => {
       await app.request('/api/admin/overview', { headers: ADMIN })
     ).json()) as { pending_restart: boolean }
     expect(overview.pending_restart).toBe(true)
+  })
+
+  it('says once what the long-term memory LLM was reconfigured to', async () => {
+    const { patch, harness } = await boot()
+    const consoleLines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    // The lines about the memory LLM, without the clock prefix; the level label
+    // is padded to eight characters.
+    const reconfigured = () =>
+      consoleLines
+        .filter((line) => line.includes('Long-term memory LLM reconfigured'))
+        .map((line) => line.replace(/^\d{2}:\d{2}:\d{2} \| /, ''))
+    try {
+      const saved = await patch({
+        changes: {
+          memory: {
+            mem0_llm_provider: 'mock',
+            mem0_llm_model: 'memory-model',
+            mem0_llm_thinking: true,
+          },
+        },
+      })
+      expect(saved.status).toBe(200)
+      expect(harness.runtime.brain.getMemoryExtractConfig()).toEqual({
+        provider: 'mock',
+        model: 'memory-model',
+        thinking: true,
+      })
+      // Three fields changed in one save, which is one line.
+      expect(reconfigured()).toEqual([
+        `${'INFO'.padEnd(8)} | [server.adminConfigSnapshot.memory] Long-term memory LLM reconfigured: provider=mock model=memory-model`,
+      ])
+
+      // An empty model means "follow the active model", and that is what the line says.
+      consoleLines.length = 0
+      const cleared = await patch({ changes: { memory: { mem0_llm_model: '' } } })
+      expect(cleared.status).toBe(200)
+      expect(reconfigured()).toEqual([
+        `${'INFO'.padEnd(8)} | [server.adminConfigSnapshot.memory] Long-term memory LLM reconfigured: provider=mock model=follow the active model`,
+      ])
+    } finally {
+      resetLogging()
+    }
   })
 })

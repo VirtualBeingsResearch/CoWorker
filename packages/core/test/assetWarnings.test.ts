@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,9 +6,12 @@ import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
+  configureLogging,
+  flushLogging,
   Identity,
   MarkdownAssetLoader,
   MockLLMProvider,
+  resetLogging,
   SystemPromptBuilder,
   loadMarkdownAsset,
   tr,
@@ -133,6 +136,37 @@ describe('Markdown asset load warnings', () => {
     const again = loader.consumeLoadWarnings()
     expect(again).toHaveLength(1)
     expect(again[0]).toBe(tr('assets.asset_frontmatter_missing', { kind: 'Skill', path: broken }))
+  })
+
+  it('writes a load warning to the console once per problem, and the loaded names only to the file', async () => {
+    const root = makeTempDir('logged')
+    const broken = writeSkill(root, 'broken', '---\nname: [unclosed\n---\nbody')
+    writeSkill(root, 'good', '---\nname: good\n---\nbody')
+    const logFile = path.join(root, 'runtime.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      const loader = new MarkdownAssetLoader(root, 'SKILL.md')
+      loader.loadAll()
+      loader.loadAll()
+
+      // Python wrote it on every load; one that stays broken is written once.
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain(
+        `WARNING  | [core.assets] ${tr('assets.yaml_failed', { kind: 'Skill', path: broken, error: '' })}`,
+      )
+      // What was loaded is detail for the file.
+      await flushLogging()
+      const file = readFileSync(logFile, 'utf8')
+      expect(file).toContain('DEBUG    | core.assets | Loaded 1 skills {"names":["good"]}')
+    } finally {
+      resetLogging()
+    }
   })
 
   it('names palaces in palace warnings', () => {

@@ -41,9 +41,7 @@ export class UploadTracker {
       .then(() => operation(signal))
       .catch((err) => {
         if (!signal.aborted) {
-          log.warn('[channel-upload] background task failed:', {
-            error: err instanceof Error ? err.message : String(err),
-          })
+          log.warn('background task failed:', err)
         }
       })
       .finally(() => {

@@ -4,6 +4,7 @@ import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import { getLogger } from '../logger.js'
 import {
   DEFAULT_IMAGE_MAX_DIMENSION,
   prepareVideo,
@@ -11,6 +12,8 @@ import {
   type PreparedMedia,
 } from './imageResize.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.tools.vision')
 
 const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 
@@ -375,6 +378,7 @@ export function createVisionTools(options: VisionToolsOptions): Tool[] {
             isError: false,
           }
         } catch (err) {
+          log.error('VisualAnalysisTool task failed:', err)
           return {
             content: tr('vision.analysis_failed', {
               kind,

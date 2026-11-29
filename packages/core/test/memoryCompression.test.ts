@@ -14,9 +14,12 @@ import {
   MockLLMProvider,
   ShortTermMemory,
   UsageStatsStore,
+  configureLogging,
   createCompressionUsage,
+  flushLogging,
   recordCompressionUsage,
   renderSummaryTranscript,
+  resetLogging,
   type LLMCompleteRequest,
   type MemoryTreeNode,
   type SubconsciousScheduler,
@@ -224,6 +227,42 @@ describe('legacy single-anchor compression', () => {
     expect(remaining[0]).toMatchObject({ role: 'user', source: 'memory_summary' })
     expect(String(remaining[0]!.content)).toContain('the remembered summary')
     expect(remaining.slice(1).map((m) => String(m.content).split(' ')[0])).toEqual(['m3', 'm4'])
+  })
+})
+
+describe('compression logging', () => {
+  it('reports a finished full promotion at info and its start only at debug', async () => {
+    const logPath = path.join(makeTempDir('log'), 'coworker.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logPath,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+    const stm = new ShortTermMemory(undefined, { treeEnabled: true })
+    for (let i = 0; i < 4; i += 1) stm.append(heavy('user', `m${i}`))
+    const brain = brainWith(() =>
+      llmResponse('leaf summary', { input_tokens: 5, output_tokens: 2 }),
+    )
+
+    await stm.compressMessages(brain, { keepTailCount: 0, trigger: 'tool' })
+    await flushLogging()
+
+    const spine = stm.tree.spineTokens()
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        new RegExp(
+          `^\\d{2}:\\d{2}:\\d{2} \\| INFO\\s+\\| \\[core\\.shortTerm\\] Promoted all 4 live messages; tree now 1 node\\(s\\), ~${spine} spine tokens$`,
+        ),
+      ),
+    )
+    // The "about to" line repeats with every pass: the console stays quiet, the file keeps it.
+    expect(lines.some((line) => line.includes('Promoting all'))).toBe(false)
+    expect(readFileSync(logPath, 'utf8')).toContain(
+      'DEBUG    | core.shortTerm | Promoting all 4 live messages into memory tree',
+    )
   })
 })
 

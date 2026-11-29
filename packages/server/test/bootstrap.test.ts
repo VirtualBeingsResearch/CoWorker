@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type * as nodeFs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { configureLogging, loadConfig, resetLogging } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { createApp } from '../src/app.js'
+import { AdminAuditStore } from '../src/auditLog.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import {
   clearStartupIntent,
@@ -14,6 +16,35 @@ import {
 } from '../src/startupIntent.js'
 import { createHarness, mountApp, waitFor, type HarnessOptions } from './helpers/runtimeHarness.js'
 
+/**
+ * Switch that makes removing a startup intent fail. `vi.mock` is hoisted above
+ * the imports, so the switch its factory reads has to be hoisted as well.
+ */
+const faults = vi.hoisted(() => ({ intentRemove: false }))
+
+// Everything passes through to the real module unless a fault above is on: a
+// rollback step that fails is otherwise impossible to arrange on every platform.
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof nodeFs>()
+  const remove = actual.rmSync
+  return {
+    ...actual,
+    rmSync: (target: unknown, options?: unknown) => {
+      if (
+        faults.intentRemove &&
+        typeof target === 'string' &&
+        target.endsWith('startup_intent.json')
+      ) {
+        throw Object.assign(
+          new Error('EPERM: operation not permitted, unlink startup_intent.json'),
+          { code: 'EPERM' },
+        )
+      }
+      return remove(target as nodeFs.PathLike, options as nodeFs.RmOptions | undefined)
+    },
+  }
+})
+
 const ADMIN = { authorization: 'Bearer adm-setup', 'content-type': 'application/json' }
 const PROOF = 'ab'.repeat(32)
 /** Loader arguments that match an intent written for the given provider and model. */
@@ -22,10 +53,26 @@ const matching = (model = 'm', provider = 'openai') => ({
   model,
   availableProviders: new Set([provider]),
 })
+/** Console lines at `info` and above for one test; `afterEach` calls `resetLogging()`. */
+function captureLogs(): string[] {
+  const lines: string[] = []
+  configureLogging({
+    consoleLevel: 'info',
+    colorize: false,
+    writeConsole: (line) => lines.push(line),
+  })
+  return lines
+}
+/** A console line without its clock prefix, so entries can be compared verbatim. */
+const withoutClock = (lines: string[]) =>
+  lines.map((line) => line.replace(/^\d{2}:\d{2}:\d{2} \| /, ''))
+/** A `WARNING` line as the console writes it; the level label is padded to eight characters. */
+const warned = (scope: string, message: string) => `${'WARNING'.padEnd(8)} | [${scope}] ${message}`
 
 describe('bootstrap startup intent', () => {
   const dirs: string[] = []
   afterEach(() => {
+    resetLogging()
     while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
   })
   const tmp = (): string => {
@@ -57,6 +104,7 @@ describe('bootstrap startup intent', () => {
   })
 
   it('discards a marker that does not match the effective model configuration', () => {
+    const lines = captureLogs()
     const mismatchedModel = tmp()
     writeBootstrapStartupIntent(mismatchedModel, { provider: 'openai', model: 'gpt-5.2' })
     expect(loadBootstrapStartupIntent(mismatchedModel, matching('gpt-5.5'))).toBeNull()
@@ -72,9 +120,21 @@ describe('bootstrap startup intent', () => {
       }),
     ).toBeNull()
     expect(existsSync(startupIntentPath(unavailable))).toBe(false)
+    // Each discard is a warning that says why, and nothing of the marker itself.
+    expect(withoutClock(lines)).toEqual([
+      warned(
+        'server.startupIntent.startup',
+        'Discarding startup intent that does not match effective model config',
+      ),
+      warned(
+        'server.startupIntent.startup',
+        'Discarding startup intent that does not match effective model config',
+      ),
+    ])
   })
 
   it('discards malformed markers', () => {
+    const lines = captureLogs()
     const invalid: unknown[] = [
       { version: 99, reason: 'bootstrap', provider: 'openai', model: 'm' },
       { version: 1, reason: 'restart', provider: 'openai', model: 'm' },
@@ -94,6 +154,13 @@ describe('bootstrap startup intent', () => {
     writeFileSync(startupIntentPath(corrupt), '{not json', 'utf8')
     expect(loadBootstrapStartupIntent(corrupt, matching())).toBeNull()
     expect(existsSync(startupIntentPath(corrupt))).toBe(false)
+    // What made the marker invalid is the cause of the warning.
+    expect(withoutClock(lines)).toContain(
+      warned(
+        'server.startupIntent.startup',
+        'Discarding invalid startup intent: unsupported startup intent version',
+      ),
+    )
   })
 
   it('serves the reconnect proof on the first start after setup, starting from a clean snapshot', async () => {
@@ -187,17 +254,22 @@ describe('bootstrap startup intent', () => {
 describe('POST /api/admin/bootstrap', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => {
+    faults.intentRemove = false
+    resetLogging()
     while (cleanups.length > 0) await cleanups.pop()?.()
   })
 
-  async function boot(harnessOptions: HarnessOptions = {}) {
+  async function boot(
+    harnessOptions: HarnessOptions = {},
+    appOptions: Partial<Parameters<typeof createApp>[0]> = {},
+  ) {
     const harness = await createHarness({ adminToken: 'adm-setup', ...harnessOptions })
     cleanups.push(() => harness.close())
     let restarts = 0
     harness.runtime.setOnRestartRequested(() => {
       restarts += 1
     })
-    const app = mountApp(harness)
+    const app = mountApp(harness, appOptions)
     const post = (body: unknown) =>
       app.request('/api/admin/bootstrap', {
         method: 'POST',
@@ -373,5 +445,59 @@ describe('POST /api/admin/bootstrap', () => {
     // Nothing was left pending, so a retry is not mistaken for a completed setup.
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect((await post(openai({ coworker_name: 'Nova' }))).status).toBe(500)
+  })
+
+  it('reports each rollback step that fails itself and still answers with the error that caused it', async () => {
+    const lines = captureLogs()
+    // What the rollback and the audit store logged; other modules report on the
+    // same request and are not under test here.
+    const reported = () =>
+      withoutClock(lines).filter((line) =>
+        / \[server\.(?:adminRoutes|auditLog\.write)\] /.test(line),
+      )
+
+    // 1) The name is put back but cannot be reloaded: a directory sits where
+    //    `Identity.load()` expects `personality.md`.
+    const reload = await boot({ setupMode: true })
+    reload.harness.identity.update({ name: 'Lumen' })
+    mkdirSync(path.join(reload.harness.identity.dir, 'personality.md'))
+    lines.length = 0
+    const reloadRes = await reload.post(openai({ coworker_name: 'Nova' }))
+    expect(reloadRes.status).toBe(500)
+    expect(reported()).toEqual([
+      expect.stringMatching(
+        /^WARNING +\| \[server\.adminRoutes\] Failed to roll back bootstrap identity name: E(ISDIR|PERM)\b/,
+      ),
+    ])
+
+    // 2) The configuration cannot be written, and the rollback can neither
+    //    remove the startup intent nor record the audit entry: each failure is
+    //    reported with its cause.
+    const outer = mkdtempSync(path.join(os.tmpdir(), 'coworker-bootstrap-rollback-'))
+    cleanups.push(async () => rmSync(outer, { recursive: true, force: true }))
+    const blocker = path.join(outer, 'blocker')
+    writeFileSync(blocker, 'not a directory')
+    const { post, detail } = await boot(
+      { setupMode: true, env: { ADMIN__CONFIG_FILE: path.join(blocker, 'admin_config.json') } },
+      { auditStore: new AdminAuditStore(path.join(blocker, 'admin_audit.jsonl')) },
+    )
+    lines.length = 0
+    faults.intentRemove = true
+    const res = await post(openai({ coworker_name: 'Nova', reconnect_proof: PROOF }))
+    expect(reported()).toEqual([
+      warned(
+        'server.adminRoutes',
+        'Failed to clear bootstrap startup intent: EPERM: operation not permitted, unlink startup_intent.json',
+      ),
+      expect.stringMatching(
+        /^WARNING +\| \[server\.auditLog\.write\] Failed to write admin audit entry: \S/,
+      ),
+    ])
+
+    // A rollback that fails does not replace the setup error the administrator needs.
+    expect(res.status).toBe(500)
+    const original = String(await detail(res))
+    expect(original).toContain('blocker')
+    expect(original).not.toContain('startup_intent')
   })
 })

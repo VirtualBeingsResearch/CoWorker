@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
   BrowserSessionStore,
+  configureLogging,
   createBrowserTools,
   createVisionTools,
+  resetLogging,
   ToolRegistry,
   type BrowserDriver,
   type BrowserPage,
@@ -419,6 +421,30 @@ describe('an oversized video is compressed with ffmpeg (T5)', () => {
     const out = await invoke('visual_analyze', { media_path: 'big.mov', question: 'Summarize' })
     expect(out.is_error).toBe(true)
     expect(out.content).toContain(analysisFailure(tr('vision.ffmpeg_missing')))
+  })
+
+  it('reports the failed analysis as an error with its cause', async () => {
+    ffmpegThat((proc) => {
+      proc.emit('error', Object.assign(new Error('spawn ffmpeg ENOENT'), { code: 'ENOENT' }))
+    })
+    const { invoke } = setup()
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+
+    try {
+      await invoke('visual_analyze', { media_path: 'big.mov', question: 'Summarize' })
+    } finally {
+      resetLogging()
+    }
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(/ERROR +\| \[core\.tools\.vision\] VisualAnalysisTool task failed: /)
+    expect(lines[0]).toContain(tr('vision.ffmpeg_missing'))
+    // The registry then reports the same call as an error result handed to the model.
+    expect(lines[1]).toMatch(/WARNING +\| \[core\.tools\.registry\] Tool 'visual_analyze' raised:/)
   })
 
   it('reports what ffmpeg said when it fails', async () => {

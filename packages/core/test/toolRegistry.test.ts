@@ -1,5 +1,9 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
 import { describe, expect, it } from 'vitest'
+import { configureLogging, flushLogging, resetLogging } from '../src/logger.js'
 import {
   RestartRequestedError,
   ToolRegistry,
@@ -180,6 +184,43 @@ describe('ToolRegistry error reporting is localized (T12)', () => {
     expect(failed.content).toContain('tool exploded')
     expect((await registry.invoke('2', 'string_error', {})).content).toContain('raw failure')
     await expect(registry.invoke('3', 'restart', {})).rejects.toThrow(RestartRequestedError)
+  })
+
+  it('reports a tool that raised with its cause, and keeps registrations in the file', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-registry-log-'))
+    const logFile = path.join(dir, 'runtime.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      const registry = new ToolRegistry()
+      registry.register({
+        definition: { name: 'boom', description: '', parameters: { type: 'object' } },
+        async execute() {
+          throw new Error('tool exploded')
+        },
+      })
+      await registry.invoke('1', 'boom', {})
+
+      // A tool may throw to hand the model an error result, so the registry
+      // reports a handled failure rather than a crash.
+      expect(lines).toEqual([
+        expect.stringMatching(
+          /WARNING +\| \[core\.tools\.registry\] Tool 'boom' raised: tool exploded$/,
+        ),
+      ])
+      // Registering is startup detail: debug, so only the file has it.
+      await flushLogging()
+      const file = readFileSync(logFile, 'utf8')
+      expect(file).toContain('DEBUG    | core.tools.registry | Registered tool: boom')
+    } finally {
+      resetLogging()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('honours is_error on a structured tool output without discarding its content', async () => {

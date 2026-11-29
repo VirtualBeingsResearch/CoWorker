@@ -5,7 +5,7 @@ import type { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import {
   ChannelProgressCoordinator,
@@ -21,6 +21,7 @@ import {
   Brain,
   BubbleManager,
   CommunicationTokenRegistry,
+  configureLogging,
   createCommunicateTools,
   createLLMProvider,
   generateRelayCommunicationToken,
@@ -30,6 +31,7 @@ import {
   loadConfig,
   MockLLMProvider,
   RelayClient,
+  resetLogging,
   ShortTermMemory,
   SystemPromptBuilder,
   ToolRegistry,
@@ -37,6 +39,7 @@ import {
   UsageStatsStore,
   type TunnelProcessHandle,
 } from '@coworker/core'
+import { tr } from '@coworker/i18n'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   createApp,
@@ -50,6 +53,7 @@ import {
   StreamChannelAdapter,
   StreamHub,
 } from '../src/index.js'
+import { createHarness, mountApp, waitFor } from './helpers/runtimeHarness.js'
 
 describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS)', () => {
   const cleanups: Array<() => Promise<void>> = []
@@ -3136,5 +3140,55 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       mode: 'summarize',
       message_count: 1,
     })
+  })
+
+  it('reports an online memory-tree backfill: its outcome at info, a failure at error with its cause', async () => {
+    const harness = await createHarness()
+    cleanups.push(() => harness.close())
+    const app = mountApp(harness)
+    const consoleLines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    const start = () =>
+      app.request('/backfill_tree', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ max_leaves: 4 }),
+      })
+    const settled = async () => {
+      expect(await waitFor(() => !harness.runtime.shortTerm.backfillProgress.running, 5_000)).toBe(
+        true,
+      )
+    }
+    // What the route itself logged, without the clock prefix; the level label is
+    // padded to eight characters.
+    const logged = () =>
+      consoleLines
+        .filter((line) => line.includes(' | [server.app] '))
+        .map((line) => line.replace(/^\d{2}:\d{2}:\d{2} \| /, ''))
+    const failing = vi.spyOn(harness.runtime.shortTerm, 'backfillTreeOnline')
+    try {
+      // Nothing to rebuild from still ends in the completion notice.
+      expect((await start()).status).toBe(200)
+      await settled()
+      expect(logged()).toContain(
+        `${'INFO'.padEnd(8)} | [server.app] ${tr('notification.backfill_empty')}`,
+      )
+
+      // A rebuild that throws is one error line, carrying the error as its cause.
+      consoleLines.length = 0
+      failing.mockRejectedValue(new Error('log shard unreadable'))
+      expect((await start()).status).toBe(200)
+      await settled()
+      expect(logged()).toEqual([
+        `${'ERROR'.padEnd(8)} | [server.app] Memory tree backfill failed: log shard unreadable`,
+      ])
+    } finally {
+      failing.mockRestore()
+      resetLogging()
+    }
   })
 })
