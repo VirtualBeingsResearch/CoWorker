@@ -1,0 +1,573 @@
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { MemoryRecord } from '@coworker/contracts'
+import { tr } from '@coworker/i18n'
+import type { MemoryEngine } from '@coworker/memory'
+import type { Brain } from '../brain.js'
+import type { MemoryTreeNode } from '../memoryTree.js'
+import type { ShortTermMemory } from '../shortTerm.js'
+import { getLogger } from '../logger.js'
+import { PAGE_CHAR_LIMIT, paginateText } from './paginate.js'
+import type { Tool, ToolExecuteOutput } from './registry.js'
+
+const log = getLogger('core.tools.memory')
+
+const QUERY_MEMORY_MAX_RESULTS = 10
+const COMPACT_TEXT_LIMIT = 320
+const FOLD_PREVIEW_LIMIT = 800
+const SNAPSHOT_TTL_MS = 30 * 60 * 1000
+const SNAPSHOT_MAX_FILES = 100
+const SNAPSHOT_LINE_CHARS = 500
+/** Parameter names of the pre-time-window query_memory that are no longer supported. */
+const LEGACY_QUERY_ARGS = ['node', 'in_tree', 'offset', 'as_summary']
+
+export interface MemoryToolsOptions {
+  /** Short-term memory whose tree summaries feed time-window recall. */
+  shortTerm?: ShortTermMemory | null
+  /** Produces the focused summary of a time window; without it the raw summaries are returned. */
+  brain?: Brain | null
+  /**
+   * Where full result snapshots are written for `read_file` to page through.
+   * Defaults to `memory/query-memory` under the runtime data directory.
+   */
+  snapshotDir?: string
+}
+
+type Section = [name: string, content: string]
+type SnapshotRange = [name: string, start: number, end: number]
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function strArg(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function intArg(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return Math.trunc(parsed)
+  }
+  return fallback
+}
+
+/** Collapses whitespace and shortens to `limit` characters with an ellipsis. */
+function compactText(text: string, limit = COMPACT_TEXT_LIMIT): string {
+  const flat = text.split(/\s+/).join(' ').trim()
+  return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`
+}
+
+/**
+ * Parses an ISO timestamp (or `YYYY-MM-DD HH:MM:SS`). A bare date means local
+ * midnight, a time without a zone means local time, like Python's `fromisoformat`.
+ */
+function parseIsoTime(value: string): Date | null {
+  const text = value.trim()
+  if (!text) return null
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text)
+  if (dateOnly) {
+    const parsed = new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+  }
+  const parsed = new Date(/z$/i.test(text) ? `${text.slice(0, -1)}+00:00` : text)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** `YYYY-MM-DDTHH:MM:SS` in the runtime's local time, the way the labels show a range. */
+function localIso(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function hintLine(message: string): string {
+  return tr('memory.query.hint', { message })
+}
+
+/** ` score=0.31` when the backend reported a relevance score. */
+function scoreSuffix(record: MemoryRecord): string {
+  return typeof record.score === 'number' && Number.isFinite(record.score)
+    ? ` score=${record.score.toFixed(2)}`
+    : ''
+}
+
+/** Long lines are cut into fixed-size pieces so `read_file` offset/limit stay useful. */
+function boundedSnapshotLines(text: string): string[] {
+  const source = text.length === 0 ? [''] : text.replace(/\n$/, '').split(/\r?\n/)
+  const lines: string[] = []
+  for (const line of source) {
+    if (!line) {
+      lines.push('')
+      continue
+    }
+    for (let i = 0; i < line.length; i += SNAPSHOT_LINE_CHARS) {
+      lines.push(line.slice(i, i + SNAPSHOT_LINE_CHARS))
+    }
+  }
+  return lines
+}
+
+/** Writes complete-result snapshots and keeps their number and age bounded. */
+class SnapshotWriter {
+  constructor(private readonly dir: string) {}
+
+  write(sections: Section[]): { path: string; ranges: SnapshotRange[] } {
+    mkdirSync(this.dir, { recursive: true })
+    const lines: string[] = []
+    const ranges: SnapshotRange[] = []
+    for (const [name, content] of sections) {
+      const start = lines.length + 1
+      lines.push(...boundedSnapshotLines(content))
+      ranges.push([name, start, lines.length])
+      lines.push('')
+    }
+    const file = path.join(this.dir, `qmem-${randomBytes(4).toString('hex')}.md`)
+    writeFileSync(file, `${lines.join('\n').trimEnd()}\n`, 'utf8')
+    this.prune()
+    return { path: file, ranges }
+  }
+
+  private prune(): void {
+    let files: Array<{ file: string; mtime: number }>
+    try {
+      files = readdirSync(this.dir)
+        .filter((name) => name.startsWith('qmem-') && name.endsWith('.md'))
+        .map((name) => {
+          const file = path.join(this.dir, name)
+          return { file, mtime: statSync(file).mtimeMs }
+        })
+        .sort((a, b) => b.mtime - a.mtime)
+    } catch {
+      return
+    }
+    const now = Date.now()
+    files.forEach((entry, index) => {
+      try {
+        if (index >= SNAPSHOT_MAX_FILES || now - entry.mtime > SNAPSHOT_TTL_MS) {
+          unlinkSync(entry.file)
+        }
+      } catch {
+        // another writer may have removed it already
+      }
+    })
+  }
+}
+
+/** Trims a tool result to the inline limit, pointing at the snapshot when there is one. */
+function capInline(text: string, snapshotPath: string | null): string {
+  if (text.length <= PAGE_CHAR_LIMIT) return text
+  const notice = `\n\n${
+    snapshotPath !== null
+      ? tr('memory.query.compact_truncated', { path: snapshotPath })
+      : tr('memory.query.hard_limit')
+  }`
+  const keep = Math.max(0, PAGE_CHAR_LIMIT - notice.length)
+  return `${text.slice(0, keep).trimEnd()}${notice}`.slice(0, PAGE_CHAR_LIMIT)
+}
+
+function snapshotPointer(file: string, ranges: SnapshotRange[]): string {
+  const rangeText = ranges
+    .map(([name, start, end]) => tr('memory.query.line_range', { name, start, end }))
+    .join(tr('memory.query.range_separator'))
+  return tr('memory.query.snapshot_pointer', {
+    path: file,
+    arguments: JSON.stringify(file),
+    ranges: rangeText,
+  })
+}
+
+function parseSummary(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'summary' in parsed) {
+      const summary = (parsed as { summary: unknown }).summary
+      return String(summary)
+    }
+  } catch {
+    // plain text summary
+  }
+  return raw
+}
+
+/**
+ * Reports a failed `manage_memory` call together with the action it was
+ * running (Python `ManageMemoryTool.execute`). The error still goes on to the
+ * registry, which turns it into the error result the model sees.
+ */
+function reportManageMemoryFailures(tool: Tool): Tool {
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      try {
+        return await tool.execute(args, ctx)
+      } catch (err) {
+        const action = String(args['action'] ?? '')
+        const memoryId = strArg(args['memory_id'])
+        const context = [
+          `action='${action}'`,
+          ...(memoryId ? [`memory_id='${memoryId}'`] : []),
+          ...(action === 'write' ? [`category='${strArg(args['category']) || 'general'}'`] : []),
+        ].join(', ')
+        log.error(`manage_memory failed (${context}):`, err)
+        throw err
+      }
+    },
+  }
+}
+
+/**
+ * Memory tools (`query_memory`, `manage_memory`) aligned with Python's
+ * `tools/memory_tools.py`.
+ *
+ * `query_memory` searches long-term memory by `query`, recalls a time window by
+ * `start`/`end`, or combines both: long-term hits filtered to the window plus an
+ * LLM-written summary of that window focused on the query. Results are returned
+ * compactly; the complete text is frozen into a snapshot file that `read_file`
+ * can page through.
+ */
+export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOptions = {}): Tool[] {
+  const shortTerm = options.shortTerm ?? null
+  const brain = options.brain ?? null
+  const snapshots = new SnapshotWriter(
+    options.snapshotDir ??
+      path.resolve(process.env['COWORKER_DATA_DIR']?.trim() || 'data', 'memory', 'query-memory'),
+  )
+
+  const parseTimeBounds = (
+    start: string,
+    end: string,
+  ): { t0: Date; t1: Date } | { error: string } => {
+    const candidates: Array<[value: string, parsed: Date | null]> = [
+      [start, parseIsoTime(start)],
+      [end, parseIsoTime(end)],
+    ]
+    const invalid = candidates.find(([, parsed]) => parsed === null)
+    if (invalid) {
+      return {
+        error: tr('memory.query.time_parse_failed', {
+          error: `Invalid isoformat string: '${invalid[0]}'`,
+        }),
+      }
+    }
+    const [t0, t1] = [candidates[0]![1]!, candidates[1]![1]!]
+    // A reversed window is used as given, not rejected.
+    return t0 <= t1 ? { t0, t1 } : { t0: t1, t1: t0 }
+  }
+
+  const rangeLabel = (t0: Date, t1: Date): string =>
+    tr('memory.query.range', { start: localIso(t0), end: localIso(t1) })
+
+  const nodeBounds = (node: MemoryTreeNode): [Date, Date] => {
+    const a = new Date(node.t_start)
+    const b = new Date(node.t_end)
+    return a <= b ? [a, b] : [b, a]
+  }
+
+  const overlaps = (node: MemoryTreeNode, t0: Date, t1: Date): boolean => {
+    const [n0, n1] = nodeBounds(node)
+    return n0 <= t1 && t0 <= n1
+  }
+
+  /** Memory-tree summaries of the nodes overlapping the window, children indented. */
+  const summariesForRange = (t0: Date, t1: Date): string[] => {
+    if (!shortTerm) return []
+    const out: string[] = []
+    const visit = (node: MemoryTreeNode, depth: number): void => {
+      if (!overlaps(node, t0, t1)) return
+      const [n0, n1] = nodeBounds(node)
+      out.push(
+        `${'  '.repeat(depth)}- L${node.level} ${localIso(n0)} – ${localIso(n1)} · ${tr('memory.query.summary_line', { count: node.msg_count, summary: node.summary })}`,
+      )
+      for (const child of node.children) visit(child, depth + 1)
+    }
+    for (const node of shortTerm.tree.serialize().nodes) visit(node, 0)
+    return out
+  }
+
+  /** Summarizes the window around the query; falls back to the raw summaries. */
+  const timeWindowFocus = async (
+    query: string,
+    t0: Date,
+    t1: Date,
+    signal?: AbortSignal,
+  ): Promise<string> => {
+    if (!shortTerm) return ''
+    const sourceText = summariesForRange(t0, t1).join('\n')
+    if (!sourceText) return ''
+    if (!brain) return paginateText(sourceText, 0, PAGE_CHAR_LIMIT)
+    try {
+      const raw = await brain.summarize([{ role: 'user', content: sourceText }], {
+        contextHint: tr('memory.query.focus_hint', {
+          query,
+          range: rangeLabel(t0, t1),
+        }),
+        signal,
+      })
+      return parseSummary(raw)
+    } catch (err) {
+      return `${tr('memory.query.focus_failed', { error: errorText(err) })}\n${paginateText(sourceText, 0, PAGE_CHAR_LIMIT)}`
+    }
+  }
+
+  const writeSnapshot = (sections: Section[]): { path: string | null; pointer: string } => {
+    try {
+      const { path, ranges } = snapshots.write(sections)
+      return { path, pointer: snapshotPointer(path, ranges) }
+    } catch (err) {
+      return { path: null, pointer: tr('memory.query.snapshot_failed', { error: errorText(err) }) }
+    }
+  }
+
+  /** Returns a long result as a snapshot pointer plus a short preview. */
+  const foldLargeResult = (content: string): string => {
+    if (content.length <= PAGE_CHAR_LIMIT) return content
+    const { path, pointer } = writeSnapshot([[tr('memory.query.complete_result'), content]])
+    return capInline(`${pointer}\n\n${compactText(content, FOLD_PREVIEW_LIMIT)}`, path)
+  }
+
+  const queryCombined = async (
+    query: string,
+    fields: {
+      category?: string
+      tags?: string[]
+      limit: number
+      bounds?: { t0: Date; t1: Date }
+    },
+    signal?: AbortSignal,
+  ): Promise<string> => {
+    const warnings: string[] = []
+    let longTerm: MemoryRecord[] = []
+    try {
+      longTerm = await memory.search(
+        {
+          query,
+          top_k: fields.limit,
+          ...(fields.category ? { category: fields.category } : {}),
+          ...(fields.tags && fields.tags.length > 0 ? { tags: fields.tags } : {}),
+          ...(fields.bounds
+            ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
+            : {}),
+        },
+        signal,
+      )
+    } catch (err) {
+      warnings.push(tr('memory.query.query_failed', { source: 'long', error: errorText(err) }))
+    }
+
+    let focus = ''
+    if (fields.bounds) {
+      try {
+        focus = await timeWindowFocus(query, fields.bounds.t0, fields.bounds.t1, signal)
+      } catch (err) {
+        warnings.push(tr('memory.query.query_failed', { source: 'time', error: errorText(err) }))
+      }
+    }
+
+    if (longTerm.length === 0 && !focus) {
+      const content = tr('memory.query.combined_none')
+      return warnings.length > 0
+        ? capInline(`${content}\n${warnings.map(hintLine).join('\n')}`, null)
+        : content
+    }
+
+    longTerm = longTerm.slice(0, fields.limit)
+    const compactLines: string[] = []
+    const sections: Section[] = []
+    const label = fields.bounds ? rangeLabel(fields.bounds.t0, fields.bounds.t1) : ''
+
+    if (focus) {
+      compactLines.push(tr('memory.query.focus_title'))
+      compactLines.push(`T1. ${label ? `${label}: ` : ''}${compactText(focus)}`)
+      sections.push([
+        'T1',
+        `${tr('memory.query.focus_title')}\n${label ? `${label}: ` : ''}${focus}`,
+      ])
+    }
+    if (longTerm.length > 0) {
+      compactLines.push(tr('memory.query.long_title'))
+      longTerm.forEach((record, index) => {
+        const tagStr = record.tags.length > 0 ? ` #${record.tags.join(' #')}` : ''
+        compactLines.push(
+          `L${index + 1}. id=${record.id} [${record.category}]${tagStr}${scoreSuffix(record)} ${compactText(record.content)}`,
+        )
+        sections.push([
+          `L${index + 1}`,
+          `${tr('memory.query.long_snapshot_title', { id: `L${index + 1}` })}\nid=${record.id} [${record.category}]${tagStr}\n${record.content}`,
+        ])
+      })
+    }
+    if (warnings.length > 0) {
+      compactLines.push(...warnings.map(hintLine))
+      sections.push(['note', warnings.map(hintLine).join('\n')])
+    }
+
+    const { path, pointer } = writeSnapshot(sections)
+    return capInline(`${pointer}\n\n${compactLines.join('\n')}`, path)
+  }
+
+  /** Recalls a time window from the memory-tree summaries. */
+  const recallTimeRange = (t0: Date, t1: Date): ToolExecuteOutput => {
+    if (!shortTerm) return failure(tr('memory.query.recall_unconfigured'))
+    const label = rangeLabel(t0, t1)
+    const summaries = summariesForRange(t0, t1)
+    if (summaries.length > 0) {
+      return foldLargeResult(
+        `${tr('memory.query.summary_header', { range: label })}\n${summaries.join('\n')}`,
+      )
+    }
+    // The TypeScript runtime has no raw-log fallback for windows without a summary.
+    return tr('memory.query.summary_missing', { range: label })
+  }
+
+  const failure = (content: string): ToolExecuteOutput => ({ content, is_error: true })
+
+  const queryMemoryTool: Tool = {
+    definition: {
+      name: 'query_memory',
+      description: 'Search long-term memories by query text, optional category, and optional tags.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          category: {
+            type: 'string',
+            enum: ['knowledge', 'experience', 'relationship', 'task', 'general'],
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          limit: { type: 'integer', default: 5, minimum: 1, maximum: QUERY_MEMORY_MAX_RESULTS },
+          start: { type: 'string' },
+          end: { type: 'string' },
+        },
+        required: [],
+      },
+    },
+    async execute(args, ctx): Promise<ToolExecuteOutput> {
+      const legacy = LEGACY_QUERY_ARGS.filter(
+        (name) => args[name] !== undefined && args[name] !== null,
+      ).sort()
+      if (legacy.length > 0) {
+        return failure(tr('memory.query.legacy_args', { arguments: legacy.join(', ') }))
+      }
+      const query = strArg(args['query'])
+      const hasQuery = query.length > 0
+      const start = strArg(args['start'])
+      const end = strArg(args['end'])
+      // `top_k` is accepted as an alias of `limit`.
+      const limit = Math.max(
+        1,
+        Math.min(QUERY_MEMORY_MAX_RESULTS, intArg(args['limit'] ?? args['top_k'], 5)),
+      )
+      const category = strArg(args['category']) || undefined
+      const tags = Array.isArray(args['tags'])
+        ? args['tags'].map((tag) => String(tag).trim()).filter(Boolean)
+        : undefined
+
+      if (start || end) {
+        if (!(start && end)) return failure(tr('memory.query.needs_range'))
+        const bounds = parseTimeBounds(start, end)
+        if ('error' in bounds) return failure(bounds.error)
+        if (hasQuery) {
+          return queryCombined(query, { category, tags, limit, bounds }, ctx.signal)
+        }
+        return recallTimeRange(bounds.t0, bounds.t1)
+      }
+      if (hasQuery) {
+        return queryCombined(query, { category, tags, limit }, ctx.signal)
+      }
+      if (category || (tags && tags.length > 0)) {
+        return failure(tr('memory.query.filter_needs_query'))
+      }
+      return failure(tr('memory.query.needs_input'))
+    },
+  }
+
+  const manageMemoryTool: Tool = {
+    definition: {
+      name: 'manage_memory',
+      description:
+        'Manage long-term memory: write new memory, update existing content, associate tags, or delete.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete'] },
+          content: { type: 'string' },
+          memory_id: { type: 'string' },
+          category: {
+            type: 'string',
+            enum: ['knowledge', 'experience', 'relationship', 'task', 'general'],
+          },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          infer: { type: 'boolean' },
+        },
+        required: ['action'],
+      },
+    },
+    async execute(args, ctx): Promise<ToolExecuteOutput> {
+      const action = String(args['action'] ?? '')
+      const tags = Array.isArray(args['tags'])
+        ? args['tags'].map((tag) => String(tag).trim()).filter(Boolean)
+        : []
+      const memoryId = strArg(args['memory_id'])
+
+      if (action === 'write') {
+        const content = typeof args['content'] === 'string' ? args['content'] : ''
+        if (!content.trim()) {
+          return failure(tr('memory.query.write_needs_content'))
+        }
+        const res = await memory.write(content, {
+          category: strArg(args['category']) || 'general',
+          ...(tags.length > 0 ? { tags } : {}),
+          ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
+          signal: ctx.signal,
+        })
+        if (res.status === 'empty') {
+          return tr('memory.manage.not_stored')
+        }
+        // Report every memory the write touched so auto-recall does not repeat it.
+        const touched = [...new Set([...res.ids, ...(res.updatedIds ?? [])])]
+        if (touched.length === 0) return tr('memory.manage.not_stored')
+        return {
+          content: touched.map((id) => tr('memory.query.remembered', { id })).join('\n'),
+          recalled_memory_ids: touched,
+        }
+      }
+      if (action === 'update') {
+        if (!memoryId) return failure(tr('memory.query.update_needs_id'))
+        const content = strArg(args['content'])
+        if (!content) return failure(tr('memory.query.update_needs_content'))
+        const updated = await memory.update(memoryId, content, {
+          ...(tags.length > 0 ? { tags } : {}),
+          ...(strArg(args['category']) ? { category: strArg(args['category']) } : {}),
+          signal: ctx.signal,
+        })
+        if (!updated) return failure(tr('memory.manage.missing', { id: memoryId }))
+        return tr('memory.query.updated', { id: memoryId })
+      }
+      if (action === 'associate') {
+        if (!memoryId) return failure(tr('memory.query.associate_needs_id'))
+        if (tags.length === 0) return failure(tr('memory.query.associate_needs_tags'))
+        const merged = await memory.associateTags(memoryId, tags, ctx.signal)
+        if (!merged) return failure(tr('memory.manage.missing', { id: memoryId }))
+        return tr('memory.query.associated', { tags: merged.join(', '), id: memoryId })
+      }
+      if (action === 'delete') {
+        if (!memoryId) return failure(tr('memory.query.delete_needs_id'))
+        const ok = await memory.delete(memoryId)
+        return ok
+          ? tr('memory.query.deleted', { id: memoryId })
+          : failure(tr('memory.manage.missing', { id: memoryId }))
+      }
+      return failure(tr('tool_result.common.unknown_action', { action }))
+    },
+  }
+
+  return [queryMemoryTool, reportManageMemoryFailures(manageMemoryTool)]
+}

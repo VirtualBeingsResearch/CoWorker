@@ -1,0 +1,43 @@
+{
+  "name": "@coworker/workspace",
+  "private": true,
+  "version": "0.5.0",
+  "type": "module",
+  "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "browser:install": "pnpm --filter @coworker/core exec playwright install",
+    "build": "tsx scripts/build-stamp.ts begin && pnpm -r --workspace-concurrency=1 run build && tsx scripts/build-stamp.ts finish",
+    "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.tests.json",
+    "lint": "eslint .",
+    "format": "prettier --write \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "conformance": "vitest run --config packages/conformance/vitest.config.ts",
+    "conformance:ts": "vitest run --config packages/conformance/vitest.config.ts",
+    "start": "node --enable-source-maps packages/server/dist/cli.js",
+    "check": "pnpm --filter @coworker/server run check",
+    "web:build": "npm --prefix web run build",
+    "version:check": "tsx scripts/check_version.ts",
+    "version:bump": "tsx scripts/bump_version.ts",
+    "changelog:finalize": "tsx scripts/finalize_changelog.ts",
+    "cleanup": "tsx scripts/cleanup.ts",
+    "desktop:configure-updater": "tsx scripts/configure_tauri_updater.ts",
+    "desktop:prepare-release": "tsx scripts/prepare_desktop_release.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.1.1"
+  }
+}

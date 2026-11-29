@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n/admin';
 import { CONFIG_LABELS } from '../configLabels';
 import { configFieldPresentation } from '../configFieldPresentation';
+import { Select } from '../../Select';
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends';
 import type { Json, SettingsPanelProps } from '../types';
 
@@ -198,10 +199,10 @@ function WebSearchField({
     const current = String(value ?? '');
     return <label className="field web-search-choice-field">
       <span>{t(label)}</span>
-      <select value={current} onChange={event => change(fieldKey, event.target.value)}>
-        {!choices.some(choice => choice.value === current) && <option value={current}>{current}</option>}
-        {choices.map(choice => <option key={choice.value || 'default'} value={choice.value}>{t(choice.label)}</option>)}
-      </select>
+      <Select value={current} onChange={next => change(fieldKey, next)} options={[
+        ...(!choices.some(choice => choice.value === current) ? [{ value: current, label: current }] : []),
+        ...choices.map(choice => ({ value: choice.value, label: t(choice.label) })),
+      ]} />
       {presentation.hint && <small>{t(presentation.hint)}</small>}
     </label>;
   }
@@ -423,25 +424,25 @@ export function WebSearchSettingsPanel({
       <div className="web-search-policy-grid">
         <label className="field">
           <span>{t(CONFIG_LABELS['web_search.strategy'])}</span>
-          <select value={strategy} onChange={event => change('strategy', event.target.value)}>
-            {!strategyPresentation.choices?.some(choice => choice.value === strategy) && <option value={strategy}>{strategy}</option>}
-            {strategyPresentation.choices?.map(choice => <option key={choice.value} value={choice.value}>{t(choice.label)}</option>)}
-          </select>
+          <Select value={strategy} onChange={next => change('strategy', next)} options={[
+            ...(!strategyPresentation.choices?.some(choice => choice.value === strategy) ? [{ value: strategy, label: strategy }] : []),
+            ...(strategyPresentation.choices?.map(choice => ({ value: choice.value, label: t(choice.label) })) ?? []),
+          ]} />
           {strategyPresentation.hint && <small>{t(strategyPresentation.hint)}</small>}
         </label>
         <label className="field">
           <span>{t(CONFIG_LABELS['web_search.provider'])}</span>
-          <select value={pinnedProvider} onChange={event => change('provider', event.target.value)}>
-            {!order.includes(pinnedProvider) && <option value={pinnedProvider}>{pinnedProvider}</option>}
-            {order.map(id => {
+          <Select value={pinnedProvider} onChange={next => change('provider', next)} options={[
+            ...(!order.includes(pinnedProvider) ? [{ value: pinnedProvider, label: pinnedProvider }] : []),
+            ...order.flatMap(id => {
               const backend = PROVIDER_BY_ID.get(id);
-              if (!backend) return null;
+              if (!backend) return [];
               const suffix = !disabled.has(id)
                 ? configured.has(id) ? '' : ` · ${t('未配置')}`
                 : ` · ${t('已禁用')}`;
-              return <option key={id} value={id}>{t(backend.label)}{suffix}</option>;
-            })}
-          </select>
+              return [{ value: id, label: `${t(backend.label)}${suffix}` }];
+            }),
+          ]} />
           {providerPresentation.hint && <small>{t(providerPresentation.hint)}</small>}
         </label>
         <label className="field">

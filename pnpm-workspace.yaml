@@ -1,0 +1,13 @@
+packages:
+  - 'packages/*'
+
+# docker-compose.yaml bind-mounts this checkout into a Linux image, so an
+# install on macOS or Windows has to carry the native optional packages of that
+# runtime as well: `sharp` only loads its binary when an image is resized.
+supportedArchitectures:
+  os:
+    - current
+    - linux
+  cpu:
+    - current
+    - x64

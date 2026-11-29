@@ -19,6 +19,8 @@ import {
   validateModelPrices,
 } from './settings/modelPricing';
 import { EditableCombobox } from './EditableCombobox';
+import { Select } from './Select';
+import type { SelectEntry, SelectOption } from './selectMenu';
 import type { Json } from './settings/types';
 import { useSettingsDraft } from './settings/useSettingsDraft';
 import { CONFIG_LABELS } from './settings/configLabels';
@@ -45,6 +47,7 @@ import {
   toAbsoluteIso,
   toLocalDateTimeInput,
 } from '../lib/dateTime';
+import { terminalText } from '../lib/terminalText';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -326,7 +329,10 @@ async function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new ApiError(typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status })), response.status);
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item: Json) => (typeof item === 'string' ? item : String(item?.msg ?? JSON.stringify(item)))).join('；')
+      : typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status }));
+    throw new ApiError(detail, response.status);
   }
   return response.status === 204 ? ({} as T) : response.json();
 }
@@ -421,14 +427,53 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic', openai: 'OpenAI', deepseek: 'DeepSeek',
   qwen: '通义千问', zhipu: '智谱 GLM', minimax: 'MiniMax', 'opencode-go': 'OpenCode Go',
   openai_compatible: '通用 OpenAI 兼容',
+  anthropic_compatible: '通用 Anthropic 兼容',
+  openai_responses_compatible: '通用 OpenAI Responses 兼容',
+  google: 'Google Gemini', openrouter: 'OpenRouter', xai: 'xAI',
+  'moonshotai-cn': 'Moonshot CN (Kimi)', moonshotai: 'Moonshot (Kimi)',
+  groq: 'Groq', mistral: 'Mistral', opencode: 'OpenCode',
 };
+const PROVIDER_CATEGORY_LABELS: Record<string, string> = {
+  featured: '常用供应商', builtin: '更多内置供应商', generic: '通用兼容协议',
+};
+// Older backends do not send provider_types; keep the original flat list for them.
+const FALLBACK_PROVIDER_TYPES: Json[] = ['openai', 'anthropic', 'deepseek', 'qwen', 'zhipu', 'minimax', 'opencode-go', 'openai_compatible'].map(type => ({ type }));
 const THINKING_EFFORT_OPTIONS = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-5-5', openai: 'gpt-6.1-sol', deepseek: 'deepseek-flash',
   qwen: 'qwen3.8-max', zhipu: 'glm-5.3', minimax: 'MiniMax-M3', 'opencode-go': 'deepseek-v4.1-flash',
 };
+// Locale names stay in their own language in both UI locales.
+const LOCALE_OPTIONS: SelectOption[] = [{ value: 'zh-CN', label: '简体中文 (zh-CN)' }, { value: 'en', label: 'English (en)' }];
+const thinkingEffortOptions = (): SelectOption[] => THINKING_EFFORT_OPTIONS.map(level => ({ value: level, label: level || t('Provider 默认') }));
+const providerOptions = (names: string[]): SelectOption[] => names.map(name => ({ value: name, label: name }));
 
-function preferredModelFor(providerType: string, models: string[]) {
+function providerTypeLabel(item: Json) {
+  const type = String(item.type);
+  return t(PROVIDER_LABELS[type] || item.label || type);
+}
+
+function providerTypeSelectEntries(descriptors: Json[], currentValue: string): SelectEntry[] {
+  const known = new Set(descriptors.map((item: Json) => String(item.type)));
+  const option = (item: Json): SelectOption => ({ value: String(item.type), label: providerTypeLabel(item) });
+  const extra: SelectOption[] = currentValue && !known.has(currentValue)
+    ? [{ value: currentValue, label: t(PROVIDER_LABELS[currentValue] || currentValue) }]
+    : [];
+  const categories = Object.keys(PROVIDER_CATEGORY_LABELS);
+  if (!descriptors.some((item: Json) => categories.includes(item.category))) return [...descriptors.map(option), ...extra];
+  const grouped = categories.flatMap(category => {
+    const items = descriptors.filter((item: Json) => item.category === category);
+    return items.length ? [{ label: t(PROVIDER_CATEGORY_LABELS[category]), options: items.map(option) }] : [];
+  });
+  return [
+    ...grouped,
+    ...descriptors.filter((item: Json) => !categories.includes(item.category)).map(option),
+    ...extra,
+  ];
+}
+
+function preferredModelFor(providerType: string, models: string[], explicitDefault = '') {
+  if (explicitDefault && (models.length === 0 || models.includes(explicitDefault))) return explicitDefault;
   const preferred = PROVIDER_DEFAULT_MODELS[providerType];
   return preferred && models.includes(preferred) ? preferred : models[0] || '';
 }
@@ -545,7 +590,8 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
   const [remoteModels, setRemoteModels] = useState<Record<string, string[]>>({});
   const staticModels: string[] = catalogs.find((item: Json) => item.type === providerType)?.models || [];
   const models: string[] = remoteModels[providerType] || staticModels;
-  const preferredModel = preferredModelFor(providerType, models);
+  const providerDefaultModel: string = catalogs.find((item: Json) => item.type === providerType)?.default_model || '';
+  const preferredModel = preferredModelFor(providerType, models, providerDefaultModel);
   const [model, setModel] = useState(preferredModel);
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -597,9 +643,10 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
   };
 
   const changeProvider = (nextProvider: string) => {
-    const nextModels: string[] = remoteModels[nextProvider] || catalogs.find((item: Json) => item.type === nextProvider)?.models || [];
+    const nextMeta = catalogs.find((item: Json) => item.type === nextProvider);
+    const nextModels: string[] = remoteModels[nextProvider] || nextMeta?.models || [];
     setProviderType(nextProvider);
-    setModel(preferredModelFor(nextProvider, nextModels));
+    setModel(preferredModelFor(nextProvider, nextModels, nextMeta?.default_model || ''));
     setCustomModelCapabilities({ tools: false, vision: false, video: false });
     setDiscoveryError('');
   };
@@ -619,7 +666,7 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
       });
       const nextModels: string[] = Array.isArray(result.models) ? result.models.map(String) : [];
       setRemoteModels(current => ({ ...current, [providerType]: nextModels }));
-      if (nextModels.length) setModel(preferredModelFor(providerType, nextModels));
+      if (nextModels.length) setModel(preferredModelFor(providerType, nextModels, providerDefaultModel));
       if (result.error) setDiscoveryError(String(result.error));
     } catch (discoverError) {
       setDiscoveryError(discoverError instanceof Error ? discoverError.message : t('模型目录拉取失败'));
@@ -719,7 +766,7 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
               <section className="bootstrap-section">
                 <header className="bootstrap-section-head"><span className="bootstrap-section-index">01</span><div><h3>{t('模型连接')}</h3><p>{t('选择一个 Provider，填写 API Key；模型目录可以实时拉取。')}</p></div></header>
                 <div className="bootstrap-grid">
-                  <label><span>{t('供应商类型')}</span><select value={providerType} onChange={e => changeProvider(e.target.value)}>{catalogs.map((item: Json) => <option value={item.type} key={item.type}>{t(PROVIDER_LABELS[item.type] || item.type)}</option>)}</select></label>
+                  <label><span>{t('供应商类型')}</span><Select value={providerType} onChange={changeProvider} options={providerTypeSelectEntries(catalogs, providerType)} /></label>
                   <div className="bootstrap-model-field">
                     <label id="bootstrap-model-label" htmlFor="bootstrap-model-input">{t('启动模型')}</label>
                     <EditableCombobox id="bootstrap-model-input" value={model} options={models.map((item: string) => ({ value: item }))} onChange={next => { setModel(next); setCustomModelCapabilities({ tools: false, vision: false, video: false }); }} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('没有匹配的推荐模型；仍可直接使用当前模型 ID。')} toggleLabel={t('展开推荐模型')} />
@@ -745,8 +792,8 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
               <section className="bootstrap-section">
                 <header className="bootstrap-section-head"><span className="bootstrap-section-index">03</span><div><h3>{t('运行偏好')}</h3><p>{t('思考强度、运行语言和启动模式会随本次初始化写入。')}</p></div></header>
                 <div className="bootstrap-grid">
-                  <label><span>{t('主线思考强度')} <em>{t('可选')}</em></span><select value={configuration.llm?.thinking_effort || ''} onChange={e => changeConfiguration('llm', 'thinking_effort', e.target.value)}>{THINKING_EFFORT_OPTIONS.map(level => <option key={level} value={level}>{level || t('Provider 默认')}</option>)}</select></label>
-                  <label><span>{t('运行语言')}</span><select value={configuration.i18n?.locale || 'zh-CN'} onChange={e => changeConfiguration('i18n', 'locale', e.target.value)}><option value="zh-CN">简体中文 (zh-CN)</option><option value="en">English (en)</option></select><small>{t('控制系统 Prompt、工具说明和运行时通知；界面语言用右上角切换')}</small></label>
+                  <label><span>{t('主线思考强度')} <em>{t('可选')}</em></span><Select value={configuration.llm?.thinking_effort || ''} onChange={effort => changeConfiguration('llm', 'thinking_effort', effort)} options={thinkingEffortOptions()} /></label>
+                  <label><span>{t('运行语言')}</span><Select value={configuration.i18n?.locale || 'zh-CN'} onChange={locale => changeConfiguration('i18n', 'locale', locale)} options={LOCALE_OPTIONS} /><small>{t('控制系统 Prompt、工具说明和运行时通知；界面语言用右上角切换')}</small></label>
                 </div>
                 <div className="bootstrap-runtime-defaults">
                   <div className="bootstrap-runtime-default">
@@ -1013,21 +1060,21 @@ function Models() {
   return <div className="page-stack">
     <Panel title="主线模型" note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）。">
       <div className="active-model"><Bot size={28} /><div><span>{t('当前生效模型')}</span><strong>{draft.active.provider}/{draft.active.model}</strong></div></div>
-      <div className="inline-form"><select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={e => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, provider: e.target.value }); }}><option value="">{t('选择 Provider')}</option>{draft.providers.map((p: string) => <option key={p}>{p}</option>)}</select><EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /><div className="inline-form-actions"><button className="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</button><button type="button" className="ghost mini" disabled={refreshingCatalog} onClick={() => void refreshCatalog()}>{t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}</button></div></div>
-      <Field label="主线思考强度" hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射" hot><select value={draft.thinking_effort || ''} onChange={e => set('thinking_effort', e.target.value)}>{THINKING_EFFORT_OPTIONS.map(level => <option key={level} value={level}>{level || t('Provider 默认')}</option>)}</select></Field>
+      <div className="inline-form"><Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} /><EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /><div className="inline-form-actions"><button className="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</button><button type="button" className="ghost mini" disabled={refreshingCatalog} onClick={() => void refreshCatalog()}>{t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}</button></div></div>
+      <Field label="主线思考强度" hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射" hot><Select value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} /></Field>
       {(switchError || selectedCatalog?.error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{switchError || selectedCatalog?.error || catalog.error}</span></div>}
       {actionMessage && <div className="notice success" role="status"><Check size={16} /><span>{actionMessage}</span></div>}
     </Panel>
     <div className="two-col">
       <Panel title="摘要与压缩" note="控制上下文压缩时使用的模型。">
-        <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><select value={draft.summary.provider} onChange={e => set('summary.provider', e.target.value)}><option value="">{t('跟随主线（{{provider}}）', { provider: draft.active.provider })}</option>{draft.providers.map((p: string) => <option key={p}>{p}</option>)}</select></Field><ComboboxField id="summary-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="summary-model-input" value={draft.summary.model} options={summaryModelOptions} onChange={next => set('summary.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label><Field label="思考强度"><select value={draft.summary.thinking_effort || ''} onChange={e => set('summary.thinking_effort', e.target.value)}>{THINKING_EFFORT_OPTIONS.map(level => <option key={level} value={level}>{level || t('Provider 默认')}</option>)}</select></Field></div>
+        <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><Select value={draft.summary.provider} onChange={provider => set('summary.provider', provider)} options={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="summary-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="summary-model-input" value={draft.summary.model} options={summaryModelOptions} onChange={next => set('summary.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label><Field label="思考强度"><Select value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} /></Field></div>
       </Panel>
       <Panel title="视觉理解" note="为纯文本主模型提供图片分析能力。">
-        <div className="field-grid"><Field label="Provider" hint="留空时关闭视觉分析"><select value={draft.vision.provider} onChange={e => set('vision.provider', e.target.value)}><option value="">{t('关闭')}</option>{draft.providers.map((p: string) => <option key={p}>{p}</option>)}</select></Field><ComboboxField id="vision-model-input" label="模型" hint="视觉分析使用该模型"><EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.vision.thinking} onChange={e => set('vision.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label><Field label="思考强度"><select value={draft.vision.thinking_effort || ''} onChange={e => set('vision.thinking_effort', e.target.value)}>{THINKING_EFFORT_OPTIONS.map(level => <option key={level} value={level}>{level || t('Provider 默认')}</option>)}</select></Field></div>
+        <div className="field-grid"><Field label="Provider" hint="留空时关闭视觉分析"><Select value={draft.vision.provider} onChange={provider => set('vision.provider', provider)} options={[{ value: '', label: t('关闭') }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="vision-model-input" label="模型" hint="视觉分析使用该模型"><EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.vision.thinking} onChange={e => set('vision.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label><Field label="思考强度"><Select value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} /></Field></div>
       </Panel>
     </div>
     <Panel title="记忆 LLM（mem0 抽取）" note="控制记忆提取/去重推断使用的模型；留空跟随主线，修改后立即生效。">
-      <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><select value={draft.mem0.provider} onChange={e => set('mem0.provider', e.target.value)}><option value="">{t('跟随主线（{{provider}}）', { provider: draft.active.provider })}</option>{draft.providers.map((p: string) => <option key={p}>{p}</option>)}</select></Field><ComboboxField id="mem0-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label></div>
+      <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><Select value={draft.mem0.provider} onChange={provider => set('mem0.provider', provider)} options={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="mem0-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><label className="switch"><input type="checkbox" checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)} /><i /><span>{t('启用 Thinking')}</span></label></div>
     </Panel>
     <Panel title="失败降级链" note="每行填写 provider 或 provider/model，按从上到下的顺序依次接管。">
       <LineNumberTextarea className="code-area short" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { setActionMessage(''); setFallbackText(e.target.value); setDraft({ ...draft, fallbacks: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) }); }} />
@@ -1248,11 +1295,11 @@ function ConfigurationField({ path, value, change, secretInputs, setSecretInputs
     }
     window.setTimeout(() => setCopyTokenState('idle'), 1600);
   };
-  if (presentation.editor === 'locale') return <Field label={label} hint={presentation.hint} hot={hot}><select value={String(value)} onChange={event => change(event.target.value)}><option value="zh-CN">简体中文 (zh-CN)</option><option value="en">English (en)</option></select></Field>;
+  if (presentation.editor === 'locale') return <Field label={label} hint={presentation.hint} hot={hot}><Select value={String(value)} onChange={change} options={LOCALE_OPTIONS} /></Field>;
   if (presentation.editor === 'choice') {
     const choices = presentation.choices || [];
     const current = String(value ?? '');
-    return <Field label={label} hint={presentation.hint} hot={hot}><select value={current} onChange={event => change(event.target.value)}>{!choices.some(choice => choice.value === current) && <option value={current}>{current}</option>}{choices.map(choice => <option key={choice.value || 'default'} value={choice.value}>{t(choice.label)}</option>)}</select></Field>;
+    return <Field label={label} hint={presentation.hint} hot={hot}><Select value={current} onChange={change} options={[...(!choices.some(choice => choice.value === current) ? [{ value: current, label: current }] : []), ...choices.map(choice => ({ value: choice.value, label: t(choice.label) }))]} /></Field>;
   }
   if (presentation.editor === 'fallback-list' || presentation.editor === 'cors-list' || presentation.editor === 'participant-list') return <Fragment>
     {presentation.editor === 'participant-list' && <div className="config-section-heading"><div><b>{t('泡泡接管提示')}</b><small>{t('控制哪些对话能看到泡泡接手、代答和归还；修改后需要安全重启。')}</small></div></div>}
@@ -1315,7 +1362,7 @@ const GROUP_LABELS: Record<string, string> = { llm: '模型与 Provider', i18n: 
 const HIDDEN_CONFIG = new Set(['admin.token', 'desktop_updates.admin_token', 'agent.system_prompt_template', 'agent.paused', 'api.communication_tokens']);
 const SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
   IDENTITY: '姓名、位置与人格身份',
-  ENVIRONMENT: '操作系统、Python、目录与时区',
+  ENVIRONMENT: '操作系统、Node.js 运行时、目录与时区',
   INSTINCTS: '内置本能与新生指引',
   GUIDELINES: '通用行为与记忆指引',
   LANGUAGE_POLICY: '参与者回复语言策略',
@@ -1558,7 +1605,7 @@ function DesktopUpdateSettings({ value, change, secretInputs, setSecretInputs, s
   return <div className="desktop-update-settings">
     <section className={'desktop-sync-overview ' + (active ? activeConfigured ? 'ready' : 'warning' : 'disabled')}>
       <div className="desktop-sync-overview-copy"><RefreshCw size={22} /><div><span>{t('上游同步')}</span><h3>{active ? activeConfigured ? t('当前上游已就绪') : t('当前上游未配置完整') : t('上游同步已关闭')}</h3><p>{activeSource ? <><b>{activeSource.name || sourceProviderLabel(activeSource)}</b>{' · '}{sourceProviderLabel(activeSource)}{sourceTarget(activeSource) ? ` · ${sourceTarget(activeSource)}` : ''}</> : t('选择一个来源作为当前上游后，定时同步和立即同步才会运行。')}</p></div></div>
-      <Field label="当前上游" hint="切换后保存即可立即应用，不需要重启"><select value={active || ''} onChange={event => setActive(event.target.value)}><option value="">{t('关闭上游同步')}</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name || sourceProviderLabel(source)}</option>)}</select></Field>
+      <Field label="当前上游" hint="切换后保存即可立即应用，不需要重启"><Select value={active || ''} onChange={setActive} options={[{ value: '', label: t('关闭上游同步') }, ...sources.map(source => ({ value: source.id, label: source.name || sourceProviderLabel(source) }))]} /></Field>
     </section>
     {validationError && <div className="notice error"><TriangleAlert size={15} /><span>{validationError}</span></div>}
     <div className="desktop-source-toolbar"><div><b>{t('上游来源')}</b><small>{t('可以保存多个同类型来源，但同一时间只有当前上游会运行。')}</small></div><div><button type="button" className="ghost mini" onClick={() => addSource('github')}><Plus size={14} />{t('添加 GitHub 来源')}</button><button type="button" className="ghost mini" onClick={() => addSource('coworker')}><Plus size={14} />{t('添加 Coworker 来源')}</button></div></div>
@@ -1575,7 +1622,7 @@ function DesktopUpdateSettings({ value, change, secretInputs, setSecretInputs, s
         <div className="desktop-source-form">
           <div className="desktop-form-row two">
             <Field label="来源名称"><input value={selectedSource.name || ''} onChange={event => patchSource(selectedSource.id, { name: event.target.value })} /></Field>
-            <Field label="Provider 类型" hint="切换类型会清空此来源的地址字段，并需要重新确认访问 Token"><select value={selectedSource.type} onChange={event => { const type = event.target.value as 'github' | 'coworker'; if (type !== selectedSource.type && !confirm(t('切换来源类型会清空当前地址字段和未保存 Token，继续吗？'))) return; patchSource(selectedSource.id, type === 'github' ? { type, api_base_url: 'https://api.github.com', repository: '', base_url: undefined, token: '' } : { type, base_url: '', api_base_url: undefined, repository: undefined, include_drafts: undefined, token: '' }); setSecretInputs({ ...secretInputs, [sourceSecretPath(selectedSource.id)]: '' }); }}><option value="github">GitHub Releases</option><option value="coworker">Coworker Feed</option></select></Field>
+            <Field label="Provider 类型" hint="切换类型会清空此来源的地址字段，并需要重新确认访问 Token"><Select value={selectedSource.type} onChange={value => { const type = value as 'github' | 'coworker'; if (type !== selectedSource.type && !confirm(t('切换来源类型会清空当前地址字段和未保存 Token，继续吗？'))) return; patchSource(selectedSource.id, type === 'github' ? { type, api_base_url: 'https://api.github.com', repository: '', base_url: undefined, token: '' } : { type, base_url: '', api_base_url: undefined, repository: undefined, include_drafts: undefined, token: '' }); setSecretInputs({ ...secretInputs, [sourceSecretPath(selectedSource.id)]: '' }); }} options={[{ value: 'github', label: 'GitHub Releases' }, { value: 'coworker', label: 'Coworker Feed' }]} /></Field>
           </div>
           <div className="desktop-form-row two">
             {selectedSource.type === 'github' ? <><Field label="GitHub API Base URL"><input value={selectedSource.api_base_url || ''} onChange={event => patchSource(selectedSource.id, { api_base_url: event.target.value })} placeholder="https://api.github.com" /></Field><Field label="上游仓库（owner/repo）"><input value={selectedSource.repository || ''} onChange={event => patchSource(selectedSource.id, { repository: event.target.value })} placeholder="owner/repo" /></Field></> : <Field label="Coworker Base URL" hint="会读取该实例的 published release feed"><input value={selectedSource.base_url || ''} onChange={event => patchSource(selectedSource.id, { base_url: event.target.value })} placeholder="https://coworker.example.com" /></Field>}
@@ -1591,7 +1638,7 @@ function DesktopUpdateSettings({ value, change, secretInputs, setSecretInputs, s
     </div> : <div className="provider-empty desktop-source-empty">{t('还没有上游来源。添加 GitHub 或 Coworker 来源后，在上方选择一个作为当前上游。')}</div>}
     <section className="desktop-global-settings">
       <div className="config-section-heading"><div><b>{t('全局同步设置')}</b><small>{t('这些限制和周期作用于当前活跃来源。')}</small></div></div>
-      <div className="config-fields"><Field label="检测间隔"><div className="unit-field"><input type="number" min="1" value={intervalAmount} onChange={event => setInterval(Number(event.target.value))} /><select value={intervalUnit} onChange={event => { const unit = event.target.value as DesktopUnit; setIntervalUnit(unit); setInterval(intervalAmount, unit); }}>{INTERVAL_UNITS.map(unit => <option value={unit.value} key={unit.value}>{t(unit.label)}</option>)}</select></div></Field><label className="switch config-switch"><input type="checkbox" checked={value.sync_on_start !== false} onChange={event => change('sync_on_start', event.target.checked)} /><i /><span>{t('服务启动时立即检测')}</span></label><Field label="单个制品大小上限"><div className="unit-field"><input type="number" min="1" value={assetAmount} onChange={event => setLimit('sync_max_asset_bytes', Number(event.target.value), assetUnit)} /><select value={assetUnit} onChange={event => { const unit = event.target.value as ByteUnit; setAssetUnit(unit); setLimit('sync_max_asset_bytes', assetAmount, unit); }}>{BYTE_UNITS.map(unit => <option value={unit.value} key={unit.value}>{unit.value}</option>)}</select></div><small>{formatBytes(value.sync_max_asset_bytes || 0)}</small></Field><Field label="单次同步总量上限"><div className="unit-field"><input type="number" min="1" value={runAmount} onChange={event => setLimit('sync_max_run_bytes', Number(event.target.value), runUnit)} /><select value={runUnit} onChange={event => { const unit = event.target.value as ByteUnit; setRunUnit(unit); setLimit('sync_max_run_bytes', runAmount, unit); }}>{BYTE_UNITS.map(unit => <option value={unit.value} key={unit.value}>{unit.value}</option>)}</select></div><small>{formatBytes(value.sync_max_run_bytes || 0)}</small></Field><Field label="下游同步 Feed Token" hint={feedStatus?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: feedStatus.last4 || '' }) : t('当前 feed 已关闭')}><input type="password" value={secretInputs['desktop_updates.feed_token'] || ''} onChange={event => setSecretInputs({ ...secretInputs, 'desktop_updates.feed_token': event.target.value })} placeholder={feedStatus?.configured ? t('留空保留，输入新值则替换') : t('设置后允许其他 Coworker 实例同步本实例已发布版本')} /></Field></div>
+      <div className="config-fields"><Field label="检测间隔"><div className="unit-field"><input type="number" min="1" value={intervalAmount} onChange={event => setInterval(Number(event.target.value))} /><Select value={intervalUnit} onChange={value => { const unit = value as DesktopUnit; setIntervalUnit(unit); setInterval(intervalAmount, unit); }} options={INTERVAL_UNITS.map(unit => ({ value: unit.value, label: t(unit.label) }))} /></div></Field><label className="switch config-switch"><input type="checkbox" checked={value.sync_on_start !== false} onChange={event => change('sync_on_start', event.target.checked)} /><i /><span>{t('服务启动时立即检测')}</span></label><Field label="单个制品大小上限"><div className="unit-field"><input type="number" min="1" value={assetAmount} onChange={event => setLimit('sync_max_asset_bytes', Number(event.target.value), assetUnit)} /><Select value={assetUnit} onChange={value => { const unit = value as ByteUnit; setAssetUnit(unit); setLimit('sync_max_asset_bytes', assetAmount, unit); }} options={BYTE_UNITS.map(unit => ({ value: unit.value, label: unit.value }))} /></div><small>{formatBytes(value.sync_max_asset_bytes || 0)}</small></Field><Field label="单次同步总量上限"><div className="unit-field"><input type="number" min="1" value={runAmount} onChange={event => setLimit('sync_max_run_bytes', Number(event.target.value), runUnit)} /><Select value={runUnit} onChange={value => { const unit = value as ByteUnit; setRunUnit(unit); setLimit('sync_max_run_bytes', runAmount, unit); }} options={BYTE_UNITS.map(unit => ({ value: unit.value, label: unit.value }))} /></div><small>{formatBytes(value.sync_max_run_bytes || 0)}</small></Field><Field label="下游同步 Feed Token" hint={feedStatus?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: feedStatus.last4 || '' }) : t('当前 feed 已关闭')}><input type="password" value={secretInputs['desktop_updates.feed_token'] || ''} onChange={event => setSecretInputs({ ...secretInputs, 'desktop_updates.feed_token': event.target.value })} placeholder={feedStatus?.configured ? t('留空保留，输入新值则替换') : t('设置后允许其他 Coworker 实例同步本实例已发布版本')} /></Field></div>
     </section>
   </div>;
 }
@@ -1635,6 +1682,7 @@ function Settings() {
   }, [data, draft, group]);
   if (!data || !draft) return <Loading error={error} />;
   const effectiveProviders = data.effective_providers || [];
+  const providerTypes: Json[] = Array.isArray(data.provider_types) && data.provider_types.length ? data.provider_types : FALLBACK_PROVIDER_TYPES;
   const externalProviders = effectiveProviders.filter((provider: Json) => !provider.managed);
   const providerNames = Array.from(new Set([
     ...effectiveProviders,
@@ -1680,19 +1728,20 @@ function Settings() {
           {value.length ? value.map((provider: Json, index: number) => {
             const secretPath = `llm.managed_providers.${index}.api_key`;
             const status = data.secret_status[secretPath];
+            const selectedType = providerTypes.find((item: Json) => item.type === (provider.type || 'openai'));
             return <article className="provider-row" key={index}>
               <Field label="连接名称" hint="在模型编排中引用的名称"><input value={provider.name || ''} onChange={e => changeProvider(index, 'name', e.target.value)} placeholder={t('例如 openai-work')} /></Field>
-              <Field label="接口协议"><select value={provider.type || 'openai'} onChange={e => changeProvider(index, 'type', e.target.value)}>{['openai', 'anthropic', 'deepseek', 'qwen', 'zhipu', 'minimax', 'opencode-go', 'openai_compatible'].map(type => <option key={type} value={type}>{t(PROVIDER_LABELS[type] || type)}</option>)}</select></Field>
-              <Field label="服务地址（Base URL）"><input value={provider.base_url || ''} onChange={e => changeProvider(index, 'base_url', e.target.value)} placeholder={t('留空使用协议默认地址')} /></Field>
-              <Field label="默认模型" hint="调用未指定模型时使用"><input value={provider.default_model || ''} onChange={e => changeProvider(index, 'default_model', e.target.value)} placeholder={t('可留空')} /></Field>
+              <Field label="接口协议" hint={selectedType?.apis?.length ? t('支持协议：{{apis}}', { apis: selectedType.apis.join(' / ') }) : undefined}><Select value={provider.type || 'openai'} onChange={type => changeProvider(index, 'type', type)} options={providerTypeSelectEntries(providerTypes, provider.type || 'openai')} /></Field>
+              <Field label="服务地址（Base URL）"><input value={provider.base_url || ''} onChange={e => changeProvider(index, 'base_url', e.target.value)} placeholder={selectedType?.default_base_url || t('留空使用协议默认地址')} /></Field>
+              <Field label="默认模型" hint="调用未指定模型时使用"><input value={provider.default_model || ''} onChange={e => changeProvider(index, 'default_model', e.target.value)} placeholder={selectedType?.default_model || t('可留空')} /></Field>
               <Field label="API Key" hint={status?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' }) : t('当前未配置')}><input type="password" value={secretInputs[secretPath] || ''} onChange={e => setSecretInputs({ ...secretInputs, [secretPath]: e.target.value })} placeholder={status?.configured ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' }) : t('输入 API Key')} /></Field>
               <ProviderModelCapabilityEditor value={Array.isArray(provider.model_capabilities) ? provider.model_capabilities : []} onChange={next => changeProvider(index, 'model_capabilities', next)} />
               <button className="danger-icon provider-remove" title={t('移除 Provider')} onClick={() => { change('managed_providers', value.filter((_: unknown, i: number) => i !== index)); setSecretInputs(current => Object.fromEntries(Object.entries(current).filter(([path]) => !path.startsWith('llm.managed_providers.')))); }}><Trash2 size={15} /></button>
             </article>;
           }) : <div className="provider-empty">{t('还没有可用的 Provider 连接。点击“添加连接”配置模型服务。')}</div>}
         </div>;
-        if (group === 'llm' && key.endsWith('thinking_effort')) return <Field key={key} label={CONFIG_LABELS[path] || humanize(key)} hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射"><select value={String(value || '')} onChange={e => change(key, e.target.value)}>{THINKING_EFFORT_OPTIONS.map(level => <option key={level} value={level}>{level || t('Provider 默认')}</option>)}</select></Field>;
-        if (path === 'llm.default_provider') return <Field key={key} label={CONFIG_LABELS[path]} hint="Coworker 启动后首先使用的连接"><select value={String(value)} onChange={e => change(key, e.target.value)}>{!providerNames.includes(String(value)) && <option value={String(value)}>{String(value)}</option>}{providerNames.map((name: string) => <option key={name}>{name}</option>)}</select></Field>;
+        if (group === 'llm' && key.endsWith('thinking_effort')) return <Field key={key} label={CONFIG_LABELS[path] || humanize(key)} hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射"><Select value={String(value || '')} onChange={effort => change(key, effort)} options={thinkingEffortOptions()} /></Field>;
+        if (path === 'llm.default_provider') return <Field key={key} label={CONFIG_LABELS[path]} hint="Coworker 启动后首先使用的连接"><Select value={String(value)} onChange={name => change(key, name)} options={[...(!providerNames.includes(String(value)) ? [{ value: String(value), label: String(value) }] : []), ...providerOptions(providerNames)]} /></Field>;
         return <ConfigurationField key={key} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} setJsonValidity={setJsonValidity} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
       })}{group === 'api' && <ExtraCommunicationTokens tokens={(draft.api?.communication_tokens && typeof draft.api.communication_tokens === 'object' && !Array.isArray(draft.api.communication_tokens)) ? draft.api.communication_tokens : {}} change={next => change('communication_tokens', next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} hot={isHot('api.communication_tokens')} />}</div></>}
       {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
@@ -1704,6 +1753,12 @@ function Settings() {
 function humanize(text: string) { return text.replace(/_/g, ' ').replace(/\b\w/g, (m: string) => m.toUpperCase()); }
 
 const TASK_STATUS: Record<string, string> = { pending: '待处理', in_progress: '进行中', completed: '已完成' };
+const taskStatusOptions = (): SelectOption[] => Object.entries(TASK_STATUS).map(([value, label]) => ({ value, label: t(label) }));
+const HISTORY_LOG_EVENT_TYPES = [
+  'message_in', 'thinking_start', 'llm_response', 'tool_call', 'tool_result', 'system_prompt',
+  'summary_llm_response', 'vision_llm_response', 'mem0_llm_response', 'memory_compression',
+  'subconscious_spawned', 'subconscious_done',
+];
 
 function timeFromNow(value: string) {
   const parsed = timestampMillis(value);
@@ -2030,8 +2085,8 @@ function Tasks() {
   return <Panel title="任务板" note="任务说明与执行细节会和 Coworker 的 task 工具实时共享。">
     <div className="task-compose"><input aria-label={t('任务描述')} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.description.trim()) void create(); }} placeholder={t('要完成什么？')} /><textarea aria-label={t('执行细节')} value={draft.details} onChange={event => setDraft({ ...draft, details: event.target.value })} placeholder={t('补充执行细节（可选）')} /><button className="primary" disabled={!draft.description.trim()} onClick={() => void create()}><Plus size={15} />{t('添加任务')}</button></div>
     <div className="list-toolbar"><div className="task-filters">{filters.map(([id, label]) => <button key={id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><button className="icon-btn" onClick={() => void reload()} title={t('刷新任务')} aria-label={t('刷新任务')}><RefreshCw size={15} /></button></div>
-    <div className="record-list">{visible.length ? visible.map((task: Json) => <article className={'record task-record ' + task.status} key={task.id}><div className="record-main"><span className={'status-pill ' + task.status}>{t(TASK_STATUS[task.status] || task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at) })}{' · '}{task.id}</small></div><div className="row-actions"><select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async event => { await api('/api/admin/tasks/' + task.id, { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status: event.target.value }) }); await reload(); }}>{Object.entries(TASK_STATUS).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}</select><button className="icon-btn" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button><button className="danger-icon" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api('/api/admin/tasks/' + task.id, { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button></div></article>) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}</div>
-    {editing && <div className="modal-layer"><div className="confirm-modal task-modal"><ListTodo size={24} /><h3>{t('编辑任务')}</h3><Field label="任务描述"><input autoFocus value={editing.description} onChange={event => setEditing({ ...editing, description: event.target.value })} /></Field><Field label="执行细节"><textarea value={editing.details || ''} onChange={event => setEditing({ ...editing, details: event.target.value })} placeholder={t('记录计划、进度或下一步')} /></Field><Field label="状态"><select value={editing.status} onChange={event => setEditing({ ...editing, status: event.target.value })}>{Object.entries(TASK_STATUS).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}</select></Field><div className="panel-actions"><button className="ghost" onClick={() => setEditing(null)}>{t('取消')}</button><button className="primary" disabled={!editing.description.trim()} onClick={() => void saveEdit()}><Check size={15} />{t('保存任务')}</button></div></div></div>}
+    <div className="record-list">{visible.length ? visible.map((task: Json) => <article className={'record task-record ' + task.status} key={task.id}><div className="record-main"><span className={'status-pill ' + task.status}>{t(TASK_STATUS[task.status] || task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at) })}{' · '}{task.id}</small></div><div className="row-actions"><Select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async status => { await api('/api/admin/tasks/' + task.id, { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status }) }); await reload(); }} options={taskStatusOptions()} /><button className="icon-btn" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button><button className="danger-icon" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api('/api/admin/tasks/' + task.id, { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button></div></article>) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}</div>
+    {editing && <div className="modal-layer"><div className="confirm-modal task-modal"><ListTodo size={24} /><h3>{t('编辑任务')}</h3><Field label="任务描述"><input autoFocus value={editing.description} onChange={event => setEditing({ ...editing, description: event.target.value })} /></Field><Field label="执行细节"><textarea value={editing.details || ''} onChange={event => setEditing({ ...editing, details: event.target.value })} placeholder={t('记录计划、进度或下一步')} /></Field><Field label="状态"><Select value={editing.status} onChange={status => setEditing({ ...editing, status })} options={taskStatusOptions()} /></Field><div className="panel-actions"><button className="ghost" onClick={() => setEditing(null)}>{t('取消')}</button><button className="primary" disabled={!editing.description.trim()} onClick={() => void saveEdit()}><Check size={15} />{t('保存任务')}</button></div></div></div>}
   </Panel>;
 }
 
@@ -2236,7 +2291,7 @@ function Alarms() {
     ? t('正在守候 {{count}} 个提醒，最近一个 {{time}}', { count: alarms.length, time: timeFromNow(alarms[0].trigger_at) })
     : t('当前没有待触发提醒');
   return <Panel title="闹钟与守候" note="时间按本地时区输入；到点后提醒会进入 Coworker 的 inbox。">
-    <div className="alarm-compose"><Field label="提醒时间"><input type="datetime-local" value={draft.trigger_at} min={toLocalDateTimeInput(new Date(), 'minute')} onChange={event => setDraft({ ...draft, trigger_at: event.target.value })} /></Field><Field label="重复"><select value={draft.repeat_seconds} onChange={event => setDraft({ ...draft, repeat_seconds: event.target.value })}><option value="">{t('仅一次')}</option><option value="3600">{t('每小时')}</option><option value="86400">{t('每天')}</option><option value="604800">{t('每周')}</option></select></Field><Field label="提醒内容"><input value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.trigger_at && draft.message.trim()) void create(); }} placeholder={t('到点要提醒什么？')} /></Field><button className="primary" disabled={!draft.trigger_at || !draft.message.trim()} onClick={() => void create()}><AlarmClock size={15} />{t('设定闹钟')}</button></div>
+    <div className="alarm-compose"><Field label="提醒时间"><input type="datetime-local" value={draft.trigger_at} min={toLocalDateTimeInput(new Date(), 'minute')} onChange={event => setDraft({ ...draft, trigger_at: event.target.value })} /></Field><Field label="重复"><Select value={draft.repeat_seconds} onChange={repeat => setDraft({ ...draft, repeat_seconds: repeat })} options={[{ value: '', label: t('仅一次') }, { value: '3600', label: t('每小时') }, { value: '86400', label: t('每天') }, { value: '604800', label: t('每周') }]} /></Field><Field label="提醒内容"><input value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.trigger_at && draft.message.trim()) void create(); }} placeholder={t('到点要提醒什么？')} /></Field><button className="primary" disabled={!draft.trigger_at || !draft.message.trim()} onClick={() => void create()}><AlarmClock size={15} />{t('设定闹钟')}</button></div>
     <div className="alarm-summary"><Clock3 size={16} /><span>{summary}</span><button className="icon-btn" onClick={() => void reload()} title={t('刷新闹钟')} aria-label={t('刷新闹钟')}><RefreshCw size={14} /></button></div>
     <div className="record-list alarm-list">{alarms.length ? alarms.map((alarm: Json) => <article className="record alarm-record" key={alarm.id}><div className="alarm-time"><strong>{formatDate(alarm.trigger_at, [], { month: 'short', day: 'numeric' })}</strong><b>{formatTime(alarm.trigger_at, [], { hour: '2-digit', minute: '2-digit' })}</b></div><div className="record-main"><span className="alarm-due">{timeFromNow(alarm.trigger_at)}</span><b>{alarm.message}</b><small>{repeatLabel(alarm.repeat_seconds)}{' · '}{alarm.id}</small></div><button className="danger-icon" title={t('取消闹钟')} aria-label={t('取消闹钟“{{message}}”', { message: alarm.message })} onClick={async () => { if (confirm(t('取消闹钟“{{message}}”？', { message: alarm.message }))) { await api('/api/admin/alarms/' + alarm.id, { method: 'DELETE' }); await reload(); } }}><X size={15} /></button></article>) : <Empty text="还没有闹钟，设定一个需要按时记起的提醒。" />}</div>
   </Panel>;
@@ -2605,17 +2660,13 @@ function Logs() {
     title="生命全史日志"
     note="时间与序列范围都包含端点，结果从范围内最新记录开始分页；时间范围最多 24 小时。"
     action={<form className="log-filters history-log-filters" onSubmit={event => { event.preventDefault(); applyHistoryFilters(); }}>
-      <select aria-label={t('筛选事件类型')} value={type} onChange={event => {
-        const selectedType = event.target.value;
+      <Select aria-label={t('筛选事件类型')} value={type} onChange={selectedType => {
         setType(selectedType);
         const url = new URL(window.location.href);
         if (selectedType) url.searchParams.set('log_type', selectedType);
         else url.searchParams.delete('log_type');
         window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-      }}>
-        <option value="">{t('全部事件')}</option>
-        <option>message_in</option><option>thinking_start</option><option>llm_response</option><option>tool_call</option><option>tool_result</option><option>system_prompt</option><option>summary_llm_response</option><option>vision_llm_response</option><option>mem0_llm_response</option><option>memory_compression</option><option>subconscious_spawned</option><option>subconscious_done</option>
-      </select>
+      }} options={[{ value: '', label: t('全部事件') }, ...HISTORY_LOG_EVENT_TYPES.map(eventType => ({ value: eventType, label: eventType }))]} />
       <input aria-label={t('过滤日志内容')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('过滤内容')} />
       <div className="history-time-range" aria-label={t('日志时间范围')}>
         <label><span>{t('开始')}</span><div className="history-editable-time"><input aria-label={t('日志开始时间')} title={t('可直接粘贴日志时间')} type="text" inputMode="numeric" autoComplete="off" placeholder="YYYY-MM-DD HH:mm:ss" value={timeStartDraft} onPaste={pasteTime('start')} onChange={event => { setTimeStartDraft(event.target.value); setTimeError(''); }} /><CalendarDays size={13} aria-hidden="true" /><input className="history-native-time-picker" aria-label={t('选择日志开始时间')} lang={dateLocale} type="datetime-local" step="any" value={startPickerValue} onChange={event => { setTimeStartDraft(editableLogTimeValue(event.target.value)); setTimeError(''); }} /></div></label>
@@ -2645,7 +2696,8 @@ function Logs() {
       const rowDetail = details[seq];
       const rowDetailError = rowDetailErrors[seq];
       const meta = Object.entries(event.meta || {}).map(([key, value]) => key + ': ' + value).join(' · ');
-      return <article ref={anchored ? anchorRef : undefined} key={String(event.seq) + '-' + event.type} className={[anchored ? 'context-anchor' : '', anchored || rowOpen ? 'open' : ''].filter(Boolean).join(' ')}><time title={String(event.ts || '')}>{formatDateTime(event.ts, dateLocale)}</time><span className={'event-type ' + event.type}>{event.type}</span><div className="interaction-row-copy"><code title={event.preview}>{event.preview}</code>{meta && <small>{meta}</small>}{event.bubble && <a className="bubble-log-link" href={bubbleHref(event.bubble)}><Orbit size={12} />{t('查看 Bubble {{id}}', { id: event.bubble.bubble_id || event.bubble.id })}<ExternalLink size={11} /></a>}</div>{anchored ? <span className="context-anchor-label">{t('当前日志')}</span> : Number.isInteger(seq) && <div className="interaction-row-actions"><button className="ghost mini interaction-detail-toggle" onClick={() => void toggleDetail(seq)}>{t(rowOpen ? '收起' : '详情')}</button>{filteredResults && <button className="ghost mini interaction-context-toggle" onClick={() => openContext(seq)}>{t('查看上下文')}</button>}</div>}{anchored && <div className="interaction-detail">{detailError ? <p className="notice error">{detailError}</p> : contextDetail ? <><pre>{JSON.stringify(contextDetail.entry, null, 2)}</pre>{contextDetail.truncated && <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>}</> : <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>}</div>}{!anchored && rowOpen && <div className="interaction-detail">{rowDetailError ? <p className="notice error">{rowDetailError}</p> : rowDetail ? <><pre>{JSON.stringify(rowDetail.entry, null, 2)}</pre>{rowDetail.truncated && <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>}</> : <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>}</div>}</article>;
+      const preview = terminalText(String(event.preview ?? ''));
+      return <article ref={anchored ? anchorRef : undefined} key={String(event.seq) + '-' + event.type} className={[anchored ? 'context-anchor' : '', anchored || rowOpen ? 'open' : ''].filter(Boolean).join(' ')}><time title={String(event.ts || '')}>{formatDateTime(event.ts, dateLocale)}</time><span className={'event-type ' + event.type}>{event.type}</span><div className="interaction-row-copy"><code title={preview}>{preview}</code>{meta && <small>{meta}</small>}{event.bubble && <a className="bubble-log-link" href={bubbleHref(event.bubble)}><Orbit size={12} />{t('查看 Bubble {{id}}', { id: event.bubble.bubble_id || event.bubble.id })}<ExternalLink size={11} /></a>}</div>{anchored ? <span className="context-anchor-label">{t('当前日志')}</span> : Number.isInteger(seq) && <div className="interaction-row-actions"><button className="ghost mini interaction-detail-toggle" onClick={() => void toggleDetail(seq)}>{t(rowOpen ? '收起' : '详情')}</button>{filteredResults && <button className="ghost mini interaction-context-toggle" onClick={() => openContext(seq)}>{t('查看上下文')}</button>}</div>}{anchored && <div className="interaction-detail">{detailError ? <p className="notice error">{detailError}</p> : contextDetail ? <><pre>{JSON.stringify(contextDetail.entry, null, 2)}</pre>{contextDetail.truncated && <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>}</> : <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>}</div>}{!anchored && rowOpen && <div className="interaction-detail">{rowDetailError ? <p className="notice error">{rowDetailError}</p> : rowDetail ? <><pre>{JSON.stringify(rowDetail.entry, null, 2)}</pre>{rowDetail.truncated && <small>{t('为了保持页面流畅，这条超长记录已在详情中截断。')}</small>}</> : <div className="bubble-history-loading">{t('正在读取日志详情…')}</div>}</div>}</article>;
     }) : <div className="history-empty"><Empty text={emptyHistoryText} /></div>}</div>}
   </Panel>;
 }
@@ -3153,7 +3205,7 @@ function PeopleView() {
             <details className="person-maintenance">
               <summary><SlidersHorizontal size={15} /><span><b>{t('整理人物资料')}</b><small>{t('合并重复人物或删除当前人物')}</small></span><ChevronRight size={14} /></summary>
               <div>
-                {others.length > 0 && <section><label>{t('把重复人物并入当前人物')}</label><div><select className="person-merge-select" value={mergeTargetId} onChange={event => setMergeTargetId(event.target.value)}><option value="">{t('选择要并入的人物…')}</option>{others.map(other => <option key={other.person_id} value={other.person_id}>{personName(other)}</option>)}</select><button className="ghost" disabled={busy || !mergeTargetId} onClick={() => void merge(selectedPerson)}>{t('合并资料')}</button></div><small>{t('当前 person_id 会保留，另一个人物的地址和备注会合并进来。')}</small></section>}
+                {others.length > 0 && <section><label>{t('把重复人物并入当前人物')}</label><div><Select className="person-merge-select" aria-label={t('把重复人物并入当前人物')} value={mergeTargetId} onChange={setMergeTargetId} options={[{ value: '', label: t('选择要并入的人物…') }, ...others.map(other => ({ value: other.person_id, label: personName(other) }))]} /><button className="ghost" disabled={busy || !mergeTargetId} onClick={() => void merge(selectedPerson)}>{t('合并资料')}</button></div><small>{t('当前 person_id 会保留，另一个人物的地址和备注会合并进来。')}</small></section>}
                 <section className="person-delete-zone"><label>{t('删除当前人物')}</label><button className={deletingId === selectedPerson.person_id ? 'danger-solid' : 'danger-outline'} disabled={busy} onClick={() => { if (deletingId === selectedPerson.person_id) void remove(selectedPerson); else setDeletingId(selectedPerson.person_id); }}><Trash2 size={14} />{deletingId === selectedPerson.person_id ? t('确认删除？') : t('删除人物')}</button></section>
               </div>
             </details>
@@ -3792,7 +3844,7 @@ function DesktopReleases() {
             {queued.length ? <div className="release-queue">
               <header><div><FileArchive size={16} /><span>{t('{{files}} 个文件 · {{assets}} 个产物', { files: queued.length, assets: pending.rows.length })}</span></div><button className="ghost mini" onClick={() => { setQueued([]); setOverrides({}); setUploadStates({}); }}>{t('清空队列')}</button></header>
               {versionError && <div className="notice error"><TriangleAlert size={15} /><span>{versionError}</span></div>}
-              <div className="release-queue-rows">{pending.rows.map(row => <article className={(row.error ? 'invalid ' : '') + row.state.status} key={row.id}><div className="queue-file"><b title={row.file.entryName}>{row.file.file.name}</b><small>{formatBytes(row.file.file.size)}{row.file.archiveName ? ' · ' + row.file.archiveName : ''}</small></div><select aria-label={t('{{file}} 的平台', { file: row.file.file.name })} value={row.platform} onChange={event => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], platform: event.target.value } }))}><option value="">{t('选择平台')}</option>{DESKTOP_PLATFORMS.map(platform => <option key={platform}>{platform}</option>)}</select><select aria-label={t('{{file}} 的类型', { file: row.file.file.name })} value={row.kind} onChange={event => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], kind: event.target.value as DesktopAssetKind } }))}><option value="updater">{t('自动更新包')}</option><option value="installer">{t('安装包')}</option></select><div className="queue-state">{row.state.status === 'uploading' ? t('上传中…') : row.state.status === 'success' ? t('已上传') : row.state.status === 'error' ? row.state.error : row.error || (row.kind === 'updater' ? t('sig · {{file}}', { file: row.signatureFile?.file.name || '—' }) : t('无需签名'))}</div><div className="queue-actions">{row.state.status === 'error' && !row.error && <button className="ghost mini" onClick={async () => { await uploadOne(row); await releases.reload(); }}>{t('重试')}</button>}<button className="danger-icon" title={t('移除文件')} aria-label={t('移除文件')} onClick={() => removeQueued(row.id)}><X size={13} /></button></div></article>)}</div>
+              <div className="release-queue-rows">{pending.rows.map(row => <article className={(row.error ? 'invalid ' : '') + row.state.status} key={row.id}><div className="queue-file"><b title={row.file.entryName}>{row.file.file.name}</b><small>{formatBytes(row.file.file.size)}{row.file.archiveName ? ' · ' + row.file.archiveName : ''}</small></div><Select className="select-queue-platform" aria-label={t('{{file}} 的平台', { file: row.file.file.name })} value={row.platform} onChange={platform => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], platform } }))} options={[{ value: '', label: t('选择平台') }, ...DESKTOP_PLATFORMS.map(platform => ({ value: platform, label: platform }))]} /><Select aria-label={t('{{file}} 的类型', { file: row.file.file.name })} value={row.kind} onChange={kind => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], kind: kind as DesktopAssetKind } }))} options={[{ value: 'updater', label: t('自动更新包') }, { value: 'installer', label: t('安装包') }]} /><div className="queue-state">{row.state.status === 'uploading' ? t('上传中…') : row.state.status === 'success' ? t('已上传') : row.state.status === 'error' ? row.state.error : row.error || (row.kind === 'updater' ? t('sig · {{file}}', { file: row.signatureFile?.file.name || '—' }) : t('无需签名'))}</div><div className="queue-actions">{row.state.status === 'error' && !row.error && <button className="ghost mini" onClick={async () => { await uploadOne(row); await releases.reload(); }}>{t('重试')}</button>}<button className="danger-icon" title={t('移除文件')} aria-label={t('移除文件')} onClick={() => removeQueued(row.id)}><X size={13} /></button></div></article>)}</div>
               {pending.orphanSignatures.length > 0 && <div className="orphan-signatures"><span>{t('未匹配签名')}</span>{pending.orphanSignatures.map(file => <button key={file.id} title={t('移除未匹配签名')} onClick={() => removeQueued(file.id)}>{file.file.name}<X size={11} /></button>)}</div>}
               <div className="panel-actions"><span className="queue-summary">{uploadBlocked ? t('先处理红色项目') : activeRows.length ? t('{{count}} 个产物可上传', { count: activeRows.length }) : t('队列已完成')}</span><button className="primary" disabled={uploadBlocked || !activeRows.length || uploading} onClick={() => void uploadAll()}><CloudUpload size={15} />{uploading ? t('正在上传…') : t('上传全部产物')}</button></div>
             </div> : <div className="release-upload-hint"><span>{t('支持')}</span><code>*.exe + *.sig</code><code>*.app.tar.gz + *.sig</code><code>*.AppImage + *.sig</code><code>*.dmg / *.deb</code></div>}
@@ -3848,7 +3900,7 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
     return !query || `${entry.channel} ${entry.participant_id} ${entry.source} ${entry.reason}`.toLowerCase().includes(query.toLowerCase());
   });
   return <Panel title="消息流量" note="记录所有信道的收发结果与策略拒绝；只保存元数据，不保存消息正文、附件内容或凭据。" className="channel-traffic-panel">
-    <div className="traffic-filters"><label><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、participant 或来源')} /></label><select value={direction} onChange={event => setDirection(event.target.value)}><option value="">{t('全部方向')}</option><option value="inbound">{t('入站')}</option><option value="outbound">{t('出站')}</option></select><select value={status} onChange={event => setStatus(event.target.value)}><option value="">{t('全部状态')}</option>{Object.entries(TRAFFIC_STATUSES).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}</select><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
+    <div className="traffic-filters"><label><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、participant 或来源')} /></label><Select aria-label={t('方向')} value={direction} onChange={setDirection} options={[{ value: '', label: t('全部方向') }, { value: 'inbound', label: t('入站') }, { value: 'outbound', label: t('出站') }]} /><Select aria-label={t('状态')} value={status} onChange={setStatus} options={[{ value: '', label: t('全部状态') }, ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({ value, label: t(label) }))]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
     {!data ? <Loading error={error} /> : filtered.length ? <div className="traffic-table"><div className="traffic-row traffic-head"><span>{t('时间')}</span><span>{t('方向')}</span><span>{t('信道')}</span><span>participant_id</span><span>{t('结果')}</span><span>{t('来源 / 原因')}</span></div>{filtered.map((entry: Json, index: number) => <article className={`traffic-row ${entry.status || 'unknown'}`} key={`${entry.ts}-${index}`}><time title={formatDateTime(entry.ts)}><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b><small>{formatDate(entry.ts)}</small></time><span className={`traffic-direction ${entry.direction || ''}`}>{t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || '未知')}</span><code>{entry.channel || '—'}</code><code title={entry.participant_id}>{entry.participant_id || '—'}</code><b className="traffic-result">{t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}</b><small className="traffic-source">{t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}{entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}</small></article>)}</div> : <Empty text="没有符合当前筛选条件的消息流量记录。" />}
   </Panel>;
 }
@@ -3884,7 +3936,7 @@ function Audit() {
     </section>
     <div className="audit-switcher"><div><button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}><ShieldCheck size={15} />{t('操作时间线')}</button><button className={tab === 'traffic' ? 'active' : ''} onClick={() => setTab('traffic')}><MessagesSquare size={15} />{t('消息流量')}</button><button className={tab === 'runtime' ? 'active' : ''} onClick={() => setTab('runtime')}><Activity size={15} />{t('运行诊断')}</button></div><button className="icon-btn" title={t('刷新当前视图')} aria-label={t('刷新当前视图')} onClick={() => void refresh()}><RefreshCw size={15} /></button></div>
     {tab === 'audit' ? <Panel title="管理员操作时间线" note="只记录操作元数据，不包含令牌、密钥和完整正文。" className="audit-panel">
-      <div className="audit-filters"><label><Search size={14} /><input aria-label={t('搜索审计记录')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索操作、目标或来源')} /></label><select aria-label={t('筛选审计结果')} value={result} onChange={event => setResult(event.target.value)}><option value="">{t('全部结果')}</option><option value="ok">{t('仅成功')}</option><option value="failed">{t('仅异常')}</option></select><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
+      <div className="audit-filters"><label><Search size={14} /><input aria-label={t('搜索审计记录')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索操作、目标或来源')} /></label><Select aria-label={t('筛选审计结果')} value={result} onChange={setResult} options={[{ value: '', label: t('全部结果') }, { value: 'ok', label: t('仅成功') }, { value: 'failed', label: t('仅异常') }]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
       {!audit.data ? <Loading error={audit.error} /> : filtered.length ? <div className="audit-timeline">{filtered.map((entry: Json, index: number) => {
         const actionParts = String(entry.action || 'unknown').split('.');
         const area = actionParts.shift() || 'system';
@@ -3892,7 +3944,7 @@ function Audit() {
         return <article key={entry.ts + '-' + index} className={entry.result === 'ok' ? 'ok' : 'failed'}><div className="audit-rail"><i /></div><time><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit' })}</b><span>{formatDate(entry.ts)}</span></time><div className="audit-event"><header><span>{area}</span><b>{action}</b><i>{entry.result === 'ok' ? t('成功') : entry.result}</i></header><code>{entry.target || '—'}</code>{entry.detail && <p>{entry.detail}</p>}<footer>{t('来源')} {entry.source || 'unknown'}</footer></div></article>;
       })}</div> : <Empty text="没有符合当前筛选条件的审计记录。" />}
     </Panel> : tab === 'runtime' ? <Panel title="事件循环诊断" note="pending 通常表示任务正在等待消息或定时器，并不等同于故障。" className="runtime-diagnostics">
-      {!diagnostics.data ? <Loading error={diagnostics.error} /> : <><div className="runtime-callout"><Activity size={20} /><div><b>{t('{{count}} 个任务正在等待', { count: diagnostics.data.pending })}</b><span>{t('共采样 {{count}} 个 asyncio task；展开条目查看完整快照。', { count: diagnostics.data.total })}</span></div></div><div className="runtime-task-grid">{diagnostics.data.tasks.map((task: Json, index: number) => <details key={(task.name || 'task') + '-' + index} className={task.current ? 'current' : task.done ? 'done' : ''}><summary><span className="task-signal"><i /></span><div><b>{task.name || 'task-' + index}</b><code>{task.coro || 'unknown coroutine'}</code></div><span className="task-state">{task.current ? t('当前请求') : task.done ? t('已完成') : t('等待中')}</span></summary><div className="task-waiting"><span>{t('等待位置')}</span><code>{task.waiting_at || t('没有 Python 栈，可能尚未开始或正在等待底层 I/O')}</code><pre>{JSON.stringify(task, null, 2)}</pre></div></details>)}</div></>}
+      {!diagnostics.data ? <Loading error={diagnostics.error} /> : <><div className="runtime-callout"><Activity size={20} /><div><b>{t('{{count}} 个任务正在等待', { count: diagnostics.data.pending })}</b><span>{t('共采样 {{count}} 个后台任务；展开条目查看完整快照。', { count: diagnostics.data.total })}</span></div></div><div className="runtime-task-grid">{diagnostics.data.tasks.map((task: Json, index: number) => <details key={(task.name || 'task') + '-' + index} className={task.current ? 'current' : task.done ? 'done' : ''}><summary><span className="task-signal"><i /></span><div><b>{task.name || 'task-' + index}</b><code>{task.coro || 'unknown coroutine'}</code></div><span className="task-state">{task.current ? t('当前请求') : task.done ? t('已完成') : t('等待中')}</span></summary><div className="task-waiting"><span>{t('等待位置')}</span><code>{task.waiting_at || t('暂无等待位置；任务可能尚未开始或正在等待底层 I/O')}</code><pre>{JSON.stringify(task, null, 2)}</pre></div></details>)}</div></>}
     </Panel> : <ChannelTrafficPanel data={traffic.data} error={traffic.error} />}
   </div>;
 }
@@ -4433,7 +4485,7 @@ export default function AdminApp() {
     </aside>
     <section className="admin-main">
       <header className="admin-topbar">
-        <div className="topbar-title"><p className="eyebrow">{t(currentWorkspace.label)}</p><h1>{t(current.label)}</h1><span>{t(current.description)}</span><label className="workspace-picker"><span className="sr-only">{t('切换管理页面')}</span><select aria-label={t('切换管理页面')} value={section} onChange={event => navigate(event.target.value as Section)}>{WORKSPACES.map(workspace => <optgroup label={t(workspace.label)} key={workspace.id}>{workspace.sections.map(sectionId => <option value={sectionId} key={sectionId}>{t(NAV.find(item => item.id === sectionId)?.label || sectionId)}</option>)}</optgroup>)}</select></label></div>
+        <div className="topbar-title"><p className="eyebrow">{t(currentWorkspace.label)}</p><h1>{t(current.label)}</h1><span>{t(current.description)}</span><label className="workspace-picker"><span className="sr-only">{t('切换管理页面')}</span><Select aria-label={t('切换管理页面')} value={section} onChange={next => navigate(next as Section)} options={WORKSPACES.map(workspace => ({ label: t(workspace.label), options: workspace.sections.map(sectionId => ({ value: sectionId, label: t(NAV.find(item => item.id === sectionId)?.label || sectionId) })) }))} /></label></div>
         <div className="topbar-actions">
           <AdminLanguageSwitch />
           <div className="shell-life" aria-label={lifeLabel}><span><i />{lifeLabel}</span></div>

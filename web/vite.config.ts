@@ -36,9 +36,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), coworkerLogPlugin()],
     build: {
-      // Ship the management UI with the Python package so source, wheel, and
-      // Docker installs all expose the same first-run experience.
-      outDir: '../src/coworker/web',
+      // Ship the management UI inside @coworker/server/public so source and
+      // Docker builds expose the same built SPA.
+      outDir: '../packages/server/public',
       emptyOutDir: true,
     },
     server: {

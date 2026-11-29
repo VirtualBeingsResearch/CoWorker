@@ -1,5 +1,6 @@
 import type { RuntimeLogEvent } from '../api/types';
 import { t } from '../i18n/admin';
+import { terminalText } from '../lib/terminalText';
 
 const EXPLORE_TOOLS = new Set([
   'search_web', 'fetch_url',
@@ -137,8 +138,10 @@ function toolMeta(name: string): ToolMeta {
   return TOOL_META[name] || { icon: '⚙️', family: 'spin' };
 }
 
+/** A field as plain text: escape sequences in tool output are not shown. */
 function clean(s?: unknown): string {
-  return (typeof s === 'string' ? s : s == null ? '' : String(s)).trim();
+  const text = typeof s === 'string' ? s : s == null ? '' : String(s);
+  return terminalText(text).trim();
 }
 
 // 前端合成文案（多字段拼接 / JSON 兜底）可能很长，单靠 CSS text-overflow 在 preserve-3d 翻转卡里

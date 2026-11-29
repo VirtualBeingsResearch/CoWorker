@@ -13,9 +13,9 @@ model, and can receive messages.
 
 | Method | Best for | Main requirements |
 |---|---|---|
-| Run the Docker image directly | Fastest first evaluation | Docker; the image includes the source and runtime dependencies |
-| From source | Development and code changes | Python 3.13+, uv; Chromium for browser tools |
-| Docker Compose plus the current checkout | Run local source in the image environment | Docker; clone the repository first |
+| Run the Docker image directly | Fastest first evaluation | Docker; the image includes the built runtime, Node.js 24, Chroma, and dependencies |
+| From source | Development and code changes | Node.js 24+, pnpm 10.19+; Chromium for browser tools |
+| Docker Compose plus the current checkout | Run local source in the image environment | Docker; clone and build first or use the named volume |
 | Desktop | A local collaboration workbench | A separately running Coworker service is still required |
 
 See [Platform Support and Component Compatibility](platform-support.en.md) for operating systems,
@@ -24,8 +24,7 @@ CPU architectures, Desktop artifacts, and protocol notes.
 Coworker Desktop is not an installer for the Coworker service. It connects to an
 existing instance and integrates Local, Codex, and Claude Code conversations.
 
-Current PyTorch builds do not provide an Intel macOS wheel; on this platform the Coworker
-service runs through the [Dev Container](../development/development.en.md#dev-container)
+Container images bundle `mem0`/Chroma and the Linux CPU PyTorch stack; for platforms without local PyTorch wheel support (such as Intel macOS), use the [Dev Container](../development/development.en.md#dev-container)
 or Docker. Desktop itself can still use the Intel macOS package.
 
 ## 2. Start Coworker
@@ -41,8 +40,8 @@ docker run --name coworker \
   ghcr.io/virtualbeingsresearch/coworker:offline
 ```
 
-You do not need to clone the repository. The image includes the Coworker source, Python
-environment, Chromium, FFmpeg, and embedding model. Docker automatically creates data volumes for
+You do not need to clone the repository. The image includes the built Coworker TypeScript runtime, Node.js 24,
+bundled Chroma, Chromium, FFmpeg, and the preloaded embedding model. Docker automatically creates data volumes for
 the Git workspace, runtime state, and model cache. The command stays attached so you can read the
 administrator token and logs. After stopping it with `Ctrl+C`, run `docker start -a coworker` to
 start the same container again. Until its volume names are recorded or a backup is created, the
@@ -58,13 +57,14 @@ and use the Compose configuration to manage volumes, restart policy, and backups
 ```bash
 git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
-uv sync
-uv run playwright install chromium
-uv run coworker
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm run browser:install chromium
+pnpm start
 ```
 
-`uv run python -m coworker` is equivalent. You do not need to create `.env`
-before the first evaluation run.
+Requires **Node.js 24+** and **pnpm 10.19+**; you do not need to create `.env`
+before the first evaluation run. Local source runs default to the `file` memory backend; if you want local offline vector memory via Chroma, install Chroma yourself (e.g. `uv sync --extra chroma` or configure `COWORKER_CHROMA_URL`).
 
 ### Run the current checkout in the image environment
 
@@ -74,10 +74,8 @@ cd CoWorker
 docker compose up --pull always --no-build
 ```
 
-The published image supplies Linux, Python, Chromium, FFmpeg, and the preloaded embedding model.
-The current checkout is mounted directly at `/app` as both the running source and the Agent
-workspace. This avoids installing Python dependencies on the host or building an image for the
-first run. Restart the container after source changes. When dependency or lock files change,
+The published image supplies Linux, Node.js 24, bundled Chroma, Chromium, FFmpeg, and the preloaded embedding model.
+The current checkout is mounted directly at `/app` (run `pnpm install && pnpm run build` on the host before mounting, or set `COWORKER_WORKSPACE_SOURCE=coworker-workspace` to use the image-seeded named volume). Restart the container after source changes. When dependency or lock files change,
 follow [Develop with the offline image](../development/development.en.md#develop-with-the-offline-image)
 to rebuild the execution environment.
 

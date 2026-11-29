@@ -462,6 +462,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
 
     let disposed = false;
     let rejected = false;
+    let rejectedByHeader = false;
     const controller = new AbortController();
 
     setConnection('connecting');
@@ -482,6 +483,11 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
         if (disposed || eventSourceRef.current !== controller) {
           controller.abort();
           return;
+        }
+        if (response.headers.get('x-connection-rejected')) {
+          // 同名连接先到先得：服务端用响应头标记拒绝，首条事件是本地化说明，
+          // 不能依赖说明文字的前缀来判断。
+          rejectedByHeader = true;
         }
         if (!response.ok) {
           rejected = true;
@@ -504,7 +510,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
         const { content, bubble, attachments, connectionStatus } = readOutboundMessage(event.data);
         if (!content && !attachments.length) return;
 
-        if (content.startsWith('连接被拒绝：')) {
+        if (rejectedByHeader || content.startsWith('连接被拒绝：')) {
           rejected = true;
           setConnection('error');
           setConnectionDetail(content);

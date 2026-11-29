@@ -1,21 +1,35 @@
 ARG PYTHON_VERSION=3.13
 FROM mcr.microsoft.com/devcontainers/python:1-${PYTHON_VERSION}-bookworm
 
-# Keep the development image aligned with the runtime image for media tooling.
+# Keep the development image aligned with the runtime image for Node 24 + pnpm + ffmpeg.
 RUN rm -f /etc/apt/sources.list.d/yarn.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g pnpm@10.19.0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# Same pin as the runtime image; Dependabot proposes updates.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
+    /uv /uvx /usr/local/bin/
 
+# The workspace is a bind mount on another filesystem. Left to its default, pnpm
+# keeps a separate `.pnpm-store` inside the checkout for the remote user and
+# never reads the store warmed below.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:${PATH}" \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    HF_HOME=/home/vscode/.cache/huggingface
+    HF_HOME=/home/vscode/.cache/huggingface \
+    COWORKER_CHROMA_BIN=/opt/venv/bin/chroma \
+    COWORKER_EMBED_PYTHON=/opt/venv/bin/python \
+    npm_config_store_dir=/opt/pnpm-store
 
-# Cache the large Python and browser dependencies independently from source edits.
+# Cache optional Chroma/mem0 Python dependencies and Chromium browser deps.
 WORKDIR /tmp/coworker-dependencies
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project \
-    && /opt/venv/bin/playwright install --with-deps chromium \
-    && chown -R vscode:vscode /opt/venv /opt/ms-playwright
+COPY pyproject.toml uv.lock package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/core/package.json packages/core/
+RUN uv sync --frozen --no-install-project --extra chroma \
+    && pnpm --filter @coworker/core install --frozen-lockfile \
+    && pnpm run browser:install --with-deps chromium \
+    && chown -R vscode:vscode /opt/venv /opt/ms-playwright /opt/pnpm-store

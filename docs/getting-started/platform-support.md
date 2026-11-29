@@ -11,17 +11,18 @@
 
 | 组件 | 最低开发要求 | 平台说明 |
 |---|---|---|
-| Coworker Python 服务 | Python 3.13+、uv | macOS Apple Silicon、Windows、Linux；Intel macOS 使用 Dev Container 或 Docker |
+| Coworker 服务 | Node.js 24+、pnpm 10.19+ | macOS Apple Silicon、Windows、Linux；Intel macOS 使用 Dev Container 或 Docker |
 | browser 工具 | Playwright Chromium | Debian/Ubuntu 可能需要 `--with-deps` 安装系统库 |
 | Coworker Desktop | Node.js ^24.15 或 ≥26、稳定版 Rust（构建） | Windows NSIS、macOS dmg、Linux AppImage/deb 构建目标 |
 | Relay | Go 1.27.4+（构建）或 Docker | 当前 v1 为单节点，不共享 bbolt 卷 |
 
-Desktop 不包含 Python 服务、Codex CLI 或 Claude Code CLI；它们分别进行健康检查。缺少
+Desktop 不包含 Coworker 服务、Codex CLI 或 Claude Code CLI；它们分别进行健康检查。缺少
 Codex 或 Claude 不会阻止本地用户和其他可用 actor 工作。
 
 ## CPU 与模型
 
-仓库默认在所有平台使用 PyTorch CPU 索引。Windows/Linux 的 NVIDIA CUDA 13.0 需要按
+可选的本地向量记忆需要 Python 3.13+ 与 uv（`uv sync --extra chroma`），Chroma 与本地 embedding
+使用的 sentence-transformers 模型都由它安装。仓库默认在所有平台使用 PyTorch CPU 索引。Windows/Linux 的 NVIDIA CUDA 13.0 需要按
 `pyproject.toml` 注释切换 `torch` source，再重新生成锁和同步依赖。不同平台生成的虚拟
 环境和本地 wheel 缓存包含架构相关的二进制，复制到另一架构后无法使用。
 

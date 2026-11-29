@@ -1,0 +1,284 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { tr, withLocale } from '@coworker/i18n'
+import { describe, expect, it } from 'vitest'
+import { configureLogging, flushLogging, resetLogging } from '../src/logger.js'
+import {
+  RestartRequestedError,
+  ToolRegistry,
+  ToolRegistrationError,
+  type Tool,
+} from '../src/tools/registry.js'
+
+function echoTool(name = 'echo', text = 'hi'): Tool {
+  return {
+    definition: { name, description: `echo ${name}`, parameters: { type: 'object' } },
+    async execute() {
+      return text
+    },
+  }
+}
+
+describe('ToolRegistry intercepts only affect execution, like Python (T11)', () => {
+  it('keeps intercepted tools visible in definitions() and returns the reason on invoke', async () => {
+    const registry = new ToolRegistry()
+    registry.register(echoTool())
+
+    const blocked = registry.scoped({ intercepts: { echo: 'blocked here' } })
+    expect(blocked.definitions().map((d) => d.name)).toEqual(['echo'])
+
+    const result = await blocked.invoke('1', 'echo', {})
+    expect(result).toMatchObject({ tool_call_id: '1', content: 'blocked here', is_error: true })
+
+    // The parent registry is unaffected.
+    expect(registry.definitions().map((d) => d.name)).toEqual(['echo'])
+    expect(await registry.invoke('2', 'echo', {})).toMatchObject({ content: 'hi', is_error: false })
+  })
+
+  it('still applies vision capability filtering alongside intercepts', () => {
+    const registry = new ToolRegistry()
+    registry.registerMany([
+      echoTool(),
+      { ...echoTool('see'), visionModelOnly: true },
+      { ...echoTool('describe'), textModelOnly: true },
+    ])
+    const view = registry.scoped({ intercepts: { see: 'no eyes' } })
+
+    expect(view.definitions({ modelHasVision: true }).map((d) => d.name)).toEqual(['echo', 'see'])
+    expect(view.definitions({ modelHasVision: false }).map((d) => d.name)).toEqual([
+      'echo',
+      'describe',
+    ])
+  })
+})
+
+describe('ToolRegistry registration validation (T12)', () => {
+  it('rejects a duplicate name instead of silently overwriting the first tool', () => {
+    const registry = new ToolRegistry()
+    const original = echoTool()
+    registry.register(original)
+
+    expect(() => registry.register(echoTool())).toThrow(ToolRegistrationError)
+    expect(() => registry.register(echoTool())).toThrow("name 'echo' is already registered")
+    expect(registry.get('echo')).toBe(original)
+  })
+
+  it('reports every issue of a batch and commits none of it', () => {
+    const registry = new ToolRegistry()
+    registry.register(echoTool())
+
+    let error: unknown
+    try {
+      registry.registerMany([echoTool('echo'), echoTool('twin'), echoTool('twin')])
+    } catch (err) {
+      error = err
+    }
+    expect(error).toBeInstanceOf(ToolRegistrationError)
+    const issues = (error as ToolRegistrationError).issues
+    expect(issues).toHaveLength(2)
+    expect(issues[0]).toContain("name 'echo' is already registered")
+    expect(issues[1]).toContain("name 'twin' duplicates item 2")
+    expect(registry.definitions().map((d) => d.name)).toEqual(['echo'])
+  })
+
+  it('rejects empty, blank and whitespace-padded names', () => {
+    const registry = new ToolRegistry()
+    const bad = (name: string): Tool => ({
+      definition: { name, description: 'x', parameters: { type: 'object' } },
+      async execute() {
+        return ''
+      },
+    })
+
+    expect(() => registry.register(bad(''))).toThrow('name is required')
+    expect(() => registry.register(bad('   '))).toThrow('name is required')
+    expect(() => registry.register(bad(' padded'))).toThrow('must not have surrounding whitespace')
+    expect(() => registry.register(bad('padded\t'))).toThrow('must not have surrounding whitespace')
+    const numbered = {
+      definition: { name: 42, description: 'x', parameters: { type: 'object' } },
+      async execute() {
+        return ''
+      },
+    }
+    expect(() => registry.register(numbered as unknown as Tool)).toThrow('name must be a string')
+    expect(() => registry.register({} as Tool)).toThrow('must be a Tool')
+    expect(registry.definitions()).toEqual([])
+  })
+
+  it('scoped() inherits the parent intercepts and merges new ones on top', async () => {
+    const registry = new ToolRegistry({ sleep: 'no sleeping', write_file: 'no writing' })
+    registry.registerMany([echoTool('sleep'), echoTool('write_file'), echoTool('echo')])
+
+    const child = registry.scoped({ intercepts: { write_file: 'still no writing', echo: 'new' } })
+
+    expect((await child.invoke('1', 'sleep', {})).content).toBe('no sleeping')
+    expect((await child.invoke('2', 'write_file', {})).content).toBe('still no writing')
+    expect((await child.invoke('3', 'echo', {})).content).toBe('new')
+    expect(child.definitions().map((d) => d.name)).toEqual(['sleep', 'write_file', 'echo'])
+
+    // Without new intercepts the parent's set is carried over unchanged.
+    const plain = registry.scoped()
+    expect((await plain.invoke('4', 'write_file', {})).content).toBe('no writing')
+    expect((await plain.invoke('5', 'echo', {})).content).toBe('hi')
+  })
+
+  it('scoped() replaces same-named tools and rejects an invalid replacement batch', async () => {
+    const registry = new ToolRegistry()
+    registry.register(echoTool())
+    const replacement = echoTool('echo', 'replaced')
+
+    const child = registry.scoped({ replacements: [replacement, echoTool('extra')] })
+    expect(child.definitions().map((d) => d.name)).toEqual(['echo', 'extra'])
+    expect((await child.invoke('1', 'echo', {})).content).toBe('replaced')
+    expect((await registry.invoke('2', 'echo', {})).content).toBe('hi')
+
+    expect(() => registry.scoped({ replacements: [echoTool('a'), echoTool('a')] })).toThrow(
+      ToolRegistrationError,
+    )
+    expect(() => registry.scoped({ replacements: [echoTool(' ')] })).toThrow(ToolRegistrationError)
+  })
+})
+
+describe('ToolRegistry error reporting is localized (T12)', () => {
+  it.each(['zh-CN', 'en'] as const)(
+    'reports an unknown tool through tools.framework.unknown in %s',
+    async (locale) => {
+      const registry = new ToolRegistry()
+      const result = await withLocale(locale, () => registry.invoke('x', 'ghost', {}))
+      expect(result).toMatchObject({
+        tool_call_id: 'x',
+        is_error: true,
+        content: withLocale(locale, () => tr('tools.framework.unknown', { name: 'ghost' })),
+      })
+      expect(result.content).toContain('ghost')
+    },
+  )
+
+  it('wraps tool exceptions in tools.framework.execution_error but rethrows restart requests', async () => {
+    const registry = new ToolRegistry()
+    registry.register({
+      definition: { name: 'boom', description: '', parameters: { type: 'object' } },
+      async execute() {
+        throw new Error('tool exploded')
+      },
+    })
+    registry.register({
+      definition: { name: 'string_error', description: '', parameters: { type: 'object' } },
+      async execute() {
+        throw 'raw failure'
+      },
+    })
+    registry.register({
+      definition: { name: 'restart', description: '', parameters: { type: 'object' } },
+      async execute() {
+        throw new RestartRequestedError()
+      },
+    })
+
+    const failed = await registry.invoke('1', 'boom', {})
+    expect(failed).toMatchObject({
+      is_error: true,
+      content: tr('tools.framework.execution_error', { error: 'tool exploded' }),
+    })
+    expect(failed.content).toContain('tool exploded')
+    expect((await registry.invoke('2', 'string_error', {})).content).toContain('raw failure')
+    await expect(registry.invoke('3', 'restart', {})).rejects.toThrow(RestartRequestedError)
+  })
+
+  it('reports a tool that raised with its cause, and keeps registrations in the file', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-registry-log-'))
+    const logFile = path.join(dir, 'runtime.log')
+    const lines: string[] = []
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    try {
+      const registry = new ToolRegistry()
+      registry.register({
+        definition: { name: 'boom', description: '', parameters: { type: 'object' } },
+        async execute() {
+          throw new Error('tool exploded')
+        },
+      })
+      await registry.invoke('1', 'boom', {})
+
+      // A tool may throw to hand the model an error result, so the registry
+      // reports a handled failure rather than a crash.
+      expect(lines).toEqual([
+        expect.stringMatching(
+          /WARNING +\| \[core\.tools\.registry\] Tool 'boom' raised: tool exploded$/,
+        ),
+      ])
+      // Registering is startup detail: debug, so only the file has it.
+      await flushLogging()
+      const file = readFileSync(logFile, 'utf8')
+      expect(file).toContain('DEBUG    | core.tools.registry | Registered tool: boom')
+    } finally {
+      resetLogging()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('honours is_error on a structured tool output without discarding its content', async () => {
+    const registry = new ToolRegistry()
+    registry.register({
+      definition: { name: 'partial', description: '', parameters: { type: 'object' } },
+      async execute() {
+        return { content: 'half of the output', is_error: true }
+      },
+    })
+    registry.register({
+      definition: { name: 'blocks', description: '', parameters: { type: 'object' } },
+      async execute() {
+        return {
+          content: 'with image',
+          is_error: false,
+          content_blocks: [{ type: 'text', text: 'with image' }],
+        }
+      },
+    })
+
+    expect(await registry.invoke('1', 'partial', {})).toEqual({
+      tool_call_id: '1',
+      content: 'half of the output',
+      is_error: true,
+    })
+    expect(await registry.invoke('2', 'blocks', {})).toEqual({
+      tool_call_id: '2',
+      content: 'with image',
+      content_blocks: [{ type: 'text', text: 'with image' }],
+      is_error: false,
+    })
+  })
+
+  it('offers each batch to every tool that prepares for it, once per tool', () => {
+    const seen: Array<[string, number]> = []
+    const batchTool = (name: string): Tool => ({
+      ...echoTool(name),
+      prepareBatch(calls) {
+        seen.push([name, calls.length])
+      },
+    })
+    const registry = new ToolRegistry()
+    registry.register(batchTool('first'))
+    registry.register(batchTool('second'))
+    registry.register(echoTool('plain'))
+
+    registry.prepareBatch([
+      { name: 'first', arguments: { n: 1 } },
+      { name: 'plain', arguments: {} },
+      { name: 'second', arguments: {} },
+      { name: 'first', arguments: { n: 2 } },
+      { name: 'missing' },
+    ])
+
+    expect(seen).toEqual([
+      ['first', 5],
+      ['second', 5],
+    ])
+  })
+})

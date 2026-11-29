@@ -1,0 +1,180 @@
+import type { ChannelProgressCoordinator, ChannelRegistry } from '@coworker/channels'
+import type { AgentRuntime, BubbleManager, RelayClient, TunnelManager } from '@coworker/core'
+
+export interface DiagnosticTaskSnapshot extends Record<string, unknown> {
+  name: string
+  coro: string
+  done: boolean
+  cancelled: boolean
+  current: boolean
+  waiting_at: string
+}
+
+export function buildRuntimeDiagnostics(options: {
+  runtime: AgentRuntime
+  channels?: ChannelRegistry
+  progressCoordinator?: ChannelProgressCoordinator
+  bubbles?: BubbleManager
+  relayClient?: RelayClient
+  tunnelManager?: TunnelManager
+  currentRequestName?: string
+}): { total: number; pending: number; tasks: DiagnosticTaskSnapshot[] } {
+  const {
+    runtime,
+    channels,
+    progressCoordinator,
+    bubbles,
+    relayClient,
+    tunnelManager,
+    currentRequestName,
+  } = options
+  const tasks: DiagnosticTaskSnapshot[] = []
+
+  const s = runtime.state
+  tasks.push({
+    name: 'agent-main-loop',
+    coro: 'AgentRuntime.runLoop()',
+    done: !runtime.isLoopRunning,
+    cancelled: false,
+    current: false,
+    waiting_at: !runtime.isLoopRunning
+      ? 'loop not started (HTTP request / test mode)'
+      : s.paused
+        ? 'AgentRuntime.pauseRest() [paused=true]'
+        : s.is_sleeping
+          ? s.passive_mode
+            ? 'InboxWatcher.waitForMessage() [passive sleep]'
+            : `InboxWatcher.waitForMessage(idle=${s.idle_sleep_seconds}s)`
+          : `AgentRuntime.executeSingleCycle(cycle=${s.cycle_count})`,
+    details: {
+      is_running: s.is_running,
+      is_sleeping: s.is_sleeping,
+      paused: s.paused,
+      passive_mode: s.passive_mode,
+      cycle_count: s.cycle_count,
+      provider: s.current_provider,
+      model: s.current_model,
+    },
+  })
+
+  if (progressCoordinator) {
+    const cfg = progressCoordinator.getConfig()
+    const live = progressCoordinator.livePlaceholders()
+    tasks.push({
+      name: 'channel-progress-maintenance',
+      coro: 'ChannelProgressCoordinator.maintain()',
+      done: !cfg.enabled,
+      cancelled: false,
+      current: false,
+      waiting_at: cfg.enabled
+        ? `interval(5000ms) · live_placeholders=${live.length}`
+        : 'disabled (agent.channel_progress_enabled=false)',
+      details: {
+        enabled: cfg.enabled,
+        reply_reminder_seconds: cfg.replyReminderSeconds,
+        timeout_seconds: cfg.timeoutSeconds,
+        live_placeholders: live.length,
+      },
+    })
+  }
+
+  for (const ch of channels?.listStatus() ?? []) {
+    tasks.push({
+      name: `channel-${ch.name}`,
+      coro: `ChannelAdapter(${ch.name}).loop()`,
+      done: !ch.running,
+      cancelled: false,
+      current: false,
+      waiting_at: ch.running ? `active (${JSON.stringify(ch.details ?? {})})` : 'stopped',
+      ...(ch.details ? { details: ch.details } : {}),
+    })
+  }
+
+  if (relayClient) {
+    const snap = relayClient.snapshot(false)
+    const status = String(snap['status'] ?? 'disabled')
+    const enabled = Boolean(snap['enabled'])
+    const active = enabled && status !== 'disabled'
+    tasks.push({
+      name: 'relay-e2ee-client',
+      coro: 'RelayClient.runLoop()',
+      done: !active,
+      cancelled: false,
+      current: false,
+      waiting_at: active ? `${status} (${String(snap['relay_url'] ?? '')})` : 'disabled',
+      details: snap,
+    })
+  }
+
+  if (tunnelManager) {
+    const snap = tunnelManager.snapshot()
+    const phase = String(snap['phase'] ?? 'stopped')
+    const active = phase === 'starting' || phase === 'running' || phase === 'failed'
+    tasks.push({
+      name: 'cloudflare-tunnel',
+      coro: 'TunnelManager.run()',
+      done: !active,
+      cancelled: false,
+      current: false,
+      waiting_at: active ? `${phase} (${String(snap['url'] || snap['mode'] || '')})` : 'stopped',
+      details: snap,
+    })
+  }
+
+  for (const sb of bubbles?.store?.listAll() ?? []) {
+    const running = sb.status === 'running'
+    const taskName = sb.mode ? `subconscious-${sb.mode}-${sb.id}` : `bubble-${sb.id}`
+    const coroName = sb.mode
+      ? `SubconsciousMiniLoop(${sb.mode}).run()`
+      : `BubbleMiniLoop(${sb.id}).run()`
+    tasks.push({
+      name: taskName,
+      coro: coroName,
+      done: !running,
+      cancelled: sb.status === 'cancelled',
+      current: false,
+      waiting_at: running
+        ? `running (${sb.cycles_used}/${sb.max_cycles}): ${sb.goal.slice(0, 80)}`
+        : `${sb.status} (${sb.cycles_used}/${sb.max_cycles})${sb.error ? `: ${sb.error.slice(0, 60)}` : ''}`,
+      details: {
+        id: sb.id,
+        mode: sb.mode || null,
+        status: sb.status,
+        cycles_used: sb.cycles_used,
+        max_cycles: sb.max_cycles,
+        provider: sb.provider,
+        model: sb.model,
+        participant_id: sb.participant_id || null,
+      },
+    })
+  }
+
+  for (const bubble of bubbles?.list() ?? []) {
+    const running = bubble.status === 'running'
+    tasks.push({
+      name: `bubble-${bubble.id}`,
+      coro: `BubbleManager.run(${bubble.id})`,
+      done: !running,
+      cancelled: bubble.status === 'cancelled',
+      current: false,
+      waiting_at: running
+        ? `running: ${bubble.goal.slice(0, 80)}`
+        : `${bubble.status}${bubble.error ? `: ${bubble.error.slice(0, 60)}` : ''}`,
+    })
+  }
+
+  if (currentRequestName) {
+    tasks.push({
+      name: currentRequestName,
+      coro: 'Hono.fetch(diagnostics)',
+      done: false,
+      cancelled: false,
+      current: true,
+      waiting_at: 'collecting runtime task snapshot',
+    })
+  }
+
+  tasks.sort((a, b) => Number(a.done) - Number(b.done) || a.name.localeCompare(b.name))
+  const pending = tasks.filter((t) => !t.done).length
+  return { total: tasks.length, pending, tasks }
+}

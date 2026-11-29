@@ -30,11 +30,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v10.2.0
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
-          python-version: "3.13"
-          enable-cache: true
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install TypeScript workspace
+        run: pnpm install --frozen-lockfile
 
       - name: Validate release request
         id: release
@@ -86,21 +95,31 @@ jobs:
       - name: Bump product version
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
-        run: uv run --frozen python scripts/bump_version.py "$RELEASE_VERSION"
+        run: pnpm exec tsx scripts/bump_version.ts "$RELEASE_VERSION"
 
       - name: Validate generated release changes
         shell: bash
         run: |
           set -euo pipefail
 
-          uv run --frozen python scripts/check_version.py
-          uv run --frozen ruff check scripts/bump_version.py tests/unit/test_bump_version.py
-          uv run --frozen pytest tests/unit/test_bump_version.py tests/unit/test_check_version.py
+          pnpm run version:check
+          pnpm run build
+          pnpm run typecheck
+          pnpm test scripts/test/bumpVersion.test.ts scripts/test/checkVersion.test.ts
           git diff --check
 
           declare -A allowed=()
           for path in \
             VERSION \
+            package.json \
+            packages/channels/package.json \
+            packages/conformance/package.json \
+            packages/contracts/package.json \
+            packages/core/package.json \
+            packages/i18n/package.json \
+            packages/memory/package.json \
+            packages/migrate/package.json \
+            packages/server/package.json \
             pyproject.toml \
             uv.lock \
             Cargo.toml \
@@ -117,7 +136,7 @@ jobs:
 
           mapfile -d '' -t changed_paths < <(git diff --name-only -z)
           if [[ "${#changed_paths[@]}" -eq 0 ]]; then
-            echo "::error::bump_version.py did not produce any changes."
+            echo "::error::bump_version.ts did not produce any changes."
             exit 1
           fi
           for path in "${changed_paths[@]}"; do
@@ -157,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          body="$(printf '## Summary\n\n- bump the product version to `%s`\n- update Python, Rust, web, desktop, Tauri, and lockfile versions\n- preserve the generic `Unreleased` notes in the `%s - Unreleased` section\n\n## Validation\n\n- `scripts/check_version.py`\n- Ruff for the version tooling\n- focused bump/version unit tests\n- generated path allowlist and `git diff --check`\n\n## Release follow-up\n\nAfter merging this PR, run **Build CoWorker Release Draft** with tag `%s`. Rebuild the same draft after any urgent fix, then run **Publish CoWorker Release** only after approving the final assets.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$RELEASE_TAG")"
+          body="$(printf '## Summary\n\n- bump the product version to `%s`\n- update TypeScript workspace, Python container lock, Rust, web, desktop, Tauri, and lockfile versions\n- preserve the generic `Unreleased` notes in the `%s - Unreleased` section\n\n## Validation\n\n- `pnpm run version:check`\n- `pnpm run build && pnpm run typecheck`\n- focused bump/version tests under `scripts/test/`\n- generated path allowlist and `git diff --check`\n\n## Release follow-up\n\nAfter merging this PR, run **Build CoWorker Release Draft** with tag `%s`. Rebuild the same draft after any urgent fix, then run **Publish CoWorker Release** only after approving the final assets.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$RELEASE_TAG")"
           pr_url="$(gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base "$DEFAULT_BRANCH" \

@@ -7,23 +7,17 @@
       "PYTHON_VERSION": "3.13"
     }
   },
-  "features": {
-    "ghcr.io/devcontainers/features/node:1": {
-      "version": "24"
-    }
-  },
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
-  "postCreateCommand": "uv sync --frozen --dev --extra mem0",
+  "postCreateCommand": "pnpm install --frozen-lockfile && pnpm run build",
   "customizations": {
     "vscode": {
       "settings": {
-        "python.defaultInterpreterPath": "/opt/venv/bin/python",
-        "python.terminal.activateEnvironment": true
+        "typescript.tsdk": "node_modules/typescript/lib"
       },
       "extensions": [
-        "ms-python.python",
-        "charliermarsh.ruff"
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
       ]
     }
   }

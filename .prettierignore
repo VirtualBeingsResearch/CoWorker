@@ -1,0 +1,16 @@
+# Build output and vendored bundles
+**/dist/
+build/
+packages/server/public/
+
+# Dependencies and local scratch areas
+node_modules/
+.venv/
+.worktrees/
+coworker-ts/
+outbox/
+scratch/
+
+# Lockfiles and release artifacts
+pnpm-lock.yaml
+Cargo.lock

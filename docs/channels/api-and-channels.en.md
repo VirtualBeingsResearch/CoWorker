@@ -139,7 +139,7 @@ With a valid Bearer, the `usage_stats` object in the `/status` response contains
 You can also run the interactive example:
 
 ```bash
-uv run python examples/api.py
+python3 examples/api.py
 ```
 
 ## WebSocket

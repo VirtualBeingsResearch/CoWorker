@@ -90,7 +90,7 @@ For example:
 
 `restart_self` protects the transition as follows:
 
-1. runs `python -m coworker --check` in the current Python environment, with a 30-second timeout;
+1. runs `node packages/server/dist/cli.js --check` in the current environment, with a 30-second timeout;
 2. returns an error and leaves the current process running when validation fails or times out;
 3. saves short-term memory with the pending tool call after validation succeeds;
 4. requests the main loop to exit, then lets the launcher replace the process in place; on Windows,
@@ -103,9 +103,31 @@ test, data migration, or external service works; backup, diff review, and releva
 outside its coverage.
 
 If Coworker is wrapped by a process manager that does not support process replacement, or the
-upgrade changes the container image, system dependencies, launch command, or Python environment,
+upgrade changes the container image, system dependencies, launch command, or Node.js/Chroma runtime environment,
 the host or orchestrator must perform that outer upgrade. `restart_self` can restart only the
 current runtime environment.
+
+### Telling whether an upgrade took effect
+
+After every package builds, `pnpm run build` writes a build stamp to
+`packages/server/dist/.coworker-build.json` recording the code version the build was made from and a
+fingerprint of every build input. The previous stamp is removed before the build starts, so a failed or
+interrupted build leaves none.
+
+At start-up Coworker reads the stamp and compares it with the workspace sources. The environment section
+of the system prompt then names two versions:
+
+- **Running code version**: the commit the running build was made from;
+- **Workspace code version**: the workspace's `git HEAD`.
+
+When they differ, a build status line explains why and what follows. After pulling code and restarting
+without rebuilding, the running code version stays where it was and only the workspace code version
+moves. The environment change reported after a restart uses the same names: new code is in effect only
+when the running code version changed.
+
+Both versions name commits only and do not reflect uncommitted edits. A container image builds without
+Git metadata, so its stamp records no code version; when such a build matches the sources, the running
+code version shows the workspace code version.
 
 ## Manually upgrade a source checkout
 
@@ -117,16 +139,17 @@ git branch --show-current
 git remote -v
 ```
 
-Fetch and review the intended upstream through your normal Git workflow. When the lock file changes:
+Fetch and review the intended upstream through your normal Git workflow. When dependencies or source change:
 
 ```bash
-uv sync --frozen
-uv run playwright install chromium
-uv run coworker --check
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm run browser:install chromium
+pnpm run check
 ```
 
-`--check` validates the startup environment without entering the persistent Agent loop. After it
-passes, start with `uv run coworker`, then inspect `/status` and management diagnostics.
+`node packages/server/dist/cli.js --check` validates the startup environment from the built `dist` without entering the persistent Agent loop. The root `pnpm run check` performs the same validation but runs the sources through tsx, so the two validate different things. After it
+passes, start with `pnpm start` (`node --enable-source-maps packages/server/dist/cli.js`), then inspect `/status` and management diagnostics.
 
 ## Upgrade a direct Docker run
 
@@ -152,6 +175,13 @@ commits, other branches, and divergent history remain in place. `coworker-before
 backup form the rollback path and are the only fallback until the replacement is verified. Both
 containers share the same state volume, however, so returning to the old image presumes
 data-format compatibility, and the pre-upgrade backup is restored when required.
+
+After the workspace source changes (a fast-forward to a new image, an explicit repository
+reset, or edits made inside the container), the entrypoint runs `pnpm install --frozen-lockfile`
+and `pnpm run build` before starting so the runtime matches the workspace source; the container
+refuses to start when the build fails. The build state is kept in `.ts-build-stamp` on the state
+volume, and nothing is rebuilt while `package.json`, `pnpm-lock.yaml`, `packages/`, and
+`scripts/` stay unchanged. Deployments that mount a host checkout keep building on the host.
 
 ### Migrate from direct Docker to Compose
 
@@ -195,7 +225,7 @@ docker compose up --no-build -d
 docker compose ps
 ```
 
-If the checkout contains `pyproject.toml`, `uv.lock`, or image-level system dependency changes not
+If the checkout contains `package.json`, `pnpm-lock.yaml`, `pyproject.toml`, `uv.lock`, or image-level system dependency changes not
 included in the selected published image, run `docker compose build` and `docker compose up -d`
 instead of reusing the old execution environment.
 `coworker-state` and `coworker-models` are separate volumes. Replacing a container does not
@@ -204,7 +234,7 @@ migrate, back up, or delete them.
 ### Migrate an existing checkout data directory
 
 The Compose entrypoint replaces `/app/data` with a state-volume link only when that path is absent
-or empty. If you previously ran `uv run coworker` in the same checkout, `data/` may be non-empty.
+or empty. If you previously ran a local checkout directly from source via `pnpm start`, `data/` may be non-empty.
 Startup then refuses to overwrite it instead of silently losing data.
 
 Stop the source process, move the original directory to a protected location outside the
@@ -238,6 +268,10 @@ current checkout only after its contents have been migrated safely.
 ## Data and memory migration
 
 - An older release cannot be assumed to read data written by a newer release.
+- When upgrading from Python and the old instance used the default `mem0` backend, the first start
+  explicitly sets the memory backend to `mem0` and keeps using the existing Chroma directory.
+  `node packages/server/dist/cli.js --migrate-check` prints the read-only migration preflight;
+  `--migrate` backs up inherited files.
 - After a memory-tree upgrade, new compression events extend the tree by default. To backfill
   historical logs, use the management console or `POST /backfill_tree`. Backfill makes model calls.
 - Changing the embedding model changes the vector space of long-term memory. For an existing
@@ -251,7 +285,7 @@ notes about specific legacy formats.
 
 ## Component compatibility
 
-- Go Relay, Python Coworker, and Rust Desktop use Relay protocol version `1`. Protocol or key
+- Go Relay, Coworker, and Rust Desktop use Relay protocol version `1`. Protocol or key
   derivation changes require upgrading them together; see [Relay v1 Protocol](relay-protocol.en.md).
 - Desktop negotiates a protocol version with Coworker. An old client may continue to work locally
   while being unable to connect to an incompatible Coworker or Relay.

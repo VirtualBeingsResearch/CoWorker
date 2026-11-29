@@ -1,0 +1,1558 @@
+import { getLogger } from './logger.js'
+import path from 'node:path'
+import type { ContentBlock } from '@coworker/contracts'
+import type { MemoryEngine } from '@coworker/memory'
+import { tr } from '@coworker/i18n'
+import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
+import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
+import { ContextBudgetMonitor } from './contextBudget.js'
+import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
+import { atomicWriteJsonSync } from './jsonPersistence.js'
+import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
+import type { PersonStore } from './persona.js'
+import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
+import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
+import { createBubbleMessageRouter } from './bubble.js'
+import type { BubbleManager } from './subconscious.js'
+import type { SubconsciousScheduler } from './subconsciousScheduler.js'
+import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
+import type { TaskRecord, TaskStore } from './taskStore.js'
+import type { AlarmStore } from './tools/alarmTools.js'
+import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
+import type { UsageStatsStore } from './usageStats.js'
+
+const log = getLogger('core.agent')
+/** The memory-tree work this module starts on behalf of `memory/short_term.py`. */
+const memoryLog = log.child('memory')
+
+const MAX_CONSECUTIVE_ERRORS = 5
+const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
+/** Wait after the context was reset for consecutive errors, to let the API cool down. */
+const RECOVERY_COOLDOWN_SECONDS = 30
+/** Upper bound of the exponential wait between consecutive failed cycles. */
+const MAX_ERROR_BACKOFF_SECONDS = 60
+const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
+const TASK_BOARD_PIN_ID = 'task_board'
+const TASK_BOARD_MAX_TASKS = 20
+const DEFAULT_TASK_REMINDER_SECONDS = 300
+/** Pin ID a previous version kept for the desktop registry. */
+export const LEGACY_STARTUP_PIN_ID = 'codex_registry'
+
+export interface AgentState {
+  is_running: boolean
+  is_sleeping: boolean
+  paused: boolean
+  passive_mode: boolean
+  tick: boolean
+  idle_sleep_seconds: number
+  current_provider: string
+  current_model: string
+  cycle_count: number
+  setup_mode: boolean
+  restart_requested: boolean
+}
+
+export interface QueuedInboundMessage {
+  sender_id: string
+  content: string
+  conversation_id: string | null
+  source: string
+  received_at: string
+  attachments?: IncomingEvent['attachments']
+  raw?: Record<string, unknown>
+}
+
+export interface AgentRuntimeOptions {
+  brain: Brain
+  memory: MemoryEngine
+  tools?: ToolRegistry
+  systemPromptBuilder?: SystemPromptBuilder
+  shortTermDbPath?: string
+  shortTermMaxTokens?: number
+  compressRatio?: number
+  treeEnabled?: boolean
+  treeSpineCapFraction?: number
+  /** `MEMORY__TREE_MERGE_REACH_DEPTH` */
+  treeMergeReachDepth?: number
+  /** `MEMORY__SUMMARY_BUDGET_RETRIES` */
+  summaryBudgetRetries?: number
+  /** `MEMORY__SUMMARY_BUDGET_TOLERANCE` */
+  summaryBudgetTolerance?: number
+  /** Raw interaction logs; lets the restored memory tree repair legacy nodes. */
+  logStore?: InteractionLogStore
+  identityName?: string
+  setupMode?: boolean
+  /**
+   * Replacement ID for a model the snapshot still names under a provider
+   * that no longer serves it (`migrate_provider_model_reference`). Applied
+   * to the model restored from the snapshot and to the primary a fallback
+   * moved away from.
+   */
+  migrateModelReference?: (providerName: string, modelId: string) => string
+  maxToolRounds?: number
+  inboxBatchMax?: number
+  /** Polls a drop directory for messages and files (`data/inbox`). */
+  inbox?: InboxWatcherOptions
+  /** Cycles between two task reminders (Python default: 10). */
+  taskReminderIntervalCycles?: number
+  /** Seconds between two task reminders, and between two sleep-interrupt checks (Python default: 300). */
+  taskReminderSeconds?: number
+  idleSleepSeconds?: number
+  passiveMode?: boolean
+  paused?: boolean
+  tick?: boolean
+  autoRecallEnabled?: boolean
+  autoRecallLimit?: number
+  autoRecallRelevanceThreshold?: number
+  enforceToolRequired?: boolean
+  alarms?: AlarmStore
+  tasks?: TaskStore
+  persons?: PersonStore
+  usageStats?: UsageStatsStore
+  bubbles?: BubbleManager
+  subconscious?: SubconsciousScheduler
+  interactionLog?: InteractionLogger
+  concurrencyHint?: ConcurrencyHintTrackerOptions
+  backupDir?: string
+  subconsciousIntervalCycles?: number
+  contextBudgetWarnThreshold?: number
+  startupEnvironment?: string
+  /** What changed in the runtime environment since the previous run (`env_snapshot.json`). */
+  startupEnvironmentDiff?: string | null
+  /** How the runtime language changed since the previous run. */
+  startupLocaleDiff?: string | null
+  /**
+   * `bootstrap` is the first start after first-run setup: the supervisor may
+   * have asked for a restart, but the pre-setup snapshot was discarded, so it
+   * is a clean start and the admin console shows its first-run hints.
+   */
+  startupReason?: 'start' | 'restart' | 'bootstrap'
+  onRestartRequested?: () => void
+}
+
+export class AgentRuntime {
+  readonly brain: Brain
+  readonly memory: MemoryEngine
+  readonly tools: ToolRegistry
+  readonly systemPromptBuilder: SystemPromptBuilder | null
+  readonly shortTerm: ShortTermMemory
+  readonly inboxWatcher: InboxWatcher
+  readonly identity: { name: string }
+  readonly state: AgentState
+  readonly alarms: AlarmStore | null
+  readonly tasks: TaskStore | null
+  readonly persons: PersonStore | null
+  readonly usageStats: UsageStatsStore | null
+  readonly bubbles: BubbleManager | null
+  private _subconscious: SubconsciousScheduler | null
+  readonly interactionLog: InteractionLogger | null
+  readonly concurrencyHints: ConcurrencyHintTracker
+  readonly contextBudget: ContextBudgetMonitor | null
+
+  private readonly maxToolRounds: number
+  private inboxBatchMax: number
+  private autoRecallEnabled: boolean
+  private autoRecallLimit: number
+  private autoRecallRelevanceThreshold: number
+  private readonly enforceToolRequiredOption: boolean | undefined
+  private readonly backupDir: string | null
+  private readonly subconsciousIntervalCycles: number
+
+  private lastCompressGeneration = 0
+  private consecutiveErrors = 0
+  private consecutiveNoToolResponses = 0
+  private serializeChain: Promise<unknown> = Promise.resolve()
+  private loopAbort: AbortController | null = null
+  private loopPromise: Promise<void> | null = null
+  private compressPromise: Promise<void> | null = null
+  private compressRetryAtMs = 0
+  private alarmTimer: NodeJS.Timeout | null = null
+  private taskWatcherTimer: NodeJS.Timeout | null = null
+  private readonly taskReminderIntervalCycles: number
+  private readonly taskReminderSeconds: number
+  private lastTaskReminderCycle = 0
+  private lastTaskReminderTimeMs = Date.now()
+  /** The active model the context was last told about (`AgentState` in `loop.py`). */
+  private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
+  private treeRebalancePromise: Promise<void> | null = null
+  private readonly startedAt = new Date().toISOString()
+  private readonly startupEnvironmentDiff: string | null
+  private readonly startupLocaleDiff: string | null
+  private resumeResolvers = new Set<() => void>()
+  private unsubscribeBrainUsage: (() => void) | null = null
+  private onRestartRequestedCallback: (() => void) | null = null
+  private _isThinking = false
+  private _activeToolCallId: string | null = null
+  private onActivityInterruptedCallback:
+    ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void) | null =
+    null
+  readonly recoveredFromRestartTool: boolean
+  readonly startupReason: 'start' | 'restart' | 'bootstrap'
+  /** The model the agent runs on came from the restored snapshot. */
+  readonly restoredSnapshotModel: boolean
+
+  constructor(options: AgentRuntimeOptions) {
+    this.brain = options.brain
+    this.memory = options.memory
+    this.tools = options.tools ?? new ToolRegistry()
+    this.systemPromptBuilder = options.systemPromptBuilder ?? null
+    this.shortTerm = new ShortTermMemory(options.shortTermDbPath, {
+      maxTokens: options.shortTermMaxTokens,
+      compressRatio: options.compressRatio,
+      treeEnabled: options.treeEnabled,
+      treeSpineCapFraction: options.treeSpineCapFraction,
+      treeMergeReachDepth: options.treeMergeReachDepth,
+      summaryBudgetRetries: options.summaryBudgetRetries,
+      summaryBudgetTolerance: options.summaryBudgetTolerance,
+      logStore: options.logStore,
+    })
+    this.inboxWatcher = new InboxWatcher(
+      options.inbox
+        ? {
+            ...options.inbox,
+            onPollError:
+              options.inbox.onPollError ??
+              ((err, filePath) => {
+                // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+                log.error(tr('log.inbox_file_failed', { path: filePath, error: '' }), err)
+              }),
+          }
+        : undefined,
+    )
+    this.identity = { name: options.identityName ?? '' }
+    this.alarms = options.alarms ?? null
+    this.interactionLog = options.interactionLog ?? null
+    const alarmCount = this.alarms ? this.alarms.list(false).length : 0
+    this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({
+      alarmCount,
+      environment: options.startupEnvironment ?? '',
+      onRecovered: ({ id, toolName, content }) => {
+        this.interactionLog?.logToolResult(id, toolName, content, false)
+      },
+    })
+    this.startupReason =
+      options.startupReason === 'bootstrap'
+        ? 'bootstrap'
+        : options.startupReason === 'restart' || this.recoveredFromRestartTool
+          ? 'restart'
+          : 'start'
+    const dangling = this.shortTerm.cleanupIncompleteToolCalls()
+    if (this.snapshotRestored) {
+      log.info(
+        `Restored short-term memory: ${this.shortTerm.all().length} messages` +
+          (dangling > 0 ? ` (cleaned ${dangling} dangling)` : ''),
+      )
+    }
+    // A pin an older version relied on; nothing refreshes it any more, so
+    // left in place it would be reinjected into every context
+    // (`application.py`: `short_term.unpin("codex_registry")`).
+    this.shortTerm.unpin(LEGACY_STARTUP_PIN_ID)
+    this.lastCompressGeneration = this.shortTerm.compressGeneration
+    this.onRestartRequestedCallback = options.onRestartRequested ?? null
+    this.tasks = options.tasks ?? null
+    this.taskReminderIntervalCycles = Math.max(
+      0,
+      Math.trunc(options.taskReminderIntervalCycles ?? 10),
+    )
+    this.taskReminderSeconds = Math.max(
+      0.05,
+      options.taskReminderSeconds ?? DEFAULT_TASK_REMINDER_SECONDS,
+    )
+    this.persons = options.persons ?? null
+    this.usageStats = options.usageStats ?? null
+    this.bubbles = options.bubbles ?? null
+    this._subconscious = options.subconscious ?? null
+    // The snapshot records the model the agent was last running on. It is
+    // restored whenever a snapshot is restored, be it a requested restart, a
+    // crash recovery or a plain stop and start (`is_restart = snapshot_valid` in
+    // Python), so an instance that never spelled out a default provider keeps
+    // the model it had selected instead of landing in setup mode.
+    let restoredSnapshotModel = false
+    if (this.snapshotRestored) {
+      const saved = this.shortTerm.getModelState()
+      if (saved.activeProvider && saved.activeModel) {
+        // The saved ID may be one the provider replaced since.
+        const migrate = options.migrateModelReference
+        const activeModel = migrate
+          ? migrate(saved.activeProvider, saved.activeModel)
+          : saved.activeModel
+        const preferredModel =
+          saved.preferredProvider && saved.preferredModel && migrate
+            ? migrate(saved.preferredProvider, saved.preferredModel)
+            : saved.preferredModel
+        try {
+          if (
+            saved.activeProvider !== this.brain.currentProvider ||
+            activeModel !== this.brain.currentModel
+          ) {
+            this.brain.switchModel(saved.activeProvider, activeModel)
+            log.info(`Restored model from snapshot: ${saved.activeProvider}/${activeModel}`)
+          }
+          restoredSnapshotModel = true
+          // The snapshot also remembers the primary model a fallback moved away from.
+          if (saved.preferredProvider && preferredModel) {
+            this.brain.restoreFallbackState(saved.preferredProvider, preferredModel)
+            log.info(
+              `Restored fallback recovery target from snapshot: ${saved.preferredProvider}/${preferredModel}`,
+            )
+          }
+        } catch (err) {
+          // Provider may no longer be registered after config edit
+          log.warn(
+            `Could not restore previous model (${saved.activeProvider}/${activeModel}):`,
+            err,
+          )
+        }
+      }
+    }
+    this.restoredSnapshotModel = restoredSnapshotModel
+    if (this.bubbles?.store) {
+      this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
+    }
+    this.concurrencyHints = new ConcurrencyHintTracker(options.concurrencyHint)
+    this.maxToolRounds = options.maxToolRounds ?? 8
+    this.inboxBatchMax = options.inboxBatchMax ?? 10
+    this.autoRecallEnabled = options.autoRecallEnabled ?? true
+    this.autoRecallLimit = options.autoRecallLimit ?? 5
+    this.autoRecallRelevanceThreshold = options.autoRecallRelevanceThreshold ?? 0.5
+    this.enforceToolRequiredOption = options.enforceToolRequired
+    this.backupDir = options.backupDir ?? null
+    this.subconsciousIntervalCycles = options.subconsciousIntervalCycles ?? 0
+    this.contextBudget = this.systemPromptBuilder
+      ? new ContextBudgetMonitor(this.shortTerm, this.systemPromptBuilder, this.inboxWatcher, {
+          threshold: options.contextBudgetWarnThreshold,
+        })
+      : null
+
+    this.state = {
+      is_running: true,
+      is_sleeping: false,
+      paused: options.paused ?? false,
+      passive_mode: options.passiveMode ?? false,
+      tick: options.tick ?? true,
+      idle_sleep_seconds: options.idleSleepSeconds ?? 30,
+      current_provider: this.brain.currentProvider,
+      current_model: this.brain.currentModel,
+      cycle_count: 0,
+      // Setup mode only waits for a first model; a model restored from the
+      // snapshot is one.
+      setup_mode: (options.setupMode ?? false) && !restoredSnapshotModel,
+      restart_requested: false,
+    }
+    if (this.state.setup_mode) {
+      log.warn('No active LLM provider; running in first-run setup mode')
+    }
+    // The model restored from the snapshot above is the starting point, not a switch.
+    this.announcedModel = { provider: this.brain.currentProvider, model: this.brain.currentModel }
+    this.startedAt = new Date().toISOString()
+    this.startupEnvironmentDiff = options.startupEnvironmentDiff ?? null
+    this.startupLocaleDiff = options.startupLocaleDiff ?? null
+
+    if (this.usageStats || this.interactionLog) {
+      this.unsubscribeBrainUsage = this.brain.onUsage((evt) => {
+        this.usageStats?.recordLlmCall({
+          scope: evt.scope,
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          durationMs: evt.durationMs,
+        })
+        // Calls made inside a bubble are written to that bubble's own log.
+        if (evt.origin === 'bubble') return
+        this.logBackgroundLlmUsage(evt)
+      })
+    }
+  }
+
+  get isLoopRunning(): boolean {
+    return this.loopPromise !== null
+  }
+
+  /** Whether this process continues an earlier one because a snapshot was restored. */
+  get snapshotRestored(): boolean {
+    return this.shortTerm.loadedFromSnapshot
+  }
+
+  /**
+   * Records the LLM usage of background roles in the interaction log
+   * (`application.py:790-819`): summary, vision and long-term extraction
+   * calls are not part of the conversation, but their cost and reasoning are.
+   */
+  private logBackgroundLlmUsage(evt: LlmUsageEvent): void {
+    const log = this.interactionLog
+    if (!log) return
+    if (evt.scope === 'summary') {
+      log.logSummaryLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        contextHint: evt.contextHint,
+        reasoningContent: evt.reasoningContent ?? null,
+        thinking: evt.thinking ?? null,
+        thinkingEffort: evt.thinkingEffort ?? null,
+      })
+    } else if (evt.scope === 'vision') {
+      log.logVisionLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        label: evt.label,
+        reasoningContent: evt.reasoningContent ?? null,
+        thinking: evt.thinking ?? null,
+        thinkingEffort: evt.thinkingEffort ?? null,
+      })
+    } else if (evt.scope === 'memory_extract') {
+      log.logLongTermLlmResponse({
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        usageSource: 'brain',
+        operation: 'extract',
+        reasoningContent: evt.reasoningContent ?? null,
+      })
+    }
+  }
+
+  /**
+   * Rebalances the restored memory tree in the background when the configured
+   * budget shrank or a node exceeds it (`short_term.py:schedule_tree_rebalance_if_needed`).
+   *
+   * Returns `false` when nothing is needed or a rebalance is already running.
+   * A failed summary call leaves the tree unchanged; the next start checks again.
+   */
+  scheduleTreeRebalance(): boolean {
+    if (this.treeRebalancePromise) return false
+    // Without a model there is nothing to merge the nodes with.
+    if (this.state.setup_mode) return false
+    if (!this.shortTerm.treeEnabled || !this.shortTerm.tree.needsRebalance()) return false
+    this.treeRebalancePromise = (async () => {
+      try {
+        await this.shortTerm.rebalanceTreeIfNeeded(this.brain)
+      } catch (err) {
+        memoryLog.error('Background memory-tree rebalance failed', err)
+      } finally {
+        this.treeRebalancePromise = null
+      }
+    })()
+    memoryLog.info('Scheduled memory tree budget rebalance in background')
+    return true
+  }
+
+  /**
+   * Queues the notice the agent reads first (`application.py:1090-1124`):
+   * after a restart "the system restarted" plus the alarms that were restored
+   * and whatever changed in the runtime environment; on a fresh start only
+   * when the environment or the runtime language changed. Nothing is queued
+   * in setup mode. In passive mode the notice waits for the next real event
+   * instead of starting a cycle.
+   *
+   * Returns whether a notice was queued.
+   */
+  emitStartupNotice(
+    options: {
+      /** Text describing what changed in the runtime environment (`envDiff`); defaults to the configured one. */
+      environment?: string | null
+      /** Text describing a change of the runtime language (`localeDiff`); defaults to the configured one. */
+      localeChange?: string | null
+      /** Pending alarms restored from disk; defaults to the alarm store's. */
+      restoredAlarms?: number
+      now?: Date
+    } = {},
+  ): boolean {
+    if (this.state.setup_mode) return false
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const now = options.now ?? new Date()
+    const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+    const environment =
+      options.environment !== undefined ? options.environment : this.startupEnvironmentDiff
+    const localeChange =
+      options.localeChange !== undefined ? options.localeChange : this.startupLocaleDiff
+    let content: string
+    // "Restarted" means an earlier snapshot was restored, whatever asked for
+    // the restart; a restart without a snapshot is a fresh start.
+    if (this.snapshotRestored) {
+      content = tr('startup.system_restarted', { time })
+      const restoredAlarms =
+        options.restoredAlarms ?? (this.alarms ? this.alarms.list(false).length : 0)
+      if (restoredAlarms > 0) {
+        content += tr('startup.alarms_restored', { count: restoredAlarms })
+      }
+      for (const change of [environment, localeChange]) {
+        if (change) content += tr('startup.environment_fragment', { changes: change })
+      }
+    } else {
+      const changes = [environment, localeChange].filter((change): change is string =>
+        Boolean(change),
+      )
+      if (changes.length === 0) return false
+      content = tr('startup.system_started', {
+        time,
+        environment: changes.join(tr('startup.env_separator')),
+      })
+    }
+    this.inboxWatcher.push(
+      { participant_id: 'system', content, source: 'system' },
+      { wake: !this.state.passive_mode },
+    )
+    return true
+  }
+
+  /**
+   * Writes the hand-over marker for the new and the old process
+   * (`application.py:1226-1243`). Safe to call right after start-up.
+   */
+  writeInstanceStatus(
+    statusPath: string,
+    options: { startupReason?: 'bootstrap' | 'restart' | 'start' } = {},
+  ): void {
+    const isRestart = this.snapshotRestored
+    atomicWriteJsonSync(statusPath, {
+      pid: process.pid,
+      started_at: this.startedAt,
+      is_restart: isRestart,
+      startup_reason: options.startupReason ?? (isRestart ? 'restart' : 'start'),
+      setup_mode: this.state.setup_mode,
+      agent_loop_started: !this.state.setup_mode,
+      messages_restored: this.shortTerm.all().length,
+      alarms_restored: this.alarms ? this.alarms.list(false).length : 0,
+    })
+  }
+
+  get isThinking(): boolean {
+    return this._isThinking
+  }
+
+  get activeToolCallId(): string | null {
+    return this._activeToolCallId
+  }
+
+  get subconscious(): SubconsciousScheduler | null {
+    return this._subconscious
+  }
+
+  setSubconscious(scheduler: SubconsciousScheduler | null): void {
+    this._subconscious = scheduler
+  }
+
+  refreshSystemPrompt(): void {
+    this.systemPromptBuilder?.refresh()
+  }
+
+  updateHotConfig(patch: {
+    inboxBatchMax?: number
+    autoRecallEnabled?: boolean
+    autoRecallLimit?: number
+    autoRecallRelevanceThreshold?: number
+    concurrencyHintWindowSeconds?: number
+    concurrencyHintThreshold?: number
+    concurrencyHintCooldownSeconds?: number
+  }): void {
+    if (typeof patch.inboxBatchMax === 'number' && patch.inboxBatchMax >= 1) {
+      this.inboxBatchMax = Math.trunc(patch.inboxBatchMax)
+    }
+    if (typeof patch.autoRecallEnabled === 'boolean') {
+      this.autoRecallEnabled = patch.autoRecallEnabled
+    }
+    if (typeof patch.autoRecallLimit === 'number' && patch.autoRecallLimit >= 1) {
+      this.autoRecallLimit = Math.trunc(patch.autoRecallLimit)
+    }
+    if (
+      typeof patch.autoRecallRelevanceThreshold === 'number' &&
+      patch.autoRecallRelevanceThreshold >= 0 &&
+      patch.autoRecallRelevanceThreshold <= 1
+    ) {
+      this.autoRecallRelevanceThreshold = patch.autoRecallRelevanceThreshold
+    }
+    this.concurrencyHints.configure({
+      windowSeconds: patch.concurrencyHintWindowSeconds,
+      threshold: patch.concurrencyHintThreshold,
+      cooldownSeconds: patch.concurrencyHintCooldownSeconds,
+    })
+  }
+
+  enqueue(msg: Omit<QueuedInboundMessage, 'received_at'>): QueuedInboundMessage {
+    const receivedAt = new Date().toISOString()
+    const entry: QueuedInboundMessage = {
+      ...msg,
+      received_at: receivedAt,
+    }
+    this.inboxWatcher.push({
+      participant_id: msg.sender_id,
+      content: msg.content,
+      conversation_id: msg.conversation_id,
+      source: msg.source,
+      timestamp: receivedAt,
+      attachments: msg.attachments,
+      raw: msg.raw,
+    })
+    return entry
+  }
+
+  pushEvent(event: IncomingEvent, options?: { wake?: boolean }): string {
+    return this.inboxWatcher.push(event, options)
+  }
+
+  pause(): number {
+    this.state.paused = true
+    this.inboxWatcher.wake()
+    // Bubbles are not stopped by suspending the main calls; they park at their next step.
+    this.bubbles?.store.setPaused(true)
+    const cancelled = this.brain.suspendMainCalls()
+    if (cancelled > 0) log.info(tr('loop.pause_interrupted', { count: cancelled }))
+    return cancelled
+  }
+
+  resume(): void {
+    this.state.paused = false
+    this.bubbles?.store.setPaused(false)
+    this.brain.resumeMainCalls()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    this.inboxWatcher.wake()
+  }
+
+  setOnRestartRequested(fn: (() => void) | null): void {
+    this.onRestartRequestedCallback = fn
+  }
+
+  setOnActivityInterrupted(
+    fn:
+      | ((evt: { kind: 'thinking' } | { kind: 'tool_call'; id: string; name: string }) => void)
+      | null,
+  ): void {
+    this.onActivityInterruptedCallback = fn
+  }
+
+  syncModelState(): void {
+    const recovery = this.brain.getRecoveryTarget()
+    this.shortTerm.saveModelState({
+      activeProvider: this.brain.currentProvider,
+      activeModel: this.brain.currentModel,
+      preferredProvider: recovery?.provider ?? '',
+      preferredModel: recovery?.model ?? '',
+    })
+  }
+
+  requestRestart(): void {
+    this.state.restart_requested = true
+    this.inboxWatcher.wake()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentLoop restart requested'))
+    }
+    this.onRestartRequestedCallback?.()
+  }
+
+  /**
+   * Starts the persistent serialized background AgentLoop (matching Python `AgentLoop.run()`),
+   * including alarm polling, idle rest / `<heartbeat>` tick, pause/resume, and recovery.
+   */
+  startLoop(): void {
+    if (this.loopPromise) return
+    const ac = new AbortController()
+    this.loopAbort = ac
+    this.state.is_running = true
+    log.info('AgentLoop started')
+    // Dropped files keep queueing up while the loop rests or waits for setup.
+    this.inboxWatcher.start()
+
+    if (this.tasks) {
+      // Open tasks wake a sleeping agent periodically.
+      this.taskWatcherTimer = setInterval(
+        () => this.taskWatcherTick(),
+        this.taskReminderSeconds * 1000,
+      )
+      this.taskWatcherTimer.unref?.()
+    }
+
+    if (this.alarms) {
+      this.alarmTimer = setInterval(() => {
+        this.checkDueAlarms()
+      }, 1000)
+      this.alarmTimer.unref?.()
+    }
+
+    this.loopPromise = (async () => {
+      if (this.state.passive_mode && !this.recoveredFromRestartTool && !ac.signal.aborted) {
+        await this.rest(ac.signal)
+      }
+      while (!ac.signal.aborted && !this.state.restart_requested) {
+        if (this.state.setup_mode) {
+          await this.rest(ac.signal)
+          continue
+        }
+        if (this.state.paused) {
+          await this.pauseRest(ac.signal)
+          continue
+        }
+        try {
+          const outcome = await this.runSerialized(() => this.executeSingleCycle(ac.signal, true))
+          this.consecutiveErrors = 0
+          if (outcome.shouldRest && !ac.signal.aborted && !this.state.restart_requested) {
+            await this.rest(ac.signal)
+          }
+        } catch (err) {
+          if (err instanceof RestartRequestedError) {
+            this.state.restart_requested = true
+            break
+          }
+          if (ac.signal.aborted || err instanceof ModelCallSuspendedError) {
+            if (err instanceof ModelCallSuspendedError) log.info(tr('loop.pause_cycle_stopped'))
+            this.consecutiveErrors = 0
+            continue
+          }
+          await this.handleCycleError(err, ac.signal)
+        }
+      }
+      this.state.is_running = false
+      log.info('AgentLoop stopped')
+    })()
+  }
+
+  async stopLoop(): Promise<void> {
+    this.inboxWatcher.stop()
+    this.stopTaskWatcher()
+    if (this.alarmTimer) {
+      clearInterval(this.alarmTimer)
+      this.alarmTimer = null
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentLoop stopping'))
+      this.loopAbort = null
+    }
+    this.inboxWatcher.wake()
+    for (const resolve of [...this.resumeResolvers]) {
+      this.resumeResolvers.delete(resolve)
+      resolve()
+    }
+    if (this.loopPromise) {
+      await this.loopPromise.catch(() => {})
+      this.loopPromise = null
+    }
+    this.bubbles?.cancelAll()
+    if (this.compressPromise) {
+      await this.compressPromise.catch(() => {})
+    }
+  }
+
+  checkDueAlarms(now = new Date()): number {
+    if (!this.alarms) return 0
+    const due = this.alarms.claimDue(now)
+    for (const alarm of due) {
+      const late = alarm.restored_late_seconds
+      const message =
+        late === undefined
+          ? alarm.message
+          : tr('tool_result.alarm.display', {
+              message: alarm.message,
+              note: tr('tool_result.alarm.overdue', { seconds: late }),
+            })
+      const content = tr('tool_result.alarm.reminder', {
+        id: alarm.id,
+        message,
+      })
+      this.inboxWatcher.push({
+        participant_id: 'alarm',
+        content,
+        conversation_id: null,
+        source: 'alarm',
+      })
+    }
+    return due.length
+  }
+
+  /**
+   * Executes one inbound turn (serialized across concurrent callers), running
+   * multi-round tool calls up to `maxToolRounds` until the model finishes.
+   *
+   * A compression the turn scheduled is background work in the continuous
+   * loop; here the turn waits for it, so it returns with the context the next
+   * request would see.
+   */
+  async stepOnce(signal?: AbortSignal): Promise<string | null> {
+    return this.runSerialized(async () => {
+      if (this.inboxWatcher.size === 0) return null
+      let lastContent = ''
+      for (let round = 0; round < this.maxToolRounds; round += 1) {
+        const outcome = await this.executeSingleCycle(signal, false)
+        lastContent = outcome.content
+        if (!outcome.hadToolCalls) break
+      }
+      if (this.compressPromise) {
+        await this.compressPromise.catch(() => {})
+      }
+      return lastContent
+    })
+  }
+
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.serializeChain.then(fn, fn)
+    this.serializeChain = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  private syncTaskPins(): void {
+    if (!this.tasks) return
+    const active = this.tasks
+      .list()
+      .filter((t) => t.status === 'pending' || t.status === 'in_progress')
+    if (active.length === 0) {
+      this.shortTerm.unpin(TASK_BOARD_PIN_ID)
+      return
+    }
+    const lines: string[] = []
+    for (let i = 0; i < active.length; i += 1) {
+      if (i >= TASK_BOARD_MAX_TASKS) {
+        lines.push(tr('loop.task_board_more', { count: active.length - i }))
+        break
+      }
+      const t = active[i]!
+      const suffix = t.details.trim() ? tr('loop.task_details_hint') : ''
+      lines.push(`- [${t.id}] [${t.status}] ${t.description}${suffix}`)
+    }
+    const content = lines.join('\n')
+    const existing = this.shortTerm.listPinned().find((p) => p.pin_id === TASK_BOARD_PIN_ID)
+    if (!existing || existing.content !== content) {
+      this.shortTerm.pin(TASK_BOARD_PIN_ID, tr('loop.task_pin_label'), content, {
+        systemManaged: true,
+      })
+    }
+  }
+
+  /** Tasks that still need the agent's attention. */
+  private activeTasks(): TaskRecord[] {
+    if (!this.tasks) return []
+    return this.tasks.list().filter((t) => t.status === 'pending' || t.status === 'in_progress')
+  }
+
+  /**
+   * Adds a one-line task reminder once `taskReminderIntervalCycles` cycles or
+   * `taskReminderSeconds` have passed since the previous one, whichever comes
+   * first. Completed and cancelled tasks are purged on the same cadence
+   * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
+   * the reminder only says how many are open.
+   */
+  private taskReminder(): void {
+    if (!this.tasks) return
+    const cycleDue =
+      this.state.cycle_count - this.lastTaskReminderCycle >= this.taskReminderIntervalCycles
+    const timeDue = Date.now() - this.lastTaskReminderTimeMs >= this.taskReminderSeconds * 1000
+    if (!cycleDue && !timeDue) return
+    this.lastTaskReminderCycle = this.state.cycle_count
+    this.lastTaskReminderTimeMs = Date.now()
+    const purged = this.tasks.purgeCompleted()
+    if (purged > 0) log.debug(`Auto-purged ${purged} completed tasks`)
+    const active = this.activeTasks()
+    if (active.length === 0) return
+    this.shortTerm.append({
+      role: 'user',
+      content: tr('loop.task_reminder', { count: active.length }),
+      source: 'task_reminder',
+    })
+    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
+    log.debug(`Task reminder injected: ${active.length} active tasks`)
+  }
+
+  /**
+   * Tells the model when the active model changed since its previous request
+   * (`loop.py:438-466`). The wording separates a failure fallback from the
+   * automatic switch-back and from a manual `switch_model`.
+   */
+  private announceModelSwitch(): void {
+    const current = { provider: this.brain.currentProvider, model: this.brain.currentModel }
+    if (
+      current.provider === this.announcedModel.provider &&
+      current.model === this.announcedModel.model
+    ) {
+      return
+    }
+    this.announcedModel = current
+    this.state.current_provider = current.provider
+    this.state.current_model = current.model
+    const cause = this.brain.consumeSwitchCause()
+    const noticeKey =
+      cause === 'fallback'
+        ? 'loop.model_fallback'
+        : cause === 'recovery'
+          ? 'loop.model_restored'
+          : 'loop.model_switched'
+    this.shortTerm.append({
+      role: 'user',
+      content: tr(noticeKey, { provider: current.provider, model: current.model }),
+      source: 'model_switch',
+    })
+  }
+
+  /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
+   * every `taskReminderSeconds`; the notice goes through the inbox, so a
+   * paused agent keeps it queued until it resumes.
+   */
+  private taskWatcherTick(): void {
+    if (!this.tasks || !this.state.is_sleeping) return
+    const active = this.activeTasks()
+    if (active.length === 0) return
+    this.inboxWatcher.push({
+      participant_id: 'system',
+      content: tr('loop.task_wakeup', { count: active.length }),
+      source: 'task_reminder',
+    })
+    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
+    log.debug(`Task watcher interrupted sleep: ${active.length} active tasks`)
+  }
+
+  private stopTaskWatcher(): void {
+    if (this.taskWatcherTimer) {
+      clearInterval(this.taskWatcherTimer)
+      this.taskWatcherTimer = null
+    }
+  }
+
+  private injectPersonaCards(batch: IncomingEvent[]): void {
+    if (!this.persons) return
+    for (const event of batch) {
+      const person = this.persons.findByParticipant(event.participant_id, event.conversation_id)
+      if (!person) continue
+      const alreadyPresent = this.shortTerm
+        .all()
+        .some((m) => m.source === 'persona' && m.person_id === person.person_id)
+      if (alreadyPresent) continue
+      const card = this.persons.renderCard(person)
+      if (!card) continue
+      this.shortTerm.append({
+        role: 'user',
+        content: card,
+        source: 'persona',
+        person_id: person.person_id,
+      })
+      log.debug(`Injected persona card for ${person.person_id}`)
+    }
+  }
+
+  private getRecalledIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const m of this.shortTerm.all()) {
+      for (const id of m.recalled_memory_ids ?? []) {
+        ids.add(id)
+      }
+    }
+    return ids
+  }
+
+  /**
+   * Relevance cut-off for automatic recall. The configured threshold only
+   * describes vector similarity. A lexically ranked store (the `file` backend,
+   * or any store without an embedder) already returns its best matches in
+   * order, and those scores are shares of query weight rather than
+   * similarities, so applying the threshold would only discard them
+   * (`file.py:query` has no threshold).
+   */
+  private autoRecallThreshold(): number {
+    const lexical = this.memory.storeName === 'file' || this.memory.embedderName === 'noop'
+    return lexical ? 0 : this.autoRecallRelevanceThreshold
+  }
+
+  private async autoRecall(queryText: string, signal?: AbortSignal): Promise<void> {
+    if (!this.autoRecallEnabled || !queryText.trim()) return
+    const excluded = this.getRecalledIds()
+    log.debug('Starting long-term auto-recall')
+    try {
+      const hits = await this.memory.search(
+        {
+          query: queryText,
+          top_k: this.autoRecallLimit,
+          threshold: this.autoRecallThreshold(),
+        },
+        signal,
+      )
+      const fresh = hits.filter((m) => !excluded.has(m.id))
+      if (fresh.length === 0) return
+      const lines = [tr('loop.auto_recall_title')]
+      for (let i = 0; i < fresh.length; i += 1) {
+        const m = fresh[i]!
+        lines.push(
+          tr('loop.auto_recall_item', {
+            index: i + 1,
+            id: m.id,
+            category: m.category,
+            content: m.content,
+          }),
+        )
+      }
+      this.shortTerm.append({
+        role: 'user',
+        content: lines.join('\n'),
+        recalled_memory_ids: fresh.map((m) => m.id),
+        source: 'auto_recall',
+      })
+      this.interactionLog?.logAutoRecall(queryText, fresh)
+      log.debug(`Auto-recalled ${fresh.length} long-term memories`)
+    } catch (err) {
+      // Auto-recall failure must never break the main loop
+      log.warn('Long-term auto-recall query failed, skipping:', err)
+    }
+  }
+
+  private async executeSingleCycle(
+    signal: AbortSignal | undefined,
+    continuousMode: boolean,
+  ): Promise<{ content: string; hadToolCalls: boolean; shouldRest: boolean }> {
+    this.brain.resumeMainCalls()
+    this.syncTaskPins()
+    const reinjectedPins = this.shortTerm.reinjectMissingPins()
+    if (reinjectedPins.length > 0) {
+      this.interactionLog?.logPinReinjected(
+        reinjectedPins.map((item) => ({
+          pin_id: item.pin_id,
+          label: item.label,
+          content: item.content,
+        })),
+      )
+    }
+
+    const pending = this.inboxWatcher.getPending()
+    const batch = pending.slice(0, this.inboxBatchMax)
+    if (pending.length > this.inboxBatchMax) {
+      this.inboxWatcher.requeueFront(pending.slice(this.inboxBatchMax))
+    }
+
+    if (batch.length > 0) {
+      for (const evt of batch) {
+        this.interactionLog?.logMessageIn({
+          participant_id: evt.participant_id,
+          content: evt.content,
+          source: evt.source,
+          attachments: evt.attachments,
+          conversation_id: evt.conversation_id,
+        })
+      }
+      this.injectPersonaCards(batch)
+      const content = buildContentBlocks(batch)
+      const sources = [...new Set(batch.map((e) => e.source))].sort().join(' + ')
+      this.shortTerm.append({
+        role: 'user',
+        content,
+        source: sources,
+      })
+      if (this.bubbles) {
+        // Conversations an active bubble has taken over do not count.
+        const concurrencyHint = this.concurrencyHints.observe(batch, this.bubbles.store)
+        if (concurrencyHint) {
+          this.shortTerm.append({
+            role: 'user',
+            content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
+            source: 'concurrency_hint',
+          })
+          log.info(`Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`)
+        }
+      }
+      if (batch.length > 1) {
+        const participants = new Set(batch.map((e) => e.participant_id))
+        log.debug(
+          `Processing ${batch.length} batched messages from ${participants.size} participant(s)`,
+          { participants: [...participants] },
+        )
+      } else {
+        log.debug(`Processing message from ${batch[0]!.participant_id}`)
+      }
+      const combinedText = batch
+        .map((e) => e.content)
+        .filter(Boolean)
+        .join(' ')
+      await this.autoRecall(combinedText, signal)
+    }
+    this.taskReminder()
+
+    if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
+      this.lastCompressGeneration = this.shortTerm.compressGeneration
+      this.systemPromptBuilder?.refresh()
+    }
+    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    this.contextBudget?.onCycle()
+    // Skills that failed to load are still listed nowhere, but the model may
+    // remember them from earlier cycles; say so once instead of letting it
+    // assume they are available (`loop.py:405-415`).
+    const skillWarnings = this.systemPromptBuilder?.consumeSkillLoadWarnings() ?? []
+    if (skillWarnings.length > 0) {
+      this.shortTerm.append({
+        role: 'user',
+        content: [
+          tr('loop.skill_warning_title'),
+          ...skillWarnings.map((warning) => `- ${warning}`),
+          tr('loop.skill_warning_tail'),
+        ].join('\n'),
+        source: 'skill_warning',
+      })
+      log.warn(`Injected ${skillWarnings.length} skill load warning(s) into model context`)
+    }
+
+    // Idle heartbeat tick when continuous loop wakes with no events and no open tool chain
+    const allMsgs = this.shortTerm.all()
+    const lastAssistant = [...allMsgs].reverse().find((m) => m.role === 'assistant')
+    const lastMsg = allMsgs.at(-1)
+    if (
+      continuousMode &&
+      this.state.tick &&
+      batch.length === 0 &&
+      reinjectedPins.length === 0 &&
+      (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
+      (!lastMsg || lastMsg.role !== 'user')
+    ) {
+      this.shortTerm.append({
+        role: 'user',
+        content: `<${TICK_TAG}>`,
+        source: 'tick',
+      })
+      this.interactionLog?.logMessageTick(`<${TICK_TAG}>`)
+    }
+
+    if (systemPrompt) {
+      this.interactionLog?.logSystemPrompt(systemPrompt)
+    }
+
+    const toolDefs = this.tools.definitions({ modelHasVision: this.brain.currentModelHasVision })
+    const hasCommunicateTool = toolDefs.some((d) => d.name === 'communicate')
+    const enforceToolRequired =
+      this.enforceToolRequiredOption ?? (hasCommunicateTool || continuousMode)
+    this.announceModelSwitch()
+
+    const brainSnap = this.brain.modelConfigSnapshot()
+    const thinkingEffort = brainSnap.thinking_effort
+    this.interactionLog?.logThinkingStart(
+      this.state.cycle_count,
+      thinkingEffort !== null,
+      thinkingEffort,
+    )
+    const startedAt = Date.now()
+    let response
+    this._isThinking = true
+    try {
+      response = await this.brain.think(
+        this.shortTerm.buildContext(),
+        systemPrompt,
+        signal,
+        toolDefs.length > 0 ? toolDefs : undefined,
+        'main',
+      )
+    } catch (err) {
+      this.onActivityInterruptedCallback?.({ kind: 'thinking' })
+      throw err
+    } finally {
+      this._isThinking = false
+    }
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    this.state.current_provider = response.provider
+    this.state.current_model = response.model
+    this.interactionLog?.logLlmResponse({
+      reasoning_content: response.reasoningContent ?? null,
+      content: response.content,
+      tool_calls: response.toolCalls,
+      stop_reason: response.stopReason,
+      model: response.model,
+      usage: response.usage,
+      provider: response.provider,
+      thinking: thinkingEffort !== null,
+      thinking_effort: thinkingEffort,
+      duration_ms: durationMs,
+    })
+
+    this.shortTerm.append({
+      role: 'assistant',
+      content: response.content,
+      source: `${response.provider}/${response.model}`,
+      reasoning_content: response.reasoningContent,
+      stop_reason: response.stopReason,
+      usage: response.usage,
+      duration_ms: durationMs,
+      ...(response.toolCalls.length > 0
+        ? {
+            tool_calls: response.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: 'function',
+              function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+            })),
+          }
+        : {}),
+    })
+
+    const hadToolCalls = response.toolCalls.length > 0
+    if (hadToolCalls) {
+      this.consecutiveNoToolResponses = 0
+      // Tools that hand several calls to one waiter flush after the last one.
+      this.tools.prepareBatch(
+        response.toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })),
+      )
+      for (const tc of response.toolCalls) {
+        this.interactionLog?.logToolCall(tc.id, tc.name, tc.arguments)
+        let resultContent: string
+        let resultBlocks: ContentBlock[] | undefined
+        let isError: boolean
+        let recalledMemoryIds: string[] | undefined
+        this._activeToolCallId = tc.id
+        try {
+          if ('__parse_error__' in tc.arguments) {
+            resultContent = tr('loop.tool_parse_error', {
+              error: String(tc.arguments['__parse_error__']),
+            })
+            isError = true
+          } else {
+            const result = await this.tools.invoke(tc.id, tc.name, tc.arguments, { signal })
+            resultContent = result.content
+            resultBlocks = result.content_blocks
+            isError = result.is_error
+            recalledMemoryIds = result.recalled_memory_ids
+          }
+        } catch (err) {
+          this.onActivityInterruptedCallback?.({ kind: 'tool_call', id: tc.id, name: tc.name })
+          throw err
+        } finally {
+          if (this._activeToolCallId === tc.id) {
+            this._activeToolCallId = null
+          }
+        }
+        this.interactionLog?.logToolResult(tc.id, tc.name, resultContent, isError)
+        log.debug(`Tool ${tc.name}: ${resultContent.slice(0, 80)}`)
+        this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: 'main' })
+        if (tc.name === 'get_skill') {
+          const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
+          if (skillName) {
+            this.usageStats?.recordSkillLoad({
+              skillName,
+              mode: 'explicit',
+              isError,
+              scope: 'main',
+            })
+          }
+        }
+        this.shortTerm.append({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: resultBlocks ?? resultContent,
+          source: 'tool',
+          // Memories this tool brought in are not recalled a second time.
+          ...(recalledMemoryIds && recalledMemoryIds.length > 0
+            ? { recalled_memory_ids: recalledMemoryIds }
+            : {}),
+        })
+      }
+      const recallQuery = response.reasoningContent || response.content
+      await this.autoRecall(recallQuery, signal)
+      this.taskReminder()
+    } else if (enforceToolRequired && toolDefs.length > 0) {
+      this.consecutiveNoToolResponses += 1
+      this.shortTerm.append({
+        role: 'user',
+        content: tr('loop.tool_required'),
+        source: 'system_reminder',
+      })
+      log.warn('Model returned no tool call; injected an immediate correction')
+    }
+
+    this.state.cycle_count += 1
+
+    const observedInputTokens = response.usage['input_tokens'] ?? 0
+    this.maybeScheduleCompression(observedInputTokens, systemPrompt)
+
+    if (this._subconscious) {
+      await this._subconscious.notifyCycleComplete(
+        this.state.cycle_count,
+        [...this.shortTerm.all()],
+        response.toolCalls.length,
+      )
+    } else if (
+      this.subconsciousIntervalCycles > 0 &&
+      this.state.cycle_count % this.subconsciousIntervalCycles === 0
+    ) {
+      void this.runSubconsciousExtraction()
+    }
+
+    let shouldRest = false
+    if (!hadToolCalls) {
+      if (this.consecutiveNoToolResponses >= MAX_CONSECUTIVE_NO_TOOL_RESPONSES) {
+        log.warn('Model returned no tool call after 5 consecutive corrections; entering rest')
+        this.consecutiveNoToolResponses = 0
+        shouldRest = true
+      } else if (batch.length === 0) {
+        shouldRest = true
+      }
+    }
+
+    this.syncModelState()
+
+    return {
+      content: response.content,
+      hadToolCalls,
+      shouldRest,
+    }
+  }
+
+  private maybeScheduleCompression(observedInputTokens: number, systemPrompt: string): void {
+    if (this.compressPromise !== null) return
+    if (Date.now() < this.compressRetryAtMs) return
+    if (this.shortTerm.compressionInProgress) return
+    if (!this.shortTerm.compressionBudgetReached(observedInputTokens)) return
+
+    // The preview is the exact slice the pass will compress and the one the
+    // subconscious gets to see. Selecting it here and not re-selecting later
+    // means messages that arrive in between stay in the tail instead of being
+    // swept into the summary before the agent has answered them.
+    const preview = this.shortTerm.compressPreview()
+    if (preview.length === 0) {
+      log.warn('Context compression budget reached, but no complete message slice is compressible')
+      return
+    }
+
+    const fullSnapshot = [...this.shortTerm.all()]
+    const usage = createCompressionUsage()
+    const startedAt = Date.now()
+    this.compressPromise = (async () => {
+      try {
+        if (this._subconscious) {
+          await this._subconscious.notifyPreCompress(preview, fullSnapshot)
+        }
+        const compressed = await this.shortTerm.compressMessages(this.brain, {
+          expectedSlice: preview,
+          trigger: 'automatic',
+          // The agent's own prompt turns the leaf into a first-person memory.
+          agentSystemPrompt: systemPrompt,
+          usage,
+        })
+        if (compressed > 0) {
+          const source = observedInputTokens > 0 ? 'provider' : 'estimated'
+          log.info(
+            `Context compression budget reached (${source}); compressed ${compressed} message(s)`,
+          )
+          const durationMs = Date.now() - startedAt
+          const usageFields = compressionUsageFields(usage)
+          this.interactionLog?.logMemoryCompression({
+            trigger: 'automatic',
+            mode: 'incremental',
+            storage: this.shortTerm.treeEnabled ? 'tree' : 'legacy',
+            messages_compressed: compressed,
+            duration_ms: durationMs,
+            ...usageFields,
+          })
+          this.usageStats?.recordCompression({
+            trigger: 'automatic',
+            messagesCompressed: compressed,
+            durationMs,
+            summaryCalls: usageFields.summary_calls,
+            summaryInputTokens: usageFields.summary_input_tokens,
+            summaryOutputTokens: usageFields.summary_output_tokens,
+            summaryReasoningTokens: usageFields.summary_reasoning_tokens,
+            summaryCachedTokens: usageFields.summary_cached_tokens,
+          })
+        }
+      } catch (err) {
+        // A failed summary leaves short-term memory untouched; retry later.
+        if (err instanceof ModelCallSuspendedError) {
+          log.info(tr('loop.compression_paused'))
+          return
+        }
+        this.compressRetryAtMs = Date.now() + COMPRESSION_RETRY_COOLDOWN_MS
+        // The error goes out as the cause, so the key's `{{error}}` slot is left empty.
+        log.warn(
+          tr('loop.compression_failed', {
+            seconds: COMPRESSION_RETRY_COOLDOWN_MS / 1000,
+            error: '',
+          }),
+          err,
+        )
+      } finally {
+        this.compressPromise = null
+      }
+    })()
+  }
+
+  private async runSubconsciousExtraction(): Promise<void> {
+    const recent = this.shortTerm.all().slice(-12)
+    if (recent.length === 0) return
+    const text = recent
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map(
+        (m) =>
+          `[${m.role}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`,
+      )
+      .join('\n')
+      .slice(0, 4000)
+    if (!text.trim()) return
+    try {
+      await this.memory.write(text, { infer: true, category: 'subconscious' })
+    } catch {
+      // background subconscious extraction never fails the main loop
+    }
+  }
+
+  private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
+    this.consecutiveErrors += 1
+    log.error(
+      `Unexpected error in cycle (${this.consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})`,
+      err,
+    )
+    const errText =
+      err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
+    if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      let backupStatus = tr('loop.backup_empty')
+      if (this.shortTerm.all().length > 0 && this.backupDir) {
+        const backupPath = path.join(
+          this.backupDir,
+          `emergency_backup_${backupTimestamp(new Date())}.json`,
+        )
+        try {
+          this.shortTerm.saveBackup(backupPath)
+          log.warn(`Emergency backup saved to ${backupPath}`)
+          backupStatus = tr('loop.backup_created', { path: backupPath })
+        } catch (backupErr) {
+          log.error('Failed to save emergency backup:', backupErr)
+          backupStatus = tr('loop.backup_failed', {
+            path: backupPath,
+            error: backupErr instanceof Error ? backupErr.message : String(backupErr),
+          })
+        }
+      } else if (this.shortTerm.all().length > 0) {
+        backupStatus = tr('loop.backup_unconfigured')
+      }
+      this.shortTerm.resetForRecovery()
+      this.shortTerm.append({
+        role: 'user',
+        source: 'system_recovery',
+        content: tr('loop.recovery', {
+          count: this.consecutiveErrors,
+          backup: backupStatus,
+          error: errText,
+        }),
+      })
+      this.consecutiveErrors = 0
+      // A fixed cool-down: a message arriving now must not start a cycle on an
+      // API that just failed five times in a row.
+      await sleepUnlessAborted(RECOVERY_COOLDOWN_SECONDS * 1000, signal)
+      return
+    }
+
+    const errorMsg = tr('loop.system_error', { error: errText })
+    const last = this.shortTerm.all().at(-1)
+    if (last && last.role === 'user' && last.source === 'system_error') {
+      this.shortTerm.replaceLast({ role: 'user', content: errorMsg, source: 'system_error' })
+    } else {
+      this.shortTerm.append({ role: 'user', content: errorMsg, source: 'system_error' })
+    }
+    // Exponential wait to avoid a fast error loop: 1s, 2s, 4s, ... capped at 60s.
+    const backoffSeconds = Math.min(2 ** (this.consecutiveErrors - 1), MAX_ERROR_BACKOFF_SECONDS)
+    await sleepUnlessAborted(backoffSeconds * 1000, signal)
+  }
+
+  private async pauseRest(signal: AbortSignal): Promise<void> {
+    this.state.is_sleeping = true
+    try {
+      log.info('Agent paused by admin; waiting for resume')
+      await new Promise<void>((resolve) => {
+        if (!this.state.paused || signal.aborted) {
+          resolve()
+          return
+        }
+        const finish = () => {
+          this.resumeResolvers.delete(finish)
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        this.resumeResolvers.add(finish)
+        signal.addEventListener('abort', finish, { once: true })
+      })
+    } finally {
+      this.state.is_sleeping = false
+    }
+  }
+
+  private async rest(signal: AbortSignal): Promise<void> {
+    this.state.is_sleeping = true
+    try {
+      if (this.state.passive_mode) {
+        // Passive mode only wakes for a real external event. Notices queued
+        // without a wake signal (context budget, start-up) wait for it.
+        log.debug('Agent entering passive rest; waiting for an external event')
+        await this.inboxWatcher.waitForSignal(signal)
+        log.debug('Agent woke from passive rest after an external event')
+      } else {
+        const timeout = this.state.idle_sleep_seconds
+        log.debug(`Agent entering rest for ${timeout}s`)
+        const woken = await this.inboxWatcher.waitForMessage(timeout * 1000, signal)
+        log.debug(
+          woken
+            ? 'Agent woke from rest after an external event'
+            : `Agent rest timed out after ${timeout}s`,
+        )
+      }
+    } finally {
+      this.state.is_sleeping = false
+    }
+  }
+
+  close(): void {
+    this.unsubscribeBrainUsage?.()
+    this.unsubscribeBrainUsage = null
+    this.inboxWatcher.stop()
+    this.stopTaskWatcher()
+    if (this.alarmTimer) {
+      clearInterval(this.alarmTimer)
+      this.alarmTimer = null
+    }
+    if (this.loopAbort) {
+      this.loopAbort.abort(new Error('AgentRuntime closed'))
+      this.loopAbort = null
+    }
+    this.bubbles?.cancelAll()
+    this.syncModelState()
+    this.shortTerm.close()
+  }
+}
+
+/**
+ * Local time as Python's `%Y%m%d_%H%M%S`, the stamp of an emergency backup
+ * file name. The listing in the admin console reads both this and the ISO
+ * form earlier TypeScript versions wrote.
+ */
+function backupTimestamp(now: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  )
+}
+
+/** Privacy-safe task facts written to the interaction log with a reminder. */
+function taskLogRecord(task: TaskRecord): Record<string, unknown> {
+  return {
+    id: task.id,
+    status: task.status,
+    description: task.description,
+    has_details: Boolean(task.details.trim()),
+    created_at: task.created_at,
+    updated_at: task.updated_at,
+  }
+}
+
+/** Waits for a fixed time; only the loop's own shutdown cuts it short. */
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}

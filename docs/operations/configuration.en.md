@@ -124,8 +124,9 @@ as codes.
 | Variable | Default | Description |
 |---|---|---|
 | `MEMORY__DB_PATH` | `data/memory` | Coworker memory data directory (short-term snapshots, state files, and the default mem0 backend data) |
-| `MEMORY__BACKEND` | `mem0` (when `MEMORY_DEFAULT_BACKEND` is unset) | Long-term memory backend: `mem0` (default) or `file` (minimal file-backed backend with a token inverted index). `mem0` requires the optional dependencies installed (`uv sync --extra mem0`); `file` works with a plain install. To keep `mem0`, keep passing `--extra mem0` on subsequent `uv sync` / `uv run --sync`, otherwise the extra is pruned from the environment |
-| `MEMORY_DEFAULT_BACKEND` | `mem0` | Default memory backend (`mem0` or `file`) used when `MEMORY__BACKEND` is not explicitly set. Intended for slim images such as `lite-offline` to change the default at build time, so they can default to the `file` backend that needs no optional dependency; an explicitly configured `MEMORY__BACKEND` always wins |
+| `MEMORY__BACKEND` | `mem0` in container, `file` locally | Long-term memory backend: `file` (local default, minimal file store with token inverted index) or `mem0` (semantic vector memory backed by Chroma). Container images (`WITH_MEM0=true`) set `MEMORY_DEFAULT_BACKEND=mem0` with bundled Chroma; local host users wanting offline vector memory install Chroma themselves (e.g. `uv sync --extra chroma` or configure `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL`) |
+| `MEMORY_DEFAULT_BACKEND` | `file` locally when unset; `mem0` in container | Default memory backend (`mem0` or `file`) used when `MEMORY__BACKEND` is not explicitly set. Standard containers set `mem0`, while `lite-offline` sets `file`; explicit `MEMORY__BACKEND` (or configured `COWORKER_CHROMA_URL`) takes precedence |
+| `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL` | Unset (auto-spawns managed local Chroma) | Optional external Chroma HTTP endpoint (e.g. `http://127.0.0.1:8001`); when unset with `MEMORY__BACKEND=mem0`, Coworker spawns a local `chroma` process (`COWORKER_CHROMA_BIN` overrides the binary path) |
 | `MEMORY__SHORT_TERM_MAX_TOKENS` | `120000` | Triggers one short-term-memory compression pass after the latest complete model input reaches this budget; temporary overshoot is allowed |
 | `MEMORY__COMPRESS_RATIO` | `0.30` | Fraction of the oldest primary-message tokens processed by each compression pass; shared by tree and legacy modes |
 | `MEMORY__TREE_ENABLED` | `true` | Enable the multiresolution memory tree; disabling it restores the legacy single-anchor compression behavior |
@@ -143,6 +144,8 @@ as codes.
 | `MEMORY__MEM0_LLM_MODEL` | `""` (follows main line) | Independent model ID for mem0 extraction. When the provider is also empty, it follows the runtime active model. With an explicit provider and an empty model, it uses that provider's `default_model` (or `LLM__DEFAULT_MODEL`). The model ID is passed through to the API dialect; changes are hot-applied with no restart needed |
 | `MEMORY__MEM0_LLM_THINKING` | `false` | Thinking toggle for the mem0 extraction LLM; injects the matching parameter for known thinking models (extraction is a structured JSON task, so thinking is off by default to avoid burning tokens). Hot-applied, no restart needed |
 | `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | Embedding model used by mem0; switching directly while data exists leaves old vectors mismatched with the new model |
+| `MEMORY__EMBEDDER` | `local` for the mem0 backend, otherwise `noop` | How memories are embedded: `local` (reuses the sentence-transformers model bundled with the container memory stack; needs the Python runtime), `openai_compat` (an embedding API configured through `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL`), or `noop` (no vectors). Without an embedding model, retrieval falls back to lexical ranking and keeps every ranked hit up to the result limit |
+| `COWORKER_EMBED_PYTHON` | Unset (follows `COWORKER_PYTHON`) | Optional override of the interpreter used only by `MEMORY__EMBEDDER=local`; takes precedence over `COWORKER_PYTHON`, and that interpreter needs sentence-transformers installed |
 
 ### Agent
 
@@ -152,6 +155,7 @@ as codes.
 | `AGENT__OUTBOX_DIR` | `data/outbox` | Directory for outgoing file messages |
 | `AGENT__IDENTITY_DIR` | `data/identity` | Identity file directory |
 | `AGENT__LOGS_DIR` | `data/logs` | Log directory |
+| `COWORKER_LOG_LEVEL` | `info` | Lowest level printed to the console, which is stderr (`debug` / `info` / `warn` / `error`). By default it carries start-up and recovery, loop and channel lifecycle, model and provider switches, one line per inbound message, and failures that need attention; detail that repeats per tool call, memory write, or background poll is written to the file at `debug` only. The file log is always written to `<AGENT__LOGS_DIR>/coworker.log` at debug level, rotated at 10 MiB and kept for seven days, and it also records uncaught exceptions and unhandled promise rejections with their stacks. stdout holds only output meant for programs (`--check`, `--migrate-check`, `COWORKER_READY`) |
 | `AGENT__SYSTEM_PROMPT_TEMPLATE` | Empty | System prompt template. Empty or whitespace-only values use the product-standard template; maximum 100,000 characters. A saved administration override requires a safe restart |
 | `AGENT__INTERACTION_LOG_ROTATION_BYTES` | `52428800` | Maximum bytes in one interaction-log shard. At the limit, the active `interactions.jsonl` is archived under an increasing number and a new file is used. Set to `0` to disable rotation. |
 | `AGENT__IDLE_SLEEP_SECONDS` | `30` | Idle sleep interval in seconds |
@@ -161,7 +165,8 @@ as codes.
 | `AGENT__INBOX_POLL_INTERVAL` | `2.0` | Inbox polling interval |
 | `AGENT__TICK` | `true` | Whether autonomous ticks run when no external message is present |
 | `AGENT__PASSIVE_MODE` | `false` | Enable Passive mode. On first startup and restart, the main loop remains at rest and retains startup notices silently until the next real wakeup; idle timeouts do not wake it |
-| `AGENT__CODE_HARD_TIMEOUT` | `300` | Hard timeout in seconds for the code execution tool |
+| `AGENT__CODE_HARD_TIMEOUT` | `300` | Hard timeout in seconds for the code execution tool; it bounds the code jobs of the main line and of bubbles alike, and takes effect after a restart |
+| `COWORKER_PYTHON` | Unset (auto-detected) | Python interpreter shared by `execute_code` Python jobs and local embeddings. When unset, Coworker tries the project `.venv` under the workspace root (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere), then the container image's `/opt/venv/bin/python`, and finally `python` (Windows) or `python3` from the `PATH` |
 | `AGENT__IMAGE_MAX_DIMENSION` | `960` | Maximum image dimension in pixels before sending it to a model; larger images are scaled proportionally |
 | `AGENT__MESSAGE_TIME_PREFIX` | `true` | Whether to prefix user messages sent to the model with local time |
 | `AGENT__BUBBLE_THINKING` | `true` | Whether to enable parallel Bubble thinking |
@@ -291,10 +296,12 @@ calls that follow the main model are aborted as well). The main loop then parks:
 model calls, processes no new messages, and stops self-waking on idle timeouts, while incoming
 messages stay queued in the inbox and are handled together after resuming, from the same context.
 The interrupted turn does not retry and does not consume a message twice. Bubble thinking and the
-subconscious background keep running. The paused state survives restarts until you click
+subconscious background park as well: each bubble stops before its next model call or tool call, a
+call already in progress is left to finish, and it continues from where it stopped once you resume.
+The paused state survives restarts until you click
 **Resume** in the administration console or call `POST /api/admin/resume`, which clears the flag.
 
-Saving WeCom settings in the admin console immediately enables, disables, or rebuilds the WebSocket connection without restarting Coworker. A reconnect clears reply frames that belong only to the old connection while preserving discovered contacts and recent activity. If WeCom reports that a newer connection has taken over, the runtime waits for the next configuration change instead of competing with that connection.
+Saving WeCom settings in the admin console immediately enables, disables, or rebuilds the WebSocket connection without restarting Coworker. A reconnect clears reply frames that belong only to the old connection while preserving discovered contacts and recent activity. After a dropped connection, a network outage, or a rejected subscription, the runtime keeps reconnecting on its own with exponential backoff (doubling from 1 second up to 30 seconds) for as long as the process runs, with no attempt limit and no restart needed. If WeCom reports that a newer connection has taken over, the runtime instead waits for the next configuration change rather than competing with that connection.
 
 Telegram supports multiple Bots at once, and the administration console hot-adds, removes,
 enables, disables, or rebuilds individual instances. Each instance defaults to
@@ -349,7 +356,7 @@ and `opencode-go`. `openai_compatible` is a generic OpenAI-compatible type with 
 catalog; declare its models through `model_capabilities`. The recommended catalog contains models
 that the corresponding provider statically marks as tool-capable. The exact list changes with the
 source; use the first-run wizard and the provider implementations under
-[`src/coworker/brain/`](../../src/coworker/brain/) as the source of truth.
+[`packages/core/src/`](../../packages/core/src/) as the source of truth.
 First-run setup can accept a model outside the catalog after the administrator declares whether it
 supports tools, images, and video on this connection. No potentially billable online probe is
 performed, and a main model must be declared tool-capable. These declarations remain editable

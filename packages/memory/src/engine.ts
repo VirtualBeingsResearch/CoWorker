@@ -1,0 +1,370 @@
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  AGENT_USER_ID,
+  MemoryQuerySchema,
+  type MemoryQuery,
+  type MemoryRecord,
+} from '@coworker/contracts'
+import type {
+  Embedder,
+  MemoryFactExtractor,
+  MemoryLogger,
+  MemoryStore,
+  MemoryWriteOptions,
+  MemoryWriteResult,
+} from './interfaces.js'
+
+export interface MemoryEngineOptions {
+  store: MemoryStore
+  embedder: Embedder
+  extractor?: MemoryFactExtractor | null
+  defaultUserId?: string
+  defaultInfer?: boolean
+  /** Receives one debug line per memory that already exists, is written, updated, tagged or deleted. */
+  logger?: MemoryLogger
+}
+
+/** The first 60 characters of a memory, the preview the Python mem0 backend logged. */
+function preview(text: string): string {
+  return `${text.slice(0, 60)}...`
+}
+
+function contentHash(text: string): string {
+  return createHash('md5').update(text.trim(), 'utf8').digest('hex')
+}
+
+function normalizeTags(tags?: string[]): string[] {
+  if (!Array.isArray(tags)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const t of tags) {
+    const cleaned = String(t).trim()
+    if (!cleaned || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function mergeUsage(
+  target: Record<string, number> | undefined,
+  addition: Record<string, number> | undefined,
+): Record<string, number> | undefined {
+  if (!addition) return target
+  const out: Record<string, number> = { ...(target ?? {}) }
+  for (const [k, v] of Object.entries(addition)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = (out[k] ?? 0) + v
+    }
+  }
+  return out
+}
+
+/**
+ * First-party lightweight MemoryEngine replacing the opaque mem0ai black box.
+ * - Fact extraction & reconciliation delegates to Coworker's own Brain (preserving usage, fallback, AbortSignal).
+ * - Embedding & vector storage are cleanly pluggable for both Desktop (file store) and Server (Chroma/TEI).
+ */
+export class MemoryEngine {
+  private readonly store: MemoryStore
+  private readonly embedder: Embedder
+  private readonly extractor: MemoryFactExtractor | null
+  private readonly defaultUserId: string
+  private readonly defaultInfer: boolean
+  private readonly logger: MemoryLogger | undefined
+
+  constructor(options: MemoryEngineOptions) {
+    this.store = options.store
+    this.embedder = options.embedder
+    this.extractor = options.extractor ?? null
+    this.defaultUserId = options.defaultUserId ?? AGENT_USER_ID
+    this.defaultInfer = options.defaultInfer ?? false
+    this.logger = options.logger
+  }
+
+  get storeName(): string {
+    return this.store.name
+  }
+
+  get embedderName(): string {
+    return this.embedder.name
+  }
+
+  async init(): Promise<void> {
+    await this.store.init()
+  }
+
+  async write(content: string, options: MemoryWriteOptions = {}): Promise<MemoryWriteResult> {
+    const trimmed = content.trim()
+    if (!trimmed) return { status: 'empty', ids: [] }
+
+    const userId = options.userId ?? this.defaultUserId
+    const shouldInfer = options.infer ?? this.defaultInfer
+    let usage: Record<string, number> | undefined
+    let items: Array<{ content: string; category: string; tags: string[] }>
+
+    if (shouldInfer && this.extractor) {
+      const extracted = await this.extractor.extractFacts(trimmed, options.signal)
+      usage = mergeUsage(usage, extracted.usage)
+      items = extracted.facts
+        .map((f) => ({
+          content: f.content.trim(),
+          category: f.category ?? options.category ?? 'general',
+          tags: normalizeTags(f.tags ?? options.tags),
+        }))
+        .filter((f) => f.content.length > 0)
+      if (items.length === 0) return { status: 'empty', ids: [], ...(usage ? { usage } : {}) }
+
+      if (typeof this.extractor.reconcileFacts === 'function') {
+        const candidateMap = new Map<string, MemoryRecord>()
+        for (const item of items) {
+          if (candidateMap.size >= 15) break
+          const hits = await this.search(
+            { user_id: userId, query: item.content, top_k: 5 },
+            options.signal,
+          )
+          for (const hit of hits) {
+            if (!candidateMap.has(hit.id)) {
+              candidateMap.set(hit.id, hit)
+              if (candidateMap.size >= 15) break
+            }
+          }
+        }
+        const candidates = [...candidateMap.values()]
+        const reconciled = await this.extractor.reconcileFacts(items, candidates, options.signal)
+        usage = mergeUsage(usage, reconciled.usage)
+        if (reconciled.ops.length > 0) {
+          const ids: string[] = []
+          const updatedIds: string[] = []
+          const deletedIds: string[] = []
+          let mutated = false
+          const now = new Date().toISOString()
+
+          for (const op of reconciled.ops) {
+            if (op.action === 'ADD') {
+              const text = (op.content ?? '').trim()
+              if (!text) continue
+              const hash = contentHash(text)
+              const existing = await this.store.findByHash(userId, hash)
+              if (existing) {
+                this.logger?.debug(
+                  `Memory already exists [${op.category ?? options.category ?? 'general'}]: ${preview(text)}`,
+                  undefined,
+                  { memory_id: existing.id },
+                )
+                ids.push(existing.id)
+                continue
+              }
+              mutated = true
+              const vector = await this.embed(text, options.signal)
+              const record: MemoryRecord = {
+                id: randomUUID(),
+                user_id: userId,
+                content: text,
+                category: op.category ?? options.category ?? 'general',
+                tags: normalizeTags(op.tags ?? options.tags),
+                hash,
+                created_at: now,
+                updated_at: now,
+                metadata: options.metadata ?? {},
+              }
+              await this.store.upsert(record, vector)
+              ids.push(record.id)
+              this.logger?.debug(
+                `Memory written [${record.category}]: ${preview(record.content)}`,
+                undefined,
+                { memory_id: record.id },
+              )
+            } else if (op.action === 'UPDATE') {
+              const targetId = (op.id ?? '').trim()
+              const nextContent = (op.content ?? '').trim()
+              if (!targetId || !nextContent) continue
+              const existing = await this.store.get(targetId)
+              if (!existing) continue
+              const mergedTags = normalizeTags([
+                ...existing.tags,
+                ...(op.tags ?? []),
+                ...(options.tags ?? []),
+              ])
+              const updated = await this.update(targetId, nextContent, {
+                tags: mergedTags,
+                category: op.category ?? existing.category,
+                signal: options.signal,
+              })
+              if (updated) {
+                mutated = true
+                ids.push(updated.id)
+                updatedIds.push(updated.id)
+              }
+            } else if (op.action === 'DELETE') {
+              const targetId = (op.id ?? '').trim()
+              if (!targetId) continue
+              const deleted = await this.delete(targetId)
+              if (deleted) {
+                mutated = true
+                deletedIds.push(targetId)
+              }
+            } else if (op.action === 'NONE') {
+              const targetId = (op.id ?? '').trim()
+              if (targetId) ids.push(targetId)
+            }
+          }
+
+          return {
+            status: mutated ? 'stored' : ids.length > 0 ? 'duplicate' : 'empty',
+            ids,
+            ...(updatedIds.length > 0 ? { updatedIds } : {}),
+            ...(deletedIds.length > 0 ? { deletedIds } : {}),
+            ...(usage ? { usage } : {}),
+          }
+        }
+      }
+    } else {
+      items = [
+        {
+          content: trimmed,
+          category: options.category ?? 'general',
+          tags: normalizeTags(options.tags),
+        },
+      ]
+    }
+
+    const ids: string[] = []
+    let allDuplicate = true
+    const now = new Date().toISOString()
+
+    for (const item of items) {
+      const hash = contentHash(item.content)
+      const existing = await this.store.findByHash(userId, hash)
+      if (existing) {
+        this.logger?.debug(
+          `Memory already exists [${item.category}]: ${preview(item.content)}`,
+          undefined,
+          { memory_id: existing.id },
+        )
+        ids.push(existing.id)
+        continue
+      }
+      allDuplicate = false
+      const vector = await this.embed(item.content, options.signal)
+      const record: MemoryRecord = {
+        id: randomUUID(),
+        user_id: userId,
+        content: item.content,
+        category: item.category,
+        tags: item.tags,
+        hash,
+        created_at: now,
+        updated_at: now,
+        metadata: options.metadata ?? {},
+      }
+      await this.store.upsert(record, vector)
+      ids.push(record.id)
+      this.logger?.debug(
+        `Memory written [${record.category}]: ${preview(record.content)}`,
+        undefined,
+        { memory_id: record.id },
+      )
+    }
+
+    return {
+      status: allDuplicate ? 'duplicate' : 'stored',
+      ids,
+      ...(usage ? { usage } : {}),
+    }
+  }
+
+  async search(
+    input: Partial<MemoryQuery> & { query: string },
+    signal?: AbortSignal,
+  ): Promise<MemoryRecord[]> {
+    const parsed = MemoryQuerySchema.parse({
+      user_id: this.defaultUserId,
+      ...input,
+    })
+    // Lexical ranking has no calibrated similarity: without a real embedder every
+    // ranked hit is kept and only `top_k` bounds the result, as Python's file
+    // backend does. Documents that share nothing with the query never match.
+    const lexicalOnly = this.embedder.dimension === null
+    const defaultThreshold = input.threshold === undefined
+    if (lexicalOnly && defaultThreshold) parsed.threshold = 0
+    const queryVector = this.store.usesVectors
+      ? await this.embedder.embed(parsed.query, signal)
+      : null
+    const hits = await this.store.search({ ...parsed, queryVector })
+    return lexicalOnly && defaultThreshold ? hits.filter((hit) => (hit.score ?? 0) > 0) : hits
+  }
+
+  async get(id: string): Promise<MemoryRecord | null> {
+    return this.store.get(id)
+  }
+
+  async update(
+    id: string,
+    content: string,
+    options: { tags?: string[]; category?: string; signal?: AbortSignal } = {},
+  ): Promise<MemoryRecord | null> {
+    const existing = await this.store.get(id)
+    if (!existing) return null
+    const trimmed = content.trim()
+    if (!trimmed) {
+      throw new Error('Memory content cannot be empty')
+    }
+    const vector = await this.embed(trimmed, options.signal)
+    const updated: MemoryRecord = {
+      ...existing,
+      content: trimmed,
+      hash: contentHash(trimmed),
+      tags: options.tags !== undefined ? normalizeTags(options.tags) : existing.tags,
+      category: options.category !== undefined ? options.category : existing.category,
+      updated_at: new Date().toISOString(),
+    }
+    await this.store.upsert(updated, vector)
+    this.logger?.debug(`Memory updated [${id}]: ${preview(updated.content)}`)
+    return updated
+  }
+
+  async associateTags(id: string, tags: string[], signal?: AbortSignal): Promise<string[] | null> {
+    const existing = await this.store.get(id)
+    if (!existing) return null
+    const merged = normalizeTags([...existing.tags, ...tags])
+    const vector = await this.embed(existing.content, signal)
+    const updated: MemoryRecord = {
+      ...existing,
+      tags: merged,
+      updated_at: new Date().toISOString(),
+    }
+    await this.store.upsert(updated, vector)
+    // Reported only when the call added a tag, as the Python mem0 backend did.
+    const added = merged.filter((tag) => !existing.tags.includes(tag))
+    if (added.length > 0) {
+      this.logger?.debug(
+        `Memory tags associated [${id}]: +${added.length} → ${merged.length}`,
+        undefined,
+        { added, tags: merged },
+      )
+    }
+    return merged
+  }
+
+  async list(userId = this.defaultUserId, limit = 100): Promise<MemoryRecord[]> {
+    return this.store.list(userId, limit)
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const deleted = await this.store.delete(id)
+    if (deleted) this.logger?.debug(`Memory deleted [${id}]`)
+    return deleted
+  }
+
+  /** Stores that rank lexically never need a vector, so the embedder is left idle. */
+  private async embed(text: string, signal?: AbortSignal): Promise<number[] | null> {
+    if (!this.store.usesVectors) return null
+    return this.embedder.embed(text, signal)
+  }
+
+  async close(): Promise<void> {
+    await this.store.close()
+    await this.embedder.close?.()
+  }
+}

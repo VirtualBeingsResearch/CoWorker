@@ -10,7 +10,7 @@ Coworker 有三类不同的“备份”，分别对应三种恢复对象：短�
 | 机制 | 覆盖范围 | 适合 |
 |---|---|---|
 | 管理后台应急备份 | 一份短期上下文快照 | Agent 连续错误后的摘要或完整上下文恢复 |
-| `scripts/cleanup.py` | `data/` 下除 `data/_backups/` 外的文件 | 本地运行数据快照、重置与恢复 |
+| `scripts/cleanup.ts` | `data/` 下除 `data/_backups/` 外的文件 | 本地运行数据快照、重置与恢复 |
 | 整实例灾难备份 | 工作区、`data/`、`.coworker/`、配置、客户端与 Relay 数据 | 升级、迁移设备、磁盘故障和完整恢复 |
 
 应急备份和 cleanup 快照都不能替代整实例备份。
@@ -36,13 +36,13 @@ Coworker 有三类不同的“备份”，分别对应三种恢复对象：短�
 查看范围：
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 创建时间戳快照：
 
 ```bash
-uv run python scripts/cleanup.py backup
+pnpm run cleanup -- backup
 ```
 
 快照写入 `data/_backups/<timestamp>/`。它不包含 `.env`、`providers.json`、
@@ -51,8 +51,8 @@ uv run python scripts/cleanup.py backup
 恢复前停止 Coworker，并确认目标快照：
 
 ```bash
-uv run python scripts/cleanup.py restore
-uv run python scripts/cleanup.py restore --from 20260428_123456
+pnpm run cleanup -- restore
+pnpm run cleanup -- restore --from 20260428_123456
 ```
 
 恢复会复制快照文件并覆盖同名当前文件，但不会删除当前目录中快照没有的额外文件。精确

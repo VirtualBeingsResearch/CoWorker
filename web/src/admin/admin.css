@@ -769,8 +769,9 @@ html:has(.admin-login),
 .topbar-actions > a { display: inline-flex; align-items: center; gap: 5px; color: var(--admin-muted); font-size: 11px; text-decoration: none; white-space: nowrap; }
 .topbar-actions > a:hover { color: var(--admin-vital); }
 .workspace-picker { display: none; margin-left: 10px; vertical-align: 2px; }
-.workspace-picker select { min-height: 32px; max-width: 180px; padding: 0 28px 0 10px; border: 1px solid var(--admin-line); border-radius: 8px; outline: 0; color: var(--admin-ink); background: var(--admin-surface); font-size: 11px; }
-.workspace-picker select:focus { border-color: var(--admin-vital); box-shadow: 0 0 0 3px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.workspace-picker .select { max-width: 180px; font-size: 11px; }
+.workspace-picker .select > .select-input { min-height: 32px; padding: 0 28px 0 10px; border-radius: 8px; background: var(--admin-surface); }
+.workspace-picker .select-sizer { padding: 0 29px 0 11px; }
 
 /* Language is a mode of the care station, not a pair of competing tabs. */
 .admin-language-toggle {
@@ -1450,23 +1451,20 @@ html:has(.admin-login),
 .inline-form .editable-combobox { min-width: 0; }
 .inline-form .editable-combobox > input { min-height: 42px; }
 .inline-form input,
-.inline-form select,
 .admin-input,
 .field input,
-.field select,
 .field textarea,
 .inline-add input,
 .search-box input,
 .log-filters input,
-.log-filters select,
-.row-actions select,
 .editor-meta input,
 .weixin-verify input,
 .weixin-account-copy input,
 .provider-model-id input,
 .relay-enroll input,
 .person-create-row input,
-.tiny-input {
+.tiny-input,
+.select-input {
   min-width: 0;
   min-height: 42px;
   padding: 9px 12px;
@@ -1878,10 +1876,15 @@ html:has(.admin-login),
 .editable-combobox-toggle svg { transition: transform .16s ease; }
 .editable-combobox.open .editable-combobox-toggle svg { transform: rotate(180deg); }
 .bootstrap-model-field .editable-combobox-toggle { top: 7px; }
-.editable-combobox-listbox { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; display: grid; gap: 3px; max-height: min(280px, 40dvh); margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid color-mix(in oklch, var(--admin-vital) 24%, var(--admin-line)); border-radius: 11px; background: color-mix(in oklch, white 96%, var(--admin-surface)); box-shadow: 0 18px 42px color-mix(in oklch, var(--admin-ink) 17%, transparent); }
+.editable-combobox-listbox { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; }
+/* The model combobox and every select menu share one popup surface. */
+.editable-combobox-listbox,
+.select-listbox { display: grid; gap: 3px; max-height: min(280px, 40dvh); margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid color-mix(in oklch, var(--admin-vital) 24%, var(--admin-line)); border-radius: 11px; background: color-mix(in oklch, white 96%, var(--admin-surface)); box-shadow: 0 18px 42px color-mix(in oklch, var(--admin-ink) 17%, transparent); }
 .editable-combobox-listbox li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 7px 9px; border-radius: 8px; color: var(--admin-ink); cursor: pointer; }
-.editable-combobox-listbox li.active { color: color-mix(in oklch, var(--admin-vital) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-vital) 10%, white); }
-.editable-combobox-listbox li.selected { font-weight: 750; }
+.editable-combobox-listbox li.active,
+.select-option.active { color: color-mix(in oklch, var(--admin-vital) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-vital) 10%, white); }
+.editable-combobox-listbox li.selected,
+.select-option.selected { font-weight: 750; }
 .editable-combobox-listbox li > span:first-child { display: grid; min-width: 0; gap: 2px; }
 .editable-combobox-listbox b { font: 700 11px var(--admin-data); }
 .editable-combobox-listbox small { overflow: hidden; color: var(--admin-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1889,6 +1892,40 @@ html:has(.admin-login),
 .editable-combobox-option-end em { color: var(--admin-muted); font: 650 10px var(--admin-data); font-style: normal; }
 .editable-combobox-option-end svg { color: var(--admin-vital); }
 .editable-combobox-listbox .editable-combobox-empty { color: var(--admin-muted); font-size: 10px; line-height: 1.4; cursor: default; }
+
+/* Themed select. The closed control reuses the shared input styling above; its
+   menu shares the combobox surface but is portaled to <body>, so it escapes
+   the clipped lists, sticky bars, and dialogs that hold many of the selects. */
+.select { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.select > .select-input,
+.select > .select-sizer { grid-area: 1 / 1; }
+/* Zero width with a full-area minimum lets the labels alone size rows that
+   measure the control from its content; otherwise the input's built-in width wins. */
+.select > .select-input { width: 0; min-width: 100%; padding-right: 38px; }
+/* The compact first-run fields override padding with a more specific rule. */
+.bootstrap-config-grid .field .select-input { padding-right: 38px; }
+.select-input { text-overflow: ellipsis; caret-color: transparent; cursor: pointer; user-select: none; }
+/* First-run fields keep their quieter focus; only the open menu gets the full ring. */
+.bootstrap-grid .select-input:focus-visible { box-shadow: none; }
+.select.open > .select-input,
+.select-input:focus-visible { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.select-chevron { position: absolute; top: 50%; right: 13px; display: inline-flex; transform: translateY(-50%); color: var(--admin-muted); pointer-events: none; }
+.select-chevron svg { transition: transform .16s ease; }
+.select.open .select-chevron svg { transform: rotate(180deg); }
+/* Every label is stacked in the control's own cell, so it reserves the widest option like a native select. */
+.select-sizer { height: 0; padding: 0 39px 0 13px; overflow: hidden; visibility: hidden; white-space: nowrap; pointer-events: none; }
+.select-sizer > span { display: block; }
+/* Rows that size the control from its content keep the 13px field size on the input and its labels alike. */
+.log-filters .select,
+.row-actions .select,
+.row-actions .select-input { font-size: 13px; }
+.select-listbox { position: fixed; z-index: 200; width: max-content; max-width: calc(100% - 16px); color: var(--admin-ink); font-family: var(--admin-body); font-size: var(--admin-type-body); line-height: 1.5; }
+.select-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.select-option > span { min-width: 0; overflow-wrap: anywhere; }
+.select-option > svg { flex: 0 0 auto; color: var(--admin-vital); }
+.select-group { display: grid; gap: 3px; }
+.select-group-label { padding: 6px 10px 3px; color: var(--admin-muted); font-size: var(--admin-type-micro); font-weight: 700; letter-spacing: .04em; }
+.select-group-options { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .provider-price-note { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 8px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-amber) 7%, var(--admin-paper)); font-size: 9px; line-height: 1.5; }
 .provider-price-note svg { flex: 0 0 auto; margin-top: 1px; color: var(--admin-amber); }
 .provider-model-list { display: grid; gap: 7px; }
@@ -2543,13 +2580,15 @@ html:has(.admin-login),
 .audit-filters label { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 10px; border: 1px solid var(--admin-line); border-radius: 9px; color: var(--admin-muted); background: var(--admin-paper); }
 .audit-filters label:focus-within { border-color: var(--admin-vital); }
 .audit-filters input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--admin-ink); background: transparent; font-size: 11px; }
-.audit-filters select { min-height: 40px; padding: 0 9px; border: 1px solid var(--admin-line); border-radius: 9px; color: var(--admin-ink); background: var(--admin-surface); font-size: 10px; }
+.audit-filters .select { font-size: var(--admin-type-small); }
+.audit-filters .select-input { min-height: 40px; padding: 0 38px 0 9px; border-radius: 9px; background: var(--admin-surface); font-size: var(--admin-type-small); }
+.audit-filters .select-sizer { padding: 0 39px 0 10px; }
 .audit-filters > span { color: var(--admin-muted); font: 9px var(--admin-data); white-space: nowrap; }
 .traffic-filters { display: grid; grid-template-columns: minmax(250px, 1fr) 118px 132px auto; align-items: center; gap: 9px; margin-bottom: 14px; }
 .traffic-filters label { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 10px; border: 1px solid var(--admin-line); border-radius: 9px; color: var(--admin-muted); background: var(--admin-paper); }
 .traffic-filters label:focus-within { border-color: var(--admin-vital); }
 .traffic-filters input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--admin-ink); background: transparent; }
-.traffic-filters select { min-height: 40px; padding: 0 9px; border: 1px solid var(--admin-line); border-radius: 9px; color: var(--admin-ink); background: var(--admin-surface); }
+.traffic-filters .select-input { min-height: 40px; padding: 0 38px 0 9px; border-radius: 9px; background: var(--admin-surface); }
 .traffic-filters > span { color: var(--admin-muted); font: var(--admin-type-caption) var(--admin-data); white-space: nowrap; }
 .traffic-table { max-height: 650px; overflow: auto; border: 1px solid var(--admin-line); border-radius: 11px; background: var(--admin-surface); }
 .traffic-row { display: grid; grid-template-columns: 132px 88px 104px minmax(220px, 1fr) 92px minmax(150px, .65fr); align-items: center; gap: 10px; min-width: 900px; min-height: 48px; padding: 9px 12px; border-bottom: 1px solid var(--admin-line); }
@@ -2669,7 +2708,6 @@ html:has(.admin-login),
 .audit-vitals span,
 .audit-vitals small,
 .audit-switcher > div button,
-.audit-filters select,
 .audit-filters > span,
 .audit-event > code,
 .audit-event p,
@@ -2743,8 +2781,7 @@ html:has(.admin-login),
 .audit-vitals small { font-size: var(--admin-type-caption); line-height: 1.5; }
 
 .audit-switcher > div button,
-.audit-filters input,
-.audit-filters select { font-size: var(--admin-type-small); }
+.audit-filters input { font-size: var(--admin-type-small); }
 .audit-filters > span { font-size: var(--admin-type-caption); }
 
 .audit-timeline article { min-height: 94px; }
@@ -3074,7 +3111,8 @@ html:has(.admin-login),
 .queue-file small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-file b { font: 570 var(--admin-type-small) var(--admin-data); }
 .queue-file small { margin-top: 4px; color: var(--admin-muted); font-size: var(--admin-type-micro); }
-.release-queue-rows select { min-width: 0; height: 36px; padding: 0 8px; border: 1px solid var(--admin-line); border-radius: 7px; outline: 0; color: var(--admin-ink); background: var(--admin-surface); font-size: var(--admin-type-caption); }
+.release-queue-rows .select { font-size: var(--admin-type-caption); }
+.release-queue-rows .select-input { height: 36px; min-height: 36px; padding: 0 38px 0 8px; border-radius: 7px; background: var(--admin-surface); font-size: var(--admin-type-caption); }
 .queue-state { overflow: hidden; color: var(--admin-muted); font-size: var(--admin-type-caption); text-overflow: ellipsis; white-space: nowrap; }
 .invalid .queue-state,
 .error .queue-state { color: var(--admin-red); }
@@ -3176,7 +3214,7 @@ html:has(.admin-login),
   .release-dropzone { align-items: flex-start; justify-content: flex-start; }
   .release-queue-rows article { grid-template-columns: 1fr 1fr auto; padding: 11px; }
   .queue-file { grid-column: 1 / -1; }
-  .release-queue-rows select:first-of-type { grid-column: 1 / 3; }
+  .release-queue-rows .select-queue-platform { grid-column: 1 / 3; }
   .queue-state { grid-column: 1 / 3; grid-row: auto; white-space: normal; }
   .queue-actions { grid-column: 3; grid-row: 2 / 4; }
   .release-queue > .panel-actions { align-items: stretch; }
@@ -3312,7 +3350,7 @@ html:has(.admin-login),
   .shell-life > span { display: none; }
   .topbar-title:has(.workspace-picker) > h1 { display: none; }
   .workspace-picker { display: inline-flex; margin-left: 0; }
-  .workspace-picker select { max-width: min(180px, 52vw); }
+  .workspace-picker .select { max-width: min(180px, 52vw); }
   .admin-content { padding: 20px 16px 108px; }
   .presence-hero { grid-template-columns: 1fr; }
   .pulse-organ { min-height: 130px; border-top: 1px solid var(--admin-line); border-left: 0; }
@@ -3508,7 +3546,7 @@ html:has(.admin-login),
   .admin-security-hero > b { grid-column: 2; width: max-content; }
   .admin-setting-cards { grid-template-columns: 1fr; }
   .row-actions { width: 100%; justify-content: flex-end; }
-  .row-actions select { flex: 1; }
+  .row-actions .select { flex: 1; }
   .danger-card { display: grid; grid-template-columns: auto 1fr; align-items: start; }
   .danger-card > button,
   .danger-card > .tiny-input { grid-column: 2; width: 100%; }
@@ -3835,19 +3873,6 @@ html:has(.admin-login),
   .admin-usage-quality { grid-template-columns: 1fr auto; }
   .admin-usage-quality > div:first-child { grid-column: 1 / -1; }
   .overview-operation-grid { grid-template-columns: 1fr 1fr; }
-}
-
-/* Native select arrows sit flush against the right edge; use a custom chevron
-   with comfortable padding across admin surfaces. */
-.admin-shell select,
-.admin-login select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 38px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23878a94' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 12px auto;
 }
 
 /* ── Care Station detail polish ──────────────────────────────────────────

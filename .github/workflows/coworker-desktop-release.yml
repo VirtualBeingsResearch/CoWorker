@@ -87,12 +87,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/coworker-desktop/desktop/package-lock.json
+
+      - name: Install TypeScript workspace tools
+        run: pnpm install --frozen-lockfile
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -105,7 +113,7 @@ jobs:
         env:
           GITHUB_REF_NAME: ${{ inputs.release_tag || github.ref_name }}
           GITHUB_REF_TYPE: ${{ inputs.release_tag != '' && 'tag' || github.ref_type }}
-        run: python scripts/check_version.py
+        run: pnpm run version:check
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -247,7 +255,7 @@ jobs:
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
           TAURI_UPDATER_ENDPOINT: ${{ secrets.TAURI_UPDATER_ENDPOINT }}
-        run: python scripts/configure_tauri_updater.py
+        run: pnpm exec tsx scripts/configure_tauri_updater.ts
 
       - name: Build Tauri bundle
         working-directory: apps/coworker-desktop/desktop
@@ -306,11 +314,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install TypeScript workspace tools
+        run: pnpm install --frozen-lockfile
+
       - name: Check product version
         env:
           GITHUB_REF_NAME: ${{ inputs.release_tag || github.ref_name }}
           GITHUB_REF_TYPE: tag
-        run: python scripts/check_version.py
+        run: pnpm run version:check
 
       - name: Inspect release state
         id: release
@@ -436,7 +459,7 @@ jobs:
       - name: Prepare release assets
         if: steps.release.outputs.state != 'published'
         run: >-
-          python scripts/prepare_desktop_release.py
+          pnpm exec tsx scripts/prepare_desktop_release.ts
           --version "${{ steps.release.outputs.version }}"
           --artifacts-dir "${{ runner.temp }}/coworker-desktop-artifacts"
           --output-dir "${{ runner.temp }}/coworker-desktop-release"

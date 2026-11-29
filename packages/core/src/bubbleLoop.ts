@@ -1,0 +1,812 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import type { ContentBlock } from '@coworker/contracts'
+import type { MemoryEngine } from '@coworker/memory'
+import { tr } from '@coworker/i18n'
+import type { Brain } from './brain.js'
+import type { Bubble, BubbleStore } from './bubble.js'
+import {
+  createBubbleCommunicateTool,
+  type BubbleHandoffNotifier,
+  BubbleHandoffNotifier as DefaultBubbleHandoffNotifier,
+  type HandoffCommunicateAdapter,
+} from './bubbleHandoff.js'
+import { buildCompletedBubbleSummary, upsertCompletedBubbleIndex } from './bubbleLogIndex.js'
+import type { InboxWatcher } from './inboxWatcher.js'
+import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
+import { InteractionLogger } from './interactionLog.js'
+import { getLogger } from './logger.js'
+import { ShortTermMemory } from './shortTerm.js'
+import { createTaskTools, TaskStore } from './taskStore.js'
+import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
+import type { Tool, ToolRegistry } from './tools/registry.js'
+import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
+import { createVisionTools } from './tools/visionTools.js'
+import type { UsageStatsStore } from './usageStats.js'
+import type { AgentState } from './agent.js'
+
+const log = getLogger('core.bubbleLoop')
+
+/** System tools that must be bound to the bubble's own brain and memory. */
+const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
+
+/**
+ * Runtime state private to one bubble. It starts from the bubble brain's
+ * model and counts the bubble's own cycles, so scoped tools never read or
+ * write the main thread's `AgentState`.
+ */
+function createBubbleState(brain: Brain): AgentState {
+  return {
+    is_running: true,
+    is_sleeping: false,
+    paused: false,
+    passive_mode: false,
+    tick: false,
+    idle_sleep_seconds: 0,
+    current_provider: brain.currentProvider,
+    current_model: brain.currentModel,
+    cycle_count: 0,
+    setup_mode: false,
+    restart_requested: false,
+  }
+}
+
+export function bubbleBaseIntercepts(): Record<string, string> {
+  return {
+    sleep: tr('bubble.intercept_sleep'),
+    restart_self: tr('bubble.intercept_restart'),
+    clear_short_term_memory: tr('bubble.intercept_clear'),
+    compress_memory: tr('bubble.intercept_compress'),
+  }
+}
+
+export function buildMergeMessage(bubble: Bubble): string {
+  const statusMap: Record<string, string> = {
+    done: tr('bubble.status_done'),
+    timeout: tr('bubble.status_timeout'),
+    error: tr('bubble.status_error'),
+    cancelled: tr('bubble.status_cancelled'),
+  }
+  const statusLabel = statusMap[bubble.status] ?? bubble.status
+  const lines = [
+    tr('bubble.merge_header', {
+      id: bubble.id,
+      status: statusLabel,
+      cycles: bubble.cycles_used,
+      seconds: bubble.elapsedSeconds().toFixed(1),
+    }),
+    tr('bubble.merge_goal', { goal: bubble.goal }),
+  ]
+  if (bubble.participant_id) {
+    lines.push(tr('bubble.merge_participant', { participant: bubble.participant_id }))
+  }
+  if (bubble.conversation_id) {
+    lines.push(tr('bubble.merge_conversation', { conversation: bubble.conversation_id }))
+  }
+  if (bubble.checkpoint_count > 0) {
+    lines.push(tr('bubble.merge_checkpoints', { count: bubble.checkpoint_count }))
+  }
+  if (bubble.resume_count > 0) {
+    lines.push(tr('bubble.merge_resumes', { count: bubble.resume_count }))
+  }
+  lines.push('---')
+
+  const cycleSummaries: string[] = []
+  let cycleNum = 1
+  for (const msg of bubble.inner_messages) {
+    if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+      const toolNames = msg.tool_calls.map((tc) => {
+        const fn = tc['function'] as Record<string, unknown> | undefined
+        return String(fn?.['name'] ?? '?')
+      })
+      cycleSummaries.push(
+        tr('bubble.merge_cycle', {
+          cycle: cycleNum,
+          tools: toolNames.join(', '),
+        }),
+      )
+      cycleNum += 1
+    }
+  }
+  if (cycleSummaries.length > 0) {
+    lines.push(tr('bubble.merge_process'))
+    lines.push(...cycleSummaries.slice(0, 10))
+    if (cycleSummaries.length > 10) {
+      lines.push(tr('bubble.merge_more_cycles', { count: cycleSummaries.length }))
+    }
+    lines.push('---')
+  }
+
+  if (bubble.partial_results.length > 0) {
+    lines.push(tr('bubble.merge_partial', { count: bubble.partial_results.length }))
+    bubble.partial_results.forEach((pr, idx) => {
+      const preview = pr.length > 200 ? `${pr.slice(0, 200)}...` : pr
+      lines.push(tr('bubble.merge_partial_item', { index: idx + 1, result: preview }))
+    })
+    lines.push('---')
+  }
+
+  if (bubble.error) {
+    lines.push(tr('bubble.merge_error', { error: bubble.error }))
+  }
+  lines.push(
+    bubble.result
+      ? tr('bubble.merge_result', { result: bubble.result })
+      : tr('bubble.merge_no_result'),
+  )
+  return lines.join('\n')
+}
+
+export interface BubbleMiniLoopOptions {
+  bubble: Bubble
+  brain: Brain
+  toolRegistry: ToolRegistry
+  systemPrompt: string
+  bubbleStore: BubbleStore
+  inboxWatcher: InboxWatcher
+  logsDir?: string
+  taskStoreOverride?: TaskStore | null
+  memory?: MemoryEngine | null
+  communicateAdapter?: HandoffCommunicateAdapter | null
+  maintainPlaceholders?: () => Promise<void>
+  workspaceRoot?: string
+  usageStats?: UsageStatsStore | null
+  /**
+   * Longest image edge the bubble's `visual_analyze` sends to the vision
+   * model. The main thread's tool is rebuilt on the bubble's brain, so its
+   * limit has to be passed again or the configured one is lost.
+   */
+  imageMaxDimension?: number
+  /**
+   * Hard timeout of the bubble's code jobs: the main thread's
+   * `AGENT__CODE_HARD_TIMEOUT`. The bubble has a job runner of its own, so the
+   * configured limit has to be passed again or the runner keeps its default.
+   */
+  codeHardTimeoutMs?: number
+}
+
+/**
+ * Isolated Bubble execution loop matching `src/coworker/agent/bubble_loop.py`.
+ */
+export class BubbleMiniLoop {
+  static readonly CYCLES_HARD_CAP = 50
+
+  protected readonly bubble: Bubble
+  protected readonly brain: Brain
+  protected readonly tools: ToolRegistry
+  protected readonly systemPrompt: string
+  protected readonly store: BubbleStore
+  protected readonly inboxWatcher: InboxWatcher
+  protected readonly logsDir: string
+  protected readonly taskStoreOverride: TaskStore | null
+  protected readonly memory: MemoryEngine | null
+  protected readonly communicateAdapter: HandoffCommunicateAdapter | null
+  protected readonly handoffNotifier: BubbleHandoffNotifier
+  protected readonly bubbleCommunicateTool: Tool | null
+  protected readonly maintainPlaceholdersFn: (() => Promise<void>) | null
+  protected readonly workspaceRoot?: string
+  protected readonly usageStats: UsageStatsStore | null
+  protected readonly imageMaxDimension?: number
+  protected readonly codeHardTimeoutMs: number | undefined
+
+  protected stm: ShortTermMemory | null = null
+  protected ilog: InteractionLogger | null = null
+  protected logPath: string | null = null
+  protected jobRunner: CodeJobRunner | null = null
+  /** State seen by the bubble's scoped system tools; never the main thread's. */
+  protected bubbleState: AgentState | null = null
+  private unsubscribeUsage: (() => void) | null = null
+
+  constructor(options: BubbleMiniLoopOptions) {
+    this.bubble = options.bubble
+    this.brain = options.brain
+    this.tools = options.toolRegistry
+    this.systemPrompt = options.systemPrompt
+    this.store = options.bubbleStore
+    this.inboxWatcher = options.inboxWatcher
+    this.logsDir = options.logsDir ?? path.join('data', 'logs')
+    this.taskStoreOverride = options.taskStoreOverride ?? null
+    this.memory = options.memory ?? null
+    this.communicateAdapter = options.communicateAdapter ?? null
+    this.handoffNotifier = new DefaultBubbleHandoffNotifier(this.communicateAdapter)
+    this.bubbleCommunicateTool =
+      this.communicateAdapter && this.bubble.participant_id
+        ? createBubbleCommunicateTool(this.communicateAdapter, this.bubble, this.handoffNotifier)
+        : null
+    this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
+    this.workspaceRoot = options.workspaceRoot
+    this.usageStats = options.usageStats ?? null
+    this.imageMaxDimension = options.imageMaxDimension
+    this.codeHardTimeoutMs = options.codeHardTimeoutMs
+  }
+
+  protected toolIntercepts(): Record<string, string> {
+    const intercepts = bubbleBaseIntercepts()
+    if (!this.bubble.participant_id || !this.communicateAdapter) {
+      intercepts['communicate'] = tr('bubble.intercept_communicate')
+    }
+    return intercepts
+  }
+
+  protected logFilename(bubble: Bubble): string {
+    return `${bubble.id}.jsonl`
+  }
+
+  protected buildIdentityContent(bubble: Bubble): string {
+    let external: string
+    if (bubble.participant_id) {
+      const conversation = bubble.conversation_id
+        ? tr('bubble.bound_conversation', { conversation: bubble.conversation_id })
+        : ''
+      external = tr('bubble.bound', {
+        participant: bubble.participant_id,
+        conversation,
+      })
+      if (bubble.handoff_transparency) {
+        external += tr('bubble.handoff_transparency')
+      }
+    } else {
+      external = tr('bubble.unbound')
+    }
+    return tr('bubble.identity', {
+      id: bubble.id,
+      goal: bubble.goal,
+      max_cycles: bubble.max_cycles,
+      external,
+    })
+  }
+
+  async run(): Promise<void> {
+    const bubble = this.bubble
+    try {
+      await this.runInner()
+    } catch (err) {
+      if (bubble.controller.signal.aborted || bubble.status === 'cancelled') {
+        bubble.status = 'cancelled'
+        bubble.error = bubble.error || tr('bubble.cancelled')
+        log.info(`Bubble ${bubble.id} cancelled`)
+      } else {
+        bubble.status = 'error'
+        bubble.error = err instanceof Error ? err.message : String(err)
+        log.error(`Bubble ${bubble.id} failed`, err)
+      }
+    } finally {
+      const forkPlusIdentity = bubble.forked_context.length + 1
+      const msgs = this.stm ? [...this.stm.all()] : []
+      bubble.inner_messages = msgs.slice(forkPlusIdentity)
+      if (this.stm) {
+        bubble.pinned_items = this.stm.listPinned().map((p) => ({ ...p }))
+      }
+      this.cleanupScope()
+      await this.persistLog()
+      if (bubble.isTerminal()) {
+        this.usageStats?.recordBubbleOutcome({
+          scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+          status: bubble.status,
+          cycles: bubble.cycles_used,
+          elapsedSeconds: bubble.elapsedSeconds(),
+          resumed: bubble.resume_count > 0,
+          maxCyclesReached: bubble.status === 'timeout',
+        })
+      }
+      await this.autoMerge()
+    }
+  }
+
+  private async runInner(): Promise<void> {
+    const bubble = this.bubble
+    let maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
+
+    const stm = new ShortTermMemory(undefined, { treeEnabled: true })
+    stm.setMessages(bubble.forked_context)
+    stm.setPinnedItems(bubble.pinned_items)
+    if (bubble.forked_tree.length > 0) {
+      stm.setTreeNodes(bubble.forked_tree)
+    }
+    const identityContent = this.buildIdentityContent(bubble)
+    stm.append({ role: 'system', content: identityContent })
+    if (bubble.inner_messages.length > 0) {
+      for (const m of bubble.inner_messages) {
+        stm.append(m)
+      }
+    }
+    let resumeNotice = ''
+    if (bubble.resume_count > 0) {
+      resumeNotice = tr('bubble.resume', {
+        count: bubble.resume_count,
+        max_cycles: maxCycles,
+      })
+      stm.append({ role: 'user', content: resumeNotice })
+    }
+    this.stm = stm
+
+    const logFile = path.join(this.logsDir, 'bubbles', this.logFilename(bubble))
+    this.logPath = logFile
+    mkdirSync(path.dirname(logFile), { recursive: true })
+    const ilog = new InteractionLogger(logFile)
+    this.ilog = ilog
+    // Summary and vision calls made for this bubble go to its own log, as the
+    // parent's listeners are notified with a bubble origin and skip them.
+    this.unsubscribeUsage = this.brain.onUsage((evt) => {
+      if (evt.origin === 'bubble') return
+      if (evt.scope === 'summary') {
+        ilog.logSummaryLlmResponse({
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          contextHint: evt.contextHint,
+          reasoningContent: evt.reasoningContent ?? null,
+          thinking: evt.thinking ?? null,
+          thinkingEffort: evt.thinkingEffort ?? null,
+        })
+      } else if (evt.scope === 'vision') {
+        ilog.logVisionLlmResponse({
+          provider: evt.provider,
+          model: evt.model,
+          usage: evt.usage,
+          label: evt.label,
+          reasoningContent: evt.reasoningContent ?? null,
+          thinking: evt.thinking ?? null,
+          thinkingEffort: evt.thinkingEffort ?? null,
+        })
+      }
+    })
+
+    ilog.logMessageIn({
+      participant_id: 'system',
+      content: identityContent,
+      source: 'bubble',
+    })
+    if (resumeNotice) {
+      ilog.logMessageIn({
+        participant_id: 'system',
+        content: resumeNotice,
+        source: 'bubble',
+      })
+    }
+    if (bubble.palace_injection) {
+      ilog.logPalaceInjection(bubble.palace_injection)
+      // Mounting a palace loads its critical skills without a `get_skill` call.
+      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+      for (const skillName of bubble.palace_injection.critical_skills) {
+        this.usageStats?.recordSkillLoad({
+          skillName,
+          mode: 'automatic',
+          scope: scopeName,
+        })
+      }
+    }
+
+    const jobRunner = new CodeJobRunner({
+      hardTimeoutMs: this.codeHardTimeoutMs,
+      pythonCwd: this.workspaceRoot,
+    })
+    this.jobRunner = jobRunner
+    const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
+    const bubbleVisionTools = this.tools.get('visual_analyze')
+      ? createVisionTools({
+          brain: this.brain,
+          inbox: this.inboxWatcher,
+          allowBlock: true,
+          workspaceRoot: this.workspaceRoot,
+          imageMaxDimension: this.imageMaxDimension,
+        }).filter((t) => t.definition.name === 'visual_analyze')
+      : []
+    // `switch_model` and `get_context` close over a brain, a state and a
+    // short-term memory. Bound to the main thread's objects they would let a
+    // bubble switch the main thread's model and report its context, so they
+    // are rebuilt on the bubble's own (`core/tool_scope.py`).
+    const bubbleState = createBubbleState(this.brain)
+    this.bubbleState = bubbleState
+    const scopedSystemTools = createSystemTools({
+      brain: this.brain,
+      shortTerm: stm,
+      state: bubbleState,
+      inbox: this.inboxWatcher,
+    }).filter(
+      (tool) =>
+        BUBBLE_SCOPED_SYSTEM_TOOLS.has(tool.definition.name) &&
+        this.tools.get(tool.definition.name) !== undefined,
+    )
+    // A bubble has no inbox of its own, as Python's `ToolScope(inbox=None)`:
+    // wired to the main thread's, a late job would report there, to a thread
+    // that never started it and cannot look the job up. The bubble polls its
+    // own job store instead, or waits with `block=true`.
+    const replacements: Tool[] = [
+      ...createTaskTools(taskStore),
+      ...createCodeTools(jobRunner, this.workspaceRoot, { allowBlock: true }),
+      createPinnedContextTool(stm),
+      ...bubbleVisionTools,
+      ...scopedSystemTools,
+      ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
+    ]
+    const scopedTools = this.tools.scoped({
+      replacements,
+      intercepts: this.toolIntercepts(),
+    })
+
+    let cycle = bubble.cycles_used
+    while (cycle < maxCycles) {
+      // An admin pause parks the bubble here, and again before each tool call.
+      await this.store.waitWhilePaused(bubble.controller.signal)
+      if (bubble.controller.signal.aborted || bubble.isTerminal()) {
+        if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
+          bubble.status = 'cancelled'
+          bubble.error = bubble.error || tr('bubble.cancelled')
+          log.info(`Bubble ${bubble.id} cancelled`)
+        }
+        break
+      }
+
+      bubble.cycles_used = cycle + 1
+      // The bubble's `get_context` reports its own progress, not the main thread's.
+      bubbleState.cycle_count = bubble.cycles_used
+      await this.drainInbox(stm, ilog)
+      this.warnIfBursting(cycle, maxCycles, stm, ilog)
+      stm.reinjectMissingPins()
+      if (this.maintainPlaceholdersFn) {
+        await this.maintainPlaceholdersFn().catch(() => {})
+      }
+
+      const toolDefs = scopedTools.definitions({ modelHasVision: this.brain.currentModelHasVision })
+      const brainSnap = this.brain.modelConfigSnapshot()
+      const thinkingEffort = brainSnap.thinking_effort
+      ilog.logThinkingStart(
+        cycle,
+        thinkingEffort !== 'none' && thinkingEffort !== null,
+        thinkingEffort,
+      )
+
+      const startedAt = Date.now()
+      const response = await this.brain.think(
+        stm.buildContext(),
+        this.systemPrompt,
+        bubble.controller.signal,
+        toolDefs.length > 0 ? toolDefs : undefined,
+        'bubble',
+      )
+      const durationMs = Math.max(0, Date.now() - startedAt)
+      bubbleState.current_provider = response.provider
+      bubbleState.current_model = response.model
+
+      ilog.logLlmResponse({
+        reasoning_content: response.reasoningContent ?? null,
+        content: response.content,
+        tool_calls: response.toolCalls,
+        stop_reason: response.stopReason,
+        model: response.model,
+        usage: response.usage,
+        provider: response.provider,
+        thinking: thinkingEffort !== 'none' && thinkingEffort !== null,
+        thinking_effort: thinkingEffort,
+        duration_ms: durationMs,
+      })
+
+      stm.append({
+        role: 'assistant',
+        content: response.content,
+        reasoning_content: response.reasoningContent,
+        stop_reason: response.stopReason,
+        source: `${response.provider}/${response.model}`,
+        usage: response.usage,
+        duration_ms: durationMs,
+        ...(response.toolCalls.length > 0
+          ? {
+              tool_calls: response.toolCalls.map((tc) => ({
+                id: tc.id,
+                type: 'function',
+                function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+              })),
+            }
+          : {}),
+      })
+
+      if (response.toolCalls.length === 0) {
+        const nudge = tr('bubble.nudge')
+        stm.append({ role: 'user', content: nudge })
+        ilog.logMessageIn({ participant_id: 'system', content: nudge, source: 'bubble' })
+        cycle += 1
+        maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
+        continue
+      }
+
+      const done = await this.executeTools(response.toolCalls, scopedTools, stm, ilog)
+      if (done) break
+
+      cycle += 1
+      maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
+    }
+
+    if (!bubble.isTerminal() && cycle >= maxCycles) {
+      // A pause holds the closing summary too; a bubble cancelled meanwhile is left as it is.
+      await this.store.waitWhilePaused(bubble.controller.signal)
+      if (!bubble.isTerminal()) await this.autoSummarize(stm)
+    }
+  }
+
+  private async drainInbox(stm: ShortTermMemory, ilog: InteractionLogger): Promise<void> {
+    const bubble = this.bubble
+    while (bubble.inbox.length > 0) {
+      const item = bubble.inbox.shift()!
+      if (item.kind === 'inbound_event') {
+        await this.handoffNotifier.announceStarted(bubble, bubble.resume_count > 0)
+        const evt = item.event
+        stm.append({
+          role: 'user',
+          content: buildContentBlocks([evt]),
+          source: evt.source,
+        })
+        ilog.logMessageIn({
+          participant_id: evt.participant_id,
+          content: evt.content,
+          source: evt.source,
+          attachments: evt.attachments,
+          conversation_id: evt.conversation_id,
+        })
+      } else {
+        const content = tr('bubble.from_bubble', {
+          sender: item.sender_id,
+          message: item.message,
+        })
+        stm.append({ role: 'user', content })
+        ilog.logMessageIn({
+          participant_id: item.sender_id,
+          content: item.message,
+          source: 'bubble',
+        })
+      }
+    }
+  }
+
+  private warnIfBursting(
+    cycle: number,
+    maxCycles: number,
+    stm: ShortTermMemory,
+    ilog: InteractionLogger,
+  ): void {
+    if (cycle !== maxCycles - 1) return
+    const warning = tr('bubble.burst_warning')
+    stm.append({ role: 'user', content: warning })
+    ilog.logMessageIn({ participant_id: 'system', content: warning, source: 'bubble' })
+  }
+
+  private async executeTools(
+    toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>,
+    scopedTools: ToolRegistry,
+    stm: ShortTermMemory,
+    ilog: InteractionLogger,
+  ): Promise<boolean> {
+    const bubble = this.bubble
+    scopedTools.prepareBatch(toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })))
+    for (const tc of toolCalls) {
+      ilog.logToolCall(tc.id, tc.name, tc.arguments)
+      let content: string
+      let contentBlocks: ContentBlock[] | undefined
+      let isError = false
+
+      if ('__parse_error__' in tc.arguments) {
+        content = tr('loop.tool_parse_error', {
+          error: String(tc.arguments['__parse_error__']),
+        })
+        isError = true
+      } else if (tc.name === 'bubble_done') {
+        const resultText =
+          typeof tc.arguments['result'] === 'string'
+            ? tc.arguments['result']
+            : String(tc.arguments['result'] ?? '')
+        if (tc.arguments['checkpoint']) {
+          bubble.partial_results.push(resultText)
+          bubble.checkpoint_count += 1
+          const checkpointMsg = tr('bubble.checkpoint_message', {
+            id: bubble.id,
+            count: bubble.checkpoint_count,
+            result: resultText,
+          })
+          this.handleSend('main', checkpointMsg)
+          const ext = this.extendCycleBudgetForCheckpoint()
+          content =
+            ext > 0
+              ? tr('bubble.checkpoint_extended', {
+                  count: bubble.checkpoint_count,
+                  extension: ext,
+                })
+              : tr('bubble.checkpoint_sent', { count: bubble.checkpoint_count })
+        } else {
+          bubble.result = resultText
+          bubble.status = 'done'
+          content = tr('bubble.completed', { id: bubble.id })
+        }
+      } else if (tc.name === 'bubble_send') {
+        content = this.handleSend(
+          String(tc.arguments['target'] ?? ''),
+          String(tc.arguments['message'] ?? ''),
+        )
+      } else {
+        // A pause holds the rest of the batch here. So does a cancellation, which
+        // must not let a tool run once the bubble is cancelled.
+        await this.store.waitWhilePaused(bubble.controller.signal)
+        if (bubble.controller.signal.aborted) break
+        // The call names the bubble as its owner, so an inherited tool that
+        // reports through the inbox or holds live handles keeps it apart from
+        // the main thread and from other bubbles.
+        const res = await scopedTools.invoke(tc.id, tc.name, tc.arguments, {
+          signal: bubble.controller.signal,
+          owner: bubble.id,
+        })
+        content = res.content
+        contentBlocks = res.content_blocks
+        isError = res.is_error
+      }
+
+      ilog.logToolResult(tc.id, tc.name, content, isError)
+      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+      this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: scopeName })
+      if (tc.name === 'get_skill') {
+        const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
+        if (skillName) {
+          this.usageStats?.recordSkillLoad({
+            skillName,
+            mode: 'explicit',
+            isError,
+            scope: scopeName,
+          })
+        }
+      }
+      stm.append({ role: 'tool', content: contentBlocks ?? content, tool_call_id: tc.id })
+      if (bubble.isTerminal()) break
+    }
+    return bubble.isTerminal()
+  }
+
+  private extendCycleBudgetForCheckpoint(): number {
+    const bubble = this.bubble
+    const remaining = BubbleMiniLoop.CYCLES_HARD_CAP - bubble.max_cycles
+    if (remaining <= 0) return 0
+    const extension = Math.min(bubble.initial_max_cycles, remaining)
+    bubble.max_cycles += extension
+    return extension
+  }
+
+  protected cleanupScope(): void {
+    this.jobRunner?.killAll()
+    this.jobRunner = null
+    this.unsubscribeUsage?.()
+    this.unsubscribeUsage = null
+  }
+
+  private handleSend(target: string, messageText: string): string {
+    const bubble = this.bubble
+    if (target === 'main') {
+      this.inboxWatcher.push({
+        participant_id: bubble.id,
+        content: messageText,
+        source: 'bubble',
+      })
+      return tr('bubble.sent_main')
+    }
+    const targetBubble = this.store.get(target)
+    if (!targetBubble) {
+      return tr('bubble.target_missing', { target })
+    }
+    if (targetBubble.isTerminal()) {
+      return tr('bubble.target_terminal', { target })
+    }
+    targetBubble.inbox.push({
+      kind: 'bubble_message',
+      sender_id: bubble.id,
+      message: messageText,
+    })
+    return tr('bubble.sent_bubble', { target })
+  }
+
+  private async autoSummarize(stm: ShortTermMemory): Promise<void> {
+    const bubble = this.bubble
+    bubble.status = 'timeout'
+    const forkPlusIdentity = bubble.forked_context.length + 1
+    const innerMsgs = stm.all().slice(forkPlusIdentity)
+    try {
+      const summary = await this.brain.summarize(innerMsgs, {
+        contextHint: tr('bubble.summary_hint', { goal: bubble.goal }),
+        signal: bubble.controller.signal,
+      })
+      try {
+        const parsed = JSON.parse(summary) as Record<string, unknown>
+        bubble.result = typeof parsed['summary'] === 'string' ? parsed['summary'] : summary
+      } catch {
+        bubble.result = summary
+      }
+    } catch (err) {
+      bubble.result = tr('bubble.summary_failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+    log.info(`Bubble ${bubble.id} timed out after ${bubble.max_cycles} cycles`)
+  }
+
+  private async persistLog(): Promise<void> {
+    if (!this.ilog || !this.logPath) return
+    const bubble = this.bubble
+    try {
+      this.ilog.writeMeta({
+        id: bubble.id,
+        goal: bubble.goal,
+        provider: bubble.provider,
+        model: bubble.model,
+        status: bubble.status,
+        cycles_used: bubble.cycles_used,
+        max_cycles: bubble.max_cycles,
+        elapsed_seconds: bubble.elapsedSeconds(),
+        error: bubble.error,
+        participant_id: bubble.participant_id,
+        conversation_id: bubble.conversation_id,
+        handoff_transparency: bubble.handoff_transparency,
+        palaces: bubble.palaces,
+        palace_tags: bubble.palace_tags,
+        resume_count: bubble.resume_count,
+        last_resumed_at: bubble.last_resumed_at ? bubble.last_resumed_at.toISOString() : null,
+        result: bubble.result,
+      })
+    } catch (err) {
+      log.warn(`Failed to persist bubble log for ${bubble.id}:`, err)
+      return
+    }
+    try {
+      if (!bubble.finished_at) bubble.finished_at = new Date()
+      const record = buildCompletedBubbleSummary(bubble, this.logPath)
+      upsertCompletedBubbleIndex(this.logsDir, record)
+    } catch (err) {
+      // ignore index write failure
+      log.warn(`Failed to update Bubble log index for ${bubble.id}:`, err)
+    }
+  }
+
+  private async writeBackToPalaces(): Promise<void> {
+    const bubble = this.bubble
+    if (
+      bubble.status !== 'done' ||
+      bubble.palace_tags.length === 0 ||
+      !bubble.result.trim() ||
+      !this.memory
+    ) {
+      return
+    }
+    try {
+      await this.memory.write(bubble.result, {
+        category: 'experience',
+        tags: [...bubble.palace_tags],
+      })
+      log.debug(`Bubble ${bubble.id} result written back to palace tags`, {
+        palace_tags: bubble.palace_tags,
+      })
+    } catch (err) {
+      // non-fatal palace write-back
+      log.warn(`Bubble ${bubble.id} palace write-back failed:`, err)
+    }
+  }
+
+  protected async autoMerge(): Promise<void> {
+    const bubble = this.bubble
+    await this.writeBackToPalaces()
+    await this.handoffNotifier.announceFinished(bubble)
+    let mergeMsg = buildMergeMessage(bubble)
+    if (bubble.status === 'timeout' && this.store.timeoutResumeSeconds > 0) {
+      mergeMsg += `\n\n${tr('bubble.resume_hint', {
+        seconds: this.store.timeoutResumeSeconds,
+        id: bubble.id,
+      })}`
+    }
+    this.inboxWatcher.push({
+      participant_id: bubble.id,
+      content: mergeMsg,
+      source: 'bubble',
+    })
+    while (bubble.inbox.length > 0) {
+      const item = bubble.inbox.shift()!
+      if (item.kind === 'inbound_event') {
+        const evt: IncomingEvent = item.event
+        this.inboxWatcher.push(evt)
+      }
+    }
+    this.store.markDone(bubble)
+  }
+}

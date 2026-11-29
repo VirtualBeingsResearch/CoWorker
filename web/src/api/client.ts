@@ -7,13 +7,28 @@ export function getChatEventStreamUrl(participantId: string): string {
   return `${API_BASE}/sse/${encodeURIComponent(participantId)}`;
 }
 
+/** Validation failures arrive as a list of issues; show them as one readable line. */
+function describeError(detail: unknown): string {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map(item => (typeof item === 'string' ? item : String((item as { msg?: string })?.msg ?? JSON.stringify(item))))
+      .join('；');
+  }
+  return detail ? JSON.stringify(detail) : '';
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init);
   if (!response.ok) {
-    const detail = await response.json().then(body => body.detail || body.message).catch(() => response.statusText);
+    const detail = await response.json()
+      .then(body => describeError(body.detail || body.message))
+      .catch(() => response.statusText);
     throw new Error(detail || `请求失败：${response.status}`);
   }
-  return response.json() as Promise<T>;
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 export function postMessage(

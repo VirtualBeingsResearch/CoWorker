@@ -1,0 +1,1918 @@
+import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync, rmSync } from 'node:fs'
+import type { Server } from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { serve } from '@hono/node-server'
+import WebSocket from 'ws'
+import {
+  ChannelAccessPolicy,
+  ChannelProgressCoordinator,
+  ChannelRegistry,
+  ChannelTrafficStore,
+  createClientTool,
+  createRegistryExtraTokenStore,
+  DesktopDispatcher,
+  DesktopRegistry,
+  OpenAIChannel,
+  TelegramChannelManager,
+  WeComChannelManager,
+  WeixinChannelManager,
+  type ChannelAccessRule,
+  type TelegramBotEntry,
+  type WeComBotEntry,
+  type WeComWebSocketLike,
+} from '@coworker/channels'
+import {
+  AgentRuntime,
+  AlarmStore,
+  Brain,
+  BrowserSessionStore,
+  BubbleHandoffMatcher,
+  BubbleManager,
+  CodeJobRunner,
+  CommunicationTokenRegistry,
+  createAlarmTools,
+  createBrowserTools,
+  configureLogging,
+  flushLogging,
+  flushLoggingSync,
+  createBubbleTools,
+  createCodeTools,
+  createCommunicateTools,
+  createFileTools,
+  createLLMProvider,
+  createMemoryTools,
+  createPersonaTools,
+  createSystemTools,
+  createTaskTools,
+  createVisionTools,
+  createWebTools,
+  DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES,
+  DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS,
+  effectiveAdminToken,
+  effectiveCommunicationToken,
+  foldLegacyWeComConfig,
+  getLogger,
+  Identity,
+  InteractionLogger,
+  InteractionLogStore,
+  type LegacyModelMigrationPlan,
+  loadAdminOverrides,
+  loadAndUpdateEnvSnapshot,
+  loadConfig,
+  loadDotEnvFile,
+  loadExternalProviders,
+  defaultModelForType,
+  MarkdownAssetLoader,
+  migrateLegacyModelIds,
+  migrateModelId,
+  MockLLMProvider,
+  parseModelCapabilities,
+  parseModelPrices,
+  parseConsoleLogLevel,
+  PersonStore,
+  RelayClient,
+  type RelayWebSocketLike,
+  type RestartCheckResult,
+  type RunningBuildInfo,
+  type RuntimeConfig,
+  RuntimeEventCollector,
+  SubconsciousModeLoader,
+  SubconsciousScheduler,
+  SystemPromptBuilder,
+  TaskStore,
+  ToolRegistry,
+  TunnelManager,
+  UsageStatsStore,
+  type WebSearchProviderConfig,
+  writeAdminOverrides,
+} from '@coworker/core'
+import { configureLocale, tr } from '@coworker/i18n'
+import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
+import { MemoryEngine } from '@coworker/memory'
+import { resolveRunningBuild } from './buildStamp.js'
+import {
+  createEmbedder,
+  createMemoryStore,
+  describeMemorySetupIssue,
+  pinLegacyMemoryBackend,
+  resolveEmbedderKind,
+  resolveMemoryBackend,
+} from './memorySetup.js'
+import {
+  buildEffectiveConfig,
+  resolveDesktopRegistryDir,
+  webSearchConfigFromSection,
+} from './adminConfigSnapshot.js'
+import { AdminAuditStore } from './auditLog.js'
+import { createApp } from './app.js'
+import {
+  buildRuntimeSpec,
+  DesktopReleaseStore,
+  DesktopUpdateSyncService,
+  enqueueDesktopUpdateChecks,
+  parseDesktopUpdatesConfig,
+} from './desktopUpdates.js'
+import {
+  clearStartupIntent,
+  loadBootstrapStartupIntent,
+  type BootstrapStartupIntent,
+} from './startupIntent.js'
+import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+
+const log = getLogger('server.cli')
+
+function asRec(val: unknown): Record<string, unknown> {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {}
+}
+
+/** Keeps extra communication tokens the model issues through `openai:control` across restarts. */
+export function persistExtraCommunicationTokens(
+  config: RuntimeConfig,
+  snapshot: Record<string, string>,
+): void {
+  const overrides = loadAdminOverrides(config.admin.configFile)
+  writeAdminOverrides(config.admin.configFile, {
+    ...overrides,
+    api: { ...asRec(overrides['api']), communication_tokens: { ...snapshot } },
+  })
+}
+
+/**
+ * The default provider and model that were actually configured, through the
+ * environment (`LLM__DEFAULT_PROVIDER`) or an admin override.
+ *
+ * The effective config fills both in with the first provider that has a key.
+ * That fallback must not choose the model: an instance whose default provider
+ * was not configured, or is not registered, stays in first-run setup mode as
+ * in Python (`setup_required = brain.active_provider is None`).
+ */
+function explicitDefaultModel(
+  config: RuntimeConfig,
+  adminLlm: Record<string, unknown>,
+): { provider: string; model: string } {
+  const text = (value: unknown, fallback: string) =>
+    typeof value === 'string' && value.trim() ? value.trim() : fallback
+  return {
+    provider: text(adminLlm['default_provider'], config.llm.defaultProvider),
+    model: text(adminLlm['default_model'], config.llm.defaultModel),
+  }
+}
+
+const llmLog = log.child('llm')
+
+/**
+ * Reports a provider that could not be built. The failure still goes on to
+ * stop the start, as it did before it was reported.
+ */
+function registerProviderReported<T>(name: string, register: () => T): T {
+  try {
+    return register()
+  } catch (err) {
+    // The catalog line ends where the cause begins.
+    llmLog.error(tr('log.provider_skipped', { provider: name, error: '' }), err)
+    throw err
+  }
+}
+
+function createConfiguredBrain(
+  modelMigration: LegacyModelMigrationPlan,
+  effLlm: Record<string, unknown>,
+  effMemory: Record<string, unknown>,
+  effAgent: Record<string, unknown>,
+  adminLlm: Record<string, unknown> = {},
+  brainOptions: { retryBackoffMs?: number } = {},
+): Brain {
+  // `config` and `effLlm` already name the replacement of every legacy model ID.
+  const config = modelMigration.config
+  const messageTimePrefix =
+    typeof effAgent['message_time_prefix'] === 'boolean'
+      ? effAgent['message_time_prefix']
+      : config.agent.messageTimePrefix
+  const fallbackRecoverySeconds =
+    typeof effLlm['fallback_recovery_seconds'] === 'number'
+      ? effLlm['fallback_recovery_seconds']
+      : config.llm.fallbackRecoverySeconds
+  const explicitDefault = explicitDefaultModel(config, adminLlm)
+  const brain = new Brain(explicitDefault.provider, explicitDefault.model, {
+    messageTimePrefix,
+    fallbackRecoverySeconds,
+    // Registering a provider never makes it the active model by itself.
+    autoActivateProvider: false,
+    retryBackoffMs: brainOptions.retryBackoffMs,
+  })
+  brain.setMemoryExtractConfig({
+    provider: String(effMemory['mem0_llm_provider'] || '').trim() || null,
+    model: String(effMemory['mem0_llm_model'] || '').trim() || null,
+    thinking:
+      typeof effMemory['mem0_llm_thinking'] === 'boolean'
+        ? effMemory['mem0_llm_thinking']
+        : config.memory.mem0LlmThinking,
+  })
+  if (typeof effLlm['max_tokens'] === 'number' && effLlm['max_tokens'] > 0) {
+    brain.setMaxTokens(effLlm['max_tokens'])
+  }
+  const effectiveThinking = String(effLlm['thinking_effort'] ?? '').trim()
+  if (effectiveThinking) {
+    brain.updateModelConfig({ thinking_effort: effectiveThinking })
+  }
+  brain.updateModelConfig({
+    summary: {
+      provider: String(effLlm['summary_provider'] || '').trim() || null,
+      model: String(effLlm['summary_model'] || '').trim() || null,
+      thinking: typeof effLlm['summary_thinking'] === 'boolean' ? effLlm['summary_thinking'] : null,
+      thinking_effort: String(effLlm['summary_thinking_effort'] || '').trim() || null,
+    },
+    vision: {
+      provider: String(effLlm['vision_provider'] || '').trim() || null,
+      model: String(effLlm['vision_model'] || '').trim() || null,
+      thinking: typeof effLlm['vision_thinking'] === 'boolean' ? effLlm['vision_thinking'] : null,
+      thinking_effort: String(effLlm['vision_thinking_effort'] || '').trim() || null,
+    },
+  })
+
+  // 1) Register external providers from .env flat keys, providers.json, and flat admin_config overrides
+  const providersFile = String(effLlm['providers_file'] || config.llm.providersFile).trim()
+  for (const ext of loadExternalProviders(process.env, providersFile)) {
+    registerProviderReported(ext.name, () =>
+      brain.registerProvider(
+        createLLMProvider({
+          name: ext.name,
+          type: ext.type,
+          apiKey: ext.apiKey,
+          baseUrl: ext.baseUrl || undefined,
+          // The catalog default of a provider may itself be a retired ID.
+          defaultModel: migrateModelId(ext.type, ext.defaultModel),
+          modelCapabilities: ext.modelCapabilities,
+        }),
+      ),
+    )
+  }
+
+  const flatAdminProviders = [
+    { name: 'openai', keyField: 'openai_api_key', urlField: 'openai_base_url' },
+    { name: 'anthropic', keyField: 'anthropic_api_key', urlField: 'anthropic_base_url' },
+    { name: 'deepseek', keyField: 'deepseek_api_key', urlField: 'deepseek_base_url' },
+    { name: 'qwen', keyField: 'qwen_api_key', urlField: 'qwen_base_url' },
+    { name: 'zhipu', keyField: 'zhipu_api_key', urlField: 'zhipu_base_url' },
+    { name: 'minimax', keyField: 'minimax_api_key', urlField: 'minimax_base_url' },
+    { name: 'opencode-go', keyField: 'opencode_go_api_key', urlField: 'opencode_go_base_url' },
+  ] as const
+  for (const spec of flatAdminProviders) {
+    const apiKey = String(effLlm[spec.keyField] ?? '').trim()
+    if (!apiKey) {
+      // Most installs configure one or two keys, so this is no occasion for the console.
+      llmLog.debug(`Skipping LLM provider '${spec.name}': API key is empty`)
+      continue
+    }
+    const baseUrl = String(effLlm[spec.urlField] ?? '').trim() || undefined
+    const defaultModel =
+      (String(effLlm['default_provider'] ?? '').trim() === spec.name &&
+        String(effLlm['default_model'] ?? '').trim()) ||
+      defaultModelForType(spec.name)
+    registerProviderReported(spec.name, () =>
+      brain.upsertProvider(
+        createLLMProvider({
+          name: spec.name,
+          type: spec.name,
+          apiKey,
+          baseUrl,
+          defaultModel: migrateModelId(spec.name, defaultModel),
+        }),
+      ),
+    )
+  }
+
+  // 2) Register/override with managed providers from admin_config.json (admin_config > .env > env)
+  const managed = Array.isArray(effLlm['managed_providers']) ? effLlm['managed_providers'] : []
+  for (const rawEntry of managed) {
+    const entry = asRec(rawEntry)
+    const name = String(entry['name'] || entry['type'] || '').trim()
+    const type = String(entry['type'] || name).trim()
+    const apiKey = String(entry['api_key'] || '').trim()
+    const baseUrl = String(entry['base_url'] || '').trim() || undefined
+    // The provider's own model, else the configured default model, else what
+    // the catalog starts this type on; the admin console resolves it the same
+    // way, so a provider does not change its default model after a restart.
+    const defaultModel =
+      String(entry['default_model'] || effLlm['default_model'] || '').trim() ||
+      defaultModelForType(type)
+    if (!name || !apiKey) {
+      llmLog.debug(`Skipping managed provider '${name || type}': name or API key is empty`)
+      continue
+    }
+    registerProviderReported(name, () =>
+      brain.upsertProvider(
+        createLLMProvider({
+          name,
+          type,
+          apiKey,
+          baseUrl,
+          defaultModel: migrateModelId(type, defaultModel),
+          modelCapabilities: parseModelCapabilities(entry['model_capabilities']),
+        }),
+      ),
+    )
+  }
+
+  // Fallback entries are checked against the registered providers, so they
+  // are configured only once every provider is (`_register_providers`
+  // precedes `_validate_model_runtime_config` in application.py).
+  if (Array.isArray(effLlm['fallbacks'])) {
+    brain.updateModelConfig({
+      fallbacks: effLlm['fallbacks'].map((v) => String(v)).filter(Boolean),
+    })
+  }
+
+  // Only a configured default activates a provider, and only when it is
+  // registered. A configured default whose key is missing leaves the instance
+  // in setup mode instead of silently running on another provider.
+  if (explicitDefault.provider && brain.listProviders().includes(explicitDefault.provider)) {
+    brain.switchModel(explicitDefault.provider, explicitDefault.model)
+  }
+
+  // 3) Apply model_runtime_config.json (highest priority for runtime model switch/thinking)
+  const runtimeModelConfigFile = String(
+    effLlm['runtime_config_file'] || config.llm.runtimeConfigFile,
+  ).trim()
+  brain.loadRuntimeModelConfigFile(runtimeModelConfigFile, modelMigration)
+
+  if (brain.listProviders().length === 0) {
+    if (process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1') {
+      // The mock provider is an explicit opt-in for tests and development.
+      brain.registerProvider(new MockLLMProvider('mock', 'mock-model'))
+      brain.switchModel('mock', 'mock-model')
+    }
+  }
+
+  return brain
+}
+
+/**
+ * Strictly read-only preflight check matching Python `--check` (`application.py:_run_check`):
+ * validates effective config, locale, providers/model selection, and optional identity
+ * without opening mutable memory/short-term stores, writing `env_snapshot.json`, or consuming
+ * pending `restart_self` / `sleep` tool recovery.
+ */
+export function runConfigCheck(config: RuntimeConfig): {
+  profile: string
+  storeName: string
+  embedderName: string
+  providers: string[]
+} {
+  const layers = buildEffectiveConfig(config, '')
+  // Read-only: the model-ID migration is applied in memory only.
+  const modelMigration = migrateLegacyModelIds(config, layers.effective, {
+    overrides: layers.overrides,
+  })
+  const overrides = modelMigration.overrides
+  const effective = modelMigration.effective
+  const effI18n = asRec(effective['i18n'])
+  const effLlm = asRec(effective['llm'])
+  const effMemory = asRec(effective['memory'])
+  const effAgent = asRec(effective['agent'])
+
+  const effectiveLocale =
+    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
+      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
+      : config.locale
+  configureLocale(effectiveLocale)
+
+  const brain = createConfiguredBrain(
+    modelMigration,
+    effLlm,
+    effMemory,
+    effAgent,
+    asRec(overrides['llm']),
+  )
+
+  // Read-only: an instance upgraded from Python's default mem0 backend is
+  // reported as mem0 here and pinned explicitly on the next real start.
+  const memoryBackend = resolveMemoryBackend(config, overrides).backend
+  const storeName = memoryBackend === 'file' ? 'file' : 'chroma'
+  const embedderName = resolveEmbedderKind(config, memoryBackend)
+  const setupIssue = describeMemorySetupIssue(config, {
+    ...effMemory,
+    backend: memoryBackend,
+  })
+  if (setupIssue) {
+    throw new Error(tr('system.memory_chroma_unavailable', { error: setupIssue }))
+  }
+
+  const identityDir =
+    String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
+  if (existsSync(identityDir)) {
+    const identity = new Identity(identityDir)
+    identity.load()
+  }
+
+  return {
+    profile: config.profile,
+    storeName,
+    embedderName,
+    providers: brain.listProviders(),
+  }
+}
+
+export async function createRuntimeFromConfig(
+  config: RuntimeConfig,
+  cliOverrides: {
+    cliHost?: string
+    cliPort?: number
+    startupReason?: 'start' | 'restart'
+    validateBeforeRestart?: () => Promise<RestartCheckResult>
+    onRestartRequested?: () => void
+    /** Asks a public IP geolocation service for the current location at start-up. */
+    detectLocation?: boolean
+    /** Backoff base between retries of a failing model; tests shorten it. */
+    retryBackoffMs?: number
+    /** The compiled build the process runs from; omitted when running from source. */
+    build?: RunningBuildInfo | null
+    /** The process runs compiled output that carries no stamp this runtime can read. */
+    buildUnknown?: boolean
+  } = {},
+): Promise<{
+  runtime: AgentRuntime
+  inheritedConfig: RuntimeConfig
+  tokens: CommunicationTokenRegistry
+  channels: ChannelRegistry
+  progressCoordinator: ChannelProgressCoordinator
+  openaiChannel: OpenAIChannel
+  telegramManager: TelegramChannelManager
+  wecomManager: WeComChannelManager
+  weixinManager: WeixinChannelManager
+  streamHub: StreamHub
+  desktopRegistry: DesktopRegistry
+  desktopDispatcher: DesktopDispatcher
+  alarms: AlarmStore
+  bubbles: BubbleManager
+  subconscious: SubconsciousScheduler
+  browserSessions: BrowserSessionStore
+  relayClient: RelayClient
+  tunnelManager: TunnelManager
+  desktopReleaseStore: DesktopReleaseStore
+  desktopUpdateSync: DesktopUpdateSyncService
+  desktopUpdatesSyncOnStart: boolean
+  /** Directory holding short-term state; also where the bootstrap startup intent lives. */
+  memoryDbPath: string
+  /** Present only on the first start after first-run setup completed. */
+  startupIntent: BootstrapStartupIntent | null
+  auditStore: AdminAuditStore
+  trafficStore: ChannelTrafficStore
+  interactionLogStore: InteractionLogStore
+  eventCollector: RuntimeEventCollector
+  workspaceRoot: string
+  adminToken: string
+  effectiveApi: { host: string; port: number; corsOrigins: string[] }
+  resolvedDirs: {
+    identityDir: string
+    skillsDir: string
+    palacesDir: string
+    subconsciousDir: string
+    logsDir: string
+  }
+  startChannels: () => Promise<void>
+  updateWebSearchConfig: (next: WebSearchProviderConfig) => void
+  onBubbleThinkingChange: (thinking: boolean) => void
+  close: () => Promise<void>
+}> {
+  const inheritedConfig = structuredClone(config)
+  // Reported once logging is configured below, so that it reaches the log file.
+  let pinnedBackendNotice: string | null = null
+  pinLegacyMemoryBackend(config, process.env, (message) => {
+    pinnedBackendNotice = message
+  })
+  const layers = buildEffectiveConfig(config, '')
+  const modelMigration = migrateLegacyModelIds(config, layers.effective, {
+    overrides: layers.overrides,
+  })
+  const overrides = modelMigration.overrides
+  const effective = modelMigration.effective
+  const effI18n = asRec(effective['i18n'])
+  const effLlm = asRec(effective['llm'])
+  const effMemory = asRec(effective['memory'])
+  const effAgent = asRec(effective['agent'])
+  const effApi = asRec(effective['api'])
+  const effWeCom = foldLegacyWeComConfig(asRec(effective['wecom']))
+  const effWeixin = asRec(effective['weixin'])
+  const effTelegram = asRec(effective['telegram'])
+  const effDesktopUpdates = asRec(effective['desktop_updates'])
+  const effAdmin = asRec(effective['admin'])
+  const effChannelAccess = asRec(effective['channel_access'])
+  const effRelay = asRec(effective['relay'])
+  const effTunnel = asRec(effective['tunnel'])
+
+  // From here on every report reaches the log file and follows `COWORKER_LOG_LEVEL`.
+  const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
+  const logsDir = configureRuntimeLogging(config, effAgent, workspaceRoot)
+  log.info('Starting coworker')
+  if (pinnedBackendNotice) log.child('memory').info(pinnedBackendNotice)
+
+  if (typeof effRelay['enabled'] === 'boolean') config.relay.enabled = effRelay['enabled']
+  if (typeof effRelay['url'] === 'string')
+    config.relay.url = effRelay['url'].trim().replace(/\/+$/, '')
+  if (typeof effRelay['instance_id'] === 'string')
+    config.relay.instanceId = effRelay['instance_id'].trim()
+  if (typeof effRelay['instance_private_key'] === 'string') {
+    config.relay.instancePrivateKey = effRelay['instance_private_key'].trim()
+  }
+  if (typeof effRelay['relay_public_key'] === 'string') {
+    config.relay.relayPublicKey = effRelay['relay_public_key'].trim()
+  }
+  if (typeof effRelay['auth_epoch'] === 'number' && Number.isInteger(effRelay['auth_epoch'])) {
+    config.relay.authEpoch = effRelay['auth_epoch']
+  }
+
+  const effTunnelMode = String(effTunnel['mode'] ?? '')
+    .trim()
+    .toLowerCase()
+  if (effTunnelMode === 'off' || effTunnelMode === 'quick' || effTunnelMode === 'named') {
+    config.tunnel.mode = effTunnelMode
+  }
+  if (typeof effTunnel['token'] === 'string') config.tunnel.token = effTunnel['token'].trim()
+  if (typeof effTunnel['public_url'] === 'string') {
+    config.tunnel.publicUrl = effTunnel['public_url'].trim().replace(/\/+$/, '')
+  }
+  const effTunnelProto = String(effTunnel['protocol'] ?? '')
+    .trim()
+    .toLowerCase()
+  if (effTunnelProto === 'auto' || effTunnelProto === 'http2' || effTunnelProto === 'quic') {
+    config.tunnel.protocol = effTunnelProto
+  }
+  if (typeof effTunnel['binary'] === 'string') config.tunnel.binary = effTunnel['binary'].trim()
+  if (Array.isArray(effTunnel['quick_allowed_emails'])) {
+    config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails']
+      .map((x) => String(x).trim())
+      .filter(Boolean)
+  }
+
+  const effectiveLocale =
+    typeof effI18n['locale'] === 'string' && effI18n['locale'].trim()
+      ? (effI18n['locale'].trim() as RuntimeConfig['locale'])
+      : config.locale
+  configureLocale(effectiveLocale)
+
+  for (const migration of modelMigration.changes) {
+    llmLog.info(tr('startup.model_migrated', { ...migration }))
+  }
+  // Written back so a later start reads the replacement from the files.
+  modelMigration.persist({ inherited: layers.inherited })
+
+  const brain = createConfiguredBrain(
+    modelMigration,
+    effLlm,
+    effMemory,
+    effAgent,
+    asRec(overrides['llm']),
+    { retryBackoffMs: cliOverrides.retryBackoffMs },
+  )
+
+  // Short-term state, alarms, and subconscious state live beside long-term memory.
+  const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
+
+  // A bootstrap startup intent marks the first start after first-run setup: the
+  // reconnect proof is served once and the pre-setup short-term snapshot is
+  // discarded so the new identity starts clean (Python `load_bootstrap_startup_intent`).
+  const startupIntent = loadBootstrapStartupIntent(memoryDbPath, {
+    provider: String(effLlm['default_provider'] || config.llm.defaultProvider || '').trim(),
+    model: String(effLlm['default_model'] || config.llm.defaultModel || '').trim(),
+    availableProviders: new Set(brain.listProviders()),
+  })
+  if (startupIntent) {
+    rmSync(path.join(memoryDbPath, 'short_term_snapshot.json'), { force: true })
+    log.child('memory').info('Discarded pre-bootstrap short-term snapshot')
+  }
+
+  const { store, managedChroma } = await createMemoryStore(config, effMemory, {
+    onWarning: (warning) =>
+      log
+        .child('memory')
+        .warn(
+          tr(
+            warning.code === 'embedding_dimension_mismatch'
+              ? 'system.chroma_dimension_mismatch'
+              : 'system.memory_backend_warning',
+            { detail: warning.detail },
+          ),
+        ),
+  })
+  const embedder = createEmbedder(config, effMemory, {
+    onEmbedderStatus: (status) => {
+      if (status.state === 'unavailable') {
+        log.child('memory').warn(tr('system.embedder_unavailable', { reason: status.reason }))
+      } else if (status.state === 'ready') {
+        log.child('memory').info(
+          tr('system.embedder_ready', {
+            model: config.memory.localEmbedModel,
+            dimension: status.dimension,
+          }),
+        )
+      }
+    },
+  })
+
+  const memory = new MemoryEngine({
+    store,
+    embedder,
+    extractor: brain,
+    logger: getLogger('memory'),
+  })
+  await memory.init()
+  log
+    .child('memory')
+    .info(
+      `Long-term memory initialized at ${memoryDbPath}, store=${store.name}, embedder=${embedder.name}, relevance_threshold=${config.memory.autoRecallRelevanceThreshold}`,
+    )
+
+  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
+  const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
+  const personaEnabled =
+    typeof effMemory['persona_enabled'] === 'boolean'
+      ? effMemory['persona_enabled']
+      : config.memory.personaEnabled
+  const personaStorePath =
+    String(effMemory['persona_store_path'] || '').trim() || config.memory.personaStorePath
+  const persons = personaEnabled ? new PersonStore(personaStorePath) : undefined
+  const modelPrices = parseModelPrices(effLlm['model_prices'])
+  const usageStats = new UsageStatsStore(path.join(logsDir, 'usage_stats.json'), {
+    modelPrices: modelPrices.length > 0 ? modelPrices : config.llm.modelPrices,
+  })
+  const codeHardTimeoutSec =
+    typeof effAgent['code_hard_timeout'] === 'number' && effAgent['code_hard_timeout'] >= 1
+      ? effAgent['code_hard_timeout']
+      : config.agent.codeHardTimeout
+  const codeRunner = new CodeJobRunner({
+    hardTimeoutMs: codeHardTimeoutSec * 1000,
+    pythonCwd: workspaceRoot,
+  })
+  const bubbleMaxConcurrent =
+    typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
+      ? effAgent['bubble_max_concurrent']
+      : config.agent.bubbleMaxConcurrent
+  const bubbleTimeoutResumeSeconds =
+    typeof effAgent['bubble_timeout_resume_seconds'] === 'number' &&
+    Number.isFinite(effAgent['bubble_timeout_resume_seconds'])
+      ? effAgent['bubble_timeout_resume_seconds']
+      : 300
+  const bubbles = new BubbleManager({
+    maxConcurrent: bubbleMaxConcurrent,
+    timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
+  })
+  const streamHub = new StreamHub({
+    registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
+  })
+
+  const rotationBytes =
+    typeof effAgent['interaction_log_rotation_bytes'] === 'number' &&
+    effAgent['interaction_log_rotation_bytes'] >= 0
+      ? effAgent['interaction_log_rotation_bytes']
+      : 50 * 1024 * 1024
+  const interactionLog = new InteractionLogger(
+    path.join(logsDir, 'interactions.jsonl'),
+    rotationBytes,
+  )
+  const interactionLogStore = new InteractionLogStore(logsDir)
+  const eventCollector = new RuntimeEventCollector(interactionLogStore)
+  interactionLog.addListener(eventCollector.onEntry)
+  const auditStore = new AdminAuditStore(path.join(logsDir, 'admin_audit.jsonl'))
+  const trafficStore = new ChannelTrafficStore(path.join(logsDir, 'channel_traffic.jsonl'))
+
+  const accessPolicy = new ChannelAccessPolicy(
+    effChannelAccess as Record<string, ChannelAccessRule>,
+  )
+  const channels = new ChannelRegistry(accessPolicy, trafficStore)
+
+  const compatTimeoutSec =
+    typeof effApi['compat_timeout_seconds'] === 'number'
+      ? effApi['compat_timeout_seconds']
+      : config.api.compatTimeoutSeconds
+  const compatFoldChars =
+    typeof effApi['compat_tool_result_fold_chars'] === 'number'
+      ? effApi['compat_tool_result_fold_chars']
+      : config.api.compatToolResultFoldChars
+  const openaiChannel = new OpenAIChannel({
+    timeoutMs: Math.max(1, compatTimeoutSec) * 1000,
+    toolResultFoldChars: compatFoldChars,
+    detailsDir: path.join(config.dataDir, 'memory', 'openai_details'),
+  })
+  // Images sent with a request are stored under the data directory, not the
+  // system temporary directory.
+  openaiChannel.setAttachmentsDir(path.join(config.dataDir, 'attachments'))
+
+  const weixinEnabled =
+    typeof effWeixin['enabled'] === 'boolean' ? effWeixin['enabled'] : config.weixin.enabled
+  const weixinMaxDownloadMb =
+    typeof effWeixin['max_download_mb'] === 'number'
+      ? effWeixin['max_download_mb']
+      : config.weixin.maxDownloadMb
+  const weixinMaxUploadMb =
+    typeof effWeixin['max_upload_mb'] === 'number'
+      ? effWeixin['max_upload_mb']
+      : config.weixin.maxUploadMb
+  const weixinUploadTimeoutSeconds =
+    typeof effWeixin['upload_timeout_seconds'] === 'number'
+      ? effWeixin['upload_timeout_seconds']
+      : config.weixin.uploadTimeoutSeconds
+  const weixinManager = new WeixinChannelManager({
+    dataDir: config.dataDir,
+    stateDir: memoryDbPath,
+    workspaceRoot,
+    enabled: weixinEnabled,
+    maxDownloadMb: weixinMaxDownloadMb,
+    maxUploadMb: weixinMaxUploadMb,
+    uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
+  })
+
+  const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
+  const telegramManager = new TelegramChannelManager({
+    dataDir: config.dataDir,
+    stateDir: memoryDbPath,
+    workspaceRoot,
+    bots: telegramBots,
+  })
+
+  const wecomBots = asRec(effWeCom['bots']) as Record<string, WeComBotEntry>
+  const wecomManager = new WeComChannelManager({
+    dataDir: config.dataDir,
+    stateDir: memoryDbPath,
+    workspaceRoot,
+    bots: wecomBots,
+    createWebSocket: (url): WeComWebSocketLike => {
+      const socket = new WebSocket(url)
+      return {
+        get readyState() {
+          return socket.readyState
+        },
+        send(data) {
+          socket.send(data)
+        },
+        close(code, reason) {
+          socket.close(code, reason)
+        },
+        // `never` keeps the handler assignable to every overload of the interface.
+        addEventListener(
+          type: 'open' | 'message' | 'close' | 'error',
+          listener: (evt: never) => void,
+        ) {
+          const emit = listener as (evt: unknown) => void
+          if (type === 'open') {
+            socket.on('open', () => emit(undefined))
+          } else if (type === 'message') {
+            socket.on('message', (data) =>
+              emit({ data: Buffer.isBuffer(data) ? data.toString('utf8') : String(data) }),
+            )
+          } else if (type === 'close') {
+            socket.on('close', (code, reason) =>
+              emit({
+                code,
+                reason: Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? ''),
+              }),
+            )
+          } else if (type === 'error') {
+            socket.on('error', (err) => emit(err))
+          }
+        },
+      }
+    },
+  })
+
+  const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
+  channels.register(streamAdapter)
+  channels.register(openaiChannel)
+  channels.register(weixinManager)
+  channels.register(telegramManager)
+  channels.register(wecomManager)
+
+  const skillsDirRaw = String(effAgent['skills_dir'] || '.coworker/skills').trim()
+  const palacesDirRaw = String(effAgent['palaces_dir'] || '.coworker/palaces').trim()
+  const subconsciousDirRaw = String(effAgent['subconscious_dir'] || '.coworker/subconscious').trim()
+  const resolvedSkillsDir = path.isAbsolute(skillsDirRaw)
+    ? skillsDirRaw
+    : path.join(workspaceRoot, skillsDirRaw)
+  const resolvedPalacesDir = path.isAbsolute(palacesDirRaw)
+    ? palacesDirRaw
+    : path.join(workspaceRoot, palacesDirRaw)
+  const resolvedSubconsciousDir = path.isAbsolute(subconsciousDirRaw)
+    ? subconsciousDirRaw
+    : path.join(workspaceRoot, subconsciousDirRaw)
+
+  const skillsLoader = new MarkdownAssetLoader(resolvedSkillsDir, 'SKILL.md')
+  const palacesLoader = new MarkdownAssetLoader(resolvedPalacesDir, 'PALACE.md')
+  const subconsciousModeLoader = new SubconsciousModeLoader(
+    resolvedSubconsciousDir,
+    effectiveLocale,
+  )
+  subconsciousModeLoader.loadAll()
+
+  const identityDir =
+    String(effAgent['identity_dir'] || '').trim() || path.join(config.dataDir, 'identity')
+  const identity = new Identity(identityDir)
+  identity.load()
+  if (cliOverrides.detectLocation) {
+    // One request to a public IP geolocation service, as Python made at start.
+    await identity.detectLocation({ locale: effectiveLocale })
+  }
+  const channelProgressEnabled =
+    typeof effAgent['channel_progress_enabled'] === 'boolean'
+      ? effAgent['channel_progress_enabled']
+      : config.agent.channelProgressEnabled
+  const channelProgressReplyReminderSeconds =
+    typeof effAgent['channel_progress_reply_reminder_seconds'] === 'number'
+      ? effAgent['channel_progress_reply_reminder_seconds']
+      : config.agent.channelProgressReplyReminderSeconds
+  const channelProgressTimeoutSeconds =
+    typeof effAgent['channel_progress_timeout_seconds'] === 'number'
+      ? effAgent['channel_progress_timeout_seconds']
+      : config.agent.channelProgressTimeoutSeconds
+  const systemPromptTemplate = String(
+    effAgent['system_prompt_template'] ?? config.agent.systemPromptTemplate ?? '',
+  )
+  // Taken before the prompt is built: its environment section names the revision.
+  // The snapshot lives with the memory database, like Python's `memory.db_path`.
+  const envSnapshotPath = path.join(memoryDbPath, 'env_snapshot.json')
+  const envSnapshot = loadAndUpdateEnvSnapshot(envSnapshotPath, {
+    runtimeLocale: effectiveLocale,
+    build: cliOverrides.build ?? null,
+    buildUnknown: cliOverrides.buildUnknown,
+  })
+  if (envSnapshot.envDiff) {
+    log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
+  }
+  const systemPromptBuilder = new SystemPromptBuilder({
+    identity,
+    skills: skillsLoader,
+    palaces: palacesLoader,
+    channelInstructions: channels.agentInstructions(),
+    thinkingPath: path.join(config.dataDir, 'thinking.md'),
+    gitCommit: envSnapshot.current.git_commit ?? null,
+    build: envSnapshot.runningBuild,
+    template: systemPromptTemplate,
+    locale: effectiveLocale,
+    channelProgressEnabled,
+  })
+
+  const runtime = new AgentRuntime({
+    brain,
+    memory,
+    tools: new ToolRegistry(),
+    systemPromptBuilder,
+    identityName: identity.name,
+    shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
+    shortTermMaxTokens:
+      typeof effMemory['short_term_max_tokens'] === 'number'
+        ? effMemory['short_term_max_tokens']
+        : config.memory.shortTermMaxTokens,
+    compressRatio:
+      typeof effMemory['compress_ratio'] === 'number'
+        ? effMemory['compress_ratio']
+        : config.memory.compressRatio,
+    treeEnabled:
+      typeof effMemory['tree_enabled'] === 'boolean'
+        ? effMemory['tree_enabled']
+        : config.memory.treeEnabled,
+    treeSpineCapFraction:
+      typeof effMemory['tree_spine_cap_fraction'] === 'number'
+        ? effMemory['tree_spine_cap_fraction']
+        : config.memory.treeSpineCapFraction,
+    treeMergeReachDepth:
+      typeof effMemory['tree_merge_reach_depth'] === 'number'
+        ? effMemory['tree_merge_reach_depth']
+        : config.memory.treeMergeReachDepth,
+    summaryBudgetRetries:
+      typeof effMemory['summary_budget_retries'] === 'number'
+        ? effMemory['summary_budget_retries']
+        : config.memory.summaryBudgetRetries,
+    summaryBudgetTolerance:
+      typeof effMemory['summary_budget_tolerance'] === 'number'
+        ? effMemory['summary_budget_tolerance']
+        : config.memory.summaryBudgetTolerance,
+    // Lets a restored memory tree repair nodes written by older versions.
+    logStore: interactionLogStore,
+    autoRecallEnabled:
+      typeof effMemory['auto_recall_enabled'] === 'boolean'
+        ? effMemory['auto_recall_enabled']
+        : config.memory.autoRecallEnabled,
+    autoRecallLimit:
+      typeof effMemory['auto_recall_limit'] === 'number'
+        ? effMemory['auto_recall_limit']
+        : config.memory.autoRecallLimit,
+    autoRecallRelevanceThreshold:
+      typeof effMemory['auto_recall_relevance_threshold'] === 'number'
+        ? effMemory['auto_recall_relevance_threshold']
+        : config.memory.autoRecallRelevanceThreshold,
+    contextBudgetWarnThreshold:
+      typeof effMemory['context_budget_warn_threshold'] === 'number'
+        ? effMemory['context_budget_warn_threshold']
+        : config.memory.contextBudgetWarnThreshold,
+    idleSleepSeconds:
+      typeof effAgent['idle_sleep_seconds'] === 'number'
+        ? effAgent['idle_sleep_seconds']
+        : config.agent.idleSleepSeconds,
+    inboxBatchMax:
+      typeof effAgent['inbox_batch_max'] === 'number'
+        ? effAgent['inbox_batch_max']
+        : config.agent.inboxBatchMax,
+    inbox: {
+      // Files dropped into the inbox become inbound messages and attachments.
+      inboxDir: (() => {
+        const raw = String(effAgent['inbox_dir'] || '').trim() || path.join(config.dataDir, 'inbox')
+        return path.isAbsolute(raw) ? raw : path.join(workspaceRoot, raw)
+      })(),
+      pollIntervalSeconds:
+        typeof effAgent['inbox_poll_interval'] === 'number' && effAgent['inbox_poll_interval'] > 0
+          ? effAgent['inbox_poll_interval']
+          : undefined,
+      dataDir: config.dataDir,
+    },
+    passiveMode:
+      typeof effAgent['passive_mode'] === 'boolean'
+        ? effAgent['passive_mode']
+        : config.agent.passiveMode,
+    paused: typeof effAgent['paused'] === 'boolean' ? effAgent['paused'] : config.agent.paused,
+    tick: typeof effAgent['tick'] === 'boolean' ? effAgent['tick'] : config.agent.tick,
+    // Keys alone do not select a model: without a configured default provider
+    // the instance waits in setup mode, even when providers are registered.
+    // A configured default whose own key is missing counts as absent too
+    // (Python `setup_required = brain.active_provider is None`); the name
+    // alone is not a usable model.
+    setupMode: brain.getProvider(brain.currentProvider) === undefined,
+    // The snapshot may still name a model ID its provider has retired.
+    migrateModelReference: modelMigration.migrateModelReference,
+    alarms,
+    tasks,
+    persons,
+    usageStats,
+    bubbles,
+    interactionLog,
+    startupEnvironment: envSnapshot.environmentFragment,
+    startupEnvironmentDiff: envSnapshot.envDiff,
+    startupLocaleDiff: envSnapshot.localeDiff,
+    // A bootstrap clean start has no snapshot to resume, so it is not reported as a restart.
+    startupReason: startupIntent ? 'bootstrap' : cliOverrides.startupReason,
+    concurrencyHint: {
+      windowSeconds:
+        typeof effAgent['concurrency_hint_window_seconds'] === 'number'
+          ? effAgent['concurrency_hint_window_seconds']
+          : config.agent.concurrencyHintWindowSeconds,
+      threshold:
+        typeof effAgent['concurrency_hint_threshold'] === 'number'
+          ? effAgent['concurrency_hint_threshold']
+          : config.agent.concurrencyHintThreshold,
+      cooldownSeconds:
+        typeof effAgent['concurrency_hint_cooldown_seconds'] === 'number'
+          ? effAgent['concurrency_hint_cooldown_seconds']
+          : config.agent.concurrencyHintCooldownSeconds,
+    },
+    // Emergency backups are written next to the short-term snapshot, as Python does.
+    backupDir: memoryDbPath,
+  })
+  eventCollector.setLiveActivityProvider(() => ({
+    isThinking: runtime.isThinking,
+    activeToolCallId: runtime.activeToolCallId,
+  }))
+  runtime.setOnActivityInterrupted((evt) => eventCollector.notifyInterrupted(evt))
+  // Tell the agent that it restarted or that its environment changed, write the
+  // hand-over marker, and reshape a restored memory tree for the current budget.
+  runtime.emitStartupNotice()
+  runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'), {
+    startupReason: startupIntent ? 'bootstrap' : undefined,
+  })
+  runtime.scheduleTreeRebalance()
+
+  // Folded Desktop prompts and actor snapshots live in the configured registry
+  // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
+  const desktopRegistry = new DesktopRegistry(
+    runtime.shortTerm,
+    resolveDesktopRegistryDir({
+      configured: effAgent['desktop_registry_dir'],
+      dataDir: config.dataDir,
+      workspaceRoot,
+    }),
+  )
+  const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
+  streamAdapter.setDesktopRegistry(desktopRegistry)
+  streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
+
+  const progressCoordinator = new ChannelProgressCoordinator({
+    registry: channels,
+    config: {
+      enabled: channelProgressEnabled,
+      replyReminderSeconds: channelProgressReplyReminderSeconds,
+      timeoutSeconds: channelProgressTimeoutSeconds,
+    },
+    isPaused: () => runtime.state.paused,
+    isSetup: () => runtime.state.setup_mode,
+    onNotice: (notice) => {
+      runtime.enqueue({
+        sender_id: notice.participant_id,
+        content: notice.content,
+        conversation_id: notice.conversation_id ?? null,
+        source: notice.channel,
+      })
+    },
+  })
+  channels.setProgressCoordinator(progressCoordinator)
+
+  let liveWebSearchConfig = webSearchConfigFromSection(effective['web_search'], effective['llm'])
+  let liveBubbleThinking =
+    typeof effAgent['bubble_thinking'] === 'boolean' ? effAgent['bubble_thinking'] : true
+  const bubbleToolsEnabled = liveBubbleThinking
+
+  const handoffMatches = Array.isArray(effAgent['bubble_handoff_transparency_participant_matches'])
+    ? effAgent['bubble_handoff_transparency_participant_matches'].map((x) => String(x))
+    : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES]
+  const handoffTransports = Array.isArray(effAgent['bubble_handoff_transparency_stream_transports'])
+    ? effAgent['bubble_handoff_transparency_stream_transports'].map((x) => String(x))
+    : [...DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS]
+  const handoffMatcher = new BubbleHandoffMatcher({
+    participantMatches: handoffMatches,
+    streamTransports: handoffTransports,
+  })
+  const communicateAdapter = {
+    send: (req: {
+      participant_id: string
+      message: string
+      conversation_id?: string | null
+      attachments?: Array<Record<string, unknown>>
+      extra?: Record<string, unknown>
+    }) => channels.dispatch(req),
+    supportsMessageExtra: (participantId: string) => {
+      const { canonical, adapter } = channels.resolveParticipant(participantId)
+      const target = adapter ?? channels.fallbackChannel
+      return Boolean(target?.capabilitiesFor?.(canonical)?.extra)
+    },
+  }
+
+  const browserSessions = new BrowserSessionStore({
+    screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
+  })
+
+  // Longest image edge sent to the model; `AGENT__IMAGE_MAX_DIMENSION` in Python.
+  const imageMaxDimension =
+    (typeof effAgent['image_max_dimension'] === 'number' && effAgent['image_max_dimension']) ||
+    Number(process.env['AGENT__IMAGE_MAX_DIMENSION']) ||
+    960
+
+  for (const t of [
+    ...createCommunicateTools({
+      send: (req) => channels.dispatch(req),
+      listConnections: () => channels.listConnections(),
+    }),
+    createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
+    // Screenshots, attachments, and memory snapshots live in the data
+    // directory, so the file tools may read and write there as well.
+    ...createFileTools(workspaceRoot, { extraRoots: [config.dataDir] }),
+    ...createMemoryTools(memory, {
+      shortTerm: runtime.shortTerm,
+      brain,
+      snapshotDir: path.join(config.dataDir, 'memory', 'query-memory'),
+    }),
+    ...createAlarmTools(alarms),
+    ...createTaskTools(tasks),
+    ...(persons ? createPersonaTools(persons) : []),
+    ...createSystemTools({
+      brain,
+      shortTerm: runtime.shortTerm,
+      state: runtime.state,
+      inbox: runtime.inboxWatcher,
+      skills: skillsLoader,
+      validateBeforeRestart: cliOverrides.validateBeforeRestart,
+      onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
+      onModelSwitched: () => runtime.syncModelState(),
+      onPreCompress: (compressing, fullSnapshot) =>
+        runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
+    }),
+    ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
+    ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {
+      inbox: runtime.inboxWatcher,
+    }),
+    ...createVisionTools({
+      brain,
+      inbox: runtime.inboxWatcher,
+      workspaceRoot,
+      allowBlock: false,
+      imageMaxDimension,
+    }),
+    ...createBrowserTools(browserSessions, { imageMaxDimension }),
+    // The six bubble_* tools exist only while bubble thinking is on, as in
+    // Python; the flag is read when the tools are registered, so turning it on
+    // or off in the admin UI takes effect on tools after a restart.
+    ...(bubbleToolsEnabled
+      ? createBubbleTools({
+          store: bubbles.store,
+          shortTerm: runtime.shortTerm,
+          parentBrain: brain,
+          fullRegistry: runtime.tools,
+          systemPromptBuilder,
+          inbox: runtime.inboxWatcher,
+          logsDir,
+          palaces: palacesLoader,
+          skills: skillsLoader,
+          memory,
+          communicateAdapter,
+          resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
+          liveStreamTransport: (participantId) =>
+            streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
+          handoffMatcher,
+          maintainPlaceholders: () => progressCoordinator.maintain(),
+          workspaceRoot,
+          defaultThinking: () => liveBubbleThinking,
+          usageStats,
+          imageMaxDimension,
+          // A bubble runs code jobs in a runner of its own, bound like the main thread's.
+          codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+        })
+      : []),
+  ]) {
+    runtime.tools.register(t)
+  }
+
+  const subconscious = new SubconsciousScheduler({
+    bubbleStore: bubbles.store,
+    brain,
+    toolRegistry: runtime.tools,
+    promptBuilder: systemPromptBuilder,
+    inbox: runtime.inboxWatcher,
+    logsDir,
+    interactionLog,
+    statePath: path.join(memoryDbPath, 'subconscious_state.json'),
+    taskStore: tasks,
+    palaces: palacesLoader,
+    memory,
+    modeLoader: subconsciousModeLoader,
+    skillsDir: resolvedSkillsDir,
+    thinking:
+      typeof effAgent['subconscious_thinking'] === 'boolean'
+        ? effAgent['subconscious_thinking']
+        : true,
+    summarizeBeforeCompress:
+      typeof effAgent['subconscious_summarize_before_compress'] === 'boolean'
+        ? effAgent['subconscious_summarize_before_compress']
+        : true,
+    maxCycles:
+      typeof effAgent['subconscious_max_cycles'] === 'number' &&
+      effAgent['subconscious_max_cycles'] >= 1
+        ? effAgent['subconscious_max_cycles']
+        : 5,
+    workspaceRoot,
+    usageStats,
+    imageMaxDimension,
+    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+  })
+  runtime.setSubconscious(subconscious)
+
+  let adminToken = effectiveAdminToken(
+    String(effAdmin['token'] ?? ''),
+    String(effDesktopUpdates['admin_token'] ?? ''),
+  )
+  const isMockRun = process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1'
+  const isCheckRun = process.argv.includes('--check') || process.argv.includes('--migrate-check')
+  if (!adminToken && !isMockRun && !isCheckRun && !process.argv.includes('--no-admin-token')) {
+    adminToken = randomBytes(24).toString('base64url')
+    const updatedOverrides = {
+      ...overrides,
+      admin: {
+        ...(isRecObject(overrides['admin']) ? (overrides['admin'] as Record<string, unknown>) : {}),
+        token: adminToken,
+      },
+    }
+    writeAdminOverrides(config.admin.configFile, updatedOverrides)
+    // The token is a credential: it goes to the console only, never to the log file.
+    process.stderr.write(
+      `[admin] Generated first-run admin token (saved to ${config.admin.configFile}): ${adminToken}\n`,
+    )
+  }
+
+  const rawApiCommToken = String(effApi['communication_token'] ?? '').trim()
+  const primaryToken = effectiveCommunicationToken(
+    rawApiCommToken,
+    adminToken,
+    String(effDesktopUpdates['admin_token'] ?? ''),
+  )
+  const extraTokens: Record<string, string> = {}
+  const rawExtra = asRec(effApi['communication_tokens'])
+  for (const [k, v] of Object.entries(rawExtra)) {
+    if (typeof v === 'string' && v.trim()) extraTokens[k] = v.trim()
+  }
+
+  const tokens = new CommunicationTokenRegistry({
+    primaryToken,
+    explicit: rawApiCommToken.length > 0,
+    extraTokens,
+  })
+  // The channel pins request slices in the agent's short-term memory, resolves
+  // people for `openai:control` token bindings, and issues tokens that survive
+  // a restart.
+  openaiChannel.setShortTerm(runtime.shortTerm)
+  openaiChannel.setPersonStore(persons ?? null)
+  openaiChannel.setExtraTokenStore(
+    createRegistryExtraTokenStore(tokens, {
+      onChange: (snapshot) => persistExtraCommunicationTokens(config, snapshot),
+    }),
+  )
+  if (rawApiCommToken) {
+    config.api.communicationToken = rawApiCommToken
+  }
+
+  const effectiveHost =
+    cliOverrides.cliHost?.trim() ||
+    (typeof effApi['host'] === 'string' && effApi['host'].trim()) ||
+    config.api.host
+  const rawEffPort = effApi['port']
+  const effectivePort =
+    cliOverrides.cliPort !== undefined
+      ? cliOverrides.cliPort
+      : typeof rawEffPort === 'number' &&
+          Number.isInteger(rawEffPort) &&
+          rawEffPort >= 0 &&
+          rawEffPort <= 65535
+        ? rawEffPort
+        : config.api.port
+
+  const tunnelManager = new TunnelManager({
+    config,
+    port: effectivePort,
+    recordPath: path.join(config.dataDir, 'tunnel_child.json'),
+  })
+
+  const relayClient = new RelayClient({
+    config,
+    onCommunicationTokenUpdated: (token) => {
+      tokens.setPrimary(token, true)
+    },
+    createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
+  })
+  const duCfg = parseDesktopUpdatesConfig(
+    effDesktopUpdates,
+    path.join(config.dataDir, 'desktop_updates'),
+  )
+  const desktopReleaseStore = new DesktopReleaseStore(duCfg.dir)
+  const desktopUpdateSync = new DesktopUpdateSyncService(
+    desktopReleaseStore,
+    buildRuntimeSpec(duCfg),
+    {
+      onReleasePublished: (version) => {
+        enqueueDesktopUpdateChecks(streamHub, version)
+      },
+    },
+  )
+
+  const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
+    ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
+    : config.api.corsOrigins
+
+  return {
+    runtime,
+    inheritedConfig,
+    tokens,
+    channels,
+    progressCoordinator,
+    openaiChannel,
+    telegramManager,
+    wecomManager,
+    weixinManager,
+    streamHub,
+    desktopRegistry,
+    desktopDispatcher,
+    alarms,
+    bubbles,
+    subconscious,
+    relayClient,
+    tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
+    desktopUpdatesSyncOnStart: duCfg.sync_on_start,
+    memoryDbPath,
+    startupIntent,
+    auditStore,
+    browserSessions,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
+    workspaceRoot,
+    adminToken,
+    effectiveApi: {
+      host: effectiveHost,
+      port: effectivePort,
+      corsOrigins: effectiveCorsOrigins,
+    },
+    resolvedDirs: {
+      identityDir,
+      skillsDir: resolvedSkillsDir,
+      palacesDir: resolvedPalacesDir,
+      subconsciousDir: resolvedSubconsciousDir,
+      logsDir,
+    },
+    updateWebSearchConfig: (next) => {
+      liveWebSearchConfig = next
+    },
+    onBubbleThinkingChange: (thinking) => {
+      liveBubbleThinking = thinking
+    },
+    startChannels: async () => {
+      await channels.startAll(async (msg) => {
+        log.child('channels').info(`inbound from=${msg.participant_id} via ${msg.channel}`)
+        runtime.enqueue({
+          sender_id: msg.participant_id,
+          content: msg.content,
+          conversation_id: msg.conversation_id,
+          source: msg.source ?? msg.channel,
+          attachments: msg.attachments,
+        })
+      })
+    },
+    close: async () => {
+      progressCoordinator.stop()
+      await runTeardownStep(
+        'close_placeholders',
+        () => progressCoordinator.closeAllPlaceholders(),
+        5_000,
+      )
+      await runTeardownStep('channels', () => channels.stopAll(), 5_000)
+      await runTeardownStep('relay', () => relayClient.stop(), 3_000)
+      await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
+      await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
+      await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
+      await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
+      runtime.syncModelState()
+      codeRunner.killAll()
+      bubbles.cancelAll()
+      alarms.close()
+      tasks.close()
+      usageStats.close()
+      runtime.close()
+      log
+        .child('teardown')
+        .info(`Short-term memory snapshot saved (${runtime.shortTerm.all().length} messages)`)
+      await runTeardownStep('memory', () => memory.close(), 5_000)
+      if (managedChroma) {
+        await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
+      }
+      log.child('teardown').info('Teardown complete')
+      await flushLogging()
+    },
+  }
+}
+
+function isRecObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+const WORKER_ENV = 'COWORKER_INTERNAL_WORKER'
+const STARTUP_REASON_ENV = 'COWORKER_STARTUP_REASON'
+const CLI_ENTRY_PATH = fileURLToPath(import.meta.url)
+
+export async function runTeardownStep(
+  name: string,
+  fn: () => Promise<unknown> | unknown,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const task = Promise.resolve().then(() => fn())
+    if (timeoutMs <= 0) {
+      await task
+      return true
+    }
+    const completed = await Promise.race([
+      task.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs)
+        timer.unref?.()
+      }),
+    ])
+    if (!completed) {
+      log
+        .child('teardown')
+        .warn(`Step "${name}" did not complete within ${timeoutMs}ms; continuing`)
+    }
+    return completed
+  } catch (err) {
+    log.child('teardown').warn(`Step "${name}" failed:`, err)
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+type ProcessWithExecve = NodeJS.Process & {
+  execve?: (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never
+  parentPort?: { postMessage(message: unknown): void }
+}
+
+export interface RestartStrategy {
+  useSupervisor: boolean
+  inPlaceStrategy: 'execve' | 'spawn'
+}
+
+export function resolveRestartStrategy(
+  options: {
+    platform?: NodeJS.Platform
+    hasExecve?: boolean
+    rawArgs?: readonly string[]
+    workerEnv?: string | undefined
+    hasParentPort?: boolean
+  } = {},
+): RestartStrategy {
+  const proc = process as ProcessWithExecve
+  const platform = options.platform ?? proc.platform
+  const hasExecve = options.hasExecve ?? typeof proc.execve === 'function'
+  const rawArgs = options.rawArgs ?? proc.argv.slice(2)
+  const workerEnv = options.workerEnv !== undefined ? options.workerEnv : proc.env[WORKER_ENV]
+  const hasParentPort = options.hasParentPort ?? Boolean(proc.parentPort)
+
+  const canExecve = platform !== 'win32' && hasExecve
+  const skipSupervisor =
+    rawArgs.includes('--check') ||
+    rawArgs.includes('--migrate-check') ||
+    rawArgs.includes('--no-supervisor') ||
+    Boolean(workerEnv) ||
+    hasParentPort ||
+    canExecve
+
+  return {
+    useSupervisor: !skipSupervisor,
+    inPlaceStrategy: canExecve ? 'execve' : 'spawn',
+  }
+}
+
+export function performInPlaceRestart(
+  options: {
+    execPath?: string
+    execArgv?: readonly string[]
+    argv?: readonly string[]
+    env?: NodeJS.ProcessEnv
+    platform?: NodeJS.Platform
+    execveFn?: (file: string, args?: readonly string[], env?: NodeJS.ProcessEnv) => never
+    spawnFn?: typeof spawn
+  } = {},
+): void {
+  const proc = process as ProcessWithExecve
+  const execPath = options.execPath ?? proc.execPath
+  const execArgv = options.execArgv ?? proc.execArgv
+  const argv = options.argv ?? proc.argv
+  const platform = options.platform ?? proc.platform
+  const execveFn = 'execveFn' in options ? options.execveFn : proc.execve
+  const spawnFn = options.spawnFn ?? spawn
+
+  const cleanEnv: NodeJS.ProcessEnv = { ...(options.env ?? proc.env) }
+  delete cleanEnv[WORKER_ENV]
+  cleanEnv[STARTUP_REASON_ENV] = 'restart'
+  const restart = log.child('restart')
+
+  if (platform !== 'win32' && typeof execveFn === 'function') {
+    restart.info('Replacing process via process.execve...')
+    // The new image inherits none of this process, pending log writes included.
+    flushLoggingSync()
+    try {
+      execveFn(execPath, [execPath, ...execArgv, ...argv.slice(1)], cleanEnv)
+      return
+    } catch (err) {
+      restart.warn('process.execve failed, falling back to detached spawn', err)
+    }
+  }
+
+  restart.info('Replacing process via a detached spawn...')
+  flushLoggingSync()
+  const replacement = spawnFn(execPath, [...execArgv, ...argv.slice(1)], {
+    stdio: 'inherit',
+    detached: true,
+    env: cleanEnv,
+  })
+  replacement.unref()
+}
+
+export async function runCliValidationCheck(
+  entryPath = CLI_ENTRY_PATH,
+  extraEnv?: NodeJS.ProcessEnv,
+): Promise<RestartCheckResult> {
+  return await new Promise<RestartCheckResult>((resolve) => {
+    execFile(
+      process.execPath,
+      [...process.execArgv, entryPath, '--check'],
+      {
+        env: { ...process.env, ...extraEnv, [WORKER_ENV]: 'descendant' },
+        timeout: 30_000,
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ ok: true })
+          return
+        }
+        const execErr = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string }
+        if (execErr.killed && execErr.signal === 'SIGTERM') {
+          resolve({ ok: false, timedOut: true })
+          return
+        }
+        const detail = (stderr || stdout || err.message || 'check failed').trim()
+        resolve({ ok: false, error: detail })
+      },
+    )
+  })
+}
+
+/**
+ * Installs the process-wide logger from the effective `logs_dir`, with the two
+ * sinks the Python runtime had: `info` and above on the console (stderr, and
+ * `COWORKER_LOG_LEVEL` lowers it) and `debug` detail in `<logs>/coworker.log`,
+ * rotated by size. Returns the log directory.
+ */
+export function configureRuntimeLogging(
+  config: RuntimeConfig,
+  effectiveAgent: Record<string, unknown>,
+  workspaceRoot: string = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd(),
+): string {
+  const logsDirRaw =
+    String(effectiveAgent['logs_dir'] || '').trim() || path.join(config.dataDir, 'logs')
+  const logsDir = path.isAbsolute(logsDirRaw) ? logsDirRaw : path.join(workspaceRoot, logsDirRaw)
+  configureLogging({
+    filePath: path.join(logsDir, 'coworker.log'),
+    consoleLevel: parseConsoleLogLevel(process.env['COWORKER_LOG_LEVEL']),
+  })
+  return logsDir
+}
+
+/**
+ * Records what takes the process down, in the log file as well as on the
+ * console. Node still prints the error and exits exactly as it would without
+ * this: a rejection nobody handled is thrown again once it is written. The
+ * lines reach the file through the logger's exit hook. Returns what removes
+ * the hooks.
+ */
+export function installCrashLogging(): () => void {
+  const node = log.child('node')
+  // A rejection is seen twice: here, then again as the exception it becomes.
+  let rejection: unknown
+  const onUncaught = (error: unknown, origin: NodeJS.UncaughtExceptionOrigin): void => {
+    if (error !== rejection) node.error(tr('log.uncaught_exception'), error, { origin })
+  }
+  const onUnhandled = (error: unknown): void => {
+    rejection = error
+    node.error(tr('log.unhandled_rejection'), error)
+    throw error
+  }
+  const onWarning = (warning: Error): void => {
+    const { code } = warning as NodeJS.ErrnoException
+    node.warn(
+      tr('log.node_warning', { name: warning.name }),
+      warning.message,
+      code ? { code } : undefined,
+    )
+  }
+  process.on('uncaughtExceptionMonitor', onUncaught)
+  process.on('unhandledRejection', onUnhandled)
+  process.on('warning', onWarning)
+  return () => {
+    process.off('uncaughtExceptionMonitor', onUncaught)
+    process.off('unhandledRejection', onUnhandled)
+    process.off('warning', onWarning)
+  }
+}
+
+async function runSupervisor(): Promise<void> {
+  // The supervisor outlives every worker, so it sets up logging itself. A
+  // worker then opens the same file for its own lines.
+  loadDotEnvFile()
+  const profileIdx = process.argv.indexOf('--profile')
+  if (profileIdx >= 0 && process.argv[profileIdx + 1]) {
+    process.env['COWORKER_PROFILE'] = process.argv[profileIdx + 1]
+  }
+  const config = loadConfig(process.env)
+  configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
+  const supervisor = log.child('supervisor')
+
+  const args = [...process.execArgv, ...process.argv.slice(1)]
+  let stopping = false
+  let activeChild: ReturnType<typeof spawn> | null = null
+
+  const forwardSignal = (sig: NodeJS.Signals) => {
+    stopping = true
+    if (activeChild && !activeChild.killed) {
+      try {
+        activeChild.kill(sig)
+      } catch {
+        // ignore signal forwarding errors
+      }
+    }
+  }
+  process.on('SIGINT', () => forwardSignal('SIGINT'))
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+
+  let nextStartupReason: 'start' | 'restart' = 'start'
+  while (!stopping) {
+    let restartRequested = false
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, [WORKER_ENV]: '1' }
+    if (nextStartupReason === 'restart') {
+      childEnv[STARTUP_REASON_ENV] = 'restart'
+    } else {
+      delete childEnv[STARTUP_REASON_ENV]
+    }
+    const child = spawn(process.execPath, args, {
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      env: childEnv,
+    })
+    activeChild = child
+    child.on('message', (msg) => {
+      if (
+        msg &&
+        typeof msg === 'object' &&
+        (msg as Record<string, unknown>)['type'] === 'coworker:restart'
+      ) {
+        restartRequested = true
+      }
+    })
+    const exitCode = await new Promise<number>((resolve) => {
+      child.on('exit', (code) => resolve(code ?? 0))
+      child.on('error', (err) => {
+        supervisor.error('Worker spawn error', err)
+        resolve(1)
+      })
+    })
+    activeChild = null
+    if (stopping || !restartRequested) {
+      process.exit(exitCode)
+    }
+    nextStartupReason = 'restart'
+    supervisor.info('Restarting CoWorker worker')
+  }
+}
+
+async function main(): Promise<void> {
+  const workerRole = process.env[WORKER_ENV]
+  const isSupervisedWorker = workerRole === '1'
+  if (workerRole) {
+    process.env[WORKER_ENV] = 'descendant'
+  }
+  const envStartupReason: 'start' | 'restart' =
+    process.env[STARTUP_REASON_ENV] === 'restart' ? 'restart' : 'start'
+  delete process.env[STARTUP_REASON_ENV]
+  // .env overrides existing OS env (matching Python _EnvSettings), CLI flags override both
+  loadDotEnvFile()
+  const args = process.argv.slice(2)
+  const checkOnly = args.includes('--check')
+  const migrateCheckOnly = args.includes('--migrate-check')
+  // Backs up the files inherited from a Python instance.
+  const migrateApply = args.includes('--migrate')
+  const profileIdx = args.indexOf('--profile')
+  if (profileIdx >= 0 && args[profileIdx + 1]) {
+    process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
+  }
+  const portIdx = args.indexOf('--port')
+  let cliPort: number | undefined
+  if (portIdx >= 0 && args[portIdx + 1]) {
+    process.env['API__PORT'] = args[portIdx + 1]
+    const parsedPort = Number(args[portIdx + 1])
+    if (Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535) {
+      cliPort = parsedPort
+    }
+  }
+  const hostIdx = args.indexOf('--host')
+  let cliHost: string | undefined
+  if (hostIdx >= 0 && args[hostIdx + 1]) {
+    process.env['API__HOST'] = args[hostIdx + 1]
+    cliHost = args[hostIdx + 1]
+  }
+
+  const config = loadConfig(process.env)
+
+  if (migrateCheckOnly || migrateApply) {
+    const report = runMigrationPreflight({ dataDir: config.dataDir })
+    if (migrateCheckOnly) {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+      return
+    }
+    const result = applyMigration(report)
+
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    return
+  }
+
+  if (checkOnly) {
+    const check = runConfigCheck(config)
+    process.stdout.write(
+      `[check] OK profile=${check.profile} store=${check.storeName} embedder=${check.embedderName} providers=${check.providers.join(',') || 'none'}\n`,
+    )
+    return
+  }
+
+  // Logs from here on reach the file, whatever happens while the runtime is built.
+  configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
+  // Read once at start-up: the build does not change under a running process.
+  const runningBuild = resolveRunningBuild(CLI_ENTRY_PATH)
+  const {
+    runtime,
+    inheritedConfig,
+    tokens,
+    channels,
+    progressCoordinator,
+    openaiChannel,
+    telegramManager,
+    wecomManager,
+    weixinManager,
+    streamHub,
+    desktopRegistry,
+    desktopDispatcher,
+    alarms,
+    bubbles,
+    subconscious,
+    relayClient,
+    tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
+    desktopUpdatesSyncOnStart,
+    memoryDbPath,
+    startupIntent,
+    auditStore,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
+    workspaceRoot,
+    adminToken,
+    effectiveApi,
+    resolvedDirs,
+    updateWebSearchConfig,
+    onBubbleThinkingChange,
+    startChannels,
+    close,
+  } = await createRuntimeFromConfig(config, {
+    cliHost,
+    cliPort,
+    startupReason: envStartupReason,
+    validateBeforeRestart: () => runCliValidationCheck(),
+    detectLocation: true,
+    build: runningBuild.kind === 'stamped' ? runningBuild : null,
+    buildUnknown: runningBuild.kind === 'unknown',
+  })
+
+  const app = createApp({
+    config,
+    inheritedConfig,
+    runtime,
+    tokens,
+    streamHub,
+    desktopRegistry,
+    desktopDispatcher,
+    channels,
+    progressCoordinator,
+    openaiChannel,
+    telegramManager,
+    wecomManager,
+    weixinManager,
+    alarms,
+    bubbles,
+    subconscious,
+    relayClient,
+    tunnelManager,
+    desktopReleaseStore,
+    desktopUpdateSync,
+    auditStore,
+    trafficStore,
+    interactionLogStore,
+    eventCollector,
+    workspaceRoot,
+    adminToken,
+    corsOrigins: effectiveApi.corsOrigins,
+    resolvedDirs,
+    getTunnelUrl: () => tunnelManager.url,
+    onWebSearchChange: updateWebSearchConfig,
+    onBubbleThinkingChange,
+    // Served once by GET /api/bootstrap/reconnect so the console that finished
+    // setup can prove itself across the restart that follows.
+    bootstrapReconnectProof: startupIntent?.reconnectProof ?? '',
+  })
+  // The instance is up: the bootstrap marker has served its purpose.
+  if (startupIntent) clearStartupIntent(memoryDbPath)
+  relayClient.setDispatchRequest((req) => Promise.resolve(app.fetch(req)))
+  const server = serve(
+    {
+      fetch: app.fetch,
+      hostname: effectiveApi.host,
+      port: effectiveApi.port,
+    },
+    (info) => {
+      const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
+      const url = `http://${host}:${info.port}`
+      process.stdout.write(
+        `COWORKER_READY url=${url} profile=${config.profile} provider=${runtime.brain.currentProvider || 'none'}/${runtime.brain.currentModel || 'none'} channels=${
+          channels
+            .listStatus()
+            .map((c) => c.name)
+            .join(',') || 'none'
+        }\n`,
+      )
+      const parentPort = (
+        process as NodeJS.Process & {
+          parentPort?: { postMessage(message: unknown): void }
+        }
+      ).parentPort
+      parentPort?.postMessage({
+        type: 'coworker:ready',
+        url,
+        port: info.port,
+        profile: config.profile,
+      })
+    },
+  )
+
+  // StreamHub enforces channel access policy, parses generic frames, and records
+  // traffic before publishing an inbound message here.
+  streamHub.attach(server as unknown as Server, {
+    tokens,
+    access: channels.access,
+    traffic: trafficStore,
+    dataDir: config.dataDir,
+    onInbound(message) {
+      runtime.enqueue({
+        sender_id: message.participant_id,
+        content: message.content,
+        conversation_id: message.conversation_id,
+        source: message.source,
+        ...(message.attachments.length > 0 ? { attachments: message.attachments } : {}),
+      })
+    },
+  })
+
+  await startChannels()
+  void tunnelManager.startFromConfig()
+  void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
+  void relayClient.start()
+  runtime.startLoop()
+  log.info(`Instance ready (pid=${process.pid}, is_restart=${runtime.snapshotRestored})`)
+
+  let terminating = false
+  const terminate = async (opts: { restart: boolean; exitCode: number; reason: string }) => {
+    if (terminating) return
+    terminating = true
+    log
+      .child('teardown')
+      .info(`Teardown begin (reason=${opts.reason}); stopping server + background tasks`)
+    if (opts.restart) {
+      runtime.state.restart_requested = true
+      if (isSupervisedWorker && typeof process.send === 'function') {
+        await new Promise<void>((resolve) => {
+          try {
+            process.send!({ type: 'coworker:restart' }, () => resolve())
+          } catch {
+            resolve()
+          }
+        })
+      }
+    }
+    streamHub.closeAll()
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        try {
+          server.close(() => resolve())
+          ;(server as Server).closeAllConnections?.()
+        } catch {
+          resolve()
+        }
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+    ])
+    await close()
+    if (opts.restart && (!isSupervisedWorker || typeof process.send !== 'function')) {
+      performInPlaceRestart()
+    }
+    process.exit(opts.exitCode)
+  }
+
+  runtime.setOnRestartRequested(() => {
+    setImmediate(() => {
+      void terminate({ restart: true, exitCode: 0, reason: 'restart' })
+    })
+  })
+
+  process.on('SIGINT', () => void terminate({ restart: false, exitCode: 0, reason: 'SIGINT' }))
+  process.on('SIGTERM', () => void terminate({ restart: false, exitCode: 0, reason: 'SIGTERM' }))
+  if (isSupervisedWorker) {
+    process.on('disconnect', () => {
+      if (!terminating) {
+        void terminate({ restart: false, exitCode: 0, reason: 'supervisor disconnected' })
+      }
+    })
+  }
+}
+
+const isEntrypoint = process.argv[1]?.endsWith('cli.ts') || process.argv[1]?.endsWith('cli.js')
+if (isEntrypoint) {
+  installCrashLogging()
+  const { useSupervisor } = resolveRestartStrategy()
+  if (useSupervisor) {
+    runSupervisor().catch(async (err) => {
+      log.error('Supervisor failed', err)
+      await flushLogging()
+      process.exit(1)
+    })
+  } else {
+    main().catch(async (err) => {
+      log.error('CoWorker exited with an error', err)
+      await flushLogging()
+      process.exit(1)
+    })
+  }
+}

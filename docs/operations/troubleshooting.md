@@ -27,28 +27,28 @@
 先确认：
 
 ```bash
-uv --version
-python3 --version
-uv run python scripts/check_version.py
+node --version
+pnpm --version
+pnpm run version:check
 ```
 
-- Python 版本满足项目要求；
-- 依赖来自当前 checkout 的锁文件；
+- Node.js 版本满足项目要求（≥ 24.0.0）与 pnpm 10.19+；
+- 依赖来自当前 checkout 的锁文件并已运行 `pnpm run build`；
 - 同一工作目录同时只运行一个 Coworker 进程；
 - 检查 `data/` 是否可写、磁盘是否已满；
 - 检查 `8000` 端口是否已被其他进程使用；
-- Intel macOS 通过 Dev Container 或 Docker 运行 Python 服务。
+- 若在 Intel macOS 等不支持 PyTorch wheel 的平台需要 `mem0`/嵌入模型，通过 Dev Container 或 Docker 运行。
 
 浏览器工具单独失败但 Agent 能启动时，通常只需安装 Chromium：
 
 ```bash
-uv run playwright install chromium
+pnpm run browser:install chromium
 ```
 
 Debian/Ubuntu 缺少系统库时：
 
 ```bash
-uv run playwright install --with-deps chromium
+pnpm run browser:install --with-deps chromium
 ```
 
 浏览器依赖失败与记忆、身份数据无关。
@@ -183,19 +183,19 @@ uv run playwright install --with-deps chromium
 - `offline` 镜像会阻止自动下载缺失的 Hugging Face 内容，并拒绝启动初始化器从 Git
   远端克隆工作区；但它不是网络沙箱，模型服务和用户授权的 Agent 网络工具仍可能联网；
 - 预置 embedding 模型必须与运行时配置一致；
-- 修改 `pyproject.toml` 或 `uv.lock` 后，依赖环境不会自动更新，需要重新构建；
-- 挂载 checkout 模式下，宿主机与 Agent 看到同一个 Git 工作区。
+- 修改 `package.json`、`pnpm-lock.yaml`、`pyproject.toml` 或 `uv.lock` 后，容器依赖环境不会自动更新，需要重新构建；
+- 挂载 checkout 模式下，宿主机与 Agent 看到同一个 Git 工作区，源码修改后需在本机先 `pnpm run build`。
 
 检查数据范围：
 
 ```bash
-uv run python scripts/cleanup.py status
+pnpm run cleanup -- status
 ```
 
 需要备份后清理运行数据时：
 
 ```bash
-uv run python scripts/cleanup.py backup-delete
+pnpm run cleanup -- backup-delete
 ```
 
 `backup-delete` 只处理 `data/` 范围，仍保留 `data/_backups/`，也不会删除 `.env`、

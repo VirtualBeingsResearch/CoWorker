@@ -32,6 +32,13 @@ tmp/
 *.bak
 *.remote
 
+# Local agent state, audit notes, and parallel worktrees
+.zcode/
+.worktrees/
+outbox/
+coworker-ts/
+.coworker/scratch/
+
 # Build and tool output
 .venv/
 __pycache__/

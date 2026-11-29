@@ -1,0 +1,480 @@
+import {
+  getLogger,
+  tr,
+  type CommunicateDispatchRequest,
+  type ConnectionSummary,
+} from '@coworker/core'
+import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
+import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
+import type { ChannelProgressCoordinator } from './progress.js'
+import { ChannelTrafficStore } from './traffic.js'
+import {
+  DEFAULT_CAPABILITIES,
+  filterOutboundByCapabilities,
+  type ChannelAccessController,
+  type ChannelAdapter,
+  type ChannelStatusSnapshot,
+  type InboundChannelMessage,
+  type InboundHandler,
+  type OutboundChannelMessage,
+} from './types.js'
+
+const log = getLogger('channels.registry')
+/** Progress-placeholder failures that surface through the registry's inbound gate. */
+const progressLog = log.child('progress')
+
+const PARTICIPANT_SUGGESTION_DISTANCE = 4
+
+function boundedEditDistance(left: string, right: string, limit: number): number | null {
+  if (Math.abs(left.length - right.length) > limit) return null
+  let a = left
+  let b = right
+  if (a.length > b.length) {
+    a = right
+    b = left
+  }
+  let previous = Array.from({ length: a.length + 1 }, (_, i) => i)
+  for (let r = 1; r <= b.length; r += 1) {
+    const current: number[] = [r]
+    let rowMin = r
+    for (let l = 1; l <= a.length; l += 1) {
+      const cost = Math.min(
+        (current[l - 1] ?? 0) + 1,
+        (previous[l] ?? 0) + 1,
+        (previous[l - 1] ?? 0) + (a[l - 1] === b[r - 1] ? 0 : 1),
+      )
+      current.push(cost)
+      if (cost < rowMin) rowMin = cost
+    }
+    if (rowMin > limit) return null
+    previous = current
+  }
+  const dist = previous[a.length] ?? limit + 1
+  return dist <= limit ? dist : null
+}
+
+function idAliases(participantId: string): Set<string> {
+  const aliases = new Set([participantId])
+  const lastColon = participantId.lastIndexOf(':')
+  if (lastColon >= 0) {
+    aliases.add(participantId.slice(lastColon + 1))
+  }
+  return aliases
+}
+
+function similarParticipantIds(participantId: string, knownIds: string[]): string[] {
+  const reqAliases = idAliases(participantId)
+  const exact = knownIds.filter((id) => {
+    for (const a of idAliases(id)) {
+      if (reqAliases.has(a)) return true
+    }
+    return false
+  })
+  if (exact.length > 0) return exact
+
+  const ranked: Array<{ dist: number; id: string }> = []
+  for (const id of knownIds) {
+    let best: number | null = null
+    for (const alias of idAliases(id)) {
+      const d = boundedEditDistance(participantId, alias, PARTICIPANT_SUGGESTION_DISTANCE)
+      if (d !== null && (best === null || d < best)) {
+        best = d
+      }
+    }
+    if (best !== null) {
+      ranked.push({ dist: best, id })
+    }
+  }
+  ranked.sort((x, y) => x.dist - y.dist || x.id.localeCompare(y.id))
+  return ranked.map((r) => r.id)
+}
+
+export class ChannelRegistry {
+  private readonly adapters = new Map<string, ChannelAdapter>()
+  private readonly controllers = new Map<string, AbortController>()
+  private fallbackAdapter: ChannelAdapter | null = null
+  private progressCoordinator: ChannelProgressCoordinator | null = null
+  readonly access: ChannelAccessPolicy
+  readonly traffic: ChannelTrafficStore
+  private readonly accessController: ChannelAccessController
+
+  constructor(access = new ChannelAccessPolicy(), traffic = new ChannelTrafficStore()) {
+    this.access = access
+    this.traffic = traffic
+    this.accessController = {
+      allows: (channel, participantId, direction: AccessDirection) =>
+        access.allows(channel, direction, participantId),
+      traffic: this.traffic,
+    }
+  }
+
+  get fallbackChannel(): ChannelAdapter | null {
+    return this.fallbackAdapter
+  }
+
+  setProgressCoordinator(coordinator: ChannelProgressCoordinator | null): void {
+    this.progressCoordinator = coordinator
+  }
+
+  get progress(): ChannelProgressCoordinator | null {
+    return this.progressCoordinator
+  }
+
+  register(adapter: ChannelAdapter): void {
+    this.adapters.set(adapter.name, adapter)
+    if (adapter.participantPrefix === '') {
+      this.fallbackAdapter = adapter
+    }
+  }
+
+  get(name: string): ChannelAdapter | undefined {
+    return this.adapters.get(name)
+  }
+
+  listStatus(): ChannelStatusSnapshot[] {
+    return [...this.adapters.values()].map((a) => a.status())
+  }
+
+  agentInstructions(): string[] {
+    const out: string[] = []
+    for (const adapter of this.adapters.values()) {
+      const text = adapter.agentInstructions?.().trim()
+      if (text) out.push(text)
+    }
+    return out
+  }
+
+  listConnections(): ConnectionSummary[] {
+    const out: ConnectionSummary[] = []
+    for (const adapter of this.adapters.values()) {
+      const list = adapter.listConnections?.() ?? []
+      for (const conn of list) {
+        const accessChannel = conn.channel || adapter.name
+        if (this.access.allows(accessChannel, 'outbound', conn.participant_id)) {
+          out.push(conn)
+        }
+      }
+    }
+    return out
+  }
+
+  resolveParticipant(participantId: string): {
+    canonical: string
+    adapter: ChannelAdapter | null
+  } {
+    // 1. Longest prefix match
+    let matched: ChannelAdapter | null = null
+    for (const adapter of this.adapters.values()) {
+      const prefix = adapter.participantPrefix
+      if (prefix && participantId.startsWith(prefix)) {
+        if (!matched || prefix.length > (matched.participantPrefix?.length ?? 0)) {
+          matched = adapter
+        }
+      }
+    }
+    if (matched) {
+      return { canonical: participantId, adapter: matched }
+    }
+
+    // 2. Shorthand resolution across channels
+    const resolved = new Map<ChannelAdapter, string>()
+    for (const adapter of this.adapters.values()) {
+      const canonical = adapter.resolveParticipant?.(participantId)
+      if (canonical) {
+        resolved.set(adapter, canonical)
+      }
+    }
+    if (resolved.size === 1) {
+      const entry = resolved.entries().next().value
+      if (entry) return { canonical: entry[1], adapter: entry[0] }
+    }
+    if (resolved.size > 1) {
+      const options = [...resolved.entries()]
+        .map(([ch, id]) =>
+          tr('tool_result.communicate.option', {
+            id,
+            prefix: ch.participantPrefix || ch.name,
+          }),
+        )
+        .join('\n')
+      throw new Error(
+        tr('tool_result.communicate.ambiguous', {
+          participant: participantId,
+          options,
+        }),
+      )
+    }
+
+    return { canonical: participantId, adapter: null }
+  }
+
+  /**
+   * Unified `communicate` dispatch matching Python's `ChannelRegistry.send()`:
+   * prefix/shorthand resolution, known-participant Levenshtein hints, access policy,
+   * and capability filtering with omitted-field notices.
+   */
+  async dispatch(request: CommunicateDispatchRequest): Promise<string> {
+    const { canonical, adapter } = this.resolveParticipant(request.participant_id)
+    const target = adapter ?? this.fallbackAdapter
+    if (!target) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: 'unknown',
+        participant_id: request.participant_id,
+        status: 'failed',
+        source: 'agent',
+        reason: 'no_channel',
+      })
+      throw new Error(
+        tr('tool_result.communicate.no_channel', { participant: request.participant_id }),
+      )
+    }
+
+    if (target.requiresKnownParticipant) {
+      // Every channel contributes the participants it can vouch for: its own
+      // `knownParticipantIds()` when it defines one, otherwise its listed
+      // connections (Python `BaseChannel.known_participant_ids`).
+      const knownSet = new Set<string>()
+      for (const ch of this.adapters.values()) {
+        const known =
+          ch.knownParticipantIds?.() ??
+          (ch.listConnections?.() ?? []).map((conn) => conn.participant_id)
+        for (const id of known) {
+          if (id) knownSet.add(id)
+        }
+      }
+      if (!knownSet.has(canonical)) {
+        this.traffic.record({
+          direction: 'outbound',
+          channel: target.name,
+          participant_id: canonical,
+          status: 'failed',
+          source: 'agent',
+          reason: 'participant_validation',
+        })
+        const knownIds = [...knownSet].sort()
+        const suggestions = similarParticipantIds(request.participant_id, knownIds)
+        if (suggestions.length > 0) {
+          throw new Error(
+            tr('tool_result.communicate.participant_similar', {
+              participant: request.participant_id,
+              max_distance: PARTICIPANT_SUGGESTION_DISTANCE,
+              options: suggestions.map((id) => `  - ${id}`).join('\n'),
+            }),
+          )
+        }
+        throw new Error(
+          tr('tool_result.communicate.participant_unknown', {
+            participant: request.participant_id,
+          }),
+        )
+      }
+    }
+
+    const outboundAccessChannel =
+      target.name === 'stream' && canonical.startsWith('coworker-desktop:')
+        ? 'desktop'
+        : target.name
+    if (!this.access.allows(outboundAccessChannel, 'outbound', canonical)) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: outboundAccessChannel,
+        participant_id: canonical,
+        status: 'denied',
+        source: 'agent',
+        reason: 'policy',
+      })
+      log.info(
+        tr('channel.access.outbound_denied', {
+          channel: outboundAccessChannel,
+          participant: canonical,
+        }),
+      )
+      throw new Error(
+        tr('tool_result.communicate.channel_access_denied', {
+          channel: outboundAccessChannel,
+          participant: canonical,
+        }),
+      )
+    }
+
+    const caps = target.capabilitiesFor?.(canonical) ?? DEFAULT_CAPABILITIES
+    const outboundRaw: OutboundChannelMessage = {
+      participant_id: canonical,
+      conversation_id: request.conversation_id ?? null,
+      content: request.message,
+      attachments: request.attachments,
+      extra: request.extra,
+    }
+    const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
+    let res: string | void
+    try {
+      res = this.progressCoordinator
+        ? await this.progressCoordinator.overwriteOrSend(canonical, target, filtered)
+        : await target.send(filtered)
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: target.name,
+        participant_id: canonical,
+        status: 'failed',
+        source: 'agent',
+        reason: 'delivery',
+      })
+      throw err
+    }
+    this.traffic.record({
+      direction: 'outbound',
+      channel: target.name,
+      participant_id: canonical,
+      status: 'sent',
+      source: 'agent',
+    })
+    const baseText =
+      typeof res === 'string' && res ? res : `Message sent to ${canonical} via ${target.name}.`
+
+    if (omitted.length === 0) return baseText
+    const onlyMessage =
+      Boolean(filtered.content) &&
+      !filtered.conversation_id &&
+      !(filtered.attachments && filtered.attachments.length > 0) &&
+      !(filtered.extra && Object.keys(filtered.extra).length > 0)
+    const noticeKey = onlyMessage
+      ? 'tool_result.communicate.unsupported_message_only'
+      : 'tool_result.communicate.unsupported_omitted'
+    const notice = tr(noticeKey, { fields: omitted.join(', ') })
+    return `${baseText}\n${notice}`
+  }
+
+  async startAll(onInbound: InboundHandler): Promise<void> {
+    this.progressCoordinator?.start()
+    for (const adapter of this.adapters.values()) {
+      const controller = new AbortController()
+      this.controllers.set(adapter.name, controller)
+      adapter.setAccessController?.(this.accessController)
+      try {
+        await adapter.start(
+          (msg) => this.deliverInbound(adapter, onInbound, msg),
+          controller.signal,
+        )
+      } catch (err) {
+        log.error('Channel runtime exited with error:', err, { channel: adapter.name })
+        throw err
+      }
+    }
+  }
+
+  /**
+   * Policy gate and bookkeeping for one inbound message
+   * (Python `BaseChannel.publish_inbound`).
+   *
+   * A sender the inbound policy rejects surfaces as a typed
+   * `ChannelAccessDeniedError`, so the channel that delivered the message can
+   * answer with the localized rejection notice. Channel event entries always
+   * catch it, so a denial never becomes an unhandled rejection.
+   */
+  private async deliverInbound(
+    adapter: ChannelAdapter,
+    onInbound: InboundHandler,
+    msg: InboundChannelMessage,
+  ): Promise<void> {
+    const inboundSource = msg.source ?? msg.channel
+    if (inboundSource === CHANNEL_UPLOAD_SOURCE) {
+      await onInbound(msg)
+      return
+    }
+    if (!this.access.allows(msg.channel, 'inbound', msg.participant_id)) {
+      this.traffic.record({
+        direction: 'inbound',
+        channel: msg.channel,
+        participant_id: msg.participant_id,
+        status: 'denied',
+        source: inboundSource,
+        reason: 'policy',
+      })
+      log.info(
+        tr('channel.access.inbound_denied', {
+          channel: msg.channel,
+          participant: msg.participant_id,
+        }),
+      )
+      throw new ChannelAccessDeniedError(msg.channel, msg.participant_id)
+    }
+    if (this.progressCoordinator) {
+      void this.progressCoordinator.onInbound(msg).catch((err) => {
+        progressLog.warn('inbound error:', err)
+      })
+    }
+    try {
+      await onInbound(msg)
+    } catch (err) {
+      this.traffic.record({
+        direction: 'inbound',
+        channel: msg.channel,
+        participant_id: msg.participant_id,
+        status: 'failed',
+        source: inboundSource,
+        reason: err instanceof Error ? err.name : typeof err,
+      })
+      throw err
+    }
+    this.traffic.record({
+      direction: 'inbound',
+      channel: msg.channel,
+      participant_id: msg.participant_id,
+      status: 'received',
+      source: inboundSource,
+    })
+    adapter.recordReceived?.(msg.participant_id)
+  }
+
+  async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
+    const adapter = this.adapters.get(channelName)
+    if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
+    try {
+      this.access.assertAllowed(channelName, message.participant_id, 'outbound')
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'denied',
+        source: 'agent',
+        reason: 'policy',
+      })
+      throw err
+    }
+    try {
+      const res = await adapter.send(message)
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'sent',
+        source: 'agent',
+      })
+      return res
+    } catch (err) {
+      this.traffic.record({
+        direction: 'outbound',
+        channel: channelName,
+        participant_id: message.participant_id,
+        status: 'failed',
+        source: 'agent',
+        reason: 'delivery',
+      })
+      throw err
+    }
+  }
+
+  async stopAll(): Promise<void> {
+    this.progressCoordinator?.stop()
+    await this.progressCoordinator?.closeAllPlaceholders().catch(() => {})
+    for (const [name, controller] of this.controllers.entries()) {
+      controller.abort(new Error('channel registry stopping'))
+      const adapter = this.adapters.get(name)
+      if (adapter) await adapter.stop()
+    }
+    this.controllers.clear()
+  }
+}

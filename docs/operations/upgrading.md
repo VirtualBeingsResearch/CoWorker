@@ -79,7 +79,7 @@ Git 凭据，发送到聊天中的凭据会留在会话记录里。
 
 `restart_self` 的保护流程是：
 
-1. 在当前 Python 环境运行 `python -m coworker --check`，最长等待 30 秒；
+1. 在当前环境运行 `node packages/server/dist/cli.js --check`，最长等待 30 秒；
 2. 校验失败或超时时返回错误，保持当前进程运行；
 3. 校验通过后保存包含悬空工具调用的短期记忆快照；
 4. 请求主循环退出，并由启动器原地替换进程；Windows 由父进程重新拉起 worker；
@@ -90,8 +90,26 @@ Provider 注册”，不能证明所有集成测试、数据迁移或外部服�
 相关测试在它的覆盖范围之外。
 
 如果 Coworker 由不支持进程自替换的外部包装器运行，或本次升级改变了容器镜像、系统依赖、
-启动命令或 Python 环境，仍需由宿主机或编排系统完成外层升级；`restart_self` 只能重启当前
+启动命令或 Node.js 环境，仍需由宿主机或编排系统完成外层升级；`restart_self` 只能重启当前
 运行环境。
+
+### 判断升级是否生效
+
+`pnpm run build` 在全部包构建成功后写入构建印章 `packages/server/dist/.coworker-build.json`，
+记录这次构建对应的代码版本和全部构建输入的指纹。构建开始前旧印章会被删除，失败或中断的构建
+不会留下印章。
+
+Coworker 启动时读取印章并与工作区源码比对，系统提示词的环境段据此显示两个版本：
+
+- **当前运行代码版本**：运行中的构建是从哪个提交构建的；
+- **工作区代码版本**：工作区的 `git HEAD`。
+
+两者不一致时另有一行“构建状态”说明原因和后果。拉取代码后没有重新构建就重启，当前运行代码版本
+保持不变，只有工作区代码版本前进；重启后的环境变化使用同样的名称，只有当前运行代码版本发生变化
+才表示新代码已经生效。
+
+两个版本都只显示提交，不反映未提交的修改。容器镜像在构建时没有 Git 元数据，镜像内的印章不记录
+代码版本；这种构建与源码一致时，当前运行代码版本显示工作区代码版本。
 
 ## 人工升级源码 checkout
 
@@ -103,16 +121,17 @@ git branch --show-current
 git remote -v
 ```
 
-确认要集成的上游后，使用普通 Git 工作流获取并审阅更新。依赖锁发生变化时运行：
+确认要集成的上游后，使用普通 Git 工作流获取并审阅更新。依赖或构建发生变化时运行：
 
 ```bash
-uv sync --frozen
-uv run playwright install chromium
-uv run coworker --check
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm run browser:install chromium
+pnpm run check
 ```
 
-`--check` 只验证启动环境，不进入持续 Agent 循环。验证通过后再正常启动
-`uv run coworker`，并检查 `/status` 和管理后台诊断。
+`node packages/server/dist/cli.js --check` 只验证启动环境，读取的是已构建的 `dist`，不进入持续 Agent 循环。根目录的 `pnpm run check` 做同样的检查，但通过 tsx 运行的是源码，校验对象不同。验证通过后再正常启动
+`pnpm start`（或 `node --enable-source-maps packages/server/dist/cli.js`），并检查 `/status` 和管理后台诊断。
 
 ## 直接 Docker 升级
 
@@ -135,6 +154,12 @@ docker run --name coworker \
 Git bundle 快进它；本地修改、提交、其他分支和分叉历史都会保留。`coworker-before-upgrade`
 与备份构成回滚路径，在新容器验证通过前是仅有的回退手段；两个容器共用同一状态卷，
 旧镜像回退的前提是数据格式兼容，必要时恢复升级前备份。
+
+工作区源码发生变化后（快进到新镜像、显式仓库重置或容器内的修改），入口脚本会在启动前
+执行 `pnpm install --frozen-lockfile` 与 `pnpm run build`，让运行时与工作区源码保持一致；
+构建失败时容器拒绝启动。构建状态记录在状态卷的 `.ts-build-stamp`，`package.json`、
+`pnpm-lock.yaml`、`packages/`、`scripts/` 未变化时不会重复构建。挂载宿主机 checkout 的
+部署仍在宿主机完成构建。
 
 ### 从直接 Docker 迁移到 Compose
 
@@ -176,7 +201,7 @@ docker compose up --no-build -d
 docker compose ps
 ```
 
-如果 checkout 包含尚未进入所用发布镜像的 `pyproject.toml`、`uv.lock` 或系统依赖修改，
+如果 checkout 包含尚未进入所用发布镜像的 `package.json`、`pnpm-lock.yaml`、`pyproject.toml`、`uv.lock` 或系统依赖修改，
 需要执行 `docker compose build` 和 `docker compose up -d`，而不是继续复用旧执行环境。
 `coworker-state` 和 `coworker-models` 是独立卷；更新或重建容器不会自动迁移、备份或
 删除它们。
@@ -184,7 +209,7 @@ docker compose ps
 ### 迁移 checkout 中现有的 `data/`
 
 Compose 入口脚本只会将不存在或空的 `/app/data` 替换为状态卷链接。如果你曾在
-同一 checkout 中通过 `uv run coworker` 运行，`data/` 可能已非空；此时启动会拒绝覆盖，
+同一 checkout 中直接通过 `pnpm start` 从源码启动并运行，`data/` 可能已非空；此时启动会拒绝覆盖，
 而不是静默丢失数据。
 
 停止源码进程，将原目录移到 checkout 之外的受保护位置，再在 Compose 创建的
@@ -216,6 +241,9 @@ docker compose up --no-build -d
 ## 数据与记忆迁移
 
 - 降级版本不能假定能够读取新版本写入的数据。
+- 从 Python 版升级且旧实例使用默认 `mem0` 后端时，首次启动会把记忆后端显式设置为 `mem0`
+  并继续使用原有 Chroma 数据目录；`node packages/server/dist/cli.js --migrate-check` 只读地
+  列出迁移预检结果，`--migrate` 备份继承的文件。
 - 记忆树升级后默认只从新的压缩事件继续增长；若需要把历史日志回填为多分辨率树，
   在管理后台运行回溯，或使用 `POST /backfill_tree`。回溯会产生模型调用。
 - 更换 embedding 模型会改变长期记忆向量空间。对已有记忆的实例，版本说明没有提供明确
@@ -226,7 +254,7 @@ docker compose up --no-build -d
 
 ## 组件兼容
 
-- Relay v1 的 Go Relay、Python Coworker 和 Rust Desktop 使用协议版本 `1`。协议或密钥
+- Relay v1 的 Go Relay、Coworker 服务和 Rust Desktop 使用协议版本 `1`。协议或密钥
   派生变化后三者需要协同升级，详见 [Relay v1 协议](relay-protocol.md)。
 - Desktop 与 Coworker 连接会协商协议版本；旧客户端可能继续本地工作，但无法连接不兼容
   的 Coworker 或 Relay。

@@ -23,6 +23,7 @@ image_revision_file="${COWORKER_IMAGE_REVISION_FILE:-/opt/coworker/repository.re
 image_branch_file="${COWORKER_IMAGE_BRANCH_FILE:-/opt/coworker/repository.branch}"
 managed_workspace=false
 replace_image_workspace=false
+ts_seeded_from_image=false
 
 # The default embedded bundle supplies history for the source already copied
 # from the image, so it must not discard local build-context differences.
@@ -127,6 +128,7 @@ if [ ! -e "$workspace_path/.git" ]; then
             # Removing the one-time marker also keeps a matching release tree
             # clean, which is required for safe automatic fast-forwards.
             rm -f "$image_workspace_marker"
+            ts_seeded_from_image=true
         fi
     else
         # Empty custom workspace paths do not receive Docker copy-up content,
@@ -198,9 +200,52 @@ else
     ln -s "$state_path" "$data_path"
 fi
 
+# The TypeScript runtime executes compiled output under `packages/*/dist` and
+# dependencies under `node_modules/`. Git tracks neither, so after the source of
+# a container-managed workspace changes (a fast-forward to a newer image, an
+# explicit repository reset, or edits made inside the container) the runtime is
+# rebuilt once before it starts. Bind-mounted checkouts build on their host and
+# are left alone.
+ts_build_stamp="$state_path/.ts-build-stamp"
+
+ts_source_state() {
+  {
+    git -C "$workspace_path" rev-parse HEAD:package.json HEAD:pnpm-lock.yaml HEAD:packages HEAD:scripts 2>/dev/null
+    git -C "$workspace_path" status --porcelain -- package.json pnpm-lock.yaml packages scripts 2>/dev/null
+  } | sha256sum | cut -d' ' -f1
+}
+
+ts_runtime_present() {
+  [ -f "$workspace_path/packages/server/dist/cli.js" ] && [ -d "$workspace_path/node_modules" ]
+}
+
+ensure_typescript_build() {
+  [ -f "$workspace_path/package.json" ] || return 0
+  if [ "$(git -C "$workspace_path" config --bool --get coworker.containerManaged 2>/dev/null || true)" != true ]; then
+    return 0
+  fi
+  ts_state="$(ts_source_state)"
+  if ts_runtime_present && [ "$(cat "$ts_build_stamp" 2>/dev/null)" = "$ts_state" ]; then
+    return 0
+  fi
+  if [ "$ts_seeded_from_image" = true ] && [ ! -f "$ts_build_stamp" ] && ts_runtime_present; then
+    # The image already built exactly this tree.
+    printf '%s\n' "$ts_state" > "$ts_build_stamp"
+    return 0
+  fi
+  echo "Building the TypeScript runtime to match the workspace source"
+  if ! (cd "$workspace_path" && pnpm install --frozen-lockfile && pnpm run build); then
+    echo "TypeScript build failed; refusing to start a runtime that may not match the workspace source" >&2
+    exit 1
+  fi
+  printf '%s\n' "$ts_state" > "$ts_build_stamp"
+}
+
+ensure_typescript_build
+
 mkdir -p "$workspace_path/.coworker/skills"
 
-# uv resolves pyproject.toml and the editable project from the current working
-# directory, so the default "uv run coworker" naturally executes /app's source.
+# Run the default TypeScript server CLI (or any passed command) from /app so
+# relative workspace and data paths resolve against the managed workspace.
 cd "$workspace_path"
 exec "$@"

@@ -50,7 +50,7 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 个产物可上传': '{{count}} asset ready to upload',
   '{{count}} 条记录': '{{count}} record',
   '{{count}} 个任务正在等待': '{{count}} task is waiting',
-  '共采样 {{count}} 个 asyncio task；展开条目查看完整快照。': 'Sampled {{count}} asyncio task; expand an item to see the full snapshot.',
+  '共采样 {{count}} 个后台任务；展开条目查看完整快照。': 'Sampled {{count}} background task; expand an item to see the full snapshot.',
   '已保存，{{count}} 项修改已立即生效。': 'Saved. {{count}} change applies now.',
   '已保存，{{count}} 项修改将在安全重启后生效。': 'Saved. {{count}} change applies after a safe restart.',
   '{{count}} 个联系地址': '{{count}} contact address',

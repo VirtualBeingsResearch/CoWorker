@@ -21,23 +21,24 @@ flowchart LR
 | 方式 | 适合 | 责任 |
 |---|---|---|
 | Docker Compose + 当前 checkout | 长期单机运行、在镜像执行环境中维护源码 | 管理 checkout、卷、镜像版本和宿主机备份 |
-| 源码 + 进程管理器 | 开发或需要直接维护 checkout | 管理 Python 环境、工作目录和进程权限 |
+| 源码 + 进程管理器 | 开发或需要直接维护 checkout | 管理 Node.js 24 / pnpm 环境、可选 Chroma、工作目录和进程权限 |
 | Dev Container | 开发与验证 | 不作为无人值守生产服务 |
 
 ## Docker Compose + 当前 checkout
 
-已经克隆仓库时，常见做法是把发布镜像作为执行环境，将当前 checkout 挂载为实际运行的源码与
+已经克隆仓库时，常见做法是把发布镜像作为执行环境，将当前 checkout 挂载为实际运行目录与
 Agent 工作区。仓库内 `docker-compose.yaml` 会：
 
 - 将宿主机端口绑定到 `127.0.0.1:8000`；
 - 使用 `restart: unless-stopped`；
 - 每 30 秒请求 `/status` 进行健康检查；
 - 将运行状态和模型缓存保存在独立命名卷中；
-- 使用预置 embedding 模型的 `offline` 发布镜像提供 Linux、Python 和浏览器依赖。
+- 使用预置 Chroma 与 embedding 模型的 `offline` 发布镜像提供 Linux、Node.js 24、内置向量库和浏览器依赖。
 
 ```bash
 git clone https://github.com/VirtualBeingsResearch/CoWorker.git
 cd CoWorker
+pnpm install --frozen-lockfile && pnpm run build
 docker compose up --pull always --no-build -d
 docker compose ps
 docker compose logs --tail 100 coworker
@@ -47,7 +48,7 @@ docker compose logs --tail 100 coworker
 入口脚本会拒绝覆盖；需先按[升级与迁移](upgrading.md#迁移-checkout-中现有的-data)
 将其转移到 `coworker-state` 卷。
 
-源码修改后重启容器即可。只有修改 `pyproject.toml`、`uv.lock` 或镜像中的系统依赖时，
+修改 TypeScript 源码后在宿主机执行 `pnpm run build` 并重启容器即可（若使用 `COWORKER_WORKSPACE_SOURCE=coworker-workspace` 命名卷，入口脚本会在源码变化后于启动前自动重新构建）。只有修改 `package.json`、`pnpm-lock.yaml`、`pyproject.toml`、`uv.lock` 或镜像中的系统依赖时，
 才需要按[开发指南](../development/development.md#使用-offline-镜像开发)重建执行环境。
 常见做法是将 `.env` 权限限制为运行账户可读。长期运行可继续使用默认的 `offline`
 发布标签；要求可重现升级或精确回滚的部署会将 `COWORKER_IMAGE` 固定到版本标签或
@@ -57,14 +58,17 @@ digest，并保留升级前的数据备份。
 
 源码部署通常使用专用低权限系统账户和固定工作目录。进程管理器至少需要设置：
 
-- `WorkingDirectory` 为 Coworker checkout；
-- 启动命令为该目录环境中的 `uv run coworker`；
+- `WorkingDirectory` 为 Coworker checkout（已完成 `pnpm install --frozen-lockfile && pnpm run build`）；
+- 启动命令为 `node --enable-source-maps packages/server/dist/cli.js`（或 `pnpm start`）；
+- 如需本地离线 Chroma 向量记忆（本机默认使用 `file` 后端），请确保已安装 Chroma（如 `uv sync --extra chroma` 后注入 `/path/to/.venv/bin` 或设置 `COWORKER_CHROMA_BIN` / `COWORKER_CHROMA_URL`）；
 - `Restart` 仅在异常退出时生效，避免配置错误形成高速重启循环；
 - 环境和密钥来自权限受控的文件或系统密钥服务；
 - 停止时给进程时间保存短期快照并优雅退出。
 
 Coworker 进程不需要 root 权限，也不需要工作区之外的文件权限。先手动执行
-`uv run coworker --check`，再交给 systemd、launchd 或其他管理器。
+`pnpm run check`（等价于 `node packages/server/dist/cli.js --check`），再交给 systemd、launchd 或其他管理器。
+
+镜像的默认 `CMD` 和 `pnpm start` 都带 `--enable-source-maps`。运行时执行的是编译后的 `dist/*.js`，这个参数让未捕获异常和日志里的堆栈指向对应的 `src/*.ts` 行号；自行改写启动命令时保留它，堆栈才会继续指向源码。
 
 ## 网络与远程访问
 

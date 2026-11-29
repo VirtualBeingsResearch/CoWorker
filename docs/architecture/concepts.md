@@ -26,7 +26,7 @@ Coworker 使用实例级 locale 渲染模型可见的自有框架文案。首发
 固定当前 locale。星期名、消息来源标签、IP 定位请求语言和浏览器默认 locale 也由它驱动；
 时区与 ISO 日期格式不变。
 
-内置文案位于 `src/coworker/i18n/catalogs/<locale>/`，按领域拆分为 TOML，使用语义 key
+内置文案位于 `packages/i18n/catalogs/<locale>/`，按领域拆分为 TOML，使用语义 key
 与 `{{variable}}` 占位符。启动和测试会严格验证各语言 key、非空值和占位符集合一致；
 未知 locale 或不完整内置 catalog 直接报错，不会把缺失 key 传给模型。工具名、参数名、
 枚举值、ID、标签、实际数据和第三方异常原文保持不变。
@@ -51,9 +51,9 @@ prompt 不复制、不 monkey-patch。
 启动时默认注册：
 
 - 文件工具：`read_file`、`write_file`、`list_directory`、`find_files`、`grep_files`
-- Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求）
-- 浏览器工具：`browser_open`、`browser_screenshot`、`browser_action`、`browser_get_content`、`browser_close`、`browser_list_sessions`
-- 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试）
+- Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
+- 浏览器工具：`browser_open`、`browser_screenshot`、`browser_action`、`browser_get_content`、`browser_close`、`browser_list_sessions`（会话属于打开它的线程：泡泡不能操作主线或其他泡泡的会话，`browser_list_sessions` 只列出自己的）
+- 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
 - 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
 - 系统工具：`sleep`、`breathe`、`switch_model`、`get_context`、`restart_self`
 - 闹钟工具：`set_alarm`、`list_alarms`、`cancel_alarm`
@@ -76,29 +76,26 @@ prompt 不复制、不 monkey-patch。
 coworker/
 ├── .coworker/skills/          # 技能知识库
 ├── .coworker/palaces/         # 记忆宫殿（领域速记卡）
-├── examples/                # API 与 WebSocket 示例
-├── scripts/                 # 辅助脚本
-├── src/coworker/
-│   ├── agent/               # 主循环、inbox 监听、交互日志
-│   ├── api/                 # FastAPI REST API + WebSocket
-│   ├── brain/               # 多 Provider LLM 抽象
-│   ├── core/                # 配置、类型、异常
-│   ├── identity/            # 身份加载
-│   ├── memory/              # 短期记忆、长期记忆、向量嵌入
-│   ├── palaces/             # 记忆宫殿扫描与读取
-│   ├── persona/             # 可选 Person 子机制：人物、地址绑定与画像
-│   ├── prompts/             # System Prompt 构建
-│   ├── skills/              # 技能文件扫描与读取
-│   ├── tools/               # 工具实现与注册
-│   └── web_search/          # 联网搜索后端
-├── tests/                   # 单元测试
-└── data/                    # 运行时数据，启动后自动创建或写入
-    ├── inbox/               # 文件消息输入
-    ├── outbox/              # 文件消息输出
-    ├── memory/              # mem0/ChromaDB 持久化 + short_term_snapshot.json + persons.json（Person 子机制）
-    ├── identity/            # name.txt、personality.md 等
-    ├── logs/                # 日志和 interactions*.jsonl 分片
-    └── tasks.json           # 任务工具使用的文件
+├── examples/                  # API 与 WebSocket 示例
+├── scripts/                   # TypeScript 维护与发布脚本
+├── packages/
+│   ├── contracts/             # 共享类型与 Zod schema
+│   ├── i18n/                  # TOML catalog（en / zh-CN）与翻译工具
+│   ├── memory/                # 短期记忆、文件/Chroma 长期记忆后端、SQLite 与索引
+│   ├── core/                  # Agent 主循环、多 Provider LLM、工具、身份与潜意识
+│   ├── migrate/               # 历史持久化迁移工具
+│   ├── channels/              # Telegram / WeCom / Weixin / OpenAI / Desktop Bridge 信道
+│   ├── conformance/           # TypeScript 一致性测试夹具
+│   └── server/                # Hono HTTP/WS API、管理后端路由、SPA 静态产物与 CLI
+├── web/                       # Web 管理端源码（构建至 packages/server/public/）
+├── apps/                      # Coworker Desktop 与 Relay（Rust/Go）
+└── data/                      # 运行时数据，启动后自动创建或写入
+    ├── inbox/                 # 文件消息输入
+    ├── outbox/                # 文件消息输出
+    ├── memory/                # long_term JSON / ChromaDB 持久化 + short_term_snapshot.json + persons.json
+    ├── identity/              # name.txt、personality.md 等
+    ├── logs/                  # 日志和 interactions*.jsonl 分片
+    └── tasks.json               # 任务工具使用的文件
 ```
 
 ## 记忆系统
@@ -114,7 +111,7 @@ coworker/
 - **时间窗回忆 / 综合搜索**：`query_memory(start=..., end=...)` 优先使用短期记忆树摘要回忆某段历史；没有摘要时回退原始日志并生成摘要。`query_memory(query=...)` 检索 mem0 长期记忆，默认返回 5 条；`query_memory(query=..., start=..., end=...)` 会在指定时间窗内做语义聚焦搜索。查询内联结果硬限制为 3000 字符，完整冻结结果会写入临时 Markdown，并提供 `read_file` 路径和章节行号供稳定分页、展开。无参数调用会报错，需提供 `query` 或同时提供 `start/end`。
 - **手动全量压缩**：`clear_short_term_memory` 会把当前 `primary` 中尚未压缩的实时消息整体压进记忆树，释放上下文空间但不删除记忆；压缩前同样会触发 MODE 中到期的潜意识任务，其中 `summarize` 提炼长期记忆；正在执行工具时会保留末尾 `tool_use` 以维持消息结构。压缩在独立后台任务中执行，工具立即返回，压缩后的上下文从下一轮生效；已有压缩任务在跑时不会重复触发，而是返回稍后再试。压缩成功后系统会向 inbox 推送一条完成通知（压缩条数与耗时），模型在下一轮得知新上下文已生效。
 - **历史回溯**（升级迁移）：升级后默认不回溯，记忆树从新压缩开始往后长。要把**已有历史**也建成多尺度树，读取全部 `interactions*.jsonl` 分片、按时间分块逐块摘要成叶子、级联重建脊柱（生成叶子数受 `MEMORY__TREE_BACKFILL_MAX_LEAVES` 封顶）。两种方式：
-  - **离线**（进程未运行时）：`uv run python -m coworker --backfill-tree`，重建后写回快照退出。
+  - **离线**（进程未运行时）：`node packages/server/dist/cli.js --backfill-tree`（或 `pnpm start -- --backfill-tree`），重建后写回快照退出。
   - **在线**（运行中）：`POST /backfill_tree`（请求体可带 `{"max_leaves": 64}`）。运维触发、对模型零 token 成本；后台异步重建、不阻塞，逐块打进度日志，可用 `GET /backfill_tree` 轮询进度（`{running, done, total}`），完成后记日志并向 inbox 推送系统消息（重复触发返回 409）。安全性由「临时树构建 + 压缩锁内原子替换」保证：全程不碰活树，替换时保留构建期间新压缩的节点。⚠️ 进程运行时跑离线 CLI 会与在线流程争用快照文件。
 
 - **回退**：设 `MEMORY__TREE_ENABLED=false` 即回退到旧的「单条压缩摘要锚点」行为。
@@ -123,7 +120,7 @@ coworker/
 
 **上下文预算提醒**：记忆脊柱有结构性上限（`MEMORY__TREE_SPINE_CAP_FRACTION`），pin 有 5k/15k 写入闸门，但模型自己维护的 `data/thinking.md` 没有任何上限，也没有反馈告诉它"你正在占用多少窗口"。Coworker 在**每次上下文重建后**（启动首轮、以及每次压缩后的首轮）把**模型自己能改的那部分**——模型 pin + `thinking.md`——算成占 `MEMORY__SHORT_TERM_MAX_TOKENS` 的比例，与 `MEMORY__CONTEXT_BUDGET_WARN_THRESHOLD`（默认 `0.19`，120k 窗口下约 22.8k）比较。这个上限给 pin 留 15k、给 `thinking.md` 留约 7.8k，pin 单靠自己越不过去。脊柱、系统 pin、工具定义不是模型能改的，完全不参与计量。越过上限时，它通过 inbound 系统消息把自写部分的具体数字、可执行动作（优化 pin、精简 thinking.md）以及内部 token 估算函数的位置发给模型；同一段上下文只提示一次。它**只提醒不拦截**：硬约束仍是脊柱的 K 进位和 pin 的 5k/15k 上限。最近一次采样可从 `get_context` 和管理端 `/memory/short-term` 的 `context_budget` 字段读出。
 
-长期记忆默认由 **mem0** 管理，底层持久化到 `MEMORY__DB_PATH`（ChromaDB），嵌入默认使用本地 `sentence-transformers/paraphrase-multilingual-mpnet-base-v2`（首次使用自动加载）。长期记忆后端可通过 `MEMORY__BACKEND` 选择；`mem0` 为默认后端，`file` 为最简文件存储后端（每个记忆一个可读 JSON 文件，位于 `data/memory/long_term/`；查询用词项倒排索引，按重叠词排序，不做向量语义检索）。`manage_memory(write)` 等显式写入接收的是模型已经提炼好的最终记忆，因此跳过第二次 LLM 抽取，直接保存；显式写入会先检索并跳过正文完全相同的已有记忆。语义近似但正文不同的内容会保留为独立记忆，直到后续记忆整理显式合并。
+长期记忆后端可通过 `MEMORY__BACKEND` 选择：本机源码默认使用轻量的 **`file`** 后端（每个记忆一个可读 JSON 文件，位于 `data/memory/long_term/`，查询使用词项倒排索引）；标准容器镜像（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 **`mem0`**（持久化到 `MEMORY__DB_PATH`，或指向 `COWORKER_CHROMA_URL`）。本机若需使用离线向量语义检索，需自行安装 Chroma（如 `uv sync --extra chroma` 或独立 Chroma 服务）。`manage_memory(write)` 等显式写入接收的是模型已经提炼好的最终记忆，因此跳过第二次 LLM 抽取，直接保存；显式写入会先检索并跳过正文完全相同的已有记忆。语义近似但正文不同的内容会保留为独立记忆，直到后续记忆整理显式合并。
 
 **自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
 
@@ -138,6 +135,8 @@ rm -rf data/memory/
 短期记忆每个 cycle 结束后自动快照到 `data/memory/short_term_snapshot.json`，关闭时再做一次补充保存。下次启动时若快照存在，会自动恢复对话历史，并清理末尾未完成的工具调用残缺链。同时向 Agent 注入一条系统重启通知，告知当前时间及恢复的闹钟数量。
 
 Agent 可通过 `restart_self` 工具主动触发安全重启（例如在更新自身代码后）。重启流程：先用 `--check` 模式校验代码环境，通过后保存快照并原地重启进程，新进程启动后短期记忆完整恢复，`restart_self` 的工具调用结果会被替换为真实的重启成功消息（含恢复消息数和闹钟数）。
+
+环境变化里区分“当前运行代码版本”（构建印章记录的提交）和“工作区代码版本”（`git HEAD`），只有前者变化才表示新代码已生效；两者不一致时，系统提示词的环境段会给出构建状态说明。
 
 闹钟状态持久化到 `data/memory/alarms.json`，重启后自动恢复调度。错过触发时间的闹钟会立即补发，消息中标注迟到时长；循环闹钟仅补发一次，之后按原间隔继续运行。
 

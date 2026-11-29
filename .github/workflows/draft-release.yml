@@ -34,6 +34,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install TypeScript workspace
+        run: pnpm install --frozen-lockfile
+
       - name: Validate draft request
         shell: bash
         env:
@@ -52,7 +67,7 @@ jobs:
             exit 1
           fi
 
-          python scripts/check_version.py
+          pnpm run version:check
 
           git fetch --force --tags origin
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
