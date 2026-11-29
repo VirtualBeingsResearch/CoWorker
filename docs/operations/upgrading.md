@@ -131,7 +131,7 @@ pnpm run check
 ```
 
 `node packages/server/dist/cli.js --check` 只验证启动环境，读取的是已构建的 `dist`，不进入持续 Agent 循环。根目录的 `pnpm run check` 做同样的检查，但通过 tsx 运行的是源码，校验对象不同。验证通过后再正常启动
-`pnpm start`（或 `node packages/server/dist/cli.js`），并检查 `/status` 和管理后台诊断。
+`pnpm start`（或 `node --enable-source-maps packages/server/dist/cli.js`），并检查 `/status` 和管理后台诊断。
 
 ## 直接 Docker 升级
 

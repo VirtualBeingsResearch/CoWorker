@@ -88,12 +88,13 @@ repeats per tool call, memory write, or background poll is written to the file a
 the administration console's own log-stream reconnection; a channel participant connecting or
 disconnecting still shows on the console.
 `COWORKER_LOG_LEVEL` adjusts the console level (see [Configuration](configuration.en.md)).
-Uncaught exceptions and unhandled promise rejections are written to the file with their stacks
-while the process still exits as Node.js does by default, and lines not yet on disk when the
-process exits are written at that point. Log lines escape line breaks and terminal control
-characters, and tool results and memory content appear only as truncated previews; treat the file
-as sensitive material before sharing it. The first-run administrator token goes to the console
-only and never enters the file.
+Uncaught exceptions and unhandled promise rejections are written to the file with their stacks,
+which name the `src/*.ts` TypeScript source line because the default start commands pass
+`--enable-source-maps`. The process still exits as Node.js does by default, and lines not yet on
+disk when the process exits are written at that point. Log lines escape line breaks and terminal
+control characters, and tool results and memory content appear only as truncated previews; treat
+the file as sensitive material before sharing it. The first-run administrator token goes to the
+console only and never enters the file.
 
 Retention factors include:
 

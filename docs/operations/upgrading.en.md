@@ -149,7 +149,7 @@ pnpm run check
 ```
 
 `node packages/server/dist/cli.js --check` validates the startup environment from the built `dist` without entering the persistent Agent loop. The root `pnpm run check` performs the same validation but runs the sources through tsx, so the two validate different things. After it
-passes, start with `pnpm start` (`node packages/server/dist/cli.js`), then inspect `/status` and management diagnostics.
+passes, start with `pnpm start` (`node --enable-source-maps packages/server/dist/cli.js`), then inspect `/status` and management diagnostics.
 
 ## Upgrade a direct Docker run
 

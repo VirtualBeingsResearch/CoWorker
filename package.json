@@ -18,7 +18,7 @@
     "test:watch": "vitest",
     "conformance": "vitest run --config packages/conformance/vitest.config.ts",
     "conformance:ts": "vitest run --config packages/conformance/vitest.config.ts",
-    "start": "node packages/server/dist/cli.js",
+    "start": "node --enable-source-maps packages/server/dist/cli.js",
     "check": "pnpm --filter @coworker/server run check",
     "web:build": "npm --prefix web run build",
     "version:check": "tsx scripts/check_version.ts",

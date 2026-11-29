@@ -59,7 +59,7 @@ digest，并保留升级前的数据备份。
 源码部署通常使用专用低权限系统账户和固定工作目录。进程管理器至少需要设置：
 
 - `WorkingDirectory` 为 Coworker checkout（已完成 `pnpm install --frozen-lockfile && pnpm run build`）；
-- 启动命令为 `node packages/server/dist/cli.js`（或 `pnpm start`）；
+- 启动命令为 `node --enable-source-maps packages/server/dist/cli.js`（或 `pnpm start`）；
 - 如需本地离线 Chroma 向量记忆（本机默认使用 `file` 后端），请确保已安装 Chroma（如 `uv sync --extra chroma` 后注入 `/path/to/.venv/bin` 或设置 `COWORKER_CHROMA_BIN` / `COWORKER_CHROMA_URL`）；
 - `Restart` 仅在异常退出时生效，避免配置错误形成高速重启循环；
 - 环境和密钥来自权限受控的文件或系统密钥服务；
@@ -67,6 +67,8 @@ digest，并保留升级前的数据备份。
 
 Coworker 进程不需要 root 权限，也不需要工作区之外的文件权限。先手动执行
 `pnpm run check`（等价于 `node packages/server/dist/cli.js --check`），再交给 systemd、launchd 或其他管理器。
+
+镜像的默认 `CMD` 和 `pnpm start` 都带 `--enable-source-maps`。运行时执行的是编译后的 `dist/*.js`，这个参数让未捕获异常和日志里的堆栈指向对应的 `src/*.ts` 行号；自行改写启动命令时保留它，堆栈才会继续指向源码。
 
 ## 网络与远程访问
 

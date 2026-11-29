@@ -65,7 +65,7 @@ Source deployments typically use a dedicated low-privilege account and a fixed w
 A process manager needs to set:
 
 - `WorkingDirectory` to the built Coworker checkout (`pnpm install --frozen-lockfile && pnpm run build`);
-- the command to `node packages/server/dist/cli.js` (or `pnpm start`) in that environment;
+- the command to `node --enable-source-maps packages/server/dist/cli.js` (or `pnpm start`) in that environment;
 - if enabling local offline vector memory with `mem0` + Chroma (host runs default to `file`), ensure Chroma is installed (`uv sync --extra chroma` + `.venv/bin` on `PATH` or `COWORKER_CHROMA_BIN` / `COWORKER_CHROMA_URL`);
 - restart only after abnormal exits, avoiding a fast loop around configuration failures;
 - secrets through a permission-restricted file or operating-system secret service;
@@ -73,6 +73,8 @@ A process manager needs to set:
 
 The process needs neither root nor file access beyond the intended workspace. Run
 `pnpm run check` (or `node packages/server/dist/cli.js --check`) manually before handing the process to systemd, launchd, or another manager.
+
+The default `CMD` of the image and `pnpm start` both pass `--enable-source-maps`. The runtime executes the compiled `dist/*.js`; the option makes the stacks of uncaught exceptions and log entries name the matching `src/*.ts` line. A start command of your own keeps it for the same result.
 
 ## Network and remote access
 

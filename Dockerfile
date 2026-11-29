@@ -152,7 +152,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/status || exit 1
 
 ENTRYPOINT ["/usr/local/bin/coworker-container-entrypoint"]
-CMD ["node", "/app/packages/server/dist/cli.js"]
+# The runtime executes compiled output. Source maps make an uncaught error name
+# the TypeScript line it was compiled from, so a logged stack reads `src/*.ts`
+# instead of `dist/*.js`. A command that replaces this CMD keeps the option.
+CMD ["node", "--enable-source-maps", "/app/packages/server/dist/cli.js"]
 
 # Optional release target. Build it with:
 #   docker build --target with-embedder -t coworker:with-embedder .

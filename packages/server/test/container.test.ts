@@ -44,7 +44,9 @@ describe('Container image & compose definitions', () => {
     expect(dockerfile).toContain('pnpm install --frozen-lockfile')
     expect(dockerfile).toContain('pnpm run browser:install --with-deps chromium')
     expect(dockerfile).toContain('pnpm run build')
-    expect(dockerfile).toContain('CMD ["node", "/app/packages/server/dist/cli.js"]')
+    expect(dockerfile).toContain(
+      'CMD ["node", "--enable-source-maps", "/app/packages/server/dist/cli.js"]',
+    )
     expect(dockerfile).toContain('FROM base AS lite-offline')
     expect(dockerfile).toContain('MEMORY_DEFAULT_BACKEND=file')
     expect(dockerfile).not.toContain('CMD ["uv", "run", "coworker"]')
