@@ -378,6 +378,29 @@ describe('LocalSentenceTransformerEmbedder', () => {
     expect(statuses).toEqual(['starting', 'unavailable'])
   })
 
+  it('shares the interpreter lookup, behind an override of its own', async () => {
+    // The interpreter is reported before it is started, so a path that cannot
+    // start still shows which one was chosen.
+    const chosenWith = async (env: NodeJS.ProcessEnv): Promise<string | undefined> => {
+      const commands: string[] = []
+      const embedder = new LocalSentenceTransformerEmbedder({
+        env,
+        onStatus: (status) => {
+          if (status.state === 'starting') commands.push(status.command)
+        },
+      })
+      await embedder.embed('anything')
+      return commands[0]
+    }
+    expect(await chosenWith({ COWORKER_PYTHON: '/shared/python' })).toBe('/shared/python')
+    expect(
+      await chosenWith({
+        COWORKER_PYTHON: '/shared/python',
+        COWORKER_EMBED_PYTHON: '/embed/python',
+      }),
+    ).toBe('/embed/python')
+  })
+
   it('keeps lexical ranking for stores that never use vectors', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-lexical-'))
     dirs.push(dir)

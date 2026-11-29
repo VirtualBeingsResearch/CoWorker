@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr, withLocale } from '@coworker/i18n'
@@ -75,6 +76,7 @@ function makeTools(
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   while (runners.length > 0) runners.pop()?.killAll()
   while (dirs.length > 0) {
     const dir = dirs.pop()
@@ -384,6 +386,70 @@ describe('execute_code working directory (T3)', () => {
       executeCode.execute({ language: 'node', code: 'console.log(1)', cwd: 'nowhere' }),
     ).rejects.toThrow(tr('tool_result.code.missing_cwd', { path: 'nowhere' }))
   })
+})
+
+describe('execute_code Python interpreter (T3)', () => {
+  // Whether an interpreter the runner finds on this machine really starts.
+  const hasPython =
+    spawnSync(new CodeJobRunner({ pythonCwd: os.tmpdir() }).python, ['--version'], {
+      stdio: 'ignore',
+      timeout: 10_000,
+    }).status === 0
+
+  it('resolves the interpreter from COWORKER_PYTHON, then the venv of the runner root', () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'coworker-code-python-'))
+    dirs.push(workspace)
+    const venvPython = path.join(
+      workspace,
+      '.venv',
+      process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python',
+    )
+    mkdirSync(path.dirname(venvPython), { recursive: true })
+    writeFileSync(venvPython, '')
+
+    expect(makeRunner({ pythonCwd: workspace }).python).toBe(venvPython)
+    vi.stubEnv('COWORKER_PYTHON', '/custom/python')
+    expect(makeRunner({ pythonCwd: workspace }).python).toBe('/custom/python')
+  })
+
+  it('starts Python jobs with the resolved interpreter', async () => {
+    const missing = path.join(os.tmpdir(), 'definitely-missing-python', 'python')
+    vi.stubEnv('COWORKER_PYTHON', missing)
+    const { executeCode } = makeTools(makeRunner())
+    const out = await executeCode.execute({ language: 'python', code: 'print(1)' })
+    expect(isError(out)).toBe(true)
+    expect((JSON.parse(text(out)) as { stderr: string }).stderr).toContain(
+      `spawn ${missing} ENOENT`,
+    )
+  })
+
+  it.skipIf(!hasPython)('runs Python jobs with the interpreter it resolved', async () => {
+    const { executeCode } = makeTools(makeRunner({ pythonCwd: os.tmpdir() }), {
+      cwd: os.tmpdir(),
+    })
+    const snap = JSON.parse(
+      text(await executeCode.execute({ language: 'python', code: 'print(6 * 7)' })),
+    ) as { status: string; exit_code: number; stdout: string }
+    expect(snap).toMatchObject({ status: 'done', exit_code: 0 })
+    expect(snap.stdout.trim()).toBe('42')
+  })
+
+  it.skipIf(!hasPython)(
+    'names the resolved interpreter in the notice for a running job',
+    async () => {
+      const runner = makeRunner({ pythonCwd: os.tmpdir() })
+      const { executeCode } = makeTools(runner, { cwd: os.tmpdir(), quickWaitMs: 300 })
+      const started = text(
+        await executeCode.execute({
+          language: 'python',
+          code: "import time; print('from python'); time.sleep(1.5)",
+        }),
+      )
+      const id = jobId(started)
+      expect(started).toContain(`python=${runner.python}`)
+      expect((await runner.whenDone(id))?.stdout.trim()).toBe('from python')
+    },
+  )
 })
 
 describe('code tools keep their schema contract (T3)', () => {

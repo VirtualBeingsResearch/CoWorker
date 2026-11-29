@@ -145,6 +145,7 @@ as codes.
 | `MEMORY__MEM0_LLM_THINKING` | `false` | Thinking toggle for the mem0 extraction LLM; injects the matching parameter for known thinking models (extraction is a structured JSON task, so thinking is off by default to avoid burning tokens). Hot-applied, no restart needed |
 | `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | Embedding model used by mem0; switching directly while data exists leaves old vectors mismatched with the new model |
 | `MEMORY__EMBEDDER` | `local` for the mem0 backend, otherwise `noop` | How memories are embedded: `local` (reuses the sentence-transformers model bundled with the container memory stack; needs the Python runtime), `openai_compat` (an embedding API configured through `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL`), or `noop` (no vectors). Without an embedding model, retrieval falls back to lexical ranking and keeps every ranked hit up to the result limit |
+| `COWORKER_EMBED_PYTHON` | Unset (follows `COWORKER_PYTHON`) | Optional override of the interpreter used only by `MEMORY__EMBEDDER=local`; takes precedence over `COWORKER_PYTHON`, and that interpreter needs sentence-transformers installed |
 
 ### Agent
 
@@ -165,6 +166,7 @@ as codes.
 | `AGENT__TICK` | `true` | Whether autonomous ticks run when no external message is present |
 | `AGENT__PASSIVE_MODE` | `false` | Enable Passive mode. On first startup and restart, the main loop remains at rest and retains startup notices silently until the next real wakeup; idle timeouts do not wake it |
 | `AGENT__CODE_HARD_TIMEOUT` | `300` | Hard timeout in seconds for the code execution tool |
+| `COWORKER_PYTHON` | Unset (auto-detected) | Python interpreter shared by `execute_code` Python jobs and local embeddings. When unset, Coworker tries the project `.venv` under the workspace root (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere), then the container image's `/opt/venv/bin/python`, and finally `python` (Windows) or `python3` from the `PATH` |
 | `AGENT__IMAGE_MAX_DIMENSION` | `960` | Maximum image dimension in pixels before sending it to a model; larger images are scaled proportionally |
 | `AGENT__MESSAGE_TIME_PREFIX` | `true` | Whether to prefix user messages sent to the model with local time |
 | `AGENT__BUBBLE_THINKING` | `true` | Whether to enable parallel Bubble thinking |

@@ -645,7 +645,10 @@ export async function createRuntimeFromConfig(
     typeof effAgent['code_hard_timeout'] === 'number' && effAgent['code_hard_timeout'] >= 1
       ? effAgent['code_hard_timeout']
       : config.agent.codeHardTimeout
-  const codeRunner = new CodeJobRunner({ hardTimeoutMs: codeHardTimeoutSec * 1000 })
+  const codeRunner = new CodeJobRunner({
+    hardTimeoutMs: codeHardTimeoutSec * 1000,
+    pythonCwd: workspaceRoot,
+  })
   const bubbleMaxConcurrent =
     typeof effAgent['bubble_max_concurrent'] === 'number' && effAgent['bubble_max_concurrent'] >= 1
       ? effAgent['bubble_max_concurrent']

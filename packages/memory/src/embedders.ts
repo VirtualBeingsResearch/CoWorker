@@ -1,8 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import path from 'node:path'
 
 import type { Embedder } from './interfaces.js'
+import { resolvePython } from './python.js'
 
 /**
  * Fallback embedder for Desktop/Lite mode when no embedding API or local model
@@ -94,7 +93,7 @@ export type LocalEmbedderStatus =
 export interface LocalSentenceTransformerOptions {
   /** Hugging Face model id. Keep it identical to the one existing vectors were built with. */
   model?: string
-  /** Python interpreter override; otherwise COWORKER_EMBED_PYTHON, the project venv, or PATH. */
+  /** Python interpreter override; otherwise `COWORKER_EMBED_PYTHON`, then the shared lookup. */
   python?: string
   cwd?: string
   env?: NodeJS.ProcessEnv
@@ -150,12 +149,6 @@ interface PendingRequest {
   resolve: (vectors: Array<number[] | null>) => void
   reject: (err: Error) => void
   timer: ReturnType<typeof setTimeout>
-}
-
-function findProjectPython(cwd: string, platform: NodeJS.Platform): string | null {
-  const venv = platform === 'win32' ? ['.venv/Scripts/python.exe'] : ['.venv/bin/python']
-  const candidates = [...venv.map((rel) => path.join(cwd, rel)), '/opt/venv/bin/python']
-  return candidates.find((candidate) => existsSync(candidate)) ?? null
 }
 
 /**
@@ -233,14 +226,13 @@ export class LocalSentenceTransformerEmbedder implements Embedder {
     }
   }
 
+  /** `COWORKER_EMBED_PYTHON` overrides the interpreter for embeddings only. */
   private resolveInterpreter(): string {
-    const env = this.options.env ?? process.env
-    const explicit = this.options.python ?? env['COWORKER_EMBED_PYTHON']?.trim()
-    if (explicit) return explicit
-    const cwd = this.options.cwd ?? process.cwd()
-    const projectPython = findProjectPython(cwd, process.platform)
-    if (projectPython) return projectPython
-    return process.platform === 'win32' ? 'python' : 'python3'
+    return resolvePython({
+      explicit: this.options.python ?? (this.options.env ?? process.env)['COWORKER_EMBED_PYTHON'],
+      env: this.options.env,
+      cwd: this.options.cwd,
+    })
   }
 
   private ensureStarted(): Promise<boolean> {

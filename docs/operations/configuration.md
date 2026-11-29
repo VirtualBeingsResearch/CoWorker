@@ -128,6 +128,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `MEMORY__MEM0_LLM_THINKING` | `false` | mem0 抽取 LLM 的 thinking 开关；对已知思考模型注入对应参数（抽取是结构化 JSON 任务，默认关闭避免思考占用 token）。修改后热生效，无需重启 |
 | `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | mem0 使用的嵌入模型；已有数据时直接切换会让旧向量与新模型不匹配 |
 | `MEMORY__EMBEDDER` | mem0 后端为 `local`，其余为 `noop` | 嵌入方式：`local`（复用容器记忆栈打包的 sentence-transformers 模型，需要 Python 运行时）、`openai_compat`（通过 `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL` 调用嵌入 API）或 `noop`（不产生向量）。没有嵌入模型时检索退化为词法排序，并保留排序内的全部结果直到条数上限 |
+| `COWORKER_EMBED_PYTHON` | 空（跟随 `COWORKER_PYTHON`） | 可选，仅覆盖 `MEMORY__EMBEDDER=local` 使用的 Python 解释器，优先于 `COWORKER_PYTHON`；该解释器需安装 sentence-transformers |
 
 ### Agent
 
@@ -148,6 +149,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `AGENT__TICK` | `true` | 是否启用无外部消息时的自主 tick |
 | `AGENT__PASSIVE_MODE` | `false` | 是否启用 Passive 模式；启用后首次启动和重启都保持休息，启动通知静默保留到下一次真实唤醒，不再按空闲超时自唤醒 |
 | `AGENT__CODE_HARD_TIMEOUT` | `300` | 代码执行工具硬超时秒数 |
+| `COWORKER_PYTHON` | 空（自动查找） | `execute_code` 的 Python 任务与本地嵌入共用的 Python 解释器路径。留空时依次查找工作区根目录下的项目 `.venv`（Windows 为 `.venv\Scripts\python.exe`，其他平台为 `.venv/bin/python`）、容器镜像的 `/opt/venv/bin/python`，最后回退到 `PATH` 上的 `python`（Windows）或 `python3` |
 | `AGENT__IMAGE_MAX_DIMENSION` | `960` | 图片发送给模型前的最大长边像素，超出则等比缩放 |
 | `AGENT__MESSAGE_TIME_PREFIX` | `true` | 是否给发往模型的用户消息添加本地时间前缀 |
 | `AGENT__BUBBLE_THINKING` | `true` | 是否启用泡泡并行思考 |

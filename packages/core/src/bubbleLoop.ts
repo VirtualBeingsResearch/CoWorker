@@ -369,7 +369,7 @@ export class BubbleMiniLoop {
       }
     }
 
-    const jobRunner = new CodeJobRunner()
+    const jobRunner = new CodeJobRunner({ pythonCwd: this.workspaceRoot })
     this.jobRunner = jobRunner
     const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
     const bubbleVisionTools = this.tools.get('visual_analyze')

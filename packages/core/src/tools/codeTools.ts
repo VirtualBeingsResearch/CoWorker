@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
+import { resolvePython } from '@coworker/memory'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { PAGE_CHAR_LIMIT, PAGE_CHAR_MAX, paginateText } from './paginate.js'
 import type { Tool } from './registry.js'
@@ -39,6 +40,11 @@ interface InternalJob {
 
 export interface CodeJobRunnerOptions {
   hardTimeoutMs?: number
+  /**
+   * Project root whose virtual environment provides the Python interpreter, as
+   * in `resolvePython`; the working directory when omitted.
+   */
+  pythonCwd?: string
   /** How long a finished job stays queryable (Python keeps them for 30 minutes). */
   jobTtlMs?: number
   /** How often finished jobs are swept for expiry. */
@@ -104,15 +110,22 @@ export class CodeJobRunner {
   private _hardTimeoutMs: number
   private readonly jobTtlMs: number
   private readonly cleanupIntervalMs: number
+  private readonly pythonCwd: string | undefined
 
   constructor(options: CodeJobRunnerOptions = {}) {
     this._hardTimeoutMs = nonNegativeInt(options.hardTimeoutMs, 300_000)
     this.jobTtlMs = nonNegativeInt(options.jobTtlMs, 1_800_000)
     this.cleanupIntervalMs = Math.max(1, nonNegativeInt(options.cleanupIntervalMs, 60_000))
+    this.pythonCwd = options.pythonCwd
   }
 
   get hardTimeoutMs(): number {
     return this._hardTimeoutMs
+  }
+
+  /** Interpreter Python jobs run with, chosen as in `resolvePython`. */
+  get python(): string {
+    return resolvePython({ cwd: this.pythonCwd })
   }
 
   setHardTimeoutMs(ms: number): void {
@@ -143,9 +156,7 @@ export class CodeJobRunner {
         detached: process.platform !== 'win32',
       })
     } else if (options.language === 'python') {
-      const py =
-        process.env['PYTHON_EXECUTABLE'] || (process.platform === 'win32' ? 'python' : 'python3')
-      proc = spawn(py, ['-c', options.code], {
+      proc = spawn(this.python, ['-c', options.code], {
         cwd: options.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
@@ -340,13 +351,9 @@ export interface CodeToolsOptions {
   quickWaitMs?: number
 }
 
-function environmentTag(language: CodeLanguage): string {
+function environmentTag(language: CodeLanguage, python: string): string {
   if (language === 'node') return `node=${process.execPath}`
-  if (language === 'python') {
-    const py =
-      process.env['PYTHON_EXECUTABLE'] || (process.platform === 'win32' ? 'python' : 'python3')
-    return `python=${py}`
-  }
+  if (language === 'python') return `python=${python}`
   const shell =
     process.platform === 'win32'
       ? process.env['COMSPEC'] || 'cmd.exe'
@@ -485,7 +492,7 @@ export function createCodeTools(
           id,
           timeout: effectiveTimeout,
           cwd,
-          environment: environmentTag(language),
+          environment: environmentTag(language, runner.python),
         }
         if (inbox) announceCompletion(id, limit, currentLocale())
         return inbox
