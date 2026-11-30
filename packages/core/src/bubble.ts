@@ -12,16 +12,25 @@ import { cleanupIncompleteToolCalls, type MemoryTreeNode, type PinnedItem } from
 
 const log = getLogger('core.bubble')
 
-export type BubbleRunStatus = 'running' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted'
+export type BubbleRunStatus =
+  'running' | 'waiting' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted'
 
 const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
   'running',
+  'waiting',
   'done',
   'error',
   'cancelled',
   'timeout',
   'interrupted',
 ])
+
+/**
+ * Why a bubble stopped with `status='timeout'`: the cycle budget, its
+ * wall-clock deadline, or its cumulative input-token budget. Empty on bubbles
+ * that did not stop through one of those paths.
+ */
+export type BubbleStopReason = '' | 'cycle_limit' | 'wall_clock' | 'max_input_tokens'
 
 /** Version of the on-disk bubble snapshot written by `BubbleStore.saveSnapshot`. */
 export const BUBBLE_SNAPSHOT_VERSION = 1
@@ -38,7 +47,7 @@ export interface BubbleTokenUsage {
 }
 
 /** Live step a bubble is on, so the parent and the admin UI can show progress. */
-export type BubbleActivity = 'idle' | 'thinking' | 'summarizing' | `tool:${string}`
+export type BubbleActivity = 'idle' | 'thinking' | 'summarizing' | 'waiting' | `tool:${string}`
 
 export function emptyBubbleTokenUsage(): BubbleTokenUsage {
   return { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 }
@@ -62,6 +71,14 @@ export interface BubbleSnapshotRecord {
   model: string
   thinking: boolean
   status: BubbleRunStatus
+  /** Wall-clock hard limit for one run, in seconds; `null` when unlimited. */
+  timeout_seconds: number | null
+  /** Explicit thinking effort of this bubble; `null` inherits the parent. */
+  thinking_effort: string | null
+  /** Cumulative input-token soft limit; `null` when unlimited. */
+  max_input_tokens: number | null
+  /** Reason recorded when `status` became `timeout`. */
+  stop_reason: BubbleStopReason
   mode: string
   fresh_start: boolean
   max_cycles: number
@@ -108,6 +125,23 @@ function snapshotDate(value: unknown): Date | null {
   if (typeof value !== 'string' || !value.trim()) return null
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** Positive finite seconds/milliseconds from a snapshot, `null` for anything else. */
+function snapshotPositiveNumber(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+function snapshotPositiveInteger(value: unknown): number | null {
+  const n = Number(value)
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
+function snapshotStopReason(value: unknown): BubbleStopReason {
+  return value === 'cycle_limit' || value === 'wall_clock' || value === 'max_input_tokens'
+    ? value
+    : ''
 }
 
 function snapshotStringArray(value: unknown): string[] {
@@ -180,6 +214,10 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     model: bubble.model,
     thinking: bubble.thinking,
     status: bubble.status,
+    timeout_seconds: bubble.timeout_seconds,
+    thinking_effort: bubble.thinking_effort,
+    max_input_tokens: bubble.max_input_tokens,
+    stop_reason: bubble.stop_reason,
     mode: bubble.mode,
     fresh_start: bubble.fresh_start,
     max_cycles: bubble.max_cycles,
@@ -232,10 +270,14 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
     provider: snapshotString(rec['provider']),
     model: snapshotString(rec['model']),
     thinking: snapshotBoolean(rec['thinking'], true),
+    timeoutSeconds: snapshotPositiveNumber(rec['timeout_seconds']),
+    thinkingEffort: snapshotString(rec['thinking_effort']).trim() || null,
+    maxInputTokens: snapshotPositiveInteger(rec['max_input_tokens']),
     mode: snapshotString(rec['mode']),
     createdAt: snapshotDate(rec['created_at']) ?? new Date(),
   })
   bubble.status = status as BubbleRunStatus
+  bubble.stop_reason = snapshotStopReason(rec['stop_reason'])
   bubble.initial_max_cycles = Math.max(1, snapshotInteger(rec['initial_max_cycles'], maxCycles))
   bubble.cycles_used = snapshotInteger(rec['cycles_used'], 0)
   bubble.fresh_start = snapshotBoolean(rec['fresh_start'], false)
@@ -296,6 +338,14 @@ export class Bubble {
   model: string
   /** Whether the bubble was created with extended thinking enabled. */
   thinking: boolean
+  /** Explicit thinking-effort level, or `null` to inherit the parent brain. */
+  thinking_effort: string | null = null
+  /** Wall-clock hard limit for one run in seconds, or `null` for no limit. */
+  timeout_seconds: number | null = null
+  /** Cumulative input-token soft limit, or `null` for no limit. */
+  max_input_tokens: number | null = null
+  /** Why a `timeout` run stopped; empty for other terminal states. */
+  stop_reason: BubbleStopReason = ''
   status: BubbleRunStatus = 'running'
   /** Status the last `resume()` restarted from, for an accurate resume notice. */
   previous_status: BubbleRunStatus | null = null
@@ -351,6 +401,8 @@ export class Bubble {
   last_resumed_at: Date | null = null
   pinned_items: PinnedItem[] = []
   readonly inbox: BubbleInboxItem[] = []
+  /** Waiters woken synchronously when `enqueueInbox` adds an item. */
+  private readonly inboxWaiters = new Set<() => void>()
   controller: AbortController
   promise: Promise<void> | null = null
   brain: Brain | null = null
@@ -363,6 +415,9 @@ export class Bubble {
     provider?: string
     model?: string
     thinking?: boolean
+    thinkingEffort?: string | null
+    timeoutSeconds?: number | null
+    maxInputTokens?: number | null
     mode?: string
     createdAt?: Date
   }) {
@@ -375,6 +430,19 @@ export class Bubble {
     this.provider = options.provider ?? ''
     this.model = options.model ?? ''
     this.thinking = options.thinking ?? true
+    this.thinking_effort = options.thinkingEffort?.trim() || null
+    this.timeout_seconds =
+      typeof options.timeoutSeconds === 'number' &&
+      Number.isFinite(options.timeoutSeconds) &&
+      options.timeoutSeconds > 0
+        ? options.timeoutSeconds
+        : null
+    this.max_input_tokens =
+      typeof options.maxInputTokens === 'number' &&
+      Number.isInteger(options.maxInputTokens) &&
+      options.maxInputTokens > 0
+        ? options.maxInputTokens
+        : null
     this.mode = options.mode ?? ''
     this.created_at = options.createdAt ?? new Date()
     this.controller = new AbortController()
@@ -383,7 +451,9 @@ export class Bubble {
   /**
    * A finished bubble, including one the process restart interrupted. An
    * interrupted bubble is inactive and waits for the main thread to resume or
-   * ignore it, exactly like the other completed states.
+   * ignore it, exactly like the other completed states. A `waiting` bubble is
+   * deliberately not terminal: it stays in `store.active`, keeps participant
+   * routing and `bubble_send` working, and only pauses cycle consumption.
    */
   isTerminal(): boolean {
     return (
@@ -420,6 +490,56 @@ export class Bubble {
     if (activity !== 'idle') {
       this.last_activity = activity
     }
+  }
+
+  /**
+   * Adds one inbox item and wakes any `waitForInbox` waiter synchronously, so a
+   * `waiting` bubble resumes without polling. Every producer must use this
+   * method instead of pushing into `inbox` directly.
+   */
+  enqueueInbox(item: BubbleInboxItem): void {
+    this.inbox.push(item)
+    for (const wake of [...this.inboxWaiters]) {
+      wake()
+    }
+  }
+
+  /**
+   * Resolves as soon as the inbox has an item, the timeout elapses, or the
+   * signal aborts. An item already queued before the call resolves
+   * immediately. The returned promise never rejects.
+   */
+  waitForInbox(
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<'message' | 'timeout' | 'aborted'> {
+    if (this.inbox.length > 0) return Promise.resolve('message')
+    if (signal?.aborted) return Promise.resolve('aborted')
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = (outcome: 'message' | 'timeout' | 'aborted'): void => {
+        if (settled) return
+        settled = true
+        this.inboxWaiters.delete(onMessage)
+        signal?.removeEventListener('abort', onAbort)
+        if (timer) {
+          clearTimeout(timer)
+          timer = null
+        }
+        resolve(outcome)
+      }
+      const onMessage = (): void => {
+        if (this.inbox.length > 0) finish('message')
+      }
+      const onAbort = (): void => finish('aborted')
+      this.inboxWaiters.add(onMessage)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        timer = setTimeout(() => finish('timeout'), Math.max(1, Math.trunc(timeoutMs)))
+        timer.unref?.()
+      }
+    })
   }
 }
 
@@ -553,6 +673,9 @@ export class BubbleStore {
     provider?: string
     model?: string
     thinking?: boolean
+    thinkingEffort?: string | null
+    timeoutSeconds?: number | null
+    maxInputTokens?: number | null
     mode?: string
   }): Bubble | string {
     if (this.active.size >= this._maxConcurrent) {
@@ -577,6 +700,9 @@ export class BubbleStore {
       provider: options.provider,
       model: options.model,
       thinking: options.thinking,
+      thinkingEffort: options.thinkingEffort,
+      timeoutSeconds: options.timeoutSeconds,
+      maxInputTokens: options.maxInputTokens,
       mode: options.mode,
       createdAt: now,
     })
@@ -694,8 +820,9 @@ export class BubbleStore {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
       const rec = raw as Record<string, unknown>
       if (rec['version'] !== BUBBLE_SNAPSHOT_VERSION) continue
-      // Running snapshots are live state and only start-up recovery may change them.
-      if (rec['status'] === 'running') continue
+      // Running and waiting snapshots are live state; only start-up recovery
+      // may turn them into `interrupted`, so pruning must not remove them.
+      if (rec['status'] === 'running' || rec['status'] === 'waiting') continue
       finished.push({
         file,
         createdAt: snapshotString(rec['created_at']),
@@ -722,16 +849,17 @@ export class BubbleStore {
   }
 
   /**
-   * Marks snapshots left `running` by a previous process as `interrupted`,
-   * removes dangling `assistant[tool_calls]` chains, writes them back and adds
-   * them to history. Returns the interrupted bubbles for the start-up notice.
+   * Marks snapshots left `running` or waiting for input by a previous process
+   * as `interrupted`, removes dangling `assistant[tool_calls]` chains, writes
+   * them back and adds them to history. Returns the interrupted bubbles for the
+   * start-up notice.
    */
   recoverInterruptedOnStartup(now = new Date()): Bubble[] {
     if (!this._stateDir) return []
     const recovered: Bubble[] = []
     for (const file of this.listSnapshotFiles()) {
       const bubble = this.loadSnapshotFile(file)
-      if (!bubble || bubble.status !== 'running') continue
+      if (!bubble || (bubble.status !== 'running' && bubble.status !== 'waiting')) continue
       bubble.status = 'interrupted'
       bubble.setActivity('idle')
       if (!bubble.finished_at) bubble.finished_at = now
@@ -848,6 +976,7 @@ export class BubbleStore {
     bubble.previous_status = bubble.status
     bubble.status = 'running'
     bubble.error = ''
+    bubble.stop_reason = ''
     bubble.finished_at = null
     bubble.max_cycles = nextMaxCycles
     bubble.resume_count += 1
@@ -896,7 +1025,7 @@ export function createBubbleMessageRouter(store: BubbleStore): InboundIntercepto
     }
     const bubble = store.findActiveForMessage(event.participant_id, event.conversation_id)
     if (!bubble) return false
-    bubble.inbox.push({ kind: 'inbound_event', event })
+    bubble.enqueueInbox({ kind: 'inbound_event', event })
     log.info(
       `Routed inbound message from ${event.participant_id}` +
         `${event.conversation_id ? `/${event.conversation_id}` : ''} directly to bubble ${bubble.id}`,

@@ -87,6 +87,10 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     provider: bubble.provider,
     model: bubble.model,
     thinking: bubble.thinking,
+    thinking_effort: bubble.thinking_effort,
+    timeout_seconds: bubble.timeout_seconds,
+    max_input_tokens: bubble.max_input_tokens,
+    stop_reason: bubble.stop_reason,
     cycles_used: bubble.cycles_used,
     max_cycles: bubble.max_cycles,
     participant_id: bubble.participant_id,
@@ -120,8 +124,9 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
     last_activity: bubble.last_activity,
+    stop_reason: bubble.stop_reason,
     content:
-      bubble.status === 'running'
+      bubble.status === 'running' || bubble.status === 'waiting'
         ? tr('api.admin.detail_log_pending')
         : tr('api.admin.detail_log_unavailable'),
     ts: bubble.created_at.toISOString(),

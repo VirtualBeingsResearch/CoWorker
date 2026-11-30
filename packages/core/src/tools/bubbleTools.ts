@@ -2,7 +2,7 @@ import type { MemoryRecord, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
-import type { Brain } from '../brain.js'
+import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
 import type { Bubble, BubbleStore } from '../bubble.js'
 import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleHandoff.js'
 import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
@@ -17,6 +17,203 @@ import type { SystemPromptBuilder } from '../systemPrompt.js'
 import type { UsageStatsStore } from '../usageStats.js'
 import type { BrowserSessionStore } from './browserTools.js'
 import type { Tool, ToolRegistry } from './registry.js'
+
+const BUBBLE_WAIT_DEFAULT_SECONDS = 60
+const BUBBLE_WAIT_MAX_SECONDS = 600
+const BUBBLE_SPAWN_WAIT_DEFAULT_SECONDS = 60
+const BUBBLE_SPAWN_WAIT_MAX_SECONDS = 600
+const BUBBLE_WAIT_PREVIEW_CHARS = 300
+
+type BubbleWaitMode = 'all' | 'any'
+type BubbleWaitOutcome = 'completed' | 'timeout' | 'aborted'
+
+/** Positive seconds clamped to a sane 1..max range; invalid input uses the default. */
+function waitSeconds(value: unknown, fallback: number, max: number): number {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  return Math.min(Math.max(n, 1), max)
+}
+
+function previewText(text: string, max = BUBBLE_WAIT_PREVIEW_CHARS): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= max) return trimmed
+  return `${trimmed.slice(0, max)}...`
+}
+
+function waitSatisfied(bubbles: Bubble[], mode: BubbleWaitMode): boolean {
+  return mode === 'any' ? bubbles.some((b) => b.isTerminal()) : bubbles.every((b) => b.isTerminal())
+}
+
+/**
+ * Event-driven wait for one or more bubbles. It listens to each bubble's
+ * `promise` (resolved by its run loop), the caller's abort signal and one
+ * timeout timer; it never polls status.
+ */
+function waitForBubbles(
+  bubbles: Bubble[],
+  mode: BubbleWaitMode,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<BubbleWaitOutcome> {
+  if (waitSatisfied(bubbles, mode)) return Promise.resolve('completed')
+  if (signal?.aborted) return Promise.resolve('aborted')
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const finish = (outcome: BubbleWaitOutcome): void => {
+      if (settled) return
+      settled = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      signal?.removeEventListener('abort', onAbort)
+      resolve(outcome)
+    }
+    const check = (): void => {
+      if (waitSatisfied(bubbles, mode)) finish('completed')
+    }
+    const onAbort = (): void => finish('aborted')
+    for (const bubble of bubbles) {
+      const pending = bubble.promise
+      if (pending) void pending.then(check, check)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    timer = setTimeout(
+      () => finish(waitSatisfied(bubbles, mode) ? 'completed' : 'timeout'),
+      Math.max(1, Math.round(timeoutMs)),
+    )
+    timer.unref?.()
+  })
+}
+
+/** Localized convergence report shared by `bubble_wait` and spawn waits. */
+function describeBubbleWait(
+  bubbles: Bubble[],
+  mode: BubbleWaitMode,
+  outcome: BubbleWaitOutcome,
+  elapsedMs: number,
+): string {
+  const resultLabel =
+    outcome === 'completed'
+      ? tr('tool_result.bubble.wait_result_completed')
+      : outcome === 'timeout'
+        ? tr('tool_result.bubble.wait_result_timeout')
+        : tr('tool_result.bubble.wait_result_aborted')
+  const lines = [
+    tr('tool_result.bubble.wait_header', {
+      mode,
+      result: resultLabel,
+      seconds: (elapsedMs / 1000).toFixed(1),
+    }),
+  ]
+  for (const bubble of bubbles) {
+    lines.push(
+      tr('tool_result.bubble.wait_item', {
+        id: bubble.id,
+        status: bubble.status,
+        used: bubble.cycles_used,
+        max: bubble.max_cycles,
+        seconds: bubble.elapsedSeconds().toFixed(1),
+        input: bubble.token_usage.input_tokens,
+        output: bubble.token_usage.output_tokens,
+        cached: bubble.token_usage.cached_tokens,
+      }),
+    )
+    if (bubble.result.trim()) {
+      lines.push(
+        tr('tool_result.bubble.wait_conclusion', {
+          result: previewText(bubble.result),
+        }),
+      )
+    }
+    if (bubble.error.trim()) {
+      lines.push(
+        tr('tool_result.bubble.wait_error', {
+          error: previewText(bubble.error),
+        }),
+      )
+    }
+    if (!bubble.result.trim() && !bubble.error.trim()) {
+      lines.push(tr('tool_result.bubble.wait_no_result'))
+    }
+  }
+  if (outcome === 'timeout') {
+    const running = bubbles.filter((bubble) => !bubble.isTerminal()).map((bubble) => bubble.id)
+    if (running.length > 0) {
+      lines.push(tr('tool_result.bubble.wait_still_running', { ids: running.join(', ') }))
+    }
+  }
+  if (outcome === 'aborted') {
+    lines.push(tr('tool_result.bubble.wait_aborted_note'))
+  }
+  return lines.join('\n')
+}
+
+/** Short status/conclusion note appended when `bubble_spawn(wait=true)` returns. */
+function spawnWaitSuffix(
+  bubble: Bubble,
+  outcome: BubbleWaitOutcome,
+  requestedSeconds: number,
+): string {
+  if (outcome === 'timeout') {
+    return `\n\n${tr('tool_result.bubble.spawn_wait_timeout', {
+      id: bubble.id,
+      seconds: requestedSeconds,
+    })}`
+  }
+  if (outcome === 'aborted') {
+    return `\n\n${tr('tool_result.bubble.spawn_wait_aborted', { id: bubble.id })}`
+  }
+  let text = `\n\n${tr('tool_result.bubble.spawn_wait_completed', {
+    id: bubble.id,
+    status: bubble.status,
+    used: bubble.cycles_used,
+    max: bubble.max_cycles,
+    seconds: bubble.elapsedSeconds().toFixed(1),
+    result: previewText(bubble.result) || tr('tool_result.bubble.wait_no_result'),
+  })}`
+  if (bubble.error.trim()) {
+    text += tr('tool_result.bubble.spawn_wait_error', {
+      error: previewText(bubble.error),
+    })
+  }
+  return text
+}
+
+function parseSpawnTimeoutSeconds(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(tr('tool_result.bubble.timeout_seconds_invalid'))
+  }
+  return n
+}
+
+function parseMaxInputTokens(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null
+  const n = Number(value)
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(tr('tool_result.bubble.max_input_tokens_invalid'))
+  }
+  return n
+}
+
+function parseThinkingEffort(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return null
+  const normalized = normalizeThinkingEffort(raw)
+  if (!normalized) {
+    throw new Error(
+      tr('tool_result.bubble.thinking_effort_invalid', {
+        value: raw,
+        levels: THINKING_EFFORT_LEVELS.join(', '),
+      }),
+    )
+  }
+  return normalized
+}
 
 export interface BubbleToolsOptions {
   store: BubbleStore
@@ -116,8 +313,9 @@ export function startBubbleMiniLoop(
 }
 
 /**
- * 6 Python-aligned Bubble orchestration tools:
- * `bubble_spawn`, `bubble_check`, `bubble_send`, `bubble_cancel`, `bubble_list`, `bubble_done`.
+ * Python-aligned Bubble orchestration tools: `bubble_spawn`, `bubble_check`,
+ * `bubble_send`, `bubble_cancel`, `bubble_list`, `bubble_done`, plus the
+ * `bubble_wait` convergence primitive main-line `bubble_wait_input` tool.
  */
 export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
   const {
@@ -236,7 +434,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     definition: {
       name: 'bubble_spawn',
       description:
-        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则续跑已完成、超时、出错或重启中断的泡泡，并恢复其完整上下文；默认继承短期记忆快照（fresh_start=true 则全新开始仅保留 pinned）。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id。',
+        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则续跑已完成、超时、出错或重启中断的泡泡，并恢复其完整上下文；默认继承短期记忆快照（fresh_start=true 则全新开始仅保留 pinned）。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id；可设置 wall-clock 超时、思考档位与累计输入 token 预算，并可用 wait=true 同步等待本次结果。',
       parameters: {
         type: 'object',
         properties: {
@@ -285,14 +483,49 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             type: 'string',
             description: '泡泡创建时使用的模型；留空继承主线程。',
           },
+          timeout_seconds: {
+            type: 'number',
+            description:
+              '本次运行的 wall-clock 硬超时秒数；正数有效。到期会中断在途调用并以 timeout 收尾和摘要。',
+          },
+          thinking_effort: {
+            type: 'string',
+            enum: [...THINKING_EFFORT_LEVELS],
+            description:
+              '思考档位（none/auto/minimal/low/medium/high/xhigh/max）；未传时沿用 thinking 的原有行为，续跑时从快照恢复。',
+          },
+          max_input_tokens: {
+            type: 'integer',
+            description:
+              '泡泡生命周期内累计 input_tokens 的软上限；正整数有效。触达后停止新循环并以 timeout 收尾和摘要。',
+          },
+          wait: {
+            type: 'boolean',
+            description:
+              '是否同步等待本次新建或续跑的泡泡结束（默认 false）；超时仍在运行时返回运行中提示，泡泡之后仍会异步合并。',
+            default: false,
+          },
+          wait_timeout_seconds: {
+            type: 'number',
+            description: 'wait=true 时的最长等待秒数，默认 60，上限 600。',
+          },
         },
         required: [],
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       const bubbleId = typeof args['bubble_id'] === 'string' ? args['bubble_id'].trim() : ''
       const goal = typeof args['goal'] === 'string' ? args['goal'] : ''
       const rawMaxCycles = args['max_cycles']
+      const spawnTimeoutSeconds = parseSpawnTimeoutSeconds(args['timeout_seconds'])
+      const spawnMaxInputTokens = parseMaxInputTokens(args['max_input_tokens'])
+      const spawnThinkingEffort = parseThinkingEffort(args['thinking_effort'])
+      const waitForResult = args['wait'] === true
+      const waitTimeoutSeconds = waitSeconds(
+        args['wait_timeout_seconds'],
+        BUBBLE_SPAWN_WAIT_DEFAULT_SECONDS,
+        BUBBLE_SPAWN_WAIT_MAX_SECONDS,
+      )
 
       if (bubbleId) {
         const parsedCycles = rawMaxCycles === undefined ? 10 : Number(rawMaxCycles)
@@ -308,6 +541,14 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         })
         if (typeof resumed === 'string') {
           throw new Error(resumed)
+        }
+        // A resumed run starts from the persisted budgets unless this call
+        // overrides them, and the snapshot records the effective values.
+        if (spawnTimeoutSeconds !== null) resumed.timeout_seconds = spawnTimeoutSeconds
+        if (spawnMaxInputTokens !== null) resumed.max_input_tokens = spawnMaxInputTokens
+        if (spawnThinkingEffort !== null) {
+          resumed.thinking_effort = spawnThinkingEffort
+          resumed.thinking = spawnThinkingEffort !== 'none'
         }
         try {
           // A bubble restored from disk has no live Brain. Rebuild it from the
@@ -329,11 +570,14 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
               provider,
               model,
               thinking: resumed.thinking,
+              thinkingEffort: resumed.thinking_effort,
             })
-            store.saveSnapshot(resumed)
+          } else if (spawnThinkingEffort !== null) {
+            resumed.brain.updateModelConfig({ thinking_effort: resumed.thinking_effort })
           }
+          store.saveSnapshot(resumed)
           if (goal.trim()) {
-            resumed.inbox.push({
+            resumed.enqueueInbox({
               kind: 'bubble_message',
               sender_id: tr('tool_result.bubble.sender_main'),
               message: goal.trim(),
@@ -369,7 +613,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
         const added = resumed.max_cycles - prevMax
         const instruction = goal.trim() ? tr('tool_result.bubble.resume_instruction') : ''
-        return tr('tool_result.bubble.resumed', {
+        const resumedMessage = tr('tool_result.bubble.resumed', {
           id: resumed.id,
           count: resumed.resume_count,
           before: prevMax,
@@ -377,6 +621,14 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           added,
           instruction,
         })
+        if (!waitForResult) return resumedMessage
+        const outcome = await waitForBubbles(
+          [resumed],
+          'all',
+          waitTimeoutSeconds * 1000,
+          ctx.signal,
+        )
+        return resumedMessage + spawnWaitSuffix(resumed, outcome, waitTimeoutSeconds)
       }
 
       if (!goal.trim()) {
@@ -395,7 +647,12 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         typeof options.defaultThinking === 'function'
           ? options.defaultThinking()
           : (options.defaultThinking ?? true)
-      const thinking = typeof args['thinking'] === 'boolean' ? args['thinking'] : defaultThinking
+      const thinking =
+        spawnThinkingEffort !== null
+          ? spawnThinkingEffort !== 'none'
+          : typeof args['thinking'] === 'boolean'
+            ? args['thinking']
+            : defaultThinking
       const maxCycles = Math.max(
         1,
         Math.min(
@@ -452,6 +709,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         provider: resolved.provider,
         model: resolved.model,
         thinking,
+        thinkingEffort: spawnThinkingEffort,
+        timeoutSeconds: spawnTimeoutSeconds,
+        maxInputTokens: spawnMaxInputTokens,
       })
       if (typeof created === 'string') {
         throw new Error(created)
@@ -495,6 +755,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         provider: bubble.provider,
         model: bubble.model,
         thinking,
+        thinkingEffort: spawnThinkingEffort,
       })
       // Capture the participant/palace/brain configuration at creation time so
       // a crash before the first cycle still resumes with the same context.
@@ -553,7 +814,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
       }
 
-      return tr('tool_result.bubble.created', {
+      const createdMessage = tr('tool_result.bubble.created', {
         id: bubble.id,
         goal,
         cycles: maxCycles,
@@ -563,6 +824,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         model: modelDesc,
         communication: communicationDesc,
       })
+      if (!waitForResult) return createdMessage
+      const outcome = await waitForBubbles([bubble], 'all', waitTimeoutSeconds * 1000, ctx.signal)
+      return createdMessage + spawnWaitSuffix(bubble, outcome, waitTimeoutSeconds)
     },
   }
 
@@ -626,6 +890,27 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }),
       )
       lines.push(tr('tool_result.bubble.check_activity', { activity: bubble.activity }))
+      if (bubble.timeout_seconds !== null) {
+        lines.push(
+          tr('tool_result.bubble.check_timeout_budget', { seconds: bubble.timeout_seconds }),
+        )
+      }
+      if (bubble.max_input_tokens !== null) {
+        lines.push(
+          tr('tool_result.bubble.check_input_budget', {
+            input: bubble.token_usage.input_tokens,
+            max: bubble.max_input_tokens,
+          }),
+        )
+      }
+      if (bubble.thinking_effort) {
+        lines.push(
+          tr('tool_result.bubble.check_thinking_effort', { effort: bubble.thinking_effort }),
+        )
+      }
+      if (bubble.stop_reason) {
+        lines.push(tr('tool_result.bubble.check_stop_reason', { reason: bubble.stop_reason }))
+      }
       if (bubble.checkpoint_count > 0) {
         lines.push(tr('tool_result.bubble.check_checkpoints', { count: bubble.checkpoint_count }))
       }
@@ -688,7 +973,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       if (bubble.isTerminal()) {
         throw new Error(tr('tool_result.bubble.terminal', { id: target, status: bubble.status }))
       }
-      bubble.inbox.push({
+      bubble.enqueueInbox({
         kind: 'bubble_message',
         sender_id: tr('tool_result.bubble.sender_main'),
         message,
@@ -771,6 +1056,87 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     },
   }
 
+  const bubbleWaitTool: Tool = {
+    definition: {
+      name: 'bubble_wait',
+      description:
+        '事件驱动地等待一个或多个泡泡结束，而不是反复轮询。mode=all 等待全部进入终态，mode=any 在至少一个进入终态时返回；超时会返回仍在运行的泡泡及各自状态、轮次、耗时和 token 用量。',
+      parameters: {
+        type: 'object',
+        properties: {
+          bubble_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            description: '要等待的泡泡 ID 列表（至少一个）。',
+          },
+          mode: {
+            type: 'string',
+            enum: ['all', 'any'],
+            default: 'all',
+            description: 'all 等待全部结束；any 在任意一个结束后返回。',
+          },
+          timeout_seconds: {
+            type: 'number',
+            description: '最长等待秒数，默认 60，上限 600。',
+            default: 60,
+          },
+        },
+        required: ['bubble_ids'],
+      },
+    },
+    async execute(args, ctx) {
+      const rawIds = Array.isArray(args['bubble_ids']) ? args['bubble_ids'] : []
+      const ids = [...new Set(rawIds.map((id) => String(id ?? '').trim()).filter(Boolean))]
+      if (ids.length === 0) {
+        throw new Error(tr('tool_result.bubble.wait_empty'))
+      }
+      const bubbles: Bubble[] = []
+      for (const id of ids) {
+        const bubble = store.get(id)
+        if (!bubble) {
+          throw new Error(tr('tool_result.bubble.missing', { id }))
+        }
+        bubbles.push(bubble)
+      }
+      const mode: BubbleWaitMode = args['mode'] === 'any' ? 'any' : 'all'
+      const timeoutSeconds = waitSeconds(
+        args['timeout_seconds'],
+        BUBBLE_WAIT_DEFAULT_SECONDS,
+        BUBBLE_WAIT_MAX_SECONDS,
+      )
+      const startedAt = Date.now()
+      const outcome = await waitForBubbles(bubbles, mode, timeoutSeconds * 1000, ctx.signal)
+      return describeBubbleWait(bubbles, mode, outcome, Date.now() - startedAt)
+    },
+  }
+
+  const bubbleWaitInputTool: Tool = {
+    definition: {
+      name: 'bubble_wait_input',
+      description:
+        '泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时。等待期间不消耗轮次；超时后自动恢复运行。',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: {
+            type: 'string',
+            description: '等待原因，用于日志与唤醒提示。',
+          },
+          timeout_seconds: {
+            type: 'number',
+            description:
+              '最长等待秒数，默认 300，上限 3600。若存在 wall-clock 预算，会自动取两者较小值。',
+          },
+        },
+        required: [],
+      },
+    },
+    async execute() {
+      throw new Error(tr('tool_result.bubble.wait_input_wrong_context'))
+    },
+  }
+
   const bubbleDoneTool: Tool = {
     definition: {
       name: 'bubble_done',
@@ -796,6 +1162,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     bubbleSendTool,
     bubbleCancelTool,
     bubbleListTool,
+    bubbleWaitTool,
+    bubbleWaitInputTool,
     bubbleDoneTool,
   ]
 }

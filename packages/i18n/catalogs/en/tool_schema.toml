@@ -19,6 +19,8 @@ bubble_check = "Inspect a bubble's status and conclusion."
 bubble_send = "Send a message to the main thread or another bubble."
 bubble_cancel = "Cancel a bubble."
 bubble_list = "List current bubbles and their states."
+bubble_wait = "Wait for bubbles to finish without polling. mode=all waits for every bubble to reach a terminal state; mode=any returns when at least one does. A timeout reports the still-running bubbles with their status, cycles, elapsed time, and token usage."
+bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message or bubble_send) or the wait times out. It resumes automatically afterwards."
 bubble_done = "Submit an interim or final conclusion from the current bubble."
 execute_code = "Run code in an isolated subprocess, either synchronously or in the background."
 get_code_result = "Read the state and output of a background code job."
@@ -107,6 +109,20 @@ conversation_id = "Optional conversation ID; with participant_id, routing and re
 thinking = "Whether to enable extended thinking; defaults to true and may be false for quick tool or aggregation work."
 provider = "Model provider for the bubble; leave empty to inherit the main thread."
 model = "Model for the bubble; leave empty to inherit the main thread."
+timeout_seconds = "Wall-clock hard limit for this run in seconds; positive values only. On expiry the in-flight call is interrupted and the bubble ends as timeout with a summary."
+thinking_effort = "Thinking-effort level (none/auto/minimal/low/medium/high/xhigh/max). When omitted, thinking keeps its existing behavior; resumes restore it from the snapshot."
+max_input_tokens = "Soft limit for cumulative input_tokens over the bubble lifetime; positive integer only. Reaching it stops new cycles and ends as timeout with a summary."
+wait = "Whether to wait synchronously for this new or resumed bubble to finish; defaults to false. A timed-out wait reports that it is still running and it keeps merging asynchronously."
+wait_timeout_seconds = "Longest wait for wait=true in seconds; defaults to 60 and is capped at 600."
+
+[tool_schema.parameter.bubble_wait]
+bubble_ids = "Bubble IDs to wait for; at least one."
+mode = "all waits for every bubble to finish; any returns as soon as one finishes."
+timeout_seconds = "Longest wait in seconds; defaults to 60 and is capped at 600."
+
+[tool_schema.parameter.bubble_wait_input]
+reason = "Why the bubble is waiting, for logs and the wake notice."
+timeout_seconds = "Longest wait in seconds; defaults to 300 and is capped at 3600. A wall-clock budget shortens it automatically."
 
 [tool_schema.parameter.bubble_check]
 bubble_id = "Bubble ID."

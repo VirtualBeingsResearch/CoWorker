@@ -2363,10 +2363,10 @@ export function createAdminRouter(options: {
     }
 
     let items = [...byId.values()].sort((a, b) => {
-      // Running bubbles first, then bubbles a restart left interrupted; both
-      // need the operator's attention before ordinary finished history.
+      // Running and waiting bubbles first, then bubbles a restart left
+      // interrupted; all need the operator's attention before finished history.
       const rank = (status: unknown): number =>
-        status === 'running' ? 2 : status === 'interrupted' ? 1 : 0
+        status === 'running' || status === 'waiting' ? 2 : status === 'interrupted' ? 1 : 0
       const aRun = rank(a['status'])
       const bRun = rank(b['status'])
       if (bRun !== aRun) return bRun - aRun

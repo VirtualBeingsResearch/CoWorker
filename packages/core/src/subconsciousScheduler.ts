@@ -34,6 +34,7 @@ export function subconsciousExtraIntercepts(): Record<string, string> {
     bubble_cancel: tr('subconscious.intercept_bubbles'),
     bubble_list: tr('subconscious.intercept_bubbles'),
     bubble_check: tr('subconscious.intercept_bubbles'),
+    bubble_wait: tr('subconscious.intercept_bubbles'),
     write_file: tr('subconscious.intercept_write'),
     execute_code: tr('subconscious.intercept_code'),
     kill_code_job: tr('subconscious.intercept_jobs'),

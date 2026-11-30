@@ -4,7 +4,7 @@ import type { ContentBlock, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
-import type { Bubble, BubbleStore } from './bubble.js'
+import type { Bubble, BubbleStopReason, BubbleStore } from './bubble.js'
 import {
   createBubbleClientTool,
   createBubbleCommunicateTool,
@@ -39,6 +39,10 @@ const BUBBLE_COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 /** Inline character budget for one bubble tool result before it is folded. */
 export const DEFAULT_BUBBLE_TOOL_RESULT_FOLD_CHARS = 16_000
 
+/** Default and maximum wait of `bubble_wait_input`, in seconds. */
+const BUBBLE_WAIT_INPUT_DEFAULT_SECONDS = 300
+const BUBBLE_WAIT_INPUT_MAX_SECONDS = 3600
+
 /** Head of a folded tool result shown inline so the model can judge its value. */
 const BUBBLE_TOOL_RESULT_FOLD_PREVIEW_CHARS = 2_000
 
@@ -47,7 +51,13 @@ const BUBBLE_TOOL_RESULT_FOLD_PREVIEW_CHARS = 2_000
  * excluded so reading a folded result can never fold again, and the bubble
  * control tools are excluded because their text is the bubble's own report.
  */
-const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set(['read_file', 'bubble_done', 'bubble_send'])
+const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set([
+  'read_file',
+  'bubble_done',
+  'bubble_send',
+  'bubble_wait',
+  'bubble_wait_input',
+])
 
 /**
  * Short-term memory budget inherited by a bubble from the main thread or the
@@ -104,6 +114,9 @@ const BUBBLE_DEFAULT_INTERCEPTS = [
   'persona',
   'bubble_cancel',
   'bubble_spawn',
+  // Waiting on sibling bubbles is a parent-thread orchestration primitive; a
+  // bounded, scoped variant arrives with the nested bubble tree.
+  'bubble_wait',
 ] as const
 
 /**
@@ -144,7 +157,14 @@ export function buildMergeMessage(bubble: Bubble): string {
     cancelled: tr('bubble.status_cancelled'),
     interrupted: tr('bubble.status_interrupted'),
   }
-  const statusLabel = statusMap[bubble.status] ?? bubble.status
+  const timeoutLabel =
+    bubble.stop_reason === 'wall_clock'
+      ? tr('bubble.status_timeout_wall_clock')
+      : bubble.stop_reason === 'max_input_tokens'
+        ? tr('bubble.status_timeout_max_input_tokens')
+        : statusMap['timeout']
+  const statusLabel =
+    bubble.status === 'timeout' ? timeoutLabel : (statusMap[bubble.status] ?? bubble.status)
   const lines = [
     tr('bubble.merge_header', {
       id: bubble.id,
@@ -175,6 +195,16 @@ export function buildMergeMessage(bubble: Bubble): string {
     }),
   )
   lines.push(tr('bubble.merge_activity', { activity: bubble.last_activity }))
+  if (bubble.stop_reason === 'wall_clock') {
+    lines.push(tr('bubble.merge_timeout_wall_clock', { seconds: bubble.timeout_seconds ?? 0 }))
+  } else if (bubble.stop_reason === 'max_input_tokens') {
+    lines.push(
+      tr('bubble.merge_timeout_max_input_tokens', {
+        input: bubble.token_usage.input_tokens,
+        max: bubble.max_input_tokens ?? 0,
+      }),
+    )
+  }
   lines.push('---')
 
   const cycleSummaries: string[] = []
@@ -302,6 +332,11 @@ export class BubbleMiniLoop {
   private lastObservedInputTokens = 0
   /** Backoff after a failed inline compression, so a bad summary cannot spin. */
   private compressRetryAtMs = 0
+  /** Wall-clock deadline of the current run, or `null` without a budget. */
+  private wallClockDeadlineMs: number | null = null
+  private wallClockTimer: ReturnType<typeof setTimeout> | null = null
+  /** Set only by the wall-clock timer, so an abort is not reported as a cancel. */
+  private wallClockTimedOut = false
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -375,10 +410,17 @@ export class BubbleMiniLoop {
 
   async run(): Promise<void> {
     const bubble = this.bubble
+    this.startWallClockTimer()
     try {
       await this.runInner()
     } catch (err) {
-      if (bubble.controller.signal.aborted || bubble.status === 'cancelled') {
+      if (this.wallClockTimedOut) {
+        // A wall-clock expiry aborts the in-flight call, but it is a timeout,
+        // never a manual cancellation.
+        bubble.error = bubble.error || this.wallClockTimeoutMessage()
+        await this.autoSummarize(this.stm, 'wall_clock')
+        log.info(`Bubble ${bubble.id} hit its wall-clock timeout`)
+      } else if (bubble.controller.signal.aborted || bubble.status === 'cancelled') {
         bubble.status = 'cancelled'
         bubble.error = bubble.error || tr('bubble.cancelled')
         log.info(`Bubble ${bubble.id} cancelled`)
@@ -386,8 +428,11 @@ export class BubbleMiniLoop {
         bubble.status = 'error'
         bubble.error = err instanceof Error ? err.message : String(err)
         log.error(`Bubble ${bubble.id} failed`, err)
+        // Keep the original error and rescue whatever progress already exists.
+        await this.rescueAfterError()
       }
     } finally {
+      this.clearWallClockTimer()
       this.captureStmState()
       bubble.setActivity('idle')
       if (bubble.isTerminal() && !bubble.finished_at) {
@@ -410,6 +455,59 @@ export class BubbleMiniLoop {
       }
       await this.autoMerge()
     }
+  }
+
+  private wallClockTimeoutMessage(): string {
+    return tr('bubble.wall_clock_timeout', { seconds: this.bubble.timeout_seconds ?? 0 })
+  }
+
+  /**
+   * Arms the wall-clock hard limit for one run. Expiry aborts the in-flight
+   * model or tool call; the run settles as `timeout` (never `cancelled`) and
+   * gets a best-effort summary on an independent signal.
+   */
+  private startWallClockTimer(): void {
+    const seconds = this.bubble.timeout_seconds
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return
+    const timeoutMs = Math.max(1, Math.round(seconds * 1000))
+    this.wallClockDeadlineMs = Date.now() + timeoutMs
+    this.wallClockTimer = setTimeout(() => {
+      this.wallClockTimer = null
+      if (this.bubble.isTerminal()) return
+      this.wallClockTimedOut = true
+      this.bubble.error = this.wallClockTimeoutMessage()
+      try {
+        this.bubble.controller.abort(new Error(this.bubble.error))
+      } catch {
+        // An already-aborted controller is fine.
+      }
+    }, timeoutMs)
+    this.wallClockTimer.unref?.()
+  }
+
+  private clearWallClockTimer(): void {
+    if (this.wallClockTimer) {
+      clearTimeout(this.wallClockTimer)
+      this.wallClockTimer = null
+    }
+  }
+
+  /** Milliseconds left before the run's wall-clock deadline, or `null`. */
+  private wallClockRemainingMs(): number | null {
+    if (this.wallClockDeadlineMs === null) return null
+    return Math.max(0, this.wallClockDeadlineMs - Date.now())
+  }
+
+  /** Whether the bubble's cumulative input tokens have reached its soft limit. */
+  private maxInputBudgetReached(): boolean {
+    const max = this.bubble.max_input_tokens
+    return (
+      this.bubble.cycles_used > 0 &&
+      typeof max === 'number' &&
+      Number.isFinite(max) &&
+      max > 0 &&
+      this.bubble.token_usage.input_tokens >= max
+    )
   }
 
   private async runInner(): Promise<void> {
@@ -600,11 +698,20 @@ export class BubbleMiniLoop {
       bubble.setActivity('idle')
       await this.store.waitWhilePaused(bubble.controller.signal)
       if (bubble.controller.signal.aborted || bubble.isTerminal()) {
-        if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
+        if (this.wallClockTimedOut && !bubble.isTerminal()) {
+          await this.autoSummarize(stm, 'wall_clock')
+        } else if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
           bubble.status = 'cancelled'
           bubble.error = bubble.error || tr('bubble.cancelled')
           log.info(`Bubble ${bubble.id} cancelled`)
         }
+        break
+      }
+
+      // The soft input budget is checked before starting another request; the
+      // first cycle always runs so a bubble can make progress.
+      if (this.maxInputBudgetReached()) {
+        await this.autoSummarize(stm, 'max_input_tokens')
         break
       }
 
@@ -702,7 +809,10 @@ export class BubbleMiniLoop {
     if (!bubble.isTerminal() && cycle >= maxCycles) {
       // A pause holds the closing summary too; a bubble cancelled meanwhile is left as it is.
       await this.store.waitWhilePaused(bubble.controller.signal)
-      if (!bubble.isTerminal()) await this.autoSummarize(stm)
+      if (!bubble.isTerminal()) {
+        if (this.wallClockTimedOut) await this.autoSummarize(stm, 'wall_clock')
+        else await this.autoSummarize(stm, 'cycle_limit')
+      }
     }
   }
 
@@ -763,6 +873,11 @@ export class BubbleMiniLoop {
       }
     } catch (err) {
       if (bubble.controller.signal.aborted) {
+        if (this.wallClockTimedOut) {
+          // The hard timeout, not a manual cancellation, aborted this call;
+          // the loop settles as `timeout` at its next check.
+          return
+        }
         // A cancelled bubble leaves normally; the loop would otherwise turn a
         // last-cycle cancellation during compression into a timeout summary.
         bubble.status = 'cancelled'
@@ -869,6 +984,66 @@ export class BubbleMiniLoop {
     ilog.logMessageIn({ participant_id: 'system', content: warning, source: 'bubble' })
   }
 
+  /**
+   * Parks the bubble in `waiting` without spending a cycle. The call returns
+   * only when an inbox item arrives, the wait/wall-clock budget expires, or the
+   * bubble is cancelled. A wake restores `running` so the next cycle's
+   * `drainInbox` injects the new message.
+   */
+  private async handleWaitInput(
+    args: Record<string, unknown>,
+    ilog: InteractionLogger,
+  ): Promise<string> {
+    const bubble = this.bubble
+    const reason = typeof args['reason'] === 'string' ? args['reason'].trim() : ''
+    const rawSeconds = Number(args['timeout_seconds'])
+    const requestedMs =
+      Number.isFinite(rawSeconds) && rawSeconds > 0
+        ? Math.min(rawSeconds, BUBBLE_WAIT_INPUT_MAX_SECONDS) * 1000
+        : BUBBLE_WAIT_INPUT_DEFAULT_SECONDS * 1000
+    // A wall-clock budget bounds the wait as well; the hard timer still fires
+    // independently and aborts the wait at the exact deadline.
+    const wallRemaining = this.wallClockRemainingMs()
+    const timeoutMs =
+      wallRemaining === null ? requestedMs : Math.max(1, Math.min(requestedMs, wallRemaining))
+    const seconds = Number((timeoutMs / 1000).toFixed(timeoutMs < 1000 ? 2 : 1))
+
+    bubble.status = 'waiting'
+    bubble.setActivity('waiting')
+    this.store.saveSnapshot(bubble)
+    const startedNotice = tr('bubble.wait_input_started', {
+      reason: reason || tr('bubble.wait_input_no_reason'),
+      seconds,
+    })
+    ilog.logMessageIn({ participant_id: 'system', content: startedNotice, source: 'bubble' })
+    log.info(`Bubble ${bubble.id} is waiting for input (up to ${seconds}s)`)
+
+    const outcome = await bubble.waitForInbox(timeoutMs, bubble.controller.signal)
+
+    if (this.wallClockTimedOut) {
+      bubble.error = bubble.error || this.wallClockTimeoutMessage()
+      await this.autoSummarize(this.stm, 'wall_clock')
+      return tr('bubble.wait_input_wall_clock')
+    }
+    if (bubble.isTerminal()) {
+      return tr('bubble.wait_input_cancelled')
+    }
+
+    bubble.status = 'running'
+    bubble.setActivity('idle')
+    this.store.saveSnapshot(bubble)
+    if (outcome === 'message') {
+      log.info(`Bubble ${bubble.id} woke from waiting because new input arrived`)
+      return tr('bubble.wait_input_woken', {
+        reason: reason || tr('bubble.wait_input_no_reason'),
+      })
+    }
+    if (outcome === 'timeout') {
+      return tr('bubble.wait_input_timeout', { seconds })
+    }
+    return tr('bubble.wait_input_cancelled')
+  }
+
   private async executeTools(
     toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>,
     scopedTools: ToolRegistry,
@@ -878,6 +1053,14 @@ export class BubbleMiniLoop {
     const bubble = this.bubble
     scopedTools.prepareBatch(toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })))
     for (const tc of toolCalls) {
+      // A cancellation or wall-clock expiry that landed during the previous
+      // tool must not let a later call in the same batch run.
+      if (bubble.controller.signal.aborted || bubble.isTerminal()) {
+        if (this.wallClockTimedOut && !bubble.isTerminal()) {
+          await this.autoSummarize(this.stm, 'wall_clock')
+        }
+        break
+      }
       bubble.setActivity(`tool:${tc.name}`)
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
       let content: string
@@ -921,6 +1104,8 @@ export class BubbleMiniLoop {
           String(tc.arguments['target'] ?? ''),
           String(tc.arguments['message'] ?? ''),
         )
+      } else if (tc.name === 'bubble_wait_input') {
+        content = await this.handleWaitInput(tc.arguments, ilog)
       } else {
         // A pause holds the rest of the batch here. So does a cancellation, which
         // must not let a tool run once the bubble is cancelled.
@@ -1050,7 +1235,7 @@ export class BubbleMiniLoop {
     if (targetBubble.isTerminal()) {
       return tr('bubble.target_terminal', { target })
     }
-    targetBubble.inbox.push({
+    targetBubble.enqueueInbox({
       kind: 'bubble_message',
       sender_id: bubble.id,
       message: messageText,
@@ -1058,34 +1243,164 @@ export class BubbleMiniLoop {
     return tr('bubble.sent_bubble', { target })
   }
 
-  private async autoSummarize(stm: ShortTermMemory): Promise<void> {
+  /** Messages that describe the bubble's own work, for a closing summary. */
+  private summaryMessages(stm: ShortTermMemory): WireMessage[] {
     const bubble = this.bubble
-    bubble.status = 'timeout'
-    bubble.setActivity('summarizing')
     // Before compression only the bubble's own messages matter. Afterwards the
     // fork may be partly gone and the tree spine carries the rest, so summarize
     // the effective context the model actually saw.
-    const innerMsgs = bubble.stm_compressed
+    return bubble.stm_compressed
       ? stm.buildContext()
       : stm.all().slice(bubble.forked_context.length + 1)
+  }
+
+  /** An independent short-lived signal, so an aborted run signal cannot cut off a rescue. */
+  private createSummarySignal(timeoutMs: number): {
+    signal: AbortSignal
+    dispose: () => void
+  } {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      try {
+        controller.abort(new Error('summary timeout'))
+      } catch {
+        // already aborted
+      }
+    }, timeoutMs)
+    timer.unref?.()
+    return {
+      signal: controller.signal,
+      dispose: () => clearTimeout(timer),
+    }
+  }
+
+  private parseSummary(summary: string): string {
+    try {
+      const parsed = JSON.parse(summary) as Record<string, unknown>
+      return typeof parsed['summary'] === 'string' ? parsed['summary'] : summary
+    } catch {
+      return summary
+    }
+  }
+
+  /** Localized note that names the budget which ended the run. */
+  private timeoutReasonNote(
+    reason: BubbleStopReason,
+    inputAtStop = this.bubble.token_usage.input_tokens,
+  ): string {
+    const bubble = this.bubble
+    if (reason === 'wall_clock') {
+      return tr('bubble.summary_reason_wall_clock', {
+        seconds: bubble.timeout_seconds ?? 0,
+      })
+    }
+    if (reason === 'max_input_tokens') {
+      return tr('bubble.summary_reason_max_input_tokens', {
+        input: inputAtStop,
+        max: bubble.max_input_tokens ?? 0,
+      })
+    }
+    return ''
+  }
+
+  private async autoSummarize(
+    stm: ShortTermMemory | null,
+    reason: BubbleStopReason = 'cycle_limit',
+  ): Promise<void> {
+    const bubble = this.bubble
+    bubble.status = 'timeout'
+    bubble.stop_reason = reason
+    bubble.setActivity('summarizing')
+    // Capture the usage that triggered the budget before the summary call adds
+    // its own tokens, so the note names the effective stop point.
+    const reasonNote = this.timeoutReasonNote(reason)
+
+    if (stm) {
+      const innerMsgs = this.summaryMessages(stm)
+      const { signal, dispose } = this.createSummarySignal(30_000)
+      try {
+        const summary = await this.brain.summarize(innerMsgs, {
+          contextHint: tr('bubble.summary_hint', { goal: bubble.goal }),
+          // The run's own controller may already be aborted (wall-clock
+          // timeout); the summary gets a fresh signal with its own limit.
+          signal,
+        })
+        bubble.result = this.parseSummary(summary)
+      } catch (err) {
+        bubble.result = tr('bubble.summary_failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      } finally {
+        dispose()
+      }
+    } else {
+      bubble.result = tr('bubble.summary_failed', {
+        error: tr('bubble.summary_context_missing'),
+      })
+    }
+
+    if (reasonNote) {
+      bubble.result = bubble.result ? `${reasonNote}\n\n${bubble.result}` : reasonNote
+    }
+    bubble.setActivity('idle')
+    const detail =
+      reason === 'wall_clock'
+        ? `wall-clock timeout (${bubble.timeout_seconds ?? 0}s)`
+        : reason === 'max_input_tokens'
+          ? `input-token budget (${bubble.token_usage.input_tokens}/${bubble.max_input_tokens ?? 0})`
+          : `${bubble.max_cycles} cycles`
+    log.info(`Bubble ${bubble.id} timed out after ${detail}`)
+  }
+
+  /**
+   * Best-effort partial rescue after a non-cancellation error. The original
+   * `bubble.error` is never changed; an existing result is never overwritten.
+   * If the rescue summary fails too, committed `partial_results` are joined as
+   * the last resort so a later resume still has something to work from.
+   */
+  private async rescueAfterError(): Promise<void> {
+    const bubble = this.bubble
+    if (bubble.result) return
+    const stm = this.stm
+    if (!stm || bubble.cycles_used <= 0) {
+      this.fallbackToPartialResults()
+      return
+    }
+    const innerMsgs = this.summaryMessages(stm)
+    if (innerMsgs.length === 0) {
+      this.fallbackToPartialResults()
+      return
+    }
+
+    bubble.setActivity('summarizing')
+    const { signal, dispose } = this.createSummarySignal(15_000)
     try {
       const summary = await this.brain.summarize(innerMsgs, {
         contextHint: tr('bubble.summary_hint', { goal: bubble.goal }),
-        signal: bubble.controller.signal,
+        signal,
       })
-      try {
-        const parsed = JSON.parse(summary) as Record<string, unknown>
-        bubble.result = typeof parsed['summary'] === 'string' ? parsed['summary'] : summary
-      } catch {
-        bubble.result = summary
-      }
+      bubble.result = this.parseSummary(summary)
+      log.info(`Bubble ${bubble.id} rescued partial progress as a result after an error`)
     } catch (err) {
-      bubble.result = tr('bubble.summary_failed', {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      log.warn(
+        `Bubble ${bubble.id} rescue summary failed; falling back to partial results: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      )
+      this.fallbackToPartialResults()
+    } finally {
+      dispose()
+      bubble.setActivity('idle')
     }
-    bubble.setActivity('idle')
-    log.info(`Bubble ${bubble.id} timed out after ${bubble.max_cycles} cycles`)
+  }
+
+  private fallbackToPartialResults(): void {
+    const bubble = this.bubble
+    if (bubble.result || bubble.partial_results.length === 0) return
+    bubble.result = bubble.partial_results.join('\n\n')
+    log.info(
+      `Bubble ${bubble.id} rescued ${bubble.partial_results.length} partial result(s) after an error`,
+    )
   }
 
   private async persistLog(): Promise<void> {

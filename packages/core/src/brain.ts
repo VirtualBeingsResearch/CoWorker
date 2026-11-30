@@ -1007,6 +1007,33 @@ export function createLLMProvider(spec: {
   })
 }
 
+/**
+ * Thinking-effort levels the runtime understands. Providers map them to their
+ * native controls (and may ignore unsupported levels); `none` turns thinking
+ * off and `auto` leaves the provider's default in place.
+ */
+export const THINKING_EFFORT_LEVELS = [
+  'none',
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+export type ThinkingEffortLevel = (typeof THINKING_EFFORT_LEVELS)[number]
+
+/** Normalizes a user-supplied effort level, or returns `null` when invalid. */
+export function normalizeThinkingEffort(value: unknown): ThinkingEffortLevel | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return (THINKING_EFFORT_LEVELS as readonly string[]).includes(normalized)
+    ? (normalized as ThinkingEffortLevel)
+    : null
+}
+
 export interface ModelConfigSnapshot {
   provider: string
   model: string
@@ -1556,7 +1583,14 @@ export class Brain implements MemoryFactExtractor {
     return [...this.providers.values()]
   }
 
-  cloneForBubble(options: { provider?: string; model?: string; thinking?: boolean } = {}): Brain {
+  cloneForBubble(
+    options: {
+      provider?: string
+      model?: string
+      thinking?: boolean
+      thinkingEffort?: string | null
+    } = {},
+  ): Brain {
     const chosenProvider = options.provider?.trim() || this.activeProvider
     const providerObj = this.providers.get(chosenProvider)
     const chosenModel =
@@ -1573,8 +1607,16 @@ export class Brain implements MemoryFactExtractor {
       clone.registerProvider(p)
     }
     clone.setMaxTokens(this.maxTokens)
+    // `thinking: false` stays the coarse override. Otherwise an explicit,
+    // valid effort (including a snapshot-restored one) wins; omitting it, or
+    // passing null, keeps the parent's configured effort as before.
+    const explicitEffort =
+      options.thinkingEffort !== undefined && options.thinkingEffort !== null
+        ? normalizeThinkingEffort(options.thinkingEffort)
+        : null
+    const effort = options.thinking === false ? 'none' : (explicitEffort ?? this.thinkingEffort)
     clone.updateModelConfig({
-      thinking_effort: options.thinking === false ? 'none' : this.thinkingEffort,
+      thinking_effort: effort,
       summary: { ...this.summaryConfig },
       vision: { ...this.visionConfig },
     })

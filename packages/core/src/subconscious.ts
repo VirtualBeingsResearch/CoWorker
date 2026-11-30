@@ -170,7 +170,7 @@ export class BubbleManager {
       status:
         sb.status === 'done'
           ? 'completed'
-          : sb.status === 'running'
+          : sb.status === 'running' || sb.status === 'waiting'
             ? 'running'
             : sb.status === 'cancelled'
               ? 'cancelled'

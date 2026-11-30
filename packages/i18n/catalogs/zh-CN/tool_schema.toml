@@ -19,6 +19,8 @@ bubble_check = "查看指定泡泡的状态和结论。"
 bubble_send = "向主线程或另一个泡泡发送消息。"
 bubble_cancel = "取消指定泡泡。"
 bubble_list = "列出当前泡泡及其状态。"
+bubble_wait = "事件驱动地等待一个或多个泡泡结束，而不是反复轮询。mode=all 等待全部进入终态；mode=any 在至少一个进入终态时返回。超时会返回仍在运行的泡泡及其状态、轮次、耗时和 token 用量。"
+bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时；之后自动恢复运行。"
 bubble_done = "提交当前泡泡的阶段或最终结论。"
 execute_code = "在隔离子进程中执行代码，可同步等待或后台运行。"
 get_code_result = "读取后台代码作业的状态与输出。"
@@ -107,6 +109,20 @@ conversation_id = "可选会话 ID；与 participant_id 一同绑定时，将转
 thinking = "是否启用扩展思考，默认 true；快速工具或汇总任务可设为 false。"
 provider = "泡泡使用的模型 provider；留空则继承主线程。"
 model = "泡泡使用的模型；留空则继承主线程。"
+timeout_seconds = "本次运行的 wall-clock 硬超时秒数；仅正数有效。到期会中断在途调用，并以 timeout 状态收尾和摘要。"
+thinking_effort = "思考档位（none/auto/minimal/low/medium/high/xhigh/max）。未传时沿用 thinking 的原有行为；续跑时从快照恢复。"
+max_input_tokens = "泡泡生命周期内累计 input_tokens 的软上限；仅正整数有效。触达后停止新循环，并以 timeout 状态收尾和摘要。"
+wait = "是否同步等待本次新建或续跑的泡泡结束，默认 false。超时仍在运行时返回运行中提示，泡泡之后仍会异步合并。"
+wait_timeout_seconds = "wait=true 时的最长等待秒数，默认 60，上限 600。"
+
+[tool_schema.parameter.bubble_wait]
+bubble_ids = "要等待的泡泡 ID 列表，至少一个。"
+mode = "all 等待全部泡泡结束；any 在任意一个结束后立即返回。"
+timeout_seconds = "最长等待秒数，默认 60，上限 600。"
+
+[tool_schema.parameter.bubble_wait_input]
+reason = "等待原因，用于日志与唤醒提示。"
+timeout_seconds = "最长等待秒数，默认 300，上限 3600；存在 wall-clock 预算时会自动取较小值。"
 
 [tool_schema.parameter.bubble_check]
 bubble_id = "泡泡 ID。"

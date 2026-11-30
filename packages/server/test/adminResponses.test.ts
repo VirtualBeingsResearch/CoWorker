@@ -188,6 +188,30 @@ describe('admin response shapes and status codes', () => {
       expect((await post(`/api/admin/bubbles/${running.id}/cancel`)).status).toBe(409)
     })
 
+    it('ranks waiting bubbles with running ones and cancels them like active bubbles', async () => {
+      const { app, post, bubbles, running } = await withBubbles()
+      const waiting = bubbles.store.create({
+        goal: 'waiting for input',
+        forkedContext: [],
+        maxCycles: 2,
+      })
+      if (typeof waiting === 'string') throw new Error(waiting)
+      waiting.status = 'waiting'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const ids = body.bubbles.map((bubble) => String(bubble['id']))
+      expect(ids.slice(0, 2)).toEqual(expect.arrayContaining([running.id, waiting.id]))
+      expect(body.bubbles.find((bubble) => bubble['id'] === waiting.id)?.['status']).toBe('waiting')
+
+      const cancelled = await post(`/api/admin/bubbles/${waiting.id}/cancel`)
+      expect(cancelled.status).toBe(200)
+      expect(((await cancelled.json()) as { status: string }).status).toBe('cancelled')
+    })
+
     it('exposes per-bubble token usage and live activity on the bubbles API', async () => {
       const { app, running } = await withBubbles()
       running.token_usage = {
