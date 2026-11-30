@@ -643,6 +643,32 @@ describe('@coworker/core', () => {
     usage.close()
   })
 
+  it('reports the lifetime average thinking seconds of a scope, most specific first', () => {
+    const usage = new UsageStatsStore(':memory:')
+    expect(usage.averageThinkingSeconds('bubble', 'mock', 'm1')).toBeNull()
+    const call = (scope: string, provider: string, model: string, durationMs: number) =>
+      usage.recordLlmCall({
+        scope,
+        provider,
+        model,
+        usage: { input_tokens: 10, output_tokens: 1 },
+        durationMs,
+      })
+    call('bubble', 'mock', 'm1', 4_000)
+    call('bubble', 'mock', 'm1', 8_000)
+    call('bubble', 'other', 'm1', 20_000)
+    call('main', 'mock', 'm1', 60_000)
+
+    // mock/m1 in the bubble scope: (4 + 8) / 2.
+    expect(usage.averageThinkingSeconds('bubble', 'mock', 'm1')).toBe(6)
+    // No timed sample for the provider: the model, then the whole scope.
+    expect(usage.averageThinkingSeconds('bubble', 'other', 'm1')).toBe(20)
+    expect(usage.averageThinkingSeconds('bubble', 'other', 'm9')).toBeCloseTo(32 / 3, 9)
+    // Another scope is never consulted.
+    expect(usage.averageThinkingSeconds('subconscious:x', 'mock', 'm1')).toBeNull()
+    usage.close()
+  })
+
   it('triggers automatic short-term compression, concurrency hints, and live passive_mode sleep updates', async () => {
     const memStore = new SqliteMemoryStore(':memory:')
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })

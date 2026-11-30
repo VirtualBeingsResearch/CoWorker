@@ -194,6 +194,7 @@ export interface BubbleSnapshotRecord {
   inner_messages: WireMessage[]
   pinned_items: PinnedItem[]
   owner_instructions: string[]
+  avg_cycle_ms: number | null
 }
 
 function snapshotString(value: unknown, fallback = ''): string {
@@ -624,6 +625,7 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     inner_messages: bubble.inner_messages,
     pinned_items: bubble.pinned_items,
     owner_instructions: [...bubble.owner_instructions],
+    avg_cycle_ms: bubble.avg_cycle_ms,
   }
 }
 
@@ -700,7 +702,24 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.inner_messages = snapshotMessages(rec['inner_messages'])
   bubble.pinned_items = snapshotPinnedItems(rec['pinned_items'])
   bubble.owner_instructions = snapshotStringArray(rec['owner_instructions'])
+  const avgCycleMs = rec['avg_cycle_ms']
+  bubble.avg_cycle_ms =
+    typeof avgCycleMs === 'number' && Number.isFinite(avgCycleMs) && avgCycleMs >= 0
+      ? avgCycleMs
+      : null
   return bubble
+}
+
+/** Live budget controls of a bubble whose loop is running. */
+export interface BubbleLoopControl {
+  /** Re-arms the wall-clock budget from now; `null` removes it. */
+  setWallClock(seconds: number | null): void
+  /** Applies a new cycle budget; returns the value actually applied. */
+  setMaxCycles(max: number): number
+  /** Seconds left before the wall-clock deadline, or `null` without a budget. */
+  remainingSeconds(): number | null
+  /** Seconds one cycle is currently estimated to take. */
+  estimatedCycleSeconds(): number
 }
 
 export type BubbleInboxItem =
@@ -851,6 +870,16 @@ export class Bubble {
    * after the bubble compresses its own memory.
    */
   owner_instructions: string[] = []
+  /**
+   * Smoothed duration of one working cycle (think plus tools, without waits),
+   * or `null` before the bubble has completed a cycle. The wall-clock
+   * reminders use it to tell how many cycles the remaining budget still allows.
+   */
+  avg_cycle_ms: number | null = null
+  /** Wall-clock reminders (0-2) already sent against the current budget window. */
+  wall_clock_reminders = 0
+  /** Set by the loop while it runs, so `bubble_control` can adjust live budgets. */
+  loop_control: BubbleLoopControl | null = null
   readonly inbox: BubbleInboxItem[] = []
   /** Waiters woken synchronously when `enqueueInbox` adds an item. */
   private readonly inboxWaiters = new Set<() => void>()

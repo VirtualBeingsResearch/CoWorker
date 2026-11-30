@@ -18,6 +18,7 @@ bubble_spawn = "创建泡泡，或续跑已完成、超时、出错及进程重�
 bubble_check = "查看指定泡泡的状态和结论。"
 bubble_send = "向主线程或另一个泡泡发送消息。"
 bubble_cancel = "取消指定泡泡。"
+bubble_control = "实时调整一个运行中或等待中的泡泡的时间与轮次预算；延长后，最后两轮的时间提醒会重新计算。"
 bubble_list = "列出当前泡泡及其状态。"
 bubble_wait = "事件驱动地等待一个或多个泡泡结束，而不是反复轮询。mode=all 等待全部进入终态；mode=any 在至少一个进入终态时返回。超时会返回仍在运行的泡泡及其状态、轮次、耗时和 token 用量。"
 bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时；之后自动恢复运行。"
@@ -186,6 +187,11 @@ message = "要发送的消息内容。"
 
 [tool_schema.parameter.bubble_cancel]
 bubble_id = "泡泡 ID。"
+
+[tool_schema.parameter.bubble_control]
+bubble_id = "泡泡 ID。"
+timeout_seconds = "从现在起重新设定 wall-clock 时间预算（秒）；0 表示取消。省略则不改动。"
+max_cycles = "新的轮次上限（含已用轮次），范围 1–50。省略则不改动。"
 
 [tool_schema.parameter.bubble_done]
 result = "本次结论；checkpoint=true 时为阶段结论，否则为最终完整结论。"

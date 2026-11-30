@@ -1139,6 +1139,29 @@ export class UsageStatsStore {
     return [...this.modelPrices]
   }
 
+  /**
+   * Lifetime average wall-clock seconds of one model call in `scope`: for
+   * `provider/model` when it has timed samples, else for `model`, else for the
+   * whole scope. `null` when nothing was timed.
+   */
+  averageThinkingSeconds(scope: string, provider: string, model: string): number | null {
+    const bucket = this.lifetimeByScope[normPart(scope, 'main')]
+    if (!bucket) return null
+    const average = (calls: number | undefined, seconds: number | undefined): number | null =>
+      calls !== undefined && seconds !== undefined && calls > 0 && seconds > 0
+        ? seconds / calls
+        : null
+    const modelKey = normPart(model, 'unknown')
+    const byProviderModel = bucket.by_provider_model[`${normPart(provider, 'unknown')}/${modelKey}`]
+    const byModel = bucket.by_model[modelKey]
+    return (
+      (byProviderModel &&
+        average(byProviderModel.thinking_calls, byProviderModel.thinking_seconds)) ??
+      (byModel && average(byModel.thinking_calls, byModel.thinking_seconds)) ??
+      average(bucket.thinking_calls, bucket.thinking_seconds)
+    )
+  }
+
   recordLlmCall(entry: {
     scope?: string
     provider: string

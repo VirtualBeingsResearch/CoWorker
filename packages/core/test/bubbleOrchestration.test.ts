@@ -712,14 +712,21 @@ describe('multi-dimensional budgets and error rescue', () => {
       maxInputTokens: 345,
     })
     if (typeof created === 'string') throw new Error(created)
+    created.avg_cycle_ms = 24_500
     const snapshot = JSON.parse(
+      readFileSync(path.join(stateDir, `${created.id}.state.json`), 'utf8'),
+    ) as Record<string, unknown>
+    writer.saveSnapshot(created)
+    const withTiming = JSON.parse(
       readFileSync(path.join(stateDir, `${created.id}.state.json`), 'utf8'),
     ) as Record<string, unknown>
     expect(snapshot).toMatchObject({
       thinking_effort: 'high',
       timeout_seconds: 12,
       max_input_tokens: 345,
+      avg_cycle_ms: null,
     })
+    expect(withTiming['avg_cycle_ms']).toBe(24_500)
     created.status = 'done'
     created.result = 'finished before restart'
     writer.markDone(created)
@@ -730,6 +737,9 @@ describe('multi-dimensional budgets and error rescue', () => {
     expect(hydrated.thinking_effort).toBe('high')
     expect(hydrated.timeout_seconds).toBe(12)
     expect(hydrated.max_input_tokens).toBe(345)
+    // The cycle estimate survives the restart, so the time reminders of a
+    // resumed run do not start from the default.
+    expect(hydrated.avg_cycle_ms).toBe(24_500)
 
     const harnessed = harness(root, brain, { store: reader })
     const output = await harnessed.registry.get('bubble_spawn')!.execute(
@@ -907,5 +917,268 @@ describe('prefix cache and locale regressions', () => {
     expect(zh.summary).toContain(zh.completed)
     expect(en.summary).not.toBe(zh.summary)
     expect(en.wrongContext).not.toBe(zh.wrongContext)
+  })
+})
+
+describe('wall-clock reminders and live budget control', () => {
+  const START_MS = 1_700_000_000_000
+
+  /** Runs a bubble on a clock the mock advances, so no test has to wait. */
+  function runTimedBubble(
+    bubble: ReturnType<typeof createBubble>,
+    brain: Brain,
+    harnessed: Harness,
+    now: () => number,
+  ): Promise<void> {
+    return new BubbleMiniLoop({
+      bubble,
+      brain,
+      toolRegistry: harnessed.registry,
+      systemPrompt: 'SYS',
+      bubbleStore: harnessed.store,
+      inboxWatcher: harnessed.inbox,
+      logsDir: harnessed.root,
+      clock: now,
+    }).run()
+  }
+
+  function tickTool(execute: () => Promise<string>): Tool {
+    return {
+      definition: {
+        name: 'tick',
+        description: 'Runs the test hook of the turn.',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+      execute,
+    }
+  }
+
+  /** The reminder each request newly received; earlier ones stay in its context. */
+  function remindersOf(requests: LLMCompleteRequest[]): string[] {
+    const soon = tr('bubble.wall_clock_warning_soon', { seconds: 60 })
+    const last = tr('bubble.wall_clock_warning_last', { seconds: 30 })
+    let seenSoon = false
+    let seenLast = false
+    return requests.map((request) => {
+      const text = request.messages.map((message) => String(message.content)).join('\n')
+      const hasSoon = text.includes(soon)
+      const hasLast = text.includes(last)
+      const injected = hasSoon && !seenSoon ? 'soon' : hasLast && !seenLast ? 'last' : ''
+      seenSoon ||= hasSoon
+      seenLast ||= hasLast
+      return injected
+    })
+  }
+
+  it('reminds once when two cycles are left and once when only the last one is', async () => {
+    const root = tempDir('wall-clock-reminders')
+    const clock = { now: START_MS }
+    const requests: LLMCompleteRequest[] = []
+    const brain = makeBrain((request) => {
+      if ((request.tools ?? []).length === 0) return reply('SUMMARY')
+      requests.push(request)
+      // Every think takes thirty seconds of the bubble's time.
+      clock.now += 30_000
+      return requests.length < 12
+        ? toolResponse(`p${requests.length}`, 'probe')
+        : done('finished in time')
+    })
+    const harnessed = harness(root, brain)
+    const bubble = createBubble(harnessed.store, brain, {
+      goal: 'work against the clock',
+      maxCycles: 12,
+      timeoutSeconds: 300,
+    })
+
+    await runTimedBubble(bubble, brain, harnessed, () => clock.now)
+
+    expect(bubble.status).toBe('done')
+    expect(bubble.avg_cycle_ms).toBe(30_000)
+    // Ten thirty-second cycles fit into 300 seconds: the ninth and the tenth
+    // request open the last two, and nothing repeats afterwards.
+    expect(remindersOf(requests)).toEqual(['', '', '', '', '', '', '', '', 'soon', 'last', '', ''])
+    expect(bubble.wall_clock_reminders).toBe(2)
+  })
+
+  it('plans the reminders again after bubble_control extends the time budget', async () => {
+    const root = tempDir('wall-clock-extend')
+    const clock = { now: START_MS }
+    const requests: LLMCompleteRequest[] = []
+    const brain = makeBrain((request) => {
+      if ((request.tools ?? []).length === 0) return reply('SUMMARY')
+      requests.push(request)
+      clock.now += 30_000
+      return requests.length < 12
+        ? toolResponse(`p${requests.length}`, 'tick')
+        : done('finished after the extension')
+    })
+    const harnessed = harness(root, brain)
+    const control = harnessed.registry.get('bubble_control')!
+    let bubbleId = ''
+    let controlResult = ''
+    harnessed.registry.register(
+      tickTool(async () => {
+        // The first reminder came with the ninth request; the budget doubles now.
+        if (requests.length === 9) {
+          controlResult = (await control.execute(
+            { bubble_id: bubbleId, timeout_seconds: 600 },
+            {},
+          )) as string
+        }
+        return 'tick'
+      }),
+    )
+    const bubble = createBubble(harnessed.store, brain, {
+      goal: 'get more time',
+      maxCycles: 12,
+      timeoutSeconds: 300,
+    })
+    bubbleId = bubble.id
+
+    await runTimedBubble(bubble, brain, harnessed, () => clock.now)
+
+    expect(bubble.status).toBe('done')
+    expect(bubble.timeout_seconds).toBe(600)
+    expect(controlResult).toBe(
+      tr('tool_result.bubble.control_applied', { id: bubble.id, timeout: '600', used: 9, max: 12 }),
+    )
+    expect(remindersOf(requests)).toEqual(['', '', '', '', '', '', '', '', 'soon', '', '', ''])
+    expect(bubble.wall_clock_reminders).toBe(0)
+  })
+
+  it('does not count an admin pause against the wall clock', async () => {
+    const root = tempDir('wall-clock-pause')
+    const clock = { now: START_MS }
+    let thinks = 0
+    const remaining: Array<number | null> = []
+    let checkAtThirdCycle = ''
+    const brain = makeBrain((request) => {
+      if ((request.tools ?? []).length === 0) return reply('SUMMARY')
+      thinks += 1
+      clock.now += 30_000
+      return thinks < 5 ? toolResponse(`p${thinks}`, 'tick') : done('resumed after the pause')
+    })
+    const harnessed = harness(root, brain)
+    let bubble: ReturnType<typeof createBubble> | null = null
+    harnessed.registry.register(
+      tickTool(async () => {
+        remaining.push(bubble!.loop_control!.remainingSeconds())
+        if (remaining.length === 2) {
+          // Ten minutes of maintenance begin right after this tool.
+          harnessed.store.setPaused(true)
+          setTimeout(() => {
+            clock.now += 600_000
+            harnessed.store.setPaused(false)
+          }, 20)
+        }
+        if (remaining.length === 3) {
+          checkAtThirdCycle = (await harnessed.registry
+            .get('bubble_check')!
+            .execute({ bubble_id: bubble!.id }, {})) as string
+        }
+        return 'tick'
+      }),
+    )
+    bubble = createBubble(harnessed.store, brain, {
+      goal: 'pause freezes the clock',
+      maxCycles: 5,
+      timeoutSeconds: 120,
+    })
+
+    await runTimedBubble(bubble, brain, harnessed, () => clock.now)
+
+    expect(bubble.status).toBe('done')
+    // 120 seconds: 90 left after the first cycle, 60 after the second, and
+    // still 30 after the third because the pause was not counted. The third
+    // cycle opened with 60 seconds left, which is the two-cycle reminder.
+    expect(remaining.slice(0, 3)).toEqual([90, 60, 30])
+    expect(bubble.avg_cycle_ms).toBe(30_000)
+    expect(checkAtThirdCycle).toContain(
+      tr('tool_result.bubble.check_timing', { remaining: 30, cycle: 30, reminders: 1 }),
+    )
+  })
+
+  it('keeps the last two cycles out of a bubble_wait_input wait', async () => {
+    const root = tempDir('wall-clock-wait')
+    const clock = { now: START_MS }
+    let thinks = 0
+    const waits: Array<Record<string, unknown>> = []
+    const brain = makeBrain((request) => {
+      if ((request.tools ?? []).length === 0) return reply('SUMMARY')
+      thinks += 1
+      clock.now += 30_000
+      // The second cycle knows the first one took thirty seconds.
+      if (thinks === 1) return toolResponse('p1', 'probe')
+      if (thinks === 2) {
+        return toolResponse('w1', 'bubble_wait_input', {
+          reason: 'need input',
+          timeout_seconds: 300,
+        })
+      }
+      return done('got the input')
+    })
+    const harnessed = harness(root, brain)
+    const unsubscribe = harnessed.store.subscribe((event) => {
+      if (event.kind === 'waiting') waits.push(event.detail ?? {})
+    })
+    cleanups.push(unsubscribe)
+    const bubble = createBubble(harnessed.store, brain, {
+      goal: 'wait without eating the last cycles',
+      maxCycles: 5,
+      timeoutSeconds: 180,
+    })
+    // The input arrives right after the wait started.
+    setTimeout(() => {
+      bubble.enqueueInbox({
+        kind: 'bubble_message',
+        sender_id: 'main thread',
+        message: 'here is the input',
+        owner: true,
+      })
+    }, 30)
+
+    await runTimedBubble(bubble, brain, harnessed, () => clock.now)
+
+    expect(bubble.status).toBe('done')
+    // 120 seconds are left and 60 are kept for the last two cycles.
+    expect(waits).toHaveLength(1)
+    expect(waits[0]!['timeout_seconds']).toBe(60)
+  })
+
+  it('validates bubble_control and applies it to a bubble that is not running', async () => {
+    const root = tempDir('wall-clock-control')
+    const brain = makeBrain(() => reply('ok'))
+    const harnessed = harness(root, brain)
+    const control = harnessed.registry.get('bubble_control')!
+    const finished = finishedBubble(harnessed.store, 'already done', 'done', 'result')
+    const idle = createBubble(harnessed.store, brain, { goal: 'not started yet' })
+
+    await expect(control.execute({ bubble_id: finished.id, max_cycles: 5 }, {})).rejects.toThrow(
+      tr('tool_result.bubble.control_terminal', { id: finished.id, status: 'done' }),
+    )
+    await expect(control.execute({ bubble_id: idle.id }, {})).rejects.toThrow(
+      tr('tool_result.bubble.control_no_change'),
+    )
+    await expect(control.execute({ bubble_id: idle.id, max_cycles: 99 }, {})).rejects.toThrow(
+      tr('tool_result.bubble.control_cycles_invalid', { max: 50 }),
+    )
+    await expect(control.execute({ bubble_id: idle.id, timeout_seconds: -1 }, {})).rejects.toThrow(
+      tr('tool_result.bubble.control_timeout_invalid'),
+    )
+
+    // Without a live loop the new budgets are stored for the run that follows.
+    const applied = await control.execute(
+      { bubble_id: idle.id, timeout_seconds: 0, max_cycles: 20 },
+      {},
+    )
+    expect(applied).toBe(
+      tr('tool_result.bubble.control_applied', {
+        id: idle.id,
+        timeout: tr('tool_result.bubble.control_no_timeout'),
+        used: 0,
+        max: 20,
+      }),
+    )
+    expect([idle.timeout_seconds, idle.max_cycles]).toEqual([null, 20])
   })
 })

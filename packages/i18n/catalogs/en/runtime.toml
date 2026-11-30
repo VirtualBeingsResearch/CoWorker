@@ -418,6 +418,7 @@ intercept_persona = "Person records are maintained by the main thread and cannot
 intercept_bubble_cancel = "A bubble does not manage other bubbles; focus on its own goal and tell the main thread if another one must stop."
 intercept_bubble_spawn = "A bubble cannot spawn another bubble yet. Finish the goal in this thread and describe any further split-up work in the conclusion for the main thread."
 intercept_bubble_wait = "A bubble does not orchestrate sibling bubbles; complete its own goal and let the parent wait for the results."
+intercept_bubble_control = "A bubble cannot change another bubble's budget; only the main line adjusts the time and cycles of a running bubble."
 intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the main thread to handle client capabilities with bubble_send(target='main', message=...)."
 intercept_bubble_promote = "A bubble cannot promote itself into a sprite; only the main line or a human caretaker may create, promote, archive, or authorize sprites."
 intercept_sprite_create = "A bubble cannot create a sprite; only the main line or a human caretaker may create, promote, archive, or authorize sprites."
@@ -429,6 +430,7 @@ sent_parent = "Message sent to parent bubble {{id}}."
 depth_limit_spawn = "This bubble is already at the maximum nesting depth of {{max}} and cannot spawn another bubble. Finish the goal in this thread and report the result to the parent."
 depth_limit_wait = "This bubble is already at the maximum nesting depth of {{max}} and cannot wait on other bubbles. Complete its own goal and report the result to the parent."
 depth_limit_cancel = "This bubble is already at the maximum nesting depth of {{max}} and cannot cancel other bubbles. Finish its own goal and let the parent handle cancellation."
+depth_limit_control = "This bubble is already at the maximum nesting depth of {{max}} and cannot change another bubble's budget. Finish its own goal and let the parent manage its children."
 nested_identity = '''
 - You are a nested bubble at depth {{depth}} of at most {{max_depth}}, spawned by parent {{parent}}. Your conclusion is delivered to that parent's inbox, not directly to the main thread; report anything the main line must see through the parent.
 '''
@@ -479,6 +481,8 @@ burst_warning = '''[system warning] This bubble is about to end.
 Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the parent automatically; do not duplicate it with bubble_send.
 Only call bubble_send(target='main', message=...) first for a separate matter that the parent must handle immediately and that does not belong in the conclusion.
 If bubble_done is not called this cycle, the system will summarize the thought process automatically and may lose critical details.'''
+wall_clock_warning_soon = "[system warning] About {{seconds}} seconds of the time budget are left, roughly two more cycles. Start wrapping up: open no new exploration and prepare your conclusion."
+wall_clock_warning_last = "[system warning] Only the last cycle of the time budget is left (about {{seconds}} seconds). Call bubble_done(result=...) now with your best result; once the time is gone, only an automatic summary remains."
 checkpoint_message = '''[bubble checkpoint] id={{id}} | checkpoint {{count}}
 Interim conclusion: {{result}}
 The bubble is still running. Send feedback with bubble_send('{{id}}', ...).'''

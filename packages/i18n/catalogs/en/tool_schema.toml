@@ -18,6 +18,7 @@ bubble_spawn = "Create a bubble, or resume a done, timed-out, errored, or restar
 bubble_check = "Inspect a bubble's status and conclusion."
 bubble_send = "Send a message to the main thread or another bubble."
 bubble_cancel = "Cancel a bubble."
+bubble_control = "Adjust the time and cycle budget of a running or waiting bubble live; after an extension the last-two-cycle time reminders are planned again."
 bubble_list = "List current bubbles and their states."
 bubble_wait = "Wait for bubbles to finish without polling. mode=all waits for every bubble to reach a terminal state; mode=any returns when at least one does. A timeout reports the still-running bubbles with their status, cycles, elapsed time, and token usage."
 bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message or bubble_send) or the wait times out. It resumes automatically afterwards."
@@ -186,6 +187,11 @@ message = "Message content to send."
 
 [tool_schema.parameter.bubble_cancel]
 bubble_id = "Bubble ID."
+
+[tool_schema.parameter.bubble_control]
+bubble_id = "Bubble ID."
+timeout_seconds = "Reset the wall-clock budget from now, in seconds; 0 removes it. Omit to leave it unchanged."
+max_cycles = "New cycle budget, including cycles already used, from 1 to 50. Omit to leave it unchanged."
 
 [tool_schema.parameter.bubble_done]
 result = "Conclusion for this call; interim when checkpoint=true, otherwise the complete final conclusion."

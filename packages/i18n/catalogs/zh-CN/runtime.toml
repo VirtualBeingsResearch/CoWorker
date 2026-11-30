@@ -418,6 +418,7 @@ intercept_persona = "人物资料由主线统一维护，泡泡内不可读取�
 intercept_bubble_cancel = "泡泡不管理其他泡泡，请专注自身目标；需要停止他人时请告知主线。"
 intercept_bubble_spawn = "泡泡暂不能再派生子泡泡。请在当前线程内完成目标，把需要拆分的后续工作写入结论交给主线。"
 intercept_bubble_wait = "泡泡不负责编排兄弟泡泡；请完成自身目标，由主线等待结果。"
+intercept_bubble_control = "泡泡不能调整其他泡泡的预算；只有主线可以实时调整运行中泡泡的时间与轮次。"
 intercept_client_tool = "该泡泡未绑定通信对象，不能调用客户端工具。如需客户端能力，请用 bubble_send(target='main', message=...) 请求主线处理。"
 intercept_bubble_promote = "泡泡不能升格精灵；只有主线或人类照看者可以创建、升格、归档或授权精灵。"
 intercept_sprite_create = "泡泡不能创建精灵；只有主线或人类照看者可以创建、升格、归档或授权精灵。"
@@ -429,6 +430,7 @@ sent_parent = "消息已发送给父泡泡 {{id}}。"
 depth_limit_spawn = "当前泡泡已达到最大嵌套深度 {{max}}，不能再派生子泡泡。请在本线程完成目标，并把结论回传给父泡泡。"
 depth_limit_wait = "当前泡泡已达到最大嵌套深度 {{max}}，不能再等待其他泡泡。请完成自身目标，并把结论回传给父泡泡。"
 depth_limit_cancel = "当前泡泡已达到最大嵌套深度 {{max}}，不能再取消其他泡泡。请完成自身目标，由父泡泡处理取消。"
+depth_limit_control = "当前泡泡已达到最大嵌套深度 {{max}}，不能调整其他泡泡的预算。请完成自身目标，由父泡泡管理子泡泡。"
 nested_identity = '''
 - 你是深度为 {{depth}} 的嵌套泡泡（最大 {{max_depth}} 层），由父泡泡 {{parent}} 派生。你的结论会投递到该父泡泡的收件箱，而不会直接进入主线；主线程需要知道的内容请通过父泡泡转达。
 '''
@@ -479,6 +481,8 @@ burst_warning = '''[系统预警] 泡泡即将破灭。
 请立即调用 bubble_done(result=...) 提交完整、自包含的结论。如果当前工作尚未完成或即将完成，请调用 bubble_done(result=..., checkpoint=True) 提交中间结论，然后继续推进——result 会自动转交主线，无需再用 bubble_send 重复发送。
 仅当另有需要主线立即处理且不宜放进结论的事项时，才在 bubble_done 之前先调用 bubble_send(target='main', message=...)。
 若本轮未调用 bubble_done，系统将自动摘要你的思考过程，可能丢失关键细节。'''
+wall_clock_warning_soon = "[系统预警] 时间预算只剩约 {{seconds}} 秒，约够再执行 2 轮。请开始收尾：不要再展开新的探索，准备提交结论。"
+wall_clock_warning_last = "[系统预警] 时间预算只剩最后一轮（约 {{seconds}} 秒）。立即调用 bubble_done(result=...) 提交当前最好的结果；否则时间耗尽后只能得到系统的自动摘要。"
 checkpoint_message = '''[泡泡检查点] id={{id}} | 第{{count}}次
 阶段结论：{{result}}
 泡泡继续执行中。如需反馈可通过 bubble_send('{{id}}', ...) 发送。'''

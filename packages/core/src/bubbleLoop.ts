@@ -55,6 +55,18 @@ const BUBBLE_INSTRUCTIONS_MAX_ITEMS = 20
 /** Largest rendered size of the instructions pin; the oldest go first. */
 const BUBBLE_INSTRUCTIONS_MAX_CHARS = 8_000
 
+/**
+ * A cycle is assumed to take this long until the bubble (or the usage stats of
+ * its model) has shown how long its cycles really take.
+ */
+export const BUBBLE_DEFAULT_CYCLE_MS = 60_000
+/** Shortest cycle the wall-clock reminders plan with. */
+const BUBBLE_MIN_CYCLE_MS = 1_000
+/** Weight of the newest cycle in the smoothed cycle duration. */
+const BUBBLE_CYCLE_EWMA_ALPHA = 0.3
+/** Lead the two wall-clock reminders are planned on, in cycles. */
+const BUBBLE_REMINDER_LEVELS = [2, 1] as const
+
 /** Renders the standing instructions of a bubble as the content of its pin. */
 export function formatBubbleInstructions(instructions: readonly string[]): string {
   const items = instructions.map((text, index) =>
@@ -101,6 +113,7 @@ const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set([
   'bubble_wait',
   'bubble_wait_input',
   'bubble_inspect',
+  'bubble_control',
 ])
 
 /**
@@ -165,7 +178,12 @@ const BUBBLE_DEFAULT_INTERCEPTS = [
 ] as const
 
 /** Bubble control tools governed by the nesting depth instead of the default list. */
-const BUBBLE_TREE_TOOLS = ['bubble_spawn', 'bubble_wait', 'bubble_cancel'] as const
+const BUBBLE_TREE_TOOLS = [
+  'bubble_spawn',
+  'bubble_wait',
+  'bubble_cancel',
+  'bubble_control',
+] as const
 
 /**
  * Runtime state private to one bubble. It starts from the bubble brain's
@@ -451,6 +469,11 @@ export interface BubbleMiniLoopOptions {
    * old no-nesting intercepts.
    */
   nestedTools?: BubbleNestedToolsFactory | null
+  /**
+   * Wall-clock source of the budget logic. Tests advance it instead of
+   * waiting; production uses `Date.now`.
+   */
+  clock?: () => number
 }
 
 /**
@@ -504,6 +527,13 @@ export class BubbleMiniLoop {
    * `null` before the first one is appended.
    */
   private renderedIdentity: string | null = null
+  /** Wall-clock source of the budget logic. */
+  private readonly clock: () => number
+  /** Working time of the current cycle so far, without waits. */
+  private cycleStartedAtMs = 0
+  private waitedMsThisCycle = 0
+  /** Whether a wall-clock reminder was injected at the top of this cycle. */
+  private timeReminderInjectedThisCycle = false
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -530,6 +560,7 @@ export class BubbleMiniLoop {
     this.shortTermOptions = options.shortTermOptions ?? {}
     this.toolResultFoldChars = normalizeToolResultFoldChars(options.toolResultFoldChars)
     this.nestedToolsFactory = options.nestedTools ?? null
+    this.clock = options.clock ?? (() => Date.now())
   }
 
   protected toolIntercepts(): Record<string, string> {
@@ -541,6 +572,7 @@ export class BubbleMiniLoop {
       intercepts['bubble_spawn'] = tr('bubble.depth_limit_spawn', { max: BUBBLE_MAX_DEPTH })
       intercepts['bubble_wait'] = tr('bubble.depth_limit_wait', { max: BUBBLE_MAX_DEPTH })
       intercepts['bubble_cancel'] = tr('bubble.depth_limit_cancel', { max: BUBBLE_MAX_DEPTH })
+      intercepts['bubble_control'] = tr('bubble.depth_limit_control', { max: BUBBLE_MAX_DEPTH })
     } else if (!this.nestedToolsFactory || this.bubble.mode) {
       // A loop built without scoped child tools (or a subconscious mode bubble)
       // keeps the pre-tree boundary instead of forking the main context.
@@ -606,6 +638,18 @@ export class BubbleMiniLoop {
     if (bubble.resume_count === 0) {
       this.store.emitEvent('spawned', bubble, { phase: 'started' })
     }
+    // A run gets a fresh wall-clock window, so reminders of an earlier run do
+    // not count against it.
+    bubble.wall_clock_reminders = 0
+    bubble.loop_control = {
+      setWallClock: (seconds) => this.setWallClockBudget(seconds),
+      setMaxCycles: (max) => this.setCycleBudget(max),
+      remainingSeconds: () => {
+        const remaining = this.wallClockRemainingMs()
+        return remaining === null ? null : Math.round(remaining / 100) / 10
+      },
+      estimatedCycleSeconds: () => Math.round(this.estimatedCycleMs() / 100) / 10,
+    }
     this.startWallClockTimer()
     try {
       await this.runInner()
@@ -632,6 +676,7 @@ export class BubbleMiniLoop {
         await this.rescueAfterError()
       }
     } finally {
+      bubble.loop_control = null
       this.clearWallClockTimer()
       this.captureStmState()
       bubble.setActivity('idle')
@@ -669,20 +714,49 @@ export class BubbleMiniLoop {
   private startWallClockTimer(): void {
     const seconds = this.bubble.timeout_seconds
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return
-    const timeoutMs = Math.max(1, Math.round(seconds * 1000))
-    this.wallClockDeadlineMs = Date.now() + timeoutMs
-    this.wallClockTimer = setTimeout(() => {
-      this.wallClockTimer = null
-      if (this.bubble.isTerminal()) return
-      this.wallClockTimedOut = true
-      this.bubble.error = this.wallClockTimeoutMessage()
-      try {
-        this.bubble.controller.abort(new Error(this.bubble.error))
-      } catch {
-        // An already-aborted controller is fine.
-      }
-    }, timeoutMs)
+    this.armWallClockTimer(this.clock() + Math.max(1, Math.round(seconds * 1000)))
+  }
+
+  /** Arms the hard limit against an absolute deadline, in milliseconds. */
+  private armWallClockTimer(deadlineMs: number): void {
+    this.clearWallClockTimer()
+    this.wallClockDeadlineMs = deadlineMs
+    this.wallClockTimer = setTimeout(
+      () => this.expireWallClock(),
+      Math.max(0, deadlineMs - this.clock()),
+    )
     this.wallClockTimer.unref?.()
+  }
+
+  /** `bubble_control`: re-arms the wall-clock budget from now; `null` removes it. */
+  private setWallClockBudget(seconds: number | null): void {
+    this.clearWallClockTimer()
+    this.bubble.timeout_seconds = seconds
+    this.bubble.wall_clock_reminders = 0
+    this.wallClockDeadlineMs = null
+    if (seconds === null) return
+    this.armWallClockTimer(this.clock() + Math.max(1, Math.round(seconds * 1000)))
+  }
+
+  /** `bubble_control`: applies a new cycle budget, within the hard cap. */
+  private setCycleBudget(max: number): number {
+    const applied = Math.max(1, Math.min(Math.trunc(max), BubbleMiniLoop.CYCLES_HARD_CAP))
+    this.bubble.max_cycles = applied
+    if (this.stm) this.refreshIdentityPin(this.stm)
+    return applied
+  }
+
+  private expireWallClock(): void {
+    this.wallClockTimer = null
+    const bubble = this.bubble
+    if (bubble.isTerminal()) return
+    this.wallClockTimedOut = true
+    bubble.error = this.wallClockTimeoutMessage()
+    try {
+      bubble.controller.abort(new Error(bubble.error))
+    } catch {
+      // An already-aborted controller is fine.
+    }
   }
 
   private clearWallClockTimer(): void {
@@ -695,7 +769,70 @@ export class BubbleMiniLoop {
   /** Milliseconds left before the run's wall-clock deadline, or `null`. */
   private wallClockRemainingMs(): number | null {
     if (this.wallClockDeadlineMs === null) return null
-    return Math.max(0, this.wallClockDeadlineMs - Date.now())
+    return Math.max(0, this.wallClockDeadlineMs - this.clock())
+  }
+
+  /**
+   * How long one cycle of this bubble takes: its own smoothed history, else
+   * the lifetime average of its model in the bubble scope, else a default.
+   */
+  private estimatedCycleMs(): number {
+    const bubble = this.bubble
+    if (bubble.avg_cycle_ms !== null) return Math.max(BUBBLE_MIN_CYCLE_MS, bubble.avg_cycle_ms)
+    const stats = this.usageStats?.averageThinkingSeconds(
+      'bubble',
+      this.brain.currentProvider,
+      this.brain.currentModel,
+    )
+    if (stats !== null && stats !== undefined && stats > 0) {
+      return Math.max(BUBBLE_MIN_CYCLE_MS, Math.round(stats * 1000))
+    }
+    return BUBBLE_DEFAULT_CYCLE_MS
+  }
+
+  /**
+   * Which wall-clock reminder the budget calls for: `0` none, `1` the last two
+   * cycles are left, `2` only the last one. Without a wall-clock budget it is
+   * always `0`.
+   */
+  private wallClockReminderLevel(): 0 | 1 | 2 {
+    const remaining = this.wallClockRemainingMs()
+    if (remaining === null) return 0
+    const cyclesLeft = remaining / this.estimatedCycleMs()
+    if (cyclesLeft <= BUBBLE_REMINDER_LEVELS[1]) return 2
+    if (cyclesLeft <= BUBBLE_REMINDER_LEVELS[0]) return 1
+    return 0
+  }
+
+  /** Folds one finished cycle into the smoothed cycle duration. */
+  private recordCycleDuration(activeMs: number): void {
+    const bubble = this.bubble
+    const duration = Math.max(0, activeMs)
+    bubble.avg_cycle_ms =
+      bubble.avg_cycle_ms === null
+        ? duration
+        : Math.round(
+            bubble.avg_cycle_ms * (1 - BUBBLE_CYCLE_EWMA_ALPHA) +
+              duration * BUBBLE_CYCLE_EWMA_ALPHA,
+          )
+  }
+
+  /**
+   * Parks for an admin pause. The wall-clock budget measures work, not waiting,
+   * so the time spent parked is added to the deadline afterwards.
+   */
+  private async parkWhilePaused(): Promise<void> {
+    const bubble = this.bubble
+    if (!this.store.paused || bubble.controller.signal.aborted) {
+      await this.store.waitWhilePaused(bubble.controller.signal)
+      return
+    }
+    const parkedAt = this.clock()
+    await this.store.waitWhilePaused(bubble.controller.signal)
+    const parkedMs = Math.max(0, this.clock() - parkedAt)
+    if (parkedMs > 0 && this.wallClockDeadlineMs !== null && !bubble.controller.signal.aborted) {
+      this.armWallClockTimer(this.wallClockDeadlineMs + parkedMs)
+    }
   }
 
   /** Whether the bubble's cumulative input tokens have reached its soft limit. */
@@ -938,7 +1075,7 @@ export class BubbleMiniLoop {
     while (cycle < maxCycles) {
       // An admin pause parks the bubble here, and again before each tool call.
       bubble.setActivity('idle')
-      await this.store.waitWhilePaused(bubble.controller.signal)
+      await this.parkWhilePaused()
       if (bubble.controller.signal.aborted || bubble.isTerminal()) {
         if (this.wallClockTimedOut && !bubble.isTerminal()) {
           await this.autoSummarize(stm, 'wall_clock')
@@ -960,7 +1097,11 @@ export class BubbleMiniLoop {
       bubble.cycles_used = cycle + 1
       // The bubble's `get_context` reports its own progress, not the main thread's.
       bubbleState.cycle_count = bubble.cycles_used
+      const cycleStartedAtMs = this.clock()
+      this.waitedMsThisCycle = 0
+      this.timeReminderInjectedThisCycle = false
       await this.drainInbox(stm, ilog)
+      this.warnIfTimeIsRunningOut(stm, ilog)
       this.warnIfBursting(cycle, maxCycles, stm, ilog)
       stm.reinjectMissingPins()
       if (this.maintainPlaceholdersFn) {
@@ -1027,6 +1168,7 @@ export class BubbleMiniLoop {
         const nudge = tr('bubble.nudge')
         stm.append({ role: 'user', content: nudge })
         ilog.logMessageIn({ participant_id: 'system', content: nudge, source: 'bubble' })
+        this.recordCycleDuration(this.clock() - cycleStartedAtMs)
         await this.maybeCompressStm(stm, ilog)
         this.persistCycleSnapshot()
         cycle += 1
@@ -1035,6 +1177,8 @@ export class BubbleMiniLoop {
       }
 
       const done = await this.executeTools(response.toolCalls, scopedTools, stm, ilog)
+      // Waiting for input is not work; it must not stretch the cycle estimate.
+      this.recordCycleDuration(this.clock() - cycleStartedAtMs - this.waitedMsThisCycle)
       if (done) {
         this.persistCycleSnapshot()
         break
@@ -1050,7 +1194,7 @@ export class BubbleMiniLoop {
 
     if (!bubble.isTerminal() && cycle >= maxCycles) {
       // A pause holds the closing summary too; a bubble cancelled meanwhile is left as it is.
-      await this.store.waitWhilePaused(bubble.controller.signal)
+      await this.parkWhilePaused()
       if (!bubble.isTerminal()) {
         if (this.wallClockTimedOut) await this.autoSummarize(stm, 'wall_clock')
         else await this.autoSummarize(stm, 'cycle_limit')
@@ -1073,7 +1217,7 @@ export class BubbleMiniLoop {
     if (Date.now() < this.compressRetryAtMs) return
 
     // A pause parks the bubble before it spends a summary call.
-    await this.store.waitWhilePaused(bubble.controller.signal)
+    await this.parkWhilePaused()
     if (bubble.controller.signal.aborted || bubble.isTerminal()) return
 
     const preview = stm.compressPreview()
@@ -1287,6 +1431,29 @@ export class BubbleMiniLoop {
     this.renderedIdentity = content
   }
 
+  /**
+   * Reminds the bubble as its wall-clock budget nears the end, once when only
+   * the last two cycles are left and once when only the last one is. A raised
+   * budget moves the window away again and the reminders may fire anew.
+   */
+  private warnIfTimeIsRunningOut(stm: ShortTermMemory, ilog: InteractionLogger): void {
+    const bubble = this.bubble
+    const level = this.wallClockReminderLevel()
+    if (level <= bubble.wall_clock_reminders) {
+      bubble.wall_clock_reminders = Math.min(bubble.wall_clock_reminders, level)
+      return
+    }
+    const seconds = Math.max(0, Math.round((this.wallClockRemainingMs() ?? 0) / 1000))
+    const warning =
+      level === 2
+        ? tr('bubble.wall_clock_warning_last', { seconds })
+        : tr('bubble.wall_clock_warning_soon', { seconds })
+    bubble.wall_clock_reminders = level
+    this.timeReminderInjectedThisCycle = true
+    stm.append({ role: 'user', content: warning })
+    ilog.logMessageIn({ participant_id: 'system', content: warning, source: 'bubble' })
+  }
+
   private warnIfBursting(
     cycle: number,
     maxCycles: number,
@@ -1294,6 +1461,8 @@ export class BubbleMiniLoop {
     ilog: InteractionLogger,
   ): void {
     if (cycle !== maxCycles - 1) return
+    // One system reminder per cycle; the wall-clock one already said it.
+    if (this.timeReminderInjectedThisCycle) return
     const warning = tr('bubble.burst_warning')
     stm.append({ role: 'user', content: warning })
     ilog.logMessageIn({ participant_id: 'system', content: warning, source: 'bubble' })
@@ -1317,10 +1486,17 @@ export class BubbleMiniLoop {
         ? Math.min(rawSeconds, BUBBLE_WAIT_INPUT_MAX_SECONDS) * 1000
         : BUBBLE_WAIT_INPUT_DEFAULT_SECONDS * 1000
     // A wall-clock budget bounds the wait as well; the hard timer still fires
-    // independently and aborts the wait at the exact deadline.
+    // independently and aborts the wait at the exact deadline. The last two
+    // cycles are kept for the wall-clock reminders whenever that leaves a
+    // usable wait, so the bubble still gets its chance to call `bubble_done`.
     const wallRemaining = this.wallClockRemainingMs()
+    const reservedMs = BUBBLE_REMINDER_LEVELS[0] * this.estimatedCycleMs()
     const timeoutMs =
-      wallRemaining === null ? requestedMs : Math.max(1, Math.min(requestedMs, wallRemaining))
+      wallRemaining === null
+        ? requestedMs
+        : wallRemaining - reservedMs >= 1_000
+          ? Math.max(1, Math.min(requestedMs, wallRemaining - reservedMs))
+          : Math.max(1, Math.min(requestedMs, wallRemaining))
     const seconds = Number((timeoutMs / 1000).toFixed(timeoutMs < 1000 ? 2 : 1))
 
     bubble.status = 'waiting'
@@ -1337,7 +1513,9 @@ export class BubbleMiniLoop {
     ilog.logMessageIn({ participant_id: 'system', content: startedNotice, source: 'bubble' })
     log.info(`Bubble ${bubble.id} is waiting for input (up to ${seconds}s)`)
 
+    const waitStartedAtMs = this.clock()
     const outcome = await bubble.waitForInbox(timeoutMs, bubble.controller.signal)
+    this.waitedMsThisCycle += Math.max(0, this.clock() - waitStartedAtMs)
 
     if (this.wallClockTimedOut) {
       bubble.error = bubble.error || this.wallClockTimeoutMessage()
@@ -1528,7 +1706,7 @@ export class BubbleMiniLoop {
       }
       if (safeEnd - index >= 2) {
         const segment = toolCalls.slice(index, safeEnd)
-        await this.store.waitWhilePaused(bubble.controller.signal)
+        await this.parkWhilePaused()
         if (bubble.controller.signal.aborted || bubble.isTerminal()) {
           if (this.wallClockTimedOut && !bubble.isTerminal()) {
             await this.autoSummarize(this.stm, 'wall_clock')
@@ -1607,7 +1785,7 @@ export class BubbleMiniLoop {
       } else {
         // A pause holds the rest of the batch here. So does a cancellation, which
         // must not let a tool run once the bubble is cancelled.
-        await this.store.waitWhilePaused(bubble.controller.signal)
+        await this.parkWhilePaused()
         if (bubble.controller.signal.aborted) break
         // The call names the bubble as its owner, so an inherited tool that
         // reports through the inbox or holds live handles keeps it apart from

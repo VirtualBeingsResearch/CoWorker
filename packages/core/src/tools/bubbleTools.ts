@@ -722,7 +722,7 @@ export function createScopedBubbleTools(
   parentBubble: Bubble,
   parentShortTerm: ShortTermMemory,
 ): Tool[] {
-  const scopedNames = new Set(['bubble_spawn', 'bubble_wait', 'bubble_cancel'])
+  const scopedNames = new Set(['bubble_spawn', 'bubble_wait', 'bubble_cancel', 'bubble_control'])
   return createBubbleTools({
     ...options,
     shortTerm: parentShortTerm,
@@ -1500,6 +1500,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           tr('tool_result.bubble.check_timeout_budget', { seconds: bubble.timeout_seconds }),
         )
       }
+      if (bubble.timeout_seconds !== null && bubble.loop_control) {
+        lines.push(
+          tr('tool_result.bubble.check_timing', {
+            remaining: bubble.loop_control.remainingSeconds() ?? 0,
+            cycle: bubble.loop_control.estimatedCycleSeconds(),
+            reminders: bubble.wall_clock_reminders,
+          }),
+        )
+      }
       if (bubble.max_input_tokens !== null) {
         lines.push(
           tr('tool_result.bubble.check_input_budget', {
@@ -1641,6 +1650,92 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       }
       store.cancel(bubbleId)
       return tr('tool_result.bubble.cancelled', { id: bubbleId })
+    },
+  }
+
+  const bubbleControlTool: Tool = {
+    definition: {
+      name: 'bubble_control',
+      description:
+        '实时调整一个运行中或等待中的泡泡的预算：wall-clock 时间（秒，0 表示取消）与轮次上限。延长后，最后两轮的时间提醒会重新计算。',
+      parameters: {
+        type: 'object',
+        properties: {
+          bubble_id: { type: 'string', description: '泡泡 ID。' },
+          timeout_seconds: {
+            type: 'number',
+            description: '从现在起重新设定 wall-clock 时间预算（秒）；0 表示取消。省略则不改动。',
+          },
+          max_cycles: {
+            type: 'integer',
+            description: '新的轮次上限（含已用轮次），范围 1–50。省略则不改动。',
+          },
+        },
+        required: ['bubble_id'],
+      },
+    },
+    async execute(args) {
+      const bubbleId = String(args['bubble_id'] ?? '')
+      if (parentBubble && !store.isDescendantOf(bubbleId, parentBubble.id)) {
+        throw new Error(tr('tool_result.bubble.not_descendant', { id: bubbleId }))
+      }
+      const bubble = store.get(bubbleId)
+      if (!bubble) {
+        throw new Error(tr('tool_result.bubble.missing', { id: bubbleId }))
+      }
+      if (bubble.isTerminal()) {
+        throw new Error(
+          tr('tool_result.bubble.control_terminal', { id: bubbleId, status: bubble.status }),
+        )
+      }
+      const hasTimeout = args['timeout_seconds'] !== undefined && args['timeout_seconds'] !== null
+      let timeoutSeconds: number | null = null
+      if (hasTimeout) {
+        timeoutSeconds = Number(args['timeout_seconds'])
+        if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) {
+          throw new Error(tr('tool_result.bubble.control_timeout_invalid'))
+        }
+        if (timeoutSeconds === 0) timeoutSeconds = null
+      }
+      const hasCycles = args['max_cycles'] !== undefined && args['max_cycles'] !== null
+      let maxCycles = 0
+      if (hasCycles) {
+        maxCycles = Number(args['max_cycles'])
+        if (
+          !Number.isInteger(maxCycles) ||
+          maxCycles < 1 ||
+          maxCycles > BubbleMiniLoop.CYCLES_HARD_CAP
+        ) {
+          throw new Error(
+            tr('tool_result.bubble.control_cycles_invalid', {
+              max: BubbleMiniLoop.CYCLES_HARD_CAP,
+            }),
+          )
+        }
+      }
+      if (!hasTimeout && !hasCycles) {
+        throw new Error(tr('tool_result.bubble.control_no_change'))
+      }
+
+      if (hasTimeout) {
+        if (bubble.loop_control) bubble.loop_control.setWallClock(timeoutSeconds)
+        else bubble.timeout_seconds = timeoutSeconds
+      }
+      if (hasCycles) {
+        bubble.max_cycles = bubble.loop_control
+          ? bubble.loop_control.setMaxCycles(maxCycles)
+          : maxCycles
+      }
+      store.saveSnapshot(bubble)
+      return tr('tool_result.bubble.control_applied', {
+        id: bubble.id,
+        timeout:
+          bubble.timeout_seconds === null
+            ? tr('tool_result.bubble.control_no_timeout')
+            : String(bubble.timeout_seconds),
+        used: bubble.cycles_used,
+        max: bubble.max_cycles,
+      })
     },
   }
 
@@ -1919,6 +2014,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     bubbleCheckTool,
     bubbleSendTool,
     bubbleCancelTool,
+    bubbleControlTool,
     bubbleListTool,
     bubbleInspectTool,
     bubbleWaitTool,

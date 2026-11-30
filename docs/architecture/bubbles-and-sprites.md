@@ -92,7 +92,7 @@ stateDiagram-v2
   - `bubble_spawn(..., wait=true, wait_timeout_seconds?)` 同步等待单次新建或续跑的泡泡。
 - **零轮次 `waiting` 态**：泡泡内调用 `bubble_wait_input(reason?, timeout_seconds?)` 进入 `waiting` 挂起态，不消耗轮次；所有投递入口通过 `enqueueInbox()` 即时唤醒，支持绑定参与者消息、主线/兄弟 `bubble_send` 与等待超时恢复。
 - **多维预算与异常抢救**：
-  - `timeout_seconds`：wall-clock 硬超时，到期中断在途调用并以独立短超时信号执行 `autoSummarize()`（状态记为 `timeout`，与手动 `cancelled` 明确区分）；
+  - `timeout_seconds`：wall-clock 硬超时，到期中断在途调用并以独立短超时信号执行 `autoSummarize()`（状态记为 `timeout`，与手动 `cancelled` 明确区分）。到期前按平均单轮耗时（泡泡自己的历史，其次该模型在 bubble 作用域的统计，最后按 60 秒）各提醒一次：剩约两轮时提示开始收尾，只剩一轮时要求立即 `bubble_done`；`bubble_wait_input` 的等待不会吃掉最后两轮；管理端暂停期间墙钟冻结。主线可用 `bubble_control(bubble_id, timeout_seconds?, max_cycles?)` 在运行中重新设定时间预算（`0` 取消）与轮次上限，延长后两次提醒重新计算；
   - `thinking_effort`：细粒度思考档位（透传至 `cloneForBubble` 并写入快照）；
   - `max_input_tokens`：单泡泡累计输入 token 软预算，触达后优雅停机并摘要；
   - 非取消异常时保留原始 `bubble.error`，并在已有实质进展时尽力做短超时摘要或回退至 `partial_results`，仍可后续 `resume`。
@@ -110,7 +110,7 @@ stateDiagram-v2
   - `shared`（默认）：共享父级工作区；
   - `worktree`：在 Git 仓库下以纯参数数组执行 `git worktree add` 在 `<logsDir>/bubbles/worktrees/<id>` 创建独立分支 `bubble/<id>` 与工作树，并将该泡泡的 `fileTools` 与 `codeTools` 根目录绑定到该工作树；收尾采集 `git status --short`、`git diff --stat HEAD` 与新增提交写入合并消息；空工作树或取消时自动清理，有实质改动时保留供审阅，启动与快照裁剪时自动清扫孤儿工作树；
   - `tempdir`：在 `<logsDir>/bubbles/tmp/<id>` 分配隔离临时目录，取消或空目录时自动清理。
-- **有界嵌套泡泡树**：每个泡泡记录 `parent_id`、`root_id` 与 `depth`，硬上限 `BUBBLE_MAX_DEPTH = 2`。一级泡泡通过与主线同 schema 的父作用域包装调用 `bubble_spawn`/`bubble_wait`/`bubble_cancel`，fork 自身 `stm` 与工作区；子泡泡结果回传父泡泡 inbox；父泡泡仅能管理自身后代；取消或提前结束父泡泡会级联取消所有未终结子孙；深度达到 2 时拦截继续派生。
+- **有界嵌套泡泡树**：每个泡泡记录 `parent_id`、`root_id` 与 `depth`，硬上限 `BUBBLE_MAX_DEPTH = 2`。一级泡泡通过与主线同 schema 的父作用域包装调用 `bubble_spawn`/`bubble_wait`/`bubble_cancel`/`bubble_control`，fork 自身 `stm` 与工作区；子泡泡结果回传父泡泡 inbox；父泡泡仅能管理自身后代；取消或提前结束父泡泡会级联取消所有未终结子孙；深度达到 2 时拦截继续派生。
 - **管理端 SSE 实时事件流**：`BubbleStore` 发布 `spawned`、`activity`、`checkpoint`、`waiting`、`resumed`、`promoted` 与终态事件；`GET /api/admin/bubbles/events` 以 SSE 向管理端首帧推送活跃快照并实时转发更新（支持 `scope` 与 `bubble_id` 过滤），Web 面板实时展示活动徽章、累计 token、`workspace_mode` 与父子深度缩进。
 
 ---
