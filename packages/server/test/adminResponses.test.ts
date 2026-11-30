@@ -262,6 +262,32 @@ describe('admin response shapes and status codes', () => {
         { path: 'reports/final.md', kind: 'report', description: 'final report' },
       ])
     })
+    it('exposes bubble tree and isolated workspace fields on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.parent_id = 'bbl_parent'
+      running.root_id = 'bbl_root'
+      running.depth = 2
+      running.workspace_mode = 'worktree'
+      running.workspace_path = '/tmp/bubbles/bbl_work'
+      running.workspace_branch = 'bubble/bbl_work'
+      running.workspace_diff_stat = ' M notes.md'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item).toMatchObject({
+        parent_id: 'bbl_parent',
+        root_id: 'bbl_root',
+        depth: 2,
+        workspace_mode: 'worktree',
+        workspace_path: '/tmp/bubbles/bbl_work',
+        workspace_branch: 'bubble/bbl_work',
+        workspace_diff_stat: ' M notes.md',
+      })
+    })
   })
 
   describe('relay and tunnel', () => {

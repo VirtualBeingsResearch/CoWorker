@@ -24,6 +24,7 @@ import {
   normalizeBubbleContextFiles,
   normalizeBubbleOutputSchema,
 } from './bubble.js'
+import { normalizeBubbleWorkspaceMode, type BubbleWorkspaceMode } from './bubbleWorkspace.js'
 
 export const BUBBLE_INDEX_FILENAME = 'bubble_index.json'
 export const BUBBLE_INDEX_VERSION = 3
@@ -52,6 +53,13 @@ export interface CompletedBubbleSummary {
   context_files: string[]
   output_schema: Record<string, unknown> | null
   artifacts: BubbleArtifact[]
+  parent_id: string | null
+  root_id: string
+  depth: number
+  workspace_mode: BubbleWorkspaceMode
+  workspace_path: string
+  workspace_branch: string
+  workspace_diff_stat: string
   created_at: string
   finished_at: string
   elapsed_seconds: number
@@ -65,6 +73,25 @@ export interface CompletedBubbleSummary {
 function normalizeActivity(raw: unknown, fallback = 'idle'): string {
   const value = typeof raw === 'string' ? raw.trim() : ''
   return value || fallback
+}
+
+function normalizeParentId(raw: unknown): string | null {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || null
+}
+
+function normalizeRootId(raw: unknown, id: string): string {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || id
+}
+
+function normalizeDepth(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 1 ? n : 1
+}
+
+function normalizeWorkspaceText(raw: unknown): string {
+  return typeof raw === 'string' ? raw : ''
 }
 
 function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
@@ -99,6 +126,13 @@ function normalizeCompletedBubbleSummary(record: Record<string, unknown>): Compl
     context_files: normalizeBubbleContextFiles(record['context_files']),
     output_schema: normalizeBubbleOutputSchema(record['output_schema']),
     artifacts: normalizeBubbleArtifacts(record['artifacts']),
+    parent_id: normalizeParentId(record['parent_id']),
+    root_id: normalizeRootId(record['root_id'], String(record['id'] ?? '')),
+    depth: normalizeDepth(record['depth']),
+    workspace_mode: normalizeBubbleWorkspaceMode(record['workspace_mode']),
+    workspace_path: normalizeWorkspaceText(record['workspace_path']),
+    workspace_branch: normalizeWorkspaceText(record['workspace_branch']),
+    workspace_diff_stat: normalizeWorkspaceText(record['workspace_diff_stat']),
     token_usage: normalizeTokenUsage(record['token_usage']),
     activity,
     last_activity: normalizeActivity(record['last_activity'], activity),
@@ -128,6 +162,13 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     context_files: [...bubble.context_files],
     output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
     artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
     palaces: bubble.palaces,
     created_at: bubble.created_at.toISOString(),
     finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
@@ -155,6 +196,13 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     context_files: [...bubble.context_files],
     output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
     artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
     last_activity: bubble.last_activity,
@@ -193,6 +241,13 @@ export function buildCompletedBubbleSummary(
     context_files: [...bubble.context_files],
     output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
     artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
     created_at: bubble.created_at.toISOString(),
     finished_at: finishedAt.toISOString(),
     elapsed_seconds: Math.max(0, (finishedAt.getTime() - bubble.created_at.getTime()) / 1000),
@@ -427,6 +482,13 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     context_files: normalizeBubbleContextFiles(meta['context_files']),
     output_schema: normalizeBubbleOutputSchema(meta['output_schema']),
     artifacts: normalizeBubbleArtifacts(meta['artifacts']),
+    parent_id: normalizeParentId(meta['parent_id']),
+    root_id: normalizeRootId(meta['root_id'], bubbleId),
+    depth: normalizeDepth(meta['depth']),
+    workspace_mode: normalizeBubbleWorkspaceMode(meta['workspace_mode']),
+    workspace_path: normalizeWorkspaceText(meta['workspace_path']),
+    workspace_branch: normalizeWorkspaceText(meta['workspace_branch']),
+    workspace_diff_stat: normalizeWorkspaceText(meta['workspace_diff_stat']),
     created_at: String((first ?? meta)['ts'] ?? ''),
     finished_at: String(meta['ts'] ?? ''),
     elapsed_seconds: Number(meta['elapsed_seconds'] ?? 0) || 0,

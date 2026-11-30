@@ -1,10 +1,11 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import {
+  BUBBLE_MAX_DEPTH,
   type Bubble,
   type BubbleSchemaError,
   type BubbleStopReason,
@@ -20,6 +21,7 @@ import {
   type HandoffCommunicateAdapter,
 } from './bubbleHandoff.js'
 import { buildCompletedBubbleSummary, upsertCompletedBubbleIndex } from './bubbleLogIndex.js'
+import { finalizeBubbleWorkspace } from './bubbleWorkspace.js'
 import type { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
@@ -28,6 +30,7 @@ import { writeFileAtomic } from './overrides.js'
 import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import type { BrowserSessionStore } from './tools/browserTools.js'
+import { createFileTools } from './tools/builtin.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
 import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
@@ -112,20 +115,14 @@ const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
 
 /**
  * Tools a plain bubble never runs, because each one changes state owned by the
- * parent or by a sibling: the main thread's alarms, people and bubbles, and a
- * nested spawn that would fork the main thread's context and misroute results
- * before the bounded bubble tree exists.
+ * parent or by a sibling: the main thread's alarms and people records. The
+ * bubble tree tools are handled separately, since a first-level bubble gets
+ * scoped variants and only the depth limit blocks them.
  */
-const BUBBLE_DEFAULT_INTERCEPTS = [
-  'set_alarm',
-  'cancel_alarm',
-  'persona',
-  'bubble_cancel',
-  'bubble_spawn',
-  // Waiting on sibling bubbles is a parent-thread orchestration primitive; a
-  // bounded, scoped variant arrives with the nested bubble tree.
-  'bubble_wait',
-] as const
+const BUBBLE_DEFAULT_INTERCEPTS = ['set_alarm', 'cancel_alarm', 'persona'] as const
+
+/** Bubble control tools governed by the nesting depth instead of the default list. */
+const BUBBLE_TREE_TOOLS = ['bubble_spawn', 'bubble_wait', 'bubble_cancel'] as const
 
 /**
  * Runtime state private to one bubble. It starts from the bubble brain's
@@ -270,6 +267,20 @@ export function buildMergeMessage(bubble: Bubble): string {
     }),
   )
   lines.push(tr('bubble.merge_activity', { activity: bubble.last_activity }))
+  if (bubble.workspace_mode !== 'shared') {
+    lines.push(
+      tr('bubble.merge_workspace', {
+        mode: bubble.workspace_mode,
+        path: bubble.workspace_path || tr('tool_result.bubble.none'),
+      }),
+    )
+    if (bubble.workspace_branch) {
+      lines.push(tr('bubble.merge_workspace_branch', { branch: bubble.workspace_branch }))
+    }
+    if (bubble.workspace_diff_stat) {
+      lines.push(tr('bubble.merge_workspace_diff', { diff: bubble.workspace_diff_stat }))
+    }
+  }
   if (bubble.stop_reason === 'wall_clock') {
     lines.push(tr('bubble.merge_timeout_wall_clock', { seconds: bubble.timeout_seconds ?? 0 }))
   } else if (bubble.stop_reason === 'max_input_tokens') {
@@ -344,6 +355,13 @@ export function buildMergeMessage(bubble: Bubble): string {
   return lines.join('\n')
 }
 
+/**
+ * Builds the bubble-control tools a parent bubble hands to its children. The
+ * factory receives the live loop state so a child forks the parent's memory
+ * rather than the main line's.
+ */
+export type BubbleNestedToolsFactory = (bubble: Bubble, stm: ShortTermMemory) => Tool[]
+
 export interface BubbleMiniLoopOptions {
   bubble: Bubble
   brain: Brain
@@ -383,6 +401,12 @@ export interface BubbleMiniLoopOptions {
    * disables folding.
    */
   toolResultFoldChars?: number
+  /**
+   * Scoped bubble-control tools for a first-level bubble's children. Absent
+   * when the loop is constructed directly, in which case the bubble keeps the
+   * old no-nesting intercepts.
+   */
+  nestedTools?: BubbleNestedToolsFactory | null
 }
 
 /**
@@ -411,6 +435,7 @@ export class BubbleMiniLoop {
   protected readonly codeHardTimeoutMs: number | undefined
   protected readonly shortTermOptions: BubbleShortTermOptions
   protected readonly toolResultFoldChars: number
+  protected readonly nestedToolsFactory: BubbleNestedToolsFactory | null
 
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
@@ -455,12 +480,24 @@ export class BubbleMiniLoop {
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
     this.shortTermOptions = options.shortTermOptions ?? {}
     this.toolResultFoldChars = normalizeToolResultFoldChars(options.toolResultFoldChars)
+    this.nestedToolsFactory = options.nestedTools ?? null
   }
 
   protected toolIntercepts(): Record<string, string> {
     const intercepts = bubbleBaseIntercepts()
     for (const name of BUBBLE_DEFAULT_INTERCEPTS) {
       intercepts[name] = tr(`bubble.intercept_${name}`)
+    }
+    if (this.bubble.depth >= BUBBLE_MAX_DEPTH) {
+      intercepts['bubble_spawn'] = tr('bubble.depth_limit_spawn', { max: BUBBLE_MAX_DEPTH })
+      intercepts['bubble_wait'] = tr('bubble.depth_limit_wait', { max: BUBBLE_MAX_DEPTH })
+      intercepts['bubble_cancel'] = tr('bubble.depth_limit_cancel', { max: BUBBLE_MAX_DEPTH })
+    } else if (!this.nestedToolsFactory || this.bubble.mode) {
+      // A loop built without scoped child tools (or a subconscious mode bubble)
+      // keeps the pre-tree boundary instead of forking the main context.
+      for (const name of BUBBLE_TREE_TOOLS) {
+        intercepts[name] = tr(`bubble.intercept_${name}`)
+      }
     }
     if (!this.bubble.participant_id || !this.communicateAdapter) {
       intercepts['communicate'] = tr('bubble.intercept_communicate')
@@ -499,8 +536,15 @@ export class BubbleMiniLoop {
       max_cycles: bubble.max_cycles,
       external,
     })
-    if (!bubble.output_schema) return identity
-    return `${identity}\n\n${tr('bubble.output_schema_guidance', {
+    const nestedIdentity = bubble.parent_id
+      ? tr('bubble.nested_identity', {
+          parent: bubble.parent_id,
+          depth: bubble.depth,
+          max_depth: BUBBLE_MAX_DEPTH,
+        })
+      : ''
+    if (!bubble.output_schema) return `${identity}${nestedIdentity}`
+    return `${identity}${nestedIdentity}\n\n${tr('bubble.output_schema_guidance', {
       schema: JSON.stringify(bubble.output_schema, null, 2),
     })}`
   }
@@ -728,9 +772,32 @@ export class BubbleMiniLoop {
       }
     }
 
+    // The inherited file and code tools belong to the main workspace. A bubble
+    // with its own root (worktree/tempdir, or a nested bubble sharing a parent
+    // worktree) rebuilds them so every read, write, search, and job stays
+    // inside that root; `<logsDir>` stays readable for folded tool results.
+    const inheritedWorkspaceRoot = this.workspaceRoot
+    const ownWorkspaceRoot = this.bubble.workspace_path.trim()
+    const ownWorkspaceUsable = Boolean(ownWorkspaceRoot) && existsSync(ownWorkspaceRoot)
+    const effectiveWorkspaceRoot = ownWorkspaceUsable
+      ? path.resolve(ownWorkspaceRoot)
+      : inheritedWorkspaceRoot
+    const isolatedMode =
+      this.bubble.workspace_mode === 'worktree' || this.bubble.workspace_mode === 'tempdir'
+    const ownRootDiffers =
+      ownWorkspaceUsable &&
+      path.resolve(ownWorkspaceRoot) !== path.resolve(inheritedWorkspaceRoot ?? process.cwd())
+    const rebuildFileTools = ownWorkspaceUsable && (isolatedMode || ownRootDiffers)
+    if (!ownWorkspaceUsable && this.bubble.workspace_mode !== 'shared') {
+      log.warn(
+        `Bubble ${bubble.id} workspace ${this.bubble.workspace_path} is missing; falling back to the parent workspace`,
+      )
+    }
     const jobRunner = new CodeJobRunner({
       hardTimeoutMs: this.codeHardTimeoutMs,
-      pythonCwd: this.workspaceRoot,
+      // The interpreter is resolved from the main project, even when the job
+      // itself runs inside a worktree that has no virtual environment.
+      pythonCwd: inheritedWorkspaceRoot,
     })
     this.jobRunner = jobRunner
     const taskStore = this.taskStoreOverride ?? new TaskStore(':memory:')
@@ -739,7 +806,7 @@ export class BubbleMiniLoop {
           brain: this.brain,
           inbox: this.inboxWatcher,
           allowBlock: true,
-          workspaceRoot: this.workspaceRoot,
+          workspaceRoot: effectiveWorkspaceRoot,
           imageMaxDimension: this.imageMaxDimension,
         }).filter((t) => t.definition.name === 'visual_analyze')
       : []
@@ -771,11 +838,21 @@ export class BubbleMiniLoop {
       bubble.participant_id && inheritedClientTool
         ? createBubbleClientTool(inheritedClientTool, bubble)
         : null
+    const nestedTools =
+      this.nestedToolsFactory && !bubble.mode && bubble.depth < BUBBLE_MAX_DEPTH
+        ? this.nestedToolsFactory(bubble, stm)
+        : []
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
-      ...createCodeTools(jobRunner, this.workspaceRoot, { allowBlock: true }),
+      ...(rebuildFileTools
+        ? createFileTools(effectiveWorkspaceRoot ?? process.cwd(), {
+            extraRoots: [path.resolve(this.logsDir)],
+          })
+        : []),
+      ...createCodeTools(jobRunner, effectiveWorkspaceRoot, { allowBlock: true }),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
+      ...nestedTools,
       ...scopedSystemTools,
       ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
       ...(bubbleClientTool ? [bubbleClientTool] : []),
@@ -1453,6 +1530,8 @@ export class BubbleMiniLoop {
   }
 
   protected async cleanupScope(): Promise<void> {
+    // A bubble owns its descendants: none may outlive the parent's loop.
+    this.cancelActiveDescendants()
     this.jobRunner?.killAll()
     this.jobRunner = null
     this.unsubscribeUsage?.()
@@ -1470,11 +1549,63 @@ export class BubbleMiniLoop {
         log.warn(`Bubble ${this.bubble.id} browser cleanup failed:`, err)
       }
     }
+    this.finalizeWorkspace()
+    // Persist the diff summary and any cleanup outcome with the terminal state.
+    this.store.saveSnapshot(this.bubble)
+  }
+
+  /** Cancels every still-active descendant, so no background child is orphaned. */
+  private cancelActiveDescendants(): void {
+    const bubble = this.bubble
+    for (const candidate of this.store.listActive()) {
+      if (
+        candidate.id !== bubble.id &&
+        !candidate.isTerminal() &&
+        this.store.isDescendantOf(candidate.id, bubble.id)
+      ) {
+        this.store.cancel(candidate.id)
+      }
+    }
+  }
+
+  /** Captures the workspace diff and releases an empty or cancelled workspace. */
+  private finalizeWorkspace(): void {
+    const bubble = this.bubble
+    if (bubble.workspace_mode === 'shared') return
+    const result = finalizeBubbleWorkspace({
+      bubbleId: bubble.id,
+      mode: bubble.workspace_mode,
+      path: bubble.workspace_path,
+      branch: bubble.workspace_branch,
+      base: bubble.workspace_base,
+      repo: bubble.workspace_repo,
+      cancelled: bubble.status === 'cancelled',
+      logsDir: this.logsDir,
+    })
+    bubble.workspace_diff_stat = result.diffStat
+    if (result.removed) {
+      log.info(
+        `Bubble ${bubble.id} ${bubble.workspace_mode} workspace removed (${bubble.workspace_path})`,
+      )
+    } else if (result.hasChanges) {
+      log.info(
+        `Bubble ${bubble.id} kept its ${bubble.workspace_mode} workspace for review (${bubble.workspace_path})`,
+      )
+    }
   }
 
   private handleSend(target: string, messageText: string): string {
     const bubble = this.bubble
     if (target === 'main') {
+      const parent = this.activeParentBubble()
+      if (parent) {
+        parent.enqueueInbox({
+          kind: 'bubble_message',
+          sender_id: bubble.id,
+          message: messageText,
+        })
+        return tr('bubble.sent_parent', { id: parent.id })
+      }
       this.inboxWatcher.push({
         participant_id: bubble.id,
         content: messageText,
@@ -1495,6 +1626,17 @@ export class BubbleMiniLoop {
       message: messageText,
     })
     return tr('bubble.sent_bubble', { target })
+  }
+
+  /**
+   * The parent that should receive this bubble's report, or `null` for a
+   * top-level bubble (or one whose parent already ended).
+   */
+  private activeParentBubble(): Bubble | null {
+    const parentId = this.bubble.parent_id
+    if (!parentId) return null
+    const parent = this.store.get(parentId)
+    return parent && !parent.isTerminal() ? parent : null
   }
 
   /** Messages that describe the bubble's own work, for a closing summary. */
@@ -1683,6 +1825,13 @@ export class BubbleMiniLoop {
         context_files: [...bubble.context_files],
         output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
         artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+        parent_id: bubble.parent_id,
+        root_id: bubble.root_id,
+        depth: bubble.depth,
+        workspace_mode: bubble.workspace_mode,
+        workspace_path: bubble.workspace_path,
+        workspace_branch: bubble.workspace_branch,
+        workspace_diff_stat: bubble.workspace_diff_stat,
         token_usage: { ...bubble.token_usage },
         activity: bubble.activity,
         last_activity: bubble.last_activity,
@@ -1734,16 +1883,31 @@ export class BubbleMiniLoop {
     if (bubble.status === 'timeout' && this.store.timeoutResumeSeconds > 0) {
       mergeMsg += `\n\n${tr('bubble.resume_hint', { id: bubble.id })}`
     }
-    this.inboxWatcher.push({
-      participant_id: bubble.id,
-      content: mergeMsg,
-      source: 'bubble',
-    })
+    const parent = this.activeParentBubble()
+    if (parent) {
+      // A nested bubble reports to the parent that spawned it. The main line
+      // hears about the tree only through that parent's own merge.
+      parent.enqueueInbox({
+        kind: 'bubble_message',
+        sender_id: bubble.id,
+        message: mergeMsg,
+      })
+    } else {
+      this.inboxWatcher.push({
+        participant_id: bubble.id,
+        content: mergeMsg,
+        source: 'bubble',
+      })
+    }
     while (bubble.inbox.length > 0) {
       const item = bubble.inbox.shift()!
       if (item.kind === 'inbound_event') {
         const evt: IncomingEvent = item.event
-        this.inboxWatcher.push(evt)
+        if (parent) {
+          parent.enqueueInbox({ kind: 'inbound_event', event: evt })
+        } else {
+          this.inboxWatcher.push(evt)
+        }
       }
     }
     this.store.markDone(bubble)

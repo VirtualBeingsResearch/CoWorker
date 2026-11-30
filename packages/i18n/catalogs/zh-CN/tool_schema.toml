@@ -118,6 +118,7 @@ thinking_effort = "思考档位（none/auto/minimal/low/medium/high/xhigh/max）
 max_input_tokens = "泡泡生命周期内累计 input_tokens 的软上限；仅正整数有效。触达后停止新循环，并以 timeout 状态收尾和摘要。"
 wait = "是否同步等待本次新建或续跑的泡泡结束，默认 false。超时仍在运行时返回运行中提示，泡泡之后仍会异步合并。"
 wait_timeout_seconds = "wait=true 时的最长等待秒数，默认 60，上限 600。"
+workspace = "工作区隔离方式：shared 沿用父级工作区（默认）；worktree 创建独立 Git 分支与工作树并返回 diff 供审阅；tempdir 使用独立临时目录。"
 
 [tool_schema.parameter.bubble_wait]
 bubble_ids = "要等待的泡泡 ID 列表，至少一个。"

@@ -7,6 +7,7 @@ import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
 import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
 import {
+  BUBBLE_MAX_DEPTH,
   type Bubble,
   type BubbleContextMode,
   type BubbleStore,
@@ -16,10 +17,17 @@ import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleH
 import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
 import { readBubbleLog } from '../bubbleLogIndex.js'
 import {
+  BUBBLE_IDENTITY_PIN_ID,
   BubbleMiniLoop,
   bubbleShortTermOptionsFrom,
+  type BubbleNestedToolsFactory,
   type BubbleShortTermOptions,
 } from '../bubbleLoop.js'
+import {
+  BUBBLE_WORKSPACE_MODES,
+  prepareBubbleWorkspace,
+  type BubbleWorkspaceMode,
+} from '../bubbleWorkspace.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
@@ -230,6 +238,21 @@ function parseThinkingEffort(value: unknown): string | null {
     )
   }
   return normalized
+}
+
+/** Validates `workspace`; omitted values keep the pre-isolation default. */
+function parseWorkspaceMode(value: unknown): BubbleWorkspaceMode {
+  if (value === undefined || value === null || value === '') return 'shared'
+  const mode = typeof value === 'string' ? value.trim() : ''
+  if ((BUBBLE_WORKSPACE_MODES as readonly string[]).includes(mode)) {
+    return mode as BubbleWorkspaceMode
+  }
+  throw new Error(
+    tr('tool_result.bubble.workspace_invalid', {
+      value: String(value),
+      modes: BUBBLE_WORKSPACE_MODES.join(', '),
+    }),
+  )
 }
 
 interface ResolvedContextMode {
@@ -608,6 +631,18 @@ export interface BubbleToolsOptions {
   shortTermOptions?: BubbleShortTermOptions
   /** Inline character budget for one bubble tool result; `<= 0` disables folding. */
   toolResultFoldChars?: number
+  /**
+   * Set when these tools are rebuilt inside a bubble. The spawn, wait, and
+   * cancel tools are then bound to that parent: children fork its short-term
+   * memory and workspace, and only its descendants may be waited on or
+   * cancelled.
+   */
+  scope?: BubbleToolsScope
+}
+
+/** The parent bubble a scoped set of bubble tools belongs to. */
+export interface BubbleToolsScope {
+  parentBubble: Bubble
 }
 
 function resolveBubbleModelConfig(
@@ -646,6 +681,8 @@ export function startBubbleMiniLoop(
     codeHardTimeoutMs?: number
     shortTermOptions?: BubbleShortTermOptions
     toolResultFoldChars?: number
+    /** Scoped bubble tools a nested child receives from its parent. */
+    nestedTools?: BubbleNestedToolsFactory | null
   },
 ): void {
   if (!bubble.brain) {
@@ -669,8 +706,34 @@ export function startBubbleMiniLoop(
     codeHardTimeoutMs: options.codeHardTimeoutMs,
     shortTermOptions: options.shortTermOptions,
     toolResultFoldChars: options.toolResultFoldChars,
+    nestedTools: options.nestedTools,
   })
   bubble.promise = miniLoop.run()
+}
+
+/**
+ * Rebuilds the orchestration tools a bubble uses for its own children. The
+ * spawn, wait, and cancel tools keep the main line's definitions byte for byte
+ * (so a forked bubble still reuses the prompt prefix cache) but are bound to
+ * the parent bubble's live short-term memory, brain, and workspace.
+ */
+export function createScopedBubbleTools(
+  options: BubbleToolsOptions,
+  parentBubble: Bubble,
+  parentShortTerm: ShortTermMemory,
+): Tool[] {
+  const scopedNames = new Set(['bubble_spawn', 'bubble_wait', 'bubble_cancel'])
+  return createBubbleTools({
+    ...options,
+    shortTerm: parentShortTerm,
+    parentBrain: parentBubble.brain ?? options.parentBrain,
+    workspaceRoot: options.workspaceRoot,
+    scope: { parentBubble },
+  }).filter(
+    (tool) =>
+      scopedNames.has(tool.definition.name) &&
+      options.fullRegistry.get(tool.definition.name) !== undefined,
+  )
 }
 
 /**
@@ -704,6 +767,18 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
   } = options
   const bubbleShortTermOptions = shortTermOptions ?? bubbleShortTermOptionsFrom(shortTerm)
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
+  const parentBubble = options.scope?.parentBubble ?? null
+  // A nested bubble shares its parent's effective workspace unless it asks for
+  // its own isolation. The toolkit's `workspaceRoot` stays the main root so a
+  // started child still knows which file tools it inherited.
+  const spawnWorkspaceRoot =
+    parentBubble?.workspace_path && existsSync(parentBubble.workspace_path)
+      ? parentBubble.workspace_path
+      : workspaceRoot
+  const nestedToolsFactory: BubbleNestedToolsFactory = (childBubble, childShortTerm) => {
+    if (childBubble.mode || childBubble.depth >= BUBBLE_MAX_DEPTH) return []
+    return createScopedBubbleTools(options, childBubble, childShortTerm)
+  }
 
   const shouldUseHandoffTransparency = (participantId: string): boolean => {
     const transport = liveStreamTransport ? liveStreamTransport(participantId) : null
@@ -888,6 +963,13 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             type: 'number',
             description: 'wait=true 时的最长等待秒数，默认 60，上限 600。',
           },
+          workspace: {
+            type: 'string',
+            enum: [...BUBBLE_WORKSPACE_MODES],
+            description:
+              '工作区隔离方式：shared（默认，沿用父级工作区）；worktree（在 Git 仓库中创建独立分支与工作树，收尾附 diff 供审阅合并）；tempdir（独立临时目录）。',
+            default: 'shared',
+          },
         },
         required: [],
       },
@@ -911,8 +993,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         args['context_mode'],
         args['fresh_start'],
       )
+      const workspaceMode = parseWorkspaceMode(args['workspace'])
+      if (parentBubble && parentBubble.depth >= BUBBLE_MAX_DEPTH) {
+        throw new Error(tr('tool_result.bubble.nested_depth_limit', { max: BUBBLE_MAX_DEPTH }))
+      }
 
       if (bubbleId) {
+        if (parentBubble && !store.isDescendantOf(bubbleId, parentBubble.id)) {
+          throw new Error(tr('tool_result.bubble.not_descendant', { id: bubbleId }))
+        }
         const parsedCycles = rawMaxCycles === undefined ? 10 : Number(rawMaxCycles)
         if (!Number.isInteger(parsedCycles)) {
           throw new Error(tr('tool_result.bubble.max_cycles_integer'))
@@ -987,6 +1076,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             codeHardTimeoutMs,
             shortTermOptions: bubbleShortTermOptions,
             toolResultFoldChars,
+            nestedTools: nestedToolsFactory,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -1031,7 +1121,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         throw new Error(tr('tool_result.bubble.participant_context_requires_id'))
       }
       const outputSchema = parseOutputSchema(args['output_schema'])
-      const contextFiles = await loadContextFiles(args['context_files'], workspaceRoot)
+      const contextFiles = await loadContextFiles(args['context_files'], spawnWorkspaceRoot)
       const defaultThinking =
         typeof options.defaultThinking === 'function'
           ? options.defaultThinking()
@@ -1087,7 +1177,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
       }
 
-      const pinnedContext = contextMode === 'full' ? [] : shortTerm.pinnedAsMessages()
+      // The parent's own identity pin must not travel into a child: the child
+      // installs its own identity under the same pin id, and a stale copy
+      // would be reinjected after compression.
+      const pinnedContext =
+        contextMode === 'full'
+          ? []
+          : shortTerm
+              .pinnedAsMessages()
+              .filter((message) => message.pin_id !== BUBBLE_IDENTITY_PIN_ID)
       const pinnedIds = new Set(
         pinnedContext.map((message) => message.pin_id).filter((id): id is string => Boolean(id)),
       )
@@ -1117,13 +1215,40 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         thinkingEffort: spawnThinkingEffort,
         timeoutSeconds: spawnTimeoutSeconds,
         maxInputTokens: spawnMaxInputTokens,
+        parent: parentBubble,
+        workspaceMode,
       })
       if (typeof created === 'string') {
         throw new Error(created)
       }
       const bubble = created
+      try {
+        const workspace = prepareBubbleWorkspace({
+          bubbleId: bubble.id,
+          mode: workspaceMode,
+          workspaceRoot: spawnWorkspaceRoot,
+          logsDir,
+        })
+        bubble.workspace_mode = workspace.mode
+        bubble.workspace_path = workspace.path
+        bubble.workspace_branch = workspace.branch
+        bubble.workspace_base = workspace.base
+        bubble.workspace_repo = workspace.repo
+        // Persist the workspace identity before the first cycle, so a crash
+        // still leaves a snapshot a later cleanup sweep can act on.
+        store.saveSnapshot(bubble)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        bubble.status = 'error'
+        bubble.error = message
+        store.markDone(bubble)
+        throw new Error(message, { cause: err })
+      }
       bubble.forked_tree = [...shortTerm.listTreeNodes()]
-      bubble.pinned_items = shortTerm.listPinned().map((p) => ({ ...p }))
+      bubble.pinned_items = shortTerm
+        .listPinned()
+        .filter((item) => item.pin_id !== BUBBLE_IDENTITY_PIN_ID)
+        .map((item) => ({ ...item }))
       bubble.fresh_start = freshStart
       bubble.context_mode = contextMode
       bubble.context_files = contextFiles.map((file) => file.path)
@@ -1194,6 +1319,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         codeHardTimeoutMs,
         shortTermOptions: bubbleShortTermOptions,
         toolResultFoldChars,
+        nestedTools: nestedToolsFactory,
       })
 
       const contextDesc =
@@ -1236,16 +1362,29 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
       }
 
-      const createdMessage = tr('tool_result.bubble.created', {
-        id: bubble.id,
-        goal,
-        cycles: maxCycles,
-        context: contextDesc,
-        palaces: palaceDesc,
-        thinking: thinkingDesc,
-        model: modelDesc,
-        communication: communicationDesc,
-      })
+      const workspaceDesc =
+        bubble.workspace_mode === 'shared'
+          ? ''
+          : tr('tool_result.bubble.created_workspace', {
+              mode: bubble.workspace_mode,
+              path: bubble.workspace_path,
+              branch: bubble.workspace_branch
+                ? tr('tool_result.bubble.created_workspace_branch', {
+                    branch: bubble.workspace_branch,
+                  })
+                : '',
+            })
+      const createdMessage =
+        tr('tool_result.bubble.created', {
+          id: bubble.id,
+          goal,
+          cycles: maxCycles,
+          context: contextDesc,
+          palaces: palaceDesc,
+          thinking: thinkingDesc,
+          model: modelDesc,
+          communication: communicationDesc,
+        }) + workspaceDesc
       if (!waitForResult) return createdMessage
       const outcome = await waitForBubbles([bubble], 'all', waitTimeoutSeconds * 1000, ctx.signal)
       return createdMessage + spawnWaitSuffix(bubble, outcome, waitTimeoutSeconds)
@@ -1325,6 +1464,29 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }),
       )
       lines.push(tr('tool_result.bubble.check_activity', { activity: bubble.activity }))
+      lines.push(
+        tr('tool_result.bubble.check_tree', {
+          depth: bubble.depth,
+          parent: bubble.parent_id ?? tr('tool_result.bubble.tree_main'),
+          root: bubble.root_id,
+        }),
+      )
+      lines.push(
+        tr('tool_result.bubble.check_workspace', {
+          mode: bubble.workspace_mode,
+          path: bubble.workspace_path || tr('tool_result.bubble.none'),
+        }),
+      )
+      if (bubble.workspace_branch) {
+        lines.push(
+          tr('tool_result.bubble.check_workspace_branch', { branch: bubble.workspace_branch }),
+        )
+      }
+      if (bubble.workspace_diff_stat) {
+        lines.push(
+          tr('tool_result.bubble.check_workspace_diff', { diff: bubble.workspace_diff_stat }),
+        )
+      }
       if (bubble.timeout_seconds !== null) {
         lines.push(
           tr('tool_result.bubble.check_timeout_budget', { seconds: bubble.timeout_seconds }),
@@ -1455,6 +1617,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     },
     async execute(args) {
       const bubbleId = String(args['bubble_id'] ?? '')
+      if (parentBubble && !store.isDescendantOf(bubbleId, parentBubble.id)) {
+        throw new Error(tr('tool_result.bubble.not_descendant', { id: bubbleId }))
+      }
       const bubble = store.get(bubbleId)
       if (!bubble) {
         throw new Error(tr('tool_result.bubble.missing', { id: bubbleId }))
@@ -1500,6 +1665,17 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
         if (b.resume_count > 0) {
           tags.push(tr('tool_result.bubble.list_resumes', { count: b.resume_count }))
+        }
+        tags.push(
+          tr('tool_result.bubble.list_tree', {
+            depth: b.depth,
+            parent: b.parent_id ?? tr('tool_result.bubble.tree_main'),
+            root: b.root_id,
+          }),
+        )
+        tags.push(tr('tool_result.bubble.list_workspace', { mode: b.workspace_mode }))
+        if (b.workspace_branch) {
+          tags.push(tr('tool_result.bubble.list_workspace_branch', { branch: b.workspace_branch }))
         }
         const tagStr = tags.length > 0 ? ` | ${tags.join(' ')}` : ''
         lines.push(
@@ -1651,6 +1827,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       }
       const bubbles: Bubble[] = []
       for (const id of ids) {
+        if (parentBubble && !store.isDescendantOf(id, parentBubble.id)) {
+          throw new Error(tr('tool_result.bubble.not_descendant', { id }))
+        }
         const bubble = store.get(id)
         if (!bubble) {
           throw new Error(tr('tool_result.bubble.missing', { id }))

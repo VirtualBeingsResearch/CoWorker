@@ -48,6 +48,8 @@ export class BubbleManager {
       timeoutResumeSeconds?: number
       stateDir?: string | null
       maxPersistedSnapshots?: number
+      logsDir?: string | null
+      workspaceRoot?: string | null
     } = {},
   ) {
     this._maxConcurrent =
@@ -59,6 +61,8 @@ export class BubbleManager {
       timeoutResumeSeconds: options.timeoutResumeSeconds,
       stateDir: options.stateDir,
       maxPersistedSnapshots: options.maxPersistedSnapshots,
+      logsDir: options.logsDir,
+      workspaceRoot: options.workspaceRoot,
     })
   }
 

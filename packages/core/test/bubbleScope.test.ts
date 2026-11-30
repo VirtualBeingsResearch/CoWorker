@@ -13,6 +13,7 @@ import {
   BrowserSessionStore,
   BUBBLE_INDEX_FILENAME,
   BUBBLE_INDEX_VERSION,
+  BUBBLE_MAX_DEPTH,
   BubbleManager,
   BubbleMiniLoop,
   BubbleStore,
@@ -955,23 +956,38 @@ function fakeClientTool(dispatched: Array<Record<string, unknown>>, batches: str
 }
 
 describe('bubble scope boundaries, cleanup, and accounting', () => {
-  it('keeps a forked bubble byte-identical to the main thread and refuses intercepted tools', async () => {
+  it('keeps a forked bubble byte-identical to the main thread and scopes the bubble tree', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-fork-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
     const { brain, inbox, store, builder, registry } = mainLikeRegistry(root)
     const requests: LLMCompleteRequest[] = []
-    let phase: 'main' | 'bubble' = 'main'
+    const requestText = (req: LLMCompleteRequest): string =>
+      req.messages
+        .map((message) => (typeof message.content === 'string' ? message.content : ''))
+        .join('\n')
     brain.registerProvider(
       new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
         requests.push(req)
-        if (phase === 'main') return endTurn()
-        return toolResponse(
-          toolCall('c1', 'set_alarm', { message: 'wake me', delay_seconds: 60 }),
-          toolCall('c2', 'persona', { action: 'list' }),
-          toolCall('c3', 'bubble_cancel', { bubble_id: 'bbl_other' }),
-          toolCall('c4', 'bubble_spawn', { goal: 'a nested bubble' }),
-          toolCall('c5', 'bubble_done', { result: 'fork scope checked' }),
-        )
+        const text = requestText(req)
+        if (text.includes('nested child task')) {
+          return toolResponse(
+            // At the depth limit a child may not spawn a grandchild.
+            toolCall('g1', 'bubble_spawn', { goal: 'a grandchild' }),
+            toolCall('g2', 'bubble_done', { result: 'child done' }),
+          )
+        }
+        if (text.includes('check the fork scope')) {
+          return toolResponse(
+            toolCall('c1', 'set_alarm', { message: 'wake me', delay_seconds: 60 }),
+            toolCall('c2', 'persona', { action: 'list' }),
+            // A first-level bubble may not cancel a non-descendant sibling.
+            toolCall('c3', 'bubble_cancel', { bubble_id: 'bbl_other' }),
+            // It may spawn a scoped child, which forks its own short-term memory.
+            toolCall('c4', 'bubble_spawn', { goal: 'nested child task', wait: true }),
+            toolCall('c5', 'bubble_done', { result: 'fork scope checked' }),
+          )
+        }
+        return endTurn()
       }),
     )
 
@@ -985,24 +1001,24 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
       'main',
     )
 
-    phase = 'bubble'
     const spawned = await registry.invoke('s1', 'bubble_spawn', { goal: 'check the fork scope' })
     expect(spawned.is_error).toBe(false)
-    const bubble = store.listAll()[0]!
-    await bubble.promise
+    const parent = store.listAll().find((bubble) => bubble.goal === 'check the fork scope')!
+    await parent.promise
 
-    expect(bubble.status).toBe('done')
-    expect(bubble.fresh_start).toBe(false)
+    expect(parent.status).toBe('done')
+    expect(parent.fresh_start).toBe(false)
+    expect([parent.parent_id, parent.root_id, parent.depth]).toEqual([null, parent.id, 1])
     const mainRequest = requests[0]!
-    const bubbleRequest = requests[1]!
+    const parentRequest = requests[1]!
     // The red line: a fork keeps the parent's prompt and tool schemas
     // byte-identical, so its first request reuses the parent's prefix cache.
-    expect(bubbleRequest.systemPrompt).toBe(mainRequest.systemPrompt)
-    expect(JSON.stringify(bubbleRequest.tools)).toBe(JSON.stringify(mainRequest.tools))
+    expect(parentRequest.systemPrompt).toBe(mainRequest.systemPrompt)
+    expect(JSON.stringify(parentRequest.tools)).toBe(JSON.stringify(mainRequest.tools))
 
-    // Intercepted tools stay visible in a fork and are refused only at runtime;
-    // the tools a bubble does need stay available.
-    const toolNames = (bubbleRequest.tools ?? []).map((tool) => tool.name)
+    // The nested replacements keep the original definitions, so the fork still
+    // sees the same tools even though its behavior is now scoped.
+    const toolNames = (parentRequest.tools ?? []).map((tool) => tool.name)
     expect(toolNames).toEqual(
       expect.arrayContaining([
         'set_alarm',
@@ -1010,12 +1026,13 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
         'persona',
         'bubble_cancel',
         'bubble_spawn',
+        'bubble_wait',
       ]),
     )
     expect(toolNames).toEqual(expect.arrayContaining(['bubble_done', 'bubble_send']))
 
     const results = new Map(
-      bubble.inner_messages
+      parent.inner_messages
         .filter((message) => message.role === 'tool')
         .map((message) => [message.tool_call_id!, String(message.content)]),
     )
@@ -1023,13 +1040,33 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
       tr('bubble.intercept_set_alarm'),
       tr('bubble.intercept_persona'),
     ])
-    expect([results.get('c3'), results.get('c4')]).toEqual([
-      tr('bubble.intercept_bubble_cancel'),
-      tr('bubble.intercept_bubble_spawn'),
-    ])
-    expect(results.get('c5')).toBe(tr('bubble.completed', { id: bubble.id }))
-    // Only the main thread's inbox heard about the bubble, and only its result.
-    expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+    // A sibling (non-descendant) cannot be cancelled by a first-level bubble.
+    expect(results.get('c3')).toBe(
+      tr('tools.framework.execution_error', {
+        error: tr('tool_result.bubble.not_descendant', { id: 'bbl_other' }),
+      }),
+    )
+    expect(results.get('c4')).toContain('nested child task')
+    expect(results.get('c5')).toBe(tr('bubble.completed', { id: parent.id }))
+
+    // The child is a real second-level bubble with its own tree coordinates.
+    const child = store.listAll().find((bubble) => bubble.goal === 'nested child task')!
+    expect([child.parent_id, child.root_id, child.depth]).toEqual([parent.id, parent.id, 2])
+    expect(child.status).toBe('done')
+    const childResults = new Map(
+      child.inner_messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => [message.tool_call_id!, String(message.content)]),
+    )
+    expect(childResults.get('g1')).toBe(tr('bubble.depth_limit_spawn', { max: BUBBLE_MAX_DEPTH }))
+    expect(childResults.get('g2')).toBe(tr('bubble.completed', { id: child.id }))
+
+    // The child's merge went to the parent's inbox, never to the main line.
+    const mainMerges = inbox.getPending().filter((event) => event.source === 'bubble')
+    expect(mainMerges).toHaveLength(1)
+    expect(mainMerges[0]!.content).toContain(parent.id)
+    expect(mainMerges[0]!.content).not.toContain(child.id)
+    expect(store.listActive()).toHaveLength(0)
   })
 
   it('hides intercepted tools from a fresh bubble and keeps the bubble tools available', async () => {
@@ -1058,8 +1095,6 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
       'set_alarm',
       'cancel_alarm',
       'persona',
-      'bubble_cancel',
-      'bubble_spawn',
       'sleep',
       'restart_self',
       'clear_short_term_memory',
@@ -1067,9 +1102,12 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
     ]) {
       expect(toolNames).not.toContain(hidden)
     }
-    // The tools a fresh bubble is meant to use are not hidden by mistake.
+    // The first level may still spawn a scoped child, so its control tools stay.
     expect(toolNames).toEqual(
       expect.arrayContaining([
+        'bubble_spawn',
+        'bubble_wait',
+        'bubble_cancel',
         'bubble_done',
         'bubble_send',
         'bubble_check',

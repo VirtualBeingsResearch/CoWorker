@@ -663,6 +663,9 @@ export async function createRuntimeFromConfig(
     timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
     // Versioned snapshots live beside the bubble logs, not in the workspace.
     stateDir: path.join(logsDir, 'bubbles', 'state'),
+    // Isolated workspaces live under the logs directory and are swept there.
+    logsDir,
+    workspaceRoot,
   })
   const streamHub = new StreamHub({
     registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),

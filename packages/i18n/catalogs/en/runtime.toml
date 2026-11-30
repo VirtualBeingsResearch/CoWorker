@@ -417,6 +417,16 @@ intercept_bubble_cancel = "A bubble does not manage other bubbles; focus on its 
 intercept_bubble_spawn = "A bubble cannot spawn another bubble yet. Finish the goal in this thread and describe any further split-up work in the conclusion for the main thread."
 intercept_bubble_wait = "A bubble does not orchestrate sibling bubbles; complete its own goal and let the parent wait for the results."
 intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the main thread to handle client capabilities with bubble_send(target='main', message=...)."
+sent_parent = "Message sent to parent bubble {{id}}."
+depth_limit_spawn = "This bubble is already at the maximum nesting depth of {{max}} and cannot spawn another bubble. Finish the goal in this thread and report the result to the parent."
+depth_limit_wait = "This bubble is already at the maximum nesting depth of {{max}} and cannot wait on other bubbles. Complete its own goal and report the result to the parent."
+depth_limit_cancel = "This bubble is already at the maximum nesting depth of {{max}} and cannot cancel other bubbles. Finish its own goal and let the parent handle cancellation."
+nested_identity = '''
+- You are a nested bubble at depth {{depth}} of at most {{max_depth}}, spawned by parent {{parent}}. Your conclusion is delivered to that parent's inbox, not directly to the main thread; report anything the main line must see through the parent.
+'''
+merge_workspace = "Workspace: {{mode}} ({{path}})"
+merge_workspace_branch = "Workspace branch: {{branch}}"
+merge_workspace_diff = "Workspace diff:\n{{diff}}"
 bound_conversation = ", conversation_id='{{conversation}}'"
 bound = '''- This bubble is bound to an external participant. New messages from that participant are routed directly to you. Reply with communicate(participant_id='{{participant}}'{{conversation}}, message=...). Copy these fixed IDs exactly and do not contact anyone else.
 '''

@@ -5,12 +5,21 @@ import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor } from './inboxWatcher.js'
+import {
+  cleanupBubbleWorkspace,
+  cleanupOrphanedBubbleWorkspaces,
+  normalizeBubbleWorkspaceMode,
+  type BubbleWorkspaceMode,
+} from './bubbleWorkspace.js'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import { getLogger } from './logger.js'
 import { normalizeMemoryTreeNode } from './memoryTree.js'
 import { cleanupIncompleteToolCalls, type MemoryTreeNode, type PinnedItem } from './shortTerm.js'
 
 const log = getLogger('core.bubble')
+
+/** Deepest supported bubble nesting: first-level bubbles are depth 1. */
+export const BUBBLE_MAX_DEPTH = 2
 
 export type BubbleRunStatus =
   'running' | 'waiting' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted'
@@ -102,6 +111,21 @@ export interface BubbleSnapshotRecord {
   context_files: string[]
   output_schema: Record<string, unknown> | null
   artifacts: BubbleArtifact[]
+  /** Bubble that spawned this one; `null` for a bubble started by the main line. */
+  parent_id: string | null
+  /** Root of this bubble's tree: its own id for a top-level bubble. */
+  root_id: string
+  /** Nesting depth; the main line is 0, first-level bubbles are 1. */
+  depth: number
+  /** Workspace isolation mode; `shared` is the pre-existing behavior. */
+  workspace_mode: BubbleWorkspaceMode
+  workspace_path: string
+  workspace_branch: string
+  /** Baseline commit and repository of a worktree; empty for other modes. */
+  workspace_base: string
+  workspace_repo: string
+  /** Latest Git change summary captured when the bubble ended. */
+  workspace_diff_stat: string
   max_cycles: number
   initial_max_cycles: number
   cycles_used: number
@@ -521,6 +545,15 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     context_files: [...bubble.context_files],
     output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
     artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_base: bubble.workspace_base,
+    workspace_repo: bubble.workspace_repo,
+    workspace_diff_stat: bubble.workspace_diff_stat,
     max_cycles: bubble.max_cycles,
     initial_max_cycles: bubble.initial_max_cycles,
     cycles_used: bubble.cycles_used,
@@ -564,6 +597,9 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
 
   const maxCycles = Math.max(1, snapshotInteger(rec['max_cycles'], 10))
   const freshStart = snapshotBoolean(rec['fresh_start'], false)
+  const rawDepth = Number(rec['depth'])
+  const depth = Number.isInteger(rawDepth) && rawDepth >= 1 ? rawDepth : 1
+  const parentIdRaw = snapshotString(rec['parent_id']).trim()
   const bubble = new Bubble({
     id,
     goal: snapshotString(rec['goal']),
@@ -579,6 +615,14 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
     thinkingEffort: snapshotString(rec['thinking_effort']).trim() || null,
     maxInputTokens: snapshotPositiveInteger(rec['max_input_tokens']),
     mode: snapshotString(rec['mode']),
+    parentId: parentIdRaw || null,
+    rootId: snapshotString(rec['root_id']).trim() || id,
+    depth,
+    workspaceMode: normalizeBubbleWorkspaceMode(rec['workspace_mode']),
+    workspacePath: snapshotString(rec['workspace_path']),
+    workspaceBranch: snapshotString(rec['workspace_branch']),
+    workspaceBase: snapshotString(rec['workspace_base']),
+    workspaceRepo: snapshotString(rec['workspace_repo']),
     createdAt: snapshotDate(rec['created_at']) ?? new Date(),
   })
   bubble.status = status as BubbleRunStatus
@@ -586,6 +630,7 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.initial_max_cycles = Math.max(1, snapshotInteger(rec['initial_max_cycles'], maxCycles))
   bubble.cycles_used = snapshotInteger(rec['cycles_used'], 0)
   bubble.fresh_start = freshStart
+  bubble.workspace_diff_stat = snapshotString(rec['workspace_diff_stat'])
   bubble.artifacts = normalizeBubbleArtifacts(rec['artifacts'])
   bubble.participant_id = snapshotString(rec['participant_id'])
   bubble.conversation_id = snapshotString(rec['conversation_id'])
@@ -671,6 +716,26 @@ export class Bubble {
   output_schema: Record<string, unknown> | null = null
   /** Deliverables reported by the final `bubble_done`. */
   artifacts: BubbleArtifact[] = []
+  /**
+   * Bubble that spawned this one. `null` for a bubble the main line created,
+   * which keeps top-level bubbles indistinguishable from the pre-tree model.
+   */
+  parent_id: string | null = null
+  /** Root of the bubble tree; a top-level bubble is its own root. */
+  root_id: string
+  /** Nesting depth: first-level bubbles are 1, their children are 2 (the cap). */
+  depth = 1
+  /** Workspace isolation mode chosen at spawn time. */
+  workspace_mode: BubbleWorkspaceMode = 'shared'
+  /** Effective root of this bubble's file and code tools. */
+  workspace_path = ''
+  /** Git branch of a `worktree` workspace; empty for other modes. */
+  workspace_branch = ''
+  /** Baseline commit and repository of a `worktree` workspace. */
+  workspace_base = ''
+  workspace_repo = ''
+  /** Change summary captured when the bubble ended. */
+  workspace_diff_stat = ''
   token_usage: BubbleTokenUsage = emptyBubbleTokenUsage()
   /** What the bubble is doing right now; reset to `idle` when it ends. */
   activity: BubbleActivity = 'idle'
@@ -736,6 +801,14 @@ export class Bubble {
     timeoutSeconds?: number | null
     maxInputTokens?: number | null
     mode?: string
+    parentId?: string | null
+    rootId?: string
+    depth?: number
+    workspaceMode?: BubbleWorkspaceMode
+    workspacePath?: string
+    workspaceBranch?: string
+    workspaceBase?: string
+    workspaceRepo?: string
     createdAt?: Date
   }) {
     this.id = options.id
@@ -764,6 +837,17 @@ export class Bubble {
         ? options.maxInputTokens
         : null
     this.mode = options.mode ?? ''
+    this.parent_id = options.parentId?.trim() || null
+    this.root_id = options.rootId?.trim() || this.id
+    this.depth =
+      typeof options.depth === 'number' && Number.isInteger(options.depth) && options.depth >= 1
+        ? options.depth
+        : 1
+    this.workspace_mode = normalizeBubbleWorkspaceMode(options.workspaceMode)
+    this.workspace_path = options.workspacePath ?? ''
+    this.workspace_branch = options.workspaceBranch ?? ''
+    this.workspace_base = options.workspaceBase ?? ''
+    this.workspace_repo = options.workspaceRepo ?? ''
     this.created_at = options.createdAt ?? new Date()
     this.controller = new AbortController()
   }
@@ -873,6 +957,14 @@ export interface BubbleStoreOptions {
   stateDir?: string | null
   /** Oldest finished snapshots pruned beyond this count. Defaults to 200. */
   maxPersistedSnapshots?: number
+  /**
+   * Runtime logs directory. When set, pruning or a start-up orphan sweep can
+   * remove isolated bubble workspaces that live below `bubbles/worktrees` and
+   * `bubbles/tmp` there.
+   */
+  logsDir?: string | null
+  /** Workspace root a bubble inherits when no isolated workspace is requested. */
+  workspaceRoot?: string | null
 }
 
 /**
@@ -891,6 +983,8 @@ export class BubbleStore {
   private _maxConcurrent: number
   private _timeoutResumeSeconds: number
   private readonly _stateDir: string | null
+  private readonly _logsDir: string | null
+  private readonly _workspaceRoot: string | null
   private readonly _maxPersistedSnapshots: number
   private _paused = false
   private readonly resumeWaiters = new Set<() => void>()
@@ -907,6 +1001,11 @@ export class BubbleStore {
         : 300
     const stateDir = typeof options.stateDir === 'string' ? options.stateDir.trim() : ''
     this._stateDir = stateDir ? path.resolve(stateDir) : null
+    const logsDir = typeof options.logsDir === 'string' ? options.logsDir.trim() : ''
+    this._logsDir = logsDir ? path.resolve(logsDir) : null
+    const workspaceRoot =
+      typeof options.workspaceRoot === 'string' ? options.workspaceRoot.trim() : ''
+    this._workspaceRoot = workspaceRoot ? path.resolve(workspaceRoot) : null
     this._maxPersistedSnapshots =
       typeof options.maxPersistedSnapshots === 'number' &&
       Number.isFinite(options.maxPersistedSnapshots)
@@ -917,6 +1016,16 @@ export class BubbleStore {
   /** Snapshot directory, or `null` while the store is purely in memory. */
   get stateDir(): string | null {
     return this._stateDir
+  }
+
+  /** Logs directory used for isolated workspace cleanup, when configured. */
+  get logsDir(): string | null {
+    return this._logsDir
+  }
+
+  /** Workspace root a bubble inherits when no isolated workspace is requested. */
+  get workspaceRoot(): string | null {
+    return this._workspaceRoot
   }
 
   get maxPersistedSnapshots(): number {
@@ -1000,6 +1109,10 @@ export class BubbleStore {
     timeoutSeconds?: number | null
     maxInputTokens?: number | null
     mode?: string
+    /** Parent bubble when a bubble spawns a nested child; omitted on the main line. */
+    parent?: Bubble | null
+    /** Workspace mode chosen at spawn time; defaults to `shared`. */
+    workspaceMode?: BubbleWorkspaceMode
   }): Bubble | string {
     if (this.active.size >= this._maxConcurrent) {
       return tr('tool_result.bubble.create_concurrency', {
@@ -1030,6 +1143,10 @@ export class BubbleStore {
       timeoutSeconds: options.timeoutSeconds,
       maxInputTokens: options.maxInputTokens,
       mode: options.mode,
+      parentId: options.parent?.id ?? null,
+      rootId: options.parent?.root_id ?? bubbleId,
+      depth: options.parent ? options.parent.depth + 1 : 1,
+      workspaceMode: options.workspaceMode,
       createdAt: now,
     })
     this.issuedIds.add(bubbleId)
@@ -1065,6 +1182,28 @@ export class BubbleStore {
 
   listAll(): Bubble[] {
     return [...this.active.values(), ...this.listHistory()]
+  }
+
+  /** Every known bubble spawned directly by `parentId`, active or finished. */
+  listChildren(parentId: string): Bubble[] {
+    return this.listAll().filter((bubble) => bubble.parent_id === parentId)
+  }
+
+  /**
+   * Whether `bubbleId` is a strict descendant of `ancestorId` in the stored
+   * parent chain. Missing bubbles, unknown links and cycles all return `false`.
+   */
+  isDescendantOf(bubbleId: string, ancestorId: string): boolean {
+    if (!bubbleId || !ancestorId || bubbleId === ancestorId) return false
+    let current = this.get(bubbleId)
+    const seen = new Set<string>()
+    while (current?.parent_id) {
+      if (current.parent_id === ancestorId) return true
+      if (seen.has(current.parent_id)) return false
+      seen.add(current.parent_id)
+      current = this.get(current.parent_id)
+    }
+    return false
   }
 
   private snapshotPath(bubbleId: string): string {
@@ -1140,7 +1279,12 @@ export class BubbleStore {
   private prunePersistedSnapshots(): void {
     const files = this.listSnapshotFiles()
     if (files.length <= this._maxPersistedSnapshots) return
-    const finished: Array<{ file: string; createdAt: string; finishedAt: string }> = []
+    const finished: Array<{
+      file: string
+      createdAt: string
+      finishedAt: string
+      raw: Record<string, unknown>
+    }> = []
     for (const file of files) {
       const raw = readJsonFileSync<unknown>(file)
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
@@ -1153,6 +1297,7 @@ export class BubbleStore {
         file,
         createdAt: snapshotString(rec['created_at']),
         finishedAt: snapshotString(rec['finished_at']),
+        raw: rec,
       })
     }
     finished.sort((a, b) => {
@@ -1166,12 +1311,56 @@ export class BubbleStore {
     })
     const excess = files.length - this._maxPersistedSnapshots
     for (let i = 0; i < Math.min(excess, finished.length); i += 1) {
+      const record = finished[i]!
       try {
-        rmSync(finished[i]!.file, { force: true })
+        rmSync(record.file, { force: true })
+        this.cleanupWorkspaceForSnapshotRecord(record.raw)
       } catch (err) {
-        log.warn(`Failed to prune bubble snapshot ${finished[i]!.file}:`, err)
+        log.warn(`Failed to prune bubble snapshot ${record.file}:`, err)
       }
     }
+  }
+
+  /**
+   * Releases the isolated workspace of a pruned snapshot. Without a configured
+   * `logsDir` the workspace is left for a later start-up sweep, so this can
+   * never delete a path outside the runtime tree.
+   */
+  private cleanupWorkspaceForSnapshotRecord(rec: Record<string, unknown>): void {
+    if (!this._logsDir) return
+    const bubbleId = snapshotString(rec['id']).trim()
+    const mode = normalizeBubbleWorkspaceMode(rec['workspace_mode'])
+    if (!bubbleId || mode === 'shared') return
+    cleanupBubbleWorkspace({
+      bubbleId,
+      mode,
+      path: snapshotString(rec['workspace_path']),
+      branch: snapshotString(rec['workspace_branch']),
+      base: snapshotString(rec['workspace_base']),
+      repo: snapshotString(rec['workspace_repo']),
+      logsDir: this._logsDir,
+    })
+  }
+
+  /**
+   * Removes isolated workspaces whose bubble snapshot no longer exists, such
+   * as one left by a crash between worktree creation and the first snapshot
+   * write. Runs at start-up when the store knows its logs directory.
+   */
+  cleanupOrphanedWorkspaces(): number {
+    if (!this._logsDir) return 0
+    const known = new Set<string>([
+      ...this.active.keys(),
+      ...this.history.map((bubble) => bubble.id),
+      ...this.issuedIds,
+    ])
+    for (const file of this.listSnapshotFiles()) {
+      const raw = readJsonFileSync<unknown>(file)
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const id = snapshotString((raw as Record<string, unknown>)['id']).trim()
+      if (id) known.add(id)
+    }
+    return cleanupOrphanedBubbleWorkspaces({ logsDir: this._logsDir, knownBubbleIds: known })
   }
 
   /**
@@ -1204,6 +1393,9 @@ export class BubbleStore {
       recovered.push(bubble)
     }
     this.trimHistory()
+    // Interrupted snapshots stay resumable; only workspaces with no snapshot
+    // at all are orphans and safe to remove here.
+    this.cleanupOrphanedWorkspaces()
     return recovered
   }
 
@@ -1312,15 +1504,33 @@ export class BubbleStore {
     return bubble
   }
 
+  /**
+   * Cancels one active bubble and, recursively, every active descendant. A
+   * cancelled parent must never leave its background children running.
+   */
   cancel(bubbleId: string): boolean {
     const bubble = this.active.get(bubbleId)
     if (!bubble || bubble.isTerminal()) return false
+    this.cancelOne(bubble)
+    for (const candidate of [...this.active.values()]) {
+      if (
+        candidate.id !== bubble.id &&
+        !candidate.isTerminal() &&
+        this.isDescendantOf(candidate.id, bubble.id)
+      ) {
+        this.cancelOne(candidate)
+      }
+    }
+    return true
+  }
+
+  private cancelOne(bubble: Bubble): void {
+    if (bubble.isTerminal()) return
     bubble.status = 'cancelled'
     bubble.error = tr('bubble.cancelled')
     bubble.finished_at = new Date()
     bubble.controller.abort(new Error('bubble cancelled'))
     this.saveSnapshot(bubble)
-    return true
   }
 
   cancelAll(): void {

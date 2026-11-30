@@ -118,6 +118,7 @@ thinking_effort = "Thinking-effort level (none/auto/minimal/low/medium/high/xhig
 max_input_tokens = "Soft limit for cumulative input_tokens over the bubble lifetime; positive integer only. Reaching it stops new cycles and ends as timeout with a summary."
 wait = "Whether to wait synchronously for this new or resumed bubble to finish; defaults to false. A timed-out wait reports that it is still running and it keeps merging asynchronously."
 wait_timeout_seconds = "Longest wait for wait=true in seconds; defaults to 60 and is capped at 600."
+workspace = "Workspace isolation: shared inherits the parent workspace (default); worktree creates a dedicated Git branch and worktree and reports its diff for review; tempdir uses a throwaway directory."
 
 [tool_schema.parameter.bubble_wait]
 bubble_ids = "Bubble IDs to wait for; at least one."

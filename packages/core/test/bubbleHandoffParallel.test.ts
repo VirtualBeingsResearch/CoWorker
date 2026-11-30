@@ -380,10 +380,12 @@ describe('selective context assembly (context_mode / context_files)', () => {
       .map((message) => message.tool_call_id)
     expect(toolIds).toEqual(['t1'])
 
-    // Participant mode has no main-line prefix to reuse, so it may hide tools.
+    // Participant mode has no main-line prefix to reuse, so it may hide tools;
+    // the first level may still spawn a scoped child, so those stay visible.
     const toolNames = (requests[0]!.tools ?? []).map((tool) => tool.name)
-    expect(toolNames).not.toContain('bubble_spawn')
-    expect(toolNames).toContain('bubble_inspect')
+    expect(toolNames).toEqual(
+      expect.arrayContaining(['bubble_spawn', 'bubble_wait', 'bubble_inspect']),
+    )
     expect(bubbleToDict(bubble)).toMatchObject({
       context_mode: 'participant',
       participant_id: 'alice',
@@ -422,8 +424,11 @@ describe('selective context assembly (context_mode / context_files)', () => {
       'main history should vanish',
     )
     const toolNames = (requests[0]!.tools ?? []).map((tool) => tool.name)
-    expect(toolNames).not.toContain('bubble_spawn')
+    // A fresh first-level bubble keeps its scoped tree controls but hides the
+    // intercepted main-line tools.
+    expect(toolNames).toContain('bubble_spawn')
     expect(toolNames).not.toContain('sleep')
+    expect(toolNames).not.toContain('set_alarm')
     expect(toolNames).toContain('bubble_inspect')
   })
 
