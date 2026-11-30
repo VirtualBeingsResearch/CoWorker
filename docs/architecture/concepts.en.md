@@ -17,6 +17,7 @@
 - **Skill system**: Loads `SKILL.md`-style natural-language operating guides from `.coworker/skills`.
 - **Memory palaces (Memory Block Tree)**: Loads domain packages from `.coworker/palaces` through `PALACE.md`. Each palace is a domain composition layer: a thin orientation card plus pointers to skills (procedures) and long-term memories (facts). Only a compact registry—name plus attachment condition—stays in the system prompt. The full palace is injected on demand into the task's bubble: critical skills are loaded in full, related skill names are listed for optional loading, and long-term memories are recalled by `memory_tags`. When a bubble finishes successfully, its conclusions are written back to long-term memory under the palace tags, allowing the palace to keep growing through use.
 - **Identity system**: Loads a name and personality from `data/identity`. On first startup, Coworker may begin in an unnamed newborn state.
+- **Persistent sprite partners**: The main line or a human caretaker can promote a bubble with `bubble_promote` or create a sprite directly with `sprite_create`. Each sprite has its own directory, identity, model, short- and long-term memory domains, task board, alarms, logs, and bubbles. It is event-driven and sleeps by default, costing no model calls while idle. The admin console offers a list, direct chat, archive/wake, external authorization, memory/task/bubble/log views, and a bubble-promotion entry point.
 
 ## Runtime i18n and prompt localization
 
@@ -101,8 +102,90 @@ coworker/
     ├── memory/              # long_term JSON / ChromaDB persistence + short_term_snapshot.json + persons.json
     ├── identity/            # name.txt, personality.md, and related files
     ├── logs/                # Logs and interactions*.jsonl shards
+    ├── sprites/             # Per-sprite directory: manifest, identity, memory, tasks, alarms, direct chat, and bubble logs
     └── tasks.json           # File used by the task tools
 ```
+
+## Persistent sprite partners
+
+A sprite is neither a new model vendor nor a copy of the main line. It is a persistent partner the
+main line cultivates through long collaboration. A bubble usually serves one parallel task and then
+becomes history; a sprite has its own directory, identity, and memory that persist across tasks and
+can grow over many wake-ups.
+
+### Creation paths and capability boundaries
+
+- **Promote a bubble** (`bubble_promote`, or `POST /api/admin/bubbles/:bubble_id/promote` in the
+  console): the sprite inherits the bubble's context and results as initial short-term memory, may
+  merge the bubble's palaces, and can take over its isolated workspace. The source bubble becomes
+  `promoted` and links its `sprite_id`.
+- **Create directly** (`sprite_create`, or `POST /api/admin/sprites`): skip the trial period and
+  provide the name, responsibility, prompt overlay, model, palaces, workspace, and external
+  allow-list up front.
+- Only the main line and a human caretaker may create, promote, archive, wake, or authorize a
+  sprite. A sprite may not create second-level sprites and may not use `restart_self`, host control
+  channels (`openai:control`, `weixin:control`, and similar), or global administrator configuration.
+  The number of active sprites is capped by `AGENT__MAX_ACTIVE_SPRITES`.
+
+### Independent directory and memory domains
+
+```text
+data/sprites/<sprite_id>/
+├── manifest.json              # Identity, status, model, authorization, workspace, and promotion source
+├── identity/                  # Sprite-specific name and persona fragments
+├── thinking.md                # The sprite's own living reasoning framework
+├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
+├── tasks.json                 # Independent task board
+├── alarms.json                # Independent alarms
+├── direct_chat.jsonl          # Local caretaker direct-chat history, readable after restart
+└── logs/                      # Interaction logs and bubbles spawned by the sprite
+```
+
+Short-term memory, the memory tree, tasks, alarms, logs, and `thinking.md` are fully independent and
+restore from their own directory after a restart, without overwriting the main line. Long-term memory
+shares one underlying `MemoryEngine`, but every memory carries an `owner` namespace: `main` for the
+main line, `sprite:<sprite_id>` for a sprite, and `shared` for cross-partner facts. A sprite's
+automatic recall reads its own domain plus the shared tags of palaces it claims; the main line can
+still search a sprite's domain on demand for transparent collaboration. Skills and Palaces share the
+`.coworker/skills` and `.coworker/palaces` bases.
+
+### Event-driven by default with zero idle burn
+
+A sprite does not receive the main line's `<tick>` by default and does not enable periodic
+`explore`, `meta`, or other free-form subconscious modes. It wakes only for a message from the main
+line, a peer sprite, an authorized external participant, or a human caretaker, or when one of its own
+alarms fires. After the transaction it calls `sleep` and returns to dormancy, making no model calls
+while idle. The only subconscious capability kept by default is pre-compression `summarize`, which
+distills experience before short-term memory is compressed. An individual sprite can enable
+`enable_periodic_subconscious` explicitly from the console when periodic reflection is wanted.
+
+### Communication, direct chat, and external signatures
+
+- **Internal collaboration** reuses `communicate`: the main-line address is `main`, and each sprite's
+  canonical address is `sprite:<id>`. Main↔sprite and sprite↔sprite messages reuse the existing
+  inboxes, attachments, and interaction logs instead of adding duplicate communication tools.
+- **Local foreground direct chat**: a Web/Desktop caretaker talks to any sprite through
+  `admin:direct`. A caretaker message wakes a sleeping sprite and is delivered to its inbox, and both
+  sides are appended to `direct_chat.jsonl`, so the history survives a restart. This channel exists
+  only in the local administration console and is not limited by the external IM allow-list.
+- **External IM**: the default is backstage mode, where a sprite cannot speak externally and must ask
+  the main line to relay. Only after the main line or a human caretaker explicitly grants a
+  `participant_id` / conversation / group allow-list entry may the sprite reply directly. Outbound
+  messages always carry the sprite identity signature and include structured `sprite` metadata when
+  the channel supports it; a sprite never impersonates the main line.
+- **Permanent rejection**: any host control address ending in `:control` is rejected before sending,
+  even if it appears in the allow-list or manifest.
+
+### Management API and partner interface
+
+`/api/admin/sprites` provides sprite listing, creation, details, archive/wake, external
+authorization, direct-chat history and sending, and recent-log queries.
+`POST /api/admin/bubbles/:bubble_id/promote` provides the console promotion entry point. Every
+endpoint uses the administrator token. Malformed ids return `400`, unknown sprites or bubbles return
+`404`, and state conflicts such as messaging an archived sprite or archiving twice return `409`. The
+Web console's Sprites page shows the sprite list and a create form on the left, with direct chat,
+overview and authorization, memory, tasks and alarms, bubbles, and logs on the right. The Bubbles
+panel also offers a promotion form for ordinary bubbles that can become sprites.
 
 ## Memory system
 

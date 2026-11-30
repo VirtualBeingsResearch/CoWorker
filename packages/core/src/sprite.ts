@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
@@ -142,6 +142,158 @@ export function spriteAlarmsPath(dataDir: string, spriteId: string): string {
 /** Root of the sprite's interaction logs and bubble artifacts. */
 export function spriteLogsDir(dataDir: string, spriteId: string): string {
   return path.join(spriteDirectory(dataDir, spriteId), 'logs')
+}
+
+export const SPRITE_DIRECT_CHAT_FILENAME = 'direct_chat.jsonl'
+
+export type SpriteDirectChatRole = 'caretaker' | 'sprite'
+
+export interface SpriteDirectChatAttachment {
+  filename: string
+  media_type: string
+  saved_path: string
+}
+
+/**
+ * One persisted turn of the local caretaker <-> sprite direct chat. The file is
+ * append-only JSONL so a crash cannot corrupt earlier history and a restart can
+ * show the conversation without replaying model context.
+ */
+export interface SpriteDirectChatMessage {
+  id: string
+  role: SpriteDirectChatRole
+  /** `admin:direct` for a caretaker turn, `sprite:<id>` for a sprite reply. */
+  participant_id: string
+  content: string
+  timestamp: string
+  conversation_id: string | null
+  attachments: SpriteDirectChatAttachment[]
+}
+
+export interface SpriteDirectChatInput {
+  role: SpriteDirectChatRole
+  participant_id: string
+  content: string
+  timestamp?: string
+  conversation_id?: string | null
+  attachments?: SpriteDirectChatAttachment[]
+}
+
+/** `<spriteDir>/direct_chat.jsonl`, with traversal rejected before any write. */
+export function spriteDirectChatPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), SPRITE_DIRECT_CHAT_FILENAME)
+}
+
+function normalizeDirectChatAttachments(value: unknown): SpriteDirectChatAttachment[] {
+  if (!Array.isArray(value)) return []
+  const out: SpriteDirectChatAttachment[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const filename = typeof record['filename'] === 'string' ? record['filename'].trim() : ''
+    const savedPath = typeof record['saved_path'] === 'string' ? record['saved_path'].trim() : ''
+    if (!filename && !savedPath) continue
+    out.push({
+      filename: filename || path.basename(savedPath),
+      media_type:
+        typeof record['media_type'] === 'string' && record['media_type'].trim()
+          ? record['media_type'].trim()
+          : 'application/octet-stream',
+      saved_path: savedPath,
+    })
+  }
+  return out
+}
+
+function normalizeDirectChatLine(raw: unknown): SpriteDirectChatMessage | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const value = raw as Record<string, unknown>
+  const role = value['role']
+  if (role !== 'caretaker' && role !== 'sprite') return null
+  const participant =
+    typeof value['participant_id'] === 'string' ? value['participant_id'].trim() : ''
+  const content = typeof value['content'] === 'string' ? value['content'] : ''
+  const attachments = normalizeDirectChatAttachments(value['attachments'])
+  if (!participant || (!content.trim() && attachments.length === 0)) return null
+  const timestamp =
+    typeof value['timestamp'] === 'string' && !Number.isNaN(Date.parse(value['timestamp']))
+      ? value['timestamp']
+      : new Date(0).toISOString()
+  return {
+    id:
+      typeof value['id'] === 'string' && value['id'].trim()
+        ? value['id'].trim()
+        : `dmsg_${timestamp}_${randomBytes(4).toString('hex')}`,
+    role,
+    participant_id: participant,
+    content,
+    timestamp,
+    conversation_id:
+      typeof value['conversation_id'] === 'string' && value['conversation_id'].trim()
+        ? value['conversation_id'].trim()
+        : null,
+    attachments,
+  }
+}
+
+/** Newest `limit` messages, oldest first; malformed JSONL lines are skipped. */
+export function readSpriteDirectChat(
+  dataDir: string,
+  spriteId: string,
+  limit = 200,
+): SpriteDirectChatMessage[] {
+  const file = spriteDirectChatPath(dataDir, spriteId)
+  if (!existsSync(file)) return []
+  const messages: SpriteDirectChatMessage[] = []
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      const message = normalizeDirectChatLine(JSON.parse(line) as unknown)
+      if (message) messages.push(message)
+    } catch {
+      // A partially written final line must not hide the readable history.
+    }
+  }
+  const bounded = Number.isFinite(limit) ? Math.max(0, Math.min(1000, Math.trunc(limit))) : 200
+  return bounded > 0 ? messages.slice(-bounded) : []
+}
+
+/** Total persisted direct-chat turns, including turns outside a limited read. */
+export function countSpriteDirectChat(dataDir: string, spriteId: string): number {
+  const file = spriteDirectChatPath(dataDir, spriteId)
+  if (!existsSync(file)) return 0
+  let count = 0
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      if (normalizeDirectChatLine(JSON.parse(line) as unknown)) count += 1
+    } catch {
+      // Ignore malformed lines, matching the history reader.
+    }
+  }
+  return count
+}
+
+/** Appends one direct-chat turn and returns the normalized record. */
+export function appendSpriteDirectChat(
+  dataDir: string,
+  spriteId: string,
+  input: SpriteDirectChatInput,
+): SpriteDirectChatMessage {
+  const message = normalizeDirectChatLine({
+    id: `dmsg_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`,
+    role: input.role,
+    participant_id: input.participant_id,
+    content: input.content,
+    timestamp: input.timestamp ?? new Date().toISOString(),
+    conversation_id: input.conversation_id ?? null,
+    attachments: input.attachments ?? [],
+  })
+  if (!message) throw new SpriteManifestError('direct chat message must have content')
+  const file = spriteDirectChatPath(dataDir, spriteId)
+  mkdirSync(path.dirname(file), { recursive: true })
+  appendFileSync(file, `${JSON.stringify(message)}\n`, 'utf8')
+  return message
 }
 
 /** Snapshots of the bubbles the sprite itself spawned. */

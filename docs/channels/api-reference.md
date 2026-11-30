@@ -164,4 +164,98 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 活动、累计 `token_usage`、`parent_id`/`root_id`/`depth` 与 `workspace_mode` 等。空闲期间
 服务端每 15 秒发送 `: keepalive` 注释，客户端断开或请求中止时立即退订。
 
+### 精灵（Sprite）管理接口
+
+以下接口与其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__TOKEN>`。`:sprite_id`
+必须匹配 `[a-z0-9][a-z0-9_-]{0,47}`，`:bubble_id` 必须是管理端泡泡 ID；格式非法返回 `400`，
+未知资源返回 `404`，归档态发消息、重复归档、重复唤醒等状态冲突返回 `409`。创建、升格、
+归档、唤醒、授权与直聊发送都会写入管理员审计日志。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/admin/sprites` | 列出全部精灵的 `manifest` 与运行态摘要 |
+| `POST /api/admin/sprites` | 直接创建精灵 |
+| `POST /api/admin/bubbles/:bubble_id/promote` | 从管理端把指定泡泡升格为精灵 |
+| `GET /api/admin/sprites/:sprite_id` | 单个精灵的完整详情 |
+| `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
+| `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
+| `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
+| `GET /api/admin/sprites/:sprite_id/messages` | 查询本机直聊历史 |
+| `POST /api/admin/sprites/:sprite_id/messages` | 发送本机直聊消息 |
+| `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
+
+列表项和创建、归档、唤醒、授权响应使用同一 `sprite` 结构：
+
+```json
+{
+  "sprite": {
+    "manifest": {
+      "id": "spr_atlas",
+      "name": "Atlas",
+      "role": "维护项目长期资料",
+      "status": "active",
+      "provider": "",
+      "model": "",
+      "palaces": ["records"],
+      "workspace_path": "/workspace/demo-project",
+      "authorized_participants": ["wecom:group:demo"],
+      "promoted_from_bubble_id": null
+    },
+    "runtime": {
+      "status": "active",
+      "loaded": true,
+      "sleeping": false,
+      "active_bubbles": 0,
+      "task_count": 1,
+      "alarm_count": 0,
+      "short_term_messages": 2,
+      "memory_tree_nodes": 0,
+      "cycle_count": 0,
+      "current_provider": "deepseek",
+      "current_model": "deepseek-chat",
+      "direct_message_count": 3
+    }
+  }
+}
+```
+
+`runtime.status` 为 `active`、`sleeping` 或 `archived`；`current_provider`/`current_model`
+在精灵未覆盖模型时显示运行中继承的值。为便于调用方直接读取，运行态摘要字段也会镜像到
+`sprite` 顶层（例如 `sprite.active_bubbles` 与 `sprite.runtime.active_bubbles` 相同）。
+`POST /sprites` 接受 `name`、`role`、
+`system_prompt_overlay`、`sprite_id`、`provider`、`model`、`thinking_effort`、`palaces`、
+`workspace_path` 与 `authorized_participants`，成功返回 `201`。`POST /bubbles/:bubble_id/promote`
+接受 `name`、`role`、`system_prompt_overlay`、`sprite_id`、`provider`、`model`、
+`thinking_effort`、`palaces`、`workspace_path`、`transfer_participant` 与
+`transfer_workspace`，返回 `{ "sprite": { ... }, "bubble": { ... } }`，其中泡泡状态已变为
+`promoted` 并带上 `promoted_sprite_id`。
+
+`GET /sprites/:sprite_id` 返回：
+
+```json
+{
+  "sprite": {
+    "manifest": {},
+    "runtime": {},
+    "short_term": {
+      "message_count": 2,
+      "token_estimate": 128,
+      "tree_nodes": 0,
+      "recent_messages": []
+    },
+    "tasks": [],
+    "alarms": [],
+    "bubbles": []
+  }
+}
+```
+
+`GET /sprites/:sprite_id/messages?limit=200` 返回
+`{ "messages": [...], "total": 3 }`，每条消息包含 `id`、`role`（`caretaker` 或 `sprite`）、
+`participant_id`、`content`、`timestamp` 与 `conversation_id`。`POST` 请求体为
+`{ "content": "…", "conversation_id": "可选" }`，会把消息追加到 `<spriteDir>/direct_chat.jsonl`
+并唤醒休眠精灵；已归档精灵返回 `409`。`GET /sprites/:sprite_id/logs?limit=100` 返回
+`{ "entries": [...] }`，结构与管理端交互日志预览一致。`/api/admin/overview` 的 `counts`
+在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。
+
 [← 返回项目首页](../../README.md)

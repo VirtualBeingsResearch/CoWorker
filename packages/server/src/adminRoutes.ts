@@ -38,6 +38,7 @@ import {
   buildSystemPrompt,
   type CommunicationTokenRegistry,
   completedBubbleSummaries,
+  countSpriteDirectChat,
   createLLMProvider,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
@@ -47,6 +48,8 @@ import {
   Identity,
   type InteractionLogEntry,
   InteractionLogStore,
+  isHostControlParticipant,
+  isValidSpriteId,
   listSupportedProviderTypes,
   loadAdminOverrides,
   loadIdentityDocument,
@@ -55,15 +58,27 @@ import {
   type ModelPriceSpec,
   parseModelCapabilities,
   parseUsageDateKey,
+  promoteBubbleToSprite,
   readBubbleLog,
   renderQrPng,
   resolveSystemPromptTemplate,
   type RuntimeConfig,
   saveAdminOverrides,
+  ShortTermMemory,
+  type SpriteManager,
+  type SpriteManifest,
+  SpritePromotionError,
+  spriteAlarmsPath,
+  spriteBubbleLogsDir,
+  spriteLogsDir,
+  spriteParticipantId,
+  spriteShortTermSnapshotPath,
+  spriteTasksPath,
   SubconsciousModeLoader,
   type SubconsciousScheduler,
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
+  TaskStore,
   tr,
   TunnelError,
   type WebSearchProviderConfig,
@@ -188,6 +203,24 @@ function requestSourceIp(c: { env?: unknown }): string {
   } catch {
     return 'unknown'
   }
+}
+
+/** Trimmed string from a JSON body; empty for any non-string value. */
+function adminText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Optional string array from a JSON body; `null` when the shape is invalid. */
+function adminStringList(value: unknown): string[] | null {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) return null
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') return null
+    const text = item.trim()
+    if (text) out.push(text)
+  }
+  return [...new Set(out)]
 }
 
 function interactionText(value: unknown, limit = INTERACTION_PREVIEW_CHARS): string {
@@ -456,7 +489,9 @@ function findBootstrapManagedPath(
   return null
 }
 
-function formatShortTermMessages(runtime: AgentRuntime): Array<Record<string, unknown>> {
+function formatShortTermMessages(runtime: {
+  shortTerm: ShortTermMemory
+}): Array<Record<string, unknown>> {
   const all = runtime.shortTerm.all()
   const toolResults = new Map<string, { index: number; content: unknown }>()
   const pairedIds = new Set<string>()
@@ -760,6 +795,7 @@ export function createAdminRouter(options: {
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
+  sprites?: SpriteManager
   auditStore?: AdminAuditStore
   /** Directories searched for emergency backups; derived from the config when omitted. */
   backupDirs?: readonly string[]
@@ -800,6 +836,7 @@ export function createAdminRouter(options: {
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const subconscious = options.subconscious ?? runtime.subconscious ?? undefined
+  const sprites = options.sprites
   const workspaceRoot =
     options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
@@ -1112,6 +1149,118 @@ export function createAdminRouter(options: {
     }
     return { valid: true, name: asset.name, warning: '' }
   }
+
+  /** Runtime facts the sprite list/detail views expose for each manifest. */
+  const spriteRuntimeView = (manifest: SpriteManifest): Record<string, unknown> => {
+    const handle = sprites?.get(manifest.id) ?? null
+    const runtime = handle?.runtime ?? null
+    const status =
+      manifest.status === 'archived'
+        ? 'archived'
+        : runtime?.state.is_sleeping
+          ? 'sleeping'
+          : manifest.status
+    return {
+      status,
+      loaded: Boolean(runtime),
+      sleeping: Boolean(runtime?.state.is_sleeping),
+      active_bubbles: runtime?.bubbles?.activeCount() ?? 0,
+      task_count: runtime?.tasks?.list().length ?? 0,
+      alarm_count: runtime?.alarms?.list(false).length ?? 0,
+      short_term_messages: runtime?.shortTerm.all().length ?? 0,
+      memory_tree_nodes: runtime?.shortTerm.listTreeNodes().length ?? 0,
+      cycle_count: runtime?.state.cycle_count ?? 0,
+      current_provider: runtime?.brain.currentProvider || manifest.provider,
+      current_model: runtime?.brain.currentModel || manifest.model,
+      direct_message_count: countSpriteDirectChat(config.dataDir, manifest.id),
+    }
+  }
+
+  const spriteListItem = (manifest: SpriteManifest): Record<string, unknown> => {
+    const runtime = spriteRuntimeView(manifest)
+    // The summary is mirrored at the top level as well, so a caller can read
+    // `active_bubbles` or `direct_message_count` without knowing about `runtime`.
+    return { manifest, runtime, ...runtime }
+  }
+
+  /** Bubbles spawned by a sprite: live store entries plus persisted summaries. */
+  const spriteDerivedBubbles = (manifest: SpriteManifest): Array<Record<string, unknown>> => {
+    const byId = new Map<string, Record<string, unknown>>()
+    const handle = sprites?.get(manifest.id) ?? null
+    for (const bubble of handle?.runtime.bubbles?.store.listAll() ?? []) {
+      byId.set(bubble.id, bubbleToDict(bubble))
+    }
+    for (const summary of completedBubbleSummaries(
+      spriteBubbleLogsDir(config.dataDir, manifest.id),
+    )) {
+      if (!byId.has(summary.id)) byId.set(summary.id, { ...summary })
+    }
+    return [...byId.values()]
+      .sort((a, b) => String(b['created_at'] ?? '').localeCompare(String(a['created_at'] ?? '')))
+      .slice(0, 100)
+  }
+
+  const spriteDetailItem = (manifest: SpriteManifest): Record<string, unknown> => {
+    const handle = sprites?.get(manifest.id) ?? null
+    const runtime = handle?.runtime ?? null
+    let shortTerm = runtime?.shortTerm ?? null
+    let tasks = runtime?.tasks?.list() ?? null
+    let alarms = runtime?.alarms?.list(false) ?? null
+    let loadedShortTerm: ShortTermMemory | null = null
+    if (!runtime) {
+      // Archived sprites have no live runtime; their independent memory, tasks,
+      // and alarms still live on disk and remain inspectable by the caretaker.
+      try {
+        const snapshotPath = spriteShortTermSnapshotPath(config.dataDir, manifest.id)
+        if (existsSync(snapshotPath)) {
+          loadedShortTerm = new ShortTermMemory(snapshotPath)
+          shortTerm = loadedShortTerm
+        }
+      } catch {
+        // A corrupt snapshot must not hide the rest of the detail view.
+      }
+      try {
+        const store = new TaskStore(spriteTasksPath(config.dataDir, manifest.id))
+        tasks = store.list()
+        store.close()
+      } catch {
+        // Keep the task list empty when its file cannot be read.
+      }
+      try {
+        const store = new AlarmStore(spriteAlarmsPath(config.dataDir, manifest.id))
+        alarms = store.list(false)
+        store.close()
+      } catch {
+        // Keep the alarm list empty when its file cannot be read.
+      }
+    }
+    try {
+      const messages = shortTerm ? formatShortTermMessages({ shortTerm }) : []
+      const tokenEstimate = shortTerm
+        ? shortTerm.all().reduce((total, message) => total + estimateMessageTokens(message), 0)
+        : 0
+      const runtimeView = spriteRuntimeView(manifest)
+      return {
+        manifest,
+        runtime: runtimeView,
+        ...runtimeView,
+        short_term: {
+          message_count: shortTerm?.all().length ?? 0,
+          token_estimate: tokenEstimate,
+          tree_nodes: shortTerm?.listTreeNodes().length ?? 0,
+          recent_messages: messages.slice(-20),
+        },
+        tasks: tasks ?? [],
+        alarms: alarms ?? [],
+        bubbles: spriteDerivedBubbles(manifest),
+      }
+    } finally {
+      loadedShortTerm?.close()
+    }
+  }
+
+  /** 400 for traversal or malformed ids; route callers return it before any write. */
+  const spriteIdParam = (raw: string): string | null => (isValidSpriteId(raw) ? raw.trim() : null)
 
   const app = new Hono()
 
@@ -1448,6 +1597,8 @@ export function createAdminRouter(options: {
         tasks: allTasks.length,
         active_tasks: activeTasks.length,
         active_bubbles: activeBubbleCount,
+        active_sprites:
+          sprites?.list().filter((manifest) => manifest.status !== 'archived').length ?? 0,
         long_term_memories: memories.length,
         short_term_messages: runtime.shortTerm.all().length,
         alarms: activeAlarms.length,
@@ -2508,6 +2659,263 @@ export function createAdminRouter(options: {
     bubbles.cancel(bubbleId)
     audit(c, 'bubble.cancel', bubbleId)
     return c.json(bubbleToDict(bubble))
+  })
+
+  app.post('/bubbles/:bubble_id/promote', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const bubbleId = c.req.param('bubble_id')
+    if (!SAFE_BUBBLE_ID.test(bubbleId)) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    }
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    const palaces = adminStringList(body['palaces'])
+    if (palaces === null) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    try {
+      const { bubble, handle } = await promoteBubbleToSprite({
+        manager: sprites,
+        bubbles: bubbles.store,
+        bubbleId,
+        name: adminText(body['name']),
+        role: adminText(body['role']),
+        systemPromptOverlay: adminText(body['system_prompt_overlay']),
+        spriteId: adminText(body['sprite_id']),
+        provider: adminText(body['provider']),
+        model: adminText(body['model']),
+        thinkingEffort: adminText(body['thinking_effort']) || null,
+        palaces,
+        workspacePath: adminText(body['workspace_path']),
+        transferParticipant: body['transfer_participant'] === true,
+        transferWorkspace: body['transfer_workspace'] !== false,
+      })
+      audit(c, 'sprite.promote', handle.manifest.id, 'ok', `bubble=${bubble.id}`)
+      return c.json({
+        sprite: spriteListItem(handle.manifest),
+        bubble: bubbleToDict(bubble),
+      })
+    } catch (err) {
+      if (err instanceof SpritePromotionError) {
+        const status = err.code === 'not_found' ? 404 : err.code === 'conflict' ? 409 : 400
+        return c.json({ detail: err.message }, status)
+      }
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.get('/sprites', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    return c.json({ sprites: sprites.list().map((manifest) => spriteListItem(manifest)) })
+  })
+
+  app.post('/sprites', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    const name = adminText(body['name'])
+    if (!name) return c.json({ detail: tr('sprite.name_required') }, 400)
+    const role = adminText(body['role'])
+    if (!role) return c.json({ detail: tr('sprite.role_required') }, 400)
+    const spriteId = adminText(body['sprite_id'])
+    if (spriteId && !isValidSpriteId(spriteId)) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    }
+    const palaces = adminStringList(body['palaces'])
+    const authorized = adminStringList(body['authorized_participants'])
+    if (palaces === null || authorized === null) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    for (const participant of authorized) {
+      if (isHostControlParticipant(participant)) {
+        return c.json({ detail: tr('api.admin.sprite_authorize_control', { participant }) }, 400)
+      }
+    }
+    if (spriteId && sprites.getManifest(spriteId)) {
+      return c.json({ detail: tr('api.admin.sprite_exists') }, 409)
+    }
+    const activeCount = sprites.list().filter((manifest) => manifest.status !== 'archived').length
+    if (activeCount >= sprites.maxActiveSprites) {
+      return c.json({ detail: tr('api.admin.sprite_capacity') }, 409)
+    }
+    const thinkingEffort = adminText(body['thinking_effort'])
+    try {
+      const handle = sprites.create({
+        id: spriteId || undefined,
+        name,
+        role,
+        systemPromptOverlay: adminText(body['system_prompt_overlay']) || undefined,
+        provider: adminText(body['provider']) || undefined,
+        model: adminText(body['model']) || undefined,
+        thinkingEffort: thinkingEffort || null,
+        palaces,
+        workspacePath: adminText(body['workspace_path']) || undefined,
+        authorizedParticipants: authorized,
+      })
+      audit(c, 'sprite.create', handle.manifest.id)
+      return c.json({ sprite: spriteListItem(handle.manifest) }, 201)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.get('/sprites/:sprite_id', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    return c.json({ sprite: spriteDetailItem(manifest) })
+  })
+
+  app.post('/sprites/:sprite_id/archive', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (manifest.status === 'archived') {
+      return c.json({ detail: tr('api.admin.sprite_archived') }, 409)
+    }
+    const archived = await sprites.archive(id)
+    audit(c, 'sprite.archive', id)
+    return c.json({ sprite: spriteListItem(archived) })
+  })
+
+  app.post('/sprites/:sprite_id/unarchive', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (manifest.status !== 'archived') {
+      return c.json({ detail: tr('api.admin.sprite_not_archived') }, 409)
+    }
+    try {
+      const handle = sprites.unarchive(id)
+      audit(c, 'sprite.unarchive', id)
+      return c.json({ sprite: spriteListItem(handle.manifest) })
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 409)
+    }
+  })
+
+  app.post('/sprites/:sprite_id/authorize', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    const action = adminText(body['action'])
+    if (action !== 'grant' && action !== 'revoke') {
+      return c.json({ detail: tr('api.admin.sprite_authorize_invalid_action') }, 400)
+    }
+    const participant = adminText(body['participant_id'])
+    if (!participant) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    if (isHostControlParticipant(participant)) {
+      return c.json({ detail: tr('api.admin.sprite_authorize_control', { participant }) }, 400)
+    }
+    const next =
+      action === 'grant'
+        ? [...new Set([...manifest.authorized_participants, participant])]
+        : manifest.authorized_participants.filter((item) => item !== participant)
+    const updated = sprites.updateAuthorizedParticipants(id, next)
+    audit(c, `sprite.authorize.${action}`, id, 'ok', participant)
+    return c.json({ sprite: spriteListItem(updated) })
+  })
+
+  app.get('/sprites/:sprite_id/messages', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!sprites.getManifest(id)) {
+      return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    }
+    const rawLimit = Number(c.req.query('limit') ?? '200')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.trunc(rawLimit))) : 200
+    return c.json({
+      messages: sprites.directChat(id, limit),
+      total: countSpriteDirectChat(config.dataDir, id),
+    })
+  })
+
+  app.post('/sprites/:sprite_id/messages', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (manifest.status === 'archived') {
+      return c.json({ detail: tr('api.admin.sprite_archived') }, 409)
+    }
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    const content = adminText(body['content'])
+    if (!content) {
+      return c.json({ detail: tr('api.admin.sprite_message_required') }, 400)
+    }
+    const conversationId = adminText(body['conversation_id']) || null
+    try {
+      const message = sprites.sendDirectMessage(id, content, { conversationId })
+      audit(c, 'sprite.message', id)
+      return c.json(
+        {
+          message,
+          messages: sprites.directChat(id, 200),
+          total: countSpriteDirectChat(config.dataDir, id),
+        },
+        201,
+      )
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      const archived = tr('sprite.messaging.archived', { sprite: spriteParticipantId(id) })
+      return c.json({ detail }, detail === archived ? 409 : 400)
+    }
+  })
+
+  app.get('/sprites/:sprite_id/logs', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!sprites.getManifest(id)) {
+      return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    }
+    const rawLimit = Number(c.req.query('limit') ?? '100')
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(300, Math.trunc(rawLimit))) : 100
+    const entries = new InteractionLogStore(spriteLogsDir(config.dataDir, id)).readTail(limit)
+    return c.json({ entries: formatInteractionContextItems(entries) })
   })
 
   app.get('/subconscious', (c) => {

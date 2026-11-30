@@ -30,6 +30,7 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   desktop: 'source.coworker_desktop',
   bubble: 'source.bubble',
   sprite: 'source.sprite',
+  admin_direct: 'source.admin_direct',
   codex: 'source.codex',
   openai: 'source.openai',
 }

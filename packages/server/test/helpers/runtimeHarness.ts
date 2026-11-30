@@ -99,6 +99,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     config,
     runtime,
     brain,
+    memory,
     identity,
     traffic,
     channels,

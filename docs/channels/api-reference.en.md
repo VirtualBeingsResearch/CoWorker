@@ -183,4 +183,101 @@ snapshot with status, activity, cumulative `token_usage`, `parent_id`/`root_id`/
 `workspace_mode`. An idle stream receives a `: keepalive` comment every 15 seconds, and the server
 unsubscribes immediately when the client disconnects or aborts the request.
 
+### Sprite management endpoints
+
+Like every other `/api/admin/*` endpoint, the following require
+`Authorization: Bearer <ADMIN__TOKEN>`. `:sprite_id` must match `[a-z0-9][a-z0-9_-]{0,47}`, and
+`:bubble_id` must be a console bubble ID. Malformed ids return `400`, unknown resources return
+`404`, and state conflicts such as messaging an archived sprite, archiving twice, or waking an active
+sprite return `409`. Creation, promotion, archive, wake, authorization, and direct-message sends are
+recorded in the administrator audit log.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/admin/sprites` | List every sprite with its `manifest` and runtime summary |
+| `POST /api/admin/sprites` | Create a sprite directly |
+| `POST /api/admin/bubbles/:bubble_id/promote` | Promote the specified bubble to a sprite from the console |
+| `GET /api/admin/sprites/:sprite_id` | Full details for one sprite |
+| `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
+| `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
+| `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
+| `GET /api/admin/sprites/:sprite_id/messages` | Read local direct-chat history |
+| `POST /api/admin/sprites/:sprite_id/messages` | Send a local direct-chat message |
+| `GET /api/admin/sprites/:sprite_id/logs` | Read the sprite's recent interaction logs |
+
+List entries and create, archive, wake, and authorize responses share one `sprite` shape:
+
+```json
+{
+  "sprite": {
+    "manifest": {
+      "id": "spr_atlas",
+      "name": "Atlas",
+      "role": "Maintains long-term project records",
+      "status": "active",
+      "provider": "",
+      "model": "",
+      "palaces": ["records"],
+      "workspace_path": "/workspace/demo-project",
+      "authorized_participants": ["wecom:group:demo"],
+      "promoted_from_bubble_id": null
+    },
+    "runtime": {
+      "status": "active",
+      "loaded": true,
+      "sleeping": false,
+      "active_bubbles": 0,
+      "task_count": 1,
+      "alarm_count": 0,
+      "short_term_messages": 2,
+      "memory_tree_nodes": 0,
+      "cycle_count": 0,
+      "current_provider": "deepseek",
+      "current_model": "deepseek-chat",
+      "direct_message_count": 3
+    }
+  }
+}
+```
+
+`runtime.status` is `active`, `sleeping`, or `archived`. When a sprite does not override its model,
+`current_provider`/`current_model` show the inherited running values. Runtime-summary fields are also
+mirrored at the top level of `sprite` for convenience (for example, `sprite.active_bubbles` equals
+`sprite.runtime.active_bubbles`). `POST /sprites` accepts `name`,
+`role`, `system_prompt_overlay`, `sprite_id`, `provider`, `model`, `thinking_effort`, `palaces`,
+`workspace_path`, and `authorized_participants`, and returns `201` on success.
+`POST /bubbles/:bubble_id/promote` accepts `name`, `role`, `system_prompt_overlay`, `sprite_id`,
+`provider`, `model`, `thinking_effort`, `palaces`, `workspace_path`, `transfer_participant`, and
+`transfer_workspace`. It returns `{ "sprite": { ... }, "bubble": { ... } }`, where the bubble is now
+`promoted` and carries `promoted_sprite_id`.
+
+`GET /sprites/:sprite_id` returns:
+
+```json
+{
+  "sprite": {
+    "manifest": {},
+    "runtime": {},
+    "short_term": {
+      "message_count": 2,
+      "token_estimate": 128,
+      "tree_nodes": 0,
+      "recent_messages": []
+    },
+    "tasks": [],
+    "alarms": [],
+    "bubbles": []
+  }
+}
+```
+
+`GET /sprites/:sprite_id/messages?limit=200` returns
+`{ "messages": [...], "total": 3 }`. Each message contains `id`, `role` (`caretaker` or `sprite`),
+`participant_id`, `content`, `timestamp`, and `conversation_id`. `POST` accepts
+`{ "content": "…", "conversation_id": "optional" }`, appends the message to
+`<spriteDir>/direct_chat.jsonl`, and wakes a sleeping sprite; an archived sprite returns `409`.
+`GET /sprites/:sprite_id/logs?limit=100` returns `{ "entries": [...] }` with the same preview shape
+as the console interaction log. The `counts` object of `/api/admin/overview` gains
+`active_sprites` without changing existing fields, reporting the number of non-archived sprites.
+
 [← Back to project home](../../README.en.md)

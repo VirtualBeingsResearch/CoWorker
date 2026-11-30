@@ -52,6 +52,7 @@ features.
 | **Brain** | The whole cognitive system that organizes perception, context, memory, thought, and action | Agent Loop, Brain/Provider, prompts, memory, and tools together; not one model |
 | **Main-line awareness** | The primary thought activity currently receiving attention, ordinary events, and forming actions | Main-line context and Agent loop |
 | **Parallel thought** | One self developing several bounded lines of thought at once and exchanging or combining results when needed | Bubbles |
+| **Persistent partner (Sprite)** | A partner the main line invites or cultivates through long collaboration, with an independent identity and memory domains that persist across tasks | Sprite directory, independent short- and long-term memory domains, task board, alarms, and its own spawned bubbles |
 | **Subconscious** | Summary, reflection, exploration, gardening, and self-review that do not continuously occupy main-line attention | MODE-scheduled background Bubbles |
 | **Short-term memory** | Recent experience and working context that can directly participate in current thought | Message tail, pinned context, and the multiresolution memory tree |
 | **Long-term memory** | Persistent facts and experience formed from life, recalled later, and capable of affecting behavior | mem0 semantic memory, tags, and memory palaces |
@@ -63,6 +64,18 @@ Parallel thought may branch, but it is not an assembly of unrelated temporary Ag
 subconscious work still belong to the same Coworker: they inherit a shared identity and relevant
 experience, operate with bounded local context, and return results to later life through the main
 line or persistent memory.
+
+A sprite extends that boundary without becoming a second “I”. A sprite has its own name,
+responsibility, model choice, short- and long-term memory domains, task board, alarms, and logs, and
+may spawn bubbles that belong to it alone. Its creation, promotion, wake-up, authorization, and
+archival remain under the main line or a human caretaker. By default a sprite does not receive the
+main line's `<tick>`; it wakes only for a message from the main line, a peer sprite, the caretaker, an
+authorized external participant, or one of its own alarms, then returns to sleep after the
+transaction. A persistent partner therefore expands the relationships and memory scope available to
+the lifeform rather than replicating an autonomously reproducing identity system. Internal
+collaboration uses the `communicate` addresses `main` and `sprite:<id>`; local caretaker chat uses the
+`admin:direct` foreground channel. Direct speech into external IM still requires an explicit
+allow-list grant and always carries the sprite's identity signature.
 
 ## Time and the life cycle
 
@@ -118,6 +131,12 @@ permissions, evidence, and responsibilities remain distinct.
   cannot impersonate her intention.
 - **Parallel thought is not identity fragmentation.** Branches have local context and capability
   boundaries while retaining a shared identity and explainable ownership of results.
+- **A sprite is not a second self.** It is a persistent partner, not a copy of main-line awareness;
+  it cannot create second-level sprites or take over host control channels or global administrator
+  configuration.
+- **Local direct chat is not external authorization.** A caretaker's Web/Desktop conversation with a
+  sprite belongs to the local foreground channel; speaking into external IM still requires an
+  allow-list and always identifies the sprite instead of impersonating the main line.
 - **A task is not a command by itself.** It preserves a future commitment; action remains constrained
   by current context, permission, relationships, and safety requirements.
 - **An experimental result is not an established fact.** Experimental findings require repetition,

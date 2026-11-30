@@ -33,6 +33,7 @@ import {
   type RelayClient,
   RuntimeEventCollector,
   type RuntimeConfig,
+  type SpriteManager,
   type SubconsciousScheduler,
   type TunnelManager,
   type WebSearchProviderConfig,
@@ -151,6 +152,7 @@ export interface ServerAppOptions {
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
+  sprites?: SpriteManager
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -1464,6 +1466,7 @@ export function createApp(options: ServerAppOptions): Hono {
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,
+      sprites: options.sprites,
       auditStore: options.auditStore,
       backupDirs,
       trafficStore,

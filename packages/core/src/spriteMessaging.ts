@@ -3,7 +3,12 @@ import { tr } from '@coworker/i18n'
 import type { AgentRuntime } from './agent.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboxWatcher } from './inboxWatcher.js'
-import { isValidSpriteId, type SpriteManifest } from './sprite.js'
+import {
+  appendSpriteDirectChat,
+  isValidSpriteId,
+  type SpriteDirectChatAttachment,
+  type SpriteManifest,
+} from './sprite.js'
 import type {
   CommunicateDispatcher,
   CommunicateDispatchRequest,
@@ -13,6 +18,11 @@ import type {
 /** Canonical participant id of the main line inside sprite messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'
 export const SPRITE_PARTICIPANT_PREFIX = 'sprite:'
+/**
+ * Local Web/Desktop caretaker's direct-chat address. This is a foreground,
+ * same-machine channel and never an external IM allow-list entry.
+ */
+export const ADMIN_DIRECT_PARTICIPANT_ID = 'admin:direct'
 
 /** Canonical internal address of one sprite: `sprite:<id>`. */
 export function spriteParticipantId(spriteId: string): string {
@@ -157,6 +167,42 @@ export function deliverSpriteToMain(
   return tr('sprite.messaging.delivered_to_main', { sprite: participant })
 }
 
+function directChatAttachments(
+  attachments: Array<Record<string, unknown>> | undefined,
+): SpriteDirectChatAttachment[] {
+  return (incomingAttachments(attachments) ?? []).map((item) => ({
+    filename: item.filename,
+    media_type: item.media_type,
+    saved_path: item.saved_path,
+  }))
+}
+
+/**
+ * Sprite -> local caretaker. This path deliberately bypasses the external IM
+ * allow-list because it stays inside the Web/Desktop foreground, but it still
+ * rejects host control addresses before reaching here. The reply is persisted
+ * so the caretaker can read the conversation after a restart.
+ */
+export function deliverSpriteToAdminDirect(
+  spriteId: string,
+  dataDir: string,
+  request: Pick<CommunicateDispatchRequest, 'message' | 'conversation_id' | 'attachments'>,
+): string {
+  const participant = spriteParticipantId(spriteId)
+  const attachments = directChatAttachments(request.attachments)
+  if (!request.message.trim() && attachments.length === 0) {
+    throw new Error(tr('sprite.messaging.direct_message_required'))
+  }
+  appendSpriteDirectChat(dataDir, spriteId, {
+    role: 'sprite',
+    participant_id: participant,
+    content: request.message,
+    conversation_id: request.conversation_id ?? null,
+    attachments,
+  })
+  return tr('sprite.messaging.delivered_to_admin', { sprite: participant })
+}
+
 /** Sprite -> peer sprite: reject self-targeting and archived or missing peers. */
 export function deliverSpriteToPeer(
   registry: SpriteMessagingRegistry,
@@ -296,6 +342,8 @@ export function createSpriteCommunicateAdapter(options: {
   spriteId: string
   registry: SpriteMessagingRegistry
   host: SpriteMessagingHost
+  /** Host data directory; direct-chat replies are persisted under the sprite directory. */
+  dataDir: string
   /** Current manifest, consulted on every send so authorization changes apply at once. */
   getManifest?: () => SpriteManifest | null
 }): CommunicateDispatcher {
@@ -320,6 +368,12 @@ export function createSpriteCommunicateAdapter(options: {
           tr('sprite.messaging.archived', { sprite: spriteParticipantId(options.spriteId) }),
         )
       }
+      if (isHostControlParticipant(participant)) {
+        throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
+      }
+      if (participant === ADMIN_DIRECT_PARTICIPANT_ID) {
+        return deliverSpriteToAdminDirect(options.spriteId, options.dataDir, request)
+      }
       if (participant === MAIN_PARTICIPANT_ID) {
         return deliverSpriteToMain(options.spriteId, options.host, request)
       }
@@ -340,7 +394,19 @@ export function createSpriteCommunicateAdapter(options: {
         last_sent_at: null,
         last_received_at: null,
       }
-      return mergeConnections([main, ...peers], options.host.external.listConnections?.() ?? [])
+      const adminDirect: ConnectionSummary = {
+        participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
+        channel: 'sprite',
+        kind: 'admin',
+        display_name: ADMIN_DIRECT_PARTICIPANT_ID,
+        active: true,
+        last_sent_at: null,
+        last_received_at: null,
+      }
+      return mergeConnections(
+        [main, adminDirect, ...peers],
+        options.host.external.listConnections?.() ?? [],
+      )
     },
   }
 }

@@ -37,6 +37,8 @@ import { isTargetBubbleRecord, shouldShowInteractionContextAction } from './inte
 import { bubbleTokenTotal, mergeBubbleEvent, mergeBubbleSnapshot } from './bubbleEvents';
 import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbleEventStream';
 import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
+import { SpritesPage } from './SpriteAdmin';
+import { spriteIsPromotable } from './sprites';
 import {
   formatDate,
   formatDateTime,
@@ -53,7 +55,7 @@ import { terminalText } from '../lib/terminalText';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'content' | 'relay' | 'releases' | 'audit';
+type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'content' | 'relay' | 'releases' | 'audit';
 type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced';
 type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
 type LifeState = 'live' | 'resting' | 'paused' | 'quiet';
@@ -77,6 +79,7 @@ const NAV: Array<{ id: Section; label: string; description: string; workspace: W
   { id: 'models', label: '模型编排', description: '主线模型、摘要与失败降级链', workspace: 'configuration', icon: Brain },
   { id: 'settings', label: '运行设置', description: '连接、记忆与循环参数', workspace: 'configuration', icon: Settings2 },
   { id: 'identity', label: '身份档案', description: '姓名、现居地和人格', workspace: 'relationships', icon: Fingerprint },
+  { id: 'sprites', label: '搭档（Sprites）', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
   { id: 'people', label: '通信录', description: '人物与跨信道身份', workspace: 'relationships', icon: Users },
   { id: 'content', label: '能力内容', description: 'Skill、Palace 与潜意识模式', workspace: 'advanced', icon: FileCog },
   { id: 'relay', label: '远程访问', description: '安全连接自托管 Relay 或 Cloudflare Tunnel', workspace: 'advanced', icon: CloudUpload },
@@ -86,7 +89,7 @@ const WORKSPACES: Array<{ id: Workspace; label: string; mobileLabel: string; des
   { id: 'overview', label: '观测', mobileLabel: '总览', description: '状态、用量和关键指标', icon: HeartPulse, sections: ['overview', 'usage'] },
   { id: 'operations', label: '运维', mobileLabel: '运维', description: '任务、记忆与运行诊断', icon: Activity, sections: ['runtime', 'memory', 'audit'] },
   { id: 'configuration', label: '配置', mobileLabel: '配置', description: '模型连接与运行参数', icon: SlidersHorizontal, sections: ['models', 'settings'] },
-  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份与跨信道人物关系', icon: Users, sections: ['identity', 'people'] },
+  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份与跨信道人物关系', icon: Users, sections: ['identity', 'sprites', 'people'] },
   { id: 'advanced', label: '扩展', mobileLabel: '高级', description: '能力、远程接入与发布维护', icon: Sparkles, sections: ['content', 'relay', 'releases'] },
 ];
 const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -2202,6 +2205,38 @@ function BubbleRecord({ bubble, reload, scope, coworkerName, defaultOpen = false
   const [open, setOpen] = useState(defaultOpen);
   const [events, setEvents] = useState<Json[] | null>(null);
   const [historyError, setHistoryError] = useState('');
+  const [promotionOpen, setPromotionOpen] = useState(false);
+  const [promotionDraft, setPromotionDraft] = useState({ name: '', role: '', system_prompt_overlay: '' });
+  const [promotionBusy, setPromotionBusy] = useState(false);
+  const [promotionError, setPromotionError] = useState('');
+  const [promotionNotice, setPromotionNotice] = useState('');
+  const promotable = scope === 'bubbles' && spriteIsPromotable(bubble);
+  const promote = async () => {
+    setPromotionError('');
+    if (!promotionDraft.name.trim() || !promotionDraft.role.trim()) {
+      setPromotionError(t('名字和一句话职责不能为空。'));
+      return;
+    }
+    setPromotionBusy(true);
+    try {
+      const result = await api<Json>('/api/admin/bubbles/' + encodeURIComponent(String(bubble.id)) + '/promote', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: promotionDraft.name.trim(),
+          role: promotionDraft.role.trim(),
+          ...(promotionDraft.system_prompt_overlay.trim() ? { system_prompt_overlay: promotionDraft.system_prompt_overlay.trim() } : {}),
+        }),
+      });
+      setPromotionNotice(t('已升格为精灵 {{name}}', { name: result.sprite?.manifest?.name || promotionDraft.name.trim() }));
+      setPromotionOpen(false);
+      setPromotionDraft({ name: '', role: '', system_prompt_overlay: '' });
+      await reload();
+    } catch (error) {
+      setPromotionError(error instanceof Error ? error.message : t('升格失败'));
+    } finally {
+      setPromotionBusy(false);
+    }
+  };
   const recordRef = useRef<HTMLElement>(null);
   const messages = useMemo(() => events ? bubbleHistoryMessages(events) : null, [events]);
   const fetchHistory = useCallback(async () => {
@@ -2250,9 +2285,19 @@ function BubbleRecord({ bubble, reload, scope, coworkerName, defaultOpen = false
       </div>
       <div className="row-actions">
         <button className="ghost mini" aria-expanded={open} onClick={() => void loadHistory()}>{open ? t('收起记录') : t('查看记录')}</button>
+        {promotable && <button className="ghost mini" aria-expanded={promotionOpen} onClick={() => setPromotionOpen(value => !value)}>{t('升格为精灵')}</button>}
         {scope === 'bubbles' && bubble.status === 'running' && <button className="danger-outline" onClick={async () => { if (confirm(t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }))) { await api('/api/admin/bubbles/' + bubble.id + '/cancel', { method: 'POST' }); await reload(); } }}>{t('取消')}</button>}
       </div>
     </div>
+    {promotionNotice && <div className="notice success bubble-promote-notice" role="status">{promotionNotice}</div>}
+    {promotionOpen && <form className="bubble-promote-form" onSubmit={event => { event.preventDefault(); void promote(); }}>
+      <div className="bubble-promote-copy"><b>{t('把这次泡泡的经验沉淀为持久搭档')}</b><small>{t('精灵会继承泡泡的上下文、宫殿与独立工作区，并拥有自己的记忆和任务板。')}</small></div>
+      <label className="field"><span>{t('精灵名字')}</span><input required maxLength={80} value={promotionDraft.name} onChange={event => setPromotionDraft({ ...promotionDraft, name: event.target.value })} placeholder={t('例如：Reef Diver')} /></label>
+      <label className="field"><span>{t('一句话职责')}</span><input required maxLength={200} value={promotionDraft.role} onChange={event => setPromotionDraft({ ...promotionDraft, role: event.target.value })} placeholder={t('例如：长期跟踪珊瑚礁数据')} /></label>
+      <label className="field"><span>{t('专属定位与边界')}</span><textarea value={promotionDraft.system_prompt_overlay} onChange={event => setPromotionDraft({ ...promotionDraft, system_prompt_overlay: event.target.value })} placeholder={t('可选：工作风格、汇报方式与行为边界')} /></label>
+      {promotionError && <div className="notice error" role="alert">{promotionError}</div>}
+      <div className="panel-actions"><button type="button" className="ghost" onClick={() => setPromotionOpen(false)}>{t('取消')}</button><button type="submit" className="primary" disabled={promotionBusy}>{promotionBusy ? t('升格中…') : t('确认升格')}</button></div>
+    </form>}
     {open && <div className="bubble-history">{historyError ? <div className="notice error">{historyError}</div> : messages ? <div className="short-message-list">{messages.map((message, index) => <MemoryMessage message={message} index={index} defaultOpen={index >= messages.length - 3} coworkerName={coworkerName} key={message.timestamp + '-' + message.index} />)}</div> : <div className="bubble-history-loading">{t('正在读取历史记录…')}</div>}</div>}
   </article>;
 }
@@ -4546,6 +4591,7 @@ export default function AdminApp() {
         {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
         {section === 'runtime' && <Runtime confirmationName={confirmationName} />}
         {section === 'identity' && <Identity onIdentity={setIdentity} />}
+        {section === 'sprites' && <SpritesPage />}
         {section === 'people' && <PeopleView />}
         {section === 'content' && <ContentManager />}
         {section === 'relay' && <RelayAccess />}

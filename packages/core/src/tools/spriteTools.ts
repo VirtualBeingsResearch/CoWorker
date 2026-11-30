@@ -3,7 +3,7 @@ import { tr } from '@coworker/i18n'
 import type { Bubble, BubbleStore } from '../bubble.js'
 import type { SpriteManifest } from '../sprite.js'
 import { isHostControlParticipant, spriteParticipantId } from '../spriteMessaging.js'
-import type { SpriteCreateOptions, SpriteManager } from '../spriteManager.js'
+import type { SpriteCreateOptions, SpriteHandle, SpriteManager } from '../spriteManager.js'
 import { cleanupIncompleteToolCalls } from '../shortTerm.js'
 import type { Tool } from './registry.js'
 
@@ -22,6 +22,42 @@ export type SpriteToolManager = Pick<
 export interface SpriteToolsOptions {
   manager: SpriteToolManager
   bubbles: BubbleStore
+}
+
+export type SpritePromotionErrorCode = 'not_found' | 'conflict' | 'invalid'
+
+/** Typed promotion failure so the admin API can map it to 404, 409, or 400. */
+export class SpritePromotionError extends Error {
+  constructor(
+    readonly code: SpritePromotionErrorCode,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'SpritePromotionError'
+  }
+}
+
+export interface PromoteBubbleToSpriteOptions {
+  manager: SpriteToolManager
+  bubbles: BubbleStore
+  bubbleId: string
+  name: string
+  role: string
+  systemPromptOverlay?: string
+  spriteId?: string
+  provider?: string
+  model?: string
+  thinkingEffort?: string | null
+  palaces?: string[]
+  /** Only used when the bubble's isolated workspace is not transferred. */
+  workspacePath?: string
+  transferParticipant?: boolean
+  transferWorkspace?: boolean
+}
+
+export interface PromoteBubbleToSpriteResult {
+  bubble: Bubble
+  handle: SpriteHandle
 }
 
 function text(value: unknown): string {
@@ -104,18 +140,95 @@ function requireName(args: Record<string, unknown>): string {
   return name
 }
 
-function requireRole(args: Record<string, unknown>): string {
-  const role = text(args['role'])
-  if (!role) throw new Error(tr('tool_result.sprite.role_required'))
-  return role
-}
-
-function promotionWorkspace(bubble: Bubble, args: Record<string, unknown>): string | undefined {
-  const transfer = args['transfer_workspace'] !== false
-  if (transfer && bubble.workspace_mode !== 'shared' && bubble.workspace_path.trim()) {
-    return bubble.workspace_path
+/**
+ * Shared promotion path for the main-line `bubble_promote` tool and the admin
+ * `POST /bubbles/:bubble_id/promote` endpoint. It validates the source bubble,
+ * creates the sprite, then links the bubble; a failed link archives the new
+ * sprite so no orphan outlives the error.
+ */
+export async function promoteBubbleToSprite(
+  options: PromoteBubbleToSpriteOptions,
+): Promise<PromoteBubbleToSpriteResult> {
+  const bubbleId = text(options.bubbleId)
+  if (!bubbleId) {
+    throw new SpritePromotionError('not_found', tr('tool_result.bubble.missing', { id: bubbleId }))
   }
-  return workspaceArgument(args['workspace_path'])
+  const bubble = options.bubbles.get(bubbleId)
+  if (!bubble) {
+    throw new SpritePromotionError('not_found', tr('tool_result.bubble.missing', { id: bubbleId }))
+  }
+  if (bubble.mode) {
+    throw new SpritePromotionError('conflict', tr('tool_result.sprite.promotion_subconscious'))
+  }
+  if (bubble.status === 'cancelled') {
+    throw new SpritePromotionError('conflict', tr('tool_result.sprite.promotion_cancelled'))
+  }
+  if (bubble.status === 'promoted') {
+    throw new SpritePromotionError(
+      'conflict',
+      tr('tool_result.sprite.promotion_already_promoted', {
+        id: bubble.id,
+        sprite: spriteParticipantId(bubble.promoted_sprite_id),
+      }),
+    )
+  }
+  const name = text(options.name)
+  if (!name) {
+    throw new SpritePromotionError('invalid', tr('tool_result.sprite.name_required'))
+  }
+  const role = text(options.role)
+  if (!role) {
+    throw new SpritePromotionError('invalid', tr('tool_result.sprite.role_required'))
+  }
+  const palaces = uniqueStrings([...bubble.palaces, ...(options.palaces ?? [])])
+  const transferParticipant =
+    options.transferParticipant === true &&
+    bubble.participant_id.trim() &&
+    !isHostControlParticipant(bubble.participant_id)
+      ? [bubble.participant_id.trim()]
+      : []
+  const workspacePath =
+    options.transferWorkspace !== false &&
+    bubble.workspace_mode !== 'shared' &&
+    bubble.workspace_path.trim()
+      ? bubble.workspace_path
+      : workspaceArgument(options.workspacePath)
+  const seedContext = buildPromotionSeed(bubble)
+
+  let handle: SpriteHandle
+  try {
+    handle = options.manager.create({
+      id: text(options.spriteId) || undefined,
+      name,
+      role,
+      systemPromptOverlay: text(options.systemPromptOverlay) || undefined,
+      provider: text(options.provider) || undefined,
+      model: text(options.model) || undefined,
+      thinkingEffort: text(options.thinkingEffort) || null,
+      palaces,
+      workspacePath,
+      authorizedParticipants: transferParticipant,
+      promotedFromBubbleId: bubble.id,
+      seedContext,
+    })
+  } catch (err) {
+    throw new SpritePromotionError('invalid', err instanceof Error ? err.message : String(err))
+  }
+  try {
+    const promoted = await options.bubbles.promote(bubble.id, handle.manifest.id)
+    if (typeof promoted === 'string') {
+      throw new SpritePromotionError('conflict', promoted)
+    }
+  } catch (err) {
+    // The sprite must not outlive a failed promotion link.
+    try {
+      await options.manager.archive(handle.manifest.id)
+    } catch {
+      // Preserve the original promotion failure.
+    }
+    throw err
+  }
+  return { bubble, handle }
 }
 
 /**
@@ -172,58 +285,20 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
       },
     },
     async execute(args) {
-      const bubbleId = text(args['bubble_id'])
-      if (!bubbleId) throw new Error(tr('tool_result.bubble.missing', { id: bubbleId }))
-      const bubble = bubbles.get(bubbleId)
-      if (!bubble) throw new Error(tr('tool_result.bubble.missing', { id: bubbleId }))
-      if (bubble.mode) throw new Error(tr('tool_result.sprite.promotion_subconscious'))
-      if (bubble.status === 'cancelled') {
-        throw new Error(tr('tool_result.sprite.promotion_cancelled'))
-      }
-      if (bubble.status === 'promoted') {
-        throw new Error(
-          tr('tool_result.sprite.promotion_already_promoted', {
-            id: bubble.id,
-            sprite: spriteParticipantId(bubble.promoted_sprite_id),
-          }),
-        )
-      }
-      const name = requireName(args)
-      const role = requireRole(args)
-      const palaces = uniqueStrings([...bubble.palaces, ...stringList(args['palaces'])])
-      const transferParticipant =
-        args['transfer_participant'] === true &&
-        bubble.participant_id.trim() &&
-        !isHostControlParticipant(bubble.participant_id)
-          ? [bubble.participant_id.trim()]
-          : []
-      const workspacePath = promotionWorkspace(bubble, args)
-      const seedContext = buildPromotionSeed(bubble)
-
-      const handle = manager.create({
-        id: text(args['sprite_id']) || undefined,
-        name,
-        role,
-        systemPromptOverlay: text(args['system_prompt_overlay']) || undefined,
+      const { bubble, handle } = await promoteBubbleToSprite({
+        manager,
+        bubbles,
+        bubbleId: text(args['bubble_id']),
+        name: text(args['name']),
+        role: text(args['role']),
+        systemPromptOverlay: text(args['system_prompt_overlay']),
+        spriteId: text(args['sprite_id']),
         ...providerArguments(args),
-        palaces,
-        workspacePath,
-        authorizedParticipants: transferParticipant,
-        promotedFromBubbleId: bubble.id,
-        seedContext,
+        palaces: stringList(args['palaces']),
+        workspacePath: workspaceArgument(args['workspace_path']),
+        transferParticipant: args['transfer_participant'] === true,
+        transferWorkspace: args['transfer_workspace'] !== false,
       })
-      try {
-        const promoted = await bubbles.promote(bubble.id, handle.manifest.id)
-        if (typeof promoted === 'string') throw new Error(promoted)
-      } catch (err) {
-        // The sprite must not outlive a failed promotion link.
-        try {
-          await manager.archive(handle.manifest.id)
-        } catch {
-          // Preserve the original promotion failure.
-        }
-        throw err
-      }
 
       return tr('tool_result.sprite.promotion_success', {
         id: bubble.id,

@@ -13,6 +13,8 @@
 | Channel | 企业微信、微信、Stream 等独立入站/出站传输 |
 | Stream | 为 WebSocket、SSE 和 Desktop profile 提供连接、注册与 outbox 的共享 Runtime |
 | Bubble / 泡泡 | 独立上下文和工具作用域中的并行任务，可与主线通信或绑定参与者 |
+| Sprite / 精灵 | 主线或人类照看者创建/升格的持久化搭档；拥有独立身份、模型、记忆域、任务、闹钟与泡泡，默认事件驱动休眠 |
+| 本机直聊（`admin:direct`） | Web/Desktop 照看者与精灵的本地前台对话；消息持久化到精灵目录，重启后可读，不占用外部 IM 白名单 |
 | 潜意识 | 由 MODE 调度的后台 Bubble，用于总结、审计、探索、园艺或元反思 |
 | Skill | `SKILL.md` 定义的可复用工作方法；流程知识 |
 | Palace / 记忆宫殿 | `PALACE.md` 定义的领域组合层，把薄卡片、Skill 和带标签记忆装配进 Bubble |

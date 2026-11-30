@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  mergeDirectChatMessages,
+  normalizeDirectChatMessages,
+  spriteActiveCount,
+  spriteApiPath,
+  spriteChatCanSend,
+  spriteIsPromotable,
+  spriteMessageText,
+  spriteModelLabel,
+  spriteParticipantGrant,
+  spriteStatus,
+  spriteStatusLabel,
+} from '../src/admin/sprites.ts';
+
+const manifest = {
+  id: 'spr_atlas',
+  name: 'Atlas',
+  role: 'Keeps records',
+  status: 'active',
+  system_prompt_overlay: '',
+  provider: '',
+  model: '',
+  thinking_effort: null,
+  palaces: [],
+  workspace_path: '/workspace/demo',
+  authorized_participants: [],
+  promoted_from_bubble_id: null,
+  allow_tick: false,
+  enable_periodic_subconscious: false,
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+  archived_at: null,
+};
+
+function runtime(overrides = {}) {
+  return {
+    status: 'active',
+    loaded: true,
+    sleeping: false,
+    active_bubbles: 0,
+    task_count: 0,
+    alarm_count: 0,
+    short_term_messages: 0,
+    memory_tree_nodes: 0,
+    cycle_count: 0,
+    current_provider: 'mock',
+    current_model: 'm1',
+    direct_message_count: 0,
+    ...overrides,
+  };
+}
+
+test('maps manifest and runtime state to one status', () => {
+  assert.equal(spriteStatus({ manifest, runtime: runtime() }), 'active');
+  assert.equal(
+    spriteStatus({ manifest, runtime: runtime({ status: 'sleeping', sleeping: true }) }),
+    'sleeping',
+  );
+  assert.equal(
+    spriteStatus({
+      manifest: { ...manifest, status: 'archived', archived_at: '2026-01-02T00:00:00.000Z' },
+      runtime: runtime({ status: 'archived', loaded: false, sleeping: false }),
+    }),
+    'archived',
+  );
+  assert.equal(spriteStatusLabel('active'), '活跃');
+  assert.equal(spriteStatusLabel('sleeping'), '休眠');
+  assert.equal(spriteStatusLabel('archived'), '归档');
+});
+
+test('shows the effective model and inherited fallback', () => {
+  assert.equal(spriteModelLabel({ manifest, runtime: runtime() }), 'mock/m1');
+  assert.equal(
+    spriteModelLabel({
+      manifest: { ...manifest, provider: 'anthropic', model: 'claude-demo' },
+      runtime: runtime({ current_provider: '', current_model: '' }),
+    }),
+    'anthropic/claude-demo',
+  );
+  assert.equal(
+    spriteModelLabel({
+      manifest: { ...manifest, provider: '', model: '' },
+      runtime: runtime({ current_provider: '', current_model: '' }),
+    }),
+    '—',
+  );
+});
+
+test('offers promotion only for ordinary non-terminal bubbles', () => {
+  assert.equal(spriteIsPromotable({ status: 'running' }), true);
+  assert.equal(spriteIsPromotable({ status: 'done' }), true);
+  assert.equal(spriteIsPromotable({ status: 'cancelled' }), false);
+  assert.equal(spriteIsPromotable({ status: 'promoted', promoted_sprite_id: 'spr_x' }), false);
+  assert.equal(spriteIsPromotable({ status: 'done', promoted_sprite_id: 'spr_x' }), false);
+  assert.equal(spriteIsPromotable({ status: 'done', mode: 'explore' }), false);
+});
+
+test('deduplicates and chronologically merges direct-chat pages', () => {
+  const older = {
+    id: 'dmsg_1',
+    role: 'caretaker',
+    participant_id: 'admin:direct',
+    content: 'hello',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    conversation_id: null,
+    attachments: [],
+  };
+  const newer = {
+    ...older,
+    id: 'dmsg_2',
+    role: 'sprite',
+    participant_id: 'sprite:spr_atlas',
+    content: 'hi',
+    timestamp: '2026-01-01T00:00:05.000Z',
+  };
+  assert.deepEqual(mergeDirectChatMessages([newer], [older]), [older, newer]);
+  assert.deepEqual(mergeDirectChatMessages([older], [older, newer]), [older, newer]);
+  assert.deepEqual(mergeDirectChatMessages([], []), []);
+});
+
+test('normalizes and rejects malformed direct-chat payloads', () => {
+  const normalized = normalizeDirectChatMessages([
+    {
+      id: 'dmsg_1',
+      role: 'caretaker',
+      participant_id: 'admin:direct',
+      content: 'hello',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      conversation_id: null,
+      attachments: [],
+    },
+    { id: 'bad', role: 'system', content: 'ignore me' },
+    { id: 'bad2', role: 'sprite' },
+    null,
+  ]);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].content, 'hello');
+  assert.deepEqual(normalizeDirectChatMessages(undefined), []);
+});
+
+test('encodes sprite ids and refuses archived chat sends', () => {
+  assert.equal(spriteApiPath('spr_atlas'), '/api/admin/sprites/spr_atlas');
+  assert.equal(
+    spriteApiPath('spr_atlas', '/messages?limit=5'),
+    '/api/admin/sprites/spr_atlas/messages?limit=5',
+  );
+  assert.match(spriteApiPath('spr a/b'), /spr%20a%2Fb/);
+  assert.equal(spriteChatCanSend('active'), true);
+  assert.equal(spriteChatCanSend('sleeping'), true);
+  assert.equal(spriteChatCanSend('archived'), false);
+});
+
+test('validates external participants without accepting host control addresses', () => {
+  assert.equal(spriteParticipantGrant('  wecom:group:proj1 '), 'wecom:group:proj1');
+  assert.equal(spriteParticipantGrant('wecom:group:*'), 'wecom:group:*');
+  assert.equal(spriteParticipantGrant('openai:control'), null);
+  assert.equal(spriteParticipantGrant('Weixin:Control'), null);
+  assert.equal(spriteParticipantGrant('   '), null);
+});
+
+test('counts non-archived sprites and flattens message content', () => {
+  const items = [
+    { manifest, runtime: runtime() },
+    { manifest: { ...manifest, id: 'spr_sleep' }, runtime: runtime({ status: 'sleeping', sleeping: true }) },
+    { manifest: { ...manifest, id: 'spr_old', status: 'archived' }, runtime: runtime({ status: 'archived' }) },
+  ];
+  assert.equal(spriteActiveCount(items), 2);
+  assert.equal(spriteMessageText('plain'), 'plain');
+  assert.equal(spriteMessageText([{ type: 'text', text: 'one' }, { type: 'text', text: 'two' }]), 'one\ntwo');
+  assert.equal(spriteMessageText({ ok: true }), '{"ok":true}');
+  assert.equal(spriteMessageText(null), '');
+});
