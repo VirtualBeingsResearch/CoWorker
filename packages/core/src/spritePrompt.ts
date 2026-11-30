@@ -75,6 +75,12 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     this.spriteCachedPrompt = null
   }
 
+  /** Replaces the manifest source and drops the cached prompt, e.g. after an authorization change. */
+  setManifest(manifest: SpriteManifest): void {
+    this.spriteOptions.manifest = manifest
+    this.refresh()
+  }
+
   override build(): string {
     if (this.spriteCachedPrompt !== null) return this.spriteCachedPrompt
     const locale = this.spriteOptions.locale ?? currentLocale()

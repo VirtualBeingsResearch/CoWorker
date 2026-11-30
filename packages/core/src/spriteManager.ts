@@ -41,10 +41,16 @@ import {
   type SpriteManifest,
 } from './sprite.js'
 import { SpriteSystemPromptBuilder } from './spritePrompt.js'
+import {
+  createSpriteCommunicateAdapter,
+  type SpriteMessagingHost,
+  type SpriteMessagingRegistry,
+} from './spriteMessaging.js'
 import type { BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
 import { createFileTools } from './tools/builtin.js'
+import { createCommunicateTools } from './tools/communicateTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
@@ -66,6 +72,7 @@ export const SPRITE_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'sprite_create',
   'sprite_archive',
   'sprite_unarchive',
+  'sprite_authorize',
   'sprite_delete',
   'sprite_spawn',
   'sprite_list',
@@ -132,6 +139,8 @@ export interface SpriteManagerOptions {
   interactionLogRotationBytes?: number
   /** Extra sprite tools; host-level power tools are still filtered out. */
   toolFactory?: SpriteToolFactory | null
+  /** Main inbox and external channel bus used by each sprite's `communicate` tool. */
+  messaging?: SpriteMessagingHost | null
   /** Start the passive event loop immediately; tests may turn this off. */
   startLoops?: boolean
 }
@@ -477,6 +486,46 @@ export class SpriteManager {
     return entry ? handleFor(entry) : null
   }
 
+  /** One manifest, preferring the live entry and falling back to disk. */
+  getManifest(spriteId: string): SpriteManifest | null {
+    if (!isValidSpriteId(spriteId)) return null
+    const id = spriteId.trim()
+    return this.entries.get(id)?.manifest ?? readSpriteManifest(this.dataDir, id)
+  }
+
+  /** Registry view used by the internal `communicate` routing adapters. */
+  messagingRegistry(): SpriteMessagingRegistry {
+    return {
+      list: () => this.listActive(),
+      getManifest: (spriteId) => this.getManifest(spriteId),
+      getRuntime: (spriteId) => this.getRuntime(spriteId),
+    }
+  }
+
+  /**
+   * Replaces a sprite's external allow-list on disk and, when the runtime is
+   * loaded, refreshes its manifest and system prompt so the new authorization
+   * takes effect on the next turn.
+   */
+  updateAuthorizedParticipants(spriteId: string, participants: readonly string[]): SpriteManifest {
+    const id = assertValidSpriteId(spriteId)
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    const now = new Date().toISOString()
+    const updated = normalizeSpriteManifest({
+      ...stored,
+      authorized_participants: uniqueStrings(participants),
+      updated_at: now,
+    })
+    writeSpriteManifest(this.dataDir, updated)
+    if (entry) {
+      entry.manifest = updated
+      entry.promptBuilder.setManifest(updated)
+    }
+    return updated
+  }
+
   getRuntime(spriteId: string): AgentRuntime | null {
     return this.get(spriteId)?.runtime ?? null
   }
@@ -577,7 +626,18 @@ export class SpriteManager {
 
   private defaultTools(context: SpriteToolContext): Tool[] {
     const { runtime, manifest } = context
+    const communicateTools = this.options.messaging
+      ? createCommunicateTools(
+          createSpriteCommunicateAdapter({
+            spriteId: manifest.id,
+            registry: this.messagingRegistry(),
+            host: this.options.messaging,
+            getManifest: () => this.getManifest(manifest.id),
+          }),
+        )
+      : []
     return [
+      ...communicateTools,
       ...createSystemTools({
         brain: context.brain,
         shortTerm: runtime.shortTerm,

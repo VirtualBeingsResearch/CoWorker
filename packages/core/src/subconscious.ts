@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { BubbleStore } from './bubble.js'
 
-export type BubbleStatus = 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted'
+export type BubbleStatus =
+  'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'promoted'
 
 export interface BubbleSnapshot {
   id: string
@@ -180,7 +181,9 @@ export class BubbleManager {
               ? 'cancelled'
               : sb.status === 'interrupted'
                 ? 'interrupted'
-                : 'failed',
+                : sb.status === 'promoted'
+                  ? 'promoted'
+                  : 'failed',
       result: sb.result || null,
       error: sb.error || null,
       created_at: sb.created_at.toISOString(),

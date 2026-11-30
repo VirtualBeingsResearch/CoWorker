@@ -23,6 +23,12 @@ bubble_wait = "事件驱动地等待一个或多个泡泡结束，而不是反�
 bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时；之后自动恢复运行。"
 bubble_done = "提交当前泡泡的阶段或最终结论，最终提交可附带交付物。"
 bubble_inspect = "分页读取泡泡的完整交互轨迹：入站消息、思考与工具调用、工具结果、记忆压缩和元信息。"
+bubble_promote = "把一个已完成或仍在运行的泡泡升格为持久化精灵，继承其上下文、宫殿与独立工作区。"
+sprite_create = "直接孵化一个持久化精灵，跳过泡泡试用期。"
+sprite_list = "列出所有精灵的身份、状态、模型、宫殿、对外白名单与升格来源。"
+sprite_archive = "归档精灵：停止其循环、取消其泡泡、落盘并释放运行态内存。"
+sprite_unarchive = "重新唤醒已归档的精灵，恢复其独立运行时与记忆。"
+sprite_authorize = "授予或撤销单个精灵对外部 participant_id 的直接通信权限；宿主控制地址永久禁止。"
 execute_code = "在隔离子进程中执行代码，可同步等待或后台运行。"
 get_code_result = "读取后台代码作业的状态与输出。"
 kill_code_job = "终止后台代码作业。"
@@ -136,6 +142,43 @@ bubble_id = "泡泡 ID。"
 bubble_id = "泡泡 ID。"
 offset = "0-based 事件索引，默认 0。"
 limit = "单页最多返回的事件数，默认 20，上限 100。"
+
+[tool_schema.parameter.bubble_promote]
+bubble_id = "要升格的泡泡 ID。"
+name = "精灵的名字。"
+role = "一句话职责。"
+system_prompt_overlay = "精灵专属定位、工作风格与边界，会叠加到共享提示词底座。"
+sprite_id = "可选精灵 ID；省略时根据名字生成。"
+provider = "精灵默认模型 provider；留空继承主线。"
+model = "精灵默认模型；留空继承主线。"
+thinking_effort = "精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。"
+palaces = "额外认领的记忆宫殿；会与原泡泡已挂宫殿合并。"
+workspace_path = "未继承泡泡独立工作区时使用的精灵工作目录。"
+transfer_participant = "是否把原泡泡绑定的 participant_id 写入精灵对外白名单，默认 false。"
+transfer_workspace = "是否继承原泡泡的独立工作区路径，默认 true。"
+
+[tool_schema.parameter.sprite_create]
+name = "精灵的名字。"
+role = "一句话职责。"
+system_prompt_overlay = "精灵专属定位、工作风格与边界。"
+sprite_id = "可选精灵 ID；省略时根据名字生成。"
+provider = "精灵默认模型 provider；留空继承主线。"
+model = "精灵默认模型；留空继承主线。"
+thinking_effort = "精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。"
+palaces = "精灵认领的记忆宫殿列表。"
+workspace_path = "精灵的工作目录。"
+authorized_participants = "允许精灵直接对话的外部 participant_id；支持 * 通配。"
+
+[tool_schema.parameter.sprite_archive]
+sprite_id = "精灵 ID。"
+
+[tool_schema.parameter.sprite_unarchive]
+sprite_id = "精灵 ID。"
+
+[tool_schema.parameter.sprite_authorize]
+sprite_id = "精灵 ID。"
+action = "grant 添加白名单，revoke 移除白名单。"
+participant_id = "外部 participant_id；支持 * 通配，如 wecom:group:*。"
 
 [tool_schema.parameter.bubble_send]
 target = "目标泡泡 ID，或 main 表示主线程。"

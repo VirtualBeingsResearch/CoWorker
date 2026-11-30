@@ -266,6 +266,7 @@ none_active = "当前没有活跃的泡泡。"
 list_title = "活跃泡泡 {{count}} 个："
 done_wrong_context = "bubble_done 只能在泡泡模式中调用。"
 resume_wrong_status = "泡泡 {{id}} 当前状态为 {{status}}，只有已完成、超时、出错或进程重启中断的泡泡可以续跑。"
+resume_promoted = "泡泡 {{id}} 已升格为精灵（地址：{{sprite}}），不能再续跑；请用 communicate(participant_id=\"{{sprite}}\", ...) 与该精灵协作。"
 resume_ending_cleanup = "泡泡 {{id}} 正在结束清理，请稍后重试。"
 resume_still_cleanup = "泡泡 {{id}} 仍在结束清理，请稍后重试。"
 resume_disabled = "泡泡超时续跑已禁用（AGENT__BUBBLE_TIMEOUT_RESUME_SECONDS=0）。"
@@ -278,6 +279,7 @@ check_header = '''泡泡 {{id}}
 当前执行轮次：{{used}}/{{max}}
 运行时长：{{seconds}}s
 内部消息数：{{messages}}'''
+check_promoted = "升格精灵：{{sprite}}"
 check_participant = "服务对象：{{participant}}"
 check_conversation = "服务会话：{{conversation}}"
 check_transparency = "通信透明标识：已启用"
@@ -501,3 +503,29 @@ bound_target_conversation = ", conversation_id='{{conversation}}'"
 bound_invalid = '''Bubble call_client_tool 参数与泡泡绑定对象不匹配：
 {{issues}}
 当前固定目标：participant_id='{{participant}}'{{conversation}}'''
+
+[tool_result.sprite]
+sprite_id_required = "需要提供 sprite_id。"
+name_required = "创建精灵需要提供非空名字。"
+role_required = "创建精灵需要提供非空职责说明。"
+promotion_subconscious = "潜意识泡泡不能升格为精灵。"
+promotion_cancelled = "已取消的泡泡不能升格为精灵。"
+promotion_already_promoted = "泡泡 {{id}} 已升格为精灵（{{sprite}}），不能重复升格。"
+promotion_context = '''以下是从泡泡 {{bubble}} 继承的既有成果与上下文：
+
+{{result}}'''
+promotion_success = "泡泡 {{id}} 已升格为精灵 {{name}}（{{sprite}}）。工作目录：{{workspace}}。后续可调用 communicate(participant_id=\"{{sprite}}\", message=...) 与这位新搭档对话。"
+create_success = "精灵 {{name}} 已创建（{{sprite}}）。工作目录：{{workspace}}。可调用 communicate(participant_id=\"{{sprite}}\", message=...) 与它对话。"
+list_empty = "当前没有精灵。"
+list_header = "精灵共 {{count}} 个："
+list_line = "- {{id}} | {{name}} | 职责={{role}} | 状态={{status}} | 模型={{model}} | 宫殿={{palaces}} | 对外授权={{authorized}} | 升格来源={{promoted_from}}"
+model_inherited = "继承主线"
+not_promoted = "无"
+archive_already = "精灵 {{sprite}} 已归档。"
+archive_success = "精灵 {{name}}（{{sprite}}）已归档，运行态内存已释放。"
+unarchive_success = "精灵 {{name}}（{{sprite}}）已重新唤醒。"
+authorize_invalid_action = "action 必须是 grant 或 revoke，收到：{{action}}"
+participant_required = "需要提供 participant_id。"
+authorize_control_forbidden = "禁止授予或撤销宿主控制地址 {{participant}} 的权限。"
+authorize_granted = "已授权精灵 {{sprite}} 直接联系 {{participant}}。当前白名单：{{participants}}。"
+authorize_revoked = "已撤销精灵 {{sprite}} 对 {{participant}} 的直接通信权限。当前白名单：{{participants}}。"

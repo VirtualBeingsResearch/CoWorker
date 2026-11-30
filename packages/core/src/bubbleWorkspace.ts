@@ -40,6 +40,8 @@ export interface PrepareBubbleWorkspaceOptions {
 export interface BubbleWorkspaceFinalizeOptions extends BubbleWorkspaceInfo {
   bubbleId: string
   cancelled: boolean
+  /** Keep the workspace regardless of emptiness, e.g. when a bubble is promoted. */
+  preserve?: boolean
   logsDir?: string
 }
 
@@ -424,14 +426,14 @@ export function finalizeBubbleWorkspace(
   if (options.mode === 'tempdir') {
     const hasChanges = directoryHasEntries(options.path)
     const removed =
-      options.cancelled || !hasChanges
-        ? cleanupBubbleWorkspace({
-            bubbleId: options.bubbleId,
-            mode: options.mode,
-            path: options.path,
-            logsDir: options.logsDir,
-          })
-        : false
+      !options.preserve &&
+      (options.cancelled || !hasChanges) &&
+      cleanupBubbleWorkspace({
+        bubbleId: options.bubbleId,
+        mode: options.mode,
+        path: options.path,
+        logsDir: options.logsDir,
+      })
     return {
       diffStat: hasChanges ? '' : tr('tool_result.bubble.workspace_clean'),
       hasChanges,
@@ -440,17 +442,17 @@ export function finalizeBubbleWorkspace(
   }
   const { diffStat, hasChanges } = collectBubbleWorkspaceDiff(options)
   const removed =
-    options.cancelled || !hasChanges
-      ? cleanupBubbleWorkspace({
-          bubbleId: options.bubbleId,
-          mode: options.mode,
-          path: options.path,
-          branch: options.branch,
-          base: options.base,
-          repo: options.repo,
-          logsDir: options.logsDir,
-        })
-      : false
+    !options.preserve &&
+    (options.cancelled || !hasChanges) &&
+    cleanupBubbleWorkspace({
+      bubbleId: options.bubbleId,
+      mode: options.mode,
+      path: options.path,
+      branch: options.branch,
+      base: options.base,
+      repo: options.repo,
+      logsDir: options.logsDir,
+    })
   return { diffStat, hasChanges, removed }
 }
 

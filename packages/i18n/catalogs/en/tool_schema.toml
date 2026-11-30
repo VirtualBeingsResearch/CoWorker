@@ -23,6 +23,12 @@ bubble_wait = "Wait for bubbles to finish without polling. mode=all waits for ev
 bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message or bubble_send) or the wait times out. It resumes automatically afterwards."
 bubble_done = "Submit an interim or final conclusion from the current bubble, optionally with artifacts."
 bubble_inspect = "Page through a bubble's full interaction trace: inbound messages, thinking and tool calls, tool results, memory compression, and metadata."
+bubble_promote = "Promote a finished or still-running bubble into a persistent sprite, inheriting its context, palaces, and isolated workspace."
+sprite_create = "Hatch a persistent sprite directly, skipping the bubble trial period."
+sprite_list = "List every sprite's identity, status, model, palaces, external allow-list, and promotion source."
+sprite_archive = "Archive a sprite: stop its loop, cancel its bubbles, save state to disk, and release its runtime memory."
+sprite_unarchive = "Wake an archived sprite and restore its independent runtime and memory."
+sprite_authorize = "Grant or revoke one sprite's direct communication with an external participant_id; host control addresses are permanently forbidden."
 execute_code = "Run code in an isolated subprocess, either synchronously or in the background."
 get_code_result = "Read the state and output of a background code job."
 kill_code_job = "Terminate a background code job."
@@ -136,6 +142,43 @@ bubble_id = "Bubble ID."
 bubble_id = "Bubble ID."
 offset = "Zero-based event index to start from; defaults to 0."
 limit = "Maximum events in this page; defaults to 20 and is capped at 100."
+
+[tool_schema.parameter.bubble_promote]
+bubble_id = "ID of the bubble to promote."
+name = "Sprite name."
+role = "One-sentence responsibility."
+system_prompt_overlay = "Sprite-specific positioning, working style, and boundaries layered over the shared prompt base."
+sprite_id = "Optional sprite ID; generated from the name when omitted."
+provider = "Default provider for the sprite; inherits the main line when empty."
+model = "Default model for the sprite; inherits the main line when empty."
+thinking_effort = "Default thinking effort for the sprite (none/auto/minimal/low/medium/high/xhigh/max)."
+palaces = "Additional memory palaces to claim; merged with the bubble's palaces."
+workspace_path = "Sprite working directory when the bubble's isolated workspace is not inherited."
+transfer_participant = "Whether to add the bubble's participant_id to the sprite allow-list; defaults to false."
+transfer_workspace = "Whether to inherit the bubble's isolated workspace path; defaults to true."
+
+[tool_schema.parameter.sprite_create]
+name = "Sprite name."
+role = "One-sentence responsibility."
+system_prompt_overlay = "Sprite-specific positioning, working style, and boundaries."
+sprite_id = "Optional sprite ID; generated from the name when omitted."
+provider = "Default provider for the sprite; inherits the main line when empty."
+model = "Default model for the sprite; inherits the main line when empty."
+thinking_effort = "Default thinking effort for the sprite (none/auto/minimal/low/medium/high/xhigh/max)."
+palaces = "Memory palaces the sprite claims."
+workspace_path = "Working directory for the sprite."
+authorized_participants = "External participant_ids the sprite may talk to directly; supports * wildcards."
+
+[tool_schema.parameter.sprite_archive]
+sprite_id = "Sprite ID."
+
+[tool_schema.parameter.sprite_unarchive]
+sprite_id = "Sprite ID."
+
+[tool_schema.parameter.sprite_authorize]
+sprite_id = "Sprite ID."
+action = "grant adds to the allow-list; revoke removes from it."
+participant_id = "External participant_id; supports * wildcards such as wecom:group:*."
 
 [tool_schema.parameter.bubble_send]
 target = "Target bubble ID, or main for the main thread."

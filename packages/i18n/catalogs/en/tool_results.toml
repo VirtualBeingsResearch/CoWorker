@@ -266,6 +266,7 @@ none_active = "There are no active bubbles."
 list_title = "{{count}} active bubble(s):"
 done_wrong_context = "bubble_done can be called only in bubble mode."
 resume_wrong_status = "Bubble {{id}} is {{status}}; only finished, timed-out, errored, or restart-interrupted bubbles can be resumed."
+resume_promoted = "Bubble {{id}} was promoted to a sprite (address: {{sprite}}) and can no longer be resumed; continue the collaboration with communicate(participant_id=\"{{sprite}}\", ...)."
 resume_ending_cleanup = "Bubble {{id}} is finishing cleanup; try again shortly."
 resume_still_cleanup = "Bubble {{id}} is still finishing cleanup; try again shortly."
 resume_disabled = "Timed-out bubble resumption is disabled (AGENT__BUBBLE_TIMEOUT_RESUME_SECONDS=0)."
@@ -278,6 +279,7 @@ Goal: {{goal}}
 Current cycle: {{used}}/{{max}}
 Elapsed: {{seconds}}s
 Internal messages: {{messages}}'''
+check_promoted = "Promoted sprite: {{sprite}}"
 check_participant = "Participant: {{participant}}"
 check_conversation = "Conversation: {{conversation}}"
 check_transparency = "Transparent communication labels: enabled"
@@ -501,3 +503,29 @@ bound_target_conversation = ", conversation_id='{{conversation}}'"
 bound_invalid = '''Bubble call_client_tool arguments do not match the bubble's binding:
 {{issues}}
 Fixed target: participant_id='{{participant}}'{{conversation}}'''
+
+[tool_result.sprite]
+sprite_id_required = "A sprite_id is required."
+name_required = "Creating a sprite requires a non-empty name."
+role_required = "Creating a sprite requires a non-empty responsibility description."
+promotion_subconscious = "A subconscious bubble cannot be promoted to a sprite."
+promotion_cancelled = "A cancelled bubble cannot be promoted to a sprite."
+promotion_already_promoted = "Bubble {{id}} was already promoted to sprite {{sprite}} and cannot be promoted again."
+promotion_context = '''The following work and context were inherited from bubble {{bubble}}:
+
+{{result}}'''
+promotion_success = "Bubble {{id}} was promoted to sprite {{name}} ({{sprite}}). Working directory: {{workspace}}. Continue the collaboration with communicate(participant_id=\"{{sprite}}\", message=...)."
+create_success = "Sprite {{name}} was created ({{sprite}}). Working directory: {{workspace}}. Start a conversation with communicate(participant_id=\"{{sprite}}\", message=...)."
+list_empty = "There are no sprites yet."
+list_header = "{{count}} sprite(s):"
+list_line = "- {{id}} | {{name}} | role={{role}} | status={{status}} | model={{model}} | palaces={{palaces}} | external authorization={{authorized}} | promoted from={{promoted_from}}"
+model_inherited = "inherits main"
+not_promoted = "none"
+archive_already = "Sprite {{sprite}} is already archived."
+archive_success = "Sprite {{name}} ({{sprite}}) was archived and its runtime memory released."
+unarchive_success = "Sprite {{name}} ({{sprite}}) was woken again."
+authorize_invalid_action = "action must be grant or revoke; got {{action}}"
+participant_required = "A participant_id is required."
+authorize_control_forbidden = "Granting or revoking authorization for the host control address {{participant}} is forbidden."
+authorize_granted = "Granted sprite {{sprite}} direct access to {{participant}}. Current allow-list: {{participants}}."
+authorize_revoked = "Revoked sprite {{sprite}} direct access to {{participant}}. Current allow-list: {{participants}}."

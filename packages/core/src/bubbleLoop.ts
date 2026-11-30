@@ -114,12 +114,22 @@ function safeToolResultName(id: string): string {
 const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
 
 /**
- * Tools a plain bubble never runs, because each one changes state owned by the
- * parent or by a sibling: the main thread's alarms and people records. The
- * bubble tree tools are handled separately, since a first-level bubble gets
- * scoped variants and only the depth limit blocks them.
+ * Tools a plain bubble never runs: each one changes state owned by the parent,
+ * by a sibling, or by the host's sprite roster. The bubble tree tools are
+ * handled separately, since a first-level bubble gets scoped variants and only
+ * the depth limit blocks them.
  */
-const BUBBLE_DEFAULT_INTERCEPTS = ['set_alarm', 'cancel_alarm', 'persona'] as const
+const BUBBLE_DEFAULT_INTERCEPTS = [
+  'set_alarm',
+  'cancel_alarm',
+  'persona',
+  'bubble_promote',
+  'sprite_create',
+  'sprite_list',
+  'sprite_archive',
+  'sprite_unarchive',
+  'sprite_authorize',
+] as const
 
 /** Bubble control tools governed by the nesting depth instead of the default list. */
 const BUBBLE_TREE_TOOLS = ['bubble_spawn', 'bubble_wait', 'bubble_cancel'] as const
@@ -228,6 +238,7 @@ export function buildMergeMessage(bubble: Bubble): string {
     error: tr('bubble.status_error'),
     cancelled: tr('bubble.status_cancelled'),
     interrupted: tr('bubble.status_interrupted'),
+    promoted: tr('bubble.status_promoted'),
   }
   const timeoutLabel =
     bubble.stop_reason === 'wall_clock'
@@ -567,6 +578,10 @@ export class BubbleMiniLoop {
         bubble.error = bubble.error || this.wallClockTimeoutMessage()
         await this.autoSummarize(this.stm, 'wall_clock')
         log.info(`Bubble ${bubble.id} hit its wall-clock timeout`)
+      } else if (bubble.status === 'promoted') {
+        // Promotion owns the terminal state; aborting the in-flight call must
+        // not rewrite it as a cancellation or error.
+        log.info(`Bubble ${bubble.id} stopped because it was promoted to a sprite`)
       } else if (bubble.controller.signal.aborted || bubble.status === 'cancelled') {
         bubble.status = 'cancelled'
         bubble.error = bubble.error || tr('bubble.cancelled')
@@ -1594,6 +1609,7 @@ export class BubbleMiniLoop {
       base: bubble.workspace_base,
       repo: bubble.workspace_repo,
       cancelled: bubble.status === 'cancelled',
+      preserve: bubble.preserve_workspace || bubble.status === 'promoted',
       logsDir: this.logsDir,
     })
     bubble.workspace_diff_stat = result.diffStat
@@ -1823,6 +1839,7 @@ export class BubbleMiniLoop {
         provider: bubble.provider,
         model: bubble.model,
         status: bubble.status,
+        promoted_sprite_id: bubble.promoted_sprite_id,
         cycles_used: bubble.cycles_used,
         max_cycles: bubble.max_cycles,
         elapsed_seconds: bubble.elapsedSeconds(),
@@ -1891,6 +1908,19 @@ export class BubbleMiniLoop {
 
   protected async autoMerge(): Promise<void> {
     const bubble = this.bubble
+    if (bubble.status === 'promoted' || bubble.suppress_auto_merge) {
+      // The promotion tool already confirmed the new sprite to the main line;
+      // a cancellation-style merge would contradict it. Descendant messages
+      // still need to be drained before the bubble leaves `active`.
+      while (bubble.inbox.length > 0) {
+        const item = bubble.inbox.shift()!
+        if (item.kind === 'inbound_event') {
+          this.inboxWatcher.push(item.event)
+        }
+      }
+      this.store.markDone(bubble)
+      return
+    }
     await this.writeBackToPalaces()
     await this.handoffNotifier.announceFinished(bubble)
     let mergeMsg = buildMergeMessage(bubble)

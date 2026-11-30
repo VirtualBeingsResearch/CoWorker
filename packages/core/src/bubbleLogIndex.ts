@@ -31,7 +31,14 @@ export const BUBBLE_INDEX_VERSION = 3
 /** Version 2 indexes predate the token-usage and activity fields. */
 const LEGACY_BUBBLE_INDEX_VERSION = 2
 
-const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled', 'timeout', 'interrupted'])
+const TERMINAL_STATUSES = new Set([
+  'done',
+  'error',
+  'cancelled',
+  'timeout',
+  'interrupted',
+  'promoted',
+])
 const TAIL_READ_BYTES = 16 * 1024
 
 export interface CompletedBubbleSummary {
@@ -40,6 +47,8 @@ export interface CompletedBubbleSummary {
   mode: string
   goal: string
   status: string
+  /** Sprite this bubble was promoted into; empty for ordinary bubbles. */
+  promoted_sprite_id: string
   provider: string
   model: string
   cycles_used: number
@@ -121,6 +130,7 @@ function normalizeCompletedBubbleSummary(record: Record<string, unknown>): Compl
         : 'full'
   return {
     ...(record as unknown as CompletedBubbleSummary),
+    promoted_sprite_id: normalizeWorkspaceText(record['promoted_sprite_id']),
     palaces: Array.isArray(record['palaces']) ? record['palaces'].map((v) => String(v)) : [],
     context_mode: contextMode,
     context_files: normalizeBubbleContextFiles(record['context_files']),
@@ -147,6 +157,7 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     mode: bubble.mode,
     result: bubble.result,
     error: bubble.error,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     participant_id: bubble.participant_id,
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
@@ -187,6 +198,7 @@ export function buildCompletedBubbleSummary(
     mode,
     goal: bubble.goal,
     status: bubble.status,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     provider: bubble.provider,
     model: bubble.model,
     cycles_used: bubble.cycles_used,
@@ -428,6 +440,7 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     mode,
     goal: String(meta['goal'] ?? tr('api.admin.goal_unrecorded')),
     status: String(meta['status'] ?? 'done'),
+    promoted_sprite_id: normalizeWorkspaceText(meta['promoted_sprite_id']),
     provider: String(meta['provider'] ?? llmProvider),
     model: String(meta['model'] ?? llmModel),
     cycles_used: Number(meta['cycles_used'] ?? 0) || 0,

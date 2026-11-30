@@ -43,8 +43,10 @@ import {
   createCommunicateTools,
   createFileTools,
   createLLMProvider,
+  createMainCommunicateAdapter,
   createMemoryTools,
   createPersonaTools,
+  createSpriteTools,
   createSystemTools,
   createTaskTools,
   createVisionTools,
@@ -1061,6 +1063,9 @@ export async function createRuntimeFromConfig(
     participantMatches: handoffMatches,
     streamTransports: handoffTransports,
   })
+  // The sprite host is created after the runtime; the adapter resolves it on
+  // every send, so `sprite:<id>` routing becomes live as soon as it exists.
+  let spriteManager: SpriteManager | null = null
   const communicateAdapter = {
     send: (req: {
       participant_id: string
@@ -1074,7 +1079,12 @@ export async function createRuntimeFromConfig(
       const target = adapter ?? channels.fallbackChannel
       return Boolean(target?.capabilitiesFor?.(canonical)?.extra)
     },
+    listConnections: () => channels.listConnections(),
   }
+  const mainCommunicateAdapter = createMainCommunicateAdapter({
+    fallback: communicateAdapter,
+    getRegistry: () => spriteManager?.messagingRegistry() ?? null,
+  })
 
   const browserSessions = new BrowserSessionStore({
     screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
@@ -1087,10 +1097,7 @@ export async function createRuntimeFromConfig(
     960
 
   for (const t of [
-    ...createCommunicateTools({
-      send: (req) => channels.dispatch(req),
-      listConnections: () => channels.listConnections(),
-    }),
+    ...createCommunicateTools(mainCommunicateAdapter),
     createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
     // Screenshots, attachments, and memory snapshots live in the data
     // directory, so the file tools may read and write there as well.
@@ -1202,11 +1209,19 @@ export async function createRuntimeFromConfig(
 
   // In-process sprite host. With no `data/sprites/` directory this is a single
   // existence check; restored sprites start passively and make no model calls.
-  const spriteManager = new SpriteManager({
+  const spriteHost = new SpriteManager({
     dataDir: config.dataDir,
     brain,
     memory,
     workspaceRoot,
+    messaging: {
+      mainInbox: runtime.inboxWatcher,
+      external: {
+        send: (request) => channels.dispatch(request),
+        supportsMessageExtra: communicateAdapter.supportsMessageExtra,
+        listConnections: () => channels.listConnections(),
+      },
+    },
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
@@ -1248,9 +1263,15 @@ export async function createRuntimeFromConfig(
     imageMaxDimension,
     interactionLogRotationBytes: rotationBytes,
   })
-  const restoredSprites = spriteManager.loadAll()
+  spriteManager = spriteHost
+  const restoredSprites = spriteHost.loadAll()
   if (restoredSprites.length > 0) {
     log.info(`Sprites restored: ${restoredSprites.map((sprite) => sprite.id).join(', ')}`)
+  }
+  // Sprite orchestration exists only on the main line. Bubble and sprite
+  // registries intercept these names, and a sprite runtime filters them out.
+  for (const tool of createSpriteTools({ manager: spriteHost, bubbles: bubbles.store })) {
+    runtime.tools.register(tool)
   }
 
   let adminToken = effectiveAdminToken(
@@ -1378,7 +1399,7 @@ export async function createRuntimeFromConfig(
     startupIntent,
     auditStore,
     browserSessions,
-    spriteManager,
+    spriteManager: spriteHost,
     trafficStore,
     interactionLogStore,
     eventCollector,
@@ -1425,7 +1446,7 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
-      await runTeardownStep('sprites', () => spriteManager.stopAll(), 10_000)
+      await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
       await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()

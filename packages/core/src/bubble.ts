@@ -22,7 +22,7 @@ const log = getLogger('core.bubble')
 export const BUBBLE_MAX_DEPTH = 2
 
 export type BubbleRunStatus =
-  'running' | 'waiting' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted'
+  'running' | 'waiting' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted' | 'promoted'
 
 const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
   'running',
@@ -32,6 +32,7 @@ const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
   'cancelled',
   'timeout',
   'interrupted',
+  'promoted',
 ])
 
 const TERMINAL_EVENT_KINDS: Partial<Record<BubbleRunStatus, BubbleEventKind>> = {
@@ -40,6 +41,7 @@ const TERMINAL_EVENT_KINDS: Partial<Record<BubbleRunStatus, BubbleEventKind>> = 
   error: 'error',
   cancelled: 'cancelled',
   interrupted: 'interrupted',
+  promoted: 'promoted',
 }
 
 /**
@@ -98,6 +100,7 @@ export type BubbleEventKind =
   | 'error'
   | 'cancelled'
   | 'interrupted'
+  | 'promoted'
 
 /** Scope of a bubble event; `subconscious` is a silent mode bubble. */
 export type BubbleEventScope = 'bubbles' | 'subconscious'
@@ -134,6 +137,8 @@ export interface BubbleSnapshotRecord {
   model: string
   thinking: boolean
   status: BubbleRunStatus
+  /** Sprite this bubble was promoted into; empty for ordinary bubbles. */
+  promoted_sprite_id: string
   /** Wall-clock hard limit for one run, in seconds; `null` when unlimited. */
   timeout_seconds: number | null
   /** Explicit thinking effort of this bubble; `null` inherits the parent. */
@@ -572,6 +577,7 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     model: bubble.model,
     thinking: bubble.thinking,
     status: bubble.status,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     timeout_seconds: bubble.timeout_seconds,
     thinking_effort: bubble.thinking_effort,
     max_input_tokens: bubble.max_input_tokens,
@@ -663,6 +669,7 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
     createdAt: snapshotDate(rec['created_at']) ?? new Date(),
   })
   bubble.status = status as BubbleRunStatus
+  bubble.promoted_sprite_id = snapshotString(rec['promoted_sprite_id'])
   bubble.stop_reason = snapshotStopReason(rec['stop_reason'])
   bubble.initial_max_cycles = Math.max(1, snapshotInteger(rec['initial_max_cycles'], maxCycles))
   bubble.cycles_used = snapshotInteger(rec['cycles_used'], 0)
@@ -735,6 +742,15 @@ export class Bubble {
   /** Why a `timeout` run stopped; empty for other terminal states. */
   stop_reason: BubbleStopReason = ''
   status: BubbleRunStatus = 'running'
+  /** Sprite id this bubble was promoted into; empty until `bubble_promote`. */
+  promoted_sprite_id = ''
+  /**
+   * Keep an isolated workspace when the run winds down for a promotion, even
+   * when it is empty or the bubble would otherwise be treated as cancelled.
+   */
+  preserve_workspace = false
+  /** A promoted bubble reports through the promotion tool, not a merge message. */
+  suppress_auto_merge = false
   /** Status the last `resume()` restarted from, for an accurate resume notice. */
   previous_status: BubbleRunStatus | null = null
   mode: string
@@ -905,7 +921,8 @@ export class Bubble {
       this.status === 'error' ||
       this.status === 'cancelled' ||
       this.status === 'timeout' ||
-      this.status === 'interrupted'
+      this.status === 'interrupted' ||
+      this.status === 'promoted'
     )
   }
 
@@ -1020,6 +1037,7 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     id: bubble.id,
     goal: bubble.goal,
     status: bubble.status,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     mode: bubble.mode,
     provider: bubble.provider,
     model: bubble.model,
@@ -1476,8 +1494,10 @@ export class BubbleStore {
       const rec = raw as Record<string, unknown>
       if (rec['version'] !== BUBBLE_SNAPSHOT_VERSION) continue
       // Running and waiting snapshots are live state; only start-up recovery
-      // may turn them into `interrupted`, so pruning must not remove them.
+      // may turn them into `interrupted`, so pruning must not remove them. A
+      // promoted snapshot anchors the sprite's inherited workspace.
       if (rec['status'] === 'running' || rec['status'] === 'waiting') continue
+      if (rec['status'] === 'promoted') continue
       finished.push({
         file,
         createdAt: snapshotString(rec['created_at']),
@@ -1513,6 +1533,8 @@ export class BubbleStore {
    */
   private cleanupWorkspaceForSnapshotRecord(rec: Record<string, unknown>): void {
     if (!this._logsDir) return
+    // The sprite owns the promoted bubble's workspace now.
+    if (rec['status'] === 'promoted') return
     const bubbleId = snapshotString(rec['id']).trim()
     const mode = normalizeBubbleWorkspaceMode(rec['workspace_mode'])
     if (!bubbleId || mode === 'shared') return
@@ -1626,6 +1648,70 @@ export class BubbleStore {
   }
 
   /**
+   * Ends a bubble because it became a sprite. A running or waiting bubble is
+   * stopped cooperatively: its isolated workspace is preserved, its background
+   * descendants are cancelled, and the final `promoted` snapshot is written
+   * before this resolves. Promoting an already finished bubble just records the
+   * link. `bubble_promote` validates which statuses may reach this method.
+   */
+  async promote(
+    bubbleId: string,
+    spriteId: string,
+    options: { waitMs?: number } = {},
+  ): Promise<Bubble | string> {
+    const bubble = this.get(bubbleId)
+    if (!bubble) return tr('tool_result.bubble.missing', { id: bubbleId })
+    const promotedSpriteId = spriteId.trim()
+    if (!promotedSpriteId) return tr('tool_result.sprite.sprite_id_required')
+    if (bubble.mode) return tr('tool_result.sprite.promotion_subconscious')
+
+    const wasActive = this.active.has(bubble.id)
+    if (wasActive) {
+      for (const candidate of [...this.active.values()]) {
+        if (
+          candidate.id !== bubble.id &&
+          !candidate.isTerminal() &&
+          this.isDescendantOf(candidate.id, bubble.id)
+        ) {
+          this.cancelOne(candidate)
+        }
+      }
+    }
+    bubble.preserve_workspace = true
+    bubble.suppress_auto_merge = true
+    bubble.promoted_sprite_id = promotedSpriteId
+    bubble.status = 'promoted'
+    if (!bubble.finished_at) bubble.finished_at = new Date()
+    bubble.setActivity('idle')
+    this.active.delete(bubble.id)
+    this.history = this.history.filter((b) => b.id !== bubble.id)
+    this.history.push(bubble)
+    this.trimHistory()
+    this.saveSnapshot(bubble)
+    this.emitTerminalEvent(bubble)
+    if (wasActive) {
+      bubble.controller.abort(new Error('bubble promoted to sprite'))
+      const waitMs =
+        typeof options.waitMs === 'number' && Number.isFinite(options.waitMs)
+          ? Math.max(0, Math.trunc(options.waitMs))
+          : 5_000
+      if (bubble.promise && waitMs > 0) {
+        await Promise.race([
+          bubble.promise.then(
+            () => undefined,
+            () => undefined,
+          ),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, waitMs)
+            timer.unref?.()
+          }),
+        ])
+      }
+    }
+    return bubble
+  }
+
+  /**
    * Resumes any finished bubble (`done`, `timeout`, `error`, `interrupted`)
    * with extra cycles. `running` and `cancelled` bubbles stay rejected, and a
    * snapshotted bubble is looked up from disk, so a resume survives restarts.
@@ -1640,6 +1726,12 @@ export class BubbleStore {
     const bubble = this.get(bubbleId)
     if (!bubble) {
       return tr('tool_result.bubble.missing', { id: bubbleId })
+    }
+    if (bubble.status === 'promoted') {
+      return tr('tool_result.bubble.resume_promoted', {
+        id: bubbleId,
+        sprite: `sprite:${bubble.promoted_sprite_id}`,
+      })
     }
     if (
       bubble.status !== 'done' &&

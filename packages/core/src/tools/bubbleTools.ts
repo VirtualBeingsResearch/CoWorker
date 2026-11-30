@@ -1419,6 +1419,13 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           messages: bubble.inner_messages.length,
         }),
       ]
+      if (bubble.promoted_sprite_id) {
+        lines.push(
+          tr('tool_result.bubble.check_promoted', {
+            sprite: `sprite:${bubble.promoted_sprite_id}`,
+          }),
+        )
+      }
       if (bubble.participant_id) {
         lines.push(
           tr('tool_result.bubble.check_participant', { participant: bubble.participant_id }),

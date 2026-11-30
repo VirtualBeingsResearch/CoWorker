@@ -36,6 +36,12 @@ export function subconsciousExtraIntercepts(): Record<string, string> {
     bubble_check: tr('subconscious.intercept_bubbles'),
     bubble_inspect: tr('subconscious.intercept_bubbles'),
     bubble_wait: tr('subconscious.intercept_bubbles'),
+    bubble_promote: tr('subconscious.intercept_sprites'),
+    sprite_create: tr('subconscious.intercept_sprites'),
+    sprite_list: tr('subconscious.intercept_sprites'),
+    sprite_archive: tr('subconscious.intercept_sprites'),
+    sprite_unarchive: tr('subconscious.intercept_sprites'),
+    sprite_authorize: tr('subconscious.intercept_sprites'),
     write_file: tr('subconscious.intercept_write'),
     execute_code: tr('subconscious.intercept_code'),
     kill_code_job: tr('subconscious.intercept_jobs'),
@@ -97,7 +103,17 @@ export class SubconsciousMiniLoop extends BubbleMiniLoop {
   }
 
   protected override toolIntercepts(): Record<string, string> {
-    const base = { ...bubbleBaseIntercepts(), ...this.modeIntercepts }
+    // A mode's `extra_intercepts` replaces the optional defaults, but sprite
+    // mutation tools stay sealed for every subconscious mode.
+    const spriteIntercepts: Record<string, string> = {
+      bubble_promote: tr('subconscious.intercept_sprites'),
+      sprite_create: tr('subconscious.intercept_sprites'),
+      sprite_list: tr('subconscious.intercept_sprites'),
+      sprite_archive: tr('subconscious.intercept_sprites'),
+      sprite_unarchive: tr('subconscious.intercept_sprites'),
+      sprite_authorize: tr('subconscious.intercept_sprites'),
+    }
+    const base = { ...bubbleBaseIntercepts(), ...spriteIntercepts, ...this.modeIntercepts }
     const reminder = tr('subconscious.identity_reminder', {
       id: this.bubble.id,
       mode: this.modeName,
