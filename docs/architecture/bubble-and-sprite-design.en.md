@@ -4,7 +4,7 @@
 
 [← Back to Architecture and Core Concepts](README.en.md)
 
-> Status: **Design Proposal (not yet implemented)**. This document records the architectural plan and phased roadmap for bringing Coworker's Bubbles up to standard subagent capabilities and introducing the persistent **Sprite** partner mechanism. For currently implemented behavior, see [Core concepts and capabilities](concepts.en.md) and [Runtime Architecture and Message Flow](runtime-flow.en.md).
+> Status: **Implemented (architecture design reference)**. This document records the design rationale, boundaries, and phased delivery record for bringing Coworker's Bubbles up to standard subagent capabilities and introducing the persistent **Sprite** partner mechanism. For user-facing current behavior, see [Core concepts and capabilities](concepts.en.md), [Virtual-Life Philosophy and Life Architecture](lifeform-philosophy.en.md), and the [API Reference](../channels/api-reference.en.md).
 
 ## 1. Context and Design Goals
 

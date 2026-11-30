@@ -4,7 +4,7 @@
 
 [← 返回架构与核心概念](README.md)
 
-> 状态：**设计提案（尚未实现）**。本文记录 Coworker 将 Bubble 补齐至标准 Subagent 能力并引入「精灵（Sprite）」持久化搭档机制的架构方案与分阶段实施计划。当前已实现的行为请以[核心概念与能力](concepts.md)和[运行时架构与消息流](runtime-flow.md)为准。
+> 状态：**已实现（架构设计参考）**。本文记录 Coworker 将 Bubble 补齐至标准 Subagent 能力并引入「精灵（Sprite）」持久化搭档机制的设计依据、边界约束与分阶段实施记录。面向用户的最新行为说明请以[核心概念与能力](concepts.md)、[虚拟生命理念与生命架构](lifeform-philosophy.md)和[API 参考](../channels/api-reference.md)为准。
 
 ## 1. 背景与设计目标
 
