@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { BubbleStore } from './bubble.js'
 
-export type BubbleStatus = 'running' | 'completed' | 'cancelled' | 'failed'
+export type BubbleStatus = 'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted'
 
 export interface BubbleSnapshot {
   id: string
@@ -42,7 +42,14 @@ export class BubbleManager {
   private readonly bubbles = new Map<string, InternalBubble>()
   private _maxConcurrent: number
 
-  constructor(options: { maxConcurrent?: number; timeoutResumeSeconds?: number } = {}) {
+  constructor(
+    options: {
+      maxConcurrent?: number
+      timeoutResumeSeconds?: number
+      stateDir?: string | null
+      maxPersistedSnapshots?: number
+    } = {},
+  ) {
     this._maxConcurrent =
       typeof options.maxConcurrent === 'number' && options.maxConcurrent >= 1
         ? Math.trunc(options.maxConcurrent)
@@ -50,6 +57,8 @@ export class BubbleManager {
     this.store = new BubbleStore({
       maxConcurrent: this._maxConcurrent,
       timeoutResumeSeconds: options.timeoutResumeSeconds,
+      stateDir: options.stateDir,
+      maxPersistedSnapshots: options.maxPersistedSnapshots,
     })
   }
 
@@ -165,7 +174,9 @@ export class BubbleManager {
             ? 'running'
             : sb.status === 'cancelled'
               ? 'cancelled'
-              : 'failed',
+              : sb.status === 'interrupted'
+                ? 'interrupted'
+                : 'failed',
       result: sb.result || null,
       error: sb.error || null,
       created_at: sb.created_at.toISOString(),

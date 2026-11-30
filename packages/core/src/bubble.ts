@@ -1,14 +1,30 @@
+import { existsSync, readdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor } from './inboxWatcher.js'
+import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import { getLogger } from './logger.js'
-import type { MemoryTreeNode, PinnedItem } from './shortTerm.js'
+import { normalizeMemoryTreeNode } from './memoryTree.js'
+import { cleanupIncompleteToolCalls, type MemoryTreeNode, type PinnedItem } from './shortTerm.js'
 
 const log = getLogger('core.bubble')
 
-export type BubbleRunStatus = 'running' | 'done' | 'error' | 'cancelled' | 'timeout'
+export type BubbleRunStatus = 'running' | 'done' | 'error' | 'cancelled' | 'timeout' | 'interrupted'
+
+const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
+  'running',
+  'done',
+  'error',
+  'cancelled',
+  'timeout',
+  'interrupted',
+])
+
+/** Version of the on-disk bubble snapshot written by `BubbleStore.saveSnapshot`. */
+export const BUBBLE_SNAPSHOT_VERSION = 1
 
 /**
  * Token usage accumulated by one bubble over its whole lifetime, including
@@ -31,6 +47,220 @@ export function emptyBubbleTokenUsage(): BubbleTokenUsage {
 function usageCount(value: unknown): number {
   const n = Number(value)
   return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+}
+
+/**
+ * Versioned on-disk form of one bubble. It carries everything a resumed run
+ * needs after a process restart: metadata, the fork, the compressed memory tree
+ * and the surviving context. Subconscious bubbles are never written to disk.
+ */
+export interface BubbleSnapshotRecord {
+  version: number
+  id: string
+  goal: string
+  provider: string
+  model: string
+  thinking: boolean
+  status: BubbleRunStatus
+  mode: string
+  fresh_start: boolean
+  max_cycles: number
+  initial_max_cycles: number
+  cycles_used: number
+  participant_id: string
+  conversation_id: string
+  handoff_transparency: boolean
+  palaces: string[]
+  palace_tags: string[]
+  created_at: string
+  finished_at: string | null
+  partial_results: string[]
+  checkpoint_count: number
+  resume_count: number
+  last_resumed_at: string | null
+  result: string
+  error: string
+  token_usage: BubbleTokenUsage
+  activity: BubbleActivity
+  last_activity: BubbleActivity
+  forked_context: WireMessage[]
+  forked_tree: MemoryTreeNode[]
+  stm_compressed: boolean
+  compressed_context: WireMessage[] | null
+  inner_messages: WireMessage[]
+  pinned_items: PinnedItem[]
+}
+
+function snapshotString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function snapshotBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function snapshotInteger(value: unknown, fallback: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : fallback
+}
+
+function snapshotDate(value: unknown): Date | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function snapshotStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item ?? '')) : []
+}
+
+const WIRE_MESSAGE_ROLES: ReadonlySet<string> = new Set(['system', 'user', 'assistant', 'tool'])
+
+function snapshotMessages(value: unknown): WireMessage[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is WireMessage => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+    return WIRE_MESSAGE_ROLES.has(String((item as Record<string, unknown>)['role'] ?? ''))
+  })
+}
+
+function snapshotTreeNodes(value: unknown): MemoryTreeNode[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === 'object' && !Array.isArray(item)),
+    )
+    .map((item) => normalizeMemoryTreeNode(item))
+}
+
+function snapshotPinnedItems(value: unknown): PinnedItem[] {
+  if (!Array.isArray(value)) return []
+  const items: PinnedItem[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const rec = raw as Record<string, unknown>
+    const pinId = snapshotString(rec['pin_id'])
+    if (!pinId) continue
+    items.push({
+      pin_id: pinId,
+      label: snapshotString(rec['label']),
+      content: snapshotString(rec['content']),
+      ...(typeof rec['file_path'] === 'string' ? { file_path: rec['file_path'] } : {}),
+      created_at: snapshotString(rec['created_at'], new Date(0).toISOString()),
+      ...(typeof rec['system_managed'] === 'boolean'
+        ? { system_managed: rec['system_managed'] }
+        : {}),
+    })
+  }
+  return items
+}
+
+function snapshotTokenUsage(value: unknown): BubbleTokenUsage {
+  const usage = emptyBubbleTokenUsage()
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return usage
+  const rec = value as Record<string, unknown>
+  usage.input_tokens = usageCount(rec['input_tokens'])
+  usage.output_tokens = usageCount(rec['output_tokens'])
+  usage.cached_tokens = usageCount(rec['cached_tokens'])
+  usage.reasoning_tokens = Math.min(usage.output_tokens, usageCount(rec['reasoning_tokens']))
+  return usage
+}
+
+function snapshotActivity(value: unknown): BubbleActivity {
+  return typeof value === 'string' && value ? (value as BubbleActivity) : 'idle'
+}
+
+/** Serializes a bubble into the versioned snapshot record written to disk. */
+export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
+  return {
+    version: BUBBLE_SNAPSHOT_VERSION,
+    id: bubble.id,
+    goal: bubble.goal,
+    provider: bubble.provider,
+    model: bubble.model,
+    thinking: bubble.thinking,
+    status: bubble.status,
+    mode: bubble.mode,
+    fresh_start: bubble.fresh_start,
+    max_cycles: bubble.max_cycles,
+    initial_max_cycles: bubble.initial_max_cycles,
+    cycles_used: bubble.cycles_used,
+    participant_id: bubble.participant_id,
+    conversation_id: bubble.conversation_id,
+    handoff_transparency: bubble.handoff_transparency,
+    palaces: [...bubble.palaces],
+    palace_tags: [...bubble.palace_tags],
+    created_at: bubble.created_at.toISOString(),
+    finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
+    partial_results: [...bubble.partial_results],
+    checkpoint_count: bubble.checkpoint_count,
+    resume_count: bubble.resume_count,
+    last_resumed_at: bubble.last_resumed_at ? bubble.last_resumed_at.toISOString() : null,
+    result: bubble.result,
+    error: bubble.error,
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
+    last_activity: bubble.last_activity,
+    forked_context: bubble.forked_context,
+    forked_tree: bubble.forked_tree,
+    stm_compressed: bubble.stm_compressed,
+    compressed_context: bubble.compressed_context,
+    inner_messages: bubble.inner_messages,
+    pinned_items: bubble.pinned_items,
+  }
+}
+
+/**
+ * Rebuilds a bubble from a snapshot record. Returns `null` for an unknown
+ * version or a record that lacks the identifiers a resume needs.
+ */
+export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (rec['version'] !== BUBBLE_SNAPSHOT_VERSION) return null
+  const id = snapshotString(rec['id']).trim()
+  if (!id) return null
+  const status = snapshotString(rec['status'])
+  if (!BUBBLE_RUN_STATUSES.has(status)) return null
+
+  const maxCycles = Math.max(1, snapshotInteger(rec['max_cycles'], 10))
+  const bubble = new Bubble({
+    id,
+    goal: snapshotString(rec['goal']),
+    forkedContext: snapshotMessages(rec['forked_context']),
+    maxCycles,
+    provider: snapshotString(rec['provider']),
+    model: snapshotString(rec['model']),
+    thinking: snapshotBoolean(rec['thinking'], true),
+    mode: snapshotString(rec['mode']),
+    createdAt: snapshotDate(rec['created_at']) ?? new Date(),
+  })
+  bubble.status = status as BubbleRunStatus
+  bubble.initial_max_cycles = Math.max(1, snapshotInteger(rec['initial_max_cycles'], maxCycles))
+  bubble.cycles_used = snapshotInteger(rec['cycles_used'], 0)
+  bubble.fresh_start = snapshotBoolean(rec['fresh_start'], false)
+  bubble.participant_id = snapshotString(rec['participant_id'])
+  bubble.conversation_id = snapshotString(rec['conversation_id'])
+  bubble.handoff_transparency = snapshotBoolean(rec['handoff_transparency'], false)
+  bubble.palaces = snapshotStringArray(rec['palaces'])
+  bubble.palace_tags = snapshotStringArray(rec['palace_tags'])
+  bubble.finished_at = snapshotDate(rec['finished_at'])
+  bubble.partial_results = snapshotStringArray(rec['partial_results'])
+  bubble.checkpoint_count = snapshotInteger(rec['checkpoint_count'], 0)
+  bubble.resume_count = snapshotInteger(rec['resume_count'], 0)
+  bubble.last_resumed_at = snapshotDate(rec['last_resumed_at'])
+  bubble.result = snapshotString(rec['result'])
+  bubble.error = snapshotString(rec['error'])
+  bubble.token_usage = snapshotTokenUsage(rec['token_usage'])
+  bubble.activity = snapshotActivity(rec['activity'])
+  bubble.last_activity = snapshotActivity(rec['last_activity'])
+  bubble.forked_tree = snapshotTreeNodes(rec['forked_tree'])
+  bubble.stm_compressed = snapshotBoolean(rec['stm_compressed'], false)
+  const compressed = rec['compressed_context']
+  bubble.compressed_context = Array.isArray(compressed) ? snapshotMessages(compressed) : null
+  bubble.inner_messages = snapshotMessages(rec['inner_messages'])
+  bubble.pinned_items = snapshotPinnedItems(rec['pinned_items'])
+  return bubble
 }
 
 export type BubbleInboxItem =
@@ -64,7 +294,11 @@ export class Bubble {
   readonly goal: string
   provider: string
   model: string
+  /** Whether the bubble was created with extended thinking enabled. */
+  thinking: boolean
   status: BubbleRunStatus = 'running'
+  /** Status the last `resume()` restarted from, for an accurate resume notice. */
+  previous_status: BubbleRunStatus | null = null
   mode: string
   /**
    * Whether the bubble started from a fresh context (`bubble_spawn(
@@ -128,6 +362,7 @@ export class Bubble {
     maxCycles?: number
     provider?: string
     model?: string
+    thinking?: boolean
     mode?: string
     createdAt?: Date
   }) {
@@ -139,17 +374,24 @@ export class Bubble {
     this.initial_max_cycles = this.max_cycles
     this.provider = options.provider ?? ''
     this.model = options.model ?? ''
+    this.thinking = options.thinking ?? true
     this.mode = options.mode ?? ''
     this.created_at = options.createdAt ?? new Date()
     this.controller = new AbortController()
   }
 
+  /**
+   * A finished bubble, including one the process restart interrupted. An
+   * interrupted bubble is inactive and waits for the main thread to resume or
+   * ignore it, exactly like the other completed states.
+   */
   isTerminal(): boolean {
     return (
       this.status === 'done' ||
       this.status === 'error' ||
       this.status === 'cancelled' ||
-      this.status === 'timeout'
+      this.status === 'timeout' ||
+      this.status === 'interrupted'
     )
   }
 
@@ -181,20 +423,39 @@ export class Bubble {
   }
 }
 
+export interface BubbleStoreOptions {
+  maxConcurrent?: number
+  timeoutResumeSeconds?: number
+  /**
+   * Directory for versioned bubble snapshots. Omitted, the store stays purely
+   * in memory, which keeps unit tests from writing runtime state.
+   */
+  stateDir?: string | null
+  /** Oldest finished snapshots pruned beyond this count. Defaults to 200. */
+  maxPersistedSnapshots?: number
+}
+
 /**
- * Concurrency-bounded Bubble lifecycle registry with timeout resume & participant routing.
+ * Concurrency-bounded Bubble lifecycle registry with participant routing,
+ * durable snapshots, restart recovery and resume across process boundaries.
  */
 export class BubbleStore {
+  /** In-memory-only history cap; a store with `stateDir` uses its disk budget. */
   private static readonly MAX_HISTORY = 20
+  private static readonly DEFAULT_MAX_PERSISTED_SNAPSHOTS = 200
 
   private readonly active = new Map<string, Bubble>()
   private history: Bubble[] = []
+  /** IDs issued by this process, so a trimmed history cannot free one for reuse. */
+  private readonly issuedIds = new Set<string>()
   private _maxConcurrent: number
   private _timeoutResumeSeconds: number
+  private readonly _stateDir: string | null
+  private readonly _maxPersistedSnapshots: number
   private _paused = false
   private readonly resumeWaiters = new Set<() => void>()
 
-  constructor(options: { maxConcurrent?: number; timeoutResumeSeconds?: number } = {}) {
+  constructor(options: BubbleStoreOptions = {}) {
     this._maxConcurrent =
       typeof options.maxConcurrent === 'number' && options.maxConcurrent >= 1
         ? Math.trunc(options.maxConcurrent)
@@ -204,6 +465,22 @@ export class BubbleStore {
       Number.isFinite(options.timeoutResumeSeconds)
         ? Math.max(0, Math.trunc(options.timeoutResumeSeconds))
         : 300
+    const stateDir = typeof options.stateDir === 'string' ? options.stateDir.trim() : ''
+    this._stateDir = stateDir ? path.resolve(stateDir) : null
+    this._maxPersistedSnapshots =
+      typeof options.maxPersistedSnapshots === 'number' &&
+      Number.isFinite(options.maxPersistedSnapshots)
+        ? Math.max(1, Math.trunc(options.maxPersistedSnapshots))
+        : BubbleStore.DEFAULT_MAX_PERSISTED_SNAPSHOTS
+  }
+
+  /** Snapshot directory, or `null` while the store is purely in memory. */
+  get stateDir(): string | null {
+    return this._stateDir
+  }
+
+  get maxPersistedSnapshots(): number {
+    return this._maxPersistedSnapshots
   }
 
   get maxConcurrent(): number {
@@ -275,6 +552,7 @@ export class BubbleStore {
     maxCycles: number
     provider?: string
     model?: string
+    thinking?: boolean
     mode?: string
   }): Bubble | string {
     if (this.active.size >= this._maxConcurrent) {
@@ -287,7 +565,7 @@ export class BubbleStore {
     const baseId = formatBubbleTimestampId(now)
     let bubbleId = baseId
     let n = 2
-    while (this.active.has(bubbleId) || this.history.some((b) => b.id === bubbleId)) {
+    while (this.hasBubbleId(bubbleId)) {
       bubbleId = `${baseId}_${n}`
       n += 1
     }
@@ -298,15 +576,30 @@ export class BubbleStore {
       maxCycles: options.maxCycles,
       provider: options.provider,
       model: options.model,
+      thinking: options.thinking,
       mode: options.mode,
       createdAt: now,
     })
+    this.issuedIds.add(bubbleId)
     this.active.set(bubbleId, bubble)
+    this.saveSnapshot(bubble)
     return bubble
   }
 
+  private hasBubbleId(bubbleId: string): boolean {
+    if (this.issuedIds.has(bubbleId)) return true
+    if (this.active.has(bubbleId) || this.history.some((b) => b.id === bubbleId)) return true
+    return this._stateDir !== null && existsSync(this.snapshotPath(bubbleId))
+  }
+
   get(bubbleId: string): Bubble | undefined {
-    return this.active.get(bubbleId) ?? this.history.find((b) => b.id === bubbleId)
+    const found = this.active.get(bubbleId) ?? this.history.find((b) => b.id === bubbleId)
+    if (found) return found
+    const hydrated = this.loadSnapshot(bubbleId)
+    if (!hydrated) return undefined
+    this.history.push(hydrated)
+    this.trimHistory()
+    return hydrated
   }
 
   listActive(): Bubble[] {
@@ -314,11 +607,157 @@ export class BubbleStore {
   }
 
   listHistory(): Bubble[] {
+    this.hydrateHistoryFromDisk()
     return [...this.history]
   }
 
   listAll(): Bubble[] {
-    return [...this.active.values(), ...this.history]
+    return [...this.active.values(), ...this.listHistory()]
+  }
+
+  private snapshotPath(bubbleId: string): string {
+    return path.join(this._stateDir ?? '', `${bubbleId}.state.json`)
+  }
+
+  private listSnapshotFiles(): string[] {
+    if (!this._stateDir) return []
+    try {
+      return readdirSync(this._stateDir)
+        .filter((name) => name.endsWith('.state.json'))
+        .sort()
+        .map((name) => path.join(this._stateDir!, name))
+    } catch {
+      return []
+    }
+  }
+
+  private loadSnapshot(bubbleId: string): Bubble | null {
+    if (!this._stateDir) return null
+    return this.loadSnapshotFile(this.snapshotPath(bubbleId))
+  }
+
+  private loadSnapshotFile(filePath: string): Bubble | null {
+    const raw = readJsonFileSync<unknown>(filePath)
+    if (!raw) return null
+    const bubble = bubbleFromSnapshotRecord(raw)
+    // Subconscious snapshots are never written, but an older or hand-made file
+    // must not leak into the main thread's history.
+    return bubble && !bubble.mode ? bubble : null
+  }
+
+  /** Loads snapshots absent from memory so `/bubbles` and `listHistory` see them. */
+  private hydrateHistoryFromDisk(): void {
+    if (!this._stateDir) return
+    let changed = false
+    for (const file of this.listSnapshotFiles()) {
+      const bubble = this.loadSnapshotFile(file)
+      if (!bubble) continue
+      if (this.active.has(bubble.id) || this.history.some((b) => b.id === bubble.id)) continue
+      this.history.push(bubble)
+      changed = true
+    }
+    if (changed) this.trimHistory()
+  }
+
+  /**
+   * Writes one versioned snapshot atomically. Subconscious bubbles and stores
+   * without a `stateDir` are a no-op; a write failure is logged, never thrown
+   * into the bubble loop.
+   */
+  saveSnapshot(bubble: Bubble): void {
+    if (!this._stateDir) return
+    if (bubble.mode) {
+      // A silent subconscious bubble must not leave a resumable snapshot or a
+      // restart notice behind, even if its mode was assigned after creation.
+      try {
+        rmSync(this.snapshotPath(bubble.id), { force: true })
+      } catch {
+        // ignore cleanup failure
+      }
+      return
+    }
+    try {
+      atomicWriteJsonSync(this.snapshotPath(bubble.id), bubbleToSnapshotRecord(bubble))
+    } catch (err) {
+      log.warn(`Failed to persist bubble snapshot for ${bubble.id}:`, err)
+      return
+    }
+    this.prunePersistedSnapshots()
+  }
+
+  private prunePersistedSnapshots(): void {
+    const files = this.listSnapshotFiles()
+    if (files.length <= this._maxPersistedSnapshots) return
+    const finished: Array<{ file: string; createdAt: string; finishedAt: string }> = []
+    for (const file of files) {
+      const raw = readJsonFileSync<unknown>(file)
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const rec = raw as Record<string, unknown>
+      if (rec['version'] !== BUBBLE_SNAPSHOT_VERSION) continue
+      // Running snapshots are live state and only start-up recovery may change them.
+      if (rec['status'] === 'running') continue
+      finished.push({
+        file,
+        createdAt: snapshotString(rec['created_at']),
+        finishedAt: snapshotString(rec['finished_at']),
+      })
+    }
+    finished.sort((a, b) => {
+      const left = a.finishedAt || a.createdAt
+      const right = b.finishedAt || b.createdAt
+      return (
+        left.localeCompare(right) ||
+        a.createdAt.localeCompare(b.createdAt) ||
+        a.file.localeCompare(b.file)
+      )
+    })
+    const excess = files.length - this._maxPersistedSnapshots
+    for (let i = 0; i < Math.min(excess, finished.length); i += 1) {
+      try {
+        rmSync(finished[i]!.file, { force: true })
+      } catch (err) {
+        log.warn(`Failed to prune bubble snapshot ${finished[i]!.file}:`, err)
+      }
+    }
+  }
+
+  /**
+   * Marks snapshots left `running` by a previous process as `interrupted`,
+   * removes dangling `assistant[tool_calls]` chains, writes them back and adds
+   * them to history. Returns the interrupted bubbles for the start-up notice.
+   */
+  recoverInterruptedOnStartup(now = new Date()): Bubble[] {
+    if (!this._stateDir) return []
+    const recovered: Bubble[] = []
+    for (const file of this.listSnapshotFiles()) {
+      const bubble = this.loadSnapshotFile(file)
+      if (!bubble || bubble.status !== 'running') continue
+      bubble.status = 'interrupted'
+      bubble.setActivity('idle')
+      if (!bubble.finished_at) bubble.finished_at = now
+      if (bubble.compressed_context) {
+        bubble.compressed_context = cleanupIncompleteToolCalls(bubble.compressed_context).messages
+      }
+      bubble.inner_messages = cleanupIncompleteToolCalls(bubble.inner_messages).messages
+      this.saveSnapshot(bubble)
+      if (!this.active.has(bubble.id)) {
+        // Replace a copy a prior `get()` hydrated while the snapshot was still
+        // `running`, so later lookups observe the interrupted state.
+        const existing = this.history.findIndex((b) => b.id === bubble.id)
+        if (existing >= 0) this.history[existing] = bubble
+        else this.history.push(bubble)
+      }
+      recovered.push(bubble)
+    }
+    this.trimHistory()
+    return recovered
+  }
+
+  private trimHistory(): void {
+    const limit = this._stateDir ? this._maxPersistedSnapshots : BubbleStore.MAX_HISTORY
+    if (this.history.length > limit) {
+      this.history = this.history.slice(-limit)
+    }
   }
 
   /**
@@ -348,11 +787,18 @@ export class BubbleStore {
     this.active.delete(bubble.id)
     this.history = this.history.filter((b) => b.id !== bubble.id)
     this.history.push(bubble)
-    if (this.history.length > BubbleStore.MAX_HISTORY) {
-      this.history = this.history.slice(-BubbleStore.MAX_HISTORY)
-    }
+    this.trimHistory()
+    this.saveSnapshot(bubble)
   }
 
+  /**
+   * Resumes any finished bubble (`done`, `timeout`, `error`, `interrupted`)
+   * with extra cycles. `running` and `cancelled` bubbles stay rejected, and a
+   * snapshotted bubble is looked up from disk, so a resume survives restarts.
+   * `timeoutResumeSeconds <= 0` keeps its documented meaning as the switch
+   * that disables timed-out resumption; the other finished states remain
+   * manually resumable.
+   */
   resume(
     bubbleId: string,
     options: { additionalCycles: number; maxCyclesCap: number },
@@ -361,7 +807,12 @@ export class BubbleStore {
     if (!bubble) {
       return tr('tool_result.bubble.missing', { id: bubbleId })
     }
-    if (bubble.status !== 'timeout') {
+    if (
+      bubble.status !== 'done' &&
+      bubble.status !== 'timeout' &&
+      bubble.status !== 'error' &&
+      bubble.status !== 'interrupted'
+    ) {
       return tr('tool_result.bubble.resume_wrong_status', {
         id: bubbleId,
         status: bubble.status,
@@ -370,20 +821,8 @@ export class BubbleStore {
     if (this.active.has(bubble.id)) {
       return tr('tool_result.bubble.resume_ending_cleanup', { id: bubbleId })
     }
-    if (!bubble.finished_at) {
-      return tr('tool_result.bubble.resume_missing_finished_at', { id: bubbleId })
-    }
-    if (this._timeoutResumeSeconds <= 0) {
+    if (bubble.status === 'timeout' && this._timeoutResumeSeconds <= 0) {
       return tr('tool_result.bubble.resume_disabled')
-    }
-    const now = new Date()
-    const elapsed = Math.max(0, (now.getTime() - bubble.finished_at.getTime()) / 1000)
-    if (elapsed > this._timeoutResumeSeconds) {
-      return tr('tool_result.bubble.resume_expired', {
-        id: bubbleId,
-        elapsed: elapsed.toFixed(0),
-        window: this._timeoutResumeSeconds,
-      })
     }
     if (this.active.size >= this._maxConcurrent) {
       return tr('tool_result.bubble.resume_concurrency', {
@@ -392,7 +831,10 @@ export class BubbleStore {
       })
     }
     const requested = Math.max(1, Math.trunc(options.additionalCycles))
-    const nextMaxCycles = Math.min(options.maxCyclesCap, bubble.max_cycles + requested)
+    const nextMaxCycles = Math.min(
+      options.maxCyclesCap,
+      Math.max(bubble.max_cycles, bubble.cycles_used) + requested,
+    )
     if (nextMaxCycles <= bubble.cycles_used) {
       return tr('tool_result.bubble.resume_cycle_cap', {
         id: bubbleId,
@@ -400,8 +842,10 @@ export class BubbleStore {
       })
     }
 
+    const now = new Date()
     this.history = this.history.filter((b) => b !== bubble)
     this.active.set(bubble.id, bubble)
+    bubble.previous_status = bubble.status
     bubble.status = 'running'
     bubble.error = ''
     bubble.finished_at = null
@@ -409,6 +853,7 @@ export class BubbleStore {
     bubble.resume_count += 1
     bubble.last_resumed_at = now
     bubble.controller = new AbortController()
+    this.saveSnapshot(bubble)
     return bubble
   }
 
@@ -419,6 +864,7 @@ export class BubbleStore {
     bubble.error = tr('bubble.cancelled')
     bubble.finished_at = new Date()
     bubble.controller.abort(new Error('bubble cancelled'))
+    this.saveSnapshot(bubble)
     return true
   }
 

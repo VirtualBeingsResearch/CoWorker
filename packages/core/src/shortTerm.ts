@@ -149,6 +149,48 @@ function upperBound(values: readonly number[], x: number): number {
 }
 
 /**
+ * Removes a trailing `assistant[tool_calls]` chain whose tool results never
+ * came back, mirroring Python `ShortTermMemory.cleanup_incomplete_tool_calls`.
+ * The scan starts at the end and stops at the first user/system message, so a
+ * complete history before the crash is preserved. Used for live short-term
+ * memory and for the message slices of a persisted bubble snapshot.
+ */
+export function cleanupIncompleteToolCalls(messages: readonly WireMessage[]): {
+  messages: WireMessage[]
+  removed: number
+} {
+  if (messages.length === 0) return { messages: [], removed: 0 }
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]
+    if (!msg) continue
+    if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+      const expectedIds = new Set(
+        msg.tool_calls.map((tc) => String(tc['id'] ?? '')).filter(Boolean),
+      )
+      const returnedIds = new Set(
+        messages
+          .slice(i + 1)
+          .filter((m) => m.role === 'tool' && m.tool_call_id)
+          .map((m) => m.tool_call_id as string),
+      )
+      let allReturned = true
+      for (const id of expectedIds) {
+        if (!returnedIds.has(id)) {
+          allReturned = false
+          break
+        }
+      }
+      if (!allReturned) {
+        return { messages: messages.slice(0, i), removed: messages.length - i }
+      }
+    } else if (msg.role === 'user' || msg.role === 'system') {
+      break
+    }
+  }
+  return { messages: [...messages], removed: 0 }
+}
+
+/**
  * Short-term conversation memory backed by Python-compatible atomic JSON snapshot
  * (`short_term_snapshot.json`) when a filePath is supplied, or pure in-memory when omitted.
  * Supports:
@@ -735,38 +777,11 @@ export class ShortTermMemory {
    * mid-tool restart), matching Python `ShortTermMemory.cleanup_incomplete_tool_calls`.
    */
   cleanupIncompleteToolCalls(): number {
-    if (this.messages.length === 0) return 0
-    for (let i = this.messages.length - 1; i >= 0; i -= 1) {
-      const msg = this.messages[i]
-      if (!msg) continue
-      if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
-        const expectedIds = new Set(
-          msg.tool_calls.map((tc) => String(tc['id'] ?? '')).filter(Boolean),
-        )
-        const returnedIds = new Set(
-          this.messages
-            .slice(i + 1)
-            .filter((m) => m.role === 'tool' && m.tool_call_id)
-            .map((m) => m.tool_call_id as string),
-        )
-        let allReturned = true
-        for (const id of expectedIds) {
-          if (!returnedIds.has(id)) {
-            allReturned = false
-            break
-          }
-        }
-        if (!allReturned) {
-          const removed = this.messages.length - i
-          this.messages = this.messages.slice(0, i)
-          this.persist()
-          return removed
-        }
-      } else if (msg.role === 'user' || msg.role === 'system') {
-        break
-      }
-    }
-    return 0
+    const result = cleanupIncompleteToolCalls(this.messages)
+    if (result.removed === 0) return 0
+    this.messages = result.messages
+    this.persist()
+    return result.removed
   }
 
   /**

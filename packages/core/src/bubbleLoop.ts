@@ -142,6 +142,7 @@ export function buildMergeMessage(bubble: Bubble): string {
     timeout: tr('bubble.status_timeout'),
     error: tr('bubble.status_error'),
     cancelled: tr('bubble.status_cancelled'),
+    interrupted: tr('bubble.status_interrupted'),
   }
   const statusLabel = statusMap[bubble.status] ?? bubble.status
   const lines = [
@@ -389,6 +390,12 @@ export class BubbleMiniLoop {
     } finally {
       this.captureStmState()
       bubble.setActivity('idle')
+      if (bubble.isTerminal() && !bubble.finished_at) {
+        bubble.finished_at = new Date()
+      }
+      // The final state is persisted before any async cleanup, so a crash in
+      // between still leaves a resumable terminal snapshot.
+      this.store.saveSnapshot(bubble)
       await this.cleanupScope()
       await this.persistLog()
       if (bubble.isTerminal()) {
@@ -444,7 +451,17 @@ export class BubbleMiniLoop {
     }
     let resumeNotice = ''
     if (bubble.resume_count > 0) {
-      resumeNotice = tr('bubble.resume', {
+      // Name the state the resume actually started from; only a timeout bubble
+      // reached a cycle limit before stopping.
+      const resumeKey =
+        bubble.previous_status === 'done'
+          ? 'bubble.resume_done'
+          : bubble.previous_status === 'error'
+            ? 'bubble.resume_error'
+            : bubble.previous_status === 'interrupted'
+              ? 'bubble.resume_interrupted'
+              : 'bubble.resume_timeout'
+      resumeNotice = tr(resumeKey, {
         count: bubble.resume_count,
         max_cycles: maxCycles,
       })
@@ -662,16 +679,21 @@ export class BubbleMiniLoop {
         stm.append({ role: 'user', content: nudge })
         ilog.logMessageIn({ participant_id: 'system', content: nudge, source: 'bubble' })
         await this.maybeCompressStm(stm, ilog)
+        this.persistCycleSnapshot()
         cycle += 1
         maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
         continue
       }
 
       const done = await this.executeTools(response.toolCalls, scopedTools, stm, ilog)
-      if (done) break
+      if (done) {
+        this.persistCycleSnapshot()
+        break
+      }
       // Compression happens after this cycle's tools and before the next
       // request, so the first forked request always keeps the parent prefix.
       await this.maybeCompressStm(stm, ilog)
+      this.persistCycleSnapshot()
 
       cycle += 1
       maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
@@ -756,6 +778,15 @@ export class BubbleMiniLoop {
     } finally {
       bubble.setActivity('idle')
     }
+  }
+
+  /**
+   * Captures the live context after a cycle and writes it to the bubble's
+   * snapshot, so a process restart resumes from the last completed cycle.
+   */
+  private persistCycleSnapshot(): void {
+    this.captureStmState()
+    this.store.saveSnapshot(this.bubble)
   }
 
   /**
@@ -1128,10 +1159,7 @@ export class BubbleMiniLoop {
     await this.handoffNotifier.announceFinished(bubble)
     let mergeMsg = buildMergeMessage(bubble)
     if (bubble.status === 'timeout' && this.store.timeoutResumeSeconds > 0) {
-      mergeMsg += `\n\n${tr('bubble.resume_hint', {
-        seconds: this.store.timeoutResumeSeconds,
-        id: bubble.id,
-      })}`
+      mergeMsg += `\n\n${tr('bubble.resume_hint', { id: bubble.id })}`
     }
     this.inboxWatcher.push({
       participant_id: bubble.id,

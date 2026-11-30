@@ -236,7 +236,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     definition: {
       name: 'bubble_spawn',
       description:
-        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则在宽限期内续跑已超时的泡泡；默认继承短期记忆快照（fresh_start=true 则全新开始仅保留 pinned）。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id。',
+        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则续跑已完成、超时、出错或重启中断的泡泡，并恢复其完整上下文；默认继承短期记忆快照（fresh_start=true 则全新开始仅保留 pinned）。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id。',
       parameters: {
         type: 'object',
         properties: {
@@ -247,7 +247,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           },
           bubble_id: {
             type: 'string',
-            description: '要续跑的 timeout 泡泡 ID；传入后不新建泡泡。',
+            description: '要续跑的泡泡 ID（已完成、超时、出错或重启中断）；传入后不新建泡泡。',
           },
           max_cycles: {
             type: 'integer',
@@ -309,14 +309,36 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         if (typeof resumed === 'string') {
           throw new Error(resumed)
         }
-        if (goal.trim()) {
-          resumed.inbox.push({
-            kind: 'bubble_message',
-            sender_id: tr('tool_result.bubble.sender_main'),
-            message: goal.trim(),
-          })
-        }
         try {
+          // A bubble restored from disk has no live Brain. Rebuild it from the
+          // configured model; if that provider is gone, fall back to the
+          // parent's active provider/model instead of failing the resume.
+          if (!resumed.brain) {
+            let provider = resumed.provider
+            let model = resumed.model
+            if (!parentBrain.getProvider(provider)) {
+              provider = parentBrain.currentProvider
+              model = parentBrain.currentModel
+              resumed.provider = provider
+              resumed.model = model
+            }
+            if (!parentBrain.getProvider(provider)) {
+              throw new Error(tr('tool_result.bubble.unknown_provider', { provider }))
+            }
+            resumed.brain = parentBrain.cloneForBubble({
+              provider,
+              model,
+              thinking: resumed.thinking,
+            })
+            store.saveSnapshot(resumed)
+          }
+          if (goal.trim()) {
+            resumed.inbox.push({
+              kind: 'bubble_message',
+              sender_id: tr('tool_result.bubble.sender_main'),
+              message: goal.trim(),
+            })
+          }
           resumed.handoff_transparency =
             resumed.handoff_transparency || shouldUseHandoffTransparency(resumed.participant_id)
           startBubbleMiniLoop(resumed, {
@@ -429,6 +451,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         maxCycles,
         provider: resolved.provider,
         model: resolved.model,
+        thinking,
       })
       if (typeof created === 'string') {
         throw new Error(created)
@@ -473,6 +496,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         model: bubble.model,
         thinking,
       })
+      // Capture the participant/palace/brain configuration at creation time so
+      // a crash before the first cycle still resumes with the same context.
+      store.saveSnapshot(bubble)
       const forkedTokens = bubble.forked_context.reduce(
         (sum, m) => sum + estimateMessageTokens(m),
         0,
@@ -607,17 +633,11 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         lines.push(tr('tool_result.bubble.check_resumes', { count: bubble.resume_count }))
       }
       if (bubble.status === 'timeout' && bubble.finished_at) {
-        const win = store.timeoutResumeSeconds
-        const remaining = win - Math.max(0, (Date.now() - bubble.finished_at.getTime()) / 1000)
-        if (win <= 0) {
-          lines.push(tr('tool_result.bubble.check_resume_disabled'))
-        } else if (remaining > 0) {
-          lines.push(
-            tr('tool_result.bubble.check_resume_remaining', { seconds: remaining.toFixed(0) }),
-          )
-        } else {
-          lines.push(tr('tool_result.bubble.check_resume_expired'))
-        }
+        lines.push(
+          store.timeoutResumeSeconds > 0
+            ? tr('tool_result.bubble.check_resume_available')
+            : tr('tool_result.bubble.check_resume_disabled'),
+        )
       }
       if (bubble.partial_results.length > 0) {
         const last = bubble.partial_results.at(-1)!

@@ -442,7 +442,10 @@ CAUTIONS
 {{external}}- Tools such as task_create and execute_code use independent job storage and do not affect the parent, but the filesystem is shared. Prefer a separate cwd for execute_code. When waiting for code output, block=true usually uses fewer cycles than repeatedly calling get_code_result.
 - Do not call restart_self, clear_short_term_memory, compress_memory, or other tools that alter parent-thread state.'''
 identity_pin_label = "Bubble identity"
-resume = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
+resume_timeout = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
+resume_done = "[system] This bubble previously finished its task and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue the follow-up work from the existing context; when it is complete, call bubble_done(result=...) again."
+resume_error = "[system] This bubble previously stopped on an execution error and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Review the existing context and error, then continue; when the task is complete, call bubble_done(result=...)."
+resume_interrupted = "[system] This bubble was interrupted by a process restart and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Its full context has been restored; continue the task and call bubble_done(result=...) when it is complete."
 nudge = "[system] Continue the task, or call bubble_done(result=...) to submit the final conclusion."
 from_bubble = "[from {{sender}}] {{message}}"
 tool_result_folded = '''[tool output folded] The {{tool}} call returned {{chars}} characters, above the inline limit. The complete output was saved to {{path}}. Head preview:
@@ -466,17 +469,18 @@ target_terminal = "Target bubble '{{target}}' has terminated and cannot receive 
 sent_bubble = "Message sent to bubble {{target}}."
 summary_hint = "Bubble goal: {{goal}}"
 summary_failed = "(automatic summary failed: {{error}})"
-resume_hint = "[resume hint] If the task is unfinished, within {{seconds}}s call bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) to continue with the existing context."
+resume_hint = "[resume hint] If the task is unfinished, call bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) to restore its context from the persisted snapshot and continue."
 status_done = "completed successfully"
 status_timeout = "summarized after reaching the cycle limit"
 status_error = "execution error"
 status_cancelled = "cancelled"
+status_interrupted = "interrupted by a process restart"
 merge_header = "[bubble result] id={{id}} | status={{status}} | {{cycles}} cycles | {{seconds}}s elapsed"
 merge_goal = "Goal: {{goal}}"
 merge_participant = "Participant: {{participant}}"
 merge_conversation = "Conversation: {{conversation}}"
 merge_checkpoints = "Checkpoints: {{count}}"
-merge_resumes = "Timeout resumes: {{count}}"
+merge_resumes = "Resumes: {{count}}"
 merge_usage = "Token usage: input {{input}} / output {{output}} / cached {{cached}} / reasoning {{reasoning}}"
 merge_activity = "Last activity: {{activity}}"
 merge_cycle = "- Cycle {{cycle}}: called {{tools}}"
@@ -488,6 +492,10 @@ merge_error = "Error: {{error}}"
 merge_result = '''Conclusion:
 {{result}}'''
 merge_no_result = "(no conclusion)"
+interrupted_notice_header = "[system] {{count}} bubble(s) were still running when the process restarted and are now marked interrupted:"
+interrupted_notice_item = "- {{id}} | goal: {{goal}} | cycles: {{cycles}}/{{max_cycles}} | bound to: {{participant}} | last activity: {{last_activity}}"
+interrupted_notice_hint = "  resume: bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores the full context and continues."
+interrupted_unbound = "unbound"
 
 [handoff]
 reply_prefix = "🫧 Bubble: "

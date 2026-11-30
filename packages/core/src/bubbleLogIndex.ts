@@ -21,7 +21,7 @@ export const BUBBLE_INDEX_VERSION = 3
 /** Version 2 indexes predate the token-usage and activity fields. */
 const LEGACY_BUBBLE_INDEX_VERSION = 2
 
-const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled', 'timeout'])
+const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled', 'timeout', 'interrupted'])
 const TAIL_READ_BYTES = 16 * 1024
 
 export interface CompletedBubbleSummary {
@@ -86,6 +86,7 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     status: bubble.status,
     provider: bubble.provider,
     model: bubble.model,
+    thinking: bubble.thinking,
     cycles_used: bubble.cycles_used,
     max_cycles: bubble.max_cycles,
     participant_id: bubble.participant_id,

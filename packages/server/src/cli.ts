@@ -661,6 +661,8 @@ export async function createRuntimeFromConfig(
   const bubbles = new BubbleManager({
     maxConcurrent: bubbleMaxConcurrent,
     timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
+    // Versioned snapshots live beside the bubble logs, not in the workspace.
+    stateDir: path.join(logsDir, 'bubbles', 'state'),
   })
   const streamHub = new StreamHub({
     registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
@@ -997,6 +999,9 @@ export async function createRuntimeFromConfig(
   // Tell the agent that it restarted or that its environment changed, write the
   // hand-over marker, and reshape a restored memory tree for the current budget.
   runtime.emitStartupNotice()
+  // Turn bubbles left running by the previous process into `interrupted` and
+  // tell the main line, so it can decide whether to resume them.
+  runtime.recoverInterruptedBubbles()
   runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'), {
     startupReason: startupIntent ? 'bootstrap' : undefined,
   })

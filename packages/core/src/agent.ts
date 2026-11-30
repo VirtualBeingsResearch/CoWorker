@@ -12,7 +12,7 @@ import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
 import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
-import { createBubbleMessageRouter } from './bubble.js'
+import { createBubbleMessageRouter, type Bubble } from './bubble.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
@@ -495,6 +495,37 @@ export class AgentRuntime {
       { wake: !this.state.passive_mode },
     )
     return true
+  }
+
+  /**
+   * Marks bubbles that a previous process left `running` as `interrupted` and
+   * tells the main thread about them. The notice names each bubble so the main
+   * line can decide whether to resume it with `bubble_spawn(bubble_id=...)` or
+   * ignore it. Nothing is queued in setup mode, and passive mode only queues
+   * the notice without waking the loop.
+   */
+  recoverInterruptedBubbles(now = new Date()): Bubble[] {
+    const recovered = this.bubbles?.store.recoverInterruptedOnStartup(now) ?? []
+    if (recovered.length === 0 || this.state.setup_mode) return recovered
+    const lines = [tr('bubble.interrupted_notice_header', { count: recovered.length })]
+    for (const bubble of recovered) {
+      lines.push(
+        tr('bubble.interrupted_notice_item', {
+          id: bubble.id,
+          goal: bubble.goal,
+          cycles: bubble.cycles_used,
+          max_cycles: bubble.max_cycles,
+          participant: bubble.participant_id || tr('bubble.interrupted_unbound'),
+          last_activity: bubble.last_activity,
+        }),
+      )
+      lines.push(tr('bubble.interrupted_notice_hint', { id: bubble.id }))
+    }
+    this.inboxWatcher.push(
+      { participant_id: 'system', content: lines.join('\n'), source: 'system' },
+      { wake: !this.state.passive_mode },
+    )
+    return recovered
   }
 
   /**

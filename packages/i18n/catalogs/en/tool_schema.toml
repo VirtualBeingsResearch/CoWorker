@@ -14,7 +14,7 @@ browser_get_content = "Read text or HTML from the current browser page."
 browser_close = "Close a browser session."
 browser_view = "View a screenshot of the current browser page."
 browser_list_sessions = "List all active browser sessions."
-bubble_spawn = "Create or resume an independent parallel-thinking bubble."
+bubble_spawn = "Create a bubble, or resume a done, timed-out, errored, or restart-interrupted bubble with its full context restored."
 bubble_check = "Inspect a bubble's status and conclusion."
 bubble_send = "Send a message to the main thread or another bubble."
 bubble_cancel = "Cancel a bubble."
@@ -98,7 +98,7 @@ full_resolution = "Whether to preserve original resolution without scaling; defa
 
 [tool_schema.parameter.bubble_spawn]
 goal = "Specific goal for a new bubble; required when creating one and optional as a resume instruction."
-bubble_id = "ID of a timed-out bubble to resume; providing it resumes instead of creating a bubble."
+bubble_id = "ID of a done, timed-out, errored, or restart-interrupted bubble to resume; providing it resumes instead of creating a bubble."
 max_cycles = "Maximum cycles for a new bubble or extra resume cycles; range 1-50, cumulative maximum 50, default 10."
 fresh_start = "Whether to start with only pinned context and no conversation history; defaults to false."
 palaces = "Memory-palace names to attach (see [PALACES]); multiple are allowed, and an empty list attaches none."

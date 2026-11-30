@@ -442,7 +442,10 @@ identity = '''[泡泡模式]
 {{external}}- task_create/execute_code 等工具使用独立作业存储，不影响父线程，但文件系统共享；执行代码时建议通过 cwd 参数指定独立工作目录。若需要等待代码结果再继续，可对 execute_code 传 block=true，通常比反复 get_code_result 更省轮次。
 - 不要调用 restart_self、clear_short_term_memory、compress_memory 等影响父线程状态的工具。'''
 identity_pin_label = "泡泡身份"
-resume = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
+resume_timeout = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
+resume_done = "[系统] 泡泡此前已完成任务，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文推进本次补充工作；完成后请再次调用 bubble_done(result=...) 提交最终结论。"
+resume_error = "[系统] 泡泡此前因执行出错而停止，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请检查已有上下文与错误信息后继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
+resume_interrupted = "[系统] 泡泡此前因进程重启而中断，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，完整上下文已恢复，请继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
 nudge = "[系统] 请继续完成任务，或调用 bubble_done(result=...) 提交最终结论。"
 from_bubble = "[来自 {{sender}}] {{message}}"
 tool_result_folded = '''[工具输出已折叠] 工具 {{tool}} 的本次输出共 {{chars}} 个字符，超过内联上限。完整内容已保存到 {{path}}。以下是头部预览：
@@ -466,17 +469,18 @@ target_terminal = "目标泡泡 '{{target}}' 已终止，无法接收消息。"
 sent_bubble = "消息已发送到泡泡 {{target}}。"
 summary_hint = "泡泡目标：{{goal}}"
 summary_failed = "（自动摘要失败：{{error}}）"
-resume_hint = "[续跑提示] 若任务仍未完成，可在 {{seconds}}s 内调用 bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 保留上下文继续执行。"
+resume_hint = "[续跑提示] 若任务仍未完成，可调用 bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 从持久化快照恢复上下文继续执行。"
 status_done = "成功完成"
 status_timeout = "达到最大轮次后摘要"
 status_error = "执行出错"
 status_cancelled = "已取消"
+status_interrupted = "进程重启中断"
 merge_header = "[泡泡思考结果] id={{id}} | 状态={{status}} | 执行 {{cycles}} 轮 | 耗时 {{seconds}}s"
 merge_goal = "目标：{{goal}}"
 merge_participant = "通信对象：{{participant}}"
 merge_conversation = "通信会话：{{conversation}}"
 merge_checkpoints = "检查点次数：{{count}}"
-merge_resumes = "超时续跑次数：{{count}}"
+merge_resumes = "续跑次数：{{count}}"
 merge_usage = "Token 用量：输入 {{input}} / 输出 {{output}} / 缓存命中 {{cached}} / 推理 {{reasoning}}"
 merge_activity = "最后活动：{{activity}}"
 merge_cycle = "- 轮次{{cycle}}：调用 {{tools}}"
@@ -488,6 +492,10 @@ merge_error = "错误信息：{{error}}"
 merge_result = '''结论：
 {{result}}'''
 merge_no_result = "（无结论）"
+interrupted_notice_header = "[系统] 进程重启前有 {{count}} 个泡泡仍在运行，现已标记为 interrupted："
+interrupted_notice_item = "- {{id}} | 目标：{{goal}} | 轮次：{{cycles}}/{{max_cycles}} | 绑定对象：{{participant}} | 最后活动：{{last_activity}}"
+interrupted_notice_hint = "  续跑：bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 可恢复完整上下文继续执行。"
+interrupted_unbound = "未绑定"
 
 [handoff]
 reply_prefix = "🫧 泡泡："

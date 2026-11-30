@@ -2363,8 +2363,12 @@ export function createAdminRouter(options: {
     }
 
     let items = [...byId.values()].sort((a, b) => {
-      const aRun = a['status'] === 'running' ? 1 : 0
-      const bRun = b['status'] === 'running' ? 1 : 0
+      // Running bubbles first, then bubbles a restart left interrupted; both
+      // need the operator's attention before ordinary finished history.
+      const rank = (status: unknown): number =>
+        status === 'running' ? 2 : status === 'interrupted' ? 1 : 0
+      const aRun = rank(a['status'])
+      const bRun = rank(b['status'])
       if (bRun !== aRun) return bRun - aRun
       return String(b['created_at'] ?? '').localeCompare(String(a['created_at'] ?? ''))
     })
