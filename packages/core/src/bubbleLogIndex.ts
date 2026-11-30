@@ -14,7 +14,16 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import { type Bubble, type BubbleTokenUsage, emptyBubbleTokenUsage } from './bubble.js'
+import {
+  type Bubble,
+  type BubbleArtifact,
+  type BubbleContextMode,
+  type BubbleTokenUsage,
+  emptyBubbleTokenUsage,
+  normalizeBubbleArtifacts,
+  normalizeBubbleContextFiles,
+  normalizeBubbleOutputSchema,
+} from './bubble.js'
 
 export const BUBBLE_INDEX_FILENAME = 'bubble_index.json'
 export const BUBBLE_INDEX_VERSION = 3
@@ -39,6 +48,10 @@ export interface CompletedBubbleSummary {
   handoff_transparency: boolean
   resume_count: number
   palaces: string[]
+  context_mode: BubbleContextMode
+  context_files: string[]
+  output_schema: Record<string, unknown> | null
+  artifacts: BubbleArtifact[]
   created_at: string
   finished_at: string
   elapsed_seconds: number
@@ -71,8 +84,21 @@ function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
 
 function normalizeCompletedBubbleSummary(record: Record<string, unknown>): CompletedBubbleSummary {
   const activity = normalizeActivity(record['activity'])
+  const freshStart = record['fresh_start'] === true
+  const rawMode = typeof record['context_mode'] === 'string' ? record['context_mode'] : ''
+  const contextMode: BubbleContextMode =
+    rawMode === 'full' || rawMode === 'participant' || rawMode === 'fresh'
+      ? rawMode
+      : freshStart
+        ? 'fresh'
+        : 'full'
   return {
     ...(record as unknown as CompletedBubbleSummary),
+    palaces: Array.isArray(record['palaces']) ? record['palaces'].map((v) => String(v)) : [],
+    context_mode: contextMode,
+    context_files: normalizeBubbleContextFiles(record['context_files']),
+    output_schema: normalizeBubbleOutputSchema(record['output_schema']),
+    artifacts: normalizeBubbleArtifacts(record['artifacts']),
     token_usage: normalizeTokenUsage(record['token_usage']),
     activity,
     last_activity: normalizeActivity(record['last_activity'], activity),
@@ -98,6 +124,10 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
     fresh_start: bubble.fresh_start,
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
     palaces: bubble.palaces,
     created_at: bubble.created_at.toISOString(),
     finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
@@ -121,6 +151,10 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
     last_activity: bubble.last_activity,
@@ -155,6 +189,10 @@ export function buildCompletedBubbleSummary(
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
     palaces: [...bubble.palaces],
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
     created_at: bubble.created_at.toISOString(),
     finished_at: finishedAt.toISOString(),
     elapsed_seconds: Math.max(0, (finishedAt.getTime() - bubble.created_at.getTime()) / 1000),
@@ -363,6 +401,13 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
   const bubbleId = String(meta['id'] ?? stem)
   const mode = stem.startsWith(`${bubbleId}_`) ? stem.slice(bubbleId.length + 1) : ''
   const activity = normalizeActivity(meta['activity'])
+  const rawMode = typeof meta['context_mode'] === 'string' ? meta['context_mode'] : ''
+  const contextMode: BubbleContextMode =
+    rawMode === 'full' || rawMode === 'participant' || rawMode === 'fresh'
+      ? rawMode
+      : meta['fresh_start'] === true
+        ? 'fresh'
+        : 'full'
   return {
     id: bubbleId,
     log_id: stem,
@@ -378,6 +423,10 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     handoff_transparency: Boolean(meta['handoff_transparency']),
     resume_count: Number(meta['resume_count'] ?? 0) || 0,
     palaces: Array.isArray(meta['palaces']) ? meta['palaces'].map((v) => String(v)) : [],
+    context_mode: contextMode,
+    context_files: normalizeBubbleContextFiles(meta['context_files']),
+    output_schema: normalizeBubbleOutputSchema(meta['output_schema']),
+    artifacts: normalizeBubbleArtifacts(meta['artifacts']),
     created_at: String((first ?? meta)['ts'] ?? ''),
     finished_at: String(meta['ts'] ?? ''),
     elapsed_seconds: Number(meta['elapsed_seconds'] ?? 0) || 0,

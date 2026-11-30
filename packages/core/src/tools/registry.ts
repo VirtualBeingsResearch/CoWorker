@@ -69,6 +69,12 @@ export interface Tool {
   readonly definition: ToolDefinition
   readonly visionModelOnly?: boolean
   readonly textModelOnly?: boolean
+  /**
+   * Marks a purely read-only tool with no shared write side effects. A bubble
+   * may run contiguous safe calls from one batch concurrently; results are
+   * still logged and appended in the original call order.
+   */
+  readonly concurrencySafe?: boolean
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
   /**
    * Told which calls the agent loop will execute in the current batch, before
@@ -140,6 +146,11 @@ export class ToolRegistry {
 
   get(name: string): Tool | undefined {
     return this.tools.get(name)
+  }
+
+  /** Whether this view refuses to execute `name` at runtime. */
+  isIntercepted(name: string): boolean {
+    return this.intercepts.has(name)
   }
 
   /**

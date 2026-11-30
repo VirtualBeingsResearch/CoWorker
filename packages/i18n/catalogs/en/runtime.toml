@@ -507,6 +507,40 @@ merge_error = "Error: {{error}}"
 merge_result = '''Conclusion:
 {{result}}'''
 merge_no_result = "(no conclusion)"
+merge_artifacts = "Artifacts ({{count}}):"
+merge_artifact_item = "- {{path}}{{kind}}{{description}}"
+merge_artifact_kind = " [{{kind}}]"
+merge_artifact_description = " — {{description}}"
+output_schema_guidance = '''OUTPUT CONTRACT
+- The final bubble_done(result=...) must contain valid JSON matching this JSON Schema:
+{{schema}}
+- Return the JSON value itself, without prose or a fenced code block. Invalid JSON or a schema mismatch returns a validation error and allows one correction.'''
+output_schema_error_type = "{{path}}: expected {{expected}}, got {{actual}}"
+output_schema_error_required = "{{path}}: required field '{{key}}' is missing"
+output_schema_error_enum = "{{path}}: value must be one of {{values}}"
+output_schema_error_additional_property = "{{path}}: property '{{key}}' is not allowed"
+output_schema_error_min_length = "{{path}}: shorter than the minimum length {{limit}}"
+output_schema_error_max_length = "{{path}}: longer than the maximum length {{limit}}"
+output_schema_error_minimum = "{{path}}: less than the minimum {{limit}}"
+output_schema_error_maximum = "{{path}}: greater than the maximum {{limit}}"
+output_schema_error_min_items = "{{path}}: fewer than {{limit}} items"
+output_schema_error_max_items = "{{path}}: more than {{limit}} items"
+output_schema_error_pattern = "{{path}}: does not match pattern {{pattern}}"
+output_schema_error_unknown = "{{path}}: violates the output schema"
+output_schema_parse_error = "The result is not valid JSON: {{error}}"
+output_schema_failure_details = '''Validation errors:
+{{errors}}
+
+Schema:
+{{schema}}'''
+output_schema_retry = '''[output schema] The final result was rejected (correction attempt {{attempt}} of {{max_attempts}}).
+{{details}}
+
+Call bubble_done(result=...) again with corrected JSON.'''
+output_schema_failed = '''[output schema] The final result still does not satisfy the output schema; the bubble ends with status=error.
+{{details}}'''
+output_schema_no_retry_cycle = '''[output schema] The final result does not satisfy the output schema and no cycle is left for correction (the hard cycle cap was reached); the bubble ends with status=error.
+{{details}}'''
 interrupted_notice_header = "[system] {{count}} bubble(s) were still running when the process restarted and are now marked interrupted:"
 interrupted_notice_item = "- {{id}} | goal: {{goal}} | cycles: {{cycles}}/{{max_cycles}} | bound to: {{participant}} | last activity: {{last_activity}}"
 interrupted_notice_hint = "  resume: bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores the full context and continues."

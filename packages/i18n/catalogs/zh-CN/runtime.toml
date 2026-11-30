@@ -507,6 +507,40 @@ merge_error = "错误信息：{{error}}"
 merge_result = '''结论：
 {{result}}'''
 merge_no_result = "（无结论）"
+merge_artifacts = "交付物（{{count}} 个）："
+merge_artifact_item = "- {{path}}{{kind}}{{description}}"
+merge_artifact_kind = " [{{kind}}]"
+merge_artifact_description = " —— {{description}}"
+output_schema_guidance = '''【输出契约】
+- 最终 bubble_done(result=...) 必须输出满足以下 JSON Schema 的合法 JSON：
+{{schema}}
+- 直接返回 JSON 值本身，不要附加散文或代码围栏。JSON 解析失败或不符合 Schema 时会返回校验错误，并允许修正一次。'''
+output_schema_error_type = "{{path}}：期望 {{expected}}，实际为 {{actual}}"
+output_schema_error_required = "{{path}}：缺少必填字段 '{{key}}'"
+output_schema_error_enum = "{{path}}：取值必须是 {{values}} 之一"
+output_schema_error_additional_property = "{{path}}：不允许字段 '{{key}}'"
+output_schema_error_min_length = "{{path}}：长度小于最小值 {{limit}}"
+output_schema_error_max_length = "{{path}}：长度大于最大值 {{limit}}"
+output_schema_error_minimum = "{{path}}：小于最小值 {{limit}}"
+output_schema_error_maximum = "{{path}}：大于最大值 {{limit}}"
+output_schema_error_min_items = "{{path}}：元素少于 {{limit}} 个"
+output_schema_error_max_items = "{{path}}：元素多于 {{limit}} 个"
+output_schema_error_pattern = "{{path}}：不匹配模式 {{pattern}}"
+output_schema_error_unknown = "{{path}}：不符合输出 Schema"
+output_schema_parse_error = "result 不是合法 JSON：{{error}}"
+output_schema_failure_details = '''校验错误：
+{{errors}}
+
+Schema：
+{{schema}}'''
+output_schema_retry = '''[输出 Schema] 最终结果未通过校验（第 {{attempt}} 次修正，共 {{max_attempts}} 次机会）。
+{{details}}
+
+请修正 JSON 后再次调用 bubble_done(result=...)。'''
+output_schema_failed = '''[输出 Schema] 最终结果仍未满足输出 Schema，泡泡以 status=error 结束。
+{{details}}'''
+output_schema_no_retry_cycle = '''[输出 Schema] 最终结果不满足输出 Schema，且已达到轮次硬上限、没有剩余轮次可用于修正；泡泡以 status=error 结束。
+{{details}}'''
 interrupted_notice_header = "[系统] 进程重启前有 {{count}} 个泡泡仍在运行，现已标记为 interrupted："
 interrupted_notice_item = "- {{id}} | 目标：{{goal}} | 轮次：{{cycles}}/{{max_cycles}} | 绑定对象：{{participant}} | 最后活动：{{last_activity}}"
 interrupted_notice_hint = "  续跑：bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 可恢复完整上下文继续执行。"

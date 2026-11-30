@@ -84,7 +84,7 @@ function canonicalPath(fullPath: string): { path: string; existed: boolean } {
  * can escape, and a lowercase drive letter on Windows is not mistaken for an
  * escape.
  */
-class RootResolver {
+export class RootResolver {
   private readonly roots: string[]
   private readonly knownRoots = new Map<string, string>()
 
@@ -249,6 +249,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const readFileTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'read_file',
       description: 'Read UTF-8 text content from a file inside the workspace.',
@@ -351,6 +352,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const listDirTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'list_directory',
       description: 'List entries in a directory inside the workspace.',
@@ -412,6 +414,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const findFilesTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'find_files',
       description: 'Find files by filename glob pattern inside the workspace.',
@@ -476,6 +479,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const grepFilesTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'grep_files',
       description: 'Search text lines matching a regex pattern across files inside the workspace.',

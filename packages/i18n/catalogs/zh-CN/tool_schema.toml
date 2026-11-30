@@ -21,7 +21,8 @@ bubble_cancel = "取消指定泡泡。"
 bubble_list = "列出当前泡泡及其状态。"
 bubble_wait = "事件驱动地等待一个或多个泡泡结束，而不是反复轮询。mode=all 等待全部进入终态；mode=any 在至少一个进入终态时返回。超时会返回仍在运行的泡泡及其状态、轮次、耗时和 token 用量。"
 bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时；之后自动恢复运行。"
-bubble_done = "提交当前泡泡的阶段或最终结论。"
+bubble_done = "提交当前泡泡的阶段或最终结论，最终提交可附带交付物。"
+bubble_inspect = "分页读取泡泡的完整交互轨迹：入站消息、思考与工具调用、工具结果、记忆压缩和元信息。"
 execute_code = "在隔离子进程中执行代码，可同步等待或后台运行。"
 get_code_result = "读取后台代码作业的状态与输出。"
 kill_code_job = "终止后台代码作业。"
@@ -102,7 +103,10 @@ full_resolution = "是否使用原始分辨率而不缩放，默认 false。"
 goal = "新泡泡的具体目标；新建时必填，续跑时可作为续跑指令。"
 bubble_id = "要续跑的泡泡 ID（已完成、超时、出错或进程重启中断）；提供后不会新建泡泡。"
 max_cycles = "新建时的最大轮次或续跑时的额外轮次；范围 1-50，累计不超过 50，默认 10。"
-fresh_start = "是否仅保留 pinned context、以干净上下文开始，默认 false。"
+fresh_start = "是否仅保留 pinned context、以干净上下文开始，默认 false；等价于 context_mode=fresh。"
+context_mode = "上下文装配方式：full 继承主线完整上下文并复用前缀缓存（默认）；participant 仅保留与绑定对象相关的消息切片；fresh 仅保留 pinned 并隐藏被拦截工具。未传时由 fresh_start 决定。"
+context_files = "启动时注入为 system 上下文的工作区文件路径；超长文件会截断并提示用 read_file 读取。"
+output_schema = "可选 JSON Schema 对象，用于约束最终 bubble_done(result=...)；result 必须解析为满足该 Schema 的 JSON，并有一次修正机会。"
 palaces = "要挂载的记忆宫殿名称列表（见 [PALACES]）；可挂多个，留空则不挂载。"
 participant_id = "该任务服务的对象 ID；绑定后，后续无歧义消息可直接转交给泡泡，泡泡只能回复该对象。"
 conversation_id = "可选会话 ID；与 participant_id 一同绑定时，将转交并限制在该会话内。"
@@ -127,6 +131,11 @@ timeout_seconds = "最长等待秒数，默认 300，上限 3600；存在 wall-c
 [tool_schema.parameter.bubble_check]
 bubble_id = "泡泡 ID。"
 
+[tool_schema.parameter.bubble_inspect]
+bubble_id = "泡泡 ID。"
+offset = "0-based 事件索引，默认 0。"
+limit = "单页最多返回的事件数，默认 20，上限 100。"
+
 [tool_schema.parameter.bubble_send]
 target = "目标泡泡 ID，或 main 表示主线程。"
 message = "要发送的消息内容。"
@@ -137,6 +146,11 @@ bubble_id = "泡泡 ID。"
 [tool_schema.parameter.bubble_done]
 result = "本次结论；checkpoint=true 时为阶段结论，否则为最终完整结论。"
 checkpoint = "是否提交阶段检查点并继续；false（默认）表示提交最终结论并结束。"
+
+[tool_schema.parameter.bubble_done.artifacts.item]
+path = "交付物路径。"
+kind = "可选的交付物类型，例如 file、directory 或 url。"
+description = "可选的交付物简短说明。"
 
 [tool_schema.parameter.execute_code]
 code = "要执行的代码。"

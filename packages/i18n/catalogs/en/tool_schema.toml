@@ -21,7 +21,8 @@ bubble_cancel = "Cancel a bubble."
 bubble_list = "List current bubbles and their states."
 bubble_wait = "Wait for bubbles to finish without polling. mode=all waits for every bubble to reach a terminal state; mode=any returns when at least one does. A timeout reports the still-running bubbles with their status, cycles, elapsed time, and token usage."
 bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message or bubble_send) or the wait times out. It resumes automatically afterwards."
-bubble_done = "Submit an interim or final conclusion from the current bubble."
+bubble_done = "Submit an interim or final conclusion from the current bubble, optionally with artifacts."
+bubble_inspect = "Page through a bubble's full interaction trace: inbound messages, thinking and tool calls, tool results, memory compression, and metadata."
 execute_code = "Run code in an isolated subprocess, either synchronously or in the background."
 get_code_result = "Read the state and output of a background code job."
 kill_code_job = "Terminate a background code job."
@@ -102,7 +103,10 @@ full_resolution = "Whether to preserve original resolution without scaling; defa
 goal = "Specific goal for a new bubble; required when creating one and optional as a resume instruction."
 bubble_id = "ID of a done, timed-out, errored, or restart-interrupted bubble to resume; providing it resumes instead of creating a bubble."
 max_cycles = "Maximum cycles for a new bubble or extra resume cycles; range 1-50, cumulative maximum 50, default 10."
-fresh_start = "Whether to start with only pinned context and no conversation history; defaults to false."
+fresh_start = "Whether to start with only pinned context and no conversation history; defaults to false and is equivalent to context_mode=fresh."
+context_mode = "How to assemble the initial context: full inherits the main-line context and reuses its prefix cache (default); participant keeps only slices related to the bound participant; fresh keeps only pinned items and hides intercepted tools. When omitted, fresh_start decides."
+context_files = "Workspace file paths to inject as system context at startup; long files are truncated with a read_file hint."
+output_schema = "Optional JSON Schema object for the final bubble_done(result=...); the result must parse as JSON that satisfies it, with one correction opportunity."
 palaces = "Memory-palace names to attach (see [PALACES]); multiple are allowed, and an empty list attaches none."
 participant_id = "Participant this task serves; once bound, unambiguous messages can route to the bubble and it may reply only to that participant."
 conversation_id = "Optional conversation ID; with participant_id, routing and replies are restricted to that conversation."
@@ -127,6 +131,11 @@ timeout_seconds = "Longest wait in seconds; defaults to 300 and is capped at 360
 [tool_schema.parameter.bubble_check]
 bubble_id = "Bubble ID."
 
+[tool_schema.parameter.bubble_inspect]
+bubble_id = "Bubble ID."
+offset = "Zero-based event index to start from; defaults to 0."
+limit = "Maximum events in this page; defaults to 20 and is capped at 100."
+
 [tool_schema.parameter.bubble_send]
 target = "Target bubble ID, or main for the main thread."
 message = "Message content to send."
@@ -137,6 +146,11 @@ bubble_id = "Bubble ID."
 [tool_schema.parameter.bubble_done]
 result = "Conclusion for this call; interim when checkpoint=true, otherwise the complete final conclusion."
 checkpoint = "Whether to submit an interim checkpoint and continue; false (default) submits the final conclusion and ends the bubble."
+
+[tool_schema.parameter.bubble_done.artifacts.item]
+path = "Deliverable path."
+kind = "Optional deliverable kind, such as file, directory, or url."
+description = "Optional short description of the deliverable."
 
 [tool_schema.parameter.execute_code]
 code = "Code to execute."

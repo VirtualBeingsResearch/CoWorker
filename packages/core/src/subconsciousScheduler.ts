@@ -34,6 +34,7 @@ export function subconsciousExtraIntercepts(): Record<string, string> {
     bubble_cancel: tr('subconscious.intercept_bubbles'),
     bubble_list: tr('subconscious.intercept_bubbles'),
     bubble_check: tr('subconscious.intercept_bubbles'),
+    bubble_inspect: tr('subconscious.intercept_bubbles'),
     bubble_wait: tr('subconscious.intercept_bubbles'),
     write_file: tr('subconscious.intercept_write'),
     execute_code: tr('subconscious.intercept_code'),
@@ -466,6 +467,7 @@ export class SubconsciousScheduler {
     // A fresh-start mode has no parent prefix to cache, so its bubble can hide
     // the intercepted tools instead of only refusing them at execution time.
     bubble.fresh_start = mode.fresh_start
+    bubble.context_mode = mode.fresh_start ? 'fresh' : 'full'
     bubble.brain = this.brain.cloneForBubble({
       provider: this.brain.currentProvider,
       model: this.brain.currentModel,

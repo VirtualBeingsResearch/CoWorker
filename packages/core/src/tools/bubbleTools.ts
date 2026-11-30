@@ -1,11 +1,20 @@
+import { existsSync } from 'node:fs'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
 import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
-import type { Bubble, BubbleStore } from '../bubble.js'
+import {
+  type Bubble,
+  type BubbleContextMode,
+  type BubbleStore,
+  isPlainSchemaObject,
+} from '../bubble.js'
 import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleHandoff.js'
 import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
+import { readBubbleLog } from '../bubbleLogIndex.js'
 import {
   BubbleMiniLoop,
   bubbleShortTermOptionsFrom,
@@ -15,6 +24,7 @@ import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
 import type { UsageStatsStore } from '../usageStats.js'
+import { RootResolver } from './builtin.js'
 import type { BrowserSessionStore } from './browserTools.js'
 import type { Tool, ToolRegistry } from './registry.js'
 
@@ -23,6 +33,13 @@ const BUBBLE_WAIT_MAX_SECONDS = 600
 const BUBBLE_SPAWN_WAIT_DEFAULT_SECONDS = 60
 const BUBBLE_SPAWN_WAIT_MAX_SECONDS = 600
 const BUBBLE_WAIT_PREVIEW_CHARS = 300
+/** Character budget of one `context_files` entry injected into a bubble. */
+export const BUBBLE_CONTEXT_FILE_CHAR_LIMIT = 12_000
+/** Default and maximum page size of `bubble_inspect`. */
+const BUBBLE_INSPECT_DEFAULT_LIMIT = 20
+const BUBBLE_INSPECT_MAX_LIMIT = 100
+/** Per-event preview of `bubble_inspect`; comfortably beyond the 500-char check preview. */
+export const BUBBLE_INSPECT_PREVIEW_CHARS = 2_000
 
 type BubbleWaitMode = 'all' | 'any'
 type BubbleWaitOutcome = 'completed' | 'timeout' | 'aborted'
@@ -213,6 +230,350 @@ function parseThinkingEffort(value: unknown): string | null {
     )
   }
   return normalized
+}
+
+interface ResolvedContextMode {
+  contextMode: BubbleContextMode
+  freshStart: boolean
+}
+
+/**
+ * Resolves `context_mode` with backward compatibility for `fresh_start`.
+ * `fresh_start=true` means `fresh` only when `context_mode` is omitted; an
+ * explicit mode that contradicts an explicit boolean is rejected.
+ */
+function parseContextMode(rawMode: unknown, rawFreshStart: unknown): ResolvedContextMode {
+  const explicitFresh = typeof rawFreshStart === 'boolean'
+  const legacyFresh = Boolean(rawFreshStart)
+  if (rawMode === undefined || rawMode === null) {
+    return { contextMode: legacyFresh ? 'fresh' : 'full', freshStart: legacyFresh }
+  }
+  const mode = typeof rawMode === 'string' ? rawMode.trim() : ''
+  if (mode !== 'full' && mode !== 'participant' && mode !== 'fresh') {
+    throw new Error(
+      tr('tool_result.bubble.context_mode_invalid', {
+        value: String(rawMode),
+        modes: 'full, participant, fresh',
+      }),
+    )
+  }
+  if (explicitFresh && Boolean(rawFreshStart) !== (mode === 'fresh')) {
+    throw new Error(
+      tr('tool_result.bubble.context_mode_conflict', {
+        mode,
+        fresh_start: String(Boolean(rawFreshStart)),
+      }),
+    )
+  }
+  return { contextMode: mode, freshStart: mode === 'fresh' }
+}
+
+function parseOutputSchema(raw: unknown): Record<string, unknown> | null {
+  if (raw === undefined || raw === null) return null
+  if (!isPlainSchemaObject(raw)) {
+    throw new Error(tr('tool_result.bubble.output_schema_invalid'))
+  }
+  return raw
+}
+
+function wireMessageText(message: WireMessage): string {
+  if (typeof message.content === 'string') return message.content
+  return message.content
+    .map((block) => (typeof block['text'] === 'string' ? block['text'] : ''))
+    .join('\n')
+}
+
+/**
+ * Whether a user message was produced for this participant (and optional
+ * conversation). The main line embeds the stable IDs in the formatted inbound
+ * text, because `WireMessage` itself has no participant field.
+ */
+function relatedToParticipant(
+  message: WireMessage,
+  participantId: string,
+  conversationId: string,
+): boolean {
+  if (message.role !== 'user') return false
+  const text = wireMessageText(message)
+  if (!text.includes(`[${participantId}]`)) {
+    // Older or hand-built histories may identify the source by field instead
+    // of the formatted inbound text.
+    if (message.source !== participantId && message.person_id !== participantId) return false
+    return !conversationId || text.includes(`[conversation:${conversationId}]`)
+  }
+  return !conversationId || text.includes(`[conversation:${conversationId}]`)
+}
+
+/**
+ * Drops tool results without a matching assistant call and strips tool_calls
+ * from an assistant turn whose results are missing, leaving no dangling chain.
+ */
+function sanitizeParticipantToolChains(messages: WireMessage[]): WireMessage[] {
+  const out: WireMessage[] = []
+  const pendingToolIds = new Set<string>()
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!
+    if (message.role === 'assistant' && message.tool_calls && message.tool_calls.length > 0) {
+      const expected = message.tool_calls
+        .map((call) => String(call['id'] ?? ''))
+        .filter((id): id is string => Boolean(id))
+      const available = new Set<string>()
+      for (let next = index + 1; next < messages.length; next += 1) {
+        const candidate = messages[next]!
+        if (candidate.role === 'user' || candidate.role === 'system') break
+        if (candidate.role === 'tool' && candidate.tool_call_id) {
+          available.add(candidate.tool_call_id)
+        }
+      }
+      const complete = expected.length > 0 && expected.every((id) => available.has(id))
+      if (complete) {
+        out.push(message)
+        for (const id of expected) pendingToolIds.add(id)
+      } else if (wireMessageText(message).trim() || message.reasoning_content) {
+        // Keep the assistant's prose, but without a call whose results are absent.
+        const { tool_calls: _unpaired, ...rest } = message
+        out.push(rest)
+      }
+      continue
+    }
+    if (message.role === 'tool') {
+      if (message.tool_call_id && pendingToolIds.has(message.tool_call_id)) {
+        out.push(message)
+        pendingToolIds.delete(message.tool_call_id)
+      }
+      continue
+    }
+    out.push(message)
+  }
+  return out
+}
+
+/**
+ * Participant-mode context: keep whole turns begun by a matching inbound
+ * message, then repair tool chains so the model never sees an orphan result.
+ */
+function selectParticipantContext(
+  messages: readonly WireMessage[],
+  participantId: string,
+  conversationId: string,
+): WireMessage[] {
+  const selected: WireMessage[] = []
+  let includeTurn = false
+  for (const message of messages) {
+    if (message.role === 'user') {
+      includeTurn = relatedToParticipant(message, participantId, conversationId)
+      if (includeTurn) selected.push(message)
+      continue
+    }
+    if (includeTurn) selected.push(message)
+  }
+  return sanitizeParticipantToolChains(selected)
+}
+
+function summarizeContextMode(mode: BubbleContextMode): string {
+  return mode === 'fresh' ? 'fresh' : mode === 'participant' ? 'participant' : 'full'
+}
+
+interface LoadedContextFile {
+  path: string
+  content: string
+  truncated: boolean
+}
+
+/** Reads and bounds `context_files`, reusing the file tools' workspace jail. */
+async function loadContextFiles(
+  raw: unknown,
+  workspaceRoot: string | undefined,
+): Promise<LoadedContextFile[]> {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) {
+    throw new Error(tr('tool_result.bubble.context_files_invalid'))
+  }
+  if (raw.length === 0) return []
+  const resolver = new RootResolver([workspaceRoot || process.cwd()])
+  const loaded: LoadedContextFile[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new Error(tr('tool_result.bubble.context_files_invalid'))
+    }
+    const requested = item.trim()
+    if (seen.has(requested)) continue
+    seen.add(requested)
+    // RootResolver throws the localized path_outside error for escapes.
+    const full = resolver.resolve(requested)
+    let text: string
+    try {
+      text = await fs.readFile(full, 'utf8')
+    } catch (err) {
+      throw new Error(
+        tr('tool_result.bubble.context_file_read_error', {
+          path: requested,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        { cause: err },
+      )
+    }
+    const truncated = text.length > BUBBLE_CONTEXT_FILE_CHAR_LIMIT
+    loaded.push({
+      path: requested,
+      content: truncated ? text.slice(0, BUBBLE_CONTEXT_FILE_CHAR_LIMIT) : text,
+      truncated,
+    })
+  }
+  return loaded
+}
+
+function contextFileMessage(file: LoadedContextFile): string {
+  const body = tr('tool_result.bubble.context_file', {
+    path: file.path,
+    content: file.content,
+  })
+  return file.truncated
+    ? `${body}\n\n${tr('tool_result.bubble.context_file_truncated', {
+        path: file.path,
+        limit: BUBBLE_CONTEXT_FILE_CHAR_LIMIT,
+      })}`
+    : body
+}
+
+function inspectPreview(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= BUBBLE_INSPECT_PREVIEW_CHARS) return trimmed
+  return `${trimmed.slice(0, BUBBLE_INSPECT_PREVIEW_CHARS)}...`
+}
+
+function inspectToolCallNames(value: unknown): string {
+  if (!Array.isArray(value)) return ''
+  return value
+    .map((call) => {
+      if (!call || typeof call !== 'object' || Array.isArray(call)) return ''
+      const rec = call as Record<string, unknown>
+      const name = typeof rec['name'] === 'string' ? rec['name'] : ''
+      const args = rec['arguments']
+      const argText = args && typeof args === 'object' ? JSON.stringify(args) : String(args ?? '')
+      return `${name}(${argText})`
+    })
+    .filter(Boolean)
+    .join(', ')
+}
+
+/** One readable line group for a logged event. */
+function describeInspectEvent(entry: Record<string, unknown>): { kind: string; detail: string } {
+  if (entry['__meta__']) {
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_meta'),
+      detail: tr('tool_result.bubble.inspect_meta', {
+        status: String(entry['status'] ?? ''),
+        cycles: String(entry['cycles_used'] ?? 0),
+        goal: String(entry['goal'] ?? ''),
+      }),
+    }
+  }
+  const type = String(entry['type'] ?? '')
+  if (type === 'message_in') {
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_inbound'),
+      detail: tr('tool_result.bubble.inspect_inbound', {
+        participant: String(entry['participant_id'] ?? ''),
+        source: String(entry['source'] ?? ''),
+        content: inspectPreview(String(entry['content'] ?? '')),
+      }),
+    }
+  }
+  if (type === 'llm_response') {
+    const reasoning = String(entry['reasoning_content'] ?? '').trim()
+    const content = String(entry['content'] ?? '').trim()
+    const calls = inspectToolCallNames(entry['tool_calls'])
+    const parts: string[] = []
+    if (reasoning) {
+      parts.push(tr('tool_result.bubble.inspect_reasoning', { content: inspectPreview(reasoning) }))
+    }
+    if (content) {
+      parts.push(tr('tool_result.bubble.inspect_content', { content: inspectPreview(content) }))
+    }
+    if (calls) {
+      parts.push(tr('tool_result.bubble.inspect_tool_calls', { calls: inspectPreview(calls) }))
+    }
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_thinking'),
+      detail: parts.join('\n') || tr('tool_result.bubble.inspect_no_detail'),
+    }
+  }
+  if (type === 'tool_call') {
+    const args = entry['arguments']
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_thinking'),
+      detail: tr('tool_result.bubble.inspect_tool_call', {
+        name: String(entry['name'] ?? ''),
+        arguments: inspectPreview(args && typeof args === 'object' ? JSON.stringify(args) : ''),
+      }),
+    }
+  }
+  if (type === 'tool_result') {
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_tool_result'),
+      detail: tr('tool_result.bubble.inspect_tool_result', {
+        name: String(entry['name'] ?? ''),
+        error: entry['is_error'] === true ? tr('tool_result.bubble.inspect_tool_error') : '',
+        content: inspectPreview(String(entry['content'] ?? '')),
+      }),
+    }
+  }
+  if (type === 'memory_compression') {
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_compression'),
+      detail: tr('tool_result.bubble.inspect_compression', {
+        trigger: String(entry['trigger'] ?? ''),
+        messages: String(entry['messages_compressed'] ?? 0),
+        storage: String(entry['storage'] ?? ''),
+      }),
+    }
+  }
+  if (type === 'palace_injection') {
+    return {
+      kind: tr('tool_result.bubble.inspect_kind_meta'),
+      detail: tr('tool_result.bubble.inspect_palace', {
+        palaces: Array.isArray(entry['palaces'])
+          ? entry['palaces'].map((value) => String(value)).join(', ')
+          : '',
+      }),
+    }
+  }
+  return {
+    kind: tr('tool_result.bubble.inspect_kind_meta'),
+    detail: tr('tool_result.bubble.inspect_other', {
+      type,
+      content: inspectPreview(JSON.stringify(entry)),
+    }),
+  }
+}
+
+function memoryFallbackEvents(bubble: Bubble): Array<Record<string, unknown>> {
+  return bubble.inner_messages.map((message) => {
+    if (message.role === 'assistant') {
+      return {
+        type: 'llm_response',
+        content: wireMessageText(message),
+        reasoning_content: message.reasoning_content ?? null,
+        tool_calls: message.tool_calls ?? [],
+      }
+    }
+    if (message.role === 'tool') {
+      return {
+        type: 'tool_result',
+        content: wireMessageText(message),
+        name: '',
+        is_error: false,
+      }
+    }
+    return {
+      type: 'message_in',
+      participant_id: '',
+      source: message.source ?? '',
+      content: wireMessageText(message),
+    }
+  })
 }
 
 export interface BubbleToolsOptions {
@@ -434,7 +795,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     definition: {
       name: 'bubble_spawn',
       description:
-        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则续跑已完成、超时、出错或重启中断的泡泡，并恢复其完整上下文；默认继承短期记忆快照（fresh_start=true 则全新开始仅保留 pinned）。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id；可设置 wall-clock 超时、思考档位与累计输入 token 预算，并可用 wait=true 同步等待本次结果。',
+        '创建一个独立的「思考泡泡」并发执行子任务，有独立的 LLM 实例，可并行运行。若传入 bubble_id 则续跑已完成、超时、出错或重启中断的泡泡，并恢复其完整上下文；可选 context_mode 控制上下文装配（full 继承主线、participant 仅保留目标对象相关切片、fresh 仅保留 pinned），也可用 context_files 注入工作区文件。支持挂载 palaces（记忆宫殿）与绑定 participant_id/conversation_id；可设置 wall-clock 超时、思考档位、累计输入 token 预算与最终结果的 output_schema，并可用 wait=true 同步等待本次结果。',
       parameters: {
         type: 'object',
         properties: {
@@ -454,8 +815,26 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           },
           fresh_start: {
             type: 'boolean',
-            description: '全新开始：不继承当前对话历史，仅保留 pinned context，默认 false。',
+            description:
+              '兼容参数：全新开始，不继承当前对话历史，仅保留 pinned context，默认 false；等价于 context_mode=fresh。',
             default: false,
+          },
+          context_mode: {
+            type: 'string',
+            enum: ['full', 'participant', 'fresh'],
+            description:
+              '上下文装配方式：full 继承主线完整上下文（默认，优先复用前缀缓存）；participant 仅保留该对象相关切片；fresh 仅保留 pinned 并隐藏被拦截工具。未传时由 fresh_start 推导。',
+          },
+          context_files: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              '要注入泡泡上下文的文件路径列表（必须位于工作区内）；超长文件会截断并提示用 read_file 完整阅读。',
+          },
+          output_schema: {
+            type: 'object',
+            description:
+              '可选 JSON Schema 对象；声明后最终 bubble_done(result=...) 的 result 必须解析为满足该 Schema 的 JSON，首次不通过会返回校验明细并允许修正一次。',
           },
           palaces: {
             type: 'array',
@@ -525,6 +904,12 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         args['wait_timeout_seconds'],
         BUBBLE_SPAWN_WAIT_DEFAULT_SECONDS,
         BUBBLE_SPAWN_WAIT_MAX_SECONDS,
+      )
+      // Validate the mode on every call, including a resume that ignores it, so
+      // a typo cannot be silently accepted.
+      const { contextMode, freshStart } = parseContextMode(
+        args['context_mode'],
+        args['fresh_start'],
       )
 
       if (bubbleId) {
@@ -642,7 +1027,11 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       }
       const conversationId =
         typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
-      const freshStart = Boolean(args['fresh_start'])
+      if (contextMode === 'participant' && !resolvedParticipantId) {
+        throw new Error(tr('tool_result.bubble.participant_context_requires_id'))
+      }
+      const outputSchema = parseOutputSchema(args['output_schema'])
+      const contextFiles = await loadContextFiles(args['context_files'], workspaceRoot)
       const defaultThinking =
         typeof options.defaultThinking === 'function'
           ? options.defaultThinking()
@@ -698,13 +1087,29 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         }
       }
 
-      const forkedContext: WireMessage[] = freshStart
-        ? shortTerm.pinnedAsMessages()
-        : [...shortTerm.all()]
+      const pinnedContext = contextMode === 'full' ? [] : shortTerm.pinnedAsMessages()
+      const pinnedIds = new Set(
+        pinnedContext.map((message) => message.pin_id).filter((id): id is string => Boolean(id)),
+      )
+      const participantContext =
+        contextMode === 'participant'
+          ? selectParticipantContext(shortTerm.all(), resolvedParticipantId, conversationId).filter(
+              (message) => !message.pin_id || !pinnedIds.has(message.pin_id),
+            )
+          : []
+      const forkedContext: WireMessage[] =
+        contextMode === 'full'
+          ? [...shortTerm.all()]
+          : contextMode === 'fresh'
+            ? pinnedContext
+            : [...pinnedContext, ...participantContext]
 
       const created = store.create({
         goal,
         forkedContext,
+        contextMode,
+        contextFiles: contextFiles.map((file) => file.path),
+        outputSchema,
         maxCycles,
         provider: resolved.provider,
         model: resolved.model,
@@ -720,12 +1125,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       bubble.forked_tree = [...shortTerm.listTreeNodes()]
       bubble.pinned_items = shortTerm.listPinned().map((p) => ({ ...p }))
       bubble.fresh_start = freshStart
+      bubble.context_mode = contextMode
+      bubble.context_files = contextFiles.map((file) => file.path)
+      bubble.output_schema = outputSchema
       bubble.participant_id = resolvedParticipantId
       bubble.conversation_id = conversationId
       bubble.handoff_transparency = shouldUseHandoffTransparency(bubble.participant_id)
       bubble.palaces = resolvedPalaces.map((p) => p.name)
 
-      if (!freshStart) {
+      if (contextMode === 'full') {
         const primary = shortTerm.all()
         const last = primary.at(-1)
         if (last?.role === 'assistant' && last.tool_calls && last.tool_calls.length > 0) {
@@ -749,6 +1157,11 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
 
       if (resolvedPalaces.length > 0) {
         await injectPalaces(bubble, resolvedPalaces, goal)
+      }
+      // Appended after the forked prefix/palace blocks: a `full` bubble's
+      // leading messages stay byte-identical for prefix-cache reuse.
+      for (const file of contextFiles) {
+        bubble.forked_context.push({ role: 'system', content: contextFileMessage(file) })
       }
 
       bubble.brain = parentBrain.cloneForBubble({
@@ -783,12 +1196,21 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         toolResultFoldChars,
       })
 
-      const contextDesc = freshStart
-        ? tr('tool_result.bubble.fresh_context', { count: bubble.forked_context.length })
-        : tr('tool_result.bubble.forked_context', {
-            count: bubble.forked_context.length,
-            tokens: forkedTokens,
-          })
+      const contextDesc =
+        contextMode === 'fresh'
+          ? tr('tool_result.bubble.fresh_context', { count: bubble.forked_context.length })
+          : contextMode === 'participant'
+            ? tr('tool_result.bubble.participant_context', {
+                count: bubble.forked_context.length,
+                participant: bubble.participant_id,
+                conversation: bubble.conversation_id
+                  ? tr('tool_result.bubble.conversation', { conversation: bubble.conversation_id })
+                  : '',
+              })
+            : tr('tool_result.bubble.forked_context', {
+                count: bubble.forked_context.length,
+                tokens: forkedTokens,
+              })
       const palaceDesc =
         resolvedPalaces.length > 0
           ? tr('tool_result.bubble.mounted_palaces', {
@@ -831,6 +1253,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
   }
 
   const bubbleCheckTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'bubble_check',
       description: '查询泡泡的当前状态、进度和结论预览。',
@@ -869,6 +1292,18 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       }
       if (bubble.handoff_transparency) {
         lines.push(tr('tool_result.bubble.check_transparency'))
+      }
+      lines.push(
+        tr('tool_result.bubble.check_context_mode', {
+          mode: summarizeContextMode(bubble.context_mode),
+        }),
+      )
+      if (bubble.context_files.length > 0) {
+        lines.push(
+          tr('tool_result.bubble.check_context_files', {
+            files: bubble.context_files.join(', '),
+          }),
+        )
       }
       if (bubble.palaces.length > 0) {
         lines.push(tr('tool_result.bubble.check_palaces', { palaces: bubble.palaces.join(', ') }))
@@ -928,6 +1363,32 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         const last = bubble.partial_results.at(-1)!
         const preview = last.length > 300 ? `${last.slice(0, 300)}...` : last
         lines.push(tr('tool_result.bubble.check_latest_checkpoint', { result: preview }))
+      }
+      if (bubble.output_schema) {
+        const schema = JSON.stringify(bubble.output_schema)
+        lines.push(
+          tr('tool_result.bubble.check_output_schema', {
+            schema: schema.length > 500 ? `${schema.slice(0, 500)}...` : schema,
+          }),
+        )
+      }
+      if (bubble.artifacts.length > 0) {
+        lines.push(tr('tool_result.bubble.check_artifacts', { count: bubble.artifacts.length }))
+        for (const artifact of bubble.artifacts) {
+          lines.push(
+            tr('tool_result.bubble.check_artifact_item', {
+              path: artifact.path,
+              kind: artifact.kind
+                ? tr('tool_result.bubble.artifact_kind', { kind: artifact.kind })
+                : '',
+              description: artifact.description
+                ? tr('tool_result.bubble.artifact_description', {
+                    description: artifact.description,
+                  })
+                : '',
+            }),
+          )
+        }
       }
       if (bubble.result) {
         const preview =
@@ -1010,6 +1471,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
   }
 
   const bubbleListTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'bubble_list',
       description: '列出所有活跃泡泡的状态概览。',
@@ -1052,6 +1514,102 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           }),
         )
       }
+      return lines.join('\n')
+    },
+  }
+
+  const bubbleInspectTool: Tool = {
+    concurrencySafe: true,
+    definition: {
+      name: 'bubble_inspect',
+      description:
+        '分页读取一个泡泡的完整交互日志（入站消息、思考与工具调用、工具结果、记忆压缩、元信息），用于核查 bubble_check 预览之外的证据。',
+      parameters: {
+        type: 'object',
+        properties: {
+          bubble_id: { type: 'string', description: '泡泡 ID' },
+          offset: {
+            type: 'integer',
+            description: '0-based 事件索引，默认 0。',
+            default: 0,
+          },
+          limit: {
+            type: 'integer',
+            description: '本页最多返回的事件数，默认 20，上限 100。',
+            default: 20,
+          },
+        },
+        required: ['bubble_id'],
+      },
+    },
+    async execute(args) {
+      const rawId = typeof args['bubble_id'] === 'string' ? args['bubble_id'].trim() : ''
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(rawId)) {
+        throw new Error(tr('tool_result.bubble.inspect_invalid_id', { id: rawId }))
+      }
+      const rawOffset = args['offset']
+      const parsedOffset =
+        rawOffset === undefined || rawOffset === null || rawOffset === '' ? 0 : Number(rawOffset)
+      if (!Number.isInteger(parsedOffset) || parsedOffset < 0) {
+        throw new Error(
+          tr('tool_result.bubble.inspect_offset_invalid', { offset: String(rawOffset) }),
+        )
+      }
+      const rawLimit = args['limit']
+      const parsedLimit =
+        rawLimit === undefined || rawLimit === null || rawLimit === ''
+          ? BUBBLE_INSPECT_DEFAULT_LIMIT
+          : Number(rawLimit)
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+        throw new Error(tr('tool_result.bubble.inspect_limit_invalid', { limit: String(rawLimit) }))
+      }
+      const limit = Math.min(parsedLimit, BUBBLE_INSPECT_MAX_LIMIT)
+      const logPath = logsDir
+        ? path.join(logsDir, 'bubbles', `${rawId}.jsonl`)
+        : path.join('data', 'logs', 'bubbles', `${rawId}.jsonl`)
+      let events: Array<Record<string, unknown>> = []
+      if (logsDir && existsSync(logPath)) {
+        events = readBubbleLog(logPath)
+      }
+      if (events.length === 0) {
+        const bubble = store.get(rawId)
+        if (!bubble) {
+          throw new Error(tr('tool_result.bubble.missing', { id: rawId }))
+        }
+        events = memoryFallbackEvents(bubble)
+      }
+      const total = events.length
+      if (total === 0) return tr('tool_result.bubble.inspect_empty', { id: rawId })
+      if (parsedOffset >= total) {
+        return tr('tool_result.bubble.inspect_offset_out_of_range', {
+          offset: parsedOffset,
+          total,
+        })
+      }
+      const end = Math.min(total, parsedOffset + limit)
+      const lines: string[] = [tr('tool_result.bubble.inspect_header', { id: rawId, total })]
+      for (let index = parsedOffset; index < end; index += 1) {
+        const described = describeInspectEvent(events[index] ?? {})
+        lines.push(
+          tr('tool_result.bubble.inspect_event', {
+            index,
+            kind: described.kind,
+            detail: described.detail,
+          }),
+        )
+      }
+      lines.push(
+        tr('tool_result.bubble.inspect_page', {
+          start: parsedOffset,
+          end: end - 1,
+          total,
+        }),
+      )
+      lines.push(
+        end < total
+          ? tr('tool_result.bubble.inspect_next', { offset: end, limit })
+          : tr('tool_result.bubble.inspect_last'),
+      )
       return lines.join('\n')
     },
   }
@@ -1141,12 +1699,24 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     definition: {
       name: 'bubble_done',
       description:
-        '提交泡泡结论。checkpoint=false（默认）：提交最终结论并终止泡泡；checkpoint=true：打阶段检查点推送给主线后继续执行。',
+        '提交泡泡结论。checkpoint=false（默认）：提交最终结论并终止泡泡；checkpoint=true：打阶段检查点推送给主线后继续执行。最终提交可附带结构化交付物 artifacts，result 需满足创建时声明的 output_schema（如有）。',
       parameters: {
         type: 'object',
         properties: {
           result: { type: 'string', description: '本次结论' },
           checkpoint: { type: 'boolean', description: '是否打阶段检查点', default: false },
+          artifacts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                path: { type: 'string', description: '交付物路径' },
+                kind: { type: 'string', description: '交付物类型' },
+                description: { type: 'string', description: '交付物说明' },
+              },
+              required: ['path'],
+            },
+          },
         },
         required: ['result'],
       },
@@ -1162,6 +1732,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     bubbleSendTool,
     bubbleCancelTool,
     bubbleListTool,
+    bubbleInspectTool,
     bubbleWaitTool,
     bubbleWaitInputTool,
     bubbleDoneTool,

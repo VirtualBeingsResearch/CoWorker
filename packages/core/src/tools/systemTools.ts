@@ -414,6 +414,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
   const managePinnedContextTool = createPinnedContextTool(shortTerm)
 
   const getSkillTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'get_skill',
       description: '读取指定名称的 Skill 完整正文。',

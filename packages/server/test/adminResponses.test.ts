@@ -239,6 +239,29 @@ describe('admin response shapes and status codes', () => {
       expect(item['last_activity']).toBe('tool:read_file')
       expect(item['fresh_start']).toBe(false)
     })
+
+    it('exposes context assembly and structured artifacts on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.context_mode = 'participant'
+      running.context_files = ['notes.md']
+      running.output_schema = { type: 'object' }
+      running.artifacts = [
+        { path: 'reports/final.md', kind: 'report', description: 'final report' },
+      ]
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item['context_mode']).toBe('participant')
+      expect(item['context_files']).toEqual(['notes.md'])
+      expect(item['output_schema']).toEqual({ type: 'object' })
+      expect(item['artifacts']).toEqual([
+        { path: 'reports/final.md', kind: 'report', description: 'final report' },
+      ])
+    })
   })
 
   describe('relay and tunnel', () => {

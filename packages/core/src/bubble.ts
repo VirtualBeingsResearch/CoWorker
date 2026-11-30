@@ -32,6 +32,23 @@ const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
  */
 export type BubbleStopReason = '' | 'cycle_limit' | 'wall_clock' | 'max_input_tokens'
 
+/**
+ * How a bubble assembles its initial context:
+ * - `full`: the complete main-thread short-term memory, preserving its prefix cache.
+ * - `participant`: pinned items plus the message slices related to one participant.
+ * - `fresh`: pinned items only, with intercepted tools hidden from the schema.
+ */
+export type BubbleContextMode = 'full' | 'participant' | 'fresh'
+
+const BUBBLE_CONTEXT_MODES: ReadonlySet<string> = new Set(['full', 'participant', 'fresh'])
+
+/** One deliverable a bubble reports through `bubble_done(artifacts=[...])`. */
+export interface BubbleArtifact {
+  path: string
+  kind?: string
+  description?: string
+}
+
 /** Version of the on-disk bubble snapshot written by `BubbleStore.saveSnapshot`. */
 export const BUBBLE_SNAPSHOT_VERSION = 1
 
@@ -81,6 +98,10 @@ export interface BubbleSnapshotRecord {
   stop_reason: BubbleStopReason
   mode: string
   fresh_start: boolean
+  context_mode: BubbleContextMode
+  context_files: string[]
+  output_schema: Record<string, unknown> | null
+  artifacts: BubbleArtifact[]
   max_cycles: number
   initial_max_cycles: number
   cycles_used: number
@@ -146,6 +167,282 @@ function snapshotStopReason(value: unknown): BubbleStopReason {
 
 function snapshotStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item ?? '')) : []
+}
+
+function snapshotContextMode(value: unknown, freshStart: boolean): BubbleContextMode {
+  const mode = typeof value === 'string' ? value : ''
+  if (BUBBLE_CONTEXT_MODES.has(mode)) return mode as BubbleContextMode
+  return freshStart ? 'fresh' : 'full'
+}
+
+/** Keeps only well-formed artifact entries and trims their string fields. */
+export function normalizeBubbleArtifacts(value: unknown): BubbleArtifact[] {
+  if (!Array.isArray(value)) return []
+  const artifacts: BubbleArtifact[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const rec = raw as Record<string, unknown>
+    const artifactPath = typeof rec['path'] === 'string' ? rec['path'].trim() : ''
+    if (!artifactPath) continue
+    const kind = typeof rec['kind'] === 'string' ? rec['kind'].trim() : ''
+    const description = typeof rec['description'] === 'string' ? rec['description'].trim() : ''
+    artifacts.push({
+      path: artifactPath,
+      ...(kind ? { kind } : {}),
+      ...(description ? { description } : {}),
+    })
+  }
+  return artifacts
+}
+
+/** Paths recorded for `context_files`; duplicates and blank entries are dropped. */
+export function normalizeBubbleContextFiles(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const files: string[] = []
+  for (const raw of value) {
+    const file = typeof raw === 'string' ? raw.trim() : ''
+    if (file && !files.includes(file)) files.push(file)
+  }
+  return files
+}
+
+/** A JSON Schema must be a plain, non-array object. */
+export function isPlainSchemaObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Normalizes a persisted output schema, returning `null` for anything invalid. */
+export function normalizeBubbleOutputSchema(value: unknown): Record<string, unknown> | null {
+  return isPlainSchemaObject(value) ? value : null
+}
+
+/**
+ * One structural violation found by the lightweight JSON Schema validator.
+ * The message is localized by the caller, which keeps catalog text out of the
+ * pure validation layer.
+ */
+export interface BubbleSchemaError {
+  path: string
+  code:
+    | 'type'
+    | 'required'
+    | 'enum'
+    | 'additional_property'
+    | 'min_length'
+    | 'max_length'
+    | 'minimum'
+    | 'maximum'
+    | 'min_items'
+    | 'max_items'
+    | 'pattern'
+  expected?: string
+  actual?: string
+  limit?: number
+  value?: string
+}
+
+function jsonValueType(value: unknown): string {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'array'
+  if (typeof value === 'number' && Number.isInteger(value)) return 'integer'
+  return typeof value
+}
+
+function matchesSchemaType(value: unknown, type: string): boolean {
+  switch (type) {
+    case 'object':
+      return isPlainSchemaObject(value)
+    case 'array':
+      return Array.isArray(value)
+    case 'string':
+      return typeof value === 'string'
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value)
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value)
+    case 'boolean':
+      return typeof value === 'boolean'
+    case 'null':
+      return value === null
+    default:
+      return true
+  }
+}
+
+function deepEqualJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length && left.every((item, index) => deepEqualJson(item, right[index]))
+    )
+  }
+  if (isPlainSchemaObject(left) && isPlainSchemaObject(right)) {
+    const leftKeys = Object.keys(left)
+    const rightKeys = Object.keys(right)
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every((key) => key in right && deepEqualJson(left[key], right[key]))
+    )
+  }
+  return false
+}
+
+function schemaPath(base: string, key: string | number): string {
+  if (typeof key === 'number') return `${base}[${key}]`
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key)}]`
+}
+
+/**
+ * Validates a parsed JSON value against the JSON Schema subset bubbles use for
+ * structured delivery: `type`, `required`, `properties`, `items`, `enum`,
+ * `additionalProperties`, string/number/array limits, and nested combinations.
+ * Unsupported keywords are ignored rather than rejecting a valid result.
+ */
+export function validateBubbleJsonSchema(
+  schema: Record<string, unknown>,
+  value: unknown,
+  path = '$',
+): BubbleSchemaError[] {
+  const errors: BubbleSchemaError[] = []
+  validateSchemaNode(schema, value, path, errors)
+  return errors
+}
+
+function validateSchemaNode(
+  schema: unknown,
+  value: unknown,
+  path: string,
+  errors: BubbleSchemaError[],
+): void {
+  if (!isPlainSchemaObject(schema)) return
+
+  const rawType = schema['type']
+  const types = Array.isArray(rawType)
+    ? rawType.filter((item): item is string => typeof item === 'string')
+    : typeof rawType === 'string'
+      ? [rawType]
+      : []
+  if (types.length > 0 && !types.some((type) => matchesSchemaType(value, type))) {
+    errors.push({
+      path,
+      code: 'type',
+      expected: types.join(' | '),
+      actual: jsonValueType(value),
+    })
+    return
+  }
+
+  const enumValues = schema['enum']
+  if (
+    Array.isArray(enumValues) &&
+    !enumValues.some((candidate) => deepEqualJson(candidate, value))
+  ) {
+    errors.push({
+      path,
+      code: 'enum',
+      value: enumValues.map((candidate) => JSON.stringify(candidate)).join(', '),
+    })
+  }
+  if ('const' in schema && !deepEqualJson(schema['const'], value)) {
+    errors.push({
+      path,
+      code: 'enum',
+      value: JSON.stringify(schema['const']),
+    })
+  }
+
+  if (typeof value === 'string') {
+    const minLength = Number(schema['minLength'])
+    if (Number.isFinite(minLength) && value.length < minLength) {
+      errors.push({ path, code: 'min_length', limit: minLength })
+    }
+    const maxLength = Number(schema['maxLength'])
+    if (Number.isFinite(maxLength) && value.length > maxLength) {
+      errors.push({ path, code: 'max_length', limit: maxLength })
+    }
+    const pattern = schema['pattern']
+    if (typeof pattern === 'string' && pattern) {
+      try {
+        if (!new RegExp(pattern).test(value)) {
+          errors.push({ path, code: 'pattern', value: pattern })
+        }
+      } catch {
+        // An invalid pattern is a schema authoring error; ignore it.
+      }
+    }
+  }
+
+  if (typeof value === 'number') {
+    const minimum = Number(schema['minimum'])
+    if (Number.isFinite(minimum) && value < minimum) {
+      errors.push({ path, code: 'minimum', limit: minimum })
+    }
+    const maximum = Number(schema['maximum'])
+    if (Number.isFinite(maximum) && value > maximum) {
+      errors.push({ path, code: 'maximum', limit: maximum })
+    }
+  }
+
+  if (Array.isArray(value)) {
+    const minItems = Number(schema['minItems'])
+    if (Number.isFinite(minItems) && value.length < minItems) {
+      errors.push({ path, code: 'min_items', limit: minItems })
+    }
+    const maxItems = Number(schema['maxItems'])
+    if (Number.isFinite(maxItems) && value.length > maxItems) {
+      errors.push({ path, code: 'max_items', limit: maxItems })
+    }
+    const items = schema['items']
+    if (Array.isArray(items)) {
+      items.forEach((itemSchema, index) => {
+        if (index < value.length) {
+          validateSchemaNode(itemSchema, value[index], schemaPath(path, index), errors)
+        }
+      })
+    } else if (isPlainSchemaObject(items)) {
+      value.forEach((item, index) => {
+        validateSchemaNode(items, item, schemaPath(path, index), errors)
+      })
+    }
+  }
+
+  if (isPlainSchemaObject(value)) {
+    const required = schema['required']
+    if (Array.isArray(required)) {
+      for (const key of required) {
+        if (typeof key !== 'string') continue
+        if (!(key in value)) {
+          errors.push({
+            path: schemaPath(path, key),
+            code: 'required',
+            expected: key,
+          })
+        }
+      }
+    }
+    const properties = isPlainSchemaObject(schema['properties']) ? schema['properties'] : {}
+    const additional = schema['additionalProperties']
+    for (const [key, item] of Object.entries(value)) {
+      const propertySchema = properties[key]
+      if (propertySchema !== undefined) {
+        validateSchemaNode(propertySchema, item, schemaPath(path, key), errors)
+        continue
+      }
+      if (additional === false) {
+        errors.push({
+          path: schemaPath(path, key),
+          code: 'additional_property',
+          expected: key,
+        })
+        continue
+      }
+      if (isPlainSchemaObject(additional)) {
+        validateSchemaNode(additional, item, schemaPath(path, key), errors)
+      }
+    }
+  }
 }
 
 const WIRE_MESSAGE_ROLES: ReadonlySet<string> = new Set(['system', 'user', 'assistant', 'tool'])
@@ -220,6 +517,10 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     stop_reason: bubble.stop_reason,
     mode: bubble.mode,
     fresh_start: bubble.fresh_start,
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
     max_cycles: bubble.max_cycles,
     initial_max_cycles: bubble.initial_max_cycles,
     cycles_used: bubble.cycles_used,
@@ -262,10 +563,14 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   if (!BUBBLE_RUN_STATUSES.has(status)) return null
 
   const maxCycles = Math.max(1, snapshotInteger(rec['max_cycles'], 10))
+  const freshStart = snapshotBoolean(rec['fresh_start'], false)
   const bubble = new Bubble({
     id,
     goal: snapshotString(rec['goal']),
     forkedContext: snapshotMessages(rec['forked_context']),
+    contextMode: snapshotContextMode(rec['context_mode'], freshStart),
+    contextFiles: normalizeBubbleContextFiles(rec['context_files']),
+    outputSchema: normalizeBubbleOutputSchema(rec['output_schema']),
     maxCycles,
     provider: snapshotString(rec['provider']),
     model: snapshotString(rec['model']),
@@ -280,7 +585,8 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.stop_reason = snapshotStopReason(rec['stop_reason'])
   bubble.initial_max_cycles = Math.max(1, snapshotInteger(rec['initial_max_cycles'], maxCycles))
   bubble.cycles_used = snapshotInteger(rec['cycles_used'], 0)
-  bubble.fresh_start = snapshotBoolean(rec['fresh_start'], false)
+  bubble.fresh_start = freshStart
+  bubble.artifacts = normalizeBubbleArtifacts(rec['artifacts'])
   bubble.participant_id = snapshotString(rec['participant_id'])
   bubble.conversation_id = snapshotString(rec['conversation_id'])
   bubble.handoff_transparency = snapshotBoolean(rec['handoff_transparency'], false)
@@ -357,6 +663,14 @@ export class Bubble {
    * hides intercepted tools.
    */
   fresh_start = false
+  /** How the initial context was assembled; see `BubbleContextMode`. */
+  context_mode: BubbleContextMode = 'full'
+  /** Workspace-relative or absolute files injected as system context at creation. */
+  context_files: string[] = []
+  /** Optional JSON Schema the final `bubble_done(result=...)` must satisfy. */
+  output_schema: Record<string, unknown> | null = null
+  /** Deliverables reported by the final `bubble_done`. */
+  artifacts: BubbleArtifact[] = []
   token_usage: BubbleTokenUsage = emptyBubbleTokenUsage()
   /** What the bubble is doing right now; reset to `idle` when it ends. */
   activity: BubbleActivity = 'idle'
@@ -411,6 +725,9 @@ export class Bubble {
     id: string
     goal: string
     forkedContext?: WireMessage[]
+    contextMode?: BubbleContextMode
+    contextFiles?: string[]
+    outputSchema?: Record<string, unknown> | null
     maxCycles?: number
     provider?: string
     model?: string
@@ -424,6 +741,9 @@ export class Bubble {
     this.id = options.id
     this.goal = options.goal
     this.forked_context = [...(options.forkedContext ?? [])]
+    this.context_mode = options.contextMode ?? 'full'
+    this.context_files = normalizeBubbleContextFiles(options.contextFiles)
+    this.output_schema = normalizeBubbleOutputSchema(options.outputSchema)
     this.forked_tree = []
     this.max_cycles = Math.max(1, Math.trunc(options.maxCycles ?? 10))
     this.initial_max_cycles = this.max_cycles
@@ -669,6 +989,9 @@ export class BubbleStore {
   create(options: {
     goal: string
     forkedContext: WireMessage[]
+    contextMode?: BubbleContextMode
+    contextFiles?: string[]
+    outputSchema?: Record<string, unknown> | null
     maxCycles: number
     provider?: string
     model?: string
@@ -696,6 +1019,9 @@ export class BubbleStore {
       id: bubbleId,
       goal: options.goal,
       forkedContext: options.forkedContext,
+      contextMode: options.contextMode,
+      contextFiles: options.contextFiles,
+      outputSchema: options.outputSchema,
       maxCycles: options.maxCycles,
       provider: options.provider,
       model: options.model,

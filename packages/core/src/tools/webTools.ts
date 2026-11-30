@@ -1303,6 +1303,7 @@ export function createWebTools(
   }
 
   const fetchUrlTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'fetch_url',
       description: 'Fetch a web page and extract its main content as clean Markdown.',
@@ -1398,6 +1399,7 @@ export function createWebTools(
   }
 
   const searchWebTool: Tool = {
+    concurrencySafe: true,
     // A getter keeps the provider choices in step with the live configuration.
     get definition(): ToolDefinition {
       const choices = providerChoices(resolveConfig())

@@ -424,6 +424,7 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
   const failure = (content: string): ToolExecuteOutput => ({ content, is_error: true })
 
   const queryMemoryTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'query_memory',
       description: 'Search long-term memories by query text, optional category, and optional tags.',

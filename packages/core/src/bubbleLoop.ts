@@ -4,7 +4,14 @@ import type { ContentBlock, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
-import type { Bubble, BubbleStopReason, BubbleStore } from './bubble.js'
+import {
+  type Bubble,
+  type BubbleSchemaError,
+  type BubbleStopReason,
+  type BubbleStore,
+  normalizeBubbleArtifacts,
+  validateBubbleJsonSchema,
+} from './bubble.js'
 import {
   createBubbleClientTool,
   createBubbleCommunicateTool,
@@ -57,6 +64,7 @@ const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set([
   'bubble_send',
   'bubble_wait',
   'bubble_wait_input',
+  'bubble_inspect',
 ])
 
 /**
@@ -149,6 +157,73 @@ export function bubbleBaseIntercepts(): Record<string, string> {
   }
 }
 
+function describeSchemaError(error: BubbleSchemaError): string {
+  switch (error.code) {
+    case 'type':
+      return tr('bubble.output_schema_error_type', {
+        path: error.path,
+        expected: error.expected ?? '',
+        actual: error.actual ?? '',
+      })
+    case 'required':
+      return tr('bubble.output_schema_error_required', {
+        path: error.path,
+        key: error.expected ?? '',
+      })
+    case 'enum':
+      return tr('bubble.output_schema_error_enum', {
+        path: error.path,
+        values: error.value ?? '',
+      })
+    case 'additional_property':
+      return tr('bubble.output_schema_error_additional_property', {
+        path: error.path,
+        key: error.expected ?? '',
+      })
+    case 'min_length':
+      return tr('bubble.output_schema_error_min_length', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'max_length':
+      return tr('bubble.output_schema_error_max_length', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'minimum':
+      return tr('bubble.output_schema_error_minimum', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'maximum':
+      return tr('bubble.output_schema_error_maximum', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'min_items':
+      return tr('bubble.output_schema_error_min_items', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'max_items':
+      return tr('bubble.output_schema_error_max_items', {
+        path: error.path,
+        limit: error.limit ?? 0,
+      })
+    case 'pattern':
+      return tr('bubble.output_schema_error_pattern', {
+        path: error.path,
+        pattern: error.value ?? '',
+      })
+    default:
+      return tr('bubble.output_schema_error_unknown', { path: error.path })
+  }
+}
+
+function describeSchemaErrors(errors: BubbleSchemaError[]): string {
+  return errors.map((error) => `- ${describeSchemaError(error)}`).join('\n')
+}
+
 export function buildMergeMessage(bubble: Bubble): string {
   const statusMap: Record<string, string> = {
     done: tr('bubble.status_done'),
@@ -239,6 +314,22 @@ export function buildMergeMessage(bubble: Bubble): string {
       const preview = pr.length > 200 ? `${pr.slice(0, 200)}...` : pr
       lines.push(tr('bubble.merge_partial_item', { index: idx + 1, result: preview }))
     })
+    lines.push('---')
+  }
+
+  if (bubble.artifacts.length > 0) {
+    lines.push(tr('bubble.merge_artifacts', { count: bubble.artifacts.length }))
+    for (const artifact of bubble.artifacts) {
+      lines.push(
+        tr('bubble.merge_artifact_item', {
+          path: artifact.path,
+          kind: artifact.kind ? tr('bubble.merge_artifact_kind', { kind: artifact.kind }) : '',
+          description: artifact.description
+            ? tr('bubble.merge_artifact_description', { description: artifact.description })
+            : '',
+        }),
+      )
+    }
     lines.push('---')
   }
 
@@ -337,6 +428,8 @@ export class BubbleMiniLoop {
   private wallClockTimer: ReturnType<typeof setTimeout> | null = null
   /** Set only by the wall-clock timer, so an abort is not reported as a cancel. */
   private wallClockTimedOut = false
+  /** Remaining output-schema self-corrections; one correction is allowed. */
+  private outputSchemaCorrectionsLeft = 1
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -400,12 +493,16 @@ export class BubbleMiniLoop {
     } else {
       external = tr('bubble.unbound')
     }
-    return tr('bubble.identity', {
+    const identity = tr('bubble.identity', {
       id: bubble.id,
       goal: bubble.goal,
       max_cycles: bubble.max_cycles,
       external,
     })
+    if (!bubble.output_schema) return identity
+    return `${identity}\n\n${tr('bubble.output_schema_guidance', {
+      schema: JSON.stringify(bubble.output_schema, null, 2),
+    })}`
   }
 
   async run(): Promise<void> {
@@ -683,13 +780,16 @@ export class BubbleMiniLoop {
       ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
       ...(bubbleClientTool ? [bubbleClientTool] : []),
     ]
-    // A forked bubble keeps the parent's tool schemas byte-identical so its
-    // first request reuses the parent's prompt prefix cache; only a fresh
-    // bubble, which has no prefix to reuse, hides the intercepted tools.
+    // A full-context bubble keeps the parent's tool schemas byte-identical so
+    // its first request reuses the parent's prompt prefix cache. Participant
+    // and fresh contexts have no main-line prefix to reuse, so they can hide
+    // intercepted tools from the schema and save those tokens.
     const scopedTools = this.tools.scoped({
       replacements,
       intercepts: this.toolIntercepts(),
-      hideIntercepted: bubble.fresh_start,
+      // `fresh_start` is honored as well for bubbles created before
+      // `context_mode` existed or constructed directly by older callers.
+      hideIntercepted: bubble.context_mode !== 'full' || bubble.fresh_start,
     })
 
     let cycle = bubble.cycles_used
@@ -1044,6 +1144,140 @@ export class BubbleMiniLoop {
     return tr('bubble.wait_input_cancelled')
   }
 
+  /** Whether one call can share a Promise.all segment with its neighbours. */
+  private isConcurrencySafeCall(
+    tc: { name: string; arguments: Record<string, unknown> },
+    scopedTools: ToolRegistry,
+  ): boolean {
+    if ('__parse_error__' in tc.arguments) return false
+    if (tc.name === 'bubble_done' || tc.name === 'bubble_send' || tc.name === 'bubble_wait_input') {
+      return false
+    }
+    if (scopedTools.isIntercepted(tc.name)) return false
+    return scopedTools.get(tc.name)?.concurrencySafe === true
+  }
+
+  /**
+   * Runs one inherited tool. A pause and cancellation are checked by the
+   * caller before a segment or a serial call starts.
+   */
+  private async invokeGenericTool(
+    tc: { id: string; name: string; arguments: Record<string, unknown> },
+    scopedTools: ToolRegistry,
+  ): Promise<{ content: string; contentBlocks?: ContentBlock[]; isError: boolean }> {
+    const bubble = this.bubble
+    const res = await scopedTools.invoke(tc.id, tc.name, tc.arguments, {
+      signal: bubble.controller.signal,
+      owner: bubble.id,
+    })
+    return {
+      content: res.content,
+      contentBlocks: res.content_blocks,
+      isError: res.is_error,
+    }
+  }
+
+  /** Logs, folds and appends one tool result, always in the caller's call order. */
+  private recordToolResult(
+    tc: { id: string; name: string; arguments: Record<string, unknown> },
+    result: { content: string; contentBlocks?: ContentBlock[]; isError: boolean },
+    stm: ShortTermMemory,
+    ilog: InteractionLogger,
+  ): void {
+    const bubble = this.bubble
+    const modelContent = this.foldToolResult(tc.name, tc.id, result.content, result.contentBlocks)
+    ilog.logToolResult(tc.id, tc.name, modelContent, result.isError)
+    const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+    this.usageStats?.recordToolCall({
+      toolName: tc.name,
+      isError: result.isError,
+      scope: scopeName,
+    })
+    if (tc.name === 'get_skill') {
+      const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
+      if (skillName) {
+        this.usageStats?.recordSkillLoad({
+          skillName,
+          mode: 'explicit',
+          isError: result.isError,
+          scope: scopeName,
+        })
+      }
+    }
+    stm.append({
+      role: 'tool',
+      content: result.contentBlocks ?? modelContent,
+      tool_call_id: tc.id,
+    })
+  }
+
+  /** One spare cycle for the first schema rejection, never beyond the hard cap. */
+  private ensureSchemaCorrectionCycle(): boolean {
+    const bubble = this.bubble
+    if (bubble.cycles_used < bubble.max_cycles) return true
+    if (bubble.max_cycles >= BubbleMiniLoop.CYCLES_HARD_CAP) return false
+    bubble.max_cycles += 1
+    return true
+  }
+
+  private outputSchemaFailure(resultText: string): string | null {
+    const bubble = this.bubble
+    if (!bubble.output_schema) return null
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(resultText)
+    } catch (err) {
+      return tr('bubble.output_schema_parse_error', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+    const errors = validateBubbleJsonSchema(bubble.output_schema, parsed)
+    return errors.length > 0 ? describeSchemaErrors(errors) : null
+  }
+
+  /**
+   * Applies the final `bubble_done`. With an output schema, the first invalid
+   * result is returned as an error tool result so the bubble can fix it; a
+   * second failure ends as `status='error'` while preserving the last result.
+   */
+  private applyFinalResult(
+    resultText: string,
+    artifactsRaw: unknown,
+  ): { content: string; isError: boolean } {
+    const bubble = this.bubble
+    const artifacts = normalizeBubbleArtifacts(artifactsRaw)
+    const failure = this.outputSchemaFailure(resultText)
+    if (failure !== null) {
+      const details = tr('bubble.output_schema_failure_details', {
+        errors: failure,
+        schema: JSON.stringify(bubble.output_schema, null, 2),
+      })
+      if (this.outputSchemaCorrectionsLeft > 0 && this.ensureSchemaCorrectionCycle()) {
+        this.outputSchemaCorrectionsLeft -= 1
+        return {
+          content: tr('bubble.output_schema_retry', {
+            attempt: 1,
+            max_attempts: 2,
+            details,
+          }),
+          isError: true,
+        }
+      }
+      bubble.result = resultText
+      bubble.artifacts = artifacts
+      bubble.status = 'error'
+      bubble.error =
+        this.outputSchemaCorrectionsLeft > 0
+          ? tr('bubble.output_schema_no_retry_cycle', { details })
+          : tr('bubble.output_schema_failed', { details })
+      return { content: bubble.error, isError: true }
+    }
+    bubble.result = resultText
+    bubble.artifacts = artifacts
+    bubble.status = 'done'
+    return { content: tr('bubble.completed', { id: bubble.id }), isError: false }
+  }
+
   private async executeTools(
     toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>,
     scopedTools: ToolRegistry,
@@ -1052,7 +1286,8 @@ export class BubbleMiniLoop {
   ): Promise<boolean> {
     const bubble = this.bubble
     scopedTools.prepareBatch(toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })))
-    for (const tc of toolCalls) {
+    let index = 0
+    while (index < toolCalls.length) {
       // A cancellation or wall-clock expiry that landed during the previous
       // tool must not let a later call in the same batch run.
       if (bubble.controller.signal.aborted || bubble.isTerminal()) {
@@ -1061,6 +1296,42 @@ export class BubbleMiniLoop {
         }
         break
       }
+
+      // Collect one maximal run of safe calls. A single safe call is left to
+      // the serial path so it keeps the same pause/logging behavior.
+      let safeEnd = index
+      while (
+        safeEnd < toolCalls.length &&
+        this.isConcurrencySafeCall(toolCalls[safeEnd]!, scopedTools)
+      ) {
+        safeEnd += 1
+      }
+      if (safeEnd - index >= 2) {
+        const segment = toolCalls.slice(index, safeEnd)
+        await this.store.waitWhilePaused(bubble.controller.signal)
+        if (bubble.controller.signal.aborted || bubble.isTerminal()) {
+          if (this.wallClockTimedOut && !bubble.isTerminal()) {
+            await this.autoSummarize(this.stm, 'wall_clock')
+          }
+          break
+        }
+        bubble.setActivity(`tool:${segment[0]!.name}`)
+        for (const tc of segment) {
+          ilog.logToolCall(tc.id, tc.name, tc.arguments)
+        }
+        // The calls genuinely overlap; each result is collected by position.
+        const results = await Promise.all(
+          segment.map((tc) => this.invokeGenericTool(tc, scopedTools)),
+        )
+        for (let offset = 0; offset < segment.length; offset += 1) {
+          this.recordToolResult(segment[offset]!, results[offset]!, stm, ilog)
+        }
+        index = safeEnd
+        if (bubble.isTerminal()) break
+        continue
+      }
+
+      const tc = toolCalls[index]!
       bubble.setActivity(`tool:${tc.name}`)
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
       let content: string
@@ -1095,9 +1366,9 @@ export class BubbleMiniLoop {
                 })
               : tr('bubble.checkpoint_sent', { count: bubble.checkpoint_count })
         } else {
-          bubble.result = resultText
-          bubble.status = 'done'
-          content = tr('bubble.completed', { id: bubble.id })
+          const final = this.applyFinalResult(resultText, tc.arguments['artifacts'])
+          content = final.content
+          isError = final.isError
         }
       } else if (tc.name === 'bubble_send') {
         content = this.handleSend(
@@ -1114,31 +1385,14 @@ export class BubbleMiniLoop {
         // The call names the bubble as its owner, so an inherited tool that
         // reports through the inbox or holds live handles keeps it apart from
         // the main thread and from other bubbles.
-        const res = await scopedTools.invoke(tc.id, tc.name, tc.arguments, {
-          signal: bubble.controller.signal,
-          owner: bubble.id,
-        })
-        content = res.content
-        contentBlocks = res.content_blocks
-        isError = res.is_error
+        const result = await this.invokeGenericTool(tc, scopedTools)
+        content = result.content
+        contentBlocks = result.contentBlocks
+        isError = result.isError
       }
 
-      const modelContent = this.foldToolResult(tc.name, tc.id, content, contentBlocks)
-      ilog.logToolResult(tc.id, tc.name, modelContent, isError)
-      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
-      this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: scopeName })
-      if (tc.name === 'get_skill') {
-        const skillName = String(tc.arguments['name'] ?? tc.arguments['skill_name'] ?? '').trim()
-        if (skillName) {
-          this.usageStats?.recordSkillLoad({
-            skillName,
-            mode: 'explicit',
-            isError,
-            scope: scopeName,
-          })
-        }
-      }
-      stm.append({ role: 'tool', content: contentBlocks ?? modelContent, tool_call_id: tc.id })
+      this.recordToolResult(tc, { content, contentBlocks, isError }, stm, ilog)
+      index += 1
       if (bubble.isTerminal()) break
     }
     bubble.setActivity('idle')
@@ -1425,6 +1679,10 @@ export class BubbleMiniLoop {
         resume_count: bubble.resume_count,
         last_resumed_at: bubble.last_resumed_at ? bubble.last_resumed_at.toISOString() : null,
         fresh_start: bubble.fresh_start,
+        context_mode: bubble.context_mode,
+        context_files: [...bubble.context_files],
+        output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+        artifacts: normalizeBubbleArtifacts(bubble.artifacts),
         token_usage: { ...bubble.token_usage },
         activity: bubble.activity,
         last_activity: bubble.last_activity,
