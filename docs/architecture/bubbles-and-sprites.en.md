@@ -1,0 +1,164 @@
+# Bubbles and Sprites Runtime Model
+
+[中文](bubbles-and-sprites.md) · English
+
+[← Back to Architecture and Core Concepts](README.en.md)
+
+Coworker organizes parallel work and long-lived collaborators in three layers—the **Main Line**, **Bubbles**, and **Sprites**: Bubbles handle task-scoped parallel thought branches, while Sprites serve as persistent partners with independent identities and durable memory.
+
+---
+
+## 1. Three-Tier Cognitive Model
+
+```mermaid
+flowchart TB
+    main["Main Line (Core Lifeform)"]
+    bubble["Bubble (Task-Scoped Parallel Thought)"]
+    sprite["Sprite (Persistent Partner)"]
+    sbubble["Sprite Bubble (Sprite Parallel Thought)"]
+    palace["Memory Palace (Domain Package)"]
+
+    main -->|"bubble_spawn (full / participant / fresh)"| bubble
+    bubble -->|"bubble_done / bubble_send"| main
+    bubble -->|"bubble_promote"| sprite
+    main -->|"sprite_create / communicate"| sprite
+    sprite -->|"communicate (sprite:id)"| main
+    sprite -->|"bubble_spawn"| sbubble
+    sbubble -->|"Merges back to owning Sprite"| sprite
+    palace -.Attach and write back.-> bubble
+    palace -.Claim and recall.-> sprite
+```
+
+| Dimension | Main Line | Bubble | Sprite |
+|---|---|---|---|
+| **Role** | Sole core lifeform ("self") | Task-scoped parallel thought branch of the same self | Persistent partner promoted or created by the main line or caretaker |
+| **Identity & prompt** | Core identity with proactive survival instinct and `<tick>` | Inherits parent identity and prompt (`full` mode preserves prefix cache) | Shared protocol base + independent name, role, prompt overlay, and `thinking.md` |
+| **Persistence** | Permanent (`data/`) | Snapshot-persisted (`bubbles/state/`), resumable across restarts, bounded by task completion | Fully persistent (`data/sprites/<id>/`) with own memory tree, tasks, alarms, direct chat, and logs |
+| **Autonomy** | Proactive (receives `<tick>` and full subconscious suite) | Goal-driven within cycle/time/token budgets | Event- and alarm-driven by default; `sleep` uses zero model calls; no `<tick>` |
+| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed |
+| **Child spawning** | Spawns Bubbles; promotes/creates Sprites | Bounded nested Bubbles (`depth <= 2`); cannot create Sprites | Spawns its own Bubbles; cannot create second-tier Sprites |
+
+---
+
+## 2. Bubble Runtime Model
+
+### 2.1 Cache-Aware Tool Visibility and Tightened Boundaries
+
+- **Prompt prefix cache preservation**: A Bubble launched in `context_mode='full'` (the default, `fresh_start=false`) keeps the main thread's exact `systemPrompt` and tool definitions byte-identical so its first request reuses the parent's KV prompt prefix cache, blocking disallowed tools at runtime. Bubbles launched in `fresh` or `participant` mode have no main-line prefix to reuse and hide intercepted tools from their schemas via `ToolRegistry.scoped({ hideIntercepted: true })`.
+- **Default scope boundaries**:
+  - Plain Bubbles intercept `set_alarm`, `cancel_alarm`, `persona`, and all mutating Sprite tools (`bubble_promote`, `sprite_create`, `sprite_archive`, `sprite_unarchive`, `sprite_authorize`).
+  - Unbound Bubbles intercept `communicate` and `call_client_tool`; bound Bubbles pin both to their bound `participant_id` (and optional `conversation_id`) and filter refused calls during `prepareBatch`.
+  - When a Bubble ends (`done`, `timeout`, `error`, `cancelled`, or `promoted`), `BrowserSessionStore.closeByOwner(bubble.id)` automatically closes browser sessions opened by that Bubble without disturbing the main thread or sibling Bubbles.
+- **Per-Bubble usage and activity**: Each Bubble tracks cumulative `token_usage` (`input_tokens`, `output_tokens`, `cached_tokens`, `reasoning_tokens`), live `activity`, and preserved terminal `last_activity`, surfaced in `bubble_check`, merge messages, log `__meta__`, v3 `bubble_index.json` (with in-place migration from v2), and `/api/admin/bubbles`.
+
+### 2.2 Internal Context Auto-Compression and Tool Output Folding
+
+- Each Bubble runs its own `ShortTermMemory` inheriting the main line's token budget, compression ratio, and memory-tree parameters (`maxTokens`, `compressRatio`, `treeEnabled`, and related settings).
+- **No premature first-turn compression**: A `full`-mode Bubble never compresses before its first model call. Once observed input tokens cross the budget after a turn's tool execution, the Bubble compresses internally, maintains its own memory-tree spine, and logs `memory_compression` to its own log without notifying the main line's subconscious or altering main-line short-term memory.
+- **Anchored identity**: The initial identity message carries a system-managed `bubble_identity` pin so it is automatically reinjected if compression pushes the original message into the tree. Failed summary calls leave memory intact and back off.
+- **Oversized tool output folding**: Plain-text tool outputs exceeding the inline threshold (default 16,000 characters) are written atomically to `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt` and replaced by a localized head preview with the file path for on-demand `read_file` paging. `read_file`, `bubble_done`, `bubble_send`, `bubble_wait`, `bubble_wait_input`, and `bubble_inspect` are never folded.
+
+### 2.3 Lifecycle, Persisted Snapshots, and Natural Restart Recovery
+
+```mermaid
+stateDiagram-v2
+    [*] --> running
+    running --> waiting : bubble_wait_input
+    waiting --> running : Message or wait timeout
+    running --> done : bubble_done
+    running --> timeout : Cycle / wall-clock / token budget
+    running --> error : Execution failure
+    running --> cancelled : Manual or cascade cancel
+    running --> interrupted : Process restart
+    waiting --> interrupted : Process restart
+    done --> running : resume
+    timeout --> running : resume
+    error --> running : resume
+    interrupted --> running : resume
+    done --> promoted : bubble_promote
+    running --> promoted : bubble_promote
+    waiting --> promoted : bubble_promote
+```
+
+- **Versioned snapshots**: Plain Bubbles atomically persist `<logsDir>/bubbles/state/<id>.state.json` on creation, after each cycle, on entering `waiting`, on `resume`, and at terminal transitions (retaining the newest 200 terminal snapshots by default) and hydrate on demand by ID. Silent subconscious Bubbles do not write resume snapshots.
+- **Startup recovery and interruption notice**: On startup, leftover `running` and `waiting` snapshots become `interrupted`, dangling unpaired trailing `assistant[tool_calls]` chains are cleaned up, and one localized notice listing interrupted Bubbles is pushed to the main line (honoring `passive_mode` and `setup_mode`).
+- **General `resume`**: `bubble_spawn(bubble_id=...)` resumes `done`, `timeout`, `error`, and `interrupted` Bubbles (refusing `running`, `cancelled`, and `promoted` Bubbles), restoring full context including compressed memory trees and rebuilding `Brain` across restarts with fallback to the currently active provider/model if the original provider was removed.
+
+### 2.4 Orchestration Primitives, Waiting State, and Multi-Dimensional Budgets
+
+- **Synchronous wait and fan-in**:
+  - `bubble_wait(bubble_ids, mode='all' | 'any', timeout_seconds)` waits event-driven for a group of Bubbles, reporting still-running IDs and progress on timeout.
+  - `bubble_spawn(..., wait=true, wait_timeout_seconds?)` waits synchronously for a single newly created or resumed Bubble.
+- **Zero-cycle `waiting` state**: Inside a Bubble, `bubble_wait_input(reason?, timeout_seconds?)` parks without spending a cycle; every inbound route delivers through `enqueueInbox()` for immediate wakeup on bound-participant messages, `bubble_send`, or wait timeout.
+- **Multi-dimensional budgets and partial error rescue**:
+  - `timeout_seconds`: wall-clock hard limit that aborts in-flight calls and runs `autoSummarize()` on an independent short-timeout signal (`status='timeout'`, distinct from manual `cancelled`);
+  - `thinking_effort`: fine-grained effort level forwarded to `cloneForBubble` and persisted in snapshots;
+  - `max_input_tokens`: soft cumulative input-token budget that gracefully ends the loop as `timeout` and summarizes;
+  - Non-cancellation errors preserve the original `bubble.error` while best-effort rescuing existing progress via a short fallback summary or `partial_results`, leaving the Bubble resumable.
+
+### 2.5 Context Assembly, Structured Handoff, Drill-Down, and Read-Only Concurrency
+
+- **Selective context assembly**: `bubble_spawn(context_mode=...)` supports `full` (default), `participant` (messages relevant to the bound participant/conversation with repaired tool chains), and `fresh` (pinned items only), intentionally omitting ambiguous turn-truncating `recent` slices. `context_files` attaches workspace-confined files at the end of the Bubble context.
+- **Structured handoff**: `bubble_done(artifacts=[...])` records output paths, kinds, and descriptions; `bubble_spawn(output_schema=...)` enforces a JSON Schema contract with one detailed self-correction turn before ending as `error` on a second failure while preserving the raw result.
+- **Paginated drill-down**: `bubble_inspect(bubble_id, offset?, limit?)` pages through the full Bubble interaction log (falling back to live in-memory messages), going beyond the 500-character preview of `bubble_check`.
+- **Same-turn read-only concurrency**: Contiguous `concurrencySafe: true` tool calls (`read_file`, `list_directory`, `find_files`, `grep_files`, `search_web`, `fetch_url`, `query_memory`, `get_skill`, `bubble_inspect`, `bubble_check`, `bubble_list`) execute concurrently inside one turn while writes and Bubble-control tools remain serial barriers and results are recorded strictly in original call order.
+
+### 2.6 Workspace Isolation, Bounded Nested Trees, and Real-Time Events
+
+- **Workspace isolation (`bubble_spawn(workspace=...)`)**:
+  - `shared` (default): shares the parent workspace;
+  - `worktree`: runs argument-vector-only `git worktree add` to create branch `bubble/<id>` and a worktree under `<logsDir>/bubbles/worktrees/<id>`, binding `fileTools` and `codeTools` to that worktree; finalization reports `git status --short`, `git diff --stat HEAD`, and new commits; empty or cancelled worktrees are removed automatically while meaningful changes are kept for review, with orphan cleanup on startup and snapshot pruning;
+  - `tempdir`: allocates an isolated directory under `<logsDir>/bubbles/tmp/<id>`, removed automatically when empty or cancelled.
+- **Bounded nested Bubble trees**: Every Bubble records `parent_id`, `root_id`, and `depth` with a hard ceiling of `BUBBLE_MAX_DEPTH = 2`. Depth-1 Bubbles receive parent-scoped `bubble_spawn`/`bubble_wait`/`bubble_cancel` wrappers with byte-identical schemas, forking their own `stm` and workspace; child merge messages, checkpoints, and `bubble_send(target='main')` route to the parent Bubble's inbox; parents may only wait on or cancel their own descendants; cancelling or ending a parent cascades to active descendants; depth-2 Bubbles block further spawning.
+- **Real-time admin SSE stream**: `BubbleStore` emits `spawned`, `activity`, `checkpoint`, `waiting`, `resumed`, `promoted`, and terminal events; `GET /api/admin/bubbles/events` serves an initial active snapshot followed by live `bubble` SSE frames (filterable by `scope` and `bubble_id`), driving live badges, token totals, `workspace_mode`, and nested indentation in the Web console.
+
+---
+
+## 3. Sprite Runtime Model
+
+### 3.1 Creation Paths and Authority Boundaries
+
+- **Promote a Bubble** (`bubble_promote` or `POST /api/admin/bubbles/:bubble_id/promote`): promotes a plain Bubble in `running`, `waiting`, `done`, `timeout`, `error`, or `interrupted` state into a persistent Sprite, seeding initial short-term memory from the Bubble's context and results, merging palaces, and optionally transferring its isolated workspace and bound participant. The source Bubble becomes `promoted` with `promoted_sprite_id` (preserving its worktree and refusing later `resume`). Subconscious and `cancelled` Bubbles cannot be promoted.
+- **Direct creation** (`sprite_create` or `POST /api/admin/sprites`): creates a Sprite directly without a trial Bubble.
+- **Authority boundary**: Only the main line and human caretaker may create, promote, archive, unarchive, or authorize Sprites. Sprites strip `restart_self` and all mutating Sprite tools so they cannot self-replicate; active Sprites are capped by `AGENT__MAX_ACTIVE_SPRITES` (default `5`).
+
+### 3.2 Lifecycle, Event-Driven Anti-Idle Design, and Layered Prompts
+
+- **State machine**: `active` ↔ `sleeping` (idle, zero model calls) ↔ `archived` (loop stopped, sprite Bubbles cancelled, snapshot saved, runtime unloaded from memory; re-activatable via `unarchive`).
+- **Anti-idle defaults**: Sprites start with `allow_tick=false` and `passiveMode=true`. They do not receive main-line `<tick>` heartbeats and wake only on messages from the main line, peer Sprites, local caretaker chat, authorized external participants, or their own alarms. Subconscious work defaults to pre-compression `summarize` only.
+- **Layered system prompt**: `SpriteSystemPromptBuilder` composes the shared protocol base (tool contract, `LANGUAGE_POLICY`, environment, Skills/Palaces registry) with a Sprite-specific layer (name, role, `system_prompt_overlay`, partnership framing, independent `thinking.md`, and authorization summary) without injecting proactive `<tick>` survival instincts by default.
+
+### 3.3 Isolated Directory Layout and Namespaced Long-Term Memory
+
+```text
+data/sprites/<sprite_id>/
+├── manifest.json              # Versioned metadata (identity, status, model, palaces, workspace, allow-list, source bubble)
+├── identity/                  # Sprite-specific identity files
+├── thinking.md                # Sprite-maintained living reasoning framework
+├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
+├── tasks.json                 # Independent task board
+├── alarms.json                # Independent alarms
+├── direct_chat.jsonl          # Persisted caretaker direct chat (admin:direct)
+└── logs/                      # Sprite interaction logs and its own Bubble logs/state
+```
+
+- **Short-term memory, memory tree, `thinking.md`, tasks, alarms, and Bubbles**: 100% isolated and persisted across restarts.
+- **Namespaced long-term memory**: Shares the underlying `MemoryEngine` (file, SQLite, or Chroma) with `owner` namespaces (`AGENT_USER_ID` for main, `shared` for cross-partner facts, `sprite:<id>` for each Sprite):
+  - Each Sprite's `createScopedView` reads/writes its own namespace by default, supports explicit writes to `shared`, and recalls across its own namespace plus shared records matching its claimed palaces;
+  - The main line can query any Sprite's namespace or write `shared` memories via optional `owner` / `scope` arguments on `query_memory` and `manage_memory`.
+
+### 3.4 Communication and External Trust Boundaries
+
+- **Internal collaboration via `communicate`**: The main line uses address `main` and each Sprite uses `sprite:<id>`. Main↔Sprite and Sprite↔Sprite messaging routes in-process through `spriteMessaging.ts`, wakes sleeping targets immediately, marks main-line inbound events with `source='sprite'`, and exposes active/sleeping Sprites in `list_connections`.
+- **Local foreground direct chat (`admin:direct`)**: Caretakers talk directly with any non-archived Sprite from the Web console's Sprites page; both sides persist to `direct_chat.jsonl` without using the external IM allow-list.
+- **External IM backstage default + signed authorization**:
+  - Host control addresses (`*:control`, such as `openai:control` and `weixin:control`) are permanently rejected for Sprites.
+  - External participants not matched by `authorized_participants` are refused (directing the Sprite to coordinate through `main`).
+  - Authorized external replies automatically carry a localized Sprite identity signature and structured `{ sprite: { id, name, role } }` metadata when supported by the channel—a Sprite never impersonates the main line.
+
+### 3.5 In-Process Hosting and Admin Surface
+
+- `SpriteManager` hosts lightweight `AgentRuntime` instances inside the same Node.js process, sharing the provider pool, channel router, HTTP/WS server, `MemoryEngine`, `BrowserSessionStore`, and Skills/Palaces loaders, participating in startup recovery, admin pause/resume, and graceful shutdown.
+- The HTTP surface under `/api/admin/sprites` and `POST /api/admin/bubbles/:bubble_id/promote` is documented in the [API Reference](../channels/api-reference.en.md), and the Web console's **Relationships → Sprites** page is covered in the [Web Management Console](../guides/README.en.md) guide.
+
+[← Back to project home](../../README.en.md)

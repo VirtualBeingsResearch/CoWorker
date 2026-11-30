@@ -39,11 +39,11 @@ See [First Run](../getting-started/README.en.md) for the complete path.
 
 After initialization, the management pages are organized into five
 responsibility groups: Observability, Operations, Configuration, Relationships,
-and Extensions. On desktop, the left navigation lists all 12 feature
+and Extensions. On desktop, the left navigation lists all 13 feature
 pages under those groups. Group labels aid scanning without adding another
 click, so every page remains directly reachable. Phones use five bottom-bar
 entries to return to the most recently visited page in each group and can
-select any of the 12 pages from the top bar. Existing `?section=` deep links
+select any of the 13 pages from the top bar. Existing `?section=` deep links
 remain valid.
 
 ![Coworker Web management console Life Overview](../assets/screenshots/admin-overview-en.png)
@@ -157,7 +157,7 @@ Memory Center contains:
   turn;
 - **Pinned context**: important information re-injected after compression;
 - **Long-term memory**: searchable, editable, and removable mem0 memories;
-- **Parallel-thinking records**: persisted Bubble and subconscious traces;
+- **Parallel-thinking records**: live and persisted Bubble and subconscious traces streamed over `/api/admin/bubbles/events`, showing live activity, cumulative tokens, workspace mode, parent-child indentation, and a direct promote-to-Sprite action for eligible plain Bubbles;
 - **Memory maintenance**: full compression and background backfill from
   persistent logs.
 
@@ -334,6 +334,17 @@ same line numbers, blank-line markers, and counts. This includes model fallback
 chains, JSON configuration, per-person line notes, bulk channel rules, and
 Skill, Palace, or subconscious-pattern source. Ordinary prose such as
 personality, task details, and release notes keeps the standard text editor.
+
+### Sprites
+
+The Sprites page manages persistent Sprite partners created or promoted by the main line or caretaker:
+
+- **Sidebar list and creation**: inspect each Sprite's name, role, active/sleeping/archived status, model, and active Bubble count, or create a new Sprite directly;
+- **Direct caretaker chat**: message any non-archived Sprite through `admin:direct` (waking sleeping Sprites immediately, with both sides persisted in the Sprite's directory);
+- **Overview and external authorization**: review identity, claimed palaces, and workspace, archive or wake a Sprite, and grant or revoke external IM `participant_id` allow-list entries (host control addresses are always rejected);
+- **Isolated runtime views**: inspect the Sprite's own short-term memory and memory tree, task board, alarms, spawned Bubbles, and recent interaction logs.
+
+See [Bubbles and Sprites Runtime Model](../architecture/bubbles-and-sprites.en.md) for full details.
 
 ### People
 

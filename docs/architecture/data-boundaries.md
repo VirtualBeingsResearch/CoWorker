@@ -16,7 +16,7 @@ Coworker 是本地运行的自主 Agent，但“本地运行”不等于“数�
 |---|---|
 | `.env`、`providers.json` | Provider 地址、模型和 API Key 等外部配置 |
 | `data/admin_config.json` | 管理员令牌及管理页面保存的配置，可能包含 API Key 和自定义 System Prompt 模板 |
-| `data/` | 身份、记忆库、任务、收发件箱、附件、截图、运行状态和日志 |
+| `data/` | 身份、记忆库、任务、收发件箱、附件、截图、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`，含本机直聊 `direct_chat.jsonl`）和日志 |
 | `.coworker/` | 技能、记忆宫殿、潜意识模式及其用户修改 |
 | 桌面应用的数据目录 | Desktop 的设置、凭据、桥接状态和日志；具体位置由操作系统决定 |
 | Coworker 管理配置中的 `relay` 字段 | 自托管中继（Relay）地址、实例 ID、实例私钥和固定的 Relay 公钥 |

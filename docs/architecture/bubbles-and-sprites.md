@@ -1,0 +1,164 @@
+# 泡泡（Bubble）与精灵（Sprite）运行机制
+
+中文 · [English](bubbles-and-sprites.en.md)
+
+[← 返回架构与核心概念](README.md)
+
+Coworker 用**主线（Main）**、**泡泡（Bubble）**与**精灵（Sprite）**三层结构组织并行任务与长期协作者：泡泡承担任务级并行思维分支，精灵承担需要独立身份与长期驻留的持久化搭档。
+
+---
+
+## 1. 三层认知模型
+
+```mermaid
+flowchart TB
+    main["主线 Main (核心生命体)"]
+    bubble["泡泡 Bubble (任务级并行思维分支)"]
+    sprite["精灵 Sprite (持久化搭档)"]
+    sbubble["精灵泡泡 (精灵的并行思维分支)"]
+    palace["记忆宫殿 Palace (领域知识包)"]
+
+    main -->|"bubble_spawn (full / participant / fresh)"| bubble
+    bubble -->|"bubble_done / bubble_send"| main
+    bubble -->|"bubble_promote"| sprite
+    main -->|"sprite_create / communicate"| sprite
+    sprite -->|"communicate (sprite:id)"| main
+    sprite -->|"bubble_spawn"| sbubble
+    sbubble -->|"结果回传所属精灵"| sprite
+    palace -.挂载与回写.-> bubble
+    palace -.认领与检索.-> sprite
+```
+
+| 维度 | 主线（Main） | 泡泡（Bubble） | 精灵（Sprite） |
+|---|---|---|---|
+| **定位** | 唯一核心生命体（“我”） | 同一自我的任务级并行思维分支 | 主线或照看者升格/创建的持久化搭档 |
+| **身份与提示词** | 唯一核心身份，含主动生存本能与 `<tick>` | 继承父级身份与提示词（`full` 模式保前缀缓存） | 共享协议底座 + 精灵独立名字、职责、专属提示词层与 `thinking.md` |
+| **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊与日志 |
+| **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/闹钟驱动，无事 `sleep` 零调用，不接收 `<tick>` |
+| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id` | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言 |
+| **派生子分支** | 可派生泡泡、可升格/创建精灵 | 有界嵌套子泡泡（`depth <= 2`），不可创建精灵 | 可派生属于自己的泡泡，禁止创建二级精灵 |
+
+---
+
+## 2. 泡泡（Bubble）运行机制
+
+### 2.1 缓存感知的工具可见性与边界收口
+
+- **前缀缓存优先**：`context_mode='full'`（默认，`fresh_start=false`）的泡泡保持与主线逐字节一致的 `systemPrompt` 与工具定义，复用主线的 Prompt Prefix Cache，仅在运行时拦截禁调工具；`context_mode='fresh'` 或 `'participant'` 本身不复用主线前缀，直接通过 `ToolRegistry.scoped({ hideIntercepted: true })` 从工具定义中隐藏被拦截工具。
+- **默认作用域边界**：
+  - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及全部精灵变更工具（`bubble_promote`、`sprite_create`、`sprite_archive`、`sprite_unarchive`、`sprite_authorize`）；
+  - 未绑定 `participant_id` 时拦截 `communicate` 与 `call_client_tool`；已绑定时将两者锁定到该 `participant_id`（及可选 `conversation_id`），并在 `prepareBatch` 阶段过滤被拒调用；
+  - 泡泡结束（`done`、`timeout`、`error`、`cancelled`、`promoted`）时自动调用 `BrowserSessionStore.closeByOwner(bubble.id)` 关闭该泡泡打开的浏览器会话，不影响主线与其他泡泡。
+- **单泡泡用量与活动**：每个泡泡独立累计 `token_usage`（`input_tokens`、`output_tokens`、`cached_tokens`、`reasoning_tokens`），并记录实时 `activity` 与终态保留的 `last_activity`，透出至 `bubble_check`、合并消息、日志 `__meta__`、v3 `bubble_index.json` 与 `/api/admin/bubbles`。
+
+### 2.2 内部上下文自动压缩与工具输出折叠
+
+- 泡泡拥有独立的 `ShortTermMemory` 实例，继承主线的 token 水位、压缩比例与记忆树参数（`maxTokens`、`compressRatio`、`treeEnabled` 等）。
+- **首轮不抢跑**：`full` 模式首轮调用前不提前压缩；每轮工具执行后若观测到输入 token 达到预算，则在泡泡内部压缩并维护记忆树脊柱，记录到该泡泡自己的交互日志，不触发主线潜意识也不修改主线短期记忆。
+- **身份锚定**：初始身份消息携带系统管理的 `bubble_identity` pin，压缩后自动回注；压缩失败保留原记忆并短暂冷却重试。
+- **超长工具输出折叠**：单次纯文本工具结果超过阈值（默认 16,000 字符）时，原子写入 `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt`，向模型返回带路径的头部预览供 `read_file` 分页读取；`read_file`、`bubble_done`、`bubble_send`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect` 永不折叠。
+
+### 2.3 生命周期、持久化快照与跨重启自然续跑
+
+```mermaid
+stateDiagram-v2
+    [*] --> running
+    running --> waiting : bubble_wait_input
+    waiting --> running : 收到消息或等待超时
+    running --> done : bubble_done
+    running --> timeout : 轮次 / 时间 / Token 预算耗尽
+    running --> error : 执行异常
+    running --> cancelled : 手动或级联取消
+    running --> interrupted : 进程重启中断
+    waiting --> interrupted : 进程重启中断
+    done --> running : resume
+    timeout --> running : resume
+    error --> running : resume
+    interrupted --> running : resume
+    done --> promoted : bubble_promote
+    running --> promoted : bubble_promote
+    waiting --> promoted : bubble_promote
+```
+
+- **版本化快照**：普通泡泡在创建、每轮结束、进入 `waiting`、续跑与终态时原子写入 `<logsDir>/bubbles/state/<id>.state.json`（默认保留最近 200 个终态快照），按 ID 查询时支持从磁盘水合。潜意识泡泡不写续跑快照。
+- **重启恢复与中断通告**：启动时扫描快照目录，将遗留的 `running` 和 `waiting` 泡泡标记为 `interrupted`，清理末尾悬空未配对的 `assistant[tool_calls]` 链，并向主线推送一条本地化中断清单通知（遵循 `passive_mode` 与 `setup_mode`）。
+- **通用 `resume`**：`bubble_spawn(bubble_id=...)` 支持续跑 `done`、`timeout`、`error` 与 `interrupted` 泡泡（拒绝 `running`、`cancelled` 与已 `promoted` 泡泡），自动恢复完整上下文（含压缩后的记忆树）并按需重建 `Brain`；原 Provider 移除时自动回退到主线当前激活的 Provider/模型。
+
+### 2.4 编排原语、挂起态与多维预算
+
+- **同步等待与汇聚**：
+  - `bubble_wait(bubble_ids, mode='all' | 'any', timeout_seconds)` 事件驱动等待一组泡泡完成，超时时返回仍在运行的 ID 与各自进度；
+  - `bubble_spawn(..., wait=true, wait_timeout_seconds?)` 同步等待单次新建或续跑的泡泡。
+- **零轮次 `waiting` 态**：泡泡内调用 `bubble_wait_input(reason?, timeout_seconds?)` 进入 `waiting` 挂起态，不消耗轮次；所有投递入口通过 `enqueueInbox()` 即时唤醒，支持绑定参与者消息、主线/兄弟 `bubble_send` 与等待超时恢复。
+- **多维预算与异常抢救**：
+  - `timeout_seconds`：wall-clock 硬超时，到期中断在途调用并以独立短超时信号执行 `autoSummarize()`（状态记为 `timeout`，与手动 `cancelled` 明确区分）；
+  - `thinking_effort`：细粒度思考档位（透传至 `cloneForBubble` 并写入快照）；
+  - `max_input_tokens`：单泡泡累计输入 token 软预算，触达后优雅停机并摘要；
+  - 非取消异常时保留原始 `bubble.error`，并在已有实质进展时尽力做短超时摘要或回退至 `partial_results`，仍可后续 `resume`。
+
+### 2.5 上下文装配、结构化交付、下钻与只读并发
+
+- **选择性上下文装配**：`bubble_spawn(context_mode=...)` 支持 `full`（默认）、`participant`（仅保留绑定对象与会话相关消息并修复工具链）与 `fresh`（仅保留 pinned），不提供界限模糊的 `recent` 截断；`context_files` 将工作区内的指定文件注入上下文尾部（受工作区路径边界约束）。
+- **结构化交付**：`bubble_done(artifacts=[...])` 声明产出路径、类型与说明；`bubble_spawn(output_schema=...)` 声明 JSON Schema 契约，最终结论首次校验不通过时给予一次带明细的自纠机会，再次失败则以 `error` 收尾并保留原始结果。
+- **分页下钻**：`bubble_inspect(bubble_id, offset?, limit?)` 分页阅读完整交互日志（支持回退到活跃内存记录），突破 `bubble_check` 的 500 字符预览上限。
+- **同轮只读并发**：标注 `concurrencySafe: true` 的连续只读工具（`read_file`、`list_directory`、`find_files`、`grep_files`、`search_web`、`fetch_url`、`query_memory`、`get_skill`、`bubble_inspect`、`bubble_check`、`bubble_list`）在同轮内并发执行，写工具与泡泡控制工具保持串行屏障，结果严格按原始调用顺序回填上下文。
+
+### 2.6 Workspace 隔离、有界嵌套树与实时事件流
+
+- **Workspace 隔离（`bubble_spawn(workspace=...)`）**：
+  - `shared`（默认）：共享父级工作区；
+  - `worktree`：在 Git 仓库下以纯参数数组执行 `git worktree add` 在 `<logsDir>/bubbles/worktrees/<id>` 创建独立分支 `bubble/<id>` 与工作树，并将该泡泡的 `fileTools` 与 `codeTools` 根目录绑定到该工作树；收尾采集 `git status --short`、`git diff --stat HEAD` 与新增提交写入合并消息；空工作树或取消时自动清理，有实质改动时保留供审阅，启动与快照裁剪时自动清扫孤儿工作树；
+  - `tempdir`：在 `<logsDir>/bubbles/tmp/<id>` 分配隔离临时目录，取消或空目录时自动清理。
+- **有界嵌套泡泡树**：每个泡泡记录 `parent_id`、`root_id` 与 `depth`，硬上限 `BUBBLE_MAX_DEPTH = 2`。一级泡泡通过与主线同 schema 的父作用域包装调用 `bubble_spawn`/`bubble_wait`/`bubble_cancel`，fork 自身 `stm` 与工作区；子泡泡结果回传父泡泡 inbox；父泡泡仅能管理自身后代；取消或提前结束父泡泡会级联取消所有未终结子孙；深度达到 2 时拦截继续派生。
+- **管理端 SSE 实时事件流**：`BubbleStore` 发布 `spawned`、`activity`、`checkpoint`、`waiting`、`resumed`、`promoted` 与终态事件；`GET /api/admin/bubbles/events` 以 SSE 向管理端首帧推送活跃快照并实时转发更新（支持 `scope` 与 `bubble_id` 过滤），Web 面板实时展示活动徽章、累计 token、`workspace_mode` 与父子深度缩进。
+
+---
+
+## 3. 精灵（Sprite）运行机制
+
+### 3.1 诞生路径与权力边界
+
+- **泡泡升格**（`bubble_promote` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆，合并宫殿并可选继承其独立工作区与绑定参与者；原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
+- **直接创建**（`sprite_create` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
+- **权力边界**：仅主线与人类照看者有权创建、升格、归档、唤醒或授权精灵；精灵工具表过滤 `restart_self` 与全部精灵变更工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
+
+### 3.2 状态机、事件驱动与分层提示词
+
+- **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。
+- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已授权外部消息或精灵自己的闹钟唤醒；潜意识默认仅启用压缩前 `summarize`。
+- **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、Skills/Palaces 注册表）与精灵专属层（名字、职责、`system_prompt_overlay`、搭档关系说明、独立 `thinking.md` 与授权范围），默认不注入主动 `<tick>` 生存本能。
+
+### 3.3 独立持久化目录与长期记忆分域
+
+```text
+data/sprites/<sprite_id>/
+├── manifest.json              # 版本化元数据（身份、状态、模型、宫殿、工作区、授权白名单、来源泡泡）
+├── identity/                  # 精灵专属身份文件
+├── thinking.md                # 精灵独立维护的思维框架
+├── short_term_snapshot.json   # 独立短期记忆、pinned items 与多分辨率记忆树
+├── tasks.json                 # 精灵独立任务板
+├── alarms.json                # 精灵独立闹钟
+├── direct_chat.jsonl          # 照看者本机直聊（admin:direct）持久化记录
+└── logs/                      # 精灵交互日志与其派生泡泡的日志/状态
+```
+
+- **短期记忆、记忆树、`thinking.md`、任务、闹钟与泡泡**：100% 独立持久化，互不污染。
+- **长期记忆同库分域**：共享底层 `MemoryEngine`（file / sqlite / chroma），通过 `owner` 命名空间隔离（主线沿用 `AGENT_USER_ID`，共享域为 `shared`，精灵为 `sprite:<id>`）：
+  - 精灵通过 `createScopedView` 默认读写自身域，可显式写入 `shared` 域，自动回忆覆盖自身域与认领宫殿对应的共享域；
+  - 主线可通过 `query_memory` / `manage_memory` 的可选 `owner` / `scope` 参数按需检索精灵域或读写共享域。
+
+### 3.4 通信与对外信任边界
+
+- **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，`list_connections` 同步展示活跃/休眠精灵。
+- **本机前台直聊（`admin:direct`）**：照看者可通过 Web 管理端「搭档（Sprites）」页面直接与任意非归档精灵对话，消息与精灵回复持久化在 `direct_chat.jsonl`，不占用外部 IM 白名单。
+- **外部 IM 默认幕后 + 授权署名**：
+  - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；
+  - 未在 `authorized_participants` 白名单中的外部对象一律拒绝（引导精灵联系 `main` 转达）；
+  - 经 `sprite_authorize` 或管理端授权后对外发声时，强制附加本地化精灵署名头，并在信道支持 `extra` 时写入 `{ sprite: { id, name, role } }` 结构化 provenance，绝不冒充主线。
+
+### 3.5 同进程承载与管理界面
+
+- `SpriteManager` 在现有单进程内托管多个轻量 `AgentRuntime`，共享宿主 Provider 池、Channel 总线、Server、`MemoryEngine`、`BrowserSessionStore` 与 Skills/Palaces 加载器；随主进程统一启动恢复、暂停/恢复与优雅停机。
+- 管理端提供 `/api/admin/sprites` 系列接口与 `POST /api/admin/bubbles/:bubble_id/promote`（详见 [API 参考](../channels/api-reference.md)），以及 Web 后台「关系 → 搭档（Sprites）」独立页面（详见 [Web 管理后台](../guides/README.md)）。
+
+[← 返回项目首页](../../README.md)
