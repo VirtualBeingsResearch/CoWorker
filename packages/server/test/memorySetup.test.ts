@@ -1,13 +1,19 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, loadConfig, resetLogging } from '@coworker/core'
+import { tr, withLocale } from '@coworker/i18n'
+import type { MemoryIndexRepairReport } from '@coworker/memory'
 import {
   createEmbedder,
   createMemoryStore,
+  createRuntimeFromConfig,
   legacyChromaDbPath,
+  MemoryIndexRepairJob,
   pinLegacyMemoryBackend,
+  reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
   runConfigCheck,
@@ -15,6 +21,103 @@ import {
 
 function makeDataDir(): string {
   return mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-backend-'))
+}
+
+/** Resolves once `done` holds, or rejects after a few seconds. */
+async function settle(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error('condition was not reached in time')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Just enough of Chroma's v2 API over HTTP for a runtime on the mem0 backend:
+ * one record in `memories` that its vector index cannot resolve, which is
+ * what a repair is for. `hold()` parks the record listing, the first request
+ * a repair makes, until `release()`.
+ */
+async function startLosingChroma(): Promise<{
+  url: string
+  hold: () => void
+  /** Requests that have not been answered yet. */
+  waiting: () => number
+  release: () => Promise<void>
+  close: () => Promise<void>
+}> {
+  let lost = true
+  // Null while requests are answered at once; otherwise the answers waiting for `release()`.
+  let parked: Array<() => void> | null = null
+  const server = createServer((req, res) => {
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk as Buffer)
+      const body =
+        chunks.length > 0
+          ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+          : {}
+      const send = (status: number, value: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(value))
+      }
+      const url = req.url ?? ''
+      if (url.endsWith('/heartbeat')) return send(200, {})
+      if (url.endsWith('/collections')) {
+        return send(200, { id: `col-${String(body['name'])}`, name: body['name'], dimension: 4 })
+      }
+      if (url.includes('/collections/col-memories_lexical/')) return send(200, 0)
+      if (url.endsWith('/count')) return send(200, 1)
+      const answer = (): void => {
+        const bare = (body['include'] as string[] | undefined)?.length === 0
+        send(200, {
+          ids: ['lost-1'],
+          documents: bare ? null : ['Lost memory'],
+          metadatas: bare ? null : [{ data: 'Lost memory', user_id: 'agent' }],
+        })
+      }
+      if (url.endsWith('/get')) {
+        if (parked) parked.push(answer)
+        else answer()
+        return
+      }
+      if (url.endsWith('/query')) {
+        return lost
+          ? send(500, {
+              error: 'InternalError',
+              message: 'Error executing plan: Internal error: Error finding id',
+            })
+          : send(200, { ids: [['lost-1']] })
+      }
+      if (url.endsWith('/upsert')) {
+        lost = false
+        return send(200, {})
+      }
+      send(404, {})
+    })().catch(() => res.end())
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  return {
+    url: `http://127.0.0.1:${port}`,
+    hold: () => {
+      parked = []
+    },
+    /** Requests that have not been answered yet. */
+    waiting: () => parked?.length ?? 0,
+    release: async () => {
+      const waiting = parked ?? []
+      parked = null
+      for (const answer of waiting) answer()
+      // Let the released responses reach the client before the server goes away.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
 }
 
 /** A data directory as a Python instance on its default mem0 backend left it. */
@@ -201,5 +304,302 @@ describe('memory backend resolution on upgrade', () => {
     } finally {
       resetLogging()
     }
+  })
+})
+
+describe('memory index repair job', () => {
+  it('starts without waiting, runs once at a time, and stops a run in flight', async () => {
+    let began!: () => void
+    let release!: () => void
+    const signals: AbortSignal[] = []
+    let runs = 0
+    const job = new MemoryIndexRepairJob(
+      (signal) =>
+        new Promise<void>((resolve) => {
+          runs += 1
+          signals.push(signal)
+          began()
+          release = resolve
+        }),
+    )
+
+    expect(job.start()).toBe(true)
+    expect(job.running).toBe(true)
+    await new Promise<void>((resolve) => (began = resolve))
+    // A run already going is not started a second time.
+    expect(job.start()).toBe(false)
+    expect(runs).toBe(1)
+
+    let stopped = false
+    const stopping = job.stop().then(() => (stopped = true))
+    await settle(() => signals[0]!.aborted)
+    // The run was told to stop, and stopping waits for it to let go.
+    expect(stopped).toBe(false)
+    release()
+    await stopping
+    expect(job.running).toBe(false)
+    await job.stop()
+  })
+
+  it('keeps a failing repair from taking the process down', async () => {
+    const job = new MemoryIndexRepairJob(async () => {
+      throw new Error('late failure')
+    })
+    expect(job.start()).toBe(true)
+    await settle(() => !job.running)
+    await job.stop()
+    expect(job.running).toBe(false)
+  })
+
+  it('does nothing when the repair is switched off', async () => {
+    let runs = 0
+    const job = new MemoryIndexRepairJob(async () => void (runs += 1), { enabled: false })
+    expect(job.start()).toBe(false)
+    expect(job.running).toBe(false)
+    await job.stop()
+    expect(runs).toBe(0)
+  })
+})
+
+describe('memory index repair reports', () => {
+  function capture() {
+    const lines: Array<{ level: 'info' | 'warn'; message: string }> = []
+    return {
+      lines,
+      log: {
+        info: (message: string) => lines.push({ level: 'info', message }),
+        warn: (message: string) => lines.push({ level: 'warn', message }),
+      },
+    }
+  }
+
+  it('reports a repaired collection as news and a healthy one not at all', () => {
+    const { lines, log } = capture()
+    reportMemoryIndexRepair(log, { collection: 'memories', orphans: 0, repaired: 0 })
+    expect(lines).toEqual([])
+    reportMemoryIndexRepair(log, { collection: 'memories', orphans: 3, repaired: 3 })
+    expect(lines).toEqual([
+      {
+        level: 'info',
+        message: tr('system.chroma_index_repaired', { collection: 'memories', count: 3 }),
+      },
+    ])
+  })
+
+  it('warns in both languages about what could not be repaired, and why', () => {
+    const report: MemoryIndexRepairReport = {
+      collection: 'memories',
+      orphans: 5,
+      repaired: 2,
+      problem: 'failed',
+      detail: 'Chroma HTTP 503 (http://chroma.test/x): busy',
+    }
+    const english = capture()
+    const chinese = capture()
+    withLocale('en', () => reportMemoryIndexRepair(english.log, report))
+    withLocale('zh-CN', () => reportMemoryIndexRepair(chinese.log, report))
+    expect(english.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          'The Chroma vector index is missing 5 memories in collection memories and 2 of them were written again; ' +
+          'the rest were left as they are because a request while writing them again failed: Chroma HTTP 503 (http://chroma.test/x): busy',
+      },
+    ])
+    expect(chinese.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          'Chroma 向量索引缺少 memories 集合中的 5 条记忆，已补写 2 条，其余保持原状：补写过程中的请求失败: Chroma HTTP 503 (http://chroma.test/x): busy',
+      },
+    ])
+  })
+
+  it.each(['en', 'zh-CN'] as const)('names every other reason in %s', (locale) => {
+    const { lines, log } = capture()
+    const reasons = {
+      embed_unavailable: 'system.chroma_index_repair_embed_unavailable',
+      dimension_mismatch: 'system.chroma_index_repair_dimension_mismatch',
+    } as const
+    const problems = Object.keys(reasons) as Array<keyof typeof reasons>
+    withLocale(locale, () => {
+      for (const problem of problems) {
+        reportMemoryIndexRepair(log, {
+          collection: 'memories',
+          orphans: 2,
+          repaired: 0,
+          problem,
+        })
+      }
+    })
+    const reasonTexts = problems.map((problem) => withLocale(locale, () => tr(reasons[problem])))
+    expect(lines.map((line) => line.level)).toEqual(['warn', 'warn'])
+    lines.forEach((line, idx) => {
+      expect(line.message).toContain(reasonTexts[idx])
+      expect(line.message).not.toContain('{{')
+    })
+    // The same line says which collection, and how many are still missing.
+    expect(lines[0]!.message).toContain('memories')
+    expect(lines[0]!.message).toContain('2')
+  })
+
+  it('warns in both languages when the index could not be checked', () => {
+    const english = capture()
+    const chinese = capture()
+    withLocale('en', () => {
+      reportMemoryIndexRepair(english.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'scan_failed',
+        detail: 'Chroma HTTP 400 (http://chroma.test/x): nope',
+      })
+      reportMemoryIndexRepair(english.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'too_large',
+      })
+      reportMemoryIndexRepair(english.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'unsupported_server',
+      })
+    })
+    withLocale('zh-CN', () => {
+      reportMemoryIndexRepair(chinese.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'scan_failed',
+        detail: 'Chroma HTTP 400 (http://chroma.test/x): nope',
+      })
+      reportMemoryIndexRepair(chinese.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'too_large',
+      })
+      reportMemoryIndexRepair(chinese.log, {
+        collection: 'memories',
+        orphans: 0,
+        repaired: 0,
+        problem: 'unsupported_server',
+      })
+    })
+    expect(english.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          'The Chroma vector index of collection memories could not be checked: Chroma HTTP 400 (http://chroma.test/x): nope',
+      },
+      {
+        level: 'warn',
+        message:
+          'Collection memories holds more than 200000 memories, so its Chroma vector index was not checked',
+      },
+      {
+        level: 'warn',
+        message:
+          'The Chroma server is older than version 1.5 and does not report what its collections hold, so their vector indexes were not checked; upgrade the server to have lost memories repaired',
+      },
+    ])
+    expect(chinese.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          '无法检查 Chroma 集合 memories 的向量索引：Chroma HTTP 400 (http://chroma.test/x): nope',
+      },
+      {
+        level: 'warn',
+        message: 'Chroma 集合 memories 的记忆超过 200000 条，未检查其向量索引',
+      },
+      {
+        level: 'warn',
+        message:
+          'Chroma 服务端版本低于 1.5，不报告集合的内容信息，未检查其向量索引；升级服务端后丢失的记忆会被自动补写',
+      },
+    ])
+  })
+})
+
+describe('memory index repair at start-up', () => {
+  const cleanups: Array<() => Promise<void>> = []
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()?.()
+    resetLogging()
+  })
+
+  /** A mem0-backed instance on the given Chroma; closing it twice is harmless. */
+  async function boot(chromaUrl: string, env: NodeJS.ProcessEnv = {}) {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-index-repair-'))
+    cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
+    const config = loadConfig({
+      COWORKER_DATA_DIR: dataDir,
+      COWORKER_PROFILE: 'desktop',
+      COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      MEMORY__BACKEND: 'mem0',
+      // A repair that finds something would need vectors; without any it reports why.
+      MEMORY__EMBEDDER: 'noop',
+      MEMORY__CHROMA_URL: chromaUrl,
+      ...env,
+    })
+    const booted = await createRuntimeFromConfig(config, { onRestartRequested: () => {} })
+    let closed = false
+    const close = async (): Promise<void> => {
+      if (closed) return
+      closed = true
+      await booted.close()
+    }
+    cleanups.push(close)
+    // The runtime configures its own logging, so its lines are read back from the file.
+    const logFile = path.join(dataDir, 'logs', 'coworker.log')
+    return { ...booted, close, logFile }
+  }
+
+  it('runs beside the instance once started, and reports through the memory log', async () => {
+    const chroma = await startLosingChroma()
+    cleanups.push(chroma.close)
+    const booted = await boot(chroma.url)
+
+    // Bringing the instance up neither runs the repair nor waits for it.
+    expect(booted.memoryIndexRepair.running).toBe(false)
+    expect(booted.memoryIndexRepair.start()).toBe(true)
+    await settle(() => !booted.memoryIndexRepair.running)
+    // The report is in the language the instance runs in.
+    const expected = tr('system.chroma_index_repair_incomplete', {
+      collection: 'memories',
+      count: 1,
+      repaired: 0,
+      reason: tr('system.chroma_index_repair_embed_unavailable'),
+    })
+    await booted.close()
+    const logged = readFileSync(booted.logFile, 'utf8')
+    expect(logged.split(expected)).toHaveLength(2)
+  })
+
+  it('closes without waiting for a repair that is still checking the index', async () => {
+    const chroma = await startLosingChroma()
+    cleanups.push(chroma.close)
+    chroma.hold()
+    const booted = await boot(chroma.url)
+
+    expect(booted.memoryIndexRepair.start()).toBe(true)
+    await settle(() => chroma.waiting() > 0)
+    // The repair is parked inside its first request; closing cancels it.
+    const closedAt = Date.now()
+    await booted.close()
+    expect(Date.now() - closedAt).toBeLessThan(4_000)
+    expect(booted.memoryIndexRepair.running).toBe(false)
+    await chroma.release()
+  })
+
+  it('is switched off by MEMORY__CHROMA_AUTOFIX=false', async () => {
+    const chroma = await startLosingChroma()
+    cleanups.push(chroma.close)
+    const booted = await boot(chroma.url, { MEMORY__CHROMA_AUTOFIX: 'false' })
+    expect(booted.memoryIndexRepair.start()).toBe(false)
+    expect(booted.memoryIndexRepair.running).toBe(false)
   })
 })

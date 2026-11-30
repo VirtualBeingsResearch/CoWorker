@@ -1,0 +1,729 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { MemoryRecord } from '@coworker/contracts'
+import {
+  ChromaHttpMemoryStore,
+  FileMemoryStore,
+  ManagedChromaProcess,
+  MAX_INDEX_REPAIR_RECORDS,
+  MemoryEngine,
+  NoopEmbedder,
+  SqliteMemoryStore,
+  lexicalFallbackVector,
+  resolveChromaCommand,
+  type ChromaStoreWarning,
+  type Embedder,
+  type MemoryIndexRepairOptions,
+  type MemoryIndexRepairReport,
+} from '../src/index.js'
+
+const NOW = '2026-01-02T03:04:05.000Z'
+const DIM = 4
+const QUERY_VECTOR = [0.25, 0.25, 0.25, 0.25]
+
+function record(id: string, content: string): MemoryRecord {
+  return {
+    id,
+    user_id: 'agent',
+    content,
+    category: 'general',
+    tags: [],
+    hash: `hash-${id}`,
+    created_at: NOW,
+    updated_at: NOW,
+    metadata: {},
+  }
+}
+
+interface Stored {
+  document: string | null
+  metadata: Record<string, unknown>
+  embedding: number[]
+}
+
+interface Failure {
+  /** Request the failure answers: `query`, `upsert`, ... */
+  action: string
+  status: number
+  body: string
+  /** Matching requests it answers; defaults to one. */
+  times?: number
+}
+
+/**
+ * Chroma as a repair sees it: the records the metadata store holds, and the
+ * ids its vector index resolves. A filtered query fails as a whole as soon as
+ * it names a record the index lacks, which is what breaks real searches.
+ */
+function fakeChroma(
+  initial: Record<string, Record<string, Stored>>,
+  lost: Record<string, string[]> = {},
+) {
+  const collectionIds: Record<string, string> = {
+    memories: 'col-primary',
+    memories_lexical: 'col-fallback',
+  }
+  const items: Record<string, Record<string, Stored>> = structuredClone(initial)
+  const indexed: Record<string, Set<string>> = {}
+  for (const [name, records] of Object.entries(items)) {
+    indexed[name] = new Set(Object.keys(records).filter((id) => !(lost[name] ?? []).includes(id)))
+  }
+  const calls: Array<{ action: string; collection: string; body: Record<string, unknown> }> = []
+  const failures: Failure[] = []
+  const state = {
+    count: null as number | null,
+    /** Overrides the vector size a collection reports; `undefined` reads it from the records. */
+    dimension: undefined as number | null | undefined,
+  }
+
+  const json = (value: unknown, status = 200): Response =>
+    new Response(JSON.stringify(value), { status })
+
+  const matches = (stored: Stored, where: unknown): boolean => {
+    const clauses = (where as Record<string, unknown> | undefined)?.['$and'] as
+      Array<Record<string, unknown>> | undefined
+    const filters = clauses ?? (where ? [where as Record<string, unknown>] : [])
+    return filters.every((filter) => {
+      const [key] = Object.keys(filter)
+      if (!key) return true
+      const expected = filter[key]
+      const actual = stored.metadata[key]
+      if (expected && typeof expected === 'object' && '$in' in expected) {
+        return (expected['$in'] as unknown[]).includes(actual)
+      }
+      return actual === expected
+    })
+  }
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (url.endsWith('/heartbeat')) return json({})
+    if (url.endsWith('/collections')) {
+      const name = String(body['name'])
+      const first = Object.values(items[name] ?? {})[0]
+      return json({
+        id: collectionIds[name],
+        name,
+        dimension:
+          state.dimension !== undefined ? state.dimension : first ? first.embedding.length : null,
+      })
+    }
+    const count = url.match(/\/collections\/([^/]+)\/count$/)
+    const match = url.match(/\/collections\/([^/]+)\/(get|query|upsert|delete)$/)
+    const entry = Object.entries(collectionIds).find(
+      ([, id]) => id === count?.[1] || id === match?.[1],
+    )
+    if (!entry) return json({}, 404)
+    const [collection] = entry
+    const records = (): Record<string, Stored> => (items[collection] ??= {})
+    const resolved = (): Set<string> => (indexed[collection] ??= new Set())
+    if (count) return json(state.count ?? Object.keys(records()).length)
+
+    const action = match![2]!
+    calls.push({ action, collection, body })
+    const failure = failures.find((candidate) => candidate.action === action)
+    if (failure) {
+      failure.times = (failure.times ?? 1) - 1
+      if (failure.times <= 0) failures.splice(failures.indexOf(failure), 1)
+      return new Response(failure.body, { status: failure.status })
+    }
+
+    if (action === 'upsert') {
+      const ids = body['ids'] as string[]
+      const embeddings = body['embeddings'] as number[][]
+      const documents = body['documents'] as Array<string | null>
+      const metadatas = body['metadatas'] as Array<Record<string, unknown>>
+      ids.forEach((id, idx) => {
+        records()[id] = {
+          document: documents[idx] ?? null,
+          metadata: metadatas[idx]!,
+          embedding: embeddings[idx]!,
+        }
+        resolved().add(id)
+      })
+      return json({})
+    }
+    if (action === 'delete') {
+      for (const id of body['ids'] as string[]) {
+        delete records()[id]
+        resolved().delete(id)
+      }
+      return json({ deleted: 1 })
+    }
+
+    const requested = body['ids'] as string[] | undefined
+    const bare = (body['include'] as string[] | undefined)?.length === 0
+    const ids = requested
+      ? requested.filter((id) => id in records())
+      : Object.entries(records())
+          .filter(([, stored]) => matches(stored, body['where']))
+          .map(([id]) => id)
+    if (action === 'query') {
+      if (ids.some((id) => !resolved().has(id))) {
+        return json(
+          {
+            error: 'InternalError',
+            message: 'Error executing plan: Internal error: Error finding id',
+          },
+          500,
+        )
+      }
+      const hits = ids
+        .filter((id) => resolved().has(id))
+        .slice(0, Number(body['n_results'] ?? ids.length))
+      const of = (pick: (stored: Stored) => unknown): unknown =>
+        bare ? null : [hits.map((id) => pick(records()[id]!))]
+      return json({
+        ids: [hits],
+        documents: of((stored) => stored.document),
+        metadatas: of((stored) => stored.metadata),
+        distances: bare ? null : [hits.map(() => 0.2)],
+      })
+    }
+    const offset = Number(body['offset'] ?? 0)
+    const page = ids.slice(offset, offset + Number(body['limit'] ?? ids.length))
+    return json({
+      ids: page,
+      documents: bare ? null : page.map((id) => records()[id]!.document),
+      metadatas: bare ? null : page.map((id) => records()[id]!.metadata),
+    })
+  }
+
+  return {
+    fetchImpl,
+    calls,
+    failures,
+    state,
+    items,
+    upserts: (collection: string) =>
+      calls.filter((c) => c.action === 'upsert' && c.collection === collection),
+    count: (action: string) => calls.filter((c) => c.action === action).length,
+  }
+}
+
+const stored = (text: string, extra: Record<string, unknown> = {}): Stored => ({
+  document: text,
+  metadata: { data: text, user_id: 'agent', category: 'general', ...extra },
+  embedding: [0.1, 0.2, 0.3, 0.4],
+})
+
+const fresh = (text: string): number[] => [1, text.length / 100, 0, 0]
+
+function openStore(
+  chroma: ReturnType<typeof fakeChroma>,
+  hooks: Partial<
+    Pick<ConstructorParameters<typeof ChromaHttpMemoryStore>[0], 'onWarning' | 'onIndexRepair'>
+  > = {},
+) {
+  const store = new ChromaHttpMemoryStore({
+    baseUrl: 'http://chroma.test',
+    fetchImpl: chroma.fetchImpl,
+    repairRetryDelaysMs: [0, 0],
+    ...hooks,
+  })
+  return store
+}
+
+const repairOptions = (
+  embed: MemoryIndexRepairOptions['embed'],
+  dimension: number | null = DIM,
+) => ({
+  dimension,
+  embed,
+})
+
+describe('ChromaHttpMemoryStore.repairIndex', () => {
+  it('writes again what the vector index lost, as it was stored, and unblocks filtered search', async () => {
+    const chroma = fakeChroma(
+      {
+        memories: {
+          'kept-1': stored('Kept memory'),
+          // Keys of earlier writers survive a repair, as do typed values.
+          'lost-1': stored('Lost memory', { agent_id: 'a1', rank: 3, pinned: true, score: 0.5 }),
+        },
+      },
+      { memories: ['lost-1'] },
+    )
+    const warnings: ChromaStoreWarning[] = []
+    const reports: MemoryIndexRepairReport[] = []
+    const store = openStore(chroma, {
+      onWarning: (warning) => warnings.push(warning),
+      onIndexRepair: (report) => reports.push(report),
+    })
+    await store.init()
+    const embedded: string[][] = []
+
+    // Before the repair the filtered query fails; the search falls back to lexical ranking.
+    expect(
+      (await store.search({ query: 'memory', user_id: 'agent', queryVector: QUERY_VECTOR })).length,
+    ).toBe(2)
+    expect(warnings.map((warning) => warning.code)).toEqual(['vector_index_incomplete'])
+
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => {
+        embedded.push(texts)
+        return texts.map(fresh)
+      }),
+    )
+    expect(outcome).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 1, repaired: 1 },
+    ])
+    // Every checked collection is reported; what to make of it is the caller's choice.
+    expect(reports).toEqual(outcome)
+
+    expect(embedded).toEqual([['Lost memory']])
+    const [written] = chroma.upserts('memories')
+    expect(written!.body).toEqual({
+      ids: ['lost-1'],
+      embeddings: [fresh('Lost memory')],
+      documents: ['Lost memory'],
+      metadatas: [
+        {
+          data: 'Lost memory',
+          user_id: 'agent',
+          category: 'general',
+          agent_id: 'a1',
+          rank: 3,
+          pinned: true,
+          score: 0.5,
+        },
+      ],
+    })
+    expect(chroma.items['memories']!['kept-1']).toEqual(stored('Kept memory'))
+
+    // The vector index resolves the record again, so the filtered query goes through.
+    const hits = await store.search({
+      query: 'memory',
+      user_id: 'agent',
+      queryVector: QUERY_VECTOR,
+    })
+    expect(hits.map((hit) => hit.id).sort()).toEqual(['kept-1', 'lost-1'])
+    expect(hits[0]!.score).toBeCloseTo(1 / 1.2)
+    expect(warnings).toHaveLength(1)
+    expect(
+      chroma.calls.some((call) => call.action === 'query' && call.body['where'] === undefined),
+    ).toBe(true)
+
+    // A second pass finds nothing left to write.
+    chroma.calls.length = 0
+    expect(await store.repairIndex(repairOptions(async () => []))).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 0, repaired: 0 },
+    ])
+    expect(chroma.upserts('memories')).toEqual([])
+    expect(embedded).toHaveLength(1)
+    await store.close()
+  })
+
+  it('finds every lost record among many by splitting only the blocks that fail', async () => {
+    const many: Record<string, Stored> = {}
+    const lostIds = ['m0', 'm17', 'm299', 'm1500', 'm2999']
+    for (let i = 0; i < 3000; i += 1) many[`m${i}`] = stored(`memory ${i}`)
+    const chroma = fakeChroma({ memories: many }, { memories: lostIds })
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 5, repaired: 5 })
+    const writtenIds = chroma.upserts('memories').flatMap((call) => call.body['ids'] as string[])
+    expect(new Set(writtenIds)).toEqual(new Set(lostIds))
+    // Three blocks cover the 3000 ids; only the failing ones are split further.
+    const queries = chroma.calls.filter((call) => call.action === 'query')
+    expect(queries.length).toBeGreaterThan(3)
+    expect(queries.length).toBeLessThan(150)
+    expect(queries.every((call) => call.body['where'] === undefined)).toBe(true)
+    await store.close()
+  })
+
+  it('repairs the lexical collection from the text alone, without an embedder', async () => {
+    const chroma = fakeChroma(
+      {
+        memories_lexical: {
+          'lex-kept': {
+            document: 'Kept',
+            metadata: { data: 'Kept', user_id: 'agent' },
+            embedding: lexicalFallbackVector('Kept'),
+          },
+          'lex-lost': {
+            document: 'Lexical memory',
+            metadata: { data: 'Lexical memory', user_id: 'agent' },
+            embedding: lexicalFallbackVector('Lexical memory'),
+          },
+        },
+      },
+      { memories_lexical: ['lex-lost'] },
+    )
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(
+      repairOptions(async () => {
+        throw new Error('the lexical collection needs no embedding')
+      }, null),
+    )
+    expect(outcome[0]).toEqual({ collection: 'memories_lexical', orphans: 1, repaired: 1 })
+    const [written] = chroma.upserts('memories_lexical')
+    expect(written!.body['ids']).toEqual(['lex-lost'])
+    expect(written!.body['embeddings']).toEqual([lexicalFallbackVector('Lexical memory')])
+    await store.close()
+  })
+
+  it('reports an embedder that yields no vector and leaves the records as they are', async () => {
+    const chroma = fakeChroma(
+      { memories: { 'lost-1': stored('One'), 'lost-2': stored('Two') } },
+      { memories: ['lost-1', 'lost-2'] },
+    )
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => texts.map(() => null), null),
+    )
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 2,
+      repaired: 0,
+      problem: 'embed_unavailable',
+    })
+    expect(chroma.upserts('memories')).toEqual([])
+    await store.close()
+  })
+
+  it('spares the embedding when the vectors cannot fit the collection', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    const store = openStore(chroma)
+    await store.init()
+
+    // Known up front from the embedder...
+    const known = repairOptions(async () => {
+      throw new Error('must not embed')
+    }, DIM + 1)
+    expect(await store.repairIndex(known)).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 1, repaired: 0, problem: 'dimension_mismatch' },
+    ])
+    // ...and otherwise from the first vectors it returns.
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => texts.map((text) => fresh(text).slice(0, 2)), null),
+    )
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 1,
+      repaired: 0,
+      problem: 'dimension_mismatch',
+    })
+    expect(chroma.upserts('memories')).toEqual([])
+    await store.close()
+  })
+
+  it('tries a failed embedding or write again before reporting it', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    const store = openStore(chroma)
+    await store.init()
+
+    let attempts = 0
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => {
+        attempts += 1
+        if (attempts === 1) throw new Error('Embedding request failed (503)')
+        return texts.map(fresh)
+      }),
+    )
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 1, repaired: 1 })
+    expect(attempts).toBe(2)
+
+    attempts = 0
+    chroma.failures.push({ action: 'upsert', status: 503, body: 'busy', times: 1 })
+    chroma.items['memories']!['lost-2'] = stored('Two')
+    expect(await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 1, repaired: 1 },
+    ])
+    // One write for the first repair, then the failed one and its retry.
+    expect(chroma.upserts('memories')).toHaveLength(3)
+    await store.close()
+  })
+
+  it('gives up on a write that keeps failing and says what Chroma answered', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    chroma.failures.push({ action: 'upsert', status: 503, body: 'busy', times: 10 })
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 1,
+      repaired: 0,
+      problem: 'failed',
+      detail: expect.stringContaining('Chroma HTTP 503'),
+    })
+    // The write, then once per retry delay.
+    expect(chroma.upserts('memories')).toHaveLength(3)
+    await store.close()
+  })
+
+  it('never writes a record that was deleted while it was being embedded', async () => {
+    const chroma = fakeChroma(
+      { memories: { 'lost-a': stored('A memory'), 'lost-b': stored('B memory') } },
+      { memories: ['lost-a', 'lost-b'] },
+    )
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => {
+        // Deleted while the embedding is in flight, the way a tool call would.
+        expect(await store.delete('lost-b')).toBe(true)
+        return texts.map(fresh)
+      }),
+    )
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 1, repaired: 1 })
+    expect(chroma.upserts('memories').map((call) => call.body['ids'])).toEqual([['lost-a']])
+    expect(await store.get('lost-b')).toBeNull()
+    await store.close()
+  })
+
+  it("treats only Chroma's unresolved-id answer as a lost record", async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    chroma.failures.push({
+      action: 'query',
+      status: 400,
+      body: JSON.stringify({
+        error: 'InvalidArgumentError',
+        message: 'Collection expecting embedding with dimension of 4, got 3',
+      }),
+    })
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(
+      repairOptions(async () => {
+        throw new Error('must not embed')
+      }),
+    )
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 0,
+      repaired: 0,
+      problem: 'scan_failed',
+      detail: expect.stringContaining('Chroma HTTP 400'),
+    })
+    expect(chroma.upserts('memories')).toEqual([])
+    await store.close()
+  })
+
+  it('checks nothing in an empty collection and skips one that is too large', async () => {
+    const chroma = fakeChroma({ memories: {} })
+    const store = openStore(chroma)
+    await store.init()
+
+    expect(await store.repairIndex(repairOptions(async () => []))).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 0, repaired: 0 },
+    ])
+    expect(chroma.calls).toEqual([])
+
+    chroma.state.count = MAX_INDEX_REPAIR_RECORDS + 1
+    expect((await store.repairIndex(repairOptions(async () => [])))[1]).toEqual({
+      collection: 'memories',
+      orphans: 0,
+      repaired: 0,
+      problem: 'too_large',
+    })
+    expect(chroma.calls).toEqual([])
+    await store.close()
+  })
+
+  it('asks for a newer server instead of checking one that names no vector size', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    chroma.state.dimension = null
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(
+      repairOptions(async () => {
+        throw new Error('must not embed')
+      }),
+    )
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 0,
+      repaired: 0,
+      problem: 'unsupported_server',
+    })
+    expect(chroma.calls.map((call) => call.action)).toEqual(['get'])
+    await store.close()
+  })
+
+  it('stops when asked, reports nothing, and does not pick the work back up', async () => {
+    const many: Record<string, Stored> = {}
+    for (let i = 0; i < 40; i += 1) many[`lost-${i}`] = stored(`memory ${i}`)
+    const chroma = fakeChroma({ memories: many }, { memories: Object.keys(many) })
+    const reports: MemoryIndexRepairReport[] = []
+    const store = openStore(chroma, { onIndexRepair: (report) => reports.push(report) })
+    await store.init()
+    const controller = new AbortController()
+    let embeddings = 0
+
+    const outcome = await store.repairIndex({
+      dimension: DIM,
+      signal: controller.signal,
+      // The signal arrives during the first batch of 32; the second is never reached.
+      embed: async (texts) => {
+        embeddings += 1
+        controller.abort()
+        return texts.map(fresh)
+      },
+    })
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 40, repaired: 0 })
+    // The lexical collection had been checked before the stop; the other report is withheld.
+    expect(reports).toEqual([{ collection: 'memories_lexical', orphans: 0, repaired: 0 }])
+    expect(embeddings).toBe(1)
+    expect(chroma.upserts('memories')).toEqual([])
+    await store.close()
+  })
+
+  it('shares one run between callers that start together', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    const store = openStore(chroma)
+    await store.init()
+
+    const options = repairOptions(async (texts) => texts.map(fresh))
+    const [first, second] = await Promise.all([
+      store.repairIndex(options),
+      store.repairIndex(options),
+    ])
+    expect(second).toEqual(first)
+    expect(chroma.upserts('memories')).toHaveLength(1)
+    await store.close()
+  })
+})
+
+describe('MemoryEngine.repairIndex', () => {
+  const dirs: string[] = []
+
+  afterEach(() => {
+    while (dirs.length > 0) {
+      const dir = dirs.pop()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('has nothing to do for stores that keep no vector index', async () => {
+    const sqlite = new MemoryEngine({
+      store: new SqliteMemoryStore(':memory:'),
+      embedder: new NoopEmbedder(),
+    })
+    await sqlite.init()
+    expect(await sqlite.repairIndex()).toBeNull()
+    await sqlite.close()
+
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-repair-'))
+    dirs.push(dir)
+    const file = new MemoryEngine({ store: new FileMemoryStore(dir), embedder: new NoopEmbedder() })
+    await file.init()
+    expect(await file.repairIndex()).toBeNull()
+    await file.close()
+  })
+
+  it('hands the store the embedder in batches, with the dimension it knows', async () => {
+    const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
+    const batches: string[][] = []
+    const embedder: Embedder = {
+      name: 'fake',
+      dimension: DIM,
+      embed: async () => {
+        throw new Error('the repair embeds in batches')
+      },
+      embedBatch: async (texts) => {
+        batches.push(texts)
+        return texts.map(fresh)
+      },
+    }
+    const store = new ChromaHttpMemoryStore({
+      baseUrl: 'http://chroma.test',
+      fetchImpl: chroma.fetchImpl,
+    })
+    const engine = new MemoryEngine({ store, embedder })
+    await engine.init()
+
+    expect(await engine.repairIndex()).toEqual([
+      { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+      { collection: 'memories', orphans: 1, repaired: 1 },
+    ])
+    expect(batches).toEqual([['One']])
+    expect(chroma.upserts('memories')[0]!.body['embeddings']).toEqual([fresh('One')])
+    await engine.close()
+  })
+})
+
+// The real server, for whoever has the Chroma CLI the project pins. It is the
+// only way to see the failure the repair exists for, since the fake above is
+// written from the same reading of Chroma as the repair itself.
+const chromaCommand = resolveChromaCommand({})
+
+describe.skipIf('error' in chromaCommand)(
+  'ChromaHttpMemoryStore.repairIndex against a real Chroma',
+  () => {
+    it('writes again what a second server on the same directory left behind', async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-chroma-repair-'))
+      const command = (chromaCommand as { command: string }).command
+      // One directory, two servers: the second learns of the first's records, not the other way round.
+      const owner = new ManagedChromaProcess({ dataPath: dir, command })
+      const other = new ManagedChromaProcess({ dataPath: dir, command })
+      const warnings: ChromaStoreWarning[] = []
+      let store: ChromaHttpMemoryStore | null = null
+      try {
+        store = new ChromaHttpMemoryStore({
+          baseUrl: await owner.start(),
+          onWarning: (warning) => warnings.push(warning),
+        })
+        await store.init()
+        await store.upsert(record('kept-1', 'Kept by the server that stays'), QUERY_VECTOR)
+        const search = { query: 'server', user_id: 'agent', queryVector: QUERY_VECTOR }
+        // The first read of a collection is when a server settles what its
+        // directory holds; everything written after that stays unknown to it.
+        expect((await store.search(search)).map((hit) => hit.id)).toEqual(['kept-1'])
+
+        const outsider = new ChromaHttpMemoryStore({ baseUrl: await other.start() })
+        await outsider.init()
+        await outsider.upsert(
+          record('lost-1', 'Written by a server that goes away'),
+          [0.4, 0.3, 0.2, 0.1],
+        )
+        await outsider.close()
+        await other.stop()
+
+        // The owner's vector index never saw the record, so the filtered query fails.
+        expect((await store.search(search)).map((hit) => hit.id).sort()).toEqual([
+          'kept-1',
+          'lost-1',
+        ])
+        expect(warnings.map((warning) => warning.code)).toEqual(['vector_index_incomplete'])
+
+        const outcome = await store.repairIndex({
+          dimension: DIM,
+          embed: async (texts) => texts.map((text) => [text.length / 100, 0.5, 0.5, 0.5]),
+        })
+        expect(outcome).toEqual([
+          { collection: 'memories_lexical', orphans: 0, repaired: 0 },
+          { collection: 'memories', orphans: 1, repaired: 1 },
+        ])
+        expect((await store.search(search)).map((hit) => hit.id).sort()).toEqual([
+          'kept-1',
+          'lost-1',
+        ])
+        expect(warnings).toHaveLength(1)
+      } finally {
+        await store?.close()
+        await owner.stop()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
+  },
+)

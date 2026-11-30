@@ -81,6 +81,13 @@ describe('@coworker/core', () => {
     expect(withAlias.memory.chromaUrl).toBe('http://chroma-alias:8002')
   })
 
+  it('repairs the Chroma vector index at each start unless MEMORY__CHROMA_AUTOFIX says otherwise', () => {
+    expect(loadConfig({ MEMORY__BACKEND: 'mem0' }).memory.chromaAutofix).toBe(true)
+    expect(loadConfig({ MEMORY__CHROMA_AUTOFIX: 'false' }).memory.chromaAutofix).toBe(false)
+    expect(loadConfig({ MEMORY__CHROMA_AUTOFIX: '0' }).memory.chromaAutofix).toBe(false)
+    expect(loadConfig({ MEMORY__CHROMA_AUTOFIX: 'maybe' }).memory.chromaAutofix).toBe(true)
+  })
+
   it('keeps communication token listeners synchronized on primary token rotation', () => {
     const registry = new CommunicationTokenRegistry({ primaryToken: 'initial-token' })
     const seen: string[] = []

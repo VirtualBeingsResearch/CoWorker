@@ -601,6 +601,15 @@ embedder_unavailable = "本地 embedding 运行时不可用，长期记忆检索
 memory_backend_warning = "长期记忆后端请求失败，本次检索跳过了对应的数据源：{{detail}}"
 embedder_ready = "本地 embedding 已就绪（{{model}}，{{dimension}} 维）"
 chroma_dimension_mismatch = "当前 embedding 与 Chroma 中已有记忆的向量维度不一致，已有记忆改用词法匹配检索：{{detail}}"
+chroma_vector_index_incomplete = "Chroma 向量索引缺少部分记忆，向量检索暂时退回词法匹配，下次启动时会自动补写：{{detail}}"
+chroma_index_repaired = "Chroma 向量索引缺少 {{collection}} 集合中的 {{count}} 条记忆，已重新写入，向量检索恢复"
+chroma_index_repair_incomplete = "Chroma 向量索引缺少 {{collection}} 集合中的 {{count}} 条记忆，已补写 {{repaired}} 条，其余保持原状：{{reason}}"
+chroma_index_scan_failed = "无法检查 Chroma 集合 {{collection}} 的向量索引：{{detail}}"
+chroma_index_scan_skipped = "Chroma 集合 {{collection}} 的记忆超过 {{limit}} 条，未检查其向量索引"
+chroma_index_unsupported_server = "Chroma 服务端版本低于 {{version}}，不报告集合的内容信息，未检查其向量索引；升级服务端后丢失的记忆会被自动补写"
+chroma_index_repair_embed_unavailable = "当前没有可用的 embedding，无法重新向量化"
+chroma_index_repair_dimension_mismatch = "当前 embedding 与该集合的向量维度不一致"
+chroma_index_repair_failed = "补写过程中的请求失败{{detail}}"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL 不是有效的地址"

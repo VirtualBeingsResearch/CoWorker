@@ -72,7 +72,10 @@ describe('Container image & compose definitions', () => {
 
     expect(pyproject).toContain('package = false')
     expect(pyproject).toContain('dependencies = []')
-    expect(pyproject).toContain('chromadb>=0.5')
+    // The start-up repair of the memory index is verified against Chroma 1.5, whose
+    // collections report their vector dimension.
+    expect(pyproject).toContain('chromadb>=1.5')
+    expect(pyproject).not.toContain('chromadb>=0.')
 
     expect(compose).toContain('- "${COWORKER_WORKSPACE_SOURCE:-.}:/app"')
     expect(compose).toContain('\n  coworker-workspace:\n')

@@ -8,17 +8,19 @@ requires-python = ">=3.13"
 dependencies = []
 
 [project.optional-dependencies]
+# Chroma 1.5 is the oldest version the start-up repair of the memory index is
+# verified against: it reads the vector dimension a collection reports.
 # Lightweight local Chroma CLI stack for host users who want local vector memory:
 #   uv sync --extra chroma
 chroma = [
-    "chromadb>=0.5",
+    "chromadb>=1.5",
 ]
 
 # Full container stack (Chroma + optional Hugging Face embedding model preloading).
 # Container builds install this via `WITH_MEM0=true`:
 #   uv sync --extra mem0
 mem0 = [
-    "chromadb>=0.5",
+    "chromadb>=1.5",
     "sentence-transformers>=6.1.0",
     "torch==2.14.0",
 ]

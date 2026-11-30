@@ -1,6 +1,12 @@
 import type { MemoryRecord } from '@coworker/contracts'
 import { rankLexically } from '../lexical.js'
-import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import type {
+  MemoryIndexRepairOptions,
+  MemoryIndexRepairProblem,
+  MemoryIndexRepairReport,
+  MemorySearchOptions,
+  MemoryStore,
+} from '../interfaces.js'
 import { canonicalUserId, userIdsEquivalentTo } from '../users.js'
 
 export interface ChromaHttpStoreOptions {
@@ -15,13 +21,46 @@ export interface ChromaHttpStoreOptions {
   fetchImpl?: typeof fetch
   /** Recoverable conditions the operator should know about; each fires once. */
   onWarning?: (warning: ChromaStoreWarning) => void
+  /** Receives the outcome of `repairIndex` for every collection it checks. */
+  onIndexRepair?: (report: MemoryIndexRepairReport) => void
+  /** Waits before an embedding or a write is tried again during `repairIndex`. */
+  repairRetryDelaysMs?: number[]
 }
 
 export type ChromaStoreWarning =
   | { code: 'embedding_dimension_mismatch'; detail: string }
   | { code: 'embedding_request_failed'; detail: string }
+  /** A search selected records the vector index lost; the next start writes them again. */
+  | { code: 'vector_index_incomplete'; detail: string }
+
+/** A non-2xx answer from Chroma. `status` and `body` tell failures apart. */
+export class ChromaHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Chroma's answer when a filter names a record its vector index cannot resolve. */
+function isUnresolvedId(err: unknown): boolean {
+  return (
+    err instanceof ChromaHttpError && err.status === 500 && err.body.includes(UNRESOLVED_ID_TEXT)
+  )
+}
 
 type Where = Record<string, unknown>
+
+/** A record as Chroma holds it, which is what a repair has to write back. */
+interface RawRecord {
+  id: string
+  document: string | null
+  /** The text that was vectorized: Python and TypeScript both kept it in `data`. */
+  text: string | null
+  metadata: Record<string, unknown>
+}
 
 interface CollectionEntry {
   id: string
@@ -51,6 +90,50 @@ const DEFAULT_FALLBACK_COLLECTION = 'memories_lexical'
 const LEXICAL_SCAN_LIMIT = 2000
 /** Vector candidates requested before tag and time filters narrow them. */
 const MAX_VECTOR_CANDIDATES = 100
+/** Collections larger than this are not checked for lost records; the id lists would grow too big. */
+export const MAX_INDEX_REPAIR_RECORDS = 200_000
+/** Oldest Chroma server the store supports; `pyproject.toml` asks for the same version. */
+export const MIN_CHROMA_VERSION = '1.5'
+/** Ids offered to the vector index in one request while checking for lost records. */
+const INDEX_REPAIR_BLOCK = 1000
+/** Records written again per request, which is also the local embedder's batch size. */
+const INDEX_REPAIR_BATCH = 32
+const REPAIR_RETRY_DELAYS_MS = [1_000, 3_000]
+/** The error Chroma answers when its vector index cannot resolve a filtered record. */
+const UNRESOLVED_ID_TEXT = 'Error finding id'
+/** Unwinds a repair that was asked to stop; it is not a failure. */
+const REPAIR_STOPPED = new Error('Memory index repair stopped')
+
+type RepairStop = { problem: MemoryIndexRepairProblem; detail?: string }
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function hasVector(vector: number[] | null): vector is number[] {
+  return vector !== null && vector.length > 0
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    timer.unref?.()
+    if (signal?.aborted) finish()
+    else signal?.addEventListener('abort', finish)
+  })
+}
+
+/** Any vector of the collection's dimension lets a filtered query name ids; its direction does not matter. */
+function unitVector(dimension: number): number[] {
+  const vector = new Array<number>(dimension).fill(0)
+  vector[0] = 1
+  return vector
+}
 
 /**
  * Deterministic normalized n-gram hash projection used as a lexical vector
@@ -146,9 +229,15 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
   private readonly onWarning: ((warning: ChromaStoreWarning) => void) | undefined
+  private readonly onIndexRepair: ((report: MemoryIndexRepairReport) => void) | undefined
+  private readonly repairRetryDelaysMs: number[]
   private primaryId: string | null = null
   private fallbackId: string | null = null
   private readonly warned = new Set<string>()
+  /** The repair in flight, shared by every caller while it runs. */
+  private indexRepair: Promise<MemoryIndexRepairReport[]> | null = null
+  /** Ids deleted while that repair runs, which it must not write again. */
+  private readonly deletedDuringRepair = new Set<string>()
 
   constructor(options: ChromaHttpStoreOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
@@ -159,6 +248,8 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
     this.onWarning = options.onWarning
+    this.onIndexRepair = options.onIndexRepair
+    this.repairRetryDelaysMs = options.repairRetryDelaysMs ?? REPAIR_RETRY_DELAYS_MS
   }
 
   private apiBase(): string {
@@ -166,14 +257,15 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   private async requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+    const timeout = AbortSignal.timeout(this.timeoutMs)
     const res = await this.fetchImpl(url, {
       ...init,
       headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     })
     if (!res.ok) {
       const text = await res.text().catch(() => res.statusText)
-      throw new Error(`Chroma HTTP ${res.status} (${url}): ${text}`)
+      throw new ChromaHttpError(`Chroma HTTP ${res.status} (${url}): ${text}`, res.status, text)
     }
     return (await res.json()) as T
   }
@@ -184,16 +276,22 @@ export class ChromaHttpMemoryStore implements MemoryStore {
 
   async init(): Promise<void> {
     await this.probe()
-    this.primaryId = await this.ensureCollection(this.collectionName)
-    this.fallbackId = await this.ensureCollection(this.fallbackCollectionName)
+    this.primaryId = (await this.ensureCollection(this.collectionName)).id
+    this.fallbackId = (await this.ensureCollection(this.fallbackCollectionName)).id
   }
 
-  private async ensureCollection(name: string): Promise<string> {
-    const col = await this.requestJson<{ id: string }>(`${this.apiBase()}/collections`, {
-      method: 'POST',
-      body: JSON.stringify({ name, get_or_create: true }),
-    })
-    return col.id
+  private async ensureCollection(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; dimension: number | null }> {
+    const col = await this.requestJson<{ id: string; dimension?: number | null }>(
+      `${this.apiBase()}/collections`,
+      { method: 'POST', body: JSON.stringify({ name, get_or_create: true }), signal },
+    )
+    return {
+      id: col.id,
+      dimension: typeof col.dimension === 'number' && col.dimension > 0 ? col.dimension : null,
+    }
   }
 
   private requirePrimary(): string {
@@ -331,6 +429,340 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     })
   }
 
+  /**
+   * Writes again the records Chroma's vector index lost. A filtered search
+   * names every record it selects before it searches and fails as a whole
+   * when the vector index cannot resolve one of them, so every id the
+   * metadata store holds is offered the same way: in blocks, a failing block
+   * being split until its missing ids are known. Each is then stored again
+   * with its document and metadata as they are and a new vector.
+   */
+  async repairIndex(options: MemoryIndexRepairOptions): Promise<MemoryIndexRepairReport[]> {
+    if (this.indexRepair) return this.indexRepair
+    const run = this.runIndexRepair(options)
+    this.indexRepair = run
+    try {
+      return await run
+    } finally {
+      this.indexRepair = null
+      this.deletedDuringRepair.clear()
+    }
+  }
+
+  private async runIndexRepair(
+    options: MemoryIndexRepairOptions,
+  ): Promise<MemoryIndexRepairReport[]> {
+    const reports: MemoryIndexRepairReport[] = []
+    // The lexical collection derives its vectors from the text, so it is
+    // repaired even when no embedding is available for the other one.
+    for (const collection of [
+      { name: this.fallbackCollectionName, id: this.requireFallback(), lexical: true },
+      { name: this.collectionName, id: this.requirePrimary(), lexical: false },
+    ]) {
+      const report = await this.repairCollection(collection, options)
+      reports.push(report)
+      // A run that was asked to stop reports nothing: the next start checks again.
+      if (!options.signal?.aborted) {
+        try {
+          this.onIndexRepair?.(report)
+        } catch {
+          // A reporting hook must never break memory access.
+        }
+      }
+    }
+    return reports
+  }
+
+  private async repairCollection(
+    collection: { name: string; id: string; lexical: boolean },
+    options: MemoryIndexRepairOptions,
+  ): Promise<MemoryIndexRepairReport> {
+    const report: MemoryIndexRepairReport = { collection: collection.name, orphans: 0, repaired: 0 }
+    const signal = options.signal
+    let missing: string[]
+    let probe: number[]
+    try {
+      const total = await this.countRecords(collection.id, signal)
+      if (total === 0 || signal?.aborted) return report
+      if (total > MAX_INDEX_REPAIR_RECORDS) return { ...report, problem: 'too_large' }
+      const ids = await this.fetchAllIds(collection.id, total, signal)
+      const dimension = collection.lexical
+        ? FALLBACK_VECTOR_DIM
+        : (await this.ensureCollection(collection.name, signal)).dimension
+      // A server that holds records without naming their vector size is older than the supported Chroma.
+      if (dimension === null) return { ...report, problem: 'unsupported_server' }
+      probe = unitVector(dimension)
+      missing = await this.findMissingIds(collection.id, ids, probe, signal)
+    } catch (err) {
+      return signal?.aborted
+        ? report
+        : { ...report, problem: 'scan_failed', detail: errorText(err) }
+    }
+    if (missing.length === 0) return report
+    report.orphans = missing.length
+    const outcome = await this.rewriteMissing(collection, missing, probe, options)
+    report.orphans = outcome.orphans
+    report.repaired = outcome.repaired
+    if (outcome.stop) {
+      report.problem = outcome.stop.problem
+      if (outcome.stop.detail !== undefined) report.detail = outcome.stop.detail
+    }
+    return report
+  }
+
+  /**
+   * Writes the missing records again. A record deleted meanwhile is gone by
+   * request, so it is neither expected back nor counted; of the rest, only
+   * what the vector index resolves afterwards counts as repaired.
+   */
+  private async rewriteMissing(
+    collection: { id: string; lexical: boolean },
+    missing: string[],
+    probe: number[],
+    options: MemoryIndexRepairOptions,
+  ): Promise<{ orphans: number; repaired: number; stop?: RepairStop }> {
+    const signal = options.signal
+    // A mismatch known up front saves the embedding of texts that could not be stored.
+    if (!collection.lexical && options.dimension !== null && options.dimension !== probe.length) {
+      return { orphans: missing.length, repaired: 0, stop: { problem: 'dimension_mismatch' } }
+    }
+    const written: string[] = []
+    const stop = await this.writeMissingBatches(collection, missing, probe, options, written)
+    const expecting = missing.filter((id) => !this.deletedDuringRepair.has(id))
+    if (signal?.aborted) return { orphans: expecting.length, repaired: 0 }
+    const stored = new Set(written)
+    // What was not written is unresolved as well, so only the written ids are offered.
+    const storedIds = expecting.filter((id) => stored.has(id))
+    try {
+      const unresolved = await this.findMissingIds(collection.id, storedIds, probe, signal)
+      const repaired = storedIds.length - unresolved.length
+      return repaired === expecting.length || stop
+        ? { orphans: expecting.length, repaired, stop }
+        : {
+            orphans: expecting.length,
+            repaired,
+            stop: { problem: 'failed', detail: UNRESOLVED_ID_TEXT },
+          }
+    } catch (err) {
+      return signal?.aborted
+        ? { orphans: expecting.length, repaired: 0 }
+        : {
+            orphans: expecting.length,
+            repaired: 0,
+            stop: stop ?? { problem: 'failed', detail: errorText(err) },
+          }
+    }
+  }
+
+  private async writeMissingBatches(
+    collection: { id: string; lexical: boolean },
+    missing: string[],
+    probe: number[],
+    options: MemoryIndexRepairOptions,
+    written: string[],
+  ): Promise<RepairStop | undefined> {
+    const signal = options.signal
+    for (let offset = 0; offset < missing.length; offset += INDEX_REPAIR_BATCH) {
+      if (signal?.aborted) return undefined
+      let records: RawRecord[]
+      try {
+        // Reading right before writing already leaves out a record deleted meanwhile.
+        records = await this.fetchRaw(
+          collection.id,
+          missing.slice(offset, offset + INDEX_REPAIR_BATCH),
+          signal,
+        )
+      } catch (err) {
+        return signal?.aborted ? undefined : { problem: 'failed', detail: errorText(err) }
+      }
+      const live = records.flatMap((record) =>
+        record.text !== null && !this.deletedDuringRepair.has(record.id)
+          ? [{ record, text: record.text }]
+          : [],
+      )
+      if (live.length === 0) continue
+      let vectors: number[][]
+      if (collection.lexical) {
+        vectors = live.map(({ text }) => lexicalFallbackVector(text))
+      } else {
+        const embedded = await this.retryDuringRepair(
+          () =>
+            options.embed(
+              live.map(({ text }) => text),
+              signal,
+            ),
+          signal,
+        )
+        if ('problem' in embedded) return embedded
+        // An embedder that cannot run answers with null vectors instead of failing.
+        if (!embedded.value.every(hasVector)) return { problem: 'embed_unavailable' }
+        vectors = embedded.value
+        if (vectors.some((vector) => vector.length !== probe.length)) {
+          return { problem: 'dimension_mismatch' }
+        }
+      }
+      // Embedding takes time, during which a record may have been deleted, or the run asked to stop.
+      if (signal?.aborted) return undefined
+      const keeping = live.flatMap((entry, idx) =>
+        this.deletedDuringRepair.has(entry.record.id) || !vectors[idx]
+          ? []
+          : [{ entry, vector: vectors[idx]! }],
+      )
+      if (keeping.length === 0) continue
+      const stored = await this.retryDuringRepair(
+        () =>
+          this.upsertRaw(
+            collection.id,
+            keeping.map(({ entry }) => entry),
+            keeping.map(({ vector }) => vector),
+            signal,
+          ),
+        signal,
+      )
+      if ('problem' in stored) return stored
+      written.push(...keeping.map(({ entry }) => entry.record.id))
+    }
+    return undefined
+  }
+
+  /** Tries an embedding or a write again after a failure, unless asked to stop. */
+  private async retryDuringRepair<T>(
+    work: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<{ value: T } | RepairStop> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return { value: await work() }
+      } catch (err) {
+        if (signal?.aborted || attempt >= this.repairRetryDelaysMs.length) {
+          return { problem: 'failed', detail: errorText(err) }
+        }
+        await pause(this.repairRetryDelaysMs[attempt]!, signal)
+      }
+    }
+  }
+
+  /**
+   * The ids the vector index cannot resolve, out of those offered. A passing
+   * block clears all of its ids and a failing one is split, so a collection
+   * with few lost records costs a handful of requests.
+   */
+  private async findMissingIds(
+    collectionId: string,
+    ids: string[],
+    probe: number[],
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const missing: string[] = []
+    const failing: string[][] = []
+    const resolves = async (block: string[]): Promise<boolean> => {
+      const found = await this.vectorIndexResolves(collectionId, block, probe, signal)
+      if (!found) failing.push(block)
+      return found
+    }
+    for (let offset = 0; offset < ids.length; offset += INDEX_REPAIR_BLOCK) {
+      if (signal?.aborted) throw REPAIR_STOPPED
+      await resolves(ids.slice(offset, offset + INDEX_REPAIR_BLOCK))
+    }
+    while (failing.length > 0) {
+      if (signal?.aborted) throw REPAIR_STOPPED
+      const block = failing.pop()!
+      if (block.length === 1) {
+        missing.push(block[0]!)
+        continue
+      }
+      const middle = block.length >> 1
+      const firstResolves = await resolves(block.slice(0, middle))
+      // Of two ids that fail together, a passing one settles the other.
+      if (block.length === 2 && firstResolves) {
+        missing.push(block[1]!)
+        continue
+      }
+      await resolves(block.slice(middle))
+    }
+    return missing
+  }
+
+  /** Whether the vector index resolves every id, asked the way a filtered search names them. */
+  private async vectorIndexResolves(
+    collectionId: string,
+    ids: string[],
+    probe: number[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    try {
+      await this.requestJson(`${this.apiBase()}/collections/${collectionId}/query`, {
+        method: 'POST',
+        body: JSON.stringify({ ids, query_embeddings: [probe], n_results: 1, include: [] }),
+        signal,
+      })
+      return true
+    } catch (err) {
+      if (isUnresolvedId(err)) return false
+      throw err
+    }
+  }
+
+  private async countRecords(collectionId: string, signal?: AbortSignal): Promise<number> {
+    const count = await this.requestJson<unknown>(
+      `${this.apiBase()}/collections/${collectionId}/count`,
+      { method: 'GET', signal },
+    )
+    return typeof count === 'number' && count > 0 ? count : 0
+  }
+
+  private async fetchAllIds(
+    collectionId: string,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const res = await this.requestJson<CollectionGetResponse>(
+      `${this.apiBase()}/collections/${collectionId}/get`,
+      { method: 'POST', body: JSON.stringify({ limit, include: [] }), signal },
+    )
+    return res.ids ?? []
+  }
+
+  private async fetchRaw(
+    collectionId: string,
+    ids: string[],
+    signal?: AbortSignal,
+  ): Promise<RawRecord[]> {
+    const res = await this.requestJson<CollectionGetResponse>(
+      `${this.apiBase()}/collections/${collectionId}/get`,
+      { method: 'POST', body: JSON.stringify({ ids }), signal },
+    )
+    return (res.ids ?? []).map((id, idx) => {
+      const metadata = res.metadatas?.[idx] ?? {}
+      const document = res.documents?.[idx] ?? null
+      const data = metadata['data']
+      return {
+        id,
+        document,
+        text: typeof data === 'string' && data ? data : document,
+        metadata,
+      }
+    })
+  }
+
+  private async upsertRaw(
+    collectionId: string,
+    records: Array<{ record: RawRecord; text: string }>,
+    vectors: number[][],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.requestJson(`${this.apiBase()}/collections/${collectionId}/upsert`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ids: records.map(({ record }) => record.id),
+        embeddings: vectors,
+        documents: records.map(({ record, text }) => record.document ?? text),
+        metadatas: records.map(({ record }) => record.metadata),
+      }),
+      signal,
+    })
+  }
+
   async findByHash(userId: string, hash: string): Promise<MemoryRecord | null> {
     const user = this.userWhere(userId)
     const where = user ? { $and: [user, { hash }] } : { hash }
@@ -362,7 +794,9 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       this.warnOnce(
         this.isDimensionMismatch(err)
           ? { code: 'embedding_dimension_mismatch', detail }
-          : { code: 'embedding_request_failed', detail },
+          : isUnresolvedId(err)
+            ? { code: 'vector_index_incomplete', detail }
+            : { code: 'embedding_request_failed', detail },
       )
     }
 
@@ -447,6 +881,8 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async delete(id: string): Promise<boolean> {
+    // A repair in flight must not write this record again once it is gone.
+    if (this.indexRepair) this.deletedDuringRepair.add(id)
     let existed = false
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
       const [hit] = await this.fetchIds(collectionId, [id])
