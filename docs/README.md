@@ -50,6 +50,7 @@
 - [核心概念与能力](architecture/concepts.md)
 - [运行时架构与消息流](architecture/runtime-flow.md)
 - [数据与信任边界](architecture/data-boundaries.md)
+- [Bubble 演进与精灵（Sprite）机制设计提案](architecture/bubble-and-sprite-design.md)
 
 ### [通信与客户端](channels/README.md)
 

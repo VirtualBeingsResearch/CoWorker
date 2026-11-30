@@ -50,6 +50,7 @@ Runtime model, memory mechanisms, storage locations, and trust boundaries.
 - [Core concepts and capabilities](architecture/concepts.en.md)
 - [Runtime Architecture and Message Flow](architecture/runtime-flow.en.md)
 - [Data and trust boundaries](architecture/data-boundaries.en.md)
+- [Bubble Evolution and Sprite Mechanism Design Proposal](architecture/bubble-and-sprite-design.en.md)
 
 ### [Channels and clients](channels/README.en.md)
 
