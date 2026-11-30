@@ -90,12 +90,26 @@ const DEFAULT_FALLBACK_COLLECTION = 'memories_lexical'
 const LEXICAL_SCAN_LIMIT = 2000
 /** Vector candidates requested before tag and time filters narrow them. */
 const MAX_VECTOR_CANDIDATES = 100
-/** Collections larger than this are not checked for lost records; the id lists would grow too big. */
-export const MAX_INDEX_REPAIR_RECORDS = 200_000
 /** Oldest Chroma server the store supports; `pyproject.toml` asks for the same version. */
 export const MIN_CHROMA_VERSION = '1.5'
-/** Ids offered to the vector index in one request while checking for lost records. */
-const INDEX_REPAIR_BLOCK = 1000
+/**
+ * Ids listed in one request while checking for lost records. Listing skips
+ * the rows before its offset, so few large pages cost less than many small
+ * ones; the size keeps what is held at once bounded.
+ */
+const INDEX_REPAIR_LIST_PAGE = 250_000
+/**
+ * Ids offered to the vector index in one request. Chroma searches until it
+ * meets one of the ids a filtered query names, so a large block is answered
+ * fast and a small one slowly.
+ */
+const INDEX_REPAIR_PAGE = 50_000
+/**
+ * Below this size a block is asked for its stored vectors instead, which
+ * costs no search: a handful of milliseconds where the search takes two
+ * hundred. The vectors come back with the answer, which keeps the block small.
+ */
+const INDEX_REPAIR_SMALL = 500
 /** Records written again per request, which is also the local embedder's batch size. */
 const INDEX_REPAIR_BATCH = 32
 const REPAIR_RETRY_DELAYS_MS = [1_000, 3_000]
@@ -433,9 +447,11 @@ export class ChromaHttpMemoryStore implements MemoryStore {
    * Writes again the records Chroma's vector index lost. A filtered search
    * names every record it selects before it searches and fails as a whole
    * when the vector index cannot resolve one of them, so every id the
-   * metadata store holds is offered the same way: in blocks, a failing block
-   * being split until its missing ids are known. Each is then stored again
-   * with its document and metadata as they are and a new vector.
+   * metadata store holds is listed page by page and offered the same way, in
+   * blocks; a failing block is split until its missing ids are known. Each is
+   * then stored again with its document and metadata as they are and a new
+   * vector. The work grows with the number of records, so it belongs beside a
+   * running instance rather than on the path that brings one up.
    */
   async repairIndex(options: MemoryIndexRepairOptions): Promise<MemoryIndexRepairReport[]> {
     if (this.indexRepair) return this.indexRepair
@@ -484,15 +500,13 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     try {
       const total = await this.countRecords(collection.id, signal)
       if (total === 0 || signal?.aborted) return report
-      if (total > MAX_INDEX_REPAIR_RECORDS) return { ...report, problem: 'too_large' }
-      const ids = await this.fetchAllIds(collection.id, total, signal)
       const dimension = collection.lexical
         ? FALLBACK_VECTOR_DIM
         : (await this.ensureCollection(collection.name, signal)).dimension
       // A server that holds records without naming their vector size is older than the supported Chroma.
       if (dimension === null) return { ...report, problem: 'unsupported_server' }
       probe = unitVector(dimension)
-      missing = await this.findMissingIds(collection.id, ids, probe, signal)
+      missing = await this.findLostIds(collection.id, total, probe, signal)
     } catch (err) {
       return signal?.aborted
         ? report
@@ -527,8 +541,17 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       return { orphans: missing.length, repaired: 0, stop: { problem: 'dimension_mismatch' } }
     }
     const written: string[] = []
-    const stop = await this.writeMissingBatches(collection, missing, probe, options, written)
-    const expecting = missing.filter((id) => !this.deletedDuringRepair.has(id))
+    // Ids a batch reached and found gone, deleted by someone else while the repair ran.
+    const absent = new Set<string>()
+    const stop = await this.writeMissingBatches(
+      collection,
+      missing,
+      probe,
+      options,
+      written,
+      absent,
+    )
+    const expecting = missing.filter((id) => !this.deletedDuringRepair.has(id) && !absent.has(id))
     if (signal?.aborted) return { orphans: expecting.length, repaired: 0 }
     const stored = new Set(written)
     // What was not written is unresolved as well, so only the written ids are offered.
@@ -560,21 +583,21 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     probe: number[],
     options: MemoryIndexRepairOptions,
     written: string[],
+    absent: Set<string>,
   ): Promise<RepairStop | undefined> {
     const signal = options.signal
     for (let offset = 0; offset < missing.length; offset += INDEX_REPAIR_BATCH) {
       if (signal?.aborted) return undefined
+      const wanted = missing.slice(offset, offset + INDEX_REPAIR_BATCH)
       let records: RawRecord[]
       try {
         // Reading right before writing already leaves out a record deleted meanwhile.
-        records = await this.fetchRaw(
-          collection.id,
-          missing.slice(offset, offset + INDEX_REPAIR_BATCH),
-          signal,
-        )
+        records = await this.fetchRaw(collection.id, wanted, signal)
       } catch (err) {
         return signal?.aborted ? undefined : { problem: 'failed', detail: errorText(err) }
       }
+      const returned = new Set(records.map((record) => record.id))
+      for (const id of wanted) if (!returned.has(id)) absent.add(id)
       const live = records.flatMap((record) =>
         record.text !== null && !this.deletedDuringRepair.has(record.id)
           ? [{ record, text: record.text }]
@@ -643,9 +666,32 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   /**
+   * The ids of a collection its vector index cannot resolve, found without
+   * ever holding the whole collection: each page of ids is listed and offered
+   * to the index in turn, and only a block that fails is kept for splitting.
+   */
+  private async findLostIds(
+    collectionId: string,
+    total: number,
+    probe: number[],
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const lost: string[] = []
+    for (let offset = 0; offset < total; offset += INDEX_REPAIR_LIST_PAGE) {
+      if (signal?.aborted) throw REPAIR_STOPPED
+      const page = await this.fetchIdPage(collectionId, offset, signal)
+      if (page.length === 0) break
+      lost.push(...(await this.findMissingIds(collectionId, page, probe, signal)))
+    }
+    return lost
+  }
+
+  /**
    * The ids the vector index cannot resolve, out of those offered. A passing
-   * block clears all of its ids and a failing one is split, so a collection
-   * with few lost records costs a handful of requests.
+   * block clears all of its ids. A failing one is split, which stays cheap
+   * while its lost records sit on one side; once both halves fail, the block
+   * is riddled, and asking each small piece of it for its stored vectors
+   * costs less than searching again and again.
    */
   private async findMissingIds(
     collectionId: string,
@@ -655,14 +701,16 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   ): Promise<string[]> {
     const missing: string[] = []
     const failing: string[][] = []
-    const resolves = async (block: string[]): Promise<boolean> => {
-      const found = await this.vectorIndexResolves(collectionId, block, probe, signal)
-      if (!found) failing.push(block)
-      return found
+    const ask = async (block: string[]): Promise<boolean> => {
+      // A large block is cheapest to ask through a search, a small one by its stored vectors.
+      return block.length <= INDEX_REPAIR_SMALL
+        ? await this.storedVectorsResolve(collectionId, block, signal)
+        : await this.vectorIndexResolves(collectionId, block, probe, signal)
     }
-    for (let offset = 0; offset < ids.length; offset += INDEX_REPAIR_BLOCK) {
+    for (let offset = 0; offset < ids.length; offset += INDEX_REPAIR_PAGE) {
       if (signal?.aborted) throw REPAIR_STOPPED
-      await resolves(ids.slice(offset, offset + INDEX_REPAIR_BLOCK))
+      const page = ids.slice(offset, offset + INDEX_REPAIR_PAGE)
+      if (!(await ask(page))) failing.push(page)
     }
     while (failing.length > 0) {
       if (signal?.aborted) throw REPAIR_STOPPED
@@ -672,13 +720,16 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         continue
       }
       const middle = block.length >> 1
-      const firstResolves = await resolves(block.slice(0, middle))
-      // Of two ids that fail together, a passing one settles the other.
-      if (block.length === 2 && firstResolves) {
-        missing.push(block[1]!)
+      const firstFound = await ask(block.slice(0, middle))
+      const secondFound = await ask(block.slice(middle))
+      if (!firstFound && !secondFound && block.length > INDEX_REPAIR_SMALL) {
+        for (let offset = 0; offset < block.length; offset += INDEX_REPAIR_SMALL) {
+          failing.push(block.slice(offset, offset + INDEX_REPAIR_SMALL))
+        }
         continue
       }
-      await resolves(block.slice(middle))
+      if (!firstFound) failing.push(block.slice(0, middle))
+      if (!secondFound) failing.push(block.slice(middle))
     }
     return missing
   }
@@ -703,6 +754,32 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     }
   }
 
+  /**
+   * Whether the vector index still holds every record, asked for their stored
+   * vectors. No search is involved, which is what makes this the cheaper
+   * question for a small block. A record deleted meanwhile is left out of the
+   * answer instead of failing it.
+   */
+  private async storedVectorsResolve(
+    collectionId: string,
+    ids: string[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    try {
+      const res = await this.requestJson<
+        CollectionGetResponse & { embeddings?: Array<number[] | null> }
+      >(`${this.apiBase()}/collections/${collectionId}/get`, {
+        method: 'POST',
+        body: JSON.stringify({ ids, include: ['embeddings'] }),
+        signal,
+      })
+      return (res.embeddings ?? []).every((vector) => Array.isArray(vector) && vector.length > 0)
+    } catch (err) {
+      if (isUnresolvedId(err)) return false
+      throw err
+    }
+  }
+
   private async countRecords(collectionId: string, signal?: AbortSignal): Promise<number> {
     const count = await this.requestJson<unknown>(
       `${this.apiBase()}/collections/${collectionId}/count`,
@@ -711,14 +788,18 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return typeof count === 'number' && count > 0 ? count : 0
   }
 
-  private async fetchAllIds(
+  private async fetchIdPage(
     collectionId: string,
-    limit: number,
+    offset: number,
     signal?: AbortSignal,
   ): Promise<string[]> {
     const res = await this.requestJson<CollectionGetResponse>(
       `${this.apiBase()}/collections/${collectionId}/get`,
-      { method: 'POST', body: JSON.stringify({ limit, include: [] }), signal },
+      {
+        method: 'POST',
+        body: JSON.stringify({ offset, limit: INDEX_REPAIR_LIST_PAGE, include: [] }),
+        signal,
+      },
     )
     return res.ids ?? []
   }

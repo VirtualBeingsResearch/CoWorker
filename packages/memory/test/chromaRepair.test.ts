@@ -7,7 +7,6 @@ import {
   ChromaHttpMemoryStore,
   FileMemoryStore,
   ManagedChromaProcess,
-  MAX_INDEX_REPAIR_RECORDS,
   MemoryEngine,
   NoopEmbedder,
   SqliteMemoryStore,
@@ -50,6 +49,8 @@ interface Failure {
   body: string
   /** Matching requests it answers; defaults to one. */
   times?: number
+  /** Narrows the requests it answers to those whose body passes. */
+  match?: (body: Record<string, unknown>) => boolean
 }
 
 /**
@@ -76,6 +77,17 @@ function fakeChroma(
     count: null as number | null,
     /** Overrides the vector size a collection reports; `undefined` reads it from the records. */
     dimension: undefined as number | null | undefined,
+  }
+  /** Runs before a request is answered, to change what the server holds underneath a repair. */
+  const hooks: {
+    beforeRequest:
+      ((call: { action: string; collection: string; body: Record<string, unknown> }) => void) | null
+  } = {
+    beforeRequest: null,
+  }
+  const forget = (collection: string, id: string): void => {
+    delete items[collection]?.[id]
+    indexed[collection]?.delete(id)
   }
 
   const json = (value: unknown, status = 200): Response =>
@@ -124,7 +136,10 @@ function fakeChroma(
 
     const action = match![2]!
     calls.push({ action, collection, body })
-    const failure = failures.find((candidate) => candidate.action === action)
+    hooks.beforeRequest?.(calls.at(-1)!)
+    const failure = failures.find(
+      (candidate) => candidate.action === action && (!candidate.match || candidate.match(body)),
+    )
     if (failure) {
       failure.times = (failure.times ?? 1) - 1
       if (failure.times <= 0) failures.splice(failures.indexOf(failure), 1)
@@ -162,7 +177,9 @@ function fakeChroma(
           .filter(([, stored]) => matches(stored, body['where']))
           .map(([id]) => id)
     if (action === 'query') {
-      if (ids.some((id) => !resolved().has(id))) {
+      // As Chroma does: an id the filter names that is not stored, or that the
+      // vector index cannot resolve, fails the whole request.
+      if ((requested ?? ids).some((id) => !(id in records()) || !resolved().has(id))) {
         return json(
           {
             error: 'InternalError',
@@ -185,6 +202,20 @@ function fakeChroma(
     }
     const offset = Number(body['offset'] ?? 0)
     const page = ids.slice(offset, offset + Number(body['limit'] ?? ids.length))
+    if ((body['include'] as string[] | undefined)?.includes('embeddings')) {
+      // Asked for their vectors, a record the vector index lacks fails the request,
+      // while one that is not stored any more is left out of the answer.
+      if (page.some((id) => !resolved().has(id))) {
+        return json(
+          {
+            error: 'InternalError',
+            message: 'Error executing plan: Internal error: Error finding id',
+          },
+          500,
+        )
+      }
+      return json({ ids: page, embeddings: page.map((id) => records()[id]!.embedding) })
+    }
     return json({
       ids: page,
       documents: bare ? null : page.map((id) => records()[id]!.document),
@@ -197,10 +228,24 @@ function fakeChroma(
     calls,
     failures,
     state,
+    hooks,
+    forget,
     items,
     upserts: (collection: string) =>
       calls.filter((c) => c.action === 'upsert' && c.collection === collection),
     count: (action: string) => calls.filter((c) => c.action === action).length,
+    /** Requests of one kind of check: through a filtered search, or through the stored vectors. */
+    checks: (kind: 'search' | 'vectors'): Array<Record<string, unknown>> =>
+      calls
+        .filter(
+          (c) =>
+            c.collection === 'memories' &&
+            (kind === 'search'
+              ? c.action === 'query'
+              : c.action === 'get' &&
+                (c.body['include'] as string[] | undefined)?.includes('embeddings')),
+        )
+        .map((c) => c.body),
   }
 }
 
@@ -304,9 +349,8 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     expect(hits.map((hit) => hit.id).sort()).toEqual(['kept-1', 'lost-1'])
     expect(hits[0]!.score).toBeCloseTo(1 / 1.2)
     expect(warnings).toHaveLength(1)
-    expect(
-      chroma.calls.some((call) => call.action === 'query' && call.body['where'] === undefined),
-    ).toBe(true)
+    // The check asked for the stored vectors, which is what showed the record as lost.
+    expect(chroma.checks('vectors').length).toBeGreaterThan(0)
 
     // A second pass finds nothing left to write.
     chroma.calls.length = 0
@@ -331,11 +375,39 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     expect(outcome[1]).toEqual({ collection: 'memories', orphans: 5, repaired: 5 })
     const writtenIds = chroma.upserts('memories').flatMap((call) => call.body['ids'] as string[])
     expect(new Set(writtenIds)).toEqual(new Set(lostIds))
-    // Three blocks cover the 3000 ids; only the failing ones are split further.
-    const queries = chroma.calls.filter((call) => call.action === 'query')
-    expect(queries.length).toBeGreaterThan(3)
-    expect(queries.length).toBeLessThan(150)
-    expect(queries.every((call) => call.body['where'] === undefined)).toBe(true)
+    // One request covers the 3000 ids. Only the failing halves are asked again:
+    // through a search while they are large, through their stored vectors once small.
+    const searches = chroma.checks('search')
+    const vectors = chroma.checks('vectors')
+    expect(searches.length).toBeGreaterThan(1)
+    expect(searches.length).toBeLessThan(40)
+    // A search is never asked about a small block: that is its expensive question.
+    expect(searches.every((body) => (body['ids'] as string[]).length > 500)).toBe(true)
+    expect(vectors.length).toBeGreaterThan(searches.length)
+    expect(vectors.every((body) => (body['ids'] as string[]).length <= 500)).toBe(true)
+    expect(searches.every((body) => body['where'] === undefined)).toBe(true)
+    await store.close()
+  })
+
+  it('asks a riddled block for its pieces instead of searching deeper and deeper', async () => {
+    const many: Record<string, Stored> = {}
+    // The first half of the collection is lost whole, as after a vector index rebuilt empty.
+    const lostIds: string[] = []
+    for (let i = 0; i < 3000; i += 1) {
+      many[`m${i}`] = stored(`memory ${i}`)
+      if (i < 1500) lostIds.push(`m${i}`)
+    }
+    const chroma = fakeChroma({ memories: many }, { memories: lostIds })
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 1500, repaired: 1500 })
+    // The whole block, then both of its halves: once those fail alike, no search is
+    // spent on it. One more search closes the repair by checking what was written.
+    expect(chroma.checks('search')).toHaveLength(6)
+    // About two cheap requests per lost record, where a search per record would take far longer.
+    expect(chroma.checks('vectors').length).toBeLessThan(1500 * 2 + 10)
     await store.close()
   })
 
@@ -491,7 +563,9 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
   it("treats only Chroma's unresolved-id answer as a lost record", async () => {
     const chroma = fakeChroma({ memories: { 'lost-1': stored('One') } }, { memories: ['lost-1'] })
     chroma.failures.push({
-      action: 'query',
+      // The page listing goes through; the check itself is what Chroma refuses.
+      action: 'get',
+      match: (body) => Array.isArray(body['ids']),
       status: 400,
       body: JSON.stringify({
         error: 'InvalidArgumentError',
@@ -513,11 +587,12 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
       problem: 'scan_failed',
       detail: expect.stringContaining('Chroma HTTP 400'),
     })
+    expect(chroma.calls.map((call) => call.action)).toEqual(['get', 'get'])
     expect(chroma.upserts('memories')).toEqual([])
     await store.close()
   })
 
-  it('checks nothing in an empty collection and skips one that is too large', async () => {
+  it('checks nothing in an empty collection', async () => {
     const chroma = fakeChroma({ memories: {} })
     const store = openStore(chroma)
     await store.init()
@@ -527,15 +602,52 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
       { collection: 'memories', orphans: 0, repaired: 0 },
     ])
     expect(chroma.calls).toEqual([])
+    await store.close()
+  })
 
-    chroma.state.count = MAX_INDEX_REPAIR_RECORDS + 1
-    expect((await store.repairIndex(repairOptions(async () => [])))[1]).toEqual({
-      collection: 'memories',
-      orphans: 0,
-      repaired: 0,
-      problem: 'too_large',
+  it('lists a collection of any size in pages and checks each page in blocks', async () => {
+    const many: Record<string, Stored> = {}
+    for (let i = 0; i < 150_000; i += 1) many[`m${i}`] = stored(`memory ${i}`)
+    const lostIds = ['m10', 'm149999']
+    const chroma = fakeChroma({ memories: many }, { memories: lostIds })
+    const store = openStore(chroma)
+    await store.init()
+
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 2, repaired: 2 })
+    const listings = chroma.calls.filter(
+      (call) => call.action === 'get' && call.body['ids'] === undefined,
+    )
+    expect(listings.map((call) => [call.body['offset'] ?? 0, call.body['limit']])).toEqual([
+      [0, 250_000],
+    ])
+    // Whatever a block holds, healthy or not, it is first asked about as a whole.
+    expect(
+      chroma.checks('search').filter((body) => (body['ids'] as string[]).length === 50_000),
+    ).toHaveLength(3)
+    await store.close()
+  })
+
+  it('does not take a record deleted by someone else during the check for a lost one', async () => {
+    const chroma = fakeChroma({
+      memories: { 'kept-1': stored('Kept'), 'gone-1': stored('Gone') },
     })
-    expect(chroma.calls).toEqual([])
+    const store = openStore(chroma)
+    await store.init()
+    // Gone from the server while its page is being checked, without this store knowing.
+    chroma.hooks.beforeRequest = (call) => {
+      if (call.action !== 'query') return
+      chroma.hooks.beforeRequest = null
+      chroma.forget('memories', 'gone-1')
+    }
+
+    const outcome = await store.repairIndex(
+      repairOptions(async () => {
+        throw new Error('nothing is there to write')
+      }),
+    )
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 0, repaired: 0 })
+    expect(chroma.upserts('memories')).toEqual([])
     await store.close()
   })
 
@@ -556,7 +668,8 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
       repaired: 0,
       problem: 'unsupported_server',
     })
-    expect(chroma.calls.map((call) => call.action)).toEqual(['get'])
+    // Not a page is listed before the server's answer is known.
+    expect(chroma.calls).toEqual([])
     await store.close()
   })
 

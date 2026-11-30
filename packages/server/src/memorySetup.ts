@@ -15,7 +15,6 @@ import {
   ChromaHttpMemoryStore,
   FileMemoryStore,
   LocalSentenceTransformerEmbedder,
-  MAX_INDEX_REPAIR_RECORDS,
   ManagedChromaProcess,
   MIN_CHROMA_VERSION,
   NoopEmbedder,
@@ -170,12 +169,6 @@ export function reportMemoryIndexRepair(
   }
   if (report.problem === 'unsupported_server') {
     log.warn(tr('system.chroma_index_unsupported_server', { version: MIN_CHROMA_VERSION }))
-    return
-  }
-  if (report.problem === 'too_large') {
-    log.warn(
-      tr('system.chroma_index_scan_skipped', { collection, limit: MAX_INDEX_REPAIR_RECORDS }),
-    )
     return
   }
   if (report.orphans === 0) return

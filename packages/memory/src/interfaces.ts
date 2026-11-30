@@ -36,8 +36,6 @@ export type MemoryIndexRepairProblem =
   | 'scan_failed'
   /** The server is older than the supported Chroma, so nothing was written. */
   | 'unsupported_server'
-  /** The collection holds more records than the check handles. */
-  | 'too_large'
   /** No embedding produced vectors for the stored texts. */
   | 'embed_unavailable'
   /** The current embedding does not fit the collection. */

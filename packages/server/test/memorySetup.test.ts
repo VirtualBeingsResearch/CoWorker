@@ -68,12 +68,23 @@ async function startLosingChroma(): Promise<{
       }
       if (url.includes('/collections/col-memories_lexical/')) return send(200, 0)
       if (url.endsWith('/count')) return send(200, 1)
+      const unresolved = (): void =>
+        send(500, {
+          error: 'InternalError',
+          message: 'Error executing plan: Internal error: Error finding id',
+        })
       const answer = (): void => {
-        const bare = (body['include'] as string[] | undefined)?.length === 0
+        const include = body['include'] as string[] | undefined
+        if (include?.includes('embeddings')) {
+          // Asked for the stored vectors, a record the vector index lacks fails the request.
+          return lost
+            ? unresolved()
+            : send(200, { ids: ['lost-1'], embeddings: [[0.1, 0.2, 0.3, 0.4]] })
+        }
         send(200, {
           ids: ['lost-1'],
-          documents: bare ? null : ['Lost memory'],
-          metadatas: bare ? null : [{ data: 'Lost memory', user_id: 'agent' }],
+          documents: include?.length === 0 ? null : ['Lost memory'],
+          metadatas: include?.length === 0 ? null : [{ data: 'Lost memory', user_id: 'agent' }],
         })
       }
       if (url.endsWith('/get')) {
@@ -458,12 +469,6 @@ describe('memory index repair reports', () => {
         collection: 'memories',
         orphans: 0,
         repaired: 0,
-        problem: 'too_large',
-      })
-      reportMemoryIndexRepair(english.log, {
-        collection: 'memories',
-        orphans: 0,
-        repaired: 0,
         problem: 'unsupported_server',
       })
     })
@@ -474,12 +479,6 @@ describe('memory index repair reports', () => {
         repaired: 0,
         problem: 'scan_failed',
         detail: 'Chroma HTTP 400 (http://chroma.test/x): nope',
-      })
-      reportMemoryIndexRepair(chinese.log, {
-        collection: 'memories',
-        orphans: 0,
-        repaired: 0,
-        problem: 'too_large',
       })
       reportMemoryIndexRepair(chinese.log, {
         collection: 'memories',
@@ -497,11 +496,6 @@ describe('memory index repair reports', () => {
       {
         level: 'warn',
         message:
-          'Collection memories holds more than 200000 memories, so its Chroma vector index was not checked',
-      },
-      {
-        level: 'warn',
-        message:
           'The Chroma server is older than version 1.5 and does not report what its collections hold, so their vector indexes were not checked; upgrade the server to have lost memories repaired',
       },
     ])
@@ -510,10 +504,6 @@ describe('memory index repair reports', () => {
         level: 'warn',
         message:
           '无法检查 Chroma 集合 memories 的向量索引：Chroma HTTP 400 (http://chroma.test/x): nope',
-      },
-      {
-        level: 'warn',
-        message: 'Chroma 集合 memories 的记忆超过 200000 条，未检查其向量索引',
       },
       {
         level: 'warn',
