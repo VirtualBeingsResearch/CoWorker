@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from './assets.js'
 import type { Brain } from './brain.js'
@@ -136,7 +136,7 @@ export interface SubconsciousSchedulerOptions {
   statePath?: string | null
   taskStore?: TaskStore | null
   palaces?: MarkdownAssetLoader | null
-  memory?: MemoryEngine | null
+  memory?: MemoryAccess | null
   modeLoader?: SubconsciousModeLoader | null
   skillsDir?: string | null
   thinking?: boolean
@@ -170,7 +170,7 @@ export class SubconsciousScheduler {
   private readonly statePath: string | null
   private readonly taskStore: TaskStore | null
   private readonly palaces: MarkdownAssetLoader | null
-  private readonly memory: MemoryEngine | null
+  private readonly memory: MemoryAccess | null
   private readonly modeLoader: SubconsciousModeLoader
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string

@@ -1,0 +1,196 @@
+import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
+import type {
+  MemoryAccess,
+  MemoryUpdateOptions,
+  MemoryWriteOptions,
+  MemoryWriteResult,
+} from './interfaces.js'
+import type { MemoryEngine } from './engine.js'
+import { SHARED_MEMORY_OWNER } from './namespaces.js'
+import { isSameMemoryUser } from './users.js'
+
+export interface ScopedMemoryViewOptions {
+  /** Namespace explicit writes land in, normally `sprite:<id>` or the main owner. */
+  owner: string
+  /**
+   * Extra namespaces this view may read. Defaults to the shared namespace;
+   * the owner itself is always readable.
+   */
+  readableOwners?: string[]
+  /**
+   * Tags describing the palaces a sprite claims. When a lookup reaches the
+   * shared namespace these tags are added to the query, so shared knowledge
+   * stays inside the claimed domains.
+   */
+  sharedTags?: string[]
+}
+
+/** A write that can deliberately target the shared namespace instead of the owner. */
+export interface ScopedMemoryWriteOptions extends MemoryWriteOptions {
+  shared?: boolean
+}
+/**
+ * A namespace-scoped view of one `MemoryEngine`. It is the same long-term
+ * store, but automatic recall and explicit writes cannot leak into the main
+ * line's owner or another sprite's owner.
+ */
+export interface ScopedMemoryEngine extends MemoryAccess {
+  readonly owner: string
+  readonly readableOwners: readonly string[]
+  readonly sharedTags: readonly string[]
+  write(content: string, options?: ScopedMemoryWriteOptions): Promise<MemoryWriteResult>
+}
+
+function uniqueNonEmpty(values: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const value of values) {
+    const trimmed = String(value ?? '').trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function mergeTags(left?: string[], right?: readonly string[]): string[] | undefined {
+  const merged = uniqueNonEmpty([...(left ?? []), ...(right ?? [])])
+  return merged.length > 0 ? merged : undefined
+}
+
+/** Higher relevance first, then the more recently updated memory. */
+function compareHits(left: MemoryRecord, right: MemoryRecord): number {
+  const byScore = (right.score ?? 0) - (left.score ?? 0)
+  if (byScore !== 0) return byScore
+  return right.updated_at.localeCompare(left.updated_at)
+}
+
+export class ScopedMemoryView implements ScopedMemoryEngine {
+  readonly owner: string
+  readonly readableOwners: readonly string[]
+  readonly sharedTags: readonly string[]
+
+  constructor(
+    private readonly engine: MemoryEngine,
+    options: ScopedMemoryViewOptions,
+  ) {
+    const owner = String(options.owner ?? '').trim()
+    if (!owner) throw new Error('Scoped memory view requires an owner')
+    this.owner = owner
+    const readable = uniqueNonEmpty([owner, ...(options.readableOwners ?? [SHARED_MEMORY_OWNER])])
+    this.readableOwners = readable
+    this.sharedTags = uniqueNonEmpty(options.sharedTags ?? [])
+  }
+
+  get storeName(): string {
+    return this.engine.storeName
+  }
+
+  get embedderName(): string {
+    return this.engine.embedderName
+  }
+
+  private ownersForSearch(): string[] {
+    return [...this.readableOwners]
+  }
+
+  private isReadable(recordOwner: string): boolean {
+    return this.readableOwners.some((owner) => isSameMemoryUser(recordOwner, owner))
+  }
+
+  private isWritable(recordOwner: string): boolean {
+    return (
+      isSameMemoryUser(recordOwner, this.owner) ||
+      isSameMemoryUser(recordOwner, SHARED_MEMORY_OWNER)
+    )
+  }
+
+  async write(content: string, options: ScopedMemoryWriteOptions = {}): Promise<MemoryWriteResult> {
+    const { shared, ...rest } = options
+    return this.engine.write(content, {
+      ...rest,
+      userId: shared === true ? SHARED_MEMORY_OWNER : this.owner,
+    })
+  }
+
+  async search(
+    input: Partial<MemoryQuery> & { query: string },
+    signal?: AbortSignal,
+  ): Promise<MemoryRecord[]> {
+    const owners = this.ownersForSearch()
+    const topK =
+      typeof input.top_k === 'number' && Number.isFinite(input.top_k) && input.top_k > 0
+        ? Math.trunc(input.top_k)
+        : 8
+    // A single namespace keeps the engine's exact behavior, including its
+    // lexical-backend threshold handling.
+    if (owners.length === 1) {
+      return this.engine.search({ ...input, user_id: owners[0]! }, signal)
+    }
+
+    const merged = new Map<string, MemoryRecord>()
+    for (const owner of owners) {
+      const tags =
+        owner === SHARED_MEMORY_OWNER && this.sharedTags.length > 0
+          ? mergeTags(input.tags, this.sharedTags)
+          : input.tags
+      const hits = await this.engine.search(
+        {
+          ...input,
+          user_id: owner,
+          ...(tags !== undefined ? { tags } : {}),
+        },
+        signal,
+      )
+      for (const hit of hits) {
+        const existing = merged.get(hit.id)
+        if (!existing || compareHits(hit, existing) < 0) {
+          merged.set(hit.id, hit)
+        }
+      }
+    }
+    return [...merged.values()].sort(compareHits).slice(0, topK)
+  }
+
+  async get(id: string): Promise<MemoryRecord | null> {
+    const record = await this.engine.get(id)
+    return record && this.isReadable(record.user_id) ? record : null
+  }
+
+  async update(
+    id: string,
+    content: string,
+    options: MemoryUpdateOptions = {},
+  ): Promise<MemoryRecord | null> {
+    const existing = await this.engine.get(id)
+    if (!existing || !this.isWritable(existing.user_id)) return null
+    return this.engine.update(id, content, options)
+  }
+
+  async associateTags(id: string, tags: string[], signal?: AbortSignal): Promise<string[] | null> {
+    const existing = await this.engine.get(id)
+    if (!existing || !this.isWritable(existing.user_id)) return null
+    return this.engine.associateTags(id, tags, signal)
+  }
+
+  async list(userId?: string, limit = 100): Promise<MemoryRecord[]> {
+    if (userId !== undefined) {
+      return this.isReadable(userId) ? this.engine.list(userId, limit) : []
+    }
+    const merged = new Map<string, MemoryRecord>()
+    for (const owner of this.ownersForSearch()) {
+      for (const record of await this.engine.list(owner, limit)) {
+        merged.set(record.id, record)
+      }
+    }
+    return [...merged.values()]
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, limit)
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const existing = await this.engine.get(id)
+    if (!existing || !this.isWritable(existing.user_id)) return false
+    return this.engine.delete(id)
+  }
+}

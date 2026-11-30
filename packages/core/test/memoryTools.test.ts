@@ -119,6 +119,8 @@ describe('query_memory takes a query, a time window or both (T6)', () => {
       'limit',
       'start',
       'end',
+      'owner',
+      'scope',
     ])
     expect(parameters['required']).toEqual([])
     const limit = (parameters['properties'] as Record<string, Record<string, unknown>>)['limit']

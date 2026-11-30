@@ -158,6 +158,7 @@ export interface RuntimeConfig {
     paused: boolean
     messageTimePrefix: boolean
     bubbleMaxConcurrent: number
+    maxActiveSprites: number
     systemPromptTemplate: string
     channelProgressEnabled: boolean
     channelProgressReplyReminderSeconds: number
@@ -680,6 +681,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       paused: parseOptionalBool(env['AGENT__PAUSED'], false),
       messageTimePrefix: parseOptionalBool(env['AGENT__MESSAGE_TIME_PREFIX'], true),
       bubbleMaxConcurrent: parseOptionalInt(env['AGENT__BUBBLE_MAX_CONCURRENT'], 10, 1),
+      maxActiveSprites: parseOptionalInt(env['AGENT__MAX_ACTIVE_SPRITES'], 5, 1),
       systemPromptTemplate: env['AGENT__SYSTEM_PROMPT_TEMPLATE']?.trim() || '',
       channelProgressEnabled: parseOptionalBool(env['AGENT__CHANNEL_PROGRESS_ENABLED'], false),
       channelProgressReplyReminderSeconds: parseOptionalInt(

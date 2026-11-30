@@ -49,6 +49,12 @@ associate_tags_empty = "associate_tags 需要非空 tags"
 missing = "记忆不存在：{{id}}"
 not_stored = "未写入新记忆：内容为空或与已有记忆完全相同"
 
+[memory.owner]
+invalid = "无效的记忆命名空间：{{owner}}。可用 main、shared 或 sprite:<id>。"
+invalid_scope = "无效的 scope：{{scope}}。可用 main、shared 或 sprite。"
+sprite_required = "scope=\"sprite\" 时需要同时提供 owner=\"sprite:<id>\"。"
+needs_query = "按 owner/scope 检索长期记忆时需要提供 query；时间窗回忆只属于当前线程的短期记忆。"
+
 [memory.query]
 legacy_args = "query_memory 不再支持参数 {{arguments}}；请使用 query=... 检索长期记忆，或 start/end 回忆时间窗。"
 needs_range = "时间窗回忆需要同时提供 start 和 end。"

@@ -141,6 +141,8 @@ export interface SystemPromptBuilderOptions {
   template?: string
   locale?: SupportedLocale
   channelProgressEnabled?: boolean
+  /** Working directory shown in the environment section; defaults to `process.cwd()`. */
+  workingDirectory?: string
 }
 
 /**
@@ -158,6 +160,7 @@ export class SystemPromptBuilder {
   private readonly runningBuild: RunningBuildDescription | null
   private readonly template: string
   private readonly locale: SupportedLocale
+  private readonly workingDirectory: string
   private channelProgressEnabled: boolean
   private cachedPrompt: string | null = null
   private cachedSections: Record<string, string> | null = null
@@ -172,6 +175,7 @@ export class SystemPromptBuilder {
     this.runningBuild = options.build ?? null
     this.template = validateSystemPromptTemplate(options.template ?? '')
     this.locale = options.locale ?? currentLocale()
+    this.workingDirectory = options.workingDirectory ?? process.cwd()
     this.channelProgressEnabled = options.channelProgressEnabled ?? false
   }
 
@@ -222,7 +226,7 @@ export class SystemPromptBuilder {
         // executable as Python's.
         tr('prompt.environment.runtime_version', { value: `Node ${process.versions.node}` }),
         tr('prompt.environment.runtime_executable', { value: process.execPath }),
-        tr('prompt.environment.working_directory', { value: process.cwd() }),
+        tr('prompt.environment.working_directory', { value: this.workingDirectory }),
         tr('prompt.environment.timezone', { value: timezoneLabel() }),
       ]
       // Two separately named versions: the one the running build was made from

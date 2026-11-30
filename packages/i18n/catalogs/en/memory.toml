@@ -49,6 +49,12 @@ associate_tags_empty = "associate_tags requires non-empty tags"
 missing = "Memory does not exist: {{id}}"
 not_stored = "No new memory stored: the content is empty or exactly matches an existing memory"
 
+[memory.owner]
+invalid = "Invalid memory namespace: {{owner}}. Use main, shared, or sprite:<id>."
+invalid_scope = "Invalid scope: {{scope}}. Use main, shared, or sprite."
+sprite_required = "scope=\"sprite\" requires owner=\"sprite:<id>\"."
+needs_query = "Searching an owner/scope needs a query; time-window recall only reads the current thread's short-term memory."
+
 [memory.query]
 legacy_args = "query_memory no longer accepts {{arguments}}. Use query=... to search long-term memory, or start/end to recall a time window."
 needs_range = "Time-window recall requires both start and end."

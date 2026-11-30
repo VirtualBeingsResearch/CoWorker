@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
 import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
@@ -609,7 +609,7 @@ export interface BubbleToolsOptions {
   logsDir?: string
   palaces?: MarkdownAssetLoader | null
   skills?: MarkdownAssetLoader | null
-  memory?: MemoryEngine | null
+  memory?: MemoryAccess | null
   communicateAdapter?: HandoffCommunicateAdapter | null
   resolveParticipantId?: (rawId: string) => string
   liveStreamTransport?: (participantId: string) => string | null
@@ -671,7 +671,7 @@ export function startBubbleMiniLoop(
     store: BubbleStore
     inbox: InboxWatcher
     logsDir?: string
-    memory?: MemoryEngine | null
+    memory?: MemoryAccess | null
     communicateAdapter?: HandoffCommunicateAdapter | null
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string

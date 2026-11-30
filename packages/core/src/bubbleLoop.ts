@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import type { ContentBlock, WireMessage } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import {
@@ -371,7 +371,7 @@ export interface BubbleMiniLoopOptions {
   inboxWatcher: InboxWatcher
   logsDir?: string
   taskStoreOverride?: TaskStore | null
-  memory?: MemoryEngine | null
+  memory?: MemoryAccess | null
   communicateAdapter?: HandoffCommunicateAdapter | null
   maintainPlaceholders?: () => Promise<void>
   workspaceRoot?: string
@@ -423,7 +423,7 @@ export class BubbleMiniLoop {
   protected readonly inboxWatcher: InboxWatcher
   protected readonly logsDir: string
   protected readonly taskStoreOverride: TaskStore | null
-  protected readonly memory: MemoryEngine | null
+  protected readonly memory: MemoryAccess | null
   protected readonly communicateAdapter: HandoffCommunicateAdapter | null
   protected readonly handoffNotifier: BubbleHandoffNotifier
   protected readonly bubbleCommunicateTool: Tool | null

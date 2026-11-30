@@ -694,3 +694,15 @@ allowed_email_invalid = "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{ema
 [migrate]
 legacy_chroma_title = "发现 {{count}} 条 Python 版遗留的 Chroma 长期记忆"
 legacy_chroma_reason = "首次启动时会把记忆后端显式设置为 mem0，并继续使用这个 Chroma 数据目录，无需额外操作。"
+
+[sprite]
+action_create = "创建"
+action_unarchive = "解档"
+max_active = "活跃精灵数量已达上限（{{max}}），无法继续{{action}}。请先归档一个精灵或调整 AGENT__MAX_ACTIVE_SPRITES。"
+load_limit = "精灵 {{id}} 未加载：活跃精灵数量已达上限（{{max}}）。"
+load_failed = "精灵 {{id}} 加载失败：{{error}}"
+not_found = "精灵不存在：{{id}}"
+already_exists = "精灵已存在：{{id}}"
+name_required = "创建精灵需要提供非空名字。"
+provider_unknown = "精灵配置的 provider 未注册：{{provider}}"
+tool_forbidden = "精灵不能使用宿主级工具 {{name}}；该操作只能由主线或人类照看者执行。"

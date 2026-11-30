@@ -1,0 +1,374 @@
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
+import { SPRITE_ID_PATTERN } from '@coworker/memory'
+
+export const SPRITE_MANIFEST_VERSION = 1 as const
+export const SPRITE_MANIFEST_FILENAME = 'manifest.json'
+export const DEFAULT_MAX_ACTIVE_SPRITES = 5
+
+export type SpriteStatus = 'active' | 'sleeping' | 'archived'
+
+/**
+ * Persisted identity and runtime defaults of one sprite. Everything a sprite
+ * needs to be reconstructed after a restart lives here or beside it in the
+ * sprite directory.
+ */
+export interface SpriteManifest {
+  version: typeof SPRITE_MANIFEST_VERSION
+  /** Safe directory name and memory-owner suffix (`sprite:<id>`). */
+  id: string
+  name: string
+  /** One-sentence responsibility. */
+  role: string
+  status: SpriteStatus
+  /** Extra identity/working-style text layered over the shared prompt base. */
+  system_prompt_overlay: string
+  /** Empty means "inherit the host brain's active model". */
+  provider: string
+  model: string
+  thinking_effort: string | null
+  /** Palaces this sprite claims as long-term domains. */
+  palaces: string[]
+  /** Authorized working directory; empty inherits the host workspace root. */
+  workspace_path: string
+  /** Participant/conversation ids this sprite may talk to directly. */
+  authorized_participants: string[]
+  /** Bubble this sprite was promoted from, when PR 9 creates one that way. */
+  promoted_from_bubble_id: string | null
+  /** Whether the sprite receives the main line's idle tick. Off by default. */
+  allow_tick: boolean
+  /** Whether periodic explore/meta/audit subconscious modes are enabled. */
+  enable_periodic_subconscious: boolean
+  created_at: string
+  updated_at: string
+  archived_at: string | null
+}
+
+export interface SpriteManifestInput {
+  id: string
+  name: string
+  role?: string
+  status?: SpriteStatus
+  system_prompt_overlay?: string
+  provider?: string
+  model?: string
+  thinking_effort?: string | null
+  palaces?: string[]
+  workspace_path?: string
+  authorized_participants?: string[]
+  promoted_from_bubble_id?: string | null
+  allow_tick?: boolean
+  enable_periodic_subconscious?: boolean
+  created_at?: string
+  updated_at?: string
+  archived_at?: string | null
+}
+
+const SPRITE_STATUSES: ReadonlySet<string> = new Set(['active', 'sleeping', 'archived'])
+
+export class SpriteManifestError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SpriteManifestError'
+  }
+}
+
+export function isValidSpriteId(id: unknown): id is string {
+  return typeof id === 'string' && SPRITE_ID_PATTERN.test(id.trim())
+}
+
+/** Returns the trimmed id, or throws when it could address another directory. */
+export function assertValidSpriteId(id: unknown): string {
+  const text = typeof id === 'string' ? id.trim() : ''
+  if (!SPRITE_ID_PATTERN.test(text)) {
+    throw new SpriteManifestError(
+      `Invalid sprite id '${String(id)}'; expected [a-z0-9][a-z0-9_-]{0,47}`,
+    )
+  }
+  return text
+}
+
+/** `<dataDir>/sprites`, resolved once so every path helper shares one root. */
+export function spritesRoot(dataDir: string): string {
+  return path.resolve(dataDir, 'sprites')
+}
+
+function assertInside(root: string, candidate: string): string {
+  const relative = path.relative(root, candidate)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new SpriteManifestError(`Path escapes the sprite root: ${candidate}`)
+  }
+  return candidate
+}
+
+/** `<dataDir>/sprites/<sprite_id>/`, with traversal rejected before any write. */
+export function spriteDirectory(dataDir: string, spriteId: string): string {
+  const id = assertValidSpriteId(spriteId)
+  const root = spritesRoot(dataDir)
+  return assertInside(root, path.join(root, id))
+}
+
+export function spriteManifestPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), SPRITE_MANIFEST_FILENAME)
+}
+
+/** Identity directory owned by the sprite (`name.txt`, `personality.md`). */
+export function spriteIdentityDir(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'identity')
+}
+
+/** The sprite's own living reasoning framework. */
+export function spriteThinkingPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'thinking.md')
+}
+
+/** Independent short-term memory, pinned items, and memory tree. */
+export function spriteShortTermSnapshotPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'short_term_snapshot.json')
+}
+
+/** Independent task board (Python-compatible JSON). */
+export function spriteTasksPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'tasks.json')
+}
+
+/** Independent alarms. */
+export function spriteAlarmsPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'alarms.json')
+}
+
+/** Root of the sprite's interaction logs and bubble artifacts. */
+export function spriteLogsDir(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), 'logs')
+}
+
+/** Snapshots of the bubbles the sprite itself spawned. */
+export function spriteBubbleStateDir(dataDir: string, spriteId: string): string {
+  return path.join(spriteLogsDir(dataDir, spriteId), 'bubbles', 'state')
+}
+
+/** Bubble logs and isolated workspaces of the sprite. */
+export function spriteBubbleLogsDir(dataDir: string, spriteId: string): string {
+  return path.join(spriteLogsDir(dataDir, spriteId), 'bubbles')
+}
+
+/** Creates the complete, empty layout of one sprite directory. */
+export function ensureSpriteDirectoryLayout(directory: string): void {
+  for (const child of [
+    directory,
+    path.join(directory, 'identity'),
+    path.join(directory, 'logs'),
+    path.join(directory, 'logs', 'bubbles'),
+    path.join(directory, 'logs', 'bubbles', 'state'),
+  ]) {
+    mkdirSync(child, { recursive: true })
+  }
+}
+
+function asString(value: unknown, field: string): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') {
+    throw new SpriteManifestError(`'${field}' must be a string`)
+  }
+  return value.trim()
+}
+
+function asOptionalString(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') {
+    throw new SpriteManifestError(`'${field}' must be a string or null`)
+  }
+  const text = value.trim()
+  return text || null
+}
+
+function asStringList(value: unknown, field: string): string[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) {
+    throw new SpriteManifestError(`'${field}' must be an array of strings`)
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      throw new SpriteManifestError(`'${field}' must contain only strings`)
+    }
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function asBoolean(value: unknown, field: string, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback
+  if (typeof value !== 'boolean') {
+    throw new SpriteManifestError(`'${field}' must be a boolean`)
+  }
+  return value
+}
+
+function asTimestamp(value: unknown, field: string, fallback: string): string {
+  if (value === undefined || value === null || value === '') return fallback
+  if (typeof value !== 'string') {
+    throw new SpriteManifestError(`'${field}' must be an ISO timestamp`)
+  }
+  if (Number.isNaN(Date.parse(value))) {
+    throw new SpriteManifestError(`'${field}' must be an ISO timestamp`)
+  }
+  return value
+}
+
+/**
+ * Validates a raw manifest object and fills optional fields with their
+ * documented defaults. Unknown fields are ignored, so a newer writer does not
+ * break an older reader.
+ */
+export function normalizeSpriteManifest(raw: unknown, now = new Date()): SpriteManifest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new SpriteManifestError('manifest must be a JSON object')
+  }
+  const value = raw as Record<string, unknown>
+  if (value['version'] !== SPRITE_MANIFEST_VERSION) {
+    throw new SpriteManifestError(
+      `unsupported manifest version ${String(value['version'])} (expected ${SPRITE_MANIFEST_VERSION})`,
+    )
+  }
+  const id = assertValidSpriteId(value['id'])
+  const name = asString(value['name'], 'name')
+  if (!name) throw new SpriteManifestError(`'name' is required`)
+  const rawStatus = asString(value['status'], 'status') || 'active'
+  if (!SPRITE_STATUSES.has(rawStatus)) {
+    throw new SpriteManifestError(`invalid status '${rawStatus}'`)
+  }
+  const nowIso = now.toISOString()
+  const createdAt = asTimestamp(value['created_at'], 'created_at', nowIso)
+  const updatedAt = asTimestamp(value['updated_at'], 'updated_at', createdAt)
+  return {
+    version: SPRITE_MANIFEST_VERSION,
+    id,
+    name,
+    role: asString(value['role'], 'role'),
+    status: rawStatus as SpriteStatus,
+    system_prompt_overlay: asString(value['system_prompt_overlay'], 'system_prompt_overlay'),
+    provider: asString(value['provider'], 'provider'),
+    model: asString(value['model'], 'model'),
+    thinking_effort: asOptionalString(value['thinking_effort'], 'thinking_effort'),
+    palaces: asStringList(value['palaces'], 'palaces'),
+    workspace_path: asString(value['workspace_path'], 'workspace_path'),
+    authorized_participants: asStringList(
+      value['authorized_participants'],
+      'authorized_participants',
+    ),
+    promoted_from_bubble_id: asOptionalString(
+      value['promoted_from_bubble_id'],
+      'promoted_from_bubble_id',
+    ),
+    allow_tick: asBoolean(value['allow_tick'], 'allow_tick', false),
+    enable_periodic_subconscious: asBoolean(
+      value['enable_periodic_subconscious'],
+      'enable_periodic_subconscious',
+      false,
+    ),
+    created_at: createdAt,
+    updated_at: updatedAt,
+    archived_at: asOptionalString(value['archived_at'], 'archived_at'),
+  }
+}
+
+/** Builds a complete manifest from creation input. */
+export function makeSpriteManifest(input: SpriteManifestInput, now = new Date()): SpriteManifest {
+  const nowIso = now.toISOString()
+  return normalizeSpriteManifest(
+    {
+      version: SPRITE_MANIFEST_VERSION,
+      status: 'active',
+      ...input,
+      allow_tick: input.allow_tick ?? false,
+      enable_periodic_subconscious: input.enable_periodic_subconscious ?? false,
+      created_at: input.created_at ?? nowIso,
+      updated_at: input.updated_at ?? nowIso,
+      archived_at: input.archived_at ?? null,
+    },
+    now,
+  )
+}
+
+/** Reads and validates one sprite manifest; `null` when it does not exist. */
+export function readSpriteManifest(dataDir: string, spriteId: string): SpriteManifest | null {
+  const file = spriteManifestPath(dataDir, spriteId)
+  if (!existsSync(file)) return null
+  return normalizeSpriteManifest(readJsonFileSync<unknown>(file))
+}
+
+/** Atomically writes one sprite manifest. */
+export function writeSpriteManifest(dataDir: string, manifest: SpriteManifest): SpriteManifest {
+  const normalized = normalizeSpriteManifest(manifest)
+  atomicWriteJsonSync(spriteManifestPath(dataDir, normalized.id), normalized)
+  return normalized
+}
+
+/** The sprite's authorized working directory, resolved from the host root. */
+export function resolveSpriteWorkspace(workspacePath: string, fallbackRoot: string): string {
+  const value = workspacePath.trim()
+  if (!value) return path.resolve(fallbackRoot)
+  return path.isAbsolute(value) ? path.resolve(value) : path.resolve(fallbackRoot, value)
+}
+
+/**
+ * Converts a display name to the safe id suffix (`[a-z0-9_-]`). A name with no
+ * usable characters falls back to a short random suffix.
+ */
+export function spriteIdSlug(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+  return slug || randomBytes(4).toString('hex')
+}
+
+/** `spr_<slug>`, made unique against the ids the caller already knows. */
+export function generateSpriteId(
+  name: string,
+  isTaken: (id: string) => boolean = () => false,
+): string {
+  const base = `spr_${spriteIdSlug(name)}`.slice(0, 48)
+  if (!isTaken(base)) return base
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    const tail = `-${suffix}`
+    const candidate = `${base.slice(0, 48 - tail.length)}${tail}`
+    if (!isTaken(candidate)) return candidate
+  }
+  return `spr_${randomBytes(8).toString('hex').slice(0, 16)}`
+}
+
+/** Every readable, valid manifest under `<dataDir>/sprites`, sorted by id. */
+export function listSpriteManifests(
+  dataDir: string,
+  onWarning?: (message: string, error?: unknown) => void,
+): SpriteManifest[] {
+  const root = spritesRoot(dataDir)
+  if (!existsSync(root)) return []
+  const manifests: SpriteManifest[] = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const manifestFile = path.join(root, entry.name, SPRITE_MANIFEST_FILENAME)
+    if (!existsSync(manifestFile)) continue
+    try {
+      manifests.push(normalizeSpriteManifest(readJsonFileSync<unknown>(manifestFile)))
+    } catch (err) {
+      onWarning?.(`Skipping unreadable sprite manifest: ${manifestFile}`, err)
+    }
+  }
+  return manifests.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Removes one sprite directory after re-validating the id. */
+export function removeSpriteDirectory(dataDir: string, spriteId: string): void {
+  rmSync(spriteDirectory(dataDir, spriteId), { recursive: true, force: true })
+}

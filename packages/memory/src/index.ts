@@ -1,5 +1,7 @@
 export * from './interfaces.js'
 export * from './users.js'
+export * from './namespaces.js'
+export * from './scoped.js'
 export * from './lexical.js'
 export * from './embedders.js'
 export * from './python.js'

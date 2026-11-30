@@ -3,7 +3,14 @@ import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'nod
 import path from 'node:path'
 import type { MemoryRecord } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { MemoryEngine } from '@coworker/memory'
+import {
+  isSameMemoryUser,
+  isSpriteMemoryOwner,
+  MAIN_MEMORY_OWNER,
+  SHARED_MEMORY_OWNER,
+  SPRITE_ID_PATTERN,
+  type MemoryAccess,
+} from '@coworker/memory'
 import type { Brain } from '../brain.js'
 import type { MemoryTreeNode } from '../memoryTree.js'
 import type { ShortTermMemory } from '../shortTerm.js'
@@ -58,6 +65,38 @@ function intArg(value: unknown, fallback: number): number {
 function compactText(text: string, limit = COMPACT_TEXT_LIMIT): string {
   const flat = text.split(/\s+/).join(' ').trim()
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`
+}
+
+/**
+ * Canonical namespace named by `owner` (or by a `scope` shorthand). An absent
+ * namespace means the main line's default behavior was requested.
+ */
+function resolveMemoryOwner(args: Record<string, unknown>): { owner?: string } | { error: string } {
+  const ownerRaw = strArg(args['owner'])
+  const scopeRaw = strArg(args['scope']).toLowerCase()
+  if (ownerRaw) {
+    const owner = canonicalMemoryOwner(ownerRaw)
+    if (!owner) return { error: tr('memory.owner.invalid', { owner: ownerRaw }) }
+    return { owner }
+  }
+  if (!scopeRaw) return {}
+  if (scopeRaw === 'main') return { owner: MAIN_MEMORY_OWNER }
+  if (scopeRaw === 'shared') return { owner: SHARED_MEMORY_OWNER }
+  if (scopeRaw === 'sprite') return { error: tr('memory.owner.sprite_required') }
+  return { error: tr('memory.owner.invalid_scope', { scope: scopeRaw }) }
+}
+
+function canonicalMemoryOwner(raw: string): string | null {
+  const text = raw.trim()
+  if (!text) return null
+  if (text === 'main' || text === MAIN_MEMORY_OWNER || text === 'coworker') {
+    return MAIN_MEMORY_OWNER
+  }
+  if (text === SHARED_MEMORY_OWNER) return SHARED_MEMORY_OWNER
+  if (isSpriteMemoryOwner(text) && SPRITE_ID_PATTERN.test(text.slice('sprite:'.length))) {
+    return text
+  }
+  return null
 }
 
 /**
@@ -227,7 +266,7 @@ function reportManageMemoryFailures(tool: Tool): Tool {
  * compactly; the complete text is frozen into a snapshot file that `read_file`
  * can page through.
  */
-export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOptions = {}): Tool[] {
+export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOptions = {}): Tool[] {
   const shortTerm = options.shortTerm ?? null
   const brain = options.brain ?? null
   const snapshots = new SnapshotWriter(
@@ -334,6 +373,7 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       tags?: string[]
       limit: number
       bounds?: { t0: Date; t1: Date }
+      owner?: string
     },
     signal?: AbortSignal,
   ): Promise<string> => {
@@ -349,6 +389,7 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
           ...(fields.bounds
             ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
             : {}),
+          ...(fields.owner ? { user_id: fields.owner } : {}),
         },
         signal,
       )
@@ -443,6 +484,8 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
           limit: { type: 'integer', default: 5, minimum: 1, maximum: QUERY_MEMORY_MAX_RESULTS },
           start: { type: 'string' },
           end: { type: 'string' },
+          owner: { type: 'string' },
+          scope: { type: 'string', enum: ['main', 'shared', 'sprite'] },
         },
         required: [],
       },
@@ -454,6 +497,9 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       if (legacy.length > 0) {
         return failure(tr('memory.query.legacy_args', { arguments: legacy.join(', ') }))
       }
+      const resolvedOwner = resolveMemoryOwner(args)
+      if ('error' in resolvedOwner) return failure(resolvedOwner.error)
+      const owner = resolvedOwner.owner
       const query = strArg(args['query'])
       const hasQuery = query.length > 0
       const start = strArg(args['start'])
@@ -473,12 +519,21 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
         const bounds = parseTimeBounds(start, end)
         if ('error' in bounds) return failure(bounds.error)
         if (hasQuery) {
-          return queryCombined(query, { category, tags, limit, bounds }, ctx.signal)
+          return queryCombined(
+            query,
+            { category, tags, limit, bounds, ...(owner ? { owner } : {}) },
+            ctx.signal,
+          )
         }
+        if (owner) return failure(tr('memory.owner.needs_query'))
         return recallTimeRange(bounds.t0, bounds.t1)
       }
       if (hasQuery) {
-        return queryCombined(query, { category, tags, limit }, ctx.signal)
+        return queryCombined(
+          query,
+          { category, tags, limit, ...(owner ? { owner } : {}) },
+          ctx.signal,
+        )
       }
       if (category || (tags && tags.length > 0)) {
         return failure(tr('memory.query.filter_needs_query'))
@@ -507,16 +562,28 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
             items: { type: 'string' },
           },
           infer: { type: 'boolean' },
+          owner: { type: 'string' },
+          scope: { type: 'string', enum: ['main', 'shared', 'sprite'] },
         },
         required: ['action'],
       },
     },
     async execute(args, ctx): Promise<ToolExecuteOutput> {
       const action = String(args['action'] ?? '')
+      const resolvedOwner = resolveMemoryOwner(args)
+      if ('error' in resolvedOwner) return failure(resolvedOwner.error)
+      const owner = resolvedOwner.owner
       const tags = Array.isArray(args['tags'])
         ? args['tags'].map((tag) => String(tag).trim()).filter(Boolean)
         : []
       const memoryId = strArg(args['memory_id'])
+
+      /** An explicit owner only reaches records that belong to that namespace. */
+      const ownedByRequestedOwner = async (): Promise<boolean> => {
+        if (!owner) return true
+        const record = await memory.get(memoryId)
+        return Boolean(record && isSameMemoryUser(record.user_id, owner))
+      }
 
       if (action === 'write') {
         const content = typeof args['content'] === 'string' ? args['content'] : ''
@@ -527,6 +594,8 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
           category: strArg(args['category']) || 'general',
           ...(tags.length > 0 ? { tags } : {}),
           ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
+          ...(owner ? { userId: owner } : {}),
+          ...(owner === SHARED_MEMORY_OWNER ? { shared: true } : {}),
           signal: ctx.signal,
         })
         if (res.status === 'empty') {
@@ -544,6 +613,9 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
         if (!memoryId) return failure(tr('memory.query.update_needs_id'))
         const content = strArg(args['content'])
         if (!content) return failure(tr('memory.query.update_needs_content'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
         const updated = await memory.update(memoryId, content, {
           ...(tags.length > 0 ? { tags } : {}),
           ...(strArg(args['category']) ? { category: strArg(args['category']) } : {}),
@@ -555,12 +627,18 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       if (action === 'associate') {
         if (!memoryId) return failure(tr('memory.query.associate_needs_id'))
         if (tags.length === 0) return failure(tr('memory.query.associate_needs_tags'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
         const merged = await memory.associateTags(memoryId, tags, ctx.signal)
         if (!merged) return failure(tr('memory.manage.missing', { id: memoryId }))
         return tr('memory.query.associated', { tags: merged.join(', '), id: memoryId })
       }
       if (action === 'delete') {
         if (!memoryId) return failure(tr('memory.query.delete_needs_id'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
         const ok = await memory.delete(memoryId)
         return ok
           ? tr('memory.query.deleted', { id: memoryId })

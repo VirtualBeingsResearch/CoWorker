@@ -694,3 +694,15 @@ allowed_email_invalid = "Invalid email in TUNNEL__QUICK_ALLOWED_EMAILS: {{email}
 [migrate]
 legacy_chroma_title = "Found {{count}} long-term memories left in Chroma by a Python installation"
 legacy_chroma_reason = "On first start the memory backend is explicitly set to mem0 and this Chroma directory keeps being used; nothing else is required."
+
+[sprite]
+action_create = "create"
+action_unarchive = "unarchive"
+max_active = "The active sprite limit ({{max}}) has been reached; cannot {{action}} another sprite. Archive a sprite or raise AGENT__MAX_ACTIVE_SPRITES."
+load_limit = "Sprite {{id}} was not loaded: the active sprite limit ({{max}}) has been reached."
+load_failed = "Failed to load sprite {{id}}: {{error}}"
+not_found = "Sprite not found: {{id}}"
+already_exists = "Sprite already exists: {{id}}"
+name_required = "Creating a sprite requires a non-empty name."
+provider_unknown = "The provider configured for the sprite is not registered: {{provider}}"
+tool_forbidden = "A sprite may not use the host-level tool {{name}}; only the main line or a human caretaker may perform that operation."

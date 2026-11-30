@@ -219,6 +219,8 @@ tags = "Optional tag filter for long-term-memory search; matches memories with a
 limit = "Maximum number of long-term memories to return; defaults to 5, maximum 10."
 start = "Start of the time window in ISO format."
 end = "End of the time window in ISO format."
+owner = "Long-term memory namespace: main, shared, or sprite:<id>; omitted, the main line's own namespace is searched."
+scope = "Namespace shorthand: main, shared, or sprite; scope=\"sprite\" also requires owner."
 
 [tool_schema.parameter.manage_memory]
 action = "Operation: write, update, associate, or delete."
@@ -226,6 +228,8 @@ content = "Memory content; required for write and update."
 memory_id = "Memory ID; required for update, associate, and delete."
 category = "Memory category; required for write."
 tags = "Tags; initial tags for write or tags to add for associate."
+owner = "Long-term memory namespace: main, shared, or sprite:<id>; omitted, the current thread's default namespace is used."
+scope = "Namespace shorthand: main, shared, or sprite; scope=\"sprite\" also requires owner."
 
 [tool_schema.parameter.persona]
 action = "Operation: bind, card, note, unbind, delete, or merge."

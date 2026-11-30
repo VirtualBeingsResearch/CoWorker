@@ -1,7 +1,7 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
 import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
@@ -64,7 +64,7 @@ export interface QueuedInboundMessage {
 
 export interface AgentRuntimeOptions {
   brain: Brain
-  memory: MemoryEngine
+  memory: MemoryAccess
   tools?: ToolRegistry
   systemPromptBuilder?: SystemPromptBuilder
   shortTermDbPath?: string
@@ -132,7 +132,7 @@ export interface AgentRuntimeOptions {
 
 export class AgentRuntime {
   readonly brain: Brain
-  readonly memory: MemoryEngine
+  readonly memory: MemoryAccess
   readonly tools: ToolRegistry
   readonly systemPromptBuilder: SystemPromptBuilder | null
   readonly shortTerm: ShortTermMemory

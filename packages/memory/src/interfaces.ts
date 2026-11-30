@@ -72,6 +72,8 @@ export interface MemoryFactExtractor {
 
 export interface MemoryWriteOptions {
   userId?: string
+  /** Writes into the shared namespace regardless of the target owner. */
+  shared?: boolean
   category?: string
   tags?: string[]
   metadata?: Record<string, unknown>
@@ -85,4 +87,30 @@ export interface MemoryWriteResult {
   updatedIds?: string[]
   deletedIds?: string[]
   usage?: Record<string, number>
+}
+
+export interface MemoryUpdateOptions {
+  tags?: string[]
+  category?: string
+  signal?: AbortSignal
+}
+
+/**
+ * The read/write surface an agent runtime needs from long-term memory.
+ * `MemoryEngine` and a namespace-scoped view both implement it, so a runtime
+ * can be handed a scoped view without changing how it recalls or stores.
+ */
+export interface MemoryAccess {
+  readonly storeName: string
+  readonly embedderName: string
+  write(content: string, options?: MemoryWriteOptions): Promise<MemoryWriteResult>
+  search(
+    input: Partial<MemoryQuery> & { query: string },
+    signal?: AbortSignal,
+  ): Promise<MemoryRecord[]>
+  get(id: string): Promise<MemoryRecord | null>
+  update(id: string, content: string, options?: MemoryUpdateOptions): Promise<MemoryRecord | null>
+  associateTags(id: string, tags: string[], signal?: AbortSignal): Promise<string[] | null>
+  list(userId?: string, limit?: number): Promise<MemoryRecord[]>
+  delete(id: string): Promise<boolean>
 }

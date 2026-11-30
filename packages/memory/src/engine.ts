@@ -7,12 +7,20 @@ import {
 } from '@coworker/contracts'
 import type {
   Embedder,
+  MemoryAccess,
   MemoryFactExtractor,
   MemoryLogger,
   MemoryStore,
+  MemoryUpdateOptions,
   MemoryWriteOptions,
   MemoryWriteResult,
 } from './interfaces.js'
+import {
+  ScopedMemoryView,
+  type ScopedMemoryEngine,
+  type ScopedMemoryViewOptions,
+} from './scoped.js'
+import { SHARED_MEMORY_OWNER } from './namespaces.js'
 
 export interface MemoryEngineOptions {
   store: MemoryStore
@@ -65,7 +73,7 @@ function mergeUsage(
  * - Fact extraction & reconciliation delegates to Coworker's own Brain (preserving usage, fallback, AbortSignal).
  * - Embedding & vector storage are cleanly pluggable for both Desktop (file store) and Server (Chroma/TEI).
  */
-export class MemoryEngine {
+export class MemoryEngine implements MemoryAccess {
   private readonly store: MemoryStore
   private readonly embedder: Embedder
   private readonly extractor: MemoryFactExtractor | null
@@ -98,7 +106,8 @@ export class MemoryEngine {
     const trimmed = content.trim()
     if (!trimmed) return { status: 'empty', ids: [] }
 
-    const userId = options.userId ?? this.defaultUserId
+    const userId =
+      options.shared === true ? SHARED_MEMORY_OWNER : (options.userId ?? this.defaultUserId)
     const shouldInfer = options.infer ?? this.defaultInfer
     let usage: Record<string, number> | undefined
     let items: Array<{ content: string; category: string; tags: string[] }>
@@ -295,6 +304,60 @@ export class MemoryEngine {
     return lexicalOnly && defaultThreshold ? hits.filter((hit) => (hit.score ?? 0) > 0) : hits
   }
 
+  /**
+   * Searches several owner namespaces and returns one relevance-ranked list.
+   * Every store backend is searched through its own `search`, so file, sqlite,
+   * and Chroma keep their existing ranking; hits are deduplicated by id,
+   * ordered by relevance and update time, and truncated to `top_k`.
+   */
+  async searchAcrossOwners(
+    owners: string[],
+    query: Omit<MemoryQuery, 'user_id'>,
+    signal?: AbortSignal,
+  ): Promise<MemoryRecord[]> {
+    const unique = [
+      ...new Set(
+        owners
+          .map((owner) => String(owner ?? '').trim())
+          .filter((owner): owner is string => owner.length > 0),
+      ),
+    ]
+    if (unique.length === 0) return []
+
+    const merged = new Map<string, MemoryRecord>()
+    for (const owner of unique) {
+      const hits = await this.search({ ...query, user_id: owner }, signal)
+      for (const hit of hits) {
+        const existing = merged.get(hit.id)
+        if (
+          !existing ||
+          (hit.score ?? 0) > (existing.score ?? 0) ||
+          ((hit.score ?? 0) === (existing.score ?? 0) &&
+            hit.updated_at.localeCompare(existing.updated_at) > 0)
+        ) {
+          merged.set(hit.id, hit)
+        }
+      }
+    }
+
+    const topK =
+      typeof query.top_k === 'number' && Number.isFinite(query.top_k) && query.top_k > 0
+        ? Math.trunc(query.top_k)
+        : 8
+    return [...merged.values()]
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.updated_at.localeCompare(a.updated_at))
+      .slice(0, topK)
+  }
+
+  /**
+   * A long-term memory view bound to one owner namespace. A sprite gets its own
+   * view so its writes and automatic recall stay out of the main line's owner,
+   * and the main line keeps the bare engine.
+   */
+  createScopedView(options: ScopedMemoryViewOptions): ScopedMemoryEngine {
+    return new ScopedMemoryView(this, options)
+  }
+
   async get(id: string): Promise<MemoryRecord | null> {
     return this.store.get(id)
   }
@@ -302,7 +365,7 @@ export class MemoryEngine {
   async update(
     id: string,
     content: string,
-    options: { tags?: string[]; category?: string; signal?: AbortSignal } = {},
+    options: MemoryUpdateOptions = {},
   ): Promise<MemoryRecord | null> {
     const existing = await this.store.get(id)
     if (!existing) return null

@@ -79,6 +79,7 @@ import {
   type RunningBuildInfo,
   type RuntimeConfig,
   RuntimeEventCollector,
+  SpriteManager,
   SubconsciousModeLoader,
   SubconsciousScheduler,
   SystemPromptBuilder,
@@ -452,6 +453,7 @@ export async function createRuntimeFromConfig(
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
   browserSessions: BrowserSessionStore
+  spriteManager: SpriteManager
   relayClient: RelayClient
   tunnelManager: TunnelManager
   desktopReleaseStore: DesktopReleaseStore
@@ -1198,6 +1200,59 @@ export async function createRuntimeFromConfig(
   })
   runtime.setSubconscious(subconscious)
 
+  // In-process sprite host. With no `data/sprites/` directory this is a single
+  // existence check; restored sprites start passively and make no model calls.
+  const spriteManager = new SpriteManager({
+    dataDir: config.dataDir,
+    brain,
+    memory,
+    workspaceRoot,
+    maxActiveSprites:
+      typeof effAgent['max_active_sprites'] === 'number'
+        ? effAgent['max_active_sprites']
+        : config.agent.maxActiveSprites,
+    hostName: identity.name,
+    locale: effectiveLocale,
+    browserSessions,
+    skills: skillsLoader,
+    palaces: palacesLoader,
+    skillsDir: resolvedSkillsDir,
+    subconsciousModes: subconsciousModeLoader,
+    gitCommit: envSnapshot.current.git_commit ?? null,
+    build: envSnapshot.runningBuild,
+    shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
+    autoRecallEnabled:
+      typeof effMemory['auto_recall_enabled'] === 'boolean'
+        ? effMemory['auto_recall_enabled']
+        : config.memory.autoRecallEnabled,
+    autoRecallLimit:
+      typeof effMemory['auto_recall_limit'] === 'number'
+        ? effMemory['auto_recall_limit']
+        : config.memory.autoRecallLimit,
+    autoRecallRelevanceThreshold:
+      typeof effMemory['auto_recall_relevance_threshold'] === 'number'
+        ? effMemory['auto_recall_relevance_threshold']
+        : config.memory.autoRecallRelevanceThreshold,
+    contextBudgetWarnThreshold:
+      typeof effMemory['context_budget_warn_threshold'] === 'number'
+        ? effMemory['context_budget_warn_threshold']
+        : config.memory.contextBudgetWarnThreshold,
+    bubbleMaxConcurrent,
+    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    imageMaxDimension,
+    interactionLogRotationBytes: rotationBytes,
+  })
+  const restoredSprites = spriteManager.loadAll()
+  if (restoredSprites.length > 0) {
+    log.info(`Sprites restored: ${restoredSprites.map((sprite) => sprite.id).join(', ')}`)
+  }
+
   let adminToken = effectiveAdminToken(
     String(effAdmin['token'] ?? ''),
     String(effDesktopUpdates['admin_token'] ?? ''),
@@ -1323,6 +1378,7 @@ export async function createRuntimeFromConfig(
     startupIntent,
     auditStore,
     browserSessions,
+    spriteManager,
     trafficStore,
     interactionLogStore,
     eventCollector,
@@ -1369,6 +1425,7 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
+      await runTeardownStep('sprites', () => spriteManager.stopAll(), 10_000)
       await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
