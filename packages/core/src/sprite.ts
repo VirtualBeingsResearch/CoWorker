@@ -4,11 +4,34 @@ import { randomBytes } from 'node:crypto'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
 import { SPRITE_ID_PATTERN } from '@coworker/memory'
 
-export const SPRITE_MANIFEST_VERSION = 1 as const
+/**
+ * Current manifest schema. Version 1 manifests (before `name_meaning`,
+ * `prompt_template`, and `bound_participants` existed) are read and upgraded
+ * in place by `normalizeSpriteManifest`.
+ */
+export const SPRITE_MANIFEST_VERSION = 2 as const
+const SPRITE_READABLE_MANIFEST_VERSIONS: ReadonlySet<number> = new Set([1, SPRITE_MANIFEST_VERSION])
 export const SPRITE_MANIFEST_FILENAME = 'manifest.json'
 export const DEFAULT_MAX_ACTIVE_SPRITES = 5
 
 export type SpriteStatus = 'active' | 'sleeping' | 'archived'
+
+/**
+ * An external conversation the main line handed to a sprite: the sprite now
+ * answers it, inward and outward, until the main line takes it back.
+ */
+export interface SpriteParticipantBinding {
+  participant_id: string
+  /** `null` binds every conversation of the participant. */
+  conversation_id: string | null
+  bound_at: string
+}
+
+/** Longest sprite display name, in characters. */
+export const SPRITE_NAME_MAX_LENGTH = 32
+
+/** What is wrong with a proposed sprite name; `null` when it is acceptable. */
+export type SpriteNameProblem = 'empty' | 'too_long' | 'taken' | 'host' | 'reserved'
 
 /**
  * Persisted identity and runtime defaults of one sprite. Everything a sprite
@@ -20,11 +43,18 @@ export interface SpriteManifest {
   /** Safe directory name and memory-owner suffix (`sprite:<id>`). */
   id: string
   name: string
+  /** What the name means, told to the sprite as part of its identity. */
+  name_meaning: string
   /** One-sentence responsibility. */
   role: string
   status: SpriteStatus
   /** Extra identity/working-style text layered over the shared prompt base. */
   system_prompt_overlay: string
+  /**
+   * The sprite's own system prompt template. Empty means the default layout,
+   * which opens with the overlay and then the shared sections.
+   */
+  prompt_template: string
   /** Empty means "inherit the host brain's active model". */
   provider: string
   model: string
@@ -35,6 +65,8 @@ export interface SpriteManifest {
   workspace_path: string
   /** Participant/conversation ids this sprite may talk to directly. */
   authorized_participants: string[]
+  /** External conversations handed over to this sprite. */
+  bound_participants: SpriteParticipantBinding[]
   /** Bubble this sprite was promoted from, when PR 9 creates one that way. */
   promoted_from_bubble_id: string | null
   /** Whether the sprite receives the main line's idle tick. Off by default. */
@@ -49,15 +81,18 @@ export interface SpriteManifest {
 export interface SpriteManifestInput {
   id: string
   name: string
+  name_meaning?: string
   role?: string
   status?: SpriteStatus
   system_prompt_overlay?: string
+  prompt_template?: string
   provider?: string
   model?: string
   thinking_effort?: string | null
   palaces?: string[]
   workspace_path?: string
   authorized_participants?: string[]
+  bound_participants?: SpriteParticipantBinding[]
   promoted_from_bubble_id?: string | null
   allow_tick?: boolean
   enable_periodic_subconscious?: boolean
@@ -363,6 +398,33 @@ function asBoolean(value: unknown, field: string, fallback: boolean): boolean {
   return value
 }
 
+function asBindings(value: unknown, field: string, nowIso: string): SpriteParticipantBinding[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) {
+    throw new SpriteManifestError(`'${field}' must be an array`)
+  }
+  const out: SpriteParticipantBinding[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new SpriteManifestError(`'${field}' must contain only objects`)
+    }
+    const record = item as Record<string, unknown>
+    const participant = asString(record['participant_id'], `${field}.participant_id`)
+    if (!participant) continue
+    const conversation = asOptionalString(record['conversation_id'], `${field}.conversation_id`)
+    const key = `${participant}\u0000${conversation ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      participant_id: participant,
+      conversation_id: conversation,
+      bound_at: asTimestamp(record['bound_at'], `${field}.bound_at`, nowIso),
+    })
+  }
+  return out
+}
+
 function asTimestamp(value: unknown, field: string, fallback: string): string {
   if (value === undefined || value === null || value === '') return fallback
   if (typeof value !== 'string') {
@@ -384,7 +446,10 @@ export function normalizeSpriteManifest(raw: unknown, now = new Date()): SpriteM
     throw new SpriteManifestError('manifest must be a JSON object')
   }
   const value = raw as Record<string, unknown>
-  if (value['version'] !== SPRITE_MANIFEST_VERSION) {
+  if (
+    typeof value['version'] !== 'number' ||
+    !SPRITE_READABLE_MANIFEST_VERSIONS.has(value['version'])
+  ) {
     throw new SpriteManifestError(
       `unsupported manifest version ${String(value['version'])} (expected ${SPRITE_MANIFEST_VERSION})`,
     )
@@ -403,9 +468,11 @@ export function normalizeSpriteManifest(raw: unknown, now = new Date()): SpriteM
     version: SPRITE_MANIFEST_VERSION,
     id,
     name,
+    name_meaning: asString(value['name_meaning'], 'name_meaning'),
     role: asString(value['role'], 'role'),
     status: rawStatus as SpriteStatus,
     system_prompt_overlay: asString(value['system_prompt_overlay'], 'system_prompt_overlay'),
+    prompt_template: asString(value['prompt_template'], 'prompt_template'),
     provider: asString(value['provider'], 'provider'),
     model: asString(value['model'], 'model'),
     thinking_effort: asOptionalString(value['thinking_effort'], 'thinking_effort'),
@@ -415,6 +482,7 @@ export function normalizeSpriteManifest(raw: unknown, now = new Date()): SpriteM
       value['authorized_participants'],
       'authorized_participants',
     ),
+    bound_participants: asBindings(value['bound_participants'], 'bound_participants', updatedAt),
     promoted_from_bubble_id: asOptionalString(
       value['promoted_from_bubble_id'],
       'promoted_from_bubble_id',
@@ -523,4 +591,43 @@ export function listSpriteManifests(
 /** Removes one sprite directory after re-validating the id. */
 export function removeSpriteDirectory(dataDir: string, spriteId: string): void {
   rmSync(spriteDirectory(dataDir, spriteId), { recursive: true, force: true })
+}
+
+/** A display name with its whitespace collapsed; names are stored and compared this way. */
+export function normalizeSpriteName(raw: unknown): string {
+  return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : ''
+}
+
+/** Names that are the host's own address or the caretaker's, or read like one. */
+const RESERVED_SPRITE_NAME_PATTERN = /^(main|主线|host|admin:direct)$/i
+const ADDRESS_LIKE_SPRITE_NAME_PATTERN = /^(sprite|bubble):/i
+
+/**
+ * Checks a name the way naming a living being deserves: never empty, never
+ * a sibling's name, never the host's own name, and never something that
+ * reads as an address.
+ */
+export function spriteNameProblem(
+  name: string,
+  options: { existingNames?: readonly string[]; hostName?: string } = {},
+): SpriteNameProblem | null {
+  const normalized = normalizeSpriteName(name)
+  if (!normalized) return 'empty'
+  if ([...normalized].length > SPRITE_NAME_MAX_LENGTH) return 'too_long'
+  const key = normalized.toLowerCase()
+  if (
+    RESERVED_SPRITE_NAME_PATTERN.test(key) ||
+    ADDRESS_LIKE_SPRITE_NAME_PATTERN.test(key) ||
+    key.endsWith(':control')
+  ) {
+    return 'reserved'
+  }
+  const host = normalizeSpriteName(options.hostName)
+  if (host && host.toLowerCase() === key) return 'host'
+  if (
+    options.existingNames?.some((existing) => normalizeSpriteName(existing).toLowerCase() === key)
+  ) {
+    return 'taken'
+  }
+  return null
 }

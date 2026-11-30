@@ -17,7 +17,7 @@
 - **Skill system**: Loads `SKILL.md`-style natural-language operating guides from `.coworker/skills`.
 - **Memory palaces (Memory Block Tree)**: Loads domain packages from `.coworker/palaces` through `PALACE.md`. Each palace is a domain composition layer: a thin orientation card plus pointers to skills (procedures) and long-term memories (facts). Only a compact registry—name plus attachment condition—stays in the system prompt. The full palace is injected on demand into the task's bubble: critical skills are loaded in full, related skill names are listed for optional loading, and long-term memories are recalled by `memory_tags`. When a bubble finishes successfully, its conclusions are written back to long-term memory under the palace tags, allowing the palace to keep growing through use.
 - **Identity system**: Loads a name and personality from `data/identity`. On first startup, Coworker may begin in an unnamed newborn state.
-- **Persistent sprite partners**: The main line or a human caretaker can promote a bubble with `bubble_promote` or create a sprite directly with `sprite_create`. Each sprite has its own directory, identity, model, short- and long-term memory domains, task board, alarms, logs, and bubbles. It is event-driven and sleeps by default, costing no model calls while idle. The admin console offers a list, direct chat, archive/wake, external authorization, memory/task/bubble/log views, and a bubble-promotion entry point.
+- **Persistent sprite partners**: The main line or a human caretaker can promote a bubble with `sprite(action='promote')` or create a sprite directly with `sprite(action='create')`. Each sprite has its own directory, identity, model, short- and long-term memory domains, task board, alarms, logs, and bubbles. It is event-driven and sleeps by default, costing no model calls while idle. The admin console offers a list, direct chat, archive/wake, external authorization, memory/task/bubble/log views, and a bubble-promotion entry point.
 
 ## Runtime i18n and prompt localization
 
@@ -68,7 +68,7 @@ The following tools are registered by default at startup:
 - Person tools (optional sub-mechanism, disabled with `MEMORY__PERSONA_ENABLED=false`): `persona` (`bind` attaches a communication address to a known or new person and records address notes, `note` records person-level personalized notes, `card` reads the rendered card framework, `merge` merges duplicate people)
 - Skills and tasks: `get_skill`, `task_create`, `task_get`, `task_list`, `task_update`
 - Bubble tools (registered when `AGENT__BUBBLE_THINKING=true`): `bubble_spawn`, `bubble_wait`, `bubble_wait_input`, `bubble_inspect`, `bubble_check`, `bubble_cancel`, `bubble_control`, `bubble_done`; messages between the main line and a Bubble go through `communicate` (address `bubble:<id>`)
-- Sprite tools (main line only): `bubble_promote`, `sprite_create`, `sprite_list`, `sprite_archive`, `sprite_unarchive`, `sprite_authorize`
+- Sprite tools (main line only): one `sprite` tool whose `action` is `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize`
 
 `visual_analyze` is registered by default and is visible only to main models without vision capability; vision-capable main models inspect images directly with `view_image` instead. It becomes available after `LLM__VISION_PROVIDER` and `LLM__VISION_MODEL` are configured:
 
@@ -117,11 +117,11 @@ can grow over many wake-ups.
 
 ### Creation paths and capability boundaries
 
-- **Promote a bubble** (`bubble_promote`, or `POST /api/admin/bubbles/:bubble_id/promote` in the
+- **Promote a bubble** (`sprite(action='promote')`, or `POST /api/admin/bubbles/:bubble_id/promote` in the
   console): the sprite inherits the bubble's context and results as initial short-term memory, may
   merge the bubble's palaces, and can take over its isolated workspace. The source bubble becomes
   `promoted` and links its `sprite_id`.
-- **Create directly** (`sprite_create`, or `POST /api/admin/sprites`): skip the trial period and
+- **Create directly** (`sprite(action='create')`, or `POST /api/admin/sprites`): skip the trial period and
   provide the name, responsibility, prompt overlay, model, palaces, workspace, and external
   allow-list up front.
 - Only the main line and a human caretaker may create, promote, archive, wake, or authorize a

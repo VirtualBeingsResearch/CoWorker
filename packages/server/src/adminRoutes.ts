@@ -40,6 +40,7 @@ import {
   completedBubbleSummaries,
   countSpriteDirectChat,
   createLLMProvider,
+  DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
   estimateMessageTokens,
@@ -65,14 +66,19 @@ import {
   type RuntimeConfig,
   saveAdminOverrides,
   ShortTermMemory,
+  SpriteError,
   type SpriteManager,
   type SpriteManifest,
   SpritePromotionError,
+  SPRITE_MANDATORY_PROMPT_VARIABLES,
+  SpriteSystemPromptBuilder,
   spriteAlarmsPath,
   spriteBubbleLogsDir,
+  spriteIdentityDir,
   spriteLogsDir,
   spriteParticipantId,
   spriteShortTermSnapshotPath,
+  SPRITE_SYSTEM_PROMPT_VARIABLES,
   spriteTasksPath,
   SubconsciousModeLoader,
   type SubconsciousScheduler,
@@ -1261,6 +1267,18 @@ export function createAdminRouter(options: {
 
   /** 400 for traversal or malformed ids; route callers return it before any write. */
   const spriteIdParam = (raw: string): string | null => (isValidSpriteId(raw) ? raw.trim() : null)
+
+  /** Body of a refused sprite operation: the message and the stable reason code. */
+  const spriteErrorBody = (err: unknown): Record<string, unknown> =>
+    err instanceof SpriteError
+      ? { detail: err.message, code: err.code, params: err.params }
+      : { detail: err instanceof Error ? err.message : String(err) }
+  /** A name that collides with a sibling or with the host is a conflict, not a bad request. */
+  const spriteErrorStatus = (err: unknown): 400 | 409 =>
+    err instanceof SpriteError &&
+    (err.code === 'sprite.name_taken' || err.code === 'sprite.name_is_host')
+      ? 409
+      : 400
 
   const app = new Hono()
 
@@ -2683,8 +2701,10 @@ export function createAdminRouter(options: {
         bubbles: bubbles.store,
         bubbleId,
         name: adminText(body['name']),
+        nameMeaning: adminText(body['name_meaning']),
         role: adminText(body['role']),
         systemPromptOverlay: adminText(body['system_prompt_overlay']),
+        promptTemplate: adminText(body['prompt_template']),
         spriteId: adminText(body['sprite_id']),
         provider: adminText(body['provider']),
         model: adminText(body['model']),
@@ -2702,9 +2722,9 @@ export function createAdminRouter(options: {
     } catch (err) {
       if (err instanceof SpritePromotionError) {
         const status = err.code === 'not_found' ? 404 : err.code === 'conflict' ? 409 : 400
-        return c.json({ detail: err.message }, status)
+        return c.json(spriteErrorBody(err.cause ?? err), status)
       }
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return c.json(spriteErrorBody(err), 400)
     }
   })
 
@@ -2753,8 +2773,10 @@ export function createAdminRouter(options: {
       const handle = sprites.create({
         id: spriteId || undefined,
         name,
+        nameMeaning: adminText(body['name_meaning']) || undefined,
         role,
         systemPromptOverlay: adminText(body['system_prompt_overlay']) || undefined,
+        promptTemplate: adminText(body['prompt_template']) || undefined,
         provider: adminText(body['provider']) || undefined,
         model: adminText(body['model']) || undefined,
         thinkingEffort: thinkingEffort || null,
@@ -2765,7 +2787,7 @@ export function createAdminRouter(options: {
       audit(c, 'sprite.create', handle.manifest.id)
       return c.json({ sprite: spriteListItem(handle.manifest) }, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return c.json(spriteErrorBody(err), spriteErrorStatus(err))
     }
   })
 
@@ -2778,6 +2800,164 @@ export function createAdminRouter(options: {
     const manifest = sprites.getManifest(id)
     if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
     return c.json({ sprite: spriteDetailItem(manifest) })
+  })
+
+  /** Changes the name, what it means, the role, and the prompt texts of a sprite. */
+  app.patch('/sprites/:sprite_id', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    const has = (key: string): boolean => typeof body[key] === 'string'
+    try {
+      const updated = sprites.update(id, {
+        ...(has('name') ? { name: adminText(body['name']) } : {}),
+        ...(has('name_meaning') ? { nameMeaning: adminText(body['name_meaning']) } : {}),
+        ...(has('role') ? { role: adminText(body['role']) } : {}),
+        ...(has('system_prompt_overlay')
+          ? { systemPromptOverlay: String(body['system_prompt_overlay']) }
+          : {}),
+        ...(has('prompt_template') ? { promptTemplate: String(body['prompt_template']) } : {}),
+      })
+      audit(c, 'sprite.update', id)
+      return c.json({ sprite: spriteListItem(updated) })
+    } catch (err) {
+      const status =
+        err instanceof Error && err.message === tr('sprite.not_found', { id }) ? 404 : undefined
+      return c.json(spriteErrorBody(err), status ?? spriteErrorStatus(err))
+    }
+  })
+
+  /** The sprite's prompt: its template, the rendered result, and per-section previews. */
+  app.get('/sprites/:sprite_id/system-prompt', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    // An archived sprite has no runtime, so only its template can be shown.
+    const builder = sprites.get(id)?.runtime.systemPromptBuilder ?? null
+    const content = builder ? builder.build() : ''
+    const sections = builder ? builder.sectionPreviews() : []
+    return c.json({
+      template: manifest.prompt_template,
+      rendered: content,
+      sections,
+      content,
+      characters: content.length,
+      lines: content ? content.split(/\r?\n/).length : 0,
+      active_template:
+        builder instanceof SpriteSystemPromptBuilder
+          ? builder.activeTemplate
+          : DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
+      desired_template: manifest.prompt_template || DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
+      default_template: DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
+      variables: [...SPRITE_SYSTEM_PROMPT_VARIABLES],
+      content_variables: SPRITE_SYSTEM_PROMPT_VARIABLES.map((name) => `${name}_CONTENT`),
+      mandatory_variables: [...SPRITE_MANDATORY_PROMPT_VARIABLES],
+      section_previews: sections,
+      custom: manifest.prompt_template.trim() !== '',
+      // A sprite's prompt is rebuilt on its next turn, never at a restart.
+      prompt_pending_restart: false,
+    })
+  })
+
+  /** Replaces the sprite's prompt template; an empty body field returns the default layout. */
+  app.put('/sprites/:sprite_id/system-prompt', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    if (typeof body['template'] !== 'string') {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    try {
+      const updated = sprites.update(id, { promptTemplate: body['template'] })
+      audit(c, 'sprite.system_prompt', id)
+      return c.json({ template: updated.prompt_template, manifest: updated })
+    } catch (err) {
+      const status =
+        err instanceof Error && err.message === tr('sprite.not_found', { id }) ? 404 : undefined
+      return c.json(spriteErrorBody(err), status ?? spriteErrorStatus(err))
+    }
+  })
+
+  const spriteIdentityView = (manifest: SpriteManifest): Record<string, unknown> => {
+    const identity = new Identity(spriteIdentityDir(config.dataDir, manifest.id))
+    identity.load()
+    return {
+      name: manifest.name,
+      name_meaning: manifest.name_meaning,
+      role: manifest.role,
+      location: identity.currentLocation,
+      current_location: identity.currentLocation,
+      personality: identity.personality,
+      content: identity.personality,
+      persona: identity.personality,
+    }
+  }
+
+  app.get('/sprites/:sprite_id/identity', (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    return c.json(spriteIdentityView(manifest))
+  })
+
+  /** Name, its meaning, role, and temperament; the prompt is rebuilt at once. */
+  app.put('/sprites/:sprite_id/identity', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    try {
+      const has = (key: string): boolean => typeof body[key] === 'string'
+      const updated = sprites.update(id, {
+        ...(has('name') ? { name: adminText(body['name']) } : {}),
+        ...(has('name_meaning') ? { nameMeaning: adminText(body['name_meaning']) } : {}),
+        ...(has('role') ? { role: adminText(body['role']) } : {}),
+      })
+      const personality =
+        [body['personality'], body['content'], body['persona']].find(
+          (value) => typeof value === 'string',
+        ) ?? (has('current_location') || has('location') ? undefined : null)
+      if (typeof personality === 'string' || has('current_location') || has('location')) {
+        const patch: { personality?: string; current_location?: string } = {}
+        if (typeof personality === 'string') patch.personality = personality
+        const location =
+          typeof body['current_location'] === 'string' ? body['current_location'] : body['location']
+        if (typeof location === 'string') patch.current_location = location
+        new Identity(spriteIdentityDir(config.dataDir, id)).update(patch)
+        sprites.get(id)?.runtime.systemPromptBuilder?.refresh()
+      }
+      audit(c, 'sprite.identity', id)
+      return c.json(spriteIdentityView(updated))
+    } catch (err) {
+      const status =
+        err instanceof Error && err.message === tr('sprite.not_found', { id }) ? 404 : undefined
+      return c.json(spriteErrorBody(err), status ?? spriteErrorStatus(err))
+    }
   })
 
   app.post('/sprites/:sprite_id/archive', async (c) => {

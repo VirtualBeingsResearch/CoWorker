@@ -198,6 +198,11 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites` | Create a sprite directly |
 | `POST /api/admin/bubbles/:bubble_id/promote` | Promote the specified bubble to a sprite from the console |
 | `GET /api/admin/sprites/:sprite_id` | Full details for one sprite |
+| `PATCH /api/admin/sprites/:sprite_id` | Change the name, what it means, the role, `system_prompt_overlay`, or `prompt_template` (an empty `prompt_template` returns to the default layout) |
+| `GET /api/admin/sprites/:sprite_id/system-prompt` | The sprite's prompt template, rendered result, and section previews (`variables`, `mandatory_variables`, `custom`) |
+| `PUT /api/admin/sprites/:sprite_id/system-prompt` | Replace the prompt template with `{ "template": "..." }`; an empty string is the default layout |
+| `GET /api/admin/sprites/:sprite_id/identity` | Name, its meaning, role, temperament, and location |
+| `PUT /api/admin/sprites/:sprite_id/identity` | Change those identity fields; the temperament enters the prompt at once |
 | `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
@@ -205,7 +210,9 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites/:sprite_id/messages` | Send a local direct-chat message |
 | `GET /api/admin/sprites/:sprite_id/logs` | Read the sprite's recent interaction logs |
 
-List entries and create, archive, wake, and authorize responses share one `sprite` shape:
+List entries and create, update, archive, wake, and authorize responses share one `sprite` shape:
+
+A refused create or update (a name that repeats an existing sprite or the main line, a name that is an address or reserved word, a prompt template missing a mandatory variable, and so on) carries a stable `code` next to `detail` (`sprite.name_taken`, `sprite.name_is_host`, `sprite.name_reserved`, `sprite.prompt_template_invalid`, ...) plus `params`, so a client can localize the message in its own UI language. A clashing name returns `409`; everything else returns `400`.
 
 ```json
 {

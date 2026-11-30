@@ -123,7 +123,10 @@ describe('sprite runtime host', () => {
     expect(existsSync(path.join(spriteDir, 'logs', 'bubbles', 'state'))).toBe(true)
 
     const manifest = readJson<Record<string, unknown>>(path.join(spriteDir, 'manifest.json'))
-    expect(manifest['version']).toBe(1)
+    expect(manifest['version']).toBe(2)
+    expect(manifest['name_meaning']).toBe('')
+    expect(manifest['prompt_template']).toBe('')
+    expect(manifest['bound_participants']).toEqual([])
     expect(manifest['id']).toBe(id)
     expect(manifest['name']).toBe('Tide Scout')
     expect(manifest['role']).toBe('Tracks tides and reef conditions')
@@ -335,8 +338,8 @@ describe('sprite runtime host', () => {
 
     const names = sprite.runtime.tools.definitions().map((definition) => definition.name)
     expect(names).not.toContain('restart_self')
-    expect(names).not.toContain('bubble_promote')
-    expect(names).not.toContain('sprite_create')
+    // One tool holds every sprite action; a sprite never gets it.
+    expect(names).not.toContain('sprite')
     expect(names).toContain('sleep')
     expect(names).toContain('query_memory')
     const blocked = await sprite.runtime.tools.invoke('restart', 'restart_self', {})

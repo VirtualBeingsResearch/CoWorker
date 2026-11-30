@@ -15,7 +15,7 @@ describe('admin sprite API', () => {
     }
   })
 
-  async function boot() {
+  async function boot(options: { hostName?: string } = {}) {
     const harness = await createHarness({ adminToken: 'adm-tok' })
     cleanups.push(() => harness.close())
     const bubbles = new BubbleManager()
@@ -24,7 +24,7 @@ describe('admin sprite API', () => {
       brain: harness.brain,
       memory: harness.memory,
       workspaceRoot: harness.tmp,
-      hostName: 'Main',
+      hostName: options.hostName ?? 'Main',
       maxActiveSprites: 10,
       startLoops: false,
       messaging: {
@@ -388,5 +388,163 @@ describe('admin sprite API', () => {
     expect(invalid.status).toBe(400)
     const missingArchive = await post('/api/admin/sprites/spr_missing/archive')
     expect(missingArchive.status).toBe(404)
+  })
+
+  it('refuses a name that collides with a sibling or with the main line, with a stable code', async () => {
+    const { post } = await boot({ hostName: 'Aster' })
+    const first = await post('/api/admin/sprites', {
+      name: 'Reef Watcher',
+      role: 'Tracks reef conditions',
+      sprite_id: 'spr_reef',
+    })
+    expect(first.status).toBe(201)
+
+    const duplicate = await post('/api/admin/sprites', {
+      name: '  reef watcher ',
+      role: 'A second one',
+    })
+    expect(duplicate.status).toBe(409)
+    expect(await duplicate.json()).toMatchObject({
+      code: 'sprite.name_taken',
+      params: { name: 'reef watcher', names: 'Reef Watcher' },
+    })
+
+    const host = await post('/api/admin/sprites', { name: 'aster', role: 'The host itself' })
+    expect(host.status).toBe(409)
+    expect(await host.json()).toMatchObject({ code: 'sprite.name_is_host' })
+
+    const address = await post('/api/admin/sprites', { name: 'main', role: 'An address' })
+    expect(address.status).toBe(400)
+    expect(await address.json()).toMatchObject({ code: 'sprite.name_reserved' })
+
+    const brokenTemplate = await post('/api/admin/sprites', {
+      name: 'Lantern Keeper',
+      role: 'Keeps the light',
+      prompt_template: '{{IDENTITY}}',
+    })
+    expect(brokenTemplate.status).toBe(400)
+    expect(await brokenTemplate.json()).toMatchObject({
+      code: 'sprite.prompt_template_invalid',
+      params: { code: 'missing_variable', variable: 'GUIDELINES' },
+    })
+  })
+
+  it('creates a sprite with a name meaning and its own prompt template', async () => {
+    const { get, post } = await boot()
+    const created = await post('/api/admin/sprites', {
+      name: 'Athena',
+      name_meaning: 'goddess of wisdom',
+      role: 'Keeps the archive',
+      sprite_id: 'spr_athena',
+      system_prompt_overlay: 'Cite measurements.',
+      prompt_template: '{{IDENTITY}}\n\n{{LANGUAGE_POLICY}}\n\n{{GUIDELINES}}',
+    })
+    expect(created.status).toBe(201)
+    const manifest = ((await created.json()) as { sprite: { manifest: unknown } }).sprite
+      .manifest as Record<string, unknown>
+    expect(manifest).toMatchObject({
+      version: 2,
+      name_meaning: 'goddess of wisdom',
+      prompt_template: '{{IDENTITY}}\n\n{{LANGUAGE_POLICY}}\n\n{{GUIDELINES}}',
+      bound_participants: [],
+    })
+
+    const prompt = (await (await get('/api/admin/sprites/spr_athena/system-prompt')).json()) as {
+      template: string
+      rendered: string
+      default_template: string
+      variables: string[]
+      mandatory_variables: string[]
+      custom: boolean
+      section_previews: Array<{ name: string; available: boolean }>
+    }
+    expect(prompt.custom).toBe(true)
+    expect(prompt.template).toBe(manifest['prompt_template'])
+    // The manager is not started with loops, but the runtime exists: the
+    // prompt is rendered in the template's order.
+    expect(prompt.rendered.startsWith('[IDENTITY]')).toBe(true)
+    expect(prompt.variables[0]).toBe('OVERLAY')
+    expect(prompt.mandatory_variables).toEqual(['IDENTITY', 'GUIDELINES', 'LANGUAGE_POLICY'])
+    expect(prompt.default_template.startsWith('{{OVERLAY}}')).toBe(true)
+    expect(prompt.section_previews.map((section) => section.name)).toContain('AUTHORIZATION')
+  })
+
+  it('updates identity and prompt of an existing sprite', async () => {
+    const { get, request, post } = await boot({ hostName: 'Aster' })
+    await post('/api/admin/sprites', {
+      name: 'Athena',
+      role: 'Keeps the archive',
+      sprite_id: 'spr_athena',
+      system_prompt_overlay: 'Cite measurements.',
+    })
+    const patch = (pathname: string, body: unknown) => request('PATCH', pathname, body)
+    const put = (pathname: string, body: unknown) => request('PUT', pathname, body)
+
+    const renamed = await patch('/api/admin/sprites/spr_athena', {
+      name_meaning: 'the torch',
+      role: 'Maps the unknown',
+    })
+    expect(renamed.status).toBe(200)
+    expect(
+      ((await renamed.json()) as { sprite: { manifest: Record<string, unknown> } }).sprite.manifest,
+    ).toMatchObject({ name_meaning: 'the torch', role: 'Maps the unknown' })
+
+    const hostName = await patch('/api/admin/sprites/spr_athena', { name: 'Aster' })
+    expect(hostName.status).toBe(409)
+    expect(await hostName.json()).toMatchObject({ code: 'sprite.name_is_host' })
+    const missing = await patch('/api/admin/sprites/spr_missing', { role: 'nobody' })
+    expect(missing.status).toBe(404)
+
+    const identity = (await (await get('/api/admin/sprites/spr_athena/identity')).json()) as {
+      name: string
+      name_meaning: string
+      role: string
+      personality: string
+    }
+    expect(identity).toMatchObject({
+      name: 'Athena',
+      name_meaning: 'the torch',
+      role: 'Maps the unknown',
+    })
+
+    const tempered = await put('/api/admin/sprites/spr_athena/identity', {
+      personality: 'Calm and exact.',
+    })
+    expect(tempered.status).toBe(200)
+    expect(((await tempered.json()) as { personality: string }).personality).toBe('Calm and exact.')
+    const promptAfterIdentity = await get('/api/admin/sprites/spr_athena/system-prompt')
+    expect(String(((await promptAfterIdentity.json()) as { rendered: string }).rendered)).toContain(
+      'Calm and exact.',
+    )
+
+    const template = await put('/api/admin/sprites/spr_athena/system-prompt', {
+      template: '{{GUIDELINES}}\n\n{{IDENTITY}}\n\n{{LANGUAGE_POLICY}}',
+    })
+    expect(template.status).toBe(200)
+    const rendered = (
+      (await (await get('/api/admin/sprites/spr_athena/system-prompt')).json()) as {
+        rendered: string
+      }
+    ).rendered
+    expect(rendered.startsWith('[GUIDELINES]')).toBe(true)
+
+    const rejected = await put('/api/admin/sprites/spr_athena/system-prompt', {
+      template: '{{IDENTITY}}',
+    })
+    expect(rejected.status).toBe(400)
+    expect(await rejected.json()).toMatchObject({ code: 'sprite.prompt_template_invalid' })
+
+    // An empty template returns the sprite to the default layout, which opens
+    // with the overlay.
+    const reset = await put('/api/admin/sprites/spr_athena/system-prompt', { template: '' })
+    expect(reset.status).toBe(200)
+    const afterReset = (await (
+      await get('/api/admin/sprites/spr_athena/system-prompt')
+    ).json()) as {
+      rendered: string
+      custom: boolean
+    }
+    expect(afterReset.custom).toBe(false)
+    expect(afterReset.rendered.startsWith('Cite measurements.')).toBe(true)
   })
 })

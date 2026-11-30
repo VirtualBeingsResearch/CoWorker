@@ -3,9 +3,17 @@ import { tr } from '@coworker/i18n'
 import type { Bubble, BubbleStore } from '../bubble.js'
 import type { SpriteManifest } from '../sprite.js'
 import { isHostControlParticipant, spriteParticipantId } from '../spriteMessaging.js'
-import type { SpriteCreateOptions, SpriteHandle, SpriteManager } from '../spriteManager.js'
+import type {
+  SpriteCreateOptions,
+  SpriteHandle,
+  SpriteManager,
+  SpriteUpdatePatch,
+} from '../spriteManager.js'
 import { cleanupIncompleteToolCalls } from '../shortTerm.js'
 import type { Tool } from './registry.js'
+
+/** The one tool the main line uses for everything about sprites. */
+export const SPRITE_TOOL_NAME = 'sprite'
 
 /** The subset of `SpriteManager` the main-line sprite tools depend on. */
 export type SpriteToolManager = Pick<
@@ -16,6 +24,7 @@ export type SpriteToolManager = Pick<
   | 'getRuntime'
   | 'archive'
   | 'unarchive'
+  | 'update'
   | 'updateAuthorizedParticipants'
 >
 
@@ -31,8 +40,9 @@ export class SpritePromotionError extends Error {
   constructor(
     readonly code: SpritePromotionErrorCode,
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = 'SpritePromotionError'
   }
 }
@@ -42,8 +52,12 @@ export interface PromoteBubbleToSpriteOptions {
   bubbles: BubbleStore
   bubbleId: string
   name: string
+  /** What the name means, told to the sprite as part of its identity. */
+  nameMeaning?: string
   role: string
   systemPromptOverlay?: string
+  /** The sprite's own system prompt template; empty for the default layout. */
+  promptTemplate?: string
   spriteId?: string
   provider?: string
   model?: string
@@ -88,8 +102,27 @@ function spriteRuntimeStatus(manager: SpriteToolManager, manifest: SpriteManifes
   return manifest.status
 }
 
+function describeSprite(manager: SpriteToolManager, manifest: SpriteManifest): string {
+  return tr('tool_result.sprite.list_line', {
+    id: manifest.id,
+    name: manifest.name,
+    role: manifest.role || tr('tool_result.bubble.none'),
+    status: spriteRuntimeStatus(manager, manifest),
+    model:
+      [manifest.provider, manifest.model].filter(Boolean).join('/') ||
+      tr('tool_result.sprite.model_inherited'),
+    palaces:
+      manifest.palaces.length > 0 ? manifest.palaces.join(', ') : tr('tool_result.bubble.none'),
+    authorized:
+      manifest.authorized_participants.length > 0
+        ? manifest.authorized_participants.join(', ')
+        : tr('tool_result.bubble.none'),
+    promoted_from: manifest.promoted_from_bubble_id || tr('tool_result.sprite.not_promoted'),
+  })
+}
+
 /** The inherited context of a bubble, plus its result/partial-results summary. */
-function buildPromotionSeed(bubble: Bubble): WireMessage[] {
+export function buildPromotionSeed(bubble: Bubble): WireMessage[] {
   const source =
     bubble.compressed_context && bubble.compressed_context.length > 0
       ? bubble.compressed_context
@@ -141,10 +174,10 @@ function requireName(args: Record<string, unknown>): string {
 }
 
 /**
- * Shared promotion path for the main-line `bubble_promote` tool and the admin
- * `POST /bubbles/:bubble_id/promote` endpoint. It validates the source bubble,
- * creates the sprite, then links the bubble; a failed link archives the new
- * sprite so no orphan outlives the error.
+ * Shared promotion path for the main-line `sprite(action='promote')` tool and
+ * the admin `POST /bubbles/:bubble_id/promote` endpoint. It validates the
+ * source bubble, creates the sprite, then links the bubble; a failed link
+ * archives the new sprite so no orphan outlives the error.
  */
 export async function promoteBubbleToSprite(
   options: PromoteBubbleToSpriteOptions,
@@ -200,8 +233,10 @@ export async function promoteBubbleToSprite(
     handle = options.manager.create({
       id: text(options.spriteId) || undefined,
       name,
+      nameMeaning: text(options.nameMeaning) || undefined,
       role,
       systemPromptOverlay: text(options.systemPromptOverlay) || undefined,
+      promptTemplate: text(options.promptTemplate) || undefined,
       provider: text(options.provider) || undefined,
       model: text(options.model) || undefined,
       thinkingEffort: text(options.thinkingEffort) || null,
@@ -212,7 +247,10 @@ export async function promoteBubbleToSprite(
       seedContext,
     })
   } catch (err) {
-    throw new SpritePromotionError('invalid', err instanceof Error ? err.message : String(err))
+    // The cause keeps a refused name or template addressable by its code.
+    throw new SpritePromotionError('invalid', err instanceof Error ? err.message : String(err), {
+      cause: err,
+    })
   }
   try {
     const promoted = await options.bubbles.promote(bubble.id, handle.manifest.id)
@@ -232,293 +270,276 @@ export async function promoteBubbleToSprite(
 }
 
 /**
- * Main-line-only sprite orchestration. These tools are intentionally absent
- * from every bubble and sprite tool table: only the main line or a human
- * caretaker may create, promote, archive, or authorize a sprite.
+ * The sprite tool. One tool with an `action`, because a model picks better
+ * among a few well-described tools than among six near-identical ones, and
+ * every sprite change goes through the same checks either way.
+ *
+ * Only the main line gets it. It is absent from every bubble and sprite tool
+ * table: a bubble or a sprite may not create, promote, archive, or authorize
+ * a sprite.
  */
 export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
   const { manager, bubbles } = options
 
-  const bubblePromoteTool: Tool = {
-    definition: {
-      name: 'bubble_promote',
-      description: '把一个已完成或仍在运行的泡泡升格为持久化精灵，继承其上下文、宫殿与独立工作区。',
-      parameters: {
-        type: 'object',
-        properties: {
-          bubble_id: { type: 'string', description: '要升格的泡泡 ID。' },
-          name: { type: 'string', description: '精灵的名字。' },
-          role: { type: 'string', description: '一句话职责。' },
-          system_prompt_overlay: {
-            type: 'string',
-            description: '精灵专属定位、工作风格与边界，会叠加到共享提示词底座。',
-          },
-          sprite_id: {
-            type: 'string',
-            description: '可选精灵 ID；省略时根据名字生成。',
-          },
-          provider: { type: 'string', description: '精灵默认模型 provider；留空继承主线。' },
-          model: { type: 'string', description: '精灵默认模型；留空继承主线。' },
-          thinking_effort: {
-            type: 'string',
-            description: '精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。',
-          },
-          palaces: {
-            type: 'array',
-            description: '额外认领的记忆宫殿；会与原泡泡已挂宫殿合并。',
-            items: { type: 'string' },
-          },
-          workspace_path: {
-            type: 'string',
-            description: '未继承泡泡独立工作区时使用的精灵工作目录。',
-          },
-          transfer_participant: {
-            type: 'boolean',
-            description: '是否把原泡泡绑定的 participant_id 写入精灵对外白名单，默认 false。',
-          },
-          transfer_workspace: {
-            type: 'boolean',
-            description: '是否继承原泡泡的独立工作区路径，默认 true。',
-          },
-        },
-        required: ['bubble_id', 'name', 'role'],
-      },
-    },
-    async execute(args) {
-      const { bubble, handle } = await promoteBubbleToSprite({
-        manager,
-        bubbles,
-        bubbleId: text(args['bubble_id']),
-        name: text(args['name']),
-        role: text(args['role']),
-        systemPromptOverlay: text(args['system_prompt_overlay']),
-        spriteId: text(args['sprite_id']),
-        ...providerArguments(args),
-        palaces: stringList(args['palaces']),
-        workspacePath: workspaceArgument(args['workspace_path']),
-        transferParticipant: args['transfer_participant'] === true,
-        transferWorkspace: args['transfer_workspace'] !== false,
-      })
-
-      return tr('tool_result.sprite.promotion_success', {
-        id: bubble.id,
-        name: handle.manifest.name,
-        sprite: spriteParticipantId(handle.manifest.id),
-        workspace: handle.manifest.workspace_path,
-      })
-    },
-  }
-
-  const spriteCreateTool: Tool = {
-    definition: {
-      name: 'sprite_create',
-      description: '直接孵化一个持久化精灵，跳过泡泡试用期。',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: '精灵的名字。' },
-          role: { type: 'string', description: '一句话职责。' },
-          system_prompt_overlay: {
-            type: 'string',
-            description: '精灵专属定位、工作风格与边界。',
-          },
-          sprite_id: { type: 'string', description: '可选精灵 ID；省略时根据名字生成。' },
-          provider: { type: 'string', description: '精灵默认模型 provider；留空继承主线。' },
-          model: { type: 'string', description: '精灵默认模型；留空继承主线。' },
-          thinking_effort: {
-            type: 'string',
-            description: '精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。',
-          },
-          palaces: {
-            type: 'array',
-            description: '精灵认领的记忆宫殿列表。',
-            items: { type: 'string' },
-          },
-          workspace_path: { type: 'string', description: '精灵的工作目录。' },
-          authorized_participants: {
-            type: 'array',
-            description: '允许精灵直接对话的外部 participant_id；支持 * 通配。',
-            items: { type: 'string' },
-          },
-        },
-        required: ['name'],
-      },
-    },
-    async execute(args) {
-      const authorizedParticipants = stringList(args['authorized_participants'])
-      for (const participant of authorizedParticipants) {
-        if (isHostControlParticipant(participant)) {
-          throw new Error(tr('tool_result.sprite.authorize_control_forbidden', { participant }))
-        }
-      }
-      const handle = manager.create({
-        id: text(args['sprite_id']) || undefined,
-        name: requireName(args),
-        role: text(args['role']),
-        systemPromptOverlay: text(args['system_prompt_overlay']) || undefined,
-        ...providerArguments(args),
-        palaces: stringList(args['palaces']),
-        workspacePath: workspaceArgument(args['workspace_path']),
-        authorizedParticipants,
-      })
-      return tr('tool_result.sprite.create_success', {
-        name: handle.manifest.name,
-        sprite: spriteParticipantId(handle.manifest.id),
-        workspace: handle.manifest.workspace_path,
-      })
-    },
-  }
-
-  const spriteListTool: Tool = {
-    concurrencySafe: true,
-    definition: {
-      name: 'sprite_list',
-      description: '列出所有精灵的身份、状态、模型、宫殿、对外白名单与升格来源。',
-      parameters: { type: 'object', properties: {}, required: [] },
-    },
-    async execute() {
-      const manifests = manager.list()
-      if (manifests.length === 0) return tr('tool_result.sprite.list_empty')
-      const lines = [tr('tool_result.sprite.list_header', { count: manifests.length })]
-      for (const manifest of manifests) {
-        lines.push(
-          tr('tool_result.sprite.list_line', {
-            id: manifest.id,
-            name: manifest.name,
-            role: manifest.role || tr('tool_result.bubble.none'),
-            status: spriteRuntimeStatus(manager, manifest),
-            model:
-              [manifest.provider, manifest.model].filter(Boolean).join('/') ||
-              tr('tool_result.sprite.model_inherited'),
-            palaces:
-              manifest.palaces.length > 0
-                ? manifest.palaces.join(', ')
-                : tr('tool_result.bubble.none'),
-            authorized:
-              manifest.authorized_participants.length > 0
-                ? manifest.authorized_participants.join(', ')
-                : tr('tool_result.bubble.none'),
-            promoted_from:
-              manifest.promoted_from_bubble_id || tr('tool_result.sprite.not_promoted'),
-          }),
-        )
-      }
-      return lines.join('\n')
-    },
-  }
-
-  const spriteArchiveTool: Tool = {
-    definition: {
-      name: 'sprite_archive',
-      description: '归档精灵：停止其循环、取消其泡泡、落盘并释放运行态内存。',
-      parameters: {
-        type: 'object',
-        properties: { sprite_id: { type: 'string', description: '精灵 ID。' } },
-        required: ['sprite_id'],
-      },
-    },
-    async execute(args) {
-      const spriteId = text(args['sprite_id'])
-      if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+  const listSprites = (args: Record<string, unknown>): string => {
+    const spriteId = text(args['sprite_id'])
+    if (spriteId) {
       const manifest = manager.getManifest(spriteId)
       if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
-      if (manifest.status === 'archived') {
-        return tr('tool_result.sprite.archive_already', { sprite: spriteParticipantId(spriteId) })
-      }
-      const archived = await manager.archive(spriteId)
-      return tr('tool_result.sprite.archive_success', {
-        name: archived.name,
-        sprite: spriteParticipantId(archived.id),
-      })
-    },
+      return describeSprite(manager, manifest)
+    }
+    const manifests = manager.list()
+    if (manifests.length === 0) return tr('tool_result.sprite.list_empty')
+    const lines = [tr('tool_result.sprite.list_header', { count: manifests.length })]
+    for (const manifest of manifests) lines.push(describeSprite(manager, manifest))
+    return lines.join('\n')
   }
 
-  const spriteUnarchiveTool: Tool = {
-    definition: {
-      name: 'sprite_unarchive',
-      description: '重新唤醒已归档的精灵，恢复其独立运行时与记忆。',
-      parameters: {
-        type: 'object',
-        properties: { sprite_id: { type: 'string', description: '精灵 ID。' } },
-        required: ['sprite_id'],
-      },
-    },
-    async execute(args) {
-      const spriteId = text(args['sprite_id'])
-      if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
-      const manifest = manager.getManifest(spriteId)
-      if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
-      const handle = manager.unarchive(spriteId)
-      return tr('tool_result.sprite.unarchive_success', {
-        name: handle.manifest.name,
-        sprite: spriteParticipantId(handle.manifest.id),
-      })
-    },
-  }
-
-  const spriteAuthorizeTool: Tool = {
-    definition: {
-      name: 'sprite_authorize',
-      description: '授予或撤销单个精灵对外部 participant_id 的直接通信权限；宿主控制地址永久禁止。',
-      parameters: {
-        type: 'object',
-        properties: {
-          sprite_id: { type: 'string', description: '精灵 ID。' },
-          action: {
-            type: 'string',
-            enum: ['grant', 'revoke'],
-            description: 'grant 添加白名单，revoke 移除白名单。',
-          },
-          participant_id: {
-            type: 'string',
-            description: '外部 participant_id；支持 * 通配，如 wecom:group:*。',
-          },
-        },
-        required: ['sprite_id', 'action', 'participant_id'],
-      },
-    },
-    async execute(args) {
-      const spriteId = text(args['sprite_id'])
-      if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
-      const action = text(args['action'])
-      if (action !== 'grant' && action !== 'revoke') {
-        throw new Error(tr('tool_result.sprite.authorize_invalid_action', { action }))
-      }
-      const participant = text(args['participant_id'])
-      if (!participant) throw new Error(tr('tool_result.sprite.participant_required'))
+  const createSprite = (args: Record<string, unknown>): string => {
+    const authorizedParticipants = stringList(args['authorized_participants'])
+    for (const participant of authorizedParticipants) {
       if (isHostControlParticipant(participant)) {
         throw new Error(tr('tool_result.sprite.authorize_control_forbidden', { participant }))
       }
-      const manifest = manager.getManifest(spriteId)
-      if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
-      const current = manifest.authorized_participants
-      const next =
-        action === 'grant'
-          ? uniqueStrings([...current, participant])
-          : current.filter((item) => item !== participant)
-      const updated = manager.updateAuthorizedParticipants(spriteId, next)
-      return tr(
-        action === 'grant'
-          ? 'tool_result.sprite.authorize_granted'
-          : 'tool_result.sprite.authorize_revoked',
-        {
-          sprite: spriteParticipantId(updated.id),
-          participant,
-          participants:
-            updated.authorized_participants.length > 0
-              ? updated.authorized_participants.join(', ')
-              : tr('tool_result.bubble.none'),
+    }
+    const handle = manager.create({
+      id: text(args['sprite_id']) || undefined,
+      name: requireName(args),
+      nameMeaning: text(args['name_meaning']) || undefined,
+      role: text(args['role']),
+      systemPromptOverlay: text(args['system_prompt_overlay']) || undefined,
+      promptTemplate: text(args['prompt_template']) || undefined,
+      ...providerArguments(args),
+      palaces: stringList(args['palaces']),
+      workspacePath: workspaceArgument(args['workspace_path']),
+      authorizedParticipants,
+    })
+    return tr('tool_result.sprite.create_success', {
+      name: handle.manifest.name,
+      sprite: spriteParticipantId(handle.manifest.id),
+      workspace: handle.manifest.workspace_path,
+    })
+  }
+
+  const updateSprite = (args: Record<string, unknown>): string => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const has = (key: string): boolean => args[key] !== undefined && args[key] !== null
+    const patch: SpriteUpdatePatch = {}
+    const fields: string[] = []
+    if (has('name')) {
+      patch.name = text(args['name'])
+      fields.push(tr('tool_result.sprite.field_name'))
+    }
+    if (has('name_meaning')) {
+      patch.nameMeaning = text(args['name_meaning'])
+      fields.push(tr('tool_result.sprite.field_name_meaning'))
+    }
+    if (has('role')) {
+      patch.role = text(args['role'])
+      fields.push(tr('tool_result.sprite.field_role'))
+    }
+    if (has('system_prompt_overlay')) {
+      patch.systemPromptOverlay = text(args['system_prompt_overlay'])
+      fields.push(tr('tool_result.sprite.field_overlay'))
+    }
+    if (has('prompt_template')) {
+      patch.promptTemplate = text(args['prompt_template'])
+      fields.push(tr('tool_result.sprite.field_prompt_template'))
+    }
+    if (fields.length === 0) throw new Error(tr('tool_result.sprite.update_nothing'))
+    const updated = manager.update(spriteId, patch)
+    return tr('tool_result.sprite.update_success', {
+      name: updated.name,
+      sprite: spriteParticipantId(updated.id),
+      fields: fields.join(', '),
+    })
+  }
+
+  const archiveSprite = (args: Record<string, unknown>): Promise<string> | string => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const manifest = manager.getManifest(spriteId)
+    if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
+    if (manifest.status === 'archived') {
+      return tr('tool_result.sprite.archive_already', { sprite: spriteParticipantId(spriteId) })
+    }
+    return manager.archive(spriteId).then((archived) =>
+      tr('tool_result.sprite.archive_success', {
+        name: archived.name,
+        sprite: spriteParticipantId(archived.id),
+      }),
+    )
+  }
+
+  const unarchiveSprite = (args: Record<string, unknown>): string => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const manifest = manager.getManifest(spriteId)
+    if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
+    const handle = manager.unarchive(spriteId)
+    return tr('tool_result.sprite.unarchive_success', {
+      name: handle.manifest.name,
+      sprite: spriteParticipantId(handle.manifest.id),
+    })
+  }
+
+  const authorizeSprite = (args: Record<string, unknown>): string => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const permission = text(args['permission'])
+    if (permission !== 'grant' && permission !== 'revoke') {
+      throw new Error(tr('tool_result.sprite.authorize_invalid_action', { action: permission }))
+    }
+    const participant = text(args['participant_id'])
+    if (!participant) throw new Error(tr('tool_result.sprite.participant_required'))
+    if (isHostControlParticipant(participant)) {
+      throw new Error(tr('tool_result.sprite.authorize_control_forbidden', { participant }))
+    }
+    const manifest = manager.getManifest(spriteId)
+    if (!manifest) throw new Error(tr('sprite.not_found', { id: spriteId }))
+    const current = manifest.authorized_participants
+    const next =
+      permission === 'grant'
+        ? uniqueStrings([...current, participant])
+        : current.filter((item) => item !== participant)
+    const updated = manager.updateAuthorizedParticipants(spriteId, next)
+    return tr(
+      permission === 'grant'
+        ? 'tool_result.sprite.authorize_granted'
+        : 'tool_result.sprite.authorize_revoked',
+      {
+        sprite: spriteParticipantId(updated.id),
+        participant,
+        participants:
+          updated.authorized_participants.length > 0
+            ? updated.authorized_participants.join(', ')
+            : tr('tool_result.bubble.none'),
+      },
+    )
+  }
+
+  const promote = async (args: Record<string, unknown>): Promise<string> => {
+    const { bubble, handle } = await promoteBubbleToSprite({
+      manager,
+      bubbles,
+      bubbleId: text(args['bubble_id']),
+      name: text(args['name']),
+      nameMeaning: text(args['name_meaning']),
+      role: text(args['role']),
+      systemPromptOverlay: text(args['system_prompt_overlay']),
+      promptTemplate: text(args['prompt_template']),
+      spriteId: text(args['sprite_id']),
+      ...providerArguments(args),
+      palaces: stringList(args['palaces']),
+      workspacePath: workspaceArgument(args['workspace_path']),
+      transferParticipant: args['transfer_participant'] === true,
+      transferWorkspace: args['transfer_workspace'] !== false,
+    })
+    return tr('tool_result.sprite.promotion_success', {
+      id: bubble.id,
+      name: handle.manifest.name,
+      sprite: spriteParticipantId(handle.manifest.id),
+      workspace: handle.manifest.workspace_path,
+    })
+  }
+
+  const spriteTool: Tool = {
+    definition: {
+      name: SPRITE_TOOL_NAME,
+      description:
+        '管理精灵（长期驻留的独立搭档）：列出、创建、把泡泡升格、修改身份与提示词、归档、唤醒、授权对外通信。只有主线可以调用；精灵与泡泡不能管理精灵。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['list', 'create', 'promote', 'update', 'archive', 'unarchive', 'authorize'],
+            description:
+              'list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限。',
+          },
+          sprite_id: { type: 'string', description: '精灵 ID；list 时可只看这一个。' },
+          bubble_id: { type: 'string', description: 'promote：要升格的泡泡 ID。' },
+          name: {
+            type: 'string',
+            description:
+              '给一个新生命体取的名字。像给真实生命取名一样郑重：结合它的职责与性格斟酌用字，不与现有精灵或你自己的名字重复，不用「助手」这类泛称。',
+          },
+          name_meaning: {
+            type: 'string',
+            description: '名字的寓意或由来，会写进精灵的身份认知；没有寓意时留空。',
+          },
+          role: { type: 'string', description: '一句话职责。' },
+          system_prompt_overlay: {
+            type: 'string',
+            description: '精灵专属定位、工作风格与边界，放在它系统提示词的最前面。',
+          },
+          prompt_template: {
+            type: 'string',
+            description:
+              '可选：精灵自己的系统提示词模板，每行一个 {{变量}}，可用 OVERLAY、IDENTITY、PARTNERSHIP、GUIDELINES、AUTHORIZATION、THINKING、ENVIRONMENT、LANGUAGE_POLICY、SKILLS、PALACES；必须包含 IDENTITY、GUIDELINES、LANGUAGE_POLICY。留空用默认布局。',
+          },
+          participant_id: {
+            type: 'string',
+            description: 'authorize：外部 participant_id；支持 * 通配，如 wecom:group:*。',
+          },
+          permission: {
+            type: 'string',
+            enum: ['grant', 'revoke'],
+            description: 'authorize：grant 加入白名单，revoke 移出白名单。',
+          },
+          authorized_participants: {
+            type: 'array',
+            description: 'create：允许精灵直接对话的外部 participant_id；支持 * 通配。',
+            items: { type: 'string' },
+          },
+          provider: { type: 'string', description: '精灵默认模型 provider；留空继承主线。' },
+          model: { type: 'string', description: '精灵默认模型；留空继承主线。' },
+          thinking_effort: {
+            type: 'string',
+            description: '精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。',
+          },
+          palaces: {
+            type: 'array',
+            description: '精灵认领的记忆宫殿；promote 时与原泡泡已挂的宫殿合并。',
+            items: { type: 'string' },
+          },
+          workspace_path: { type: 'string', description: '精灵的工作目录。' },
+          transfer_participant: {
+            type: 'boolean',
+            description:
+              'promote：是否把原泡泡绑定的 participant_id 写入精灵对外白名单，默认 false。',
+          },
+          transfer_workspace: {
+            type: 'boolean',
+            description: 'promote：是否继承原泡泡的独立工作区路径，默认 true。',
+          },
         },
-      )
+        required: ['action'],
+      },
+    },
+    async execute(args) {
+      switch (text(args['action'])) {
+        case 'list':
+          // Only `list` reads; it may share a turn with other read-only calls.
+          return listSprites(args)
+        case 'create':
+          return createSprite(args)
+        case 'promote':
+          return promote(args)
+        case 'update':
+          return updateSprite(args)
+        case 'archive':
+          return archiveSprite(args)
+        case 'unarchive':
+          return unarchiveSprite(args)
+        case 'authorize':
+          return authorizeSprite(args)
+        default:
+          throw new Error(tr('tool_result.sprite.unknown_action', { action: text(args['action']) }))
+      }
     },
   }
 
-  return [
-    bubblePromoteTool,
-    spriteCreateTool,
-    spriteListTool,
-    spriteArchiveTool,
-    spriteUnarchiveTool,
-    spriteAuthorizeTool,
-  ]
+  return [spriteTool]
 }

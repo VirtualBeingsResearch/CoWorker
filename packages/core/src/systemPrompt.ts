@@ -35,49 +35,110 @@ export const DEFAULT_SYSTEM_PROMPT_TEMPLATE = SYSTEM_PROMPT_VARIABLES.map(
 const PLACEHOLDER_RE = /(?<!\\)\{\{([^{}\n]*)\}\}/g
 const STANDALONE_RE = /^\s*\{\{([^{}\n]*)\}\}\s*$/
 const ESCAPED_RE = /\\(\{\{[A-Za-z][A-Za-z0-9_]*\}\})/g
-const ALL_VARS = new Set<string>([
-  ...SYSTEM_PROMPT_VARIABLES,
-  ...SYSTEM_PROMPT_VARIABLES.map((n) => `${n}_CONTENT`),
-])
+
+/** A set of `{{VARIABLE}}` slots a system prompt template can be built from. */
+export interface PromptTemplateToolkit<T extends readonly string[]> {
+  readonly variables: T
+  /** The template that lists every variable in order; an empty template means this. */
+  readonly defaultTemplate: string
+  /** Returns the template to use: `''` means the default. Throws on an invalid one. */
+  validate(raw: string): string
+  /** Section values for every variable, whole and body-only. */
+  buildVariableValues(sections: Record<string, string>): Record<string, string>
+  render(template: string, sections: Record<string, string>): string
+}
+
+/**
+ * Template rules shared by the main line and the sprites. Each variable must
+ * stand alone on its line, appear once, and not clash with its own
+ * `_CONTENT` form; `{{VARIABLE}}` is the whole section including its header,
+ * `{{VARIABLE_CONTENT}}` the section without the first line.
+ */
+export function createPromptTemplateToolkit<const T extends readonly string[]>(
+  variables: T,
+): PromptTemplateToolkit<T> {
+  const allVars = new Set<string>([...variables, ...variables.map((name) => `${name}_CONTENT`)])
+  const validate = (raw: string): string => {
+    if (raw.length > 100_000) throw new Error('too_long')
+    if (!raw.trim()) return ''
+    const seen = new Set<string>()
+    const seenSections = new Set<string>()
+    for (const match of raw.matchAll(PLACEHOLDER_RE)) {
+      const variable = match[1] ?? ''
+      if (!allVars.has(variable)) throw new Error(`unknown_variable:${variable}`)
+      const start = match.index ?? 0
+      const lineStart = raw.lastIndexOf('\n', start - 1) + 1
+      const lineEndIdx = raw.indexOf('\n', start + match[0].length)
+      const lineEnd = lineEndIdx < 0 ? raw.length : lineEndIdx
+      if (
+        raw.slice(lineStart, start).trim() ||
+        raw.slice(start + match[0].length, lineEnd).trim()
+      ) {
+        throw new Error(`standalone_variable:${variable}`)
+      }
+      if (seen.has(variable)) throw new Error(`duplicate_variable:${variable}`)
+      const section = variable.endsWith('_CONTENT') ? variable.slice(0, -8) : variable
+      if (seenSections.has(section)) throw new Error(`conflicting_variable:${section}`)
+      seen.add(variable)
+      seenSections.add(section)
+    }
+    return raw
+  }
+  const buildVariableValues = (sections: Record<string, string>): Record<string, string> => {
+    const values: Record<string, string> = {}
+    for (const name of variables) {
+      const fullText = (sections[name] ?? '').trim()
+      const nl = fullText.indexOf('\n')
+      values[name] = fullText
+      values[`${name}_CONTENT`] = nl >= 0 ? fullText.slice(nl + 1) : fullText
+    }
+    return values
+  }
+  const defaultTemplate = variables.map((name) => `{{${name}}}`).join('\n\n')
+  const render = (template: string, sections: Record<string, string>): string => {
+    const resolved = validate(template) || defaultTemplate
+    const values = buildVariableValues(sections)
+    const output: string[] = []
+    let suppressNextBlank = false
+
+    for (const line of resolved.split(/\r?\n/)) {
+      const m = STANDALONE_RE.exec(line)
+      if (m) {
+        const variable = m[1] ?? ''
+        const section = (values[variable] ?? '').trim()
+        if (section) {
+          output.push(...section.split(/\r?\n/))
+          suppressNextBlank = false
+        } else {
+          suppressNextBlank = true
+        }
+        continue
+      }
+      if (suppressNextBlank && !line.trim()) {
+        suppressNextBlank = false
+        continue
+      }
+      suppressNextBlank = false
+      output.push(line.replace(ESCAPED_RE, '$1'))
+    }
+
+    while (output.length > 0 && !output[0]?.trim()) output.shift()
+    while (output.length > 0 && !output[output.length - 1]?.trim()) output.pop()
+    return `${output.join('\n')}\n`
+  }
+  return { variables, defaultTemplate, validate, buildVariableValues, render }
+}
+
+const MAIN_TEMPLATE_TOOLKIT = createPromptTemplateToolkit(SYSTEM_PROMPT_VARIABLES)
 
 export function validateSystemPromptTemplate(template: string): string {
-  if (template.length > 100_000) throw new Error('too_long')
-  if (!template.trim()) return ''
-  const seen = new Set<string>()
-  const seenSections = new Set<string>()
-  for (const match of template.matchAll(PLACEHOLDER_RE)) {
-    const variable = match[1] ?? ''
-    if (!ALL_VARS.has(variable)) throw new Error(`unknown_variable:${variable}`)
-    const start = match.index ?? 0
-    const lineStart = template.lastIndexOf('\n', start - 1) + 1
-    const lineEndIdx = template.indexOf('\n', start + match[0].length)
-    const lineEnd = lineEndIdx < 0 ? template.length : lineEndIdx
-    if (
-      template.slice(lineStart, start).trim() ||
-      template.slice(start + match[0].length, lineEnd).trim()
-    ) {
-      throw new Error(`standalone_variable:${variable}`)
-    }
-    if (seen.has(variable)) throw new Error(`duplicate_variable:${variable}`)
-    const section = variable.endsWith('_CONTENT') ? variable.slice(0, -8) : variable
-    if (seenSections.has(section)) throw new Error(`conflicting_variable:${section}`)
-    seen.add(variable)
-    seenSections.add(section)
-  }
-  return template
+  return MAIN_TEMPLATE_TOOLKIT.validate(template)
 }
 
 export function buildSystemPromptVariableValues(
   sections: Record<string, string>,
 ): Record<string, string> {
-  const values: Record<string, string> = {}
-  for (const name of SYSTEM_PROMPT_VARIABLES) {
-    const fullText = (sections[name] ?? '').trim()
-    const nl = fullText.indexOf('\n')
-    values[name] = fullText
-    values[`${name}_CONTENT`] = nl >= 0 ? fullText.slice(nl + 1) : fullText
-  }
-  return values
+  return MAIN_TEMPLATE_TOOLKIT.buildVariableValues(sections)
 }
 
 export function resolveSystemPromptTemplate(raw: string): string {
@@ -88,34 +149,7 @@ export function renderSystemPromptTemplate(
   template: string,
   sections: Record<string, string>,
 ): string {
-  const resolved = validateSystemPromptTemplate(template) || DEFAULT_SYSTEM_PROMPT_TEMPLATE
-  const output: string[] = []
-  let suppressNextBlank = false
-
-  for (const line of resolved.split(/\r?\n/)) {
-    const m = STANDALONE_RE.exec(line)
-    if (m) {
-      const variable = m[1] ?? ''
-      const section = (sections[variable] ?? '').trim()
-      if (section) {
-        output.push(...section.split(/\r?\n/))
-        suppressNextBlank = false
-      } else {
-        suppressNextBlank = true
-      }
-      continue
-    }
-    if (suppressNextBlank && !line.trim()) {
-      suppressNextBlank = false
-      continue
-    }
-    suppressNextBlank = false
-    output.push(line.replace(ESCAPED_RE, '$1'))
-  }
-
-  while (output.length > 0 && !output[0]?.trim()) output.shift()
-  while (output.length > 0 && !output[output.length - 1]?.trim()) output.pop()
-  return `${output.join('\n')}\n`
+  return MAIN_TEMPLATE_TOOLKIT.render(template, sections)
 }
 
 function timezoneLabel(): string {
@@ -307,6 +341,15 @@ export class SystemPromptBuilder {
       )
       return this.cachedPrompt
     })
+  }
+
+  /**
+   * Section values of the current prompt, keyed by variable name, so another
+   * prompt (a sprite's) can compose a subset of them with its own template.
+   */
+  buildSections(): Record<string, string> {
+    this.build()
+    return { ...(this.cachedSections ?? {}) }
   }
 
   /**

@@ -17,7 +17,7 @@
 - **技能系统**：从 `.coworker/skills` 加载 `SKILL.md` 风格的自然语言操作指南。
 - **记忆宫殿（Memory Block Tree）**：从 `.coworker/palaces` 加载 `PALACE.md` 领域包。每个宫殿是一个领域的「组合层」——一张薄薄的领域速记卡，加上指向 skill（程序）和长期记忆（事实）的指针。系统提示中只常驻薄注册表（名字 + 何时挂载），完整宫殿在执行任务的「泡泡」里按需注入：关键 skill 强加载、相关 skill 列名待按需加载、按 `memory_tags` 召回相关长期记忆。泡泡成功收尾时，其结论会按宫殿标签自动写回长期记忆，使宫殿随任务执行持续「生长」。
 - **身份系统**：从 `data/identity` 加载名字和人格；首次启动时可以处于未命名的新生状态。
-- **精灵（Sprite）持久化搭档**：主线或人类照看者可通过 `bubble_promote` 把泡泡升格为精灵，或通过 `sprite_create` 直接创建。每个精灵拥有独立目录、身份、模型、短期与长期记忆域、任务板、闹钟、日志和泡泡，默认事件驱动休眠，空闲时不产生模型调用；管理端提供列表、直聊、归档/唤醒、外部通信授权、记忆/任务/泡泡/日志查看与泡泡升格入口。
+- **精灵（Sprite）持久化搭档**：主线或人类照看者可通过 `sprite(action='promote')` 把泡泡升格为精灵，或通过 `sprite(action='create')` 直接创建。每个精灵拥有独立目录、身份、模型、短期与长期记忆域、任务板、闹钟、日志和泡泡，默认事件驱动休眠，空闲时不产生模型调用；管理端提供列表、直聊、归档/唤醒、外部通信授权、记忆/任务/泡泡/日志查看与泡泡升格入口。
 
 ## 运行时 i18n 与 Prompt 国际化
 
@@ -62,7 +62,7 @@ prompt 不复制、不 monkey-patch。
 - 人物工具（可选子机制，`MEMORY__PERSONA_ENABLED=false` 关闭）：`persona`（`bind` 把通信地址绑定到已知或新建人物并记地址备注、`note` 记录人物级个性化备注、`card` 读渲染的画像框架、`merge` 合并重复人物）
 - 技能与任务：`get_skill`、`task_create`、`task_get`、`task_list`、`task_update`
 - 泡泡工具（`AGENT__BUBBLE_THINKING=true` 时注册）：`bubble_spawn`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_check`、`bubble_cancel`、`bubble_control`、`bubble_done`；主线与泡泡之间的消息统一走 `communicate`（地址 `bubble:<id>`）
-- 精灵工具（仅主线可用）：`bubble_promote`、`sprite_create`、`sprite_list`、`sprite_archive`、`sprite_unarchive`、`sprite_authorize`
+- 精灵工具（仅主线可用）：一个 `sprite` 工具，`action` 取 `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize`
 
 `visual_analyze` 默认注册，仅对无视觉能力的主模型可见；有视觉能力的主模型改用 `view_image` 直接查看。配置 `LLM__VISION_PROVIDER` + `LLM__VISION_MODEL` 后可用：
 
@@ -110,10 +110,10 @@ Bubble 的区别在于：Bubble 通常服务于一次并行任务，结束后成
 
 ### 诞生路径与能力边界
 
-- **从泡泡升格**（`bubble_promote`，或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：
+- **从泡泡升格**（`sprite(action='promote')`，或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：
   继承泡泡的上下文与成果作为初始短期记忆，可合并泡泡已挂载的宫殿，并接管其独立工作区。
   原泡泡标记为 `promoted` 并关联 `sprite_id`。
-- **直接创建**（`sprite_create`，或管理端 `POST /api/admin/sprites`）：跳过试用期，直接指定
+- **直接创建**（`sprite(action='create')`，或管理端 `POST /api/admin/sprites`）：跳过试用期，直接指定
   名字、职责、专属提示词层、模型、宫殿、工作区和外部通信白名单。
 - 只有主线与人类照看者可以创建、升格、归档、唤醒或授权精灵。精灵禁止创建二级精灵，也
   禁止使用 `restart_self`、宿主控制通道（如 `openai:control`、`weixin:control`）和全局

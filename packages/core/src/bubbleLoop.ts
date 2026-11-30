@@ -165,17 +165,7 @@ const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
  * handled separately, since a first-level bubble gets scoped variants and only
  * the depth limit blocks them.
  */
-const BUBBLE_DEFAULT_INTERCEPTS = [
-  'set_alarm',
-  'cancel_alarm',
-  'persona',
-  'bubble_promote',
-  'sprite_create',
-  'sprite_list',
-  'sprite_archive',
-  'sprite_unarchive',
-  'sprite_authorize',
-] as const
+const BUBBLE_DEFAULT_INTERCEPTS = ['set_alarm', 'cancel_alarm', 'persona', 'sprite'] as const
 
 /** Bubble control tools governed by the nesting depth instead of the default list. */
 const BUBBLE_TREE_TOOLS = [

@@ -29,6 +29,7 @@ import {
   listSpriteManifests,
   makeSpriteManifest,
   normalizeSpriteManifest,
+  normalizeSpriteName,
   readSpriteDirectChat,
   readSpriteManifest,
   resolveSpriteWorkspace,
@@ -37,6 +38,8 @@ import {
   spriteDirectory,
   spriteIdentityDir,
   spriteLogsDir,
+  spriteNameProblem,
+  SPRITE_NAME_MAX_LENGTH,
   spriteShortTermSnapshotPath,
   spriteTasksPath,
   spriteThinkingPath,
@@ -44,7 +47,11 @@ import {
   type SpriteDirectChatMessage,
   type SpriteManifest,
 } from './sprite.js'
-import { SpriteSystemPromptBuilder } from './spritePrompt.js'
+import {
+  SpritePromptTemplateError,
+  SpriteSystemPromptBuilder,
+  validateSpritePromptTemplate,
+} from './spritePrompt.js'
 import {
   ADMIN_DIRECT_PARTICIPANT_ID,
   createSpriteCommunicateAdapter,
@@ -74,14 +81,9 @@ const log = getLogger('core.spriteManager')
  */
 export const SPRITE_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'restart_self',
-  'bubble_promote',
-  'sprite_create',
-  'sprite_archive',
-  'sprite_unarchive',
-  'sprite_authorize',
+  'sprite',
   'sprite_delete',
   'sprite_spawn',
-  'sprite_list',
   'sprite_sleep',
   'sprite_wake',
 ])
@@ -154,9 +156,17 @@ export interface SpriteManagerOptions {
 export interface SpriteCreateOptions {
   /** Validated id; generated as `spr_<slug>` when omitted. */
   id?: string
+  /**
+   * The sprite's name, given the care a name for a living being deserves:
+   * unique among the sprites and never the host's own name.
+   */
   name: string
+  /** What the name means; the sprite is told as part of its identity. */
+  nameMeaning?: string
   role?: string
   systemPromptOverlay?: string
+  /** The sprite's own system prompt template; empty for the default layout. */
+  promptTemplate?: string
   provider?: string
   model?: string
   thinkingEffort?: string | null
@@ -179,6 +189,30 @@ export interface SpriteHandle {
   readonly runtime: AgentRuntime
   readonly memory: ScopedMemoryEngine
   readonly bubbles: BubbleManager
+}
+
+/** What the main line or a caretaker may change on an existing sprite. */
+export interface SpriteUpdatePatch {
+  name?: string
+  nameMeaning?: string
+  role?: string
+  systemPromptOverlay?: string
+  /** `''` returns the sprite to the default prompt layout. */
+  promptTemplate?: string
+}
+
+/**
+ * A refused sprite operation. `code` names the reason (an i18n key) and
+ * `params` its values, so an API client can localize the message itself.
+ */
+export class SpriteError extends Error {
+  constructor(
+    readonly code: string,
+    readonly params: Record<string, string> = {},
+  ) {
+    super(tr(code, params))
+    this.name = 'SpriteError'
+  }
 }
 
 interface SpriteEntry {
@@ -207,6 +241,22 @@ function uniqueStrings(values: readonly string[]): string[] {
     out.push(trimmed)
   }
   return out
+}
+
+/** A template as stored (`''` for the default layout), or a localized error. */
+function assertSpritePromptTemplate(raw: string | undefined): string | undefined {
+  if (raw === undefined || !raw.trim()) return raw === undefined ? undefined : ''
+  try {
+    return validateSpritePromptTemplate(raw)
+  } catch (err) {
+    if (err instanceof SpritePromptTemplateError) {
+      throw new SpriteError('sprite.prompt_template_invalid', {
+        code: err.code,
+        variable: err.variable,
+      })
+    }
+    throw err
+  }
 }
 
 function handleFor(entry: SpriteEntry): SpriteHandle {
@@ -333,8 +383,10 @@ export class SpriteManager {
    * memory so PR 9 can promote a bubble without losing its work.
    */
   create(options: SpriteCreateOptions): SpriteHandle {
-    const name = String(options.name ?? '').trim()
+    const name = normalizeSpriteName(options.name)
     if (!name) throw new Error(tr('sprite.name_required'))
+    this.assertSpriteName(name)
+    const promptTemplate = assertSpritePromptTemplate(options.promptTemplate)
     this.assertCapacity(tr('sprite.action_create'))
 
     const id = options.id?.trim()
@@ -348,8 +400,10 @@ export class SpriteManager {
     const manifest = makeSpriteManifest({
       id,
       name,
+      name_meaning: normalizeSpriteName(options.nameMeaning ?? ''),
       role: options.role ?? '',
       system_prompt_overlay: options.systemPromptOverlay ?? '',
+      prompt_template: promptTemplate ?? '',
       provider: options.provider ?? '',
       model: options.model ?? '',
       thinking_effort: options.thinkingEffort ?? null,
@@ -385,6 +439,82 @@ export class SpriteManager {
   private idExists(id: string): boolean {
     if (this.entries.has(id)) return true
     return existsSync(spriteDirectory(this.dataDir, id))
+  }
+
+  /**
+   * A sprite's name is checked the way a name for a living being deserves:
+   * it is never a sibling's name and never the host's own. `exceptId` is the
+   * sprite being renamed, whose current name is not a collision with itself.
+   */
+  private assertSpriteName(name: string, exceptId?: string): void {
+    const existingNames = this.list()
+      .filter((manifest) => manifest.id !== exceptId)
+      .map((manifest) => manifest.name)
+    const problem = spriteNameProblem(name, {
+      existingNames,
+      hostName: this.options.hostName,
+    })
+    if (!problem) return
+    switch (problem) {
+      case 'empty':
+        throw new SpriteError('sprite.name_required')
+      case 'too_long':
+        throw new SpriteError('sprite.name_too_long', {
+          name,
+          max: String(SPRITE_NAME_MAX_LENGTH),
+        })
+      case 'taken':
+        throw new SpriteError('sprite.name_taken', { name, names: existingNames.join(', ') })
+      case 'host':
+        throw new SpriteError('sprite.name_is_host', { name })
+      case 'reserved':
+        throw new SpriteError('sprite.name_reserved', { name })
+    }
+  }
+
+  /**
+   * Changes what the main line or the caretaker may change on a sprite: its
+   * name and what the name means, its role, and the two prompt texts. The new
+   * prompt takes effect on the sprite's next turn.
+   */
+  update(spriteId: string, patch: SpriteUpdatePatch): SpriteManifest {
+    const id = assertValidSpriteId(spriteId)
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+
+    const name =
+      patch.name === undefined ? stored.name : normalizeSpriteName(patch.name) || stored.name
+    if (name !== stored.name) this.assertSpriteName(name, id)
+    const promptTemplate =
+      patch.promptTemplate === undefined
+        ? stored.prompt_template
+        : (assertSpritePromptTemplate(patch.promptTemplate) ?? '')
+
+    const now = new Date().toISOString()
+    const updated = normalizeSpriteManifest({
+      ...stored,
+      name,
+      name_meaning:
+        patch.nameMeaning === undefined
+          ? stored.name_meaning
+          : normalizeSpriteName(patch.nameMeaning),
+      role: patch.role ?? stored.role,
+      system_prompt_overlay: patch.systemPromptOverlay ?? stored.system_prompt_overlay,
+      prompt_template: promptTemplate,
+      updated_at: now,
+    })
+    writeSpriteManifest(this.dataDir, updated)
+    if (entry) {
+      if (name !== stored.name) {
+        new Identity(spriteIdentityDir(this.dataDir, id)).update({ name })
+      }
+      entry.manifest = updated
+      entry.promptBuilder.setManifest(updated)
+    } else if (name !== stored.name) {
+      new Identity(spriteIdentityDir(this.dataDir, id)).update({ name })
+    }
+    return updated
   }
 
   private assertProviderAvailable(manifest: SpriteManifest): void {

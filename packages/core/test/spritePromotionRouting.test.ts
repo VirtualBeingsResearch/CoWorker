@@ -215,14 +215,31 @@ async function harness(
   }
 }
 
+/** The former sprite tools are now actions of the one `sprite` tool. */
+const SPRITE_TOOL_ACTIONS: Record<string, string> = {
+  bubble_promote: 'promote',
+  sprite_create: 'create',
+  sprite_list: 'list',
+  sprite_archive: 'archive',
+  sprite_unarchive: 'unarchive',
+  sprite_authorize: 'authorize',
+}
+
 async function runTool(
   h: Harness,
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<string> {
-  const tool = h.registry.get(name)
-  if (!tool) throw new Error(`tool ${name} is not registered`)
-  const result = await tool.execute(args, {})
+  const action = SPRITE_TOOL_ACTIONS[name]
+  const toolName = action ? 'sprite' : name
+  const toolArgs: Record<string, unknown> = action ? { ...args, action } : args
+  // `sprite_authorize` used an `action` of its own; the unified tool calls it `permission`.
+  if (name === 'sprite_authorize' && typeof args['action'] === 'string') {
+    toolArgs['permission'] = args['action']
+  }
+  const tool = h.registry.get(toolName)
+  if (!tool) throw new Error(`tool ${toolName} is not registered`)
+  const result = await tool.execute(toolArgs, {})
   return typeof result === 'string' ? result : result.content
 }
 
@@ -551,23 +568,15 @@ describe('sprite lifecycle tools', () => {
     expect(restored.runtime.systemPromptBuilder!.build()).toContain('Archivist')
 
     const names = restored.runtime.tools.definitions().map((definition) => definition.name)
-    for (const forbidden of [
-      'restart_self',
-      'bubble_promote',
-      'sprite_create',
-      'sprite_list',
-      'sprite_archive',
-      'sprite_unarchive',
-      'sprite_authorize',
-    ]) {
+    for (const forbidden of ['restart_self', 'sprite']) {
       expect(names).not.toContain(forbidden)
     }
-    const blocked = await restored.runtime.tools.invoke('s1', 'sprite_create', {})
+    const blocked = await restored.runtime.tools.invoke('s1', 'sprite', { action: 'list' })
     expect(blocked.is_error).toBe(true)
-    expect(blocked.content).toContain('sprite_create')
+    expect(blocked.content).toContain('sprite')
   })
 
-  it('blocks every sprite mutation tool inside an ordinary bubble', async () => {
+  it('blocks the sprite tool inside an ordinary bubble, whatever action it asks for', async () => {
     const h = await harness()
     const shortTerm = new ShortTermMemory(':memory:')
     const builder = new SystemPromptBuilder({
@@ -589,12 +598,10 @@ describe('sprite lifecycle tools', () => {
     const brain = makeBrain((request) => {
       h.requests.push(request)
       return reply('', [
-        { id: 'p1', name: 'bubble_promote', arguments: {} },
-        { id: 'c1', name: 'sprite_create', arguments: {} },
-        { id: 'l1', name: 'sprite_list', arguments: {} },
-        { id: 'a1', name: 'sprite_archive', arguments: { sprite_id: 'spr_x' } },
-        { id: 'u1', name: 'sprite_unarchive', arguments: { sprite_id: 'spr_x' } },
-        { id: 'z1', name: 'sprite_authorize', arguments: {} },
+        { id: 'l1', name: 'sprite', arguments: { action: 'list' } },
+        { id: 'a1', name: 'sprite', arguments: { action: 'archive', sprite_id: 'spr_x' } },
+        { id: 'u1', name: 'sprite', arguments: { action: 'unarchive', sprite_id: 'spr_x' } },
+        { id: 'z1', name: 'sprite', arguments: { action: 'authorize' } },
         { id: 'd1', name: 'bubble_done', arguments: { result: 'blocked' } },
       ])
     })
@@ -612,12 +619,11 @@ describe('sprite lifecycle tools', () => {
     await bubble.promise
 
     const results = toolResultMap(bubble)
-    expect(results.get('p1')).toBe(tr('bubble.intercept_bubble_promote'))
-    expect(results.get('c1')).toBe(tr('bubble.intercept_sprite_create'))
-    expect(results.get('l1')).toBe(tr('bubble.intercept_sprite_list'))
-    expect(results.get('a1')).toBe(tr('bubble.intercept_sprite_archive'))
-    expect(results.get('u1')).toBe(tr('bubble.intercept_sprite_unarchive'))
-    expect(results.get('z1')).toBe(tr('bubble.intercept_sprite_authorize'))
+    // The tool stays visible so the forked prompt matches the main line's,
+    // and every action is refused with the same reason.
+    for (const id of ['l1', 'a1', 'u1', 'z1']) {
+      expect(results.get(id)).toBe(tr('bubble.intercept_sprite'))
+    }
     expect(h.manager.list()).toHaveLength(0)
   })
 })
@@ -877,7 +883,8 @@ describe('prefix cache regression', () => {
     expect(requests[1]!.systemPrompt).toBe(requests[0]!.systemPrompt)
     expect(JSON.stringify(requests[1]!.tools)).toBe(JSON.stringify(requests[0]!.tools))
     expect((requests[1]!.tools ?? []).map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(['bubble_promote', 'sprite_create', 'sprite_authorize']),
+      expect.arrayContaining(['sprite', 'bubble_check']),
     )
+    expect((requests[1]!.tools ?? []).map((tool) => tool.name)).not.toContain('sprite_create')
   })
 })

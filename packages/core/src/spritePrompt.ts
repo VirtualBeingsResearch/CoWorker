@@ -5,7 +5,11 @@ import type { MarkdownAssetLoader } from './assets.js'
 import type { RunningBuildDescription } from './envSnapshot.js'
 import type { Identity } from './identity.js'
 import type { SpriteManifest } from './sprite.js'
-import { SystemPromptBuilder } from './systemPrompt.js'
+import {
+  createPromptTemplateToolkit,
+  type PromptTemplateToolkit,
+  SystemPromptBuilder,
+} from './systemPrompt.js'
 
 /**
  * The shared prompt pieces a sprite keeps byte-for-byte with the host: tools
@@ -14,6 +18,84 @@ import { SystemPromptBuilder } from './systemPrompt.js'
  * discipline, and authorization are composed by the sprite layer.
  */
 const SPRITE_BASE_TEMPLATE = '{{ENVIRONMENT}}\n\n{{LANGUAGE_POLICY}}\n\n{{SKILLS}}\n\n{{PALACES}}'
+
+/**
+ * Section variables of a sprite's system prompt. `OVERLAY` is the text the
+ * main line or the caretaker wrote for this sprite; the default layout opens
+ * with it, so the sprite reads its own positioning before anything else.
+ */
+export const SPRITE_SYSTEM_PROMPT_VARIABLES = [
+  'OVERLAY',
+  'IDENTITY',
+  'PARTNERSHIP',
+  'GUIDELINES',
+  'AUTHORIZATION',
+  'THINKING',
+  'ENVIRONMENT',
+  'LANGUAGE_POLICY',
+  'SKILLS',
+  'PALACES',
+] as const
+
+export type SpriteSystemPromptVariable = (typeof SPRITE_SYSTEM_PROMPT_VARIABLES)[number]
+
+/**
+ * Sections a custom template must still contain: the sprite has to know who
+ * it is, how it works, and which language to answer in.
+ */
+export const SPRITE_MANDATORY_PROMPT_VARIABLES = [
+  'IDENTITY',
+  'GUIDELINES',
+  'LANGUAGE_POLICY',
+] as const
+
+export const SPRITE_PROMPT_TOOLKIT: PromptTemplateToolkit<typeof SPRITE_SYSTEM_PROMPT_VARIABLES> =
+  createPromptTemplateToolkit(SPRITE_SYSTEM_PROMPT_VARIABLES)
+
+/** The default layout: the overlay first, then the sprite's own sections, then the shared base. */
+export const DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE = SPRITE_PROMPT_TOOLKIT.defaultTemplate
+
+export class SpritePromptTemplateError extends Error {
+  /** Stable reason for the admin API and the `sprite` tool to localize. */
+  constructor(
+    readonly code:
+      | 'too_long'
+      | 'unknown_variable'
+      | 'standalone_variable'
+      | 'duplicate_variable'
+      | 'conflicting_variable'
+      | 'missing_variable',
+    readonly variable: string,
+  ) {
+    super(`${code}:${variable}`)
+    this.name = 'SpritePromptTemplateError'
+  }
+}
+
+/**
+ * Validates a sprite's prompt template. An empty template means the default
+ * layout. Beyond the shared template rules, a custom layout must keep every
+ * mandatory section: a sprite that is not told who it is, how it works, or
+ * which language to answer in cannot do its job.
+ */
+export function validateSpritePromptTemplate(raw: string): string {
+  let validated: string
+  try {
+    validated = SPRITE_PROMPT_TOOLKIT.validate(raw)
+  } catch (err) {
+    const [code, variable] = String(err instanceof Error ? err.message : err).split(':', 2)
+    throw new SpritePromptTemplateError(code as SpritePromptTemplateError['code'], variable ?? '')
+  }
+  if (!validated) return ''
+  for (const variable of SPRITE_MANDATORY_PROMPT_VARIABLES) {
+    const whole = new RegExp(`^\\s*\\{\\{${variable}\\}\\}\\s*$`, 'm')
+    const body = new RegExp(`^\\s*\\{\\{${variable}_CONTENT\\}\\}\\s*$`, 'm')
+    if (!whole.test(validated) && !body.test(validated)) {
+      throw new SpritePromptTemplateError('missing_variable', variable)
+    }
+  }
+  return validated
+}
 
 export interface SpriteSystemPromptBuilderOptions {
   manifest: SpriteManifest
@@ -42,6 +124,8 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
   private readonly spriteOptions: SpriteSystemPromptBuilderOptions
   private readonly baseBuilder: SystemPromptBuilder
   private spriteCachedPrompt: string | null = null
+  private spriteCachedSections: Record<string, string> | null = null
+  private spriteCachedTemplate: string | null = null
 
   constructor(options: SpriteSystemPromptBuilderOptions) {
     super({
@@ -73,6 +157,8 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     super.refresh()
     this.baseBuilder.refresh()
     this.spriteCachedPrompt = null
+    this.spriteCachedSections = null
+    this.spriteCachedTemplate = null
   }
 
   /** Replaces the manifest source and drops the cached prompt, e.g. after an authorization change. */
@@ -81,65 +167,139 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
     this.refresh()
   }
 
+  /** The template in use: the sprite's own, or the default layout when it has none. */
+  override get activeTemplate(): string {
+    return this.spriteCachedTemplate ?? this.resolveTemplate()
+  }
+
+  /** The sprite's template as stored; `''` means the default layout. */
+  override get rawTemplate(): string {
+    return this.spriteOptions.manifest.prompt_template.trim()
+  }
+
+  /** Whether the sprite has a template of its own. */
+  get hasCustomTemplate(): boolean {
+    return this.rawTemplate !== ''
+  }
+
+  private resolveTemplate(): string {
+    return validateSpritePromptTemplate(this.rawTemplate) || DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE
+  }
+
   override build(): string {
     if (this.spriteCachedPrompt !== null) return this.spriteCachedPrompt
     const locale = this.spriteOptions.locale ?? currentLocale()
     return withLocale(locale, () => {
-      const manifest = this.spriteOptions.manifest
-      const hostName = this.spriteOptions.hostName?.trim() || tr('sprite.prompt.main_unnamed')
+      const template = this.resolveTemplate()
+      // A custom layout that leaves no room for the overlay still keeps it:
+      // the main line wrote it for this sprite, so it moves into the identity.
+      const overlayInTemplate = /\{\{OVERLAY(_CONTENT)?\}\}/.test(template)
+      const sections = this.buildSectionsUncached(overlayInTemplate)
+      const prompt = SPRITE_PROMPT_TOOLKIT.render(template, sections)
+      this.spriteCachedTemplate = template
+      this.spriteCachedSections = sections
+      this.spriteCachedPrompt = prompt
+      return prompt
+    })
+  }
 
-      const identityLines = [`[IDENTITY]`, tr('sprite.prompt.identity', { name: manifest.name })]
-      if (manifest.role.trim()) {
-        identityLines.push(tr('sprite.prompt.role', { role: manifest.role.trim() }))
+  /** Section values of the sprite's prompt, keyed by sprite variable. */
+  override buildSections(): Record<string, string> {
+    this.build()
+    return { ...(this.spriteCachedSections ?? {}) }
+  }
+
+  private buildSectionsUncached(overlayInTemplate: boolean): Record<string, string> {
+    const manifest = this.spriteOptions.manifest
+    const hostName = this.spriteOptions.hostName?.trim() || tr('sprite.prompt.main_unnamed')
+    const overlay = manifest.system_prompt_overlay.trim()
+
+    const identityLines = [`[IDENTITY]`, tr('sprite.prompt.identity', { name: manifest.name })]
+    if (manifest.name_meaning.trim()) {
+      identityLines.push(
+        tr('sprite.prompt.name_meaning', { meaning: manifest.name_meaning.trim() }),
+      )
+    }
+    if (manifest.role.trim()) {
+      identityLines.push(tr('sprite.prompt.role', { role: manifest.role.trim() }))
+    }
+    const personality = this.spriteOptions.identity.personality.trim()
+    if (personality) identityLines.push(personality)
+    if (overlay && !overlayInTemplate) identityLines.push(overlay)
+
+    const partnership = ['[PARTNERSHIP]', tr('sprite.prompt.partnership', { host: hostName })]
+
+    const guidelines = ['[GUIDELINES]', tr('sprite.prompt.guidelines')]
+    guidelines.push(
+      manifest.allow_tick
+        ? tr('sprite.prompt.tick_enabled', { host: hostName })
+        : tr('sprite.prompt.tick_disabled', { host: hostName }),
+    )
+
+    const authorization = ['[AUTHORIZATION]']
+    authorization.push(
+      manifest.workspace_path.trim()
+        ? tr('sprite.prompt.workspace', { path: this.spriteOptions.workspacePath })
+        : tr('sprite.prompt.workspace_inherited', { host: hostName }),
+    )
+    authorization.push(
+      manifest.authorized_participants.length > 0
+        ? tr('sprite.prompt.participants', {
+            participants: manifest.authorized_participants.join(', '),
+          })
+        : tr('sprite.prompt.participants_none', { host: hostName }),
+    )
+    authorization.push(
+      manifest.palaces.length > 0
+        ? tr('sprite.prompt.palaces', { palaces: manifest.palaces.join(', ') })
+        : tr('sprite.prompt.palaces_none'),
+    )
+
+    const thinkingPath = this.spriteOptions.thinkingPath
+    const thinkingText = existsSync(thinkingPath) ? readFileSync(thinkingPath, 'utf8').trim() : ''
+
+    const base = this.baseBuilder.buildSections()
+    return {
+      OVERLAY: overlay,
+      IDENTITY: identityLines.join('\n'),
+      PARTNERSHIP: partnership.join('\n'),
+      GUIDELINES: guidelines.join('\n'),
+      AUTHORIZATION: authorization.join('\n'),
+      THINKING: thinkingText ? `[THINKING]\n${thinkingText}` : '',
+      ENVIRONMENT: base['ENVIRONMENT'] ?? '',
+      LANGUAGE_POLICY: base['LANGUAGE_POLICY'] ?? '',
+      SKILLS: base['SKILLS'] ?? '',
+      PALACES: base['PALACES'] ?? '',
+    }
+  }
+
+  /**
+   * Per-section previews for the template editor, in template order, with
+   * `missing` marking a mandatory section a custom template left out (which
+   * `validateSpritePromptTemplate` rejects before a build ever gets here).
+   */
+  override sectionPreviews(): Array<{
+    name: string
+    variable: string
+    content_variable: string
+    full_text: string
+    content: string
+    available: boolean
+    lines: number
+  }> {
+    const sections = this.buildSections()
+    const values = SPRITE_PROMPT_TOOLKIT.buildVariableValues(sections)
+    return SPRITE_SYSTEM_PROMPT_VARIABLES.map((name) => {
+      const full = values[name] ?? ''
+      return {
+        name,
+        variable: name,
+        content_variable: `${name}_CONTENT`,
+        full_text: full,
+        content: values[`${name}_CONTENT`] ?? '',
+        available: Boolean(full),
+        lines: full ? full.split(/\r?\n/).length : 0,
       }
-      const personality = this.spriteOptions.identity.personality.trim()
-      if (personality) identityLines.push(personality)
-      if (manifest.system_prompt_overlay.trim()) {
-        identityLines.push(manifest.system_prompt_overlay.trim())
-      }
-
-      const partnership = ['[PARTNERSHIP]', tr('sprite.prompt.partnership', { host: hostName })]
-
-      const guidelines = ['[GUIDELINES]', tr('sprite.prompt.guidelines')]
-      guidelines.push(
-        manifest.allow_tick
-          ? tr('sprite.prompt.tick_enabled', { host: hostName })
-          : tr('sprite.prompt.tick_disabled', { host: hostName }),
-      )
-
-      const authorization = ['[AUTHORIZATION]']
-      authorization.push(
-        manifest.workspace_path.trim()
-          ? tr('sprite.prompt.workspace', { path: this.spriteOptions.workspacePath })
-          : tr('sprite.prompt.workspace_inherited', { host: hostName }),
-      )
-      authorization.push(
-        manifest.authorized_participants.length > 0
-          ? tr('sprite.prompt.participants', {
-              participants: manifest.authorized_participants.join(', '),
-            })
-          : tr('sprite.prompt.participants_none', { host: hostName }),
-      )
-      authorization.push(
-        manifest.palaces.length > 0
-          ? tr('sprite.prompt.palaces', { palaces: manifest.palaces.join(', ') })
-          : tr('sprite.prompt.palaces_none'),
-      )
-
-      const thinkingPath = this.spriteOptions.thinkingPath
-      const thinkingText = existsSync(thinkingPath) ? readFileSync(thinkingPath, 'utf8').trim() : ''
-
-      const sections = [
-        identityLines.join('\n'),
-        partnership.join('\n'),
-        guidelines.join('\n'),
-        authorization.join('\n'),
-      ]
-      if (thinkingText) sections.push(`[THINKING]\n${thinkingText}`)
-      const base = this.baseBuilder.build().trimEnd()
-      if (base) sections.push(base)
-      this.spriteCachedPrompt = `${sections.join('\n\n')}\n`
-      return this.spriteCachedPrompt
     })
   }
 }

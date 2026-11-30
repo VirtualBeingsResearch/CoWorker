@@ -21,8 +21,8 @@ flowchart TB
     main -->|"bubble_spawn (full / participant / fresh)"| bubble
     bubble -->|"bubble_done / communicate"| main
     main -->|"communicate (bubble:id)"| bubble
-    bubble -->|"bubble_promote"| sprite
-    main -->|"sprite_create / communicate"| sprite
+    bubble -->"sprite: promote" sprite
+    main -->"sprite: create / communicate" sprite
     sprite -->|"communicate (sprite:id)"| main
     sprite -->|"bubble_spawn"| sbubble
     sbubble -->|"结果回传所属精灵"| sprite
@@ -47,7 +47,7 @@ flowchart TB
 
 - **前缀缓存优先**：`context_mode='full'`（默认，`fresh_start=false`）的泡泡保持与主线逐字节一致的 `systemPrompt` 与工具定义，复用主线的 Prompt Prefix Cache，仅在运行时拦截禁调工具；`context_mode='fresh'` 或 `'participant'` 本身不复用主线前缀，直接通过 `ToolRegistry.scoped({ hideIntercepted: true })` 从工具定义中隐藏被拦截工具。
 - **默认作用域边界**：
-  - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及全部精灵变更工具（`bubble_promote`、`sprite_create`、`sprite_archive`、`sprite_unarchive`、`sprite_authorize`）；
+  - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及 `sprite` 工具（精灵的创建、升格、修改、归档、唤醒与授权）；
   - `communicate` 在泡泡内按作用域执行而不是拦截：只能联系所属运行时（`main`、`sprite:<id>`，嵌套泡泡为 `bubble:<父泡泡>`）与自己派生的子泡泡（`bubble:<id>`），已绑定 `participant_id` 时还可回复该对象（及可选 `conversation_id`）；未绑定时拦截 `call_client_tool`，已绑定时将其锁定到该对象，并在 `prepareBatch` 阶段过滤被拒调用；
   - 泡泡结束（`done`、`timeout`、`error`、`cancelled`、`promoted`）时自动调用 `BrowserSessionStore.closeByOwner(bubble.id)` 关闭该泡泡打开的浏览器会话，不影响主线与其他泡泡。
 - **统一内部地址**：主线、精灵、泡泡共用 `communicate` 一套地址：`main`（主线）、`sprite:<id>`（精灵）、`bubble:<id>`（所属运行时内的泡泡，兼容裸 `bbl_…`）。主线给泡泡发消息即 `communicate(participant_id='bubble:<id>', ...)`，消息作为指示被泡泡 pin 住（见 2.2）；泡泡的汇报与合并消息以 `bubble:<id>` 为 `participant_id` 到达，主线照抄即可回复。`bubble_check` 省略 `bubble_id` 时列出活跃泡泡及其地址。
@@ -78,9 +78,9 @@ stateDiagram-v2
     timeout --> running : resume
     error --> running : resume
     interrupted --> running : resume
-    done --> promoted : bubble_promote
-    running --> promoted : bubble_promote
-    waiting --> promoted : bubble_promote
+    done --> promoted : sprite(promote)
+    running --> promoted : sprite(promote)
+    waiting --> promoted : sprite(promote)
 ```
 
 - **版本化快照**：普通泡泡在创建、每轮结束、进入 `waiting`、续跑与终态时原子写入 `<logsDir>/bubbles/state/<id>.state.json`（默认保留最近 200 个终态快照），按 ID 查询时支持从磁盘水合。潜意识泡泡不写续跑快照。
@@ -122,21 +122,24 @@ stateDiagram-v2
 
 ### 3.1 诞生路径与权力边界
 
-- **泡泡升格**（`bubble_promote` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆，合并宫殿并可选继承其独立工作区与绑定参与者；原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
-- **直接创建**（`sprite_create` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
-- **权力边界**：仅主线与人类照看者有权创建、升格、归档、唤醒或授权精灵；精灵工具表过滤 `restart_self` 与全部精灵变更工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
+- **泡泡升格**（`sprite(action='promote')` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆，合并宫殿并可选继承其独立工作区与绑定参与者；原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
+- **直接创建**（`sprite(action='create')` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
+- **权力边界**：仅主线与人类照看者有权创建、升格、修改、归档、唤醒或授权精灵；精灵的工具表过滤 `restart_self` 与 `sprite` 工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
+- **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` 都是同一个工具的 `action`，描述里讲清各自适用场景；泡泡与精灵的工具表里保留它只是为了与主线的提示词前缀一致，调用会被拦截。
+- **命名规则**：显示名像给真实生命取名一样对待——不与现有精灵重名（忽略大小写与空白），不与主线自己的名字相同，不能是地址或保留字（`main`、`*:control`、`sprite:*`、`bubble:*`、`admin:direct`），最长 32 个字符；可附 `name_meaning` 记下名字的寓意，写进精灵的身份认知。主线与精灵的沟通一律走 `communicate`，地址为 `sprite:<id>`。
 
 ### 3.2 状态机、事件驱动与分层提示词
 
 - **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。
 - **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已授权外部消息或精灵自己的闹钟唤醒；潜意识默认仅启用压缩前 `summarize`。
-- **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、Skills/Palaces 注册表）与精灵专属层（名字、职责、`system_prompt_overlay`、搭档关系说明、独立 `thinking.md` 与授权范围），默认不注入主动 `<tick>` 生存本能。
+- **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、Skills/Palaces 注册表）与精灵专属层（名字与寓意、职责、性格、`system_prompt_overlay`、搭档关系说明、独立 `thinking.md` 与授权范围），默认不注入主动 `<tick>` 生存本能。
+- **提示词模板**：每个精灵可以有自己的模板（清单字段 `prompt_template`，空串为默认布局）。模板每行一个 `{{变量}}`，变量取 `OVERLAY`、`IDENTITY`、`PARTNERSHIP`、`GUIDELINES`、`AUTHORIZATION`、`THINKING`、`ENVIRONMENT`、`LANGUAGE_POLICY`、`SKILLS`、`PALACES`（也可用 `{{变量_CONTENT}}` 只取正文），规则与主线模板相同：变量单独占一行、只出现一次；此外必须包含 `IDENTITY`、`GUIDELINES`、`LANGUAGE_POLICY`。默认布局把 `OVERLAY`（主线为它写的专属定位）放在最前面；自定义模板若没有给 `OVERLAY` 留位置，这段文字并入身份段而不是丢失。模板可经 `sprite(action='update', prompt_template=...)`、`PATCH /api/admin/sprites/:id` 或 `PUT /api/admin/sprites/:id/system-prompt` 修改，从精灵的下一轮开始生效。
 
 ### 3.3 独立持久化目录与长期记忆分域
 
 ```text
 data/sprites/<sprite_id>/
-├── manifest.json              # 版本化元数据（身份、状态、模型、宫殿、工作区、授权白名单、来源泡泡）
+├── manifest.json              # 版本化元数据（v2：身份与名字寓意、状态、模型、宫殿、工作区、授权白名单、提示词模板、来源泡泡）
 ├── identity/                  # 精灵专属身份文件
 ├── thinking.md                # 精灵独立维护的思维框架
 ├── short_term_snapshot.json   # 独立短期记忆、pinned items 与多分辨率记忆树
@@ -158,7 +161,7 @@ data/sprites/<sprite_id>/
 - **外部 IM 默认幕后 + 授权署名**：
   - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；
   - 未在 `authorized_participants` 白名单中的外部对象一律拒绝（引导精灵联系 `main` 转达）；
-  - 经 `sprite_authorize` 或管理端授权后对外发声时，强制附加本地化精灵署名头，并在信道支持 `extra` 时写入 `{ sprite: { id, name, role } }` 结构化 provenance，绝不冒充主线。
+  - 经 `sprite(action='authorize')` 或管理端授权后对外发声时，强制附加本地化精灵署名头，并在信道支持 `extra` 时写入 `{ sprite: { id, name, role } }` 结构化 provenance，绝不冒充主线。
 
 ### 3.5 同进程承载与管理界面
 

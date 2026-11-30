@@ -177,6 +177,11 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites` | 直接创建精灵 |
 | `POST /api/admin/bubbles/:bubble_id/promote` | 从管理端把指定泡泡升格为精灵 |
 | `GET /api/admin/sprites/:sprite_id` | 单个精灵的完整详情 |
+| `PATCH /api/admin/sprites/:sprite_id` | 修改名字、名字寓意、职责、`system_prompt_overlay`、`prompt_template`（`prompt_template` 传空串回到默认布局） |
+| `GET /api/admin/sprites/:sprite_id/system-prompt` | 精灵的提示词模板、渲染结果与分段预览（含 `variables`、`mandatory_variables`、`custom`） |
+| `PUT /api/admin/sprites/:sprite_id/system-prompt` | 以 `{ "template": "..." }` 替换提示词模板，空串为默认布局 |
+| `GET /api/admin/sprites/:sprite_id/identity` | 名字、寓意、职责、性格与现居地 |
+| `PUT /api/admin/sprites/:sprite_id/identity` | 修改上述身份字段；性格立即进入提示词 |
 | `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
@@ -184,7 +189,9 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites/:sprite_id/messages` | 发送本机直聊消息 |
 | `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
 
-列表项和创建、归档、唤醒、授权响应使用同一 `sprite` 结构：
+列表项和创建、修改、归档、唤醒、授权响应使用同一 `sprite` 结构：
+
+被拒绝的创建或修改（名字与现有精灵或主线重名、名字是地址或保留字、提示词模板缺少必含变量等）返回 `detail` 之外还带稳定的 `code`（如 `sprite.name_taken`、`sprite.name_is_host`、`sprite.name_reserved`、`sprite.prompt_template_invalid`）与 `params`，便于客户端按界面语言自行本地化；重名与同名主线返回 `409`，其余 `400`。
 
 ```json
 {

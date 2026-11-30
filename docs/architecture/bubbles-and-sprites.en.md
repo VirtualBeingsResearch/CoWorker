@@ -21,8 +21,8 @@ flowchart TB
     main -->|"bubble_spawn (full / participant / fresh)"| bubble
     bubble -->|"bubble_done / communicate"| main
     main -->|"communicate (bubble:id)"| bubble
-    bubble -->|"bubble_promote"| sprite
-    main -->|"sprite_create / communicate"| sprite
+    bubble -->"sprite: promote" sprite
+    main -->"sprite: create / communicate" sprite
     sprite -->|"communicate (sprite:id)"| main
     sprite -->|"bubble_spawn"| sbubble
     sbubble -->|"Merges back to owning Sprite"| sprite
@@ -47,7 +47,7 @@ flowchart TB
 
 - **Prompt prefix cache preservation**: A Bubble launched in `context_mode='full'` (the default, `fresh_start=false`) keeps the main thread's exact `systemPrompt` and tool definitions byte-identical so its first request reuses the parent's KV prompt prefix cache, blocking disallowed tools at runtime. Bubbles launched in `fresh` or `participant` mode have no main-line prefix to reuse and hide intercepted tools from their schemas via `ToolRegistry.scoped({ hideIntercepted: true })`.
 - **Default scope boundaries**:
-  - Plain Bubbles intercept `set_alarm`, `cancel_alarm`, `persona`, and all mutating Sprite tools (`bubble_promote`, `sprite_create`, `sprite_archive`, `sprite_unarchive`, `sprite_authorize`).
+  - Plain Bubbles intercept `set_alarm`, `cancel_alarm`, `persona`, and the `sprite` tool (creating, promoting, changing, archiving, waking, and authorizing Sprites).
   - Inside a Bubble `communicate` is scoped, not intercepted: it reaches only the owning runtime (`main`, `sprite:<id>`, or `bubble:<parent>` for a nested Bubble) and Bubbles the Bubble spawned itself (`bubble:<id>`); a Bubble bound to a `participant_id` may also reply to that participant (and optional `conversation_id`). Unbound Bubbles intercept `call_client_tool`; bound Bubbles pin it to the participant and filter refused calls during `prepareBatch`.
   - When a Bubble ends (`done`, `timeout`, `error`, `cancelled`, or `promoted`), `BrowserSessionStore.closeByOwner(bubble.id)` automatically closes browser sessions opened by that Bubble without disturbing the main thread or sibling Bubbles.
 - **One internal address scheme**: the main line, Sprites, and Bubbles share one set of `communicate` addresses: `main` (the main line), `sprite:<id>` (a Sprite), and `bubble:<id>` (a Bubble inside the runtime that owns it; a bare `bbl_...` id is accepted too). The main line messages a Bubble with `communicate(participant_id='bubble:<id>', ...)`; the message is an instruction the Bubble pins (see 2.2). A Bubble's reports and merge messages arrive with `bubble:<id>` as the `participant_id`, which the recipient copies to answer. `bubble_check` without a `bubble_id` lists the active Bubbles with their addresses.
@@ -78,9 +78,9 @@ stateDiagram-v2
     timeout --> running : resume
     error --> running : resume
     interrupted --> running : resume
-    done --> promoted : bubble_promote
-    running --> promoted : bubble_promote
-    waiting --> promoted : bubble_promote
+    done --> promoted : sprite(promote)
+    running --> promoted : sprite(promote)
+    waiting --> promoted : sprite(promote)
 ```
 
 - **Versioned snapshots**: Plain Bubbles atomically persist `<logsDir>/bubbles/state/<id>.state.json` on creation, after each cycle, on entering `waiting`, on `resume`, and at terminal transitions (retaining the newest 200 terminal snapshots by default) and hydrate on demand by ID. Silent subconscious Bubbles do not write resume snapshots.
@@ -122,21 +122,24 @@ stateDiagram-v2
 
 ### 3.1 Creation Paths and Authority Boundaries
 
-- **Promote a Bubble** (`bubble_promote` or `POST /api/admin/bubbles/:bubble_id/promote`): promotes a plain Bubble in `running`, `waiting`, `done`, `timeout`, `error`, or `interrupted` state into a persistent Sprite, seeding initial short-term memory from the Bubble's context and results, merging palaces, and optionally transferring its isolated workspace and bound participant. The source Bubble becomes `promoted` with `promoted_sprite_id` (preserving its worktree and refusing later `resume`). Subconscious and `cancelled` Bubbles cannot be promoted.
-- **Direct creation** (`sprite_create` or `POST /api/admin/sprites`): creates a Sprite directly without a trial Bubble.
-- **Authority boundary**: Only the main line and human caretaker may create, promote, archive, unarchive, or authorize Sprites. Sprites strip `restart_self` and all mutating Sprite tools so they cannot self-replicate; active Sprites are capped by `AGENT__MAX_ACTIVE_SPRITES` (default `5`).
+- **Promote a Bubble** (`sprite(action='promote')` or `POST /api/admin/bubbles/:bubble_id/promote`): promotes a plain Bubble in `running`, `waiting`, `done`, `timeout`, `error`, or `interrupted` state into a persistent Sprite, seeding initial short-term memory from the Bubble's context and results, merging palaces, and optionally transferring its isolated workspace and bound participant. The source Bubble becomes `promoted` with `promoted_sprite_id` (preserving its worktree and refusing later `resume`). Subconscious and `cancelled` Bubbles cannot be promoted.
+- **Direct creation** (`sprite(action='create')` or `POST /api/admin/sprites`): creates a Sprite directly without a trial Bubble.
+- **Authority boundary**: Only the main line and human caretakers may create, promote, change, archive, unarchive, or authorize Sprites. Sprite tool tables strip `restart_self` and the `sprite` tool so they cannot self-replicate; active Sprites are capped by `AGENT__MAX_ACTIVE_SPRITES` (default `5`).
+- **One `sprite` tool**: `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` are actions of the same tool, whose description says when each applies. Bubble and Sprite tool tables keep it only so their prompt prefix matches the main line's; the call is intercepted.
+- **Naming rules**: A display name is treated the way a name for a living being deserves. It never repeats an existing Sprite's name (ignoring case and whitespace), never equals the main line's own name, and is never an address or reserved word (`main`, `*:control`, `sprite:*`, `bubble:*`, `admin:direct`); it is at most 32 characters. An optional `name_meaning` records what the name means and is told to the Sprite as part of its identity. The main line talks to a Sprite only through `communicate` at `sprite:<id>`.
 
 ### 3.2 Lifecycle, Event-Driven Anti-Idle Design, and Layered Prompts
 
 - **State machine**: `active` ↔ `sleeping` (idle, zero model calls) ↔ `archived` (loop stopped, sprite Bubbles cancelled, snapshot saved, runtime unloaded from memory; re-activatable via `unarchive`).
 - **Anti-idle defaults**: Sprites start with `allow_tick=false` and `passiveMode=true`. They do not receive main-line `<tick>` heartbeats and wake only on messages from the main line, peer Sprites, local caretaker chat, authorized external participants, or their own alarms. Subconscious work defaults to pre-compression `summarize` only.
-- **Layered system prompt**: `SpriteSystemPromptBuilder` composes the shared protocol base (tool contract, `LANGUAGE_POLICY`, environment, Skills/Palaces registry) with a Sprite-specific layer (name, role, `system_prompt_overlay`, partnership framing, independent `thinking.md`, and authorization summary) without injecting proactive `<tick>` survival instincts by default.
+- **Layered system prompt**: `SpriteSystemPromptBuilder` composes the shared protocol base (tool contract, `LANGUAGE_POLICY`, environment, Skills/Palaces registry) with a Sprite-specific layer (name and what it means, role, temperament, `system_prompt_overlay`, partnership framing, independent `thinking.md`, and authorization summary) without injecting proactive `<tick>` survival instincts by default.
+- **Prompt template**: Every Sprite may carry its own template (manifest field `prompt_template`; empty means the default layout). A template lists one `{{VARIABLE}}` per line, from `OVERLAY`, `IDENTITY`, `PARTNERSHIP`, `GUIDELINES`, `AUTHORIZATION`, `THINKING`, `ENVIRONMENT`, `LANGUAGE_POLICY`, `SKILLS`, `PALACES` (a `{{VARIABLE_CONTENT}}` form takes only the body), under the main line's rules: each variable stands alone on its line and appears once; in addition `IDENTITY`, `GUIDELINES`, and `LANGUAGE_POLICY` are required. The default layout opens with `OVERLAY`, the positioning the main line wrote for the Sprite; a custom template that leaves no room for `OVERLAY` folds that text into the identity instead of dropping it. Change it with `sprite(action='update', prompt_template=...)`, `PATCH /api/admin/sprites/:id`, or `PUT /api/admin/sprites/:id/system-prompt`; it applies from the Sprite's next turn on.
 
 ### 3.3 Isolated Directory Layout and Namespaced Long-Term Memory
 
 ```text
 data/sprites/<sprite_id>/
-├── manifest.json              # Versioned metadata (identity, status, model, palaces, workspace, allow-list, source bubble)
+├── manifest.json              # Versioned metadata (v2: identity and name meaning, status, model, palaces, workspace, allow-list, prompt template, source bubble)
 ├── identity/                  # Sprite-specific identity files
 ├── thinking.md                # Sprite-maintained living reasoning framework
 ├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
