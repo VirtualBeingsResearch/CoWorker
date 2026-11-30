@@ -735,6 +735,8 @@ export class SpriteManager {
         browserSessions: this.options.browserSessions ?? null,
         imageMaxDimension: this.options.imageMaxDimension,
         codeHardTimeoutMs: this.options.codeHardTimeoutMs,
+        // A sprite's bubbles report to the sprite, not to the main line.
+        ownerAddress: spriteParticipantId(manifest.id),
       }),
     ]
   }

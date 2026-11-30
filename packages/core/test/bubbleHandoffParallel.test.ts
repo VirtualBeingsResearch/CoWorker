@@ -930,7 +930,7 @@ describe('bubble_inspect pagination and drilling', () => {
   it('is intercepted by subconscious modes alongside the other bubble read tools', () => {
     const intercepts = subconsciousExtraIntercepts()
     expect(intercepts['bubble_inspect']).toBe(intercepts['bubble_check'])
-    expect(intercepts['bubble_inspect']).toBe(intercepts['bubble_list'])
+    expect(intercepts['bubble_control']).toBe(intercepts['bubble_check'])
   })
 
   it('renders the trace labels in both locales', async () => {

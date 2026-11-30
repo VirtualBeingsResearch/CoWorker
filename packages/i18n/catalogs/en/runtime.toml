@@ -8,6 +8,7 @@ telegram = "Telegram"
 coworker_desktop = "desktop"
 bubble = "bubble"
 sprite = "Sprite"
+main = "the main line"
 admin_direct = "local direct chat"
 codex = "Codex"
 openai = "OpenAI-compatible HTTP"
@@ -411,15 +412,14 @@ intercept_sleep = "A bubble is a goal-directed thread with a limited cycle budge
 intercept_restart = "This tool restarts the parent thread and is unavailable inside a bubble. Focus on the bubble goal."
 intercept_clear = "This tool compresses the parent thread's short-term memory and is unavailable inside a bubble."
 intercept_compress = "This tool compresses the parent thread's memory and is unavailable inside a bubble."
-intercept_communicate = "This bubble is not bound to a participant and cannot communicate externally. Ask the parent thread for help with bubble_send(target='main', message=...)."
-intercept_set_alarm = "Alarms belong to the main thread's timeline and cannot be set inside a bubble. Report anything that needs scheduled follow-up through bubble_done or bubble_send."
+intercept_set_alarm = "Alarms belong to the main thread's timeline and cannot be set inside a bubble. Report anything that needs scheduled follow-up through bubble_done or communicate."
 intercept_cancel_alarm = "Alarms belong to the main thread's timeline and cannot be cancelled inside a bubble."
 intercept_persona = "Person records are maintained by the main thread and cannot be read or changed inside a bubble."
 intercept_bubble_cancel = "A bubble does not manage other bubbles; focus on its own goal and tell the main thread if another one must stop."
 intercept_bubble_spawn = "A bubble cannot spawn another bubble yet. Finish the goal in this thread and describe any further split-up work in the conclusion for the main thread."
 intercept_bubble_wait = "A bubble does not orchestrate sibling bubbles; complete its own goal and let the parent wait for the results."
 intercept_bubble_control = "A bubble cannot change another bubble's budget; only the main line adjusts the time and cycles of a running bubble."
-intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the main thread to handle client capabilities with bubble_send(target='main', message=...)."
+intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the owning runtime to handle client capabilities with communicate(participant_id='main', message=...)."
 intercept_bubble_promote = "A bubble cannot promote itself into a sprite; only the main line or a human caretaker may create, promote, archive, or authorize sprites."
 intercept_sprite_create = "A bubble cannot create a sprite; only the main line or a human caretaker may create, promote, archive, or authorize sprites."
 intercept_sprite_list = "A bubble does not need the sprite roster; only the main line or a human caretaker manages sprites."
@@ -442,21 +442,21 @@ bound = '''- This bubble is bound to an external participant. New messages from 
 '''
 handoff_transparency = '''- The system announces takeover only before the first inbound message or direct reply. It sends the matching completion notice only after a takeover notice was delivered. Direct replies are labeled automatically; do not repeat these notices.
 '''
-unbound = '''- This bubble is not bound to an external participant and cannot contact users through a communication channel. Send anything that must be surfaced through bubble_send(target='main').
+unbound = '''- This bubble is not bound to an external participant and cannot contact users through a communication channel. Anything that must reach a user goes through the runtime that owns the bubble.
 '''
 identity = '''[BUBBLE MODE]
 You are in an independent parallel thought thread (a bubble), with id {{id}} and goal: {{goal}}.
 You may execute at most {{max_cycles}} cycles. When finished, call bubble_done(result='...') to submit your conclusion.
 
 IMPORTANT MODEL
-- The parent thread cannot see this bubble's reasoning, tool calls, or intermediate conclusions.
-- The parent can see only the result submitted through bubble_done and messages sent explicitly through bubble_send.
-- Therefore result must be complete and self-contained, including critical data, a concise derivation, and the final conclusion. Never assume the parent knows what you did.
+- The runtime that owns this bubble cannot see its reasoning, tool calls, or intermediate conclusions.
+- It can see only the result submitted through bubble_done and messages sent explicitly through communicate.
+- Therefore result must be complete and self-contained, including critical data, a concise derivation, and the final conclusion. Never assume the other side knows what you did.
 
 COMMUNICATION
-- Use bubble_send(target='main', message=...) for progress or coordination with the parent.
-- Use bubble_send(target='bbl_xxxx', message=...) to communicate with another bubble.
-- Use bubble_done(result='...', checkpoint=True) to send an intermediate conclusion and continue. The parent may reply through bubble_send, which is injected next cycle.
+- Your owner address is {{owner}}: report progress or anything that needs coordination with communicate(participant_id='{{owner}}', message=...).
+- Talk to a bubble you spawned yourself with communicate(participant_id='bubble:<child id>', message=...). No other bubble is reachable.
+- Use bubble_done(result='...', checkpoint=True) to send an intermediate conclusion and continue. The owner may reply through communicate, which is injected next cycle.
   Use bubble_done(result='...') to submit the final conclusion and stop.
 
 CAUTIONS
@@ -478,20 +478,18 @@ tool_result_folded = '''[tool output folded] The {{tool}} call returned {{chars}
 
 To read more, call read_file(path='{{path}}', offset=..., limit=...) in pages instead of reading the whole file at once.'''
 burst_warning = '''[system warning] This bubble is about to end.
-Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the parent automatically; do not duplicate it with bubble_send.
-Only call bubble_send(target='main', message=...) first for a separate matter that the parent must handle immediately and that does not belong in the conclusion.
+Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the owner automatically; do not duplicate it with communicate.
+Only use communicate to the owner address first for a separate matter that must be handled immediately and that does not belong in the conclusion.
 If bubble_done is not called this cycle, the system will summarize the thought process automatically and may lose critical details.'''
 wall_clock_warning_soon = "[system warning] About {{seconds}} seconds of the time budget are left, roughly two more cycles. Start wrapping up: open no new exploration and prepare your conclusion."
 wall_clock_warning_last = "[system warning] Only the last cycle of the time budget is left (about {{seconds}} seconds). Call bubble_done(result=...) now with your best result; once the time is gone, only an automatic summary remains."
 checkpoint_message = '''[bubble checkpoint] id={{id}} | checkpoint {{count}}
 Interim conclusion: {{result}}
-The bubble is still running. Send feedback with bubble_send('{{id}}', ...).'''
-checkpoint_extended = "Checkpoint {{count}} was sent to the parent; the budget was extended by {{extension}} cycles. Continue."
-checkpoint_sent = "Checkpoint {{count}} was sent to the parent. Continue."
+The bubble is still running. Send feedback with communicate(participant_id='bubble:{{id}}', ...).'''
+checkpoint_extended = "Checkpoint {{count}} was sent to the owner; the budget was extended by {{extension}} cycles. Continue."
+checkpoint_sent = "Checkpoint {{count}} was sent to the owner. Continue."
 completed = "Bubble {{id}} is complete and its conclusion was recorded."
-sent_main = "Message sent to the main thread."
-target_missing = "Target bubble '{{target}}' was not found or has completed."
-target_terminal = "Target bubble '{{target}}' has terminated and cannot receive messages."
+sent_main = "Message delivered to {{owner}}."
 sent_bubble = "Message sent to bubble {{target}}."
 summary_hint = "Bubble goal: {{goal}}"
 summary_failed = "(automatic summary failed: {{error}})"
@@ -572,6 +570,14 @@ interrupted_notice_item = "- {{id}} | goal: {{goal}} | cycles: {{cycles}}/{{max_
 interrupted_notice_hint = "  resume: bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores the full context and continues."
 interrupted_unbound = "unbound"
 
+[bubble.messaging]
+delivered_to_bubble = "Instruction delivered to {{target}}; it is injected on the bubble's next cycle, and a waiting bubble wakes up at once."
+bubble_terminal = "{{target}} has already ended ({{status}}) and cannot take instructions. {{hint}}"
+hint_promoted = "It was promoted to a sprite; use communicate(participant_id=\"{{sprite}}\", message=...) instead."
+hint_cancelled = "It was cancelled; start a new bubble with bubble_spawn to redo the work."
+hint_resume = "bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores its snapshot and continues."
+no_bubble_store = "{{target}} is a bubble address, but this runtime has no bubble store to deliver to."
+
 [handoff]
 reply_prefix = "🫧 Bubble: "
 start = "🫧 This conversation has been handed to a bubble (ID: {{id}}). It will reply directly; the main thread will resume control when it finishes."
@@ -580,7 +586,7 @@ end = "🫧 Bubble handling has ended (ID: {{id}}). The main thread will handle 
 
 [subconscious]
 intercept_switch_model = "The subconscious uses an independent brain, so switching the model here has no effect. Focus on the current reflection task."
-intercept_communicate = "The subconscious cannot contact users directly. Send anything the main thread should know with bubble_send(target='main')."
+intercept_communicate = "The subconscious cannot contact users or the main line directly. Put anything the main line should know into the bubble_done conclusion."
 intercept_connections = "The subconscious does not operate external connections directly."
 intercept_set_alarm = "The subconscious must not set alarms on the main thread's timeline."
 intercept_cancel_alarm = "The subconscious must not cancel main-thread alarms."

@@ -19,7 +19,8 @@ flowchart TB
     palace["Memory Palace (Domain Package)"]
 
     main -->|"bubble_spawn (full / participant / fresh)"| bubble
-    bubble -->|"bubble_done / bubble_send"| main
+    bubble -->|"bubble_done / communicate"| main
+    main -->|"communicate (bubble:id)"| bubble
     bubble -->|"bubble_promote"| sprite
     main -->|"sprite_create / communicate"| sprite
     sprite -->|"communicate (sprite:id)"| main
@@ -35,7 +36,7 @@ flowchart TB
 | **Identity & prompt** | Core identity with proactive survival instinct and `<tick>` | Inherits parent identity and prompt (`full` mode preserves prefix cache) | Shared protocol base + independent name, role, prompt overlay, and `thinking.md` |
 | **Persistence** | Permanent (`data/`) | Snapshot-persisted (`bubbles/state/`), resumable across restarts, bounded by task completion | Fully persistent (`data/sprites/<id>/`) with own memory tree, tasks, alarms, direct chat, and logs |
 | **Autonomy** | Proactive (receives `<tick>` and full subconscious suite) | Goal-driven within cycle/time/token budgets | Event- and alarm-driven by default; `sleep` uses zero model calls; no `<tick>` |
-| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed |
+| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only; reports inward through `communicate` | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed |
 | **Child spawning** | Spawns Bubbles; promotes/creates Sprites | Bounded nested Bubbles (`depth <= 2`); cannot create Sprites | Spawns its own Bubbles; cannot create second-tier Sprites |
 
 ---
@@ -47,8 +48,9 @@ flowchart TB
 - **Prompt prefix cache preservation**: A Bubble launched in `context_mode='full'` (the default, `fresh_start=false`) keeps the main thread's exact `systemPrompt` and tool definitions byte-identical so its first request reuses the parent's KV prompt prefix cache, blocking disallowed tools at runtime. Bubbles launched in `fresh` or `participant` mode have no main-line prefix to reuse and hide intercepted tools from their schemas via `ToolRegistry.scoped({ hideIntercepted: true })`.
 - **Default scope boundaries**:
   - Plain Bubbles intercept `set_alarm`, `cancel_alarm`, `persona`, and all mutating Sprite tools (`bubble_promote`, `sprite_create`, `sprite_archive`, `sprite_unarchive`, `sprite_authorize`).
-  - Unbound Bubbles intercept `communicate` and `call_client_tool`; bound Bubbles pin both to their bound `participant_id` (and optional `conversation_id`) and filter refused calls during `prepareBatch`.
+  - Inside a Bubble `communicate` is scoped, not intercepted: it reaches only the owning runtime (`main`, `sprite:<id>`, or `bubble:<parent>` for a nested Bubble) and Bubbles the Bubble spawned itself (`bubble:<id>`); a Bubble bound to a `participant_id` may also reply to that participant (and optional `conversation_id`). Unbound Bubbles intercept `call_client_tool`; bound Bubbles pin it to the participant and filter refused calls during `prepareBatch`.
   - When a Bubble ends (`done`, `timeout`, `error`, `cancelled`, or `promoted`), `BrowserSessionStore.closeByOwner(bubble.id)` automatically closes browser sessions opened by that Bubble without disturbing the main thread or sibling Bubbles.
+- **One internal address scheme**: the main line, Sprites, and Bubbles share one set of `communicate` addresses: `main` (the main line), `sprite:<id>` (a Sprite), and `bubble:<id>` (a Bubble inside the runtime that owns it; a bare `bbl_...` id is accepted too). The main line messages a Bubble with `communicate(participant_id='bubble:<id>', ...)`; the message is an instruction the Bubble pins (see 2.2). A Bubble's reports and merge messages arrive with `bubble:<id>` as the `participant_id`, which the recipient copies to answer. `bubble_check` without a `bubble_id` lists the active Bubbles with their addresses.
 - **Per-Bubble usage and activity**: Each Bubble tracks cumulative `token_usage` (`input_tokens`, `output_tokens`, `cached_tokens`, `reasoning_tokens`), live `activity`, and preserved terminal `last_activity`, surfaced in `bubble_check`, merge messages, log `__meta__`, v3 `bubble_index.json` (with in-place migration from v2), and `/api/admin/bubbles`.
 
 ### 2.2 Internal Context Auto-Compression and Tool Output Folding
@@ -57,7 +59,7 @@ flowchart TB
 - **No premature first-turn compression**: A `full`-mode Bubble never compresses before its first model call. Once observed input tokens cross the budget after a turn's tool execution, the Bubble compresses internally, maintains its own memory-tree spine, and logs `memory_compression` to its own log without notifying the main line's subconscious or altering main-line short-term memory.
 - **Anchored identity**: The initial identity message carries a system-managed `bubble_identity` pin so it is automatically reinjected if compression pushes the original message into the tree. When a checkpoint or a structured self-correction raises the cycle budget, the pin and the identity message in context are updated to the current budget. Failed summary calls leave memory intact and back off.
 - **Anchored instructions**: Instructions and resume directions sent by the owning runtime (the main line, a parent Bubble, or the hosting Sprite) are collected into a system-managed `bubble_instructions` pin (at most 20 entries and 8,000 characters; the oldest are dropped first), persisted with the snapshot, and reinjected after a compression or a resume. Sibling messages and external participant messages are not pinned.
-- **Oversized tool output folding**: Plain-text tool outputs exceeding the inline threshold (default 16,000 characters) are written atomically to `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt` and replaced by a localized head preview with the file path for on-demand `read_file` paging. `read_file`, `bubble_done`, `bubble_send`, `bubble_wait`, `bubble_wait_input`, and `bubble_inspect` are never folded.
+- **Oversized tool output folding**: Plain-text tool outputs exceeding the inline threshold (default 16,000 characters) are written atomically to `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt` and replaced by a localized head preview with the file path for on-demand `read_file` paging. `read_file`, `bubble_done`, `bubble_wait`, `bubble_wait_input`, `bubble_inspect`, and `bubble_control` are never folded.
 
 ### 2.3 Lifecycle, Persisted Snapshots, and Natural Restart Recovery
 
@@ -90,7 +92,7 @@ stateDiagram-v2
 - **Synchronous wait and fan-in**:
   - `bubble_wait(bubble_ids, mode='all' | 'any', timeout_seconds)` waits event-driven for a group of Bubbles, reporting still-running IDs and progress on timeout.
   - `bubble_spawn(..., wait=true, wait_timeout_seconds?)` waits synchronously for a single newly created or resumed Bubble.
-- **Zero-cycle `waiting` state**: Inside a Bubble, `bubble_wait_input(reason?, timeout_seconds?)` parks without spending a cycle; every inbound route delivers through `enqueueInbox()` for immediate wakeup on bound-participant messages, `bubble_send`, or wait timeout.
+- **Zero-cycle `waiting` state**: Inside a Bubble, `bubble_wait_input(reason?, timeout_seconds?)` parks without spending a cycle; every inbound route delivers through `enqueueInbox()` for immediate wakeup on bound-participant messages, instructions the owner sends through `communicate`, or wait timeout.
 - **Multi-dimensional budgets and partial error rescue**:
   - `timeout_seconds`: wall-clock hard limit that aborts in-flight calls and runs `autoSummarize()` on an independent short-timeout signal (`status='timeout'`, distinct from manual `cancelled`). Before it expires the Bubble is reminded twice, planned on its average cycle duration (its own history, then the model's statistics in the bubble scope, then 60 seconds): once when about two cycles are left, to start wrapping up, and once when only one is left, to call `bubble_done` now. A `bubble_wait_input` wait never consumes those last two cycles, and the wall clock is frozen while an admin pause parks the Bubble. The main line can reset the time budget (`0` removes it) and the cycle limit of a running Bubble with `bubble_control(bubble_id, timeout_seconds?, max_cycles?)`; after an extension both reminders are planned again;
   - `thinking_effort`: fine-grained effort level forwarded to `cloneForBubble` and persisted in snapshots;
@@ -102,7 +104,7 @@ stateDiagram-v2
 - **Selective context assembly**: `bubble_spawn(context_mode=...)` supports `full` (default), `participant` (messages relevant to the bound participant/conversation with repaired tool chains), and `fresh` (pinned items only), intentionally omitting ambiguous turn-truncating `recent` slices. `context_files` attaches workspace-confined files at the end of the Bubble context.
 - **Structured handoff**: `bubble_done(artifacts=[...])` records output paths, kinds, and descriptions; `bubble_spawn(output_schema=...)` enforces a JSON Schema contract with one detailed self-correction turn before ending as `error` on a second failure while preserving the raw result.
 - **Paginated drill-down**: `bubble_inspect(bubble_id, offset?, limit?)` pages through the full Bubble interaction log (falling back to live in-memory messages), going beyond the 500-character preview of `bubble_check`.
-- **Same-turn read-only concurrency**: Contiguous `concurrencySafe: true` tool calls (`read_file`, `list_directory`, `find_files`, `grep_files`, `search_web`, `fetch_url`, `query_memory`, `get_skill`, `bubble_inspect`, `bubble_check`, `bubble_list`) execute concurrently inside one turn while writes and Bubble-control tools remain serial barriers and results are recorded strictly in original call order.
+- **Same-turn read-only concurrency**: Contiguous `concurrencySafe: true` tool calls (`read_file`, `list_directory`, `find_files`, `grep_files`, `search_web`, `fetch_url`, `query_memory`, `get_skill`, `bubble_inspect`, `bubble_check`) execute concurrently inside one turn while writes and Bubble-control tools remain serial barriers and results are recorded strictly in original call order.
 
 ### 2.6 Workspace Isolation, Bounded Nested Trees, and Real-Time Events
 
@@ -110,7 +112,7 @@ stateDiagram-v2
   - `shared` (default): shares the parent workspace;
   - `worktree`: runs argument-vector-only `git worktree add` to create branch `bubble/<id>` and a worktree under `<logsDir>/bubbles/worktrees/<id>`, binding `fileTools` and `codeTools` to that worktree; finalization reports `git status --short`, `git diff --stat HEAD`, and new commits; empty or cancelled worktrees are removed automatically while meaningful changes are kept for review, with orphan cleanup on startup and snapshot pruning;
   - `tempdir`: allocates an isolated directory under `<logsDir>/bubbles/tmp/<id>`, removed automatically when empty or cancelled.
-- **Bounded nested Bubble trees**: Every Bubble records `parent_id`, `root_id`, and `depth` with a hard ceiling of `BUBBLE_MAX_DEPTH = 2`. Depth-1 Bubbles receive parent-scoped `bubble_spawn`/`bubble_wait`/`bubble_cancel`/`bubble_control` wrappers with byte-identical schemas, forking their own `stm` and workspace; child merge messages, checkpoints, and `bubble_send(target='main')` route to the parent Bubble's inbox; parents may only wait on or cancel their own descendants; cancelling or ending a parent cascades to active descendants; depth-2 Bubbles block further spawning.
+- **Bounded nested Bubble trees**: Every Bubble records `parent_id`, `root_id`, and `depth` with a hard ceiling of `BUBBLE_MAX_DEPTH = 2`. Depth-1 Bubbles receive parent-scoped `bubble_spawn`/`bubble_wait`/`bubble_cancel`/`bubble_control` wrappers with byte-identical schemas, forking their own `stm` and workspace; a child Bubble reports through `communicate(participant_id='bubble:<parent>')` and its merge message routes to the parent Bubble's inbox; parents may only wait on or cancel their own descendants; cancelling or ending a parent cascades to active descendants; depth-2 Bubbles block further spawning.
 - **Real-time admin SSE stream**: `BubbleStore` emits `spawned`, `activity`, `checkpoint`, `waiting`, `resumed`, `promoted`, and terminal events; `GET /api/admin/bubbles/events` serves an initial active snapshot followed by live `bubble` SSE frames (filterable by `scope` and `bubble_id`), driving live badges, token totals, `workspace_mode`, and nested indentation in the Web console.
 
 ---

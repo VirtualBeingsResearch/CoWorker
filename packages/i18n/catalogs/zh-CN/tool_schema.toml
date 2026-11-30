@@ -15,13 +15,11 @@ browser_close = "关闭指定浏览器会话。"
 browser_view = "查看当前浏览器页面的截图。"
 browser_list_sessions = "列出所有活动浏览器会话。"
 bubble_spawn = "创建泡泡，或续跑已完成、超时、出错及进程重启中断的泡泡并恢复其完整上下文。"
-bubble_check = "查看指定泡泡的状态和结论。"
-bubble_send = "向主线程或另一个泡泡发送消息。"
+bubble_check = "查看指定泡泡的状态和结论；省略 bubble_id 时列出所有活跃泡泡及其通信地址。"
 bubble_cancel = "取消指定泡泡。"
 bubble_control = "实时调整一个运行中或等待中的泡泡的时间与轮次预算；延长后，最后两轮的时间提醒会重新计算。"
-bubble_list = "列出当前泡泡及其状态。"
 bubble_wait = "事件驱动地等待一个或多个泡泡结束，而不是反复轮询。mode=all 等待全部进入终态；mode=any 在至少一个进入终态时返回。超时会返回仍在运行的泡泡及其状态、轮次、耗时和 token 用量。"
-bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时；之后自动恢复运行。"
+bubble_wait_input = "泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息，或所属运行时用 communicate 发来的消息）或等待超时；之后自动恢复运行。"
 bubble_done = "提交当前泡泡的阶段或最终结论，最终提交可附带交付物。"
 bubble_inspect = "分页读取泡泡的完整交互轨迹：入站消息、思考与工具调用、工具结果、记忆压缩和元信息。"
 bubble_promote = "把一个已完成或仍在运行的泡泡升格为持久化精灵，继承其上下文、宫殿与独立工作区。"
@@ -33,7 +31,7 @@ sprite_authorize = "授予或撤销单个精灵对外部 participant_id 的直�
 execute_code = "在隔离子进程中执行代码，可同步等待或后台运行。"
 get_code_result = "读取后台代码作业的状态与输出。"
 kill_code_job = "终止后台代码作业。"
-communicate = "向已配置的外部参与者发送消息或附件。"
+communicate = "向指定通信对象发送消息。participant_id 可以是外部参与者，也可以是内部地址：main（主线）、sprite:<id>（精灵）、bubble:<id>（泡泡）。conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。"
 list_connections = "列出所有信道的在线连接与已知通信对象（WS/SSE 流、企微群聊/用户、微信联系人、Desktop actor）。"
 read_file = "读取文本文件，支持分页。"
 write_file = "创建、覆盖、追加或定点替换文本文件。"
@@ -137,7 +135,7 @@ reason = "等待原因，用于日志与唤醒提示。"
 timeout_seconds = "最长等待秒数，默认 300，上限 3600；存在 wall-clock 预算时会自动取较小值。"
 
 [tool_schema.parameter.bubble_check]
-bubble_id = "泡泡 ID。"
+bubble_id = "泡泡 ID 或 bubble:<id> 地址；省略时列出所有活跃泡泡。"
 
 [tool_schema.parameter.bubble_inspect]
 bubble_id = "泡泡 ID。"
@@ -180,10 +178,6 @@ sprite_id = "精灵 ID。"
 sprite_id = "精灵 ID。"
 action = "grant 添加白名单，revoke 移除白名单。"
 participant_id = "外部 participant_id；支持 * 通配，如 wecom:group:*。"
-
-[tool_schema.parameter.bubble_send]
-target = "目标泡泡 ID，或 main 表示主线程。"
-message = "要发送的消息内容。"
 
 [tool_schema.parameter.bubble_cancel]
 bubble_id = "泡泡 ID。"

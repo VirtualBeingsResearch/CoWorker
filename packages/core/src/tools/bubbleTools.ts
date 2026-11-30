@@ -30,6 +30,11 @@ import {
 } from '../bubbleWorkspace.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
+import {
+  MAIN_PARTICIPANT_ID,
+  bubbleParticipantId,
+  parseBubbleParticipantId,
+} from '../spriteMessaging.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
 import type { UsageStatsStore } from '../usageStats.js'
 import { RootResolver } from './builtin.js'
@@ -625,6 +630,11 @@ export interface BubbleToolsOptions {
   /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
   codeHardTimeoutMs?: number
   /**
+   * Internal address the bubbles report to through `communicate`: `main` for
+   * the main line, `sprite:<id>` for a sprite. Defaults to `main`.
+   */
+  ownerAddress?: string
+  /**
    * Short-term memory budget a bubble inherits. Defaults to the effective
    * budget of `shortTerm`, so a bubble compresses like the main line.
    */
@@ -683,6 +693,8 @@ export function startBubbleMiniLoop(
     toolResultFoldChars?: number
     /** Scoped bubble tools a nested child receives from its parent. */
     nestedTools?: BubbleNestedToolsFactory | null
+    /** Internal address the bubbles report to; defaults to `main`. */
+    ownerAddress?: string
   },
 ): void {
   if (!bubble.brain) {
@@ -707,15 +719,16 @@ export function startBubbleMiniLoop(
     shortTermOptions: options.shortTermOptions,
     toolResultFoldChars: options.toolResultFoldChars,
     nestedTools: options.nestedTools,
+    ownerAddress: options.ownerAddress,
   })
   bubble.promise = miniLoop.run()
 }
 
 /**
  * Rebuilds the orchestration tools a bubble uses for its own children. The
- * spawn, wait, and cancel tools keep the main line's definitions byte for byte
- * (so a forked bubble still reuses the prompt prefix cache) but are bound to
- * the parent bubble's live short-term memory, brain, and workspace.
+ * spawn, wait, cancel, and control tools keep the main line's definitions byte
+ * for byte (so a forked bubble still reuses the prompt prefix cache) but are
+ * bound to the parent bubble's live short-term memory, brain, and workspace.
  */
 export function createScopedBubbleTools(
   options: BubbleToolsOptions,
@@ -737,8 +750,9 @@ export function createScopedBubbleTools(
 }
 
 /**
- * Python-aligned Bubble orchestration tools: `bubble_spawn`, `bubble_check`,
- * `bubble_send`, `bubble_cancel`, `bubble_list`, `bubble_done`, plus the
+ * Python-aligned Bubble orchestration tools: `bubble_spawn`, `bubble_check`
+ * (which lists the active bubbles when called without an id), `bubble_cancel`,
+ * `bubble_control`, `bubble_done`, plus the
  * `bubble_wait` convergence primitive main-line `bubble_wait_input` tool.
  */
 export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
@@ -764,6 +778,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     codeHardTimeoutMs,
     shortTermOptions,
     toolResultFoldChars,
+    ownerAddress,
   } = options
   const bubbleShortTermOptions = shortTermOptions ?? bubbleShortTermOptionsFrom(shortTerm)
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
@@ -1053,7 +1068,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           if (goal.trim()) {
             resumed.enqueueInbox({
               kind: 'bubble_message',
-              sender_id: tr('tool_result.bubble.sender_main'),
+              sender_id: MAIN_PARTICIPANT_ID,
               message: goal.trim(),
               owner: true,
             })
@@ -1078,6 +1093,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             shortTermOptions: bubbleShortTermOptions,
             toolResultFoldChars,
             nestedTools: nestedToolsFactory,
+            ownerAddress,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -1321,6 +1337,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         shortTermOptions: bubbleShortTermOptions,
         toolResultFoldChars,
         nestedTools: nestedToolsFactory,
+        ownerAddress,
       })
 
       const contextDesc =
@@ -1392,25 +1409,88 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     },
   }
 
+  /** Lists the active bubbles with the address each one is reached at. */
+  const listActiveBubbles = (): string => {
+    const active = store.listActive()
+    if (active.length === 0) return tr('tool_result.bubble.none_active')
+    const lines = [tr('tool_result.bubble.list_title', { count: active.length })]
+    for (const b of active) {
+      const tags: string[] = []
+      if (b.participant_id) {
+        tags.push(tr('tool_result.bubble.list_participant', { participant: b.participant_id }))
+      }
+      if (b.conversation_id) {
+        tags.push(tr('tool_result.bubble.list_conversation', { conversation: b.conversation_id }))
+      }
+      if (b.handoff_transparency) {
+        tags.push(tr('tool_result.bubble.list_transparency'))
+      }
+      if (b.palaces.length > 0) {
+        tags.push(tr('tool_result.bubble.list_palaces', { palaces: b.palaces.join(',') }))
+      }
+      if (b.provider || b.model) {
+        tags.push(tr('tool_result.bubble.list_model', { provider: b.provider, model: b.model }))
+      }
+      if (b.resume_count > 0) {
+        tags.push(tr('tool_result.bubble.list_resumes', { count: b.resume_count }))
+      }
+      tags.push(
+        tr('tool_result.bubble.list_tree', {
+          depth: b.depth,
+          parent: b.parent_id
+            ? bubbleParticipantId(b.parent_id)
+            : tr('tool_result.bubble.tree_main'),
+          root: b.root_id,
+        }),
+      )
+      tags.push(tr('tool_result.bubble.list_workspace', { mode: b.workspace_mode }))
+      if (b.workspace_branch) {
+        tags.push(tr('tool_result.bubble.list_workspace_branch', { branch: b.workspace_branch }))
+      }
+      const tagStr = tags.length > 0 ? ` | ${tags.join(' ')}` : ''
+      lines.push(
+        tr('tool_result.bubble.list_item', {
+          id: bubbleParticipantId(b.id),
+          status: b.status,
+          used: b.cycles_used,
+          max: b.max_cycles,
+          seconds: b.elapsedSeconds().toFixed(0),
+          tags: tagStr,
+          goal: b.goal.slice(0, 60),
+        }),
+      )
+    }
+    return lines.join('\n')
+  }
+
   const bubbleCheckTool: Tool = {
     concurrencySafe: true,
     definition: {
       name: 'bubble_check',
-      description: '查询泡泡的当前状态、进度和结论预览。',
+      description: '查看指定泡泡的状态和结论；省略 bubble_id 时列出所有活跃泡泡及其通信地址。',
       parameters: {
         type: 'object',
-        properties: { bubble_id: { type: 'string', description: '泡泡 ID' } },
-        required: ['bubble_id'],
+        properties: {
+          bubble_id: {
+            type: 'string',
+            description: '泡泡 ID 或 bubble:<id> 地址；省略时列出所有活跃泡泡。',
+          },
+        },
+        required: [],
       },
     },
     async execute(args) {
-      const bubbleId = String(args['bubble_id'] ?? '')
+      const requested = String(args['bubble_id'] ?? '').trim()
+      // Without an id the call lists the active bubbles, the former `bubble_list`.
+      if (!requested) return listActiveBubbles()
+      const bubbleId = parseBubbleParticipantId(requested) ?? requested
       const bubble = store.get(bubbleId)
       if (!bubble) {
-        throw new Error(tr('tool_result.bubble.missing', { id: bubbleId }))
+        throw new Error(tr('tool_result.bubble.missing', { id: requested }))
       }
       const lines = [
         tr('tool_result.bubble.check_header', {
+          address: bubbleParticipantId(bubble.id),
           id: bubble.id,
           status: bubble.status,
           goal: bubble.goal,
@@ -1581,48 +1661,6 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     },
   }
 
-  const bubbleSendTool: Tool = {
-    definition: {
-      name: 'bubble_send',
-      description:
-        "向泡泡（target='bbl_xxxx'）或主线程（target='main'）发送消息。消息将在目标的下一轮执行时注入其上下文。",
-      parameters: {
-        type: 'object',
-        properties: {
-          target: { type: 'string', description: "目标：泡泡 ID 或 'main'" },
-          message: { type: 'string', description: '发送的消息内容' },
-        },
-        required: ['target', 'message'],
-      },
-    },
-    async execute(args) {
-      const target = String(args['target'] ?? '')
-      const message = String(args['message'] ?? '')
-      if (target === 'main') {
-        inbox.push({
-          participant_id: 'system',
-          content: tr('tool_result.bubble.from_main', { message }),
-          source: 'system',
-        })
-        return tr('tool_result.bubble.pushed_main')
-      }
-      const bubble = store.get(target)
-      if (!bubble) {
-        throw new Error(tr('tool_result.bubble.missing', { id: target }))
-      }
-      if (bubble.isTerminal()) {
-        throw new Error(tr('tool_result.bubble.terminal', { id: target, status: bubble.status }))
-      }
-      bubble.enqueueInbox({
-        kind: 'bubble_message',
-        sender_id: tr('tool_result.bubble.sender_main'),
-        message,
-        owner: true,
-      })
-      return tr('tool_result.bubble.sent', { id: target })
-    },
-  }
-
   const bubbleCancelTool: Tool = {
     definition: {
       name: 'bubble_cancel',
@@ -1736,65 +1774,6 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         used: bubble.cycles_used,
         max: bubble.max_cycles,
       })
-    },
-  }
-
-  const bubbleListTool: Tool = {
-    concurrencySafe: true,
-    definition: {
-      name: 'bubble_list',
-      description: '列出所有活跃泡泡的状态概览。',
-      parameters: { type: 'object', properties: {}, required: [] },
-    },
-    async execute() {
-      const active = store.listActive()
-      if (active.length === 0) return tr('tool_result.bubble.none_active')
-      const lines = [tr('tool_result.bubble.list_title', { count: active.length })]
-      for (const b of active) {
-        const tags: string[] = []
-        if (b.participant_id) {
-          tags.push(tr('tool_result.bubble.list_participant', { participant: b.participant_id }))
-        }
-        if (b.conversation_id) {
-          tags.push(tr('tool_result.bubble.list_conversation', { conversation: b.conversation_id }))
-        }
-        if (b.handoff_transparency) {
-          tags.push(tr('tool_result.bubble.list_transparency'))
-        }
-        if (b.palaces.length > 0) {
-          tags.push(tr('tool_result.bubble.list_palaces', { palaces: b.palaces.join(',') }))
-        }
-        if (b.provider || b.model) {
-          tags.push(tr('tool_result.bubble.list_model', { provider: b.provider, model: b.model }))
-        }
-        if (b.resume_count > 0) {
-          tags.push(tr('tool_result.bubble.list_resumes', { count: b.resume_count }))
-        }
-        tags.push(
-          tr('tool_result.bubble.list_tree', {
-            depth: b.depth,
-            parent: b.parent_id ?? tr('tool_result.bubble.tree_main'),
-            root: b.root_id,
-          }),
-        )
-        tags.push(tr('tool_result.bubble.list_workspace', { mode: b.workspace_mode }))
-        if (b.workspace_branch) {
-          tags.push(tr('tool_result.bubble.list_workspace_branch', { branch: b.workspace_branch }))
-        }
-        const tagStr = tags.length > 0 ? ` | ${tags.join(' ')}` : ''
-        lines.push(
-          tr('tool_result.bubble.list_item', {
-            id: b.id,
-            status: b.status,
-            used: b.cycles_used,
-            max: b.max_cycles,
-            seconds: b.elapsedSeconds().toFixed(0),
-            tags: tagStr,
-            goal: b.goal.slice(0, 60),
-          }),
-        )
-      }
-      return lines.join('\n')
     },
   }
 
@@ -1956,7 +1935,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     definition: {
       name: 'bubble_wait_input',
       description:
-        '泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息或 bubble_send）或等待超时。等待期间不消耗轮次；超时后自动恢复运行。',
+        '泡泡内工具：以零轮次消耗进入 waiting 挂起态，直到收到新消息（绑定对象入站消息，或所属运行时用 communicate 发来的消息）或等待超时。等待期间不消耗轮次；超时后自动恢复运行。',
       parameters: {
         type: 'object',
         properties: {
@@ -2012,10 +1991,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
   return [
     bubbleSpawnTool,
     bubbleCheckTool,
-    bubbleSendTool,
     bubbleCancelTool,
     bubbleControlTool,
-    bubbleListTool,
     bubbleInspectTool,
     bubbleWaitTool,
     bubbleWaitInputTool,

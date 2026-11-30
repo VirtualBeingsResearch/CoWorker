@@ -133,7 +133,13 @@ system_managed = "This pin is system-managed and cannot be modified or unpinned.
 system_suffix = " (system-managed)"
 
 [tool_result.communicate]
-bound_participant = "This bubble can message only its bound participant; participant_id cannot be changed."
+participant_required = "participant_id is required."
+bubble_allowed = "This bubble can reach only its owner, communicate(participant_id='{{owner}}', ...){{participant}}, and bubbles it spawned itself (bubble:<id>)."
+bubble_allowed_participant = ", and its bound participant communicate(participant_id='{{participant}}', ...)"
+bubble_not_descendant = "{{participant}} is not a bubble this bubble spawned and cannot be reached. {{allowed}}"
+internal_forbidden = "This bubble cannot contact {{participant}} directly. {{allowed}}"
+bubble_external_forbidden = "This bubble is not allowed to message {{participant}}. {{allowed}}"
+no_adapter = "This runtime has no communication channel available for {{participant}}."
 bound_conversation = "This bubble can message only its bound conversation_id."
 bound_target_conversation = ", conversation_id='{{conversation}}'"
 bound_invalid = '''Bubble communicate arguments are invalid:
@@ -243,7 +249,7 @@ created = '''Bubble created: id={{id}}
 Goal: {{goal}}
 Maximum cycles: {{cycles}}
 {{context}}{{palaces}}{{thinking}}{{model}}{{communication}}
-Use bubble_check('{{id}}') for progress and bubble_send('{{id}}', 'message') to communicate.'''
+Use bubble_check('{{id}}') for progress and communicate(participant_id='bubble:{{id}}', message=...) to communicate.'''
 max_cycles_integer = "max_cycles must be an integer."
 resume_failed = "Failed to start resumed bubble: {{error}}"
 resume_instruction = "A continuation instruction from the main thread was attached."
@@ -256,10 +262,7 @@ palace = '''[palace:{{palace}}]
 palace_memory = "[palace memory] These long-term memories relate to the current palaces (tags: {{tags}}) and task:"
 memory_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
 missing = "Bubble [{{id}}] not found"
-from_main = "[from main] {{message}}"
-pushed_main = "Message pushed to the main-thread inbox."
 terminal = "Bubble {{id}} has terminated ({{status}}) and cannot receive messages."
-sent = "Message sent to bubble {{id}}."
 already_terminal = "Bubble {{id}} is already terminal ({{status}}); no cancellation is needed."
 cancelled = "Cancellation signal sent to bubble {{id}}."
 control_terminal = "Bubble {{id}} is already in the terminal state {{status}}; its budget can no longer be changed."
@@ -280,6 +283,7 @@ resume_concurrency = "The maximum of {{max}} concurrent bubbles has been reached
 create_concurrency = "The maximum of {{max}} concurrent bubbles has been reached. Active: {{active}}. Wait or cancel one before creating another."
 resume_cycle_cap = "Bubble {{id}} has reached the total cycle limit of {{cap}} and cannot be resumed again."
 check_header = '''Bubble {{id}}
+Address: {{address}}
 Status: {{status}}
 Goal: {{goal}}
 Current cycle: {{used}}/{{max}}
@@ -307,7 +311,6 @@ list_palaces = "palaces={{palaces}}"
 list_model = "model={{provider}}/{{model}}"
 list_resumes = "resumes={{count}}"
 list_item = "  [{{id}}] {{status}} | {{used}}/{{max}} cycles | {{seconds}}s{{tags}} | goal: {{goal}}"
-sender_main = "main thread"
 wait_header = "[bubble wait] mode={{mode}} | result={{result}} | elapsed={{seconds}}s"
 wait_result_completed = "completed"
 wait_result_timeout = "timed out"

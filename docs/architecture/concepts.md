@@ -61,7 +61,7 @@ prompt 不复制、不 monkey-patch。
 - 通信工具：`communicate`、`list_connections`
 - 人物工具（可选子机制，`MEMORY__PERSONA_ENABLED=false` 关闭）：`persona`（`bind` 把通信地址绑定到已知或新建人物并记地址备注、`note` 记录人物级个性化备注、`card` 读渲染的画像框架、`merge` 合并重复人物）
 - 技能与任务：`get_skill`、`task_create`、`task_get`、`task_list`、`task_update`
-- 泡泡工具（`AGENT__BUBBLE_THINKING=true` 时注册）：`bubble_spawn`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_check`、`bubble_send`、`bubble_cancel`、`bubble_list`、`bubble_done`
+- 泡泡工具（`AGENT__BUBBLE_THINKING=true` 时注册）：`bubble_spawn`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_check`、`bubble_cancel`、`bubble_control`、`bubble_done`；主线与泡泡之间的消息统一走 `communicate`（地址 `bubble:<id>`）
 - 精灵工具（仅主线可用）：`bubble_promote`、`sprite_create`、`sprite_list`、`sprite_archive`、`sprite_unarchive`、`sprite_authorize`
 
 `visual_analyze` 默认注册，仅对无视觉能力的主模型可见；有视觉能力的主模型改用 `view_image` 直接查看。配置 `LLM__VISION_PROVIDER` + `LLM__VISION_MODEL` 后可用：

@@ -133,7 +133,13 @@ system_managed = "该 pin 由系统管理，不可修改或取消。"
 system_suffix = "（系统管理）"
 
 [tool_result.communicate]
-bound_participant = "此泡泡只能向已绑定的通信对象发送消息，不能改用其他 participant_id。"
+participant_required = "需要提供 participant_id。"
+bubble_allowed = "当前泡泡只能联系：所属运行时 communicate(participant_id='{{owner}}', ...){{participant}}，以及自己派生的子泡泡（bubble:<id>）。"
+bubble_allowed_participant = "、绑定的通信对象 communicate(participant_id='{{participant}}', ...)"
+bubble_not_descendant = "{{participant}} 不是当前泡泡派生的子泡泡，不能联系。{{allowed}}"
+internal_forbidden = "当前泡泡不能直接联系 {{participant}}。{{allowed}}"
+bubble_external_forbidden = "当前泡泡未获授权向 {{participant}} 发送消息。{{allowed}}"
+no_adapter = "当前运行时没有可用的通信信道，无法向 {{participant}} 发送消息。"
 bound_conversation = "此泡泡只能向已绑定的 conversation_id 发送消息。"
 bound_target_conversation = ", conversation_id='{{conversation}}'"
 bound_invalid = '''Bubble communicate 参数存在以下问题：
@@ -243,7 +249,7 @@ created = '''泡泡已创建：id={{id}}
 目标：{{goal}}
 最大轮次：{{cycles}}
 {{context}}{{palaces}}{{thinking}}{{model}}{{communication}}
-使用 bubble_check('{{id}}') 查看进度，bubble_send('{{id}}', '消息') 与其通信。'''
+使用 bubble_check('{{id}}') 查看进度，communicate(participant_id='bubble:{{id}}', message=...) 与其通信。'''
 max_cycles_integer = "max_cycles 必须是整数。"
 resume_failed = "续跑启动失败：{{error}}"
 resume_instruction = "已附加主线续跑指令。"
@@ -256,10 +262,7 @@ palace = '''[宫殿:{{palace}}]
 palace_memory = "[宫殿记忆] 以下长期记忆与当前宫殿（标签：{{tags}}）和任务相关："
 memory_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
 missing = "未找到泡泡 [{{id}}]"
-from_main = "[来自主线] {{message}}"
-pushed_main = "消息已推送到主线程 inbox。"
 terminal = "泡泡 {{id}} 已终止（{{status}}），无法接收消息。"
-sent = "消息已发送到泡泡 {{id}}。"
 already_terminal = "泡泡 {{id}} 已处于终态 {{status}}，无需取消。"
 cancelled = "已发送取消信号到泡泡 {{id}}。"
 control_terminal = "泡泡 {{id}} 已处于终态 {{status}}，不能再调整预算。"
@@ -280,6 +283,7 @@ resume_concurrency = "已达到最大并发泡泡数（{{max}}）。当前活跃
 create_concurrency = "已达到最大并发泡泡数（{{max}}）。当前活跃：{{active}}。请等待或取消后再创建。"
 resume_cycle_cap = "泡泡 {{id}} 已达到总轮次上限 {{cap}}，无法继续续跑。"
 check_header = '''泡泡 {{id}}
+地址：{{address}}
 状态：{{status}}
 目标：{{goal}}
 当前执行轮次：{{used}}/{{max}}
@@ -307,7 +311,6 @@ list_palaces = "宫殿={{palaces}}"
 list_model = "模型={{provider}}/{{model}}"
 list_resumes = "续跑={{count}}"
 list_item = "  [{{id}}] {{status}} | {{used}}/{{max}}轮 | {{seconds}}s{{tags}} | 目标：{{goal}}"
-sender_main = "主线"
 wait_header = "[泡泡等待] 模式={{mode}} | 结果={{result}} | 耗时={{seconds}}s"
 wait_result_completed = "已完成"
 wait_result_timeout = "等待超时"

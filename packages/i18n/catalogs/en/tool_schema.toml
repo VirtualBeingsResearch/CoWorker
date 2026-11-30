@@ -15,13 +15,11 @@ browser_close = "Close a browser session."
 browser_view = "View a screenshot of the current browser page."
 browser_list_sessions = "List all active browser sessions."
 bubble_spawn = "Create a bubble, or resume a done, timed-out, errored, or restart-interrupted bubble with its full context restored."
-bubble_check = "Inspect a bubble's status and conclusion."
-bubble_send = "Send a message to the main thread or another bubble."
+bubble_check = "Inspect a bubble's status and conclusion; without a bubble_id it lists every active bubble with the address it is reached at."
 bubble_cancel = "Cancel a bubble."
 bubble_control = "Adjust the time and cycle budget of a running or waiting bubble live; after an extension the last-two-cycle time reminders are planned again."
-bubble_list = "List current bubbles and their states."
 bubble_wait = "Wait for bubbles to finish without polling. mode=all waits for every bubble to reach a terminal state; mode=any returns when at least one does. A timeout reports the still-running bubbles with their status, cycles, elapsed time, and token usage."
-bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message or bubble_send) or the wait times out. It resumes automatically afterwards."
+bubble_wait_input = "Bubble-only tool: enter the waiting state without spending a cycle until new input arrives (a bound participant message, or a message the owner sends through communicate) or the wait times out. It resumes automatically afterwards."
 bubble_done = "Submit an interim or final conclusion from the current bubble, optionally with artifacts."
 bubble_inspect = "Page through a bubble's full interaction trace: inbound messages, thinking and tool calls, tool results, memory compression, and metadata."
 bubble_promote = "Promote a finished or still-running bubble into a persistent sprite, inheriting its context, palaces, and isolated workspace."
@@ -33,7 +31,7 @@ sprite_authorize = "Grant or revoke one sprite's direct communication with an ex
 execute_code = "Run code in an isolated subprocess, either synchronously or in the background."
 get_code_result = "Read the state and output of a background code job."
 kill_code_job = "Terminate a background code job."
-communicate = "Send a message or attachments to a configured external participant."
+communicate = "Send a message to a communication target. participant_id may be an external participant or an internal address: main (the main line), sprite:<id> (a sprite), or bubble:<id> (a bubble). conversation_id names one conversation under that target. Attachment and extra support depends on the target channel."
 list_connections = "List online connections and known contacts across all channels (WS/SSE streams, WeCom groups/users, Weixin contacts, Desktop actors)."
 read_file = "Read a text file with pagination support."
 write_file = "Create, overwrite, append to, or replace text in a file."
@@ -137,7 +135,7 @@ reason = "Why the bubble is waiting, for logs and the wake notice."
 timeout_seconds = "Longest wait in seconds; defaults to 300 and is capped at 3600. A wall-clock budget shortens it automatically."
 
 [tool_schema.parameter.bubble_check]
-bubble_id = "Bubble ID."
+bubble_id = "Bubble ID or bubble:<id> address; omit it to list every active bubble."
 
 [tool_schema.parameter.bubble_inspect]
 bubble_id = "Bubble ID."
@@ -180,10 +178,6 @@ sprite_id = "Sprite ID."
 sprite_id = "Sprite ID."
 action = "grant adds to the allow-list; revoke removes from it."
 participant_id = "External participant_id; supports * wildcards such as wecom:group:*."
-
-[tool_schema.parameter.bubble_send]
-target = "Target bubble ID, or main for the main thread."
-message = "Message content to send."
 
 [tool_schema.parameter.bubble_cancel]
 bubble_id = "Bubble ID."

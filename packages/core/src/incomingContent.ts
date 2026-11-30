@@ -30,6 +30,8 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   desktop: 'source.coworker_desktop',
   bubble: 'source.bubble',
   sprite: 'source.sprite',
+  // The main line talking to a sprite; the sprite reads it as the sender.
+  main: 'source.main',
   admin_direct: 'source.admin_direct',
   codex: 'source.codex',
   openai: 'source.openai',

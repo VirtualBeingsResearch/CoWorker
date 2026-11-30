@@ -1084,6 +1084,9 @@ export async function createRuntimeFromConfig(
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,
+    // Resolved per send: the bubble store is created further down and the
+    // adapter only needs it once a message names a `bubble:<id>` address.
+    getBubbles: () => bubbles.store,
   })
 
   const browserSessions = new BrowserSessionStore({
@@ -1134,7 +1137,7 @@ export async function createRuntimeFromConfig(
       imageMaxDimension,
     }),
     ...createBrowserTools(browserSessions, { imageMaxDimension }),
-    // The six bubble_* tools exist only while bubble thinking is on, as in
+    // The bubble_* tools exist only while bubble thinking is on, as in
     // Python; the flag is read when the tools are registered, so turning it on
     // or off in the admin UI takes effect on tools after a restart.
     ...(bubbleToolsEnabled

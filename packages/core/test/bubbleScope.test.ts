@@ -1029,7 +1029,7 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
         'bubble_wait',
       ]),
     )
-    expect(toolNames).toEqual(expect.arrayContaining(['bubble_done', 'bubble_send']))
+    expect(toolNames).toEqual(expect.arrayContaining(['bubble_done', 'bubble_control']))
 
     const results = new Map(
       parent.inner_messages
@@ -1109,9 +1109,8 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
         'bubble_wait',
         'bubble_cancel',
         'bubble_done',
-        'bubble_send',
+        'bubble_control',
         'bubble_check',
-        'bubble_list',
         'task_list',
         'execute_code',
         'manage_pinned_context',

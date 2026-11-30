@@ -633,12 +633,14 @@ describe('bounded nested bubble tree', () => {
         id: parent.id,
         goal: 'budget parent',
         max_cycles: 10,
+        owner: 'main',
         external: tr('bubble.unbound'),
       }),
       tr('bubble.identity', {
         id: child.id,
         goal: 'budgeted child',
         max_cycles: 2,
+        owner: `bubble:${parent.id}`,
         external: tr('bubble.unbound'),
       }) +
         tr('bubble.nested_identity', {
@@ -656,12 +658,14 @@ describe('bounded nested bubble tree', () => {
         id: parent.id,
         goal: 'budget parent',
         max_cycles: 10,
+        owner: 'main',
         external: tr('bubble.unbound'),
       }),
       tr('bubble.identity', {
         id: child.id,
         goal: 'budgeted child',
         max_cycles: 4,
+        owner: `bubble:${parent.id}`,
         external: tr('bubble.unbound'),
       }) +
         tr('bubble.nested_identity', {
@@ -675,6 +679,7 @@ describe('bounded nested bubble tree', () => {
         id: child.id,
         goal: 'budgeted child',
         max_cycles: 4,
+        owner: `bubble:${parent.id}`,
         external: tr('bubble.unbound'),
       }),
     )
@@ -689,6 +694,7 @@ describe('bounded nested bubble tree', () => {
         id: parent.id,
         goal: 'budget parent',
         max_cycles: 10,
+        owner: 'main',
         external: tr('bubble.unbound'),
       }),
     )

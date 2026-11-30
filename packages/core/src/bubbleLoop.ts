@@ -27,6 +27,7 @@ import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
 import { writeFileAtomic } from './overrides.js'
+import { MAIN_PARTICIPANT_ID, bubbleParticipantId } from './spriteMessaging.js'
 import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import type { BrowserSessionStore } from './tools/browserTools.js'
@@ -109,7 +110,6 @@ const BUBBLE_TOOL_RESULT_FOLD_PREVIEW_CHARS = 2_000
 const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set([
   'read_file',
   'bubble_done',
-  'bubble_send',
   'bubble_wait',
   'bubble_wait_input',
   'bubble_inspect',
@@ -474,6 +474,13 @@ export interface BubbleMiniLoopOptions {
    * waiting; production uses `Date.now`.
    */
   clock?: () => number
+  /**
+   * Internal address of the runtime that owns this bubble, which the bubble
+   * reports to through `communicate`: `main` for the main line,
+   * `sprite:<id>` for a sprite. Defaults to `main`; a nested bubble reports
+   * to `bubble:<parent>` regardless.
+   */
+  ownerAddress?: string
 }
 
 /**
@@ -534,6 +541,8 @@ export class BubbleMiniLoop {
   private waitedMsThisCycle = 0
   /** Whether a wall-clock reminder was injected at the top of this cycle. */
   private timeReminderInjectedThisCycle = false
+  /** Internal address the bubble reports to when it is not nested. */
+  private readonly ownerAddress: string
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -547,10 +556,25 @@ export class BubbleMiniLoop {
     this.memory = options.memory ?? null
     this.communicateAdapter = options.communicateAdapter ?? null
     this.handoffNotifier = new DefaultBubbleHandoffNotifier(this.communicateAdapter)
-    this.bubbleCommunicateTool =
-      this.communicateAdapter && this.bubble.participant_id
-        ? createBubbleCommunicateTool(this.communicateAdapter, this.bubble, this.handoffNotifier)
-        : null
+    this.ownerAddress = options.ownerAddress?.trim() || MAIN_PARTICIPANT_ID
+    // `communicate` is scoped, never intercepted: every bubble can report to
+    // the runtime that owns it and instruct its own descendants, and a bound
+    // bubble can also reply to its participant.
+    const inheritedCommunicate = this.tools.get('communicate')
+    this.bubbleCommunicateTool = inheritedCommunicate
+      ? createBubbleCommunicateTool(
+          inheritedCommunicate,
+          this.bubble,
+          {
+            ownerAddress: this.ownerAddress,
+            sendToOwner: (message, conversationId) => this.sendToOwner(message, conversationId),
+            sendToDescendant: (bubbleId, message) => this.sendToDescendant(bubbleId, message),
+            isOwnDescendant: (bubbleId) => this.isOwnDescendant(bubbleId),
+          },
+          this.communicateAdapter,
+          this.handoffNotifier,
+        )
+      : null
     this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
@@ -580,11 +604,10 @@ export class BubbleMiniLoop {
         intercepts[name] = tr(`bubble.intercept_${name}`)
       }
     }
-    if (!this.bubble.participant_id || !this.communicateAdapter) {
-      intercepts['communicate'] = tr('bubble.intercept_communicate')
-    }
     // A client tool belongs to the participant that called in; an unbound
-    // bubble has no such participant to dispatch for.
+    // bubble has no such participant to dispatch for. `communicate` itself
+    // stays available: it is scoped to internal addresses and, when the
+    // bubble is bound, to its participant.
     if (!this.bubble.participant_id) {
       intercepts['call_client_tool'] = tr('bubble.intercept_client_tool')
     }
@@ -615,6 +638,8 @@ export class BubbleMiniLoop {
       id: bubble.id,
       goal: bubble.goal,
       max_cycles: bubble.max_cycles,
+      // A nested bubble reports to its parent; the address is the one to copy.
+      owner: bubble.parent_id ? bubbleParticipantId(bubble.parent_id) : this.ownerAddress,
       external,
     })
     const nestedIdentity = bubble.parent_id
@@ -1371,10 +1396,25 @@ export class BubbleMiniLoop {
           })
           stm.append({ role: 'user', content })
         }
+        if (item.attachments && item.attachments.length > 0) {
+          stm.append({
+            role: 'user',
+            content: buildContentBlocks([
+              {
+                participant_id: item.sender_id,
+                content: '',
+                source: 'bubble',
+                attachments: item.attachments,
+              },
+            ]),
+            source: 'bubble',
+          })
+        }
         ilog.logMessageIn({
           participant_id: item.sender_id,
           content: item.message,
           source: 'bubble',
+          attachments: item.attachments,
         })
       }
     }
@@ -1548,7 +1588,7 @@ export class BubbleMiniLoop {
     scopedTools: ToolRegistry,
   ): boolean {
     if ('__parse_error__' in tc.arguments) return false
-    if (tc.name === 'bubble_done' || tc.name === 'bubble_send' || tc.name === 'bubble_wait_input') {
+    if (tc.name === 'bubble_done' || tc.name === 'bubble_wait_input') {
       return false
     }
     if (scopedTools.isIntercepted(tc.name)) return false
@@ -1757,7 +1797,7 @@ export class BubbleMiniLoop {
             count: bubble.checkpoint_count,
             result: resultText,
           })
-          this.handleSend('main', checkpointMsg)
+          this.sendToOwner(checkpointMsg, null)
           const ext = this.extendCycleBudgetForCheckpoint()
           // The identity names the cycle budget, which a checkpoint just raised.
           this.refreshIdentityPin(stm)
@@ -1775,11 +1815,6 @@ export class BubbleMiniLoop {
           // A failed schema check may have granted one correction cycle.
           this.refreshIdentityPin(stm)
         }
-      } else if (tc.name === 'bubble_send') {
-        content = this.handleSend(
-          String(tc.arguments['target'] ?? ''),
-          String(tc.arguments['message'] ?? ''),
-        )
       } else if (tc.name === 'bubble_wait_input') {
         content = await this.handleWaitInput(tc.arguments, ilog)
       } else {
@@ -1923,41 +1958,59 @@ export class BubbleMiniLoop {
     }
   }
 
-  private handleSend(target: string, messageText: string): string {
+  /**
+   * Delivers a report to whoever owns this bubble: the parent bubble while it
+   * is still active, otherwise the runtime's own inbox. The sender address is
+   * `bubble:<id>`, which the recipient copies into `communicate` to answer.
+   */
+  private sendToOwner(messageText: string, conversationId: string | null): string {
     const bubble = this.bubble
-    if (target === 'main') {
-      const parent = this.activeParentBubble()
-      if (parent) {
-        parent.enqueueInbox({
-          kind: 'bubble_message',
-          sender_id: bubble.id,
-          message: messageText,
-        })
-        return tr('bubble.sent_parent', { id: parent.id })
-      }
-      this.inboxWatcher.push({
-        participant_id: bubble.id,
-        content: messageText,
-        source: 'bubble',
+    const sender = bubbleParticipantId(bubble.id)
+    const parent = this.activeParentBubble()
+    if (parent) {
+      parent.enqueueInbox({
+        kind: 'bubble_message',
+        sender_id: sender,
+        message: messageText,
+        conversation_id: conversationId,
       })
-      return tr('bubble.sent_main')
+      return tr('bubble.sent_parent', { id: parent.id })
     }
-    const targetBubble = this.store.get(target)
+    this.inboxWatcher.push({
+      participant_id: sender,
+      content: messageText,
+      source: 'bubble',
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    })
+    return tr('bubble.sent_main', { owner: this.ownerAddress })
+  }
+
+  /** Delivers an instruction from this bubble to one of its descendants. */
+  private sendToDescendant(bubbleId: string, messageText: string): string {
+    const bubble = this.bubble
+    const target = bubbleParticipantId(bubbleId)
+    const targetBubble = this.store.get(bubbleId)
     if (!targetBubble) {
-      return tr('bubble.target_missing', { target })
+      throw new Error(tr('tool_result.bubble.missing', { id: target }))
     }
     if (targetBubble.isTerminal()) {
-      return tr('bubble.target_terminal', { target })
+      throw new Error(
+        tr('tool_result.bubble.terminal', { id: target, status: targetBubble.status }),
+      )
     }
+    // What a parent tells its own child is a standing instruction.
     targetBubble.enqueueInbox({
       kind: 'bubble_message',
-      sender_id: bubble.id,
+      sender_id: bubbleParticipantId(bubble.id),
       message: messageText,
-      // Guidance a parent sends its own child is a standing instruction; a
-      // sibling's message is ordinary correspondence.
-      owner: targetBubble.parent_id === bubble.id,
+      owner: true,
     })
     return tr('bubble.sent_bubble', { target })
+  }
+
+  /** Whether `bubbleId` names a bubble below this one in the tree. */
+  private isOwnDescendant(bubbleId: string): boolean {
+    return bubbleId !== this.bubble.id && this.store.isDescendantOf(bubbleId, this.bubble.id)
   }
 
   /**
@@ -2235,12 +2288,12 @@ export class BubbleMiniLoop {
       // hears about the tree only through that parent's own merge.
       parent.enqueueInbox({
         kind: 'bubble_message',
-        sender_id: bubble.id,
+        sender_id: bubbleParticipantId(bubble.id),
         message: mergeMsg,
       })
     } else {
       this.inboxWatcher.push({
-        participant_id: bubble.id,
+        participant_id: bubbleParticipantId(bubble.id),
         content: mergeMsg,
         source: 'bubble',
       })

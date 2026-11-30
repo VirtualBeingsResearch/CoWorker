@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
-import type { IncomingEvent } from './incomingContent.js'
+import type { IncomingAttachment, IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor } from './inboxWatcher.js'
 import {
   cleanupBubbleWorkspace,
@@ -734,6 +734,10 @@ export type BubbleInboxItem =
        * standing instruction: it is pinned so a compression cannot drop it.
        */
       owner?: boolean
+      /** Conversation the sender named, for a reply that has to stay in it. */
+      conversation_id?: string | null
+      /** Attachments the sender passed along with the message. */
+      attachments?: IncomingAttachment[]
     }
 
 export interface PalaceInjectionRecord {
@@ -961,7 +965,7 @@ export class Bubble {
    * interrupted bubble is inactive and waits for the main thread to resume or
    * ignore it, exactly like the other completed states. A `waiting` bubble is
    * deliberately not terminal: it stays in `store.active`, keeps participant
-   * routing and `bubble_send` working, and only pauses cycle consumption.
+   * routing and `communicate` working, and only pauses cycle consumption.
    */
   isTerminal(): boolean {
     return (

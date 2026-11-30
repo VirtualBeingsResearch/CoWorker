@@ -19,7 +19,8 @@ flowchart TB
     palace["记忆宫殿 Palace (领域知识包)"]
 
     main -->|"bubble_spawn (full / participant / fresh)"| bubble
-    bubble -->|"bubble_done / bubble_send"| main
+    bubble -->|"bubble_done / communicate"| main
+    main -->|"communicate (bubble:id)"| bubble
     bubble -->|"bubble_promote"| sprite
     main -->|"sprite_create / communicate"| sprite
     sprite -->|"communicate (sprite:id)"| main
@@ -35,7 +36,7 @@ flowchart TB
 | **身份与提示词** | 唯一核心身份，含主动生存本能与 `<tick>` | 继承父级身份与提示词（`full` 模式保前缀缓存） | 共享协议底座 + 精灵独立名字、职责、专属提示词层与 `thinking.md` |
 | **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊与日志 |
 | **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/闹钟驱动，无事 `sleep` 零调用，不接收 `<tick>` |
-| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id` | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言 |
+| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言 |
 | **派生子分支** | 可派生泡泡、可升格/创建精灵 | 有界嵌套子泡泡（`depth <= 2`），不可创建精灵 | 可派生属于自己的泡泡，禁止创建二级精灵 |
 
 ---
@@ -47,8 +48,9 @@ flowchart TB
 - **前缀缓存优先**：`context_mode='full'`（默认，`fresh_start=false`）的泡泡保持与主线逐字节一致的 `systemPrompt` 与工具定义，复用主线的 Prompt Prefix Cache，仅在运行时拦截禁调工具；`context_mode='fresh'` 或 `'participant'` 本身不复用主线前缀，直接通过 `ToolRegistry.scoped({ hideIntercepted: true })` 从工具定义中隐藏被拦截工具。
 - **默认作用域边界**：
   - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及全部精灵变更工具（`bubble_promote`、`sprite_create`、`sprite_archive`、`sprite_unarchive`、`sprite_authorize`）；
-  - 未绑定 `participant_id` 时拦截 `communicate` 与 `call_client_tool`；已绑定时将两者锁定到该 `participant_id`（及可选 `conversation_id`），并在 `prepareBatch` 阶段过滤被拒调用；
+  - `communicate` 在泡泡内按作用域执行而不是拦截：只能联系所属运行时（`main`、`sprite:<id>`，嵌套泡泡为 `bubble:<父泡泡>`）与自己派生的子泡泡（`bubble:<id>`），已绑定 `participant_id` 时还可回复该对象（及可选 `conversation_id`）；未绑定时拦截 `call_client_tool`，已绑定时将其锁定到该对象，并在 `prepareBatch` 阶段过滤被拒调用；
   - 泡泡结束（`done`、`timeout`、`error`、`cancelled`、`promoted`）时自动调用 `BrowserSessionStore.closeByOwner(bubble.id)` 关闭该泡泡打开的浏览器会话，不影响主线与其他泡泡。
+- **统一内部地址**：主线、精灵、泡泡共用 `communicate` 一套地址：`main`（主线）、`sprite:<id>`（精灵）、`bubble:<id>`（所属运行时内的泡泡，兼容裸 `bbl_…`）。主线给泡泡发消息即 `communicate(participant_id='bubble:<id>', ...)`，消息作为指示被泡泡 pin 住（见 2.2）；泡泡的汇报与合并消息以 `bubble:<id>` 为 `participant_id` 到达，主线照抄即可回复。`bubble_check` 省略 `bubble_id` 时列出活跃泡泡及其地址。
 - **单泡泡用量与活动**：每个泡泡独立累计 `token_usage`（`input_tokens`、`output_tokens`、`cached_tokens`、`reasoning_tokens`），并记录实时 `activity` 与终态保留的 `last_activity`，透出至 `bubble_check`、合并消息、日志 `__meta__`、v3 `bubble_index.json` 与 `/api/admin/bubbles`。
 
 ### 2.2 内部上下文自动压缩与工具输出折叠
@@ -57,7 +59,7 @@ flowchart TB
 - **首轮不抢跑**：`full` 模式首轮调用前不提前压缩；每轮工具执行后若观测到输入 token 达到预算，则在泡泡内部压缩并维护记忆树脊柱，记录到该泡泡自己的交互日志，不触发主线潜意识也不修改主线短期记忆。
 - **身份锚定**：初始身份消息携带系统管理的 `bubble_identity` pin，压缩后自动回注；检查点或结构化自纠延长轮次预算后，pin 与上下文中的身份消息同步更新为当前预算。压缩失败保留原记忆并短暂冷却重试。
 - **指示锚定**：所属运行时（主线、父泡泡或宿主精灵）下发的指示和续跑指令，汇总进系统管理的 `bubble_instructions` pin（最多 20 条、8,000 字符，超出丢最旧的），随快照持久化，压缩或续跑后自动回注；兄弟泡泡的消息与外部参与者的消息不受影响。
-- **超长工具输出折叠**：单次纯文本工具结果超过阈值（默认 16,000 字符）时，原子写入 `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt`，向模型返回带路径的头部预览供 `read_file` 分页读取；`read_file`、`bubble_done`、`bubble_send`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect` 永不折叠。
+- **超长工具输出折叠**：单次纯文本工具结果超过阈值（默认 16,000 字符）时，原子写入 `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt`，向模型返回带路径的头部预览供 `read_file` 分页读取；`read_file`、`bubble_done`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_control` 永不折叠。
 
 ### 2.3 生命周期、持久化快照与跨重启自然续跑
 
@@ -90,7 +92,7 @@ stateDiagram-v2
 - **同步等待与汇聚**：
   - `bubble_wait(bubble_ids, mode='all' | 'any', timeout_seconds)` 事件驱动等待一组泡泡完成，超时时返回仍在运行的 ID 与各自进度；
   - `bubble_spawn(..., wait=true, wait_timeout_seconds?)` 同步等待单次新建或续跑的泡泡。
-- **零轮次 `waiting` 态**：泡泡内调用 `bubble_wait_input(reason?, timeout_seconds?)` 进入 `waiting` 挂起态，不消耗轮次；所有投递入口通过 `enqueueInbox()` 即时唤醒，支持绑定参与者消息、主线/兄弟 `bubble_send` 与等待超时恢复。
+- **零轮次 `waiting` 态**：泡泡内调用 `bubble_wait_input(reason?, timeout_seconds?)` 进入 `waiting` 挂起态，不消耗轮次；所有投递入口通过 `enqueueInbox()` 即时唤醒，支持绑定参与者消息、所属运行时经 `communicate` 下达的指示与等待超时恢复。
 - **多维预算与异常抢救**：
   - `timeout_seconds`：wall-clock 硬超时，到期中断在途调用并以独立短超时信号执行 `autoSummarize()`（状态记为 `timeout`，与手动 `cancelled` 明确区分）。到期前按平均单轮耗时（泡泡自己的历史，其次该模型在 bubble 作用域的统计，最后按 60 秒）各提醒一次：剩约两轮时提示开始收尾，只剩一轮时要求立即 `bubble_done`；`bubble_wait_input` 的等待不会吃掉最后两轮；管理端暂停期间墙钟冻结。主线可用 `bubble_control(bubble_id, timeout_seconds?, max_cycles?)` 在运行中重新设定时间预算（`0` 取消）与轮次上限，延长后两次提醒重新计算；
   - `thinking_effort`：细粒度思考档位（透传至 `cloneForBubble` 并写入快照）；
@@ -102,7 +104,7 @@ stateDiagram-v2
 - **选择性上下文装配**：`bubble_spawn(context_mode=...)` 支持 `full`（默认）、`participant`（仅保留绑定对象与会话相关消息并修复工具链）与 `fresh`（仅保留 pinned），不提供界限模糊的 `recent` 截断；`context_files` 将工作区内的指定文件注入上下文尾部（受工作区路径边界约束）。
 - **结构化交付**：`bubble_done(artifacts=[...])` 声明产出路径、类型与说明；`bubble_spawn(output_schema=...)` 声明 JSON Schema 契约，最终结论首次校验不通过时给予一次带明细的自纠机会，再次失败则以 `error` 收尾并保留原始结果。
 - **分页下钻**：`bubble_inspect(bubble_id, offset?, limit?)` 分页阅读完整交互日志（支持回退到活跃内存记录），突破 `bubble_check` 的 500 字符预览上限。
-- **同轮只读并发**：标注 `concurrencySafe: true` 的连续只读工具（`read_file`、`list_directory`、`find_files`、`grep_files`、`search_web`、`fetch_url`、`query_memory`、`get_skill`、`bubble_inspect`、`bubble_check`、`bubble_list`）在同轮内并发执行，写工具与泡泡控制工具保持串行屏障，结果严格按原始调用顺序回填上下文。
+- **同轮只读并发**：标注 `concurrencySafe: true` 的连续只读工具（`read_file`、`list_directory`、`find_files`、`grep_files`、`search_web`、`fetch_url`、`query_memory`、`get_skill`、`bubble_inspect`、`bubble_check`）在同轮内并发执行，写工具与泡泡控制工具保持串行屏障，结果严格按原始调用顺序回填上下文。
 
 ### 2.6 Workspace 隔离、有界嵌套树与实时事件流
 
@@ -110,7 +112,7 @@ stateDiagram-v2
   - `shared`（默认）：共享父级工作区；
   - `worktree`：在 Git 仓库下以纯参数数组执行 `git worktree add` 在 `<logsDir>/bubbles/worktrees/<id>` 创建独立分支 `bubble/<id>` 与工作树，并将该泡泡的 `fileTools` 与 `codeTools` 根目录绑定到该工作树；收尾采集 `git status --short`、`git diff --stat HEAD` 与新增提交写入合并消息；空工作树或取消时自动清理，有实质改动时保留供审阅，启动与快照裁剪时自动清扫孤儿工作树；
   - `tempdir`：在 `<logsDir>/bubbles/tmp/<id>` 分配隔离临时目录，取消或空目录时自动清理。
-- **有界嵌套泡泡树**：每个泡泡记录 `parent_id`、`root_id` 与 `depth`，硬上限 `BUBBLE_MAX_DEPTH = 2`。一级泡泡通过与主线同 schema 的父作用域包装调用 `bubble_spawn`/`bubble_wait`/`bubble_cancel`/`bubble_control`，fork 自身 `stm` 与工作区；子泡泡结果回传父泡泡 inbox；父泡泡仅能管理自身后代；取消或提前结束父泡泡会级联取消所有未终结子孙；深度达到 2 时拦截继续派生。
+- **有界嵌套泡泡树**：每个泡泡记录 `parent_id`、`root_id` 与 `depth`，硬上限 `BUBBLE_MAX_DEPTH = 2`。一级泡泡通过与主线同 schema 的父作用域包装调用 `bubble_spawn`/`bubble_wait`/`bubble_cancel`/`bubble_control`，fork 自身 `stm` 与工作区；子泡泡通过 `communicate(participant_id='bubble:<父泡泡>')` 汇报，结果回传父泡泡 inbox；父泡泡仅能管理自身后代；取消或提前结束父泡泡会级联取消所有未终结子孙；深度达到 2 时拦截继续派生。
 - **管理端 SSE 实时事件流**：`BubbleStore` 发布 `spawned`、`activity`、`checkpoint`、`waiting`、`resumed`、`promoted` 与终态事件；`GET /api/admin/bubbles/events` 以 SSE 向管理端首帧推送活跃快照并实时转发更新（支持 `scope` 与 `bubble_id` 过滤），Web 面板实时展示活动徽章、累计 token、`workspace_mode` 与父子深度缩进。
 
 ---

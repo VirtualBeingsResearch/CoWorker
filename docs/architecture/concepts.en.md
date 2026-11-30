@@ -67,7 +67,7 @@ The following tools are registered by default at startup:
 - Communication tools: `communicate`, `list_connections`
 - Person tools (optional sub-mechanism, disabled with `MEMORY__PERSONA_ENABLED=false`): `persona` (`bind` attaches a communication address to a known or new person and records address notes, `note` records person-level personalized notes, `card` reads the rendered card framework, `merge` merges duplicate people)
 - Skills and tasks: `get_skill`, `task_create`, `task_get`, `task_list`, `task_update`
-- Bubble tools (registered when `AGENT__BUBBLE_THINKING=true`): `bubble_spawn`, `bubble_wait`, `bubble_wait_input`, `bubble_inspect`, `bubble_check`, `bubble_send`, `bubble_cancel`, `bubble_list`, `bubble_done`
+- Bubble tools (registered when `AGENT__BUBBLE_THINKING=true`): `bubble_spawn`, `bubble_wait`, `bubble_wait_input`, `bubble_inspect`, `bubble_check`, `bubble_cancel`, `bubble_control`, `bubble_done`; messages between the main line and a Bubble go through `communicate` (address `bubble:<id>`)
 - Sprite tools (main line only): `bubble_promote`, `sprite_create`, `sprite_list`, `sprite_archive`, `sprite_unarchive`, `sprite_authorize`
 
 `visual_analyze` is registered by default and is visible only to main models without vision capability; vision-capable main models inspect images directly with `view_image` instead. It becomes available after `LLM__VISION_PROVIDER` and `LLM__VISION_MODEL` are configured:

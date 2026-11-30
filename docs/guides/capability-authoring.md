@@ -73,7 +73,8 @@ memory_tags: [reliability, incident]
 - 核心安全模式才设置 `protected: true`。
 
 后台 Bubble 结束时，`bubble_done` 的 result 会随合并消息回到主线。运行中途需要主线
-立即知道时，使用 `bubble_send(target="main", ...)`；需要长期留存时写入允许的持久化载体。
+立即知道时，泡泡用 `communicate(participant_id="main", ...)` 汇报，主线用
+`communicate(participant_id="bubble:<id>", ...)` 下达指示；需要长期留存时写入允许的持久化载体。
 
 ## 本地化
 

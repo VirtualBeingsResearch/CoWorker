@@ -13,6 +13,7 @@ import {
   createBubbleMessageRouter,
   createBubbleTools,
   createCodeTools,
+  createMainCommunicateAdapter,
   createSystemTools,
   createTaskTools,
   Identity,
@@ -413,7 +414,7 @@ describe('bubble_wait orchestration primitive', () => {
 })
 
 describe('zero-cycle waiting state (bubble_wait_input)', () => {
-  it('wakes instantly from bubble_send without spending a cycle', async () => {
+  it('wakes instantly from a communicate instruction without spending a cycle', async () => {
     const root = tempDir('wait-input-send')
     const requests: LLMCompleteRequest[] = []
     const brain = makeBrain((request) => {
@@ -425,9 +426,14 @@ describe('zero-cycle waiting state (bubble_wait_input)', () => {
           timeout_seconds: 300,
         })
       }
-      return done('woke from bubble_send')
+      return done('woke from the instruction')
     })
     const harnessed = harness(root, brain)
+    const communicate = createMainCommunicateAdapter({
+      fallback: { send: async () => 'fallback', listConnections: () => [] },
+      getRegistry: () => null,
+      getBubbles: () => harnessed.store,
+    })
     const bubble = createBubble(harnessed.store, brain, { goal: 'wait for a message' })
     const running = runBubble(bubble, brain, harnessed)
 
@@ -436,21 +442,28 @@ describe('zero-cycle waiting state (bubble_wait_input)', () => {
     expect(bubble.cycles_used).toBe(1)
     expect(bubble.activity).toBe('waiting')
     expect(harnessed.store.activeCount()).toBe(1)
-    const listed = await harnessed.registry.get('bubble_list')!.execute({}, {})
-    expect(listed).toContain(bubble.id)
+    // Without an id, bubble_check lists the active bubbles at their addresses.
+    const listed = (await harnessed.registry.get('bubble_check')!.execute({}, {})) as string
+    expect(listed).toContain(`bubble:${bubble.id}`)
     expect(listed).toContain('waiting')
+    expect(communicate.listConnections().map((connection) => connection.participant_id)).toContain(
+      `bubble:${bubble.id}`,
+    )
 
-    const sent = await harnessed.registry
-      .get('bubble_send')!
-      .execute({ target: bubble.id, message: 'payload from main' }, {})
-    expect(sent).toBe(tr('tool_result.bubble.sent', { id: bubble.id }))
+    const sent = await communicate.send({
+      participant_id: `bubble:${bubble.id}`,
+      message: 'payload from main',
+    })
+    expect(sent).toBe(tr('bubble.messaging.delivered_to_bubble', { target: `bubble:${bubble.id}` }))
     await running
 
     expect(bubble.status).toBe('done')
-    expect(bubble.result).toBe('woke from bubble_send')
+    expect(bubble.result).toBe('woke from the instruction')
     expect(bubble.cycles_used).toBe(2)
     expect(requests).toHaveLength(2)
     expect(JSON.stringify(requests[1]!.messages)).toContain('payload from main')
+    // An instruction of the main line is pinned, not left as an ordinary message.
+    expect(bubble.owner_instructions).toEqual(['payload from main'])
   })
 
   it('wakes instantly from a bound participant inbound message', async () => {

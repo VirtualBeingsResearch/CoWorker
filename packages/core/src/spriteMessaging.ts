@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { AgentRuntime } from './agent.js'
+import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboxWatcher } from './inboxWatcher.js'
 import {
@@ -15,7 +16,7 @@ import type {
   ConnectionSummary,
 } from './tools/communicateTools.js'
 
-/** Canonical participant id of the main line inside sprite messaging. */
+/** Canonical participant id of the main line inside internal messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'
 export const SPRITE_PARTICIPANT_PREFIX = 'sprite:'
 /**
@@ -23,6 +24,12 @@ export const SPRITE_PARTICIPANT_PREFIX = 'sprite:'
  * same-machine channel and never an external IM allow-list entry.
  */
 export const ADMIN_DIRECT_PARTICIPANT_ID = 'admin:direct'
+/**
+ * Canonical internal address of one bubble inside the runtime that owns it:
+ * `bubble:<id>`. A bare bubble id (`bbl_...`) is accepted as the same address.
+ */
+export const BUBBLE_PARTICIPANT_PREFIX = 'bubble:'
+const BARE_BUBBLE_ID_PATTERN = /^bbl_[A-Za-z0-9_]+$/
 
 /** Canonical internal address of one sprite: `sprite:<id>`. */
 export function spriteParticipantId(spriteId: string): string {
@@ -35,6 +42,46 @@ export function parseSpriteParticipantId(raw: string): string | null {
   if (!text.startsWith(SPRITE_PARTICIPANT_PREFIX)) return null
   const id = text.slice(SPRITE_PARTICIPANT_PREFIX.length)
   return isValidSpriteId(id) ? id : null
+}
+
+/** Canonical internal address of one bubble: `bubble:<id>`. */
+export function bubbleParticipantId(bubbleId: string): string {
+  return `${BUBBLE_PARTICIPANT_PREFIX}${bubbleId.trim()}`
+}
+
+/**
+ * Returns the bubble id encoded in `bubble:<id>`, or in a bare `bbl_...` id,
+ * or `null` for another address.
+ */
+export function parseBubbleParticipantId(raw: string): string | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (text.startsWith(BUBBLE_PARTICIPANT_PREFIX))
+    return text.slice(BUBBLE_PARTICIPANT_PREFIX.length) || null
+  return BARE_BUBBLE_ID_PATTERN.test(text) ? text : null
+}
+
+/** An address that stays inside this process and never reaches a channel. */
+export type InternalAddress =
+  | { kind: 'main' }
+  | { kind: 'admin' }
+  | { kind: 'sprite'; id: string }
+  | { kind: 'bubble'; id: string }
+
+/** Parses `main`, `admin:direct`, `sprite:<id>`, or `bubble:<id>`; `null` for anything else. */
+export function parseInternalAddress(raw: string): InternalAddress | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (text === MAIN_PARTICIPANT_ID) return { kind: 'main' }
+  if (text === ADMIN_DIRECT_PARTICIPANT_ID) return { kind: 'admin' }
+  const spriteId = parseSpriteParticipantId(text)
+  if (spriteId) return { kind: 'sprite', id: spriteId }
+  const bubbleId = parseBubbleParticipantId(text)
+  if (bubbleId) return { kind: 'bubble', id: bubbleId }
+  return null
+}
+
+/** Whether `raw` is one of the internal addresses, which no channel can deliver to. */
+export function isInternalAddress(raw: string): boolean {
+  return parseInternalAddress(raw) !== null
 }
 
 /** Any host control address (`openai:control`, `weixin:control`, ...). */
@@ -137,13 +184,61 @@ export function deliverMainToSprite(
     sender_id: MAIN_PARTICIPANT_ID,
     content: request.message,
     conversation_id: request.conversation_id ?? null,
-    source: 'sprite',
+    // Sourced as the main line, so the sprite reads "from the main line"
+    // rather than "from a sprite".
+    source: 'main',
     attachments: incomingAttachments(request.attachments),
   })
   return tr('sprite.messaging.delivered_to_sprite', {
     name: manifest.name,
     sprite: spriteParticipantId(manifest.id),
   })
+}
+
+/**
+ * Main line -> bubble: queue an instruction for the bubble's next cycle and
+ * wake a `waiting` one. The message is an owner instruction, so the bubble
+ * pins it against its own compressions.
+ */
+export function deliverMainToBubble(
+  store: BubbleStore,
+  bubbleId: string,
+  request: CommunicateDispatchRequest,
+): string {
+  const target = bubbleParticipantId(bubbleId)
+  const bubble: Bubble | undefined = store.get(bubbleId)
+  if (!bubble) {
+    throw new Error(tr('tool_result.bubble.missing', { id: target }))
+  }
+  if (bubble.isTerminal()) {
+    throw new Error(
+      tr('bubble.messaging.bubble_terminal', {
+        target,
+        status: bubble.status,
+        hint: bubbleTerminalHint(bubble),
+      }),
+    )
+  }
+  bubble.enqueueInbox({
+    kind: 'bubble_message',
+    sender_id: MAIN_PARTICIPANT_ID,
+    message: request.message,
+    owner: true,
+    conversation_id: request.conversation_id ?? null,
+    attachments: incomingAttachments(request.attachments),
+  })
+  return tr('bubble.messaging.delivered_to_bubble', { target })
+}
+
+/** What the main line can do instead of messaging a bubble that already ended. */
+function bubbleTerminalHint(bubble: Bubble): string {
+  if (bubble.promoted_sprite_id) {
+    return tr('bubble.messaging.hint_promoted', {
+      sprite: spriteParticipantId(bubble.promoted_sprite_id),
+    })
+  }
+  if (bubble.status === 'cancelled') return tr('bubble.messaging.hint_cancelled')
+  return tr('bubble.messaging.hint_resume', { id: bubble.id })
 }
 
 /** Sprite -> main: queue an event whose sender is the sprite's canonical address. */
@@ -287,6 +382,19 @@ export function spriteConnectionSummaries(
     }))
 }
 
+/** `bubble:<id>` connection rows for the owning runtime's `list_connections`. */
+export function bubbleConnectionSummaries(bubbles: readonly Bubble[]): ConnectionSummary[] {
+  return bubbles.map((bubble) => ({
+    participant_id: bubbleParticipantId(bubble.id),
+    channel: 'bubble',
+    kind: 'bubble',
+    display_name: bubble.goal.slice(0, 60),
+    active: true,
+    last_sent_at: null,
+    last_received_at: null,
+  }))
+}
+
 function mergeConnections(
   primary: ConnectionSummary[],
   extra: ConnectionSummary[],
@@ -302,32 +410,50 @@ function mergeConnections(
 }
 
 /**
- * Main-line `communicate` adapter. `sprite:<id>` addresses are routed inside
- * the process; every other address keeps using the host channel bus.
+ * Main-line `communicate` adapter. `sprite:<id>` and `bubble:<id>` addresses
+ * are routed inside the process; every other address keeps using the host
+ * channel bus.
  */
 export function createMainCommunicateAdapter(options: {
   fallback: CommunicateDispatcher
   getRegistry: () => SpriteMessagingRegistry | null
   getSpriteManifests?: () => SpriteManifest[]
+  /** The main line's bubble store; resolved per send so it may be created later. */
+  getBubbles?: () => BubbleStore | null
 }): CommunicateDispatcher {
   return {
     async send(request) {
       const spriteId = parseSpriteParticipantId(request.participant_id)
-      if (!spriteId) return options.fallback.send(request)
-      const registry = options.getRegistry()
-      if (!registry) {
-        throw new Error(
-          tr('sprite.messaging.not_found', {
-            sprite: request.participant_id.trim(),
-          }),
-        )
+      if (spriteId) {
+        const registry = options.getRegistry()
+        if (!registry) {
+          throw new Error(
+            tr('sprite.messaging.not_found', {
+              sprite: request.participant_id.trim(),
+            }),
+          )
+        }
+        return deliverMainToSprite(registry, spriteId, request)
       }
-      return deliverMainToSprite(registry, spriteId, request)
+      const bubbleId = parseBubbleParticipantId(request.participant_id)
+      if (bubbleId) {
+        const store = options.getBubbles?.() ?? null
+        if (!store) {
+          throw new Error(
+            tr('bubble.messaging.no_bubble_store', { target: bubbleParticipantId(bubbleId) }),
+          )
+        }
+        return deliverMainToBubble(store, bubbleId, request)
+      }
+      return options.fallback.send(request)
     },
     listConnections() {
       const manifests = options.getSpriteManifests?.() ?? options.getRegistry()?.list() ?? []
       return mergeConnections(
-        spriteConnectionSummaries(manifests),
+        [
+          ...spriteConnectionSummaries(manifests),
+          ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
+        ],
         options.fallback.listConnections(),
       )
     },

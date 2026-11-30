@@ -36,7 +36,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
     definition: {
       name: 'communicate',
       description:
-        '向指定通信对象发送消息。participant_id 表示对象；conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。',
+        '向指定通信对象发送消息。participant_id 可以是外部参与者，也可以是内部地址：main（主线）、sprite:<id>（精灵）、bubble:<id>（泡泡）。conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。',
       parameters: {
         type: 'object',
         properties: {
