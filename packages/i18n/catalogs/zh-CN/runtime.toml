@@ -461,6 +461,9 @@ identity = '''[泡泡模式]
 {{external}}- task_create/execute_code 等工具使用独立作业存储，不影响父线程，但文件系统共享；执行代码时建议通过 cwd 参数指定独立工作目录。若需要等待代码结果再继续，可对 execute_code 传 block=true，通常比反复 get_code_result 更省轮次。
 - 不要调用 restart_self、clear_short_term_memory、compress_memory 等影响父线程状态的工具。'''
 identity_pin_label = "泡泡身份"
+instructions_pin_label = "始终有效的指示"
+instructions_pin_header = "以下是主线或父泡泡下达的全部指示，按时间顺序排列。无论记忆如何压缩，都必须继续遵守；与后续消息冲突时以靠后的指示为准："
+instructions_pin_item = "{{index}}. {{text}}"
 resume_timeout = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
 resume_done = "[系统] 泡泡此前已完成任务，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文推进本次补充工作；完成后请再次调用 bubble_done(result=...) 提交最终结论。"
 resume_error = "[系统] 泡泡此前因执行出错而停止，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请检查已有上下文与错误信息后继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"

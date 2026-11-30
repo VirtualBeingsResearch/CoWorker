@@ -193,6 +193,7 @@ export interface BubbleSnapshotRecord {
   compressed_context: WireMessage[] | null
   inner_messages: WireMessage[]
   pinned_items: PinnedItem[]
+  owner_instructions: string[]
 }
 
 function snapshotString(value: unknown, fallback = ''): string {
@@ -622,6 +623,7 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     compressed_context: bubble.compressed_context,
     inner_messages: bubble.inner_messages,
     pinned_items: bubble.pinned_items,
+    owner_instructions: [...bubble.owner_instructions],
   }
 }
 
@@ -697,12 +699,23 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.compressed_context = Array.isArray(compressed) ? snapshotMessages(compressed) : null
   bubble.inner_messages = snapshotMessages(rec['inner_messages'])
   bubble.pinned_items = snapshotPinnedItems(rec['pinned_items'])
+  bubble.owner_instructions = snapshotStringArray(rec['owner_instructions'])
   return bubble
 }
 
 export type BubbleInboxItem =
   | { kind: 'inbound_event'; event: IncomingEvent }
-  | { kind: 'bubble_message'; sender_id: string; message: string }
+  | {
+      kind: 'bubble_message'
+      sender_id: string
+      message: string
+      /**
+       * Set when the runtime that owns this bubble (the main line, the parent
+       * bubble, or the hosting sprite) sent the message. Such a message is a
+       * standing instruction: it is pinned so a compression cannot drop it.
+       */
+      owner?: boolean
+    }
 
 export interface PalaceInjectionRecord {
   palaces: string[]
@@ -832,6 +845,12 @@ export class Bubble {
   resume_count = 0
   last_resumed_at: Date | null = null
   pinned_items: PinnedItem[] = []
+  /**
+   * Every instruction the owning runtime sent, oldest first. It is the source
+   * of the `bubble_instructions` pin, which keeps these instructions visible
+   * after the bubble compresses its own memory.
+   */
+  owner_instructions: string[] = []
   readonly inbox: BubbleInboxItem[] = []
   /** Waiters woken synchronously when `enqueueInbox` adds an item. */
   private readonly inboxWaiters = new Set<() => void>()
@@ -1828,6 +1847,9 @@ export class BubbleStore {
 const INTERNAL_ROUTER_SOURCES = new Set([
   'alarm',
   'bubble',
+  // A sprite reporting to the main line must never be swallowed by a bubble
+  // that happens to be bound to a `sprite:<id>` address.
+  'sprite',
   'code_job',
   'compress_memory',
   'system',

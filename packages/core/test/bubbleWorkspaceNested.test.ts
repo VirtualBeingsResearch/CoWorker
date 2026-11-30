@@ -574,6 +574,126 @@ describe('bounded nested bubble tree', () => {
     })
   })
 
+  it("refreshes only a nested bubble's own identity when a checkpoint raises its budget", async () => {
+    const root = tempDir('nested-identity')
+    const logsDir = path.join(root, 'data', 'logs')
+    const requests: LLMCompleteRequest[] = []
+    const turns = new Map<string, number>()
+    const brain = makeBrain((req) => {
+      requests.push(req)
+      const goal = callerGoal(req)
+      const turn = (turns.get(goal) ?? 0) + 1
+      turns.set(goal, turn)
+      if (goal === 'budgeted child') {
+        return turn === 1
+          ? reply('', [
+              {
+                id: 'k1',
+                name: 'bubble_done',
+                arguments: { result: 'midway', checkpoint: true },
+              },
+            ])
+          : done('child finished')
+      }
+      if (goal === 'budget parent') {
+        return turn === 1
+          ? reply('', [
+              {
+                id: 'c1',
+                name: 'bubble_spawn',
+                arguments: { goal: 'budgeted child', max_cycles: 2, wait: true },
+              },
+            ])
+          : done('parent finished')
+      }
+      return reply('main answer')
+    })
+    const harnessed = harness(brain, root, { logsDir })
+
+    await spawn(harnessed, { goal: 'budget parent' })
+    const parent = findByGoal(harnessed, 'budget parent')
+    await parent.promise
+    const child = findByGoal(harnessed, 'budgeted child')
+    await child.promise
+
+    expect([parent.status, child.status]).toEqual(['done', 'done'])
+    expect([child.initial_max_cycles, child.max_cycles]).toEqual([2, 4])
+
+    // The child forksed the parent's memory, so its context holds two identity
+    // messages. The checkpoint raised its own budget; the forked parent identity
+    // is shared with the parent's live memory and must stay untouched.
+    const childRequests = requests.filter((req) => callerGoal(req) === 'budgeted child')
+    expect(childRequests).toHaveLength(2)
+    expect(
+      childRequests[0]!.messages
+        .filter((message) => message.pin_id === 'bubble_identity')
+        .map(messageText),
+    ).toEqual([
+      tr('bubble.identity', {
+        id: parent.id,
+        goal: 'budget parent',
+        max_cycles: 10,
+        external: tr('bubble.unbound'),
+      }),
+      tr('bubble.identity', {
+        id: child.id,
+        goal: 'budgeted child',
+        max_cycles: 2,
+        external: tr('bubble.unbound'),
+      }) +
+        tr('bubble.nested_identity', {
+          parent: parent.id,
+          depth: 2,
+          max_depth: BUBBLE_MAX_DEPTH,
+        }),
+    ])
+    expect(
+      childRequests[1]!.messages
+        .filter((message) => message.pin_id === 'bubble_identity')
+        .map(messageText),
+    ).toEqual([
+      tr('bubble.identity', {
+        id: parent.id,
+        goal: 'budget parent',
+        max_cycles: 10,
+        external: tr('bubble.unbound'),
+      }),
+      tr('bubble.identity', {
+        id: child.id,
+        goal: 'budgeted child',
+        max_cycles: 4,
+        external: tr('bubble.unbound'),
+      }) +
+        tr('bubble.nested_identity', {
+          parent: parent.id,
+          depth: 2,
+          max_depth: BUBBLE_MAX_DEPTH,
+        }),
+    ])
+    expect(child.pinned_items.find((item) => item.pin_id === 'bubble_identity')?.content).toContain(
+      tr('bubble.identity', {
+        id: child.id,
+        goal: 'budgeted child',
+        max_cycles: 4,
+        external: tr('bubble.unbound'),
+      }),
+    )
+
+    const parentRequest = requests.filter((req) => callerGoal(req) === 'budget parent').at(-1)!
+    const parentIdentities = parentRequest.messages.filter(
+      (message) => message.pin_id === 'bubble_identity',
+    )
+    expect(parentIdentities).toHaveLength(1)
+    expect(messageText(parentIdentities[0]!)).toContain(
+      tr('bubble.identity', {
+        id: parent.id,
+        goal: 'budget parent',
+        max_cycles: 10,
+        external: tr('bubble.unbound'),
+      }),
+    )
+  })
+
   it('hides the depth-limit controls from a fresh second-level bubble', async () => {
     const root = tempDir('nested-fresh')
     const logsDir = path.join(root, 'data', 'logs')

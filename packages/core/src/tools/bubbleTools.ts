@@ -1055,6 +1055,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
               kind: 'bubble_message',
               sender_id: tr('tool_result.bubble.sender_main'),
               message: goal.trim(),
+              owner: true,
             })
           }
           resumed.handoff_transparency =
@@ -1607,6 +1608,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         kind: 'bubble_message',
         sender_id: tr('tool_result.bubble.sender_main'),
         message,
+        owner: true,
       })
       return tr('tool_result.bubble.sent', { id: target })
     },

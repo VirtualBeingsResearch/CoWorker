@@ -55,7 +55,8 @@ flowchart TB
 
 - 泡泡拥有独立的 `ShortTermMemory` 实例，继承主线的 token 水位、压缩比例与记忆树参数（`maxTokens`、`compressRatio`、`treeEnabled` 等）。
 - **首轮不抢跑**：`full` 模式首轮调用前不提前压缩；每轮工具执行后若观测到输入 token 达到预算，则在泡泡内部压缩并维护记忆树脊柱，记录到该泡泡自己的交互日志，不触发主线潜意识也不修改主线短期记忆。
-- **身份锚定**：初始身份消息携带系统管理的 `bubble_identity` pin，压缩后自动回注；压缩失败保留原记忆并短暂冷却重试。
+- **身份锚定**：初始身份消息携带系统管理的 `bubble_identity` pin，压缩后自动回注；检查点或结构化自纠延长轮次预算后，pin 与上下文中的身份消息同步更新为当前预算。压缩失败保留原记忆并短暂冷却重试。
+- **指示锚定**：所属运行时（主线、父泡泡或宿主精灵）下发的指示和续跑指令，汇总进系统管理的 `bubble_instructions` pin（最多 20 条、8,000 字符，超出丢最旧的），随快照持久化，压缩或续跑后自动回注；兄弟泡泡的消息与外部参与者的消息不受影响。
 - **超长工具输出折叠**：单次纯文本工具结果超过阈值（默认 16,000 字符）时，原子写入 `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt`，向模型返回带路径的头部预览供 `read_file` 分页读取；`read_file`、`bubble_done`、`bubble_send`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect` 永不折叠。
 
 ### 2.3 生命周期、持久化快照与跨重启自然续跑

@@ -43,6 +43,39 @@ const log = getLogger('core.bubbleLoop')
 /** Pin that keeps the bubble's identity visible across its own compressions. */
 export const BUBBLE_IDENTITY_PIN_ID = 'bubble_identity'
 
+/**
+ * Pin that keeps every instruction the owning runtime sent (the main line, the
+ * parent bubble, or the hosting sprite) visible across the bubble's own
+ * compressions.
+ */
+export const BUBBLE_INSTRUCTIONS_PIN_ID = 'bubble_instructions'
+
+/** Most instructions the pin keeps. */
+const BUBBLE_INSTRUCTIONS_MAX_ITEMS = 20
+/** Largest rendered size of the instructions pin; the oldest go first. */
+const BUBBLE_INSTRUCTIONS_MAX_CHARS = 8_000
+
+/** Renders the standing instructions of a bubble as the content of its pin. */
+export function formatBubbleInstructions(instructions: readonly string[]): string {
+  const items = instructions.map((text, index) =>
+    tr('bubble.instructions_pin_item', { index: index + 1, text }),
+  )
+  return `${tr('bubble.instructions_pin_header')}\n${items.join('\n')}`
+}
+
+/** Appends one instruction, dropping the oldest until both limits hold. */
+export function appendBubbleInstruction(instructions: readonly string[], text: string): string[] {
+  const next = [...instructions, text]
+  while (
+    next.length > 1 &&
+    (next.length > BUBBLE_INSTRUCTIONS_MAX_ITEMS ||
+      formatBubbleInstructions(next).length > BUBBLE_INSTRUCTIONS_MAX_CHARS)
+  ) {
+    next.shift()
+  }
+  return next
+}
+
 /** How long a failed bubble compression is skipped before retrying. */
 const BUBBLE_COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 
@@ -466,6 +499,11 @@ export class BubbleMiniLoop {
   private wallClockTimedOut = false
   /** Remaining output-schema self-corrections; one correction is allowed. */
   private outputSchemaCorrectionsLeft = 1
+  /**
+   * Identity text of this bubble's own identity message in the primary, or
+   * `null` before the first one is appended.
+   */
+  private renderedIdentity: string | null = null
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -687,9 +725,14 @@ export class BubbleMiniLoop {
     // The identity is a pin so it comes back after a compression pushed the
     // original message into the memory tree. Registering it before the first
     // `think` does not alter the forked prompt or tool schemas.
+    // A resumed primary still shows the identity text the snapshot pinned.
+    this.renderedIdentity =
+      bubble.pinned_items.find((item) => item.pin_id === BUBBLE_IDENTITY_PIN_ID)?.content ?? null
     stm.pin(BUBBLE_IDENTITY_PIN_ID, tr('bubble.identity_pin_label'), identityContent, {
       systemManaged: true,
     })
+    // Instructions a previous run already received come back with the snapshot.
+    this.syncInstructionsPin(stm)
     if (bubble.forked_tree.length > 0) {
       stm.setTreeNodes(bubble.forked_tree)
     }
@@ -703,6 +746,7 @@ export class BubbleMiniLoop {
         content: identityContent,
         pin_id: BUBBLE_IDENTITY_PIN_ID,
       })
+      this.renderedIdentity = identityContent
       if (bubble.inner_messages.length > 0) {
         for (const m of bubble.inner_messages) {
           stm.append(m)
@@ -1156,11 +1200,33 @@ export class BubbleMiniLoop {
           conversation_id: evt.conversation_id,
         })
       } else {
-        const content = tr('bubble.from_bubble', {
-          sender: item.sender_id,
-          message: item.message,
-        })
-        stm.append({ role: 'user', content })
+        if (item.owner) {
+          // An instruction from the owning runtime is pinned as one consolidated
+          // list. The delivered message carries the pin id, so the list is
+          // re-injected whole once a compression has consumed it. The list sits
+          // at the tail, where the newest instruction is read; a copy an earlier
+          // cycle or a resumed run left in the primary is moved, not duplicated.
+          bubble.owner_instructions = appendBubbleInstruction(
+            bubble.owner_instructions,
+            item.message,
+          )
+          this.syncInstructionsPin(stm)
+          stm.setMessages(
+            stm.all().filter((message) => message.pin_id !== BUBBLE_INSTRUCTIONS_PIN_ID),
+          )
+          stm.append({
+            role: 'user',
+            content: `[${tr('bubble.instructions_pin_label')}]\n${formatBubbleInstructions(bubble.owner_instructions)}`,
+            pin_id: BUBBLE_INSTRUCTIONS_PIN_ID,
+            source: 'pinned_context',
+          })
+        } else {
+          const content = tr('bubble.from_bubble', {
+            sender: item.sender_id,
+            message: item.message,
+          })
+          stm.append({ role: 'user', content })
+        }
         ilog.logMessageIn({
           participant_id: item.sender_id,
           content: item.message,
@@ -1168,6 +1234,57 @@ export class BubbleMiniLoop {
         })
       }
     }
+  }
+
+  /** Registers, or refreshes, the instructions pin from the bubble's instructions. */
+  private syncInstructionsPin(stm: ShortTermMemory): void {
+    const instructions = this.bubble.owner_instructions
+    if (instructions.length === 0) return
+    stm.pin(
+      BUBBLE_INSTRUCTIONS_PIN_ID,
+      tr('bubble.instructions_pin_label'),
+      formatBubbleInstructions(instructions),
+      { systemManaged: true },
+    )
+  }
+
+  /**
+   * Rewrites the identity pin after a budget change: in the pin store, and in
+   * the primary message while it is still there, so the model reads the cycle
+   * budget it actually has instead of the one the run started with.
+   *
+   * Only this bubble's own identity message is replaced, with a new object. A
+   * nested bubble forks its parent's memory, so the primary also holds the
+   * parent's identity message, and every forked message object is shared with
+   * the parent's live memory.
+   */
+  private refreshIdentityPin(stm: ShortTermMemory): void {
+    const content = this.buildIdentityContent(this.bubble)
+    const previous = this.renderedIdentity
+    if (content === previous) return
+    stm.pin(BUBBLE_IDENTITY_PIN_ID, tr('bubble.identity_pin_label'), content, {
+      systemManaged: true,
+    })
+    if (previous !== null) {
+      const label = tr('bubble.identity_pin_label')
+      // The original identity is a system message; a re-injected pin is a user
+      // message with the pin label in front of the same text.
+      const isOwnIdentity = (message: WireMessage): boolean =>
+        message.pin_id === BUBBLE_IDENTITY_PIN_ID &&
+        (message.content === previous || message.content === `[${label}]\n${previous}`)
+      const messages = stm.all()
+      const index = messages.findIndex(isOwnIdentity)
+      if (index >= 0) {
+        const next = [...messages]
+        const original = messages[index]!
+        next[index] = {
+          ...original,
+          content: original.role === 'user' ? `[${label}]\n${content}` : content,
+        }
+        stm.setMessages(next)
+      }
+    }
+    this.renderedIdentity = content
   }
 
   private warnIfBursting(
@@ -1464,6 +1581,8 @@ export class BubbleMiniLoop {
           })
           this.handleSend('main', checkpointMsg)
           const ext = this.extendCycleBudgetForCheckpoint()
+          // The identity names the cycle budget, which a checkpoint just raised.
+          this.refreshIdentityPin(stm)
           content =
             ext > 0
               ? tr('bubble.checkpoint_extended', {
@@ -1475,6 +1594,8 @@ export class BubbleMiniLoop {
           const final = this.applyFinalResult(resultText, tc.arguments['artifacts'])
           content = final.content
           isError = final.isError
+          // A failed schema check may have granted one correction cycle.
+          this.refreshIdentityPin(stm)
         }
       } else if (tc.name === 'bubble_send') {
         content = this.handleSend(
@@ -1654,6 +1775,9 @@ export class BubbleMiniLoop {
       kind: 'bubble_message',
       sender_id: bubble.id,
       message: messageText,
+      // Guidance a parent sends its own child is a standing instruction; a
+      // sibling's message is ordinary correspondence.
+      owner: targetBubble.parent_id === bubble.id,
     })
     return tr('bubble.sent_bubble', { target })
   }

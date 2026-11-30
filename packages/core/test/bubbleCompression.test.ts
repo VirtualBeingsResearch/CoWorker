@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withLocale } from '@coworker/i18n'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
 import {
+  appendBubbleInstruction,
   Brain,
   BubbleMiniLoop,
   BubbleStore,
@@ -413,6 +414,128 @@ describe('bubble internal compression', () => {
       true,
     )
     expect(resumedRequest.messages.filter((m) => m.pin_id === 'bubble_identity')).toHaveLength(1)
+  })
+
+  it('pins instructions from the owning runtime so compressions cannot drop them', async () => {
+    const root = tempDir('coworker-bubble-instructions-')
+    const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+    const inbox = new InboxWatcher()
+    const stm = new ShortTermMemory(undefined, { maxTokens: 1000 })
+    const registry = baseRegistry(root, brain, stm, inbox)
+    registry.register(probeTool('probe-ok'))
+    const requests: LLMCompleteRequest[] = []
+    let bubbleTurns = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (request: LLMCompleteRequest) => {
+        requests.push(request)
+        if ((request.tools ?? []).length === 0) {
+          return reply('EARLY-SUMMARY', [], usage(300, 40))
+        }
+        bubbleTurns += 1
+        if (bubbleTurns <= 2) {
+          // Each of the first two requests reports a large input, so the bubble
+          // compresses twice: the second pass reaches the delivered instruction.
+          return {
+            ...toolResponse(toolCall(`c${bubbleTurns}`, 'probe')),
+            usage: usage(5000, 10),
+          }
+        }
+        return toolResponse(toolCall('c3', 'bubble_done', { result: 'kept the instruction' }))
+      }),
+    )
+    const store = new BubbleStore()
+    const created = store.create({
+      goal: 'follow standing instructions',
+      forkedContext: [],
+      maxCycles: 4,
+      provider: 'mock',
+      model: 'm1',
+    })
+    if (typeof created === 'string') throw new Error(created)
+    const bubble = created
+    bubble.brain = brain.cloneForBubble()
+    bubble.enqueueInbox({
+      kind: 'bubble_message',
+      sender_id: 'main thread',
+      message: 'USE-PLAN-B',
+      owner: true,
+    })
+    // A sibling's message is ordinary correspondence, not a standing instruction.
+    bubble.enqueueInbox({ kind: 'bubble_message', sender_id: 'bbl_peer', message: 'PEER-CHAT' })
+
+    const loopOptions = {
+      bubble,
+      brain: bubble.brain,
+      toolRegistry: registry,
+      systemPrompt: 'SYS',
+      bubbleStore: store,
+      inboxWatcher: inbox,
+      logsDir: root,
+      shortTermOptions: {
+        maxTokens: 1000,
+        compressRatio: 0.3,
+        treeEnabled: true,
+        summaryBudgetRetries: 0,
+      },
+    }
+
+    await new BubbleMiniLoop(loopOptions).run()
+
+    expect(bubble.status).toBe('done')
+    expect(bubble.stm_compressed).toBe(true)
+    expect(bubble.owner_instructions).toEqual(['USE-PLAN-B'])
+    const bubbleRequests = requests.filter((request) => (request.tools ?? []).length > 0)
+    expect(bubbleRequests).toHaveLength(3)
+    for (const request of bubbleRequests) {
+      // Exactly one copy of the instruction list, in every request: the one
+      // delivered, and the pin re-injected after the compression consumed it.
+      const pins = request.messages.filter((m) => m.pin_id === 'bubble_instructions')
+      expect(pins).toHaveLength(1)
+      expect(String(pins[0]!.content)).toContain('USE-PLAN-B')
+      expect(String(pins[0]!.content)).not.toContain('PEER-CHAT')
+    }
+    const pin = bubble.pinned_items.find((item) => item.pin_id === 'bubble_instructions')
+    expect(pin?.system_managed).toBe(true)
+    expect(pin?.content).toContain('USE-PLAN-B')
+
+    // A resume restores the pin from the snapshot and a resume instruction
+    // joins the same list, without a second copy of it.
+    bubbleTurns = 0
+    const requestsBeforeResume = requests.length
+    const resumed = store.resume(bubble.id, { additionalCycles: 2, maxCyclesCap: 50 })
+    if (typeof resumed === 'string') throw new Error(resumed)
+    resumed.enqueueInbox({
+      kind: 'bubble_message',
+      sender_id: 'main thread',
+      message: 'THEN-PLAN-C',
+      owner: true,
+    })
+    await new BubbleMiniLoop(loopOptions).run()
+
+    expect(bubble.status).toBe('done')
+    expect(bubble.owner_instructions).toEqual(['USE-PLAN-B', 'THEN-PLAN-C'])
+    const resumedRequests = requests
+      .slice(requestsBeforeResume)
+      .filter((request) => (request.tools ?? []).length > 0)
+    expect(resumedRequests.length).toBeGreaterThan(0)
+    for (const request of resumedRequests) {
+      const pins = request.messages.filter((m) => m.pin_id === 'bubble_instructions')
+      expect(pins).toHaveLength(1)
+      expect(String(pins[0]!.content)).toContain('USE-PLAN-B')
+      expect(String(pins[0]!.content)).toContain('THEN-PLAN-C')
+    }
+  })
+
+  it('keeps at most twenty standing instructions, dropping the oldest first', () => {
+    const instructions = appendBubbleInstruction(
+      Array.from({ length: 20 }, (_, index) => `instruction ${index + 1}`),
+      'instruction 21',
+    )
+    expect(instructions).toHaveLength(20)
+    expect(instructions[0]).toBe('instruction 2')
+    expect(instructions.at(-1)).toBe('instruction 21')
+    // A single instruction longer than the budget is kept rather than lost.
+    expect(appendBubbleInstruction([], 'x'.repeat(9_000))).toEqual(['x'.repeat(9_000)])
   })
 
   it('folds oversized plain-text tool output in both locales and never folds read_file', async () => {

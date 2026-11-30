@@ -461,6 +461,9 @@ CAUTIONS
 {{external}}- Tools such as task_create and execute_code use independent job storage and do not affect the parent, but the filesystem is shared. Prefer a separate cwd for execute_code. When waiting for code output, block=true usually uses fewer cycles than repeatedly calling get_code_result.
 - Do not call restart_self, clear_short_term_memory, compress_memory, or other tools that alter parent-thread state.'''
 identity_pin_label = "Bubble identity"
+instructions_pin_label = "Standing instructions"
+instructions_pin_header = "These are every instruction the main line or the parent bubble has given you, oldest first. Keep following them no matter how your memory is compressed; when two conflict, the later one wins:"
+instructions_pin_item = "{{index}}. {{text}}"
 resume_timeout = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
 resume_done = "[system] This bubble previously finished its task and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue the follow-up work from the existing context; when it is complete, call bubble_done(result=...) again."
 resume_error = "[system] This bubble previously stopped on an execution error and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Review the existing context and error, then continue; when the task is complete, call bubble_done(result=...)."
