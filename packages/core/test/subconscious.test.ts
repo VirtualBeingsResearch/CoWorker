@@ -137,8 +137,10 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
     brain.registerProvider(
       new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
         bubbleCallCount += 1
-        // Intercepts act on execution only (Python parity): sleep stays visible to the bubble.
-        expect(req.tools?.some((t) => t.name === 'sleep')).toBe(true)
+        // A fresh bubble has no prompt prefix to reuse, so intercepted tools are
+        // hidden from its schema; the bubble tools it does need stay visible.
+        expect(req.tools?.some((t) => t.name === 'sleep')).toBe(false)
+        expect(req.tools?.some((t) => t.name === 'bubble_done')).toBe(true)
         if (bubbleCallCount === 1) {
           return {
             content: '',

@@ -10,6 +10,29 @@ const log = getLogger('core.bubble')
 
 export type BubbleRunStatus = 'running' | 'done' | 'error' | 'cancelled' | 'timeout'
 
+/**
+ * Token usage accumulated by one bubble over its whole lifetime, including
+ * resumed runs and the summary/vision calls made on its behalf.
+ */
+export interface BubbleTokenUsage {
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  reasoning_tokens: number
+}
+
+/** Live step a bubble is on, so the parent and the admin UI can show progress. */
+export type BubbleActivity = 'idle' | 'thinking' | 'summarizing' | `tool:${string}`
+
+export function emptyBubbleTokenUsage(): BubbleTokenUsage {
+  return { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 }
+}
+
+function usageCount(value: unknown): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+}
+
 export type BubbleInboxItem =
   | { kind: 'inbound_event'; event: IncomingEvent }
   | { kind: 'bubble_message'; sender_id: string; message: string }
@@ -43,6 +66,15 @@ export class Bubble {
   model: string
   status: BubbleRunStatus = 'running'
   mode: string
+  /**
+   * Whether the bubble started from a fresh context (`bubble_spawn(
+   * fresh_start=true)`). A forked bubble keeps the parent's prompt and tool
+   * schemas byte-identical to reuse its prefix cache, so only a fresh bubble
+   * hides intercepted tools.
+   */
+  fresh_start = false
+  token_usage: BubbleTokenUsage = emptyBubbleTokenUsage()
+  activity: BubbleActivity = 'idle'
   forked_context: WireMessage[]
   forked_tree: MemoryTreeNode[]
   inner_messages: WireMessage[] = []
@@ -105,6 +137,22 @@ export class Bubble {
   elapsedSeconds(now = new Date()): number {
     const end = this.finished_at ?? now
     return Math.max(0, (end.getTime() - this.created_at.getTime()) / 1000)
+  }
+
+  /** Adds one provider call's usage to the bubble's lifetime totals. */
+  recordTokenUsage(usage: Record<string, number> | null | undefined): void {
+    if (!usage) return
+    const output = usageCount(usage['output_tokens'])
+    this.token_usage.input_tokens += usageCount(usage['input_tokens'])
+    this.token_usage.output_tokens += output
+    this.token_usage.cached_tokens += usageCount(usage['cached_tokens'])
+    // Reasoning tokens are part of output tokens; never let the two contradict.
+    this.token_usage.reasoning_tokens += Math.min(output, usageCount(usage['reasoning_tokens']))
+  }
+
+  /** Records what the bubble is doing right now. */
+  setActivity(activity: BubbleActivity): void {
+    this.activity = activity
   }
 }
 

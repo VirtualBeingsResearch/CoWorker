@@ -285,6 +285,8 @@ check_conversation = "Conversation: {{conversation}}"
 check_transparency = "Transparent communication labels: enabled"
 check_palaces = "Mounted palaces: {{palaces}}"
 check_model = "Model: {{provider}}/{{model}}"
+check_usage = "Token usage: input {{input}} / output {{output}} / cached {{cached}} / reasoning {{reasoning}}"
+check_activity = "Activity: {{activity}}"
 check_checkpoints = "Checkpoints: {{count}}"
 check_resumes = "Timeout resumes: {{count}}"
 check_resume_disabled = "Timeout resume: disabled"
@@ -404,3 +406,9 @@ no_waiter = "No in-flight OpenAI request is waiting for a client tool."
 native_name = "'{{name}}' is a native Coworker tool; call it directly instead of call_client_tool."
 unknown_name = "The current OpenAI request has no client tool named '{{name}}'."
 dispatched = "Dispatched client tool '{{name}}' ({{call_id}}). The result will arrive as a later inbound message on this window; do not communicate on this same HTTP turn."
+bound_participant = "A bubble can call client tools only for its bound participant '{{participant}}'; participant_id cannot be changed."
+bound_conversation = "This bubble is bound to conversation_id='{{conversation}}' and cannot call client tools of another conversation."
+bound_target_conversation = ", conversation_id='{{conversation}}'"
+bound_invalid = '''Bubble call_client_tool arguments do not match the bubble's binding:
+{{issues}}
+Fixed target: participant_id='{{participant}}'{{conversation}}'''

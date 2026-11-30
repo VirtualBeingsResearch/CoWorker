@@ -262,3 +262,91 @@ export function createBubbleCommunicateTool(
     },
   }
 }
+
+/** Fixed client-tool target a bubble is bound to. */
+export interface BubbleClientToolBinding {
+  participant_id: string
+  conversation_id: string
+}
+
+/**
+ * Bubble-scoped `call_client_tool`. The tool itself stays the inherited one so
+ * its schema and batching are unchanged; only its target is pinned: a bubble
+ * bound to a participant may dispatch client functions for that
+ * participant/conversation and for nothing else.
+ */
+export function createBubbleClientTool(base: Tool, bubble: Bubble): Tool {
+  const binding: BubbleClientToolBinding = {
+    participant_id: bubble.participant_id,
+    conversation_id: bubble.conversation_id,
+  }
+
+  const bindingIssues = (args: Record<string, unknown>): string[] => {
+    const issues: string[] = []
+    const participantId = args['participant_id']
+    if (typeof participantId !== 'string' || participantId.trim() !== binding.participant_id) {
+      issues.push(
+        tr('tool_result.client_tool.bound_participant', { participant: binding.participant_id }),
+      )
+    }
+    const conversationId = args['conversation_id']
+    if (
+      binding.conversation_id &&
+      conversationId !== undefined &&
+      conversationId !== null &&
+      (typeof conversationId !== 'string' ||
+        (conversationId.trim() && conversationId.trim() !== binding.conversation_id))
+    ) {
+      issues.push(
+        tr('tool_result.client_tool.bound_conversation', {
+          conversation: binding.conversation_id,
+        }),
+      )
+    }
+    return issues
+  }
+
+  return {
+    get definition(): Tool['definition'] {
+      return base.definition
+    },
+    /**
+     * Only announce the calls this wrapper will dispatch: an announced call
+     * that is refused here would leave the client's HTTP turn waiting.
+     */
+    prepareBatch(calls) {
+      base.prepareBatch?.(
+        calls.filter(
+          (call) =>
+            call.name !== 'call_client_tool' || bindingIssues(call.arguments ?? {}).length === 0,
+        ),
+      )
+    },
+    async execute(args, ctx) {
+      const issues = bindingIssues(args)
+      if (issues.length > 0) {
+        const conversation = binding.conversation_id
+          ? tr('tool_result.client_tool.bound_target_conversation', {
+              conversation: binding.conversation_id,
+            })
+          : ''
+        throw new Error(
+          tr('tool_result.client_tool.bound_invalid', {
+            issues: issues.map((issue) => `- ${issue}`).join('\n'),
+            participant: binding.participant_id,
+            conversation,
+          }),
+        )
+      }
+      const dispatched: Record<string, unknown> = { ...args }
+      const requestedConversation =
+        typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
+      // A bubble bound to a conversation always dispatches on that one, so the
+      // inherited tool never has to guess between in-flight windows.
+      if (binding.conversation_id && !requestedConversation) {
+        dispatched['conversation_id'] = binding.conversation_id
+      }
+      return base.execute(dispatched, ctx)
+    },
+  }
+}

@@ -234,6 +234,26 @@ export class BrowserSessionStore {
     return [...this.sessions.values()]
   }
 
+  /**
+   * Closes and removes every session a thread opened. A bubble calls this when
+   * it ends so its browsers never outlive it; sessions of the main thread and
+   * of other bubbles are left alone. Returns the number of sessions removed.
+   */
+  async closeByOwner(owner: string): Promise<number> {
+    const owned: Array<[string, BrowserSession]> = []
+    for (const [sessionId, session] of this.sessions) {
+      if (session.owner !== owner) continue
+      // Removed first so a concurrent call cannot reuse a closing session.
+      this.sessions.delete(sessionId)
+      owned.push([sessionId, session])
+    }
+    for (const [, session] of owned) {
+      if (!session.browser) continue
+      await session.browser.close().catch(() => {})
+    }
+    return owned.length
+  }
+
   async stop(): Promise<void> {
     const current = [...this.sessions.values()]
     this.sessions.clear()

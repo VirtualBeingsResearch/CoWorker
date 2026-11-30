@@ -14,6 +14,7 @@ import { getLogger } from './logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
+import type { BrowserSessionStore } from './tools/browserTools.js'
 import type { ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
 
@@ -141,6 +142,8 @@ export interface SubconsciousSchedulerOptions {
   maxCycles?: number
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
+  /** Browser sessions a mode bubble closes for itself when it ends. */
+  browserSessions?: BrowserSessionStore | null
   /** Longest image edge for the `visual_analyze` a mode bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the mode bubbles' code jobs, as for the bubbles `bubble_spawn` starts. */
@@ -166,6 +169,7 @@ export class SubconsciousScheduler {
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string
   private readonly usageStats: UsageStatsStore | null
+  private readonly browserSessions: BrowserSessionStore | null
   private readonly imageMaxDimension?: number
   private readonly codeHardTimeoutMs: number | undefined
 
@@ -209,6 +213,7 @@ export class SubconsciousScheduler {
     this.skillsDir = options.skillsDir ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
+    this.browserSessions = options.browserSessions ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
     this.thinking = options.thinking ?? true
@@ -470,6 +475,7 @@ export class SubconsciousScheduler {
       memory: this.memory,
       workspaceRoot: this.workspaceRoot,
       usageStats: this.usageStats,
+      browserSessions: this.browserSessions,
       imageMaxDimension: this.imageMaxDimension,
       codeHardTimeoutMs: this.codeHardTimeoutMs,
     })

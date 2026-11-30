@@ -285,6 +285,8 @@ check_conversation = "服务会话：{{conversation}}"
 check_transparency = "通信透明标识：已启用"
 check_palaces = "挂载宫殿：{{palaces}}"
 check_model = "模型：{{provider}}/{{model}}"
+check_usage = "Token 用量：输入 {{input}} / 输出 {{output}} / 缓存命中 {{cached}} / 推理 {{reasoning}}"
+check_activity = "当前活动：{{activity}}"
 check_checkpoints = "检查点次数：{{count}}"
 check_resumes = "超时续跑次数：{{count}}"
 check_resume_disabled = "超时续跑：已禁用"
@@ -404,3 +406,9 @@ no_waiter = "没有等待中的 OpenAI 请求可以接收客户端工具。"
 native_name = "'{{name}}' 是 Coworker 内置工具，请直接调用，不要走 call_client_tool。"
 unknown_name = "当前 OpenAI 请求没有名为 '{{name}}' 的客户端工具。"
 dispatched = "已派发客户端工具 '{{name}}'（{{call_id}}）。结果会作为该窗口的后续入站消息到达；不要在同一轮 HTTP 上 communicate。"
+bound_participant = "泡泡只能为其绑定对象 '{{participant}}' 调用客户端工具，不能改用其他 participant_id。"
+bound_conversation = "此泡泡只绑定了 conversation_id='{{conversation}}'，不能调用其他会话的客户端工具。"
+bound_target_conversation = ", conversation_id='{{conversation}}'"
+bound_invalid = '''Bubble call_client_tool 参数与泡泡绑定对象不匹配：
+{{issues}}
+当前固定目标：participant_id='{{participant}}'{{conversation}}'''

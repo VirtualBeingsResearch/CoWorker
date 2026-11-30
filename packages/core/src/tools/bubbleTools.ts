@@ -11,6 +11,7 @@ import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
 import type { UsageStatsStore } from '../usageStats.js'
+import type { BrowserSessionStore } from './browserTools.js'
 import type { Tool, ToolRegistry } from './registry.js'
 
 export interface BubbleToolsOptions {
@@ -32,6 +33,8 @@ export interface BubbleToolsOptions {
   workspaceRoot?: string
   defaultThinking?: boolean | (() => boolean)
   usageStats?: UsageStatsStore | null
+  /** Browser sessions a bubble closes for itself when it ends. */
+  browserSessions?: BrowserSessionStore | null
   /** Longest image edge for the `visual_analyze` a bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
@@ -69,6 +72,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders?: () => Promise<void>
     workspaceRoot?: string
     usageStats?: UsageStatsStore | null
+    browserSessions?: BrowserSessionStore | null
     imageMaxDimension?: number
     codeHardTimeoutMs?: number
   },
@@ -89,6 +93,7 @@ export function startBubbleMiniLoop(
     maintainPlaceholders: options.maintainPlaceholders,
     workspaceRoot: options.workspaceRoot,
     usageStats: options.usageStats,
+    browserSessions: options.browserSessions,
     imageMaxDimension: options.imageMaxDimension,
     codeHardTimeoutMs: options.codeHardTimeoutMs,
   })
@@ -117,6 +122,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     maintainPlaceholders,
     workspaceRoot,
     usageStats,
+    browserSessions,
     imageMaxDimension,
     codeHardTimeoutMs,
   } = options
@@ -307,6 +313,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             maintainPlaceholders,
             workspaceRoot,
             usageStats,
+            browserSessions,
             imageMaxDimension,
             codeHardTimeoutMs,
           })
@@ -409,6 +416,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
       const bubble = created
       bubble.forked_tree = [...shortTerm.listTreeNodes()]
       bubble.pinned_items = shortTerm.listPinned().map((p) => ({ ...p }))
+      bubble.fresh_start = freshStart
       bubble.participant_id = resolvedParticipantId
       bubble.conversation_id = conversationId
       bubble.handoff_transparency = shouldUseHandoffTransparency(bubble.participant_id)
@@ -461,6 +469,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         maintainPlaceholders,
         workspaceRoot,
         usageStats,
+        browserSessions,
         imageMaxDimension,
         codeHardTimeoutMs,
       })
@@ -560,6 +569,15 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
           }),
         )
       }
+      lines.push(
+        tr('tool_result.bubble.check_usage', {
+          input: bubble.token_usage.input_tokens,
+          output: bubble.token_usage.output_tokens,
+          cached: bubble.token_usage.cached_tokens,
+          reasoning: bubble.token_usage.reasoning_tokens,
+        }),
+      )
+      lines.push(tr('tool_result.bubble.check_activity', { activity: bubble.activity }))
       if (bubble.checkpoint_count > 0) {
         lines.push(tr('tool_result.bubble.check_checkpoints', { count: bubble.checkpoint_count }))
       }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
@@ -8,31 +8,42 @@ import type { ToolCall, WireMessage } from '@coworker/contracts'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
+  AlarmStore,
   Brain,
   BrowserSessionStore,
   BubbleManager,
   BubbleMiniLoop,
   BubbleStore,
+  buildMergeMessage,
   CodeJobRunner,
+  completedBubbleSummaries,
   configureLogging,
+  createAlarmTools,
   createBrowserTools,
+  createBubbleClientTool,
   createBubbleTools,
   createCodeTools,
+  createPersonaTools,
   createSystemTools,
+  createTaskTools,
   createVisionTools,
   createWebTools,
   Identity,
   InboxWatcher,
   MockLLMProvider,
+  PersonStore,
   resetLogging,
   ShortTermMemory,
   SystemPromptBuilder,
+  TaskStore,
   ToolRegistry,
   UsageStatsStore,
+  bubbleToDict,
   tr,
   type AgentState,
   type Bubble,
   type LLMCompleteRequest,
+  type Tool,
 } from '../src/index.js'
 import type { BrowserDriver, BrowserPage } from '../src/tools/browserTools.js'
 
@@ -537,19 +548,20 @@ describe('bubble tool scope', () => {
       bubbleStore: new BubbleStore(),
       inboxWatcher: new InboxWatcher(),
       logsDir: os.tmpdir(),
+      browserSessions: store,
     }).run()
 
     expect(bubble.status).toBe('done')
-    // The main thread's page was neither driven nor closed; the bubble worked on its own.
+    // The main thread's page was neither driven nor closed; the bubble worked on
+    // its own, and its browser was reclaimed when the bubble ended.
     expect(navigated).toEqual([
       'https://example.com',
       'https://bubble.example',
       'https://bubble.example/next',
     ])
-    expect(browsersClosed).toBe(0)
+    expect(browsersClosed).toBe(1)
     expect(store.all().map((session) => [session.owner, session.url])).toEqual([
       ['main', 'https://example.com'],
-      [bubble.id, 'https://bubble.example/next'],
     ])
     const refusal = tr('tool_result.browser.foreign_session', { id: mainSession })
     expect([results.get('c1'), results.get('c2')]).toEqual([
@@ -862,5 +874,595 @@ describe('an admin pause parks bubbles', () => {
     // The fourth request is the summary of the three idle cycles.
     expect(requests).toBe(4)
     expect(bubble.status).toBe('timeout')
+  })
+})
+
+/** A provider answer that calls no tool; used for requests that only need to end. */
+function endTurn() {
+  return {
+    content: '',
+    toolCalls: [],
+    stopReason: 'end_turn' as const,
+    model: 'm1',
+    provider: 'mock',
+    usage: { input_tokens: 1, output_tokens: 1 },
+    reasoningContent: null,
+  }
+}
+
+/**
+ * A registry shaped like the main thread's: the bubble tools plus every tool a
+ * bubble rebuilds for itself, so a forked bubble's schema can be compared with
+ * the main thread's by value.
+ */
+function mainLikeRegistry(root: string) {
+  const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+  const inbox = new InboxWatcher()
+  const shortTerm = new ShortTermMemory(':memory:')
+  const store = new BubbleStore()
+  const builder = new SystemPromptBuilder({ identity: new Identity(root) })
+  const registry = new ToolRegistry()
+  registry.registerMany([
+    ...createAlarmTools(new AlarmStore(':memory:')),
+    ...createPersonaTools(new PersonStore()),
+    ...createSystemTools({ brain, shortTerm, state: mainState(), inbox }),
+    ...createTaskTools(new TaskStore(':memory:')),
+    ...createCodeTools(new CodeJobRunner(), root, { inbox }),
+    ...createBubbleTools({
+      store,
+      shortTerm,
+      parentBrain: brain,
+      fullRegistry: registry,
+      systemPromptBuilder: builder,
+      inbox,
+      logsDir: root,
+      workspaceRoot: root,
+    }),
+  ])
+  return { brain, inbox, shortTerm, store, builder, registry }
+}
+
+/** A `call_client_tool` stand-in recording what the bubble actually dispatches. */
+function fakeClientTool(dispatched: Array<Record<string, unknown>>, batches: string[][]): Tool {
+  return {
+    definition: {
+      name: 'call_client_tool',
+      description: 'Test client tool dispatch.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+    prepareBatch(calls) {
+      batches.push(
+        calls
+          .filter((call) => call.name === 'call_client_tool')
+          .map((call) => String(call.arguments?.['name'] ?? '')),
+      )
+    },
+    async execute(args) {
+      dispatched.push(args)
+      return `client:${String(args['name'])}`
+    },
+  }
+}
+
+describe('bubble scope boundaries, cleanup, and accounting', () => {
+  it('keeps a forked bubble byte-identical to the main thread and refuses intercepted tools', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-fork-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const { brain, inbox, store, builder, registry } = mainLikeRegistry(root)
+    const requests: LLMCompleteRequest[] = []
+    let phase: 'main' | 'bubble' = 'main'
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        requests.push(req)
+        if (phase === 'main') return endTurn()
+        return toolResponse(
+          toolCall('c1', 'set_alarm', { message: 'wake me', delay_seconds: 60 }),
+          toolCall('c2', 'persona', { action: 'list' }),
+          toolCall('c3', 'bubble_cancel', { bubble_id: 'bbl_other' }),
+          toolCall('c4', 'bubble_spawn', { goal: 'a nested bubble' }),
+          toolCall('c5', 'bubble_done', { result: 'fork scope checked' }),
+        )
+      }),
+    )
+
+    // What the main thread sends on its own first request.
+    const systemPrompt = builder.build()
+    await brain.think(
+      [{ role: 'user', content: 'main turn', timestamp: new Date().toISOString() }],
+      systemPrompt,
+      undefined,
+      registry.definitions({ modelHasVision: true }),
+      'main',
+    )
+
+    phase = 'bubble'
+    const spawned = await registry.invoke('s1', 'bubble_spawn', { goal: 'check the fork scope' })
+    expect(spawned.is_error).toBe(false)
+    const bubble = store.listAll()[0]!
+    await bubble.promise
+
+    expect(bubble.status).toBe('done')
+    expect(bubble.fresh_start).toBe(false)
+    const mainRequest = requests[0]!
+    const bubbleRequest = requests[1]!
+    // The red line: a fork keeps the parent's prompt and tool schemas
+    // byte-identical, so its first request reuses the parent's prefix cache.
+    expect(bubbleRequest.systemPrompt).toBe(mainRequest.systemPrompt)
+    expect(JSON.stringify(bubbleRequest.tools)).toBe(JSON.stringify(mainRequest.tools))
+
+    // Intercepted tools stay visible in a fork and are refused only at runtime;
+    // the tools a bubble does need stay available.
+    const toolNames = (bubbleRequest.tools ?? []).map((tool) => tool.name)
+    expect(toolNames).toEqual(
+      expect.arrayContaining([
+        'set_alarm',
+        'cancel_alarm',
+        'persona',
+        'bubble_cancel',
+        'bubble_spawn',
+      ]),
+    )
+    expect(toolNames).toEqual(expect.arrayContaining(['bubble_done', 'bubble_send']))
+
+    const results = new Map(
+      bubble.inner_messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => [message.tool_call_id!, String(message.content)]),
+    )
+    expect([results.get('c1'), results.get('c2')]).toEqual([
+      tr('bubble.intercept_set_alarm'),
+      tr('bubble.intercept_persona'),
+    ])
+    expect([results.get('c3'), results.get('c4')]).toEqual([
+      tr('bubble.intercept_bubble_cancel'),
+      tr('bubble.intercept_bubble_spawn'),
+    ])
+    expect(results.get('c5')).toBe(tr('bubble.completed', { id: bubble.id }))
+    // Only the main thread's inbox heard about the bubble, and only its result.
+    expect(inbox.getPending().map((event) => event.source)).toEqual(['bubble'])
+  })
+
+  it('hides intercepted tools from a fresh bubble and keeps the bubble tools available', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-fresh-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const { brain, store, registry } = mainLikeRegistry(root)
+    const requests: LLMCompleteRequest[] = []
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        requests.push(req)
+        return toolResponse(toolCall('c1', 'bubble_done', { result: 'fresh scope checked' }))
+      }),
+    )
+
+    const spawned = await registry.invoke('s1', 'bubble_spawn', {
+      goal: 'check the fresh scope',
+      fresh_start: true,
+    })
+    expect(spawned.is_error).toBe(false)
+    const bubble = store.listAll()[0]!
+    await bubble.promise
+
+    expect(bubble.fresh_start).toBe(true)
+    const toolNames = (requests[0]!.tools ?? []).map((tool) => tool.name)
+    for (const hidden of [
+      'set_alarm',
+      'cancel_alarm',
+      'persona',
+      'bubble_cancel',
+      'bubble_spawn',
+      'sleep',
+      'restart_self',
+      'clear_short_term_memory',
+      'compress_memory',
+    ]) {
+      expect(toolNames).not.toContain(hidden)
+    }
+    // The tools a fresh bubble is meant to use are not hidden by mistake.
+    expect(toolNames).toEqual(
+      expect.arrayContaining([
+        'bubble_done',
+        'bubble_send',
+        'bubble_check',
+        'bubble_list',
+        'task_list',
+        'execute_code',
+        'manage_pinned_context',
+        'get_context',
+        'switch_model',
+      ]),
+    )
+  })
+
+  it('intercepts call_client_tool in an unbound bubble in both locales', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-client-unbound-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    const run = async (goal: string) => {
+      const { brain, store, registry } = mainLikeRegistry(root)
+      const dispatched: Array<Record<string, unknown>> = []
+      const batches: string[][] = []
+      registry.register(fakeClientTool(dispatched, batches))
+      brain.registerProvider(
+        new MockLLMProvider('mock', 'm1', () =>
+          toolResponse(
+            toolCall('c1', 'call_client_tool', {
+              participant_id: 'openai:api',
+              conversation_id: 'c1',
+              name: 'get_weather',
+            }),
+            toolCall('c2', 'bubble_done', { result: 'unbound scope checked' }),
+          ),
+        ),
+      )
+      const spawned = await registry.invoke('s1', 'bubble_spawn', { goal })
+      expect(spawned.is_error).toBe(false)
+      const bubble = store.listAll()[0]!
+      await bubble.promise
+      const result = bubble.inner_messages.find((message) => message.tool_call_id === 'c1')!
+      return {
+        dispatched,
+        batches: batches.filter((batch) => batch.length > 0),
+        result: String(result.content),
+      }
+    }
+
+    const zh = await run('check the unbound client scope')
+    expect(zh.dispatched).toEqual([])
+    // An intercepted client call is not announced to any HTTP turn.
+    expect(zh.batches).toEqual([])
+    expect(zh.result).toBe(tr('bubble.intercept_client_tool'))
+
+    const en = await withLocale('en', () => run('check the unbound client scope'))
+    expect(en.dispatched).toEqual([])
+    expect(en.result).toBe(withLocale('en', () => tr('bubble.intercept_client_tool')))
+    expect(en.result).not.toBe(zh.result)
+  })
+
+  it("pins call_client_tool to the bubble's bound participant and conversation", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-client-bound-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const { brain, store, registry } = mainLikeRegistry(root)
+    const dispatched: Array<Record<string, unknown>> = []
+    const batches: string[][] = []
+    const base = fakeClientTool(dispatched, batches)
+    registry.register(base)
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () =>
+        toolResponse(
+          // Another participant and another conversation must be refused.
+          toolCall('c1', 'call_client_tool', {
+            participant_id: 'openai:other',
+            conversation_id: 'c1',
+            name: 'get_weather',
+          }),
+          toolCall('c2', 'call_client_tool', {
+            participant_id: 'openai:api',
+            conversation_id: 'c2',
+            name: 'get_weather',
+          }),
+          // The bound target is allowed, with or without its conversation id.
+          toolCall('c3', 'call_client_tool', {
+            participant_id: 'openai:api',
+            conversation_id: 'c1',
+            name: 'get_weather',
+          }),
+          toolCall('c4', 'call_client_tool', {
+            participant_id: 'openai:api',
+            name: 'get_time',
+          }),
+          toolCall('c5', 'bubble_done', { result: 'bound scope checked' }),
+        ),
+      ),
+    )
+
+    const spawned = await registry.invoke('s1', 'bubble_spawn', {
+      goal: 'check the bound client scope',
+      participant_id: 'openai:api',
+      conversation_id: 'c1',
+    })
+    expect(spawned.is_error).toBe(false)
+    const bubble = store.listAll()[0]!
+    await bubble.promise
+
+    const results = new Map(
+      bubble.inner_messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => [message.tool_call_id!, String(message.content)]),
+    )
+    const bindingError = (issues: string[]): string =>
+      tr('tool_result.client_tool.bound_invalid', {
+        issues: issues.map((issue) => `- ${issue}`).join('\n'),
+        participant: 'openai:api',
+        conversation: tr('tool_result.client_tool.bound_target_conversation', {
+          conversation: 'c1',
+        }),
+      })
+    expect(results.get('c1')).toBe(
+      tr('tools.framework.execution_error', {
+        error: bindingError([
+          tr('tool_result.client_tool.bound_participant', { participant: 'openai:api' }),
+        ]),
+      }),
+    )
+    expect(results.get('c2')).toBe(
+      tr('tools.framework.execution_error', {
+        error: bindingError([
+          tr('tool_result.client_tool.bound_conversation', { conversation: 'c1' }),
+        ]),
+      }),
+    )
+    expect([results.get('c3'), results.get('c4')]).toEqual([
+      'client:get_weather',
+      'client:get_time',
+    ])
+    // Only the two in-binding calls were dispatched; the omitted conversation
+    // was filled in with the bubble's own binding.
+    expect(dispatched.map((args) => [args['name'], args['conversation_id']])).toEqual([
+      ['get_weather', 'c1'],
+      ['get_time', 'c1'],
+    ])
+    // A refused call is not announced to the client's HTTP turn either.
+    expect(batches.filter((batch) => batch.length > 0)).toEqual([['get_weather', 'get_time']])
+
+    // The refusal is catalog text, so an English runtime words it in English.
+    const english = await withLocale('en', async () => {
+      try {
+        await createBubbleClientTool(base, bubble).execute(
+          { participant_id: 'openai:other', name: 'get_weather' },
+          {},
+        )
+        return ''
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err)
+      }
+    })
+    expect(english).toBe(
+      withLocale('en', () =>
+        tr('tool_result.client_tool.bound_invalid', {
+          issues: `- ${tr('tool_result.client_tool.bound_participant', {
+            participant: 'openai:api',
+          })}`,
+          participant: 'openai:api',
+          conversation: tr('tool_result.client_tool.bound_target_conversation', {
+            conversation: 'c1',
+          }),
+        }),
+      ),
+    )
+  })
+
+  it('closes the browser sessions of a bubble that ends done, errored, or cancelled', async () => {
+    const shots = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-browser-cleanup-'))
+    cleanups.push(() => rmSync(shots, { recursive: true, force: true }))
+    let closed = 0
+    const driver: BrowserDriver = {
+      async launch() {
+        let currentUrl = ''
+        const page: BrowserPage = {
+          get url() {
+            return currentUrl
+          },
+          async goto(url) {
+            currentUrl = url
+          },
+          async title() {
+            return 'Example'
+          },
+          screenshot: async () => Buffer.alloc(0),
+          locator: () => ({
+            click: async () => {},
+            fill: async () => {},
+            selectOption: async () => undefined,
+            hover: async () => {},
+            press: async () => {},
+            innerText: async () => '',
+            innerHTML: async () => '',
+          }),
+          evaluate: (async () => undefined) as unknown as BrowserPage['evaluate'],
+          innerText: async () => '',
+          content: async () => '',
+        }
+        return {
+          async newContext() {
+            return {
+              pages: [page],
+              async newPage() {
+                return page
+              },
+              async close() {},
+            }
+          },
+          async close() {
+            closed += 1
+          },
+        }
+      },
+    }
+    const store = new BrowserSessionStore({ screenshotsDir: shots, driver })
+    cleanups.push(() => store.stop())
+    const registry = new ToolRegistry()
+    for (const tool of createBrowserTools(store)) registry.register(tool)
+    await registry.invoke('m0', 'browser_open', { url: 'https://main.example' })
+    const mainSession = store.all()[0]!.session_id
+
+    const run = async (
+      goal: string,
+      responder: (
+        bubble: Bubble,
+        bubbleStore: BubbleStore,
+        turn: number,
+      ) => ReturnType<typeof toolResponse>,
+    ): Promise<Bubble> => {
+      const bubbleStore = new BubbleStore()
+      const created = bubbleStore.create({
+        goal,
+        forkedContext: forkedMessages(1),
+        maxCycles: 3,
+        provider: 'mock',
+        model: 'm1',
+      })
+      if (typeof created === 'string') throw new Error(created)
+      const bubble = created
+      const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
+      let turn = 0
+      brain.registerProvider(
+        new MockLLMProvider('mock', 'm1', () => {
+          turn += 1
+          return responder(bubble, bubbleStore, turn)
+        }),
+      )
+      bubble.brain = brain.cloneForBubble()
+      await new BubbleMiniLoop({
+        bubble,
+        brain: bubble.brain,
+        toolRegistry: registry,
+        systemPrompt: 'SYS',
+        bubbleStore,
+        inboxWatcher: new InboxWatcher(),
+        logsDir: shots,
+        browserSessions: store,
+      }).run()
+      return bubble
+    }
+
+    const opened = (bubble: Bubble, turn: number) => {
+      if (turn === 1) {
+        return toolResponse(toolCall('c1', 'browser_open', { url: `https://${bubble.id}.example` }))
+      }
+      return undefined
+    }
+
+    const done = await run('finish with a browser open', (bubble, _bubbleStore, turn) => {
+      const first = opened(bubble, turn)
+      if (first) return first
+      return toolResponse(toolCall('c2', 'bubble_done', { result: 'browsed' }))
+    })
+    expect(done.status).toBe('done')
+    expect(store.all().map((session) => session.owner)).toEqual(['main'])
+
+    const failed = await run('fail with a browser open', (bubble, _bubbleStore, turn) => {
+      const first = opened(bubble, turn)
+      if (first) return first
+      throw new Error('provider exploded')
+    })
+    expect(failed.status).toBe('error')
+    expect(store.all().map((session) => session.owner)).toEqual(['main'])
+
+    const cancelled = await run(
+      'get cancelled with a browser open',
+      (bubble, bubbleStore, turn) => {
+        const first = opened(bubble, turn)
+        if (first) return first
+        // The cancellation lands while this model call is in flight; the tool
+        // call it returned must not run once the bubble is cancelled.
+        bubbleStore.cancel(bubble.id)
+        return toolResponse(toolCall('c3', 'browser_list_sessions', {}))
+      },
+    )
+    expect(cancelled.status).toBe('cancelled')
+    expect(store.all().map((session) => session.owner)).toEqual(['main'])
+    expect(store.get(mainSession)?.url).toBe('https://main.example')
+    // Each of the three bubble browsers was closed; the main thread's was not.
+    expect(closed).toBe(3)
+  })
+
+  it('accumulates token usage and surfaces live activity and usage everywhere', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-usage-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const { brain, inbox, store, registry } = mainLikeRegistry(root)
+    registry.register({
+      definition: {
+        name: 'probe',
+        description: 'Records that it ran.',
+        parameters: { type: 'object', properties: {}, required: [] },
+      },
+      async execute() {
+        return 'probed'
+      },
+    })
+    let turn = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => {
+        turn += 1
+        if (turn === 1) {
+          return {
+            content: '',
+            toolCalls: [toolCall('c1', 'probe', {})],
+            stopReason: 'tool_use' as const,
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 5, cached_tokens: 3, reasoning_tokens: 2 },
+            reasoningContent: null,
+          }
+        }
+        return {
+          content: '',
+          toolCalls: [toolCall('c2', 'bubble_done', { result: 'usage checked' })],
+          stopReason: 'tool_use' as const,
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 7, output_tokens: 4, cached_tokens: 1, reasoning_tokens: 1 },
+          reasoningContent: null,
+        }
+      }),
+    )
+
+    await registry.invoke('s1', 'bubble_spawn', { goal: 'measure the bubble' })
+    const bubble = store.listAll()[0]!
+    await bubble.promise
+
+    const usage = { input_tokens: 17, output_tokens: 9, cached_tokens: 4, reasoning_tokens: 3 }
+    const usageParams = {
+      input: usage.input_tokens,
+      output: usage.output_tokens,
+      cached: usage.cached_tokens,
+      reasoning: usage.reasoning_tokens,
+    }
+    expect(bubble.token_usage).toEqual(usage)
+    expect(bubble.activity).toBe('idle')
+
+    // `bubble_check` shows the totals and the current activity.
+    const check = await registry.invoke('x1', 'bubble_check', { bubble_id: bubble.id })
+    expect(check.content.split('\n')).toEqual(
+      expect.arrayContaining([
+        tr('tool_result.bubble.check_usage', usageParams),
+        tr('tool_result.bubble.check_activity', { activity: 'idle' }),
+      ]),
+    )
+    const englishCheck = await withLocale('en', () =>
+      registry.invoke('x1', 'bubble_check', { bubble_id: bubble.id }),
+    )
+    expect(englishCheck.content).toContain(
+      withLocale('en', () => tr('tool_result.bubble.check_usage', usageParams)),
+    )
+
+    // The merge message carries the same totals.
+    const merge = inbox.getPending().find((event) => event.source === 'bubble')!
+    expect(merge.content).toContain(tr('bubble.merge_usage', usageParams))
+    expect(merge.content).toContain(tr('bubble.merge_activity', { activity: 'idle' }))
+    const englishMerge = withLocale('en', () => buildMergeMessage(bubble))
+    expect(englishMerge).toContain(withLocale('en', () => tr('bubble.merge_usage', usageParams)))
+    expect(englishMerge).not.toBe(merge.content)
+
+    // The bubble log's `__meta__` and the completed-bubble index keep them too.
+    const logLines = readFileSync(path.join(root, 'bubbles', `${bubble.id}.jsonl`), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const meta = logLines.find((line) => line['__meta__'] === true)!
+    expect(meta['token_usage']).toEqual(usage)
+    expect(meta['activity']).toBe('idle')
+    const summary = completedBubbleSummaries(path.join(root, 'bubbles')).find(
+      (item) => item.id === bubble.id,
+    )!
+    expect(summary.token_usage).toEqual(usage)
+    expect(summary.activity).toBe('idle')
+
+    // The admin API dictionary exposes them as well.
+    expect(bubbleToDict(bubble)).toMatchObject({
+      fresh_start: false,
+      token_usage: usage,
+      activity: 'idle',
+    })
   })
 })

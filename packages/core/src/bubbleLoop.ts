@@ -6,6 +6,7 @@ import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
 import type { Bubble, BubbleStore } from './bubble.js'
 import {
+  createBubbleClientTool,
   createBubbleCommunicateTool,
   type BubbleHandoffNotifier,
   BubbleHandoffNotifier as DefaultBubbleHandoffNotifier,
@@ -18,6 +19,7 @@ import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
 import { ShortTermMemory } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
+import type { BrowserSessionStore } from './tools/browserTools.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
 import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
@@ -29,6 +31,20 @@ const log = getLogger('core.bubbleLoop')
 
 /** System tools that must be bound to the bubble's own brain and memory. */
 const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
+
+/**
+ * Tools a plain bubble never runs, because each one changes state owned by the
+ * parent or by a sibling: the main thread's alarms, people and bubbles, and a
+ * nested spawn that would fork the main thread's context and misroute results
+ * before the bounded bubble tree exists.
+ */
+const BUBBLE_DEFAULT_INTERCEPTS = [
+  'set_alarm',
+  'cancel_alarm',
+  'persona',
+  'bubble_cancel',
+  'bubble_spawn',
+] as const
 
 /**
  * Runtime state private to one bubble. It starts from the bubble brain's
@@ -89,6 +105,15 @@ export function buildMergeMessage(bubble: Bubble): string {
   if (bubble.resume_count > 0) {
     lines.push(tr('bubble.merge_resumes', { count: bubble.resume_count }))
   }
+  lines.push(
+    tr('bubble.merge_usage', {
+      input: bubble.token_usage.input_tokens,
+      output: bubble.token_usage.output_tokens,
+      cached: bubble.token_usage.cached_tokens,
+      reasoning: bubble.token_usage.reasoning_tokens,
+    }),
+  )
+  lines.push(tr('bubble.merge_activity', { activity: bubble.activity }))
   lines.push('---')
 
   const cycleSummaries: string[] = []
@@ -152,6 +177,11 @@ export interface BubbleMiniLoopOptions {
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
   /**
+   * Browser sessions shared by the whole process. A bubble closes the ones it
+   * opened when it ends; the main thread's and other bubbles' stay open.
+   */
+  browserSessions?: BrowserSessionStore | null
+  /**
    * Longest image edge the bubble's `visual_analyze` sends to the vision
    * model. The main thread's tool is rebuilt on the bubble's brain, so its
    * limit has to be passed again or the configured one is lost.
@@ -186,6 +216,7 @@ export class BubbleMiniLoop {
   protected readonly maintainPlaceholdersFn: (() => Promise<void>) | null
   protected readonly workspaceRoot?: string
   protected readonly usageStats: UsageStatsStore | null
+  protected readonly browserSessions: BrowserSessionStore | null
   protected readonly imageMaxDimension?: number
   protected readonly codeHardTimeoutMs: number | undefined
 
@@ -216,14 +247,23 @@ export class BubbleMiniLoop {
     this.maintainPlaceholdersFn = options.maintainPlaceholders ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
+    this.browserSessions = options.browserSessions ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
   }
 
   protected toolIntercepts(): Record<string, string> {
     const intercepts = bubbleBaseIntercepts()
+    for (const name of BUBBLE_DEFAULT_INTERCEPTS) {
+      intercepts[name] = tr(`bubble.intercept_${name}`)
+    }
     if (!this.bubble.participant_id || !this.communicateAdapter) {
       intercepts['communicate'] = tr('bubble.intercept_communicate')
+    }
+    // A client tool belongs to the participant that called in; an unbound
+    // bubble has no such participant to dispatch for.
+    if (!this.bubble.participant_id) {
+      intercepts['call_client_tool'] = tr('bubble.intercept_client_tool')
     }
     return intercepts
   }
@@ -277,7 +317,8 @@ export class BubbleMiniLoop {
       if (this.stm) {
         bubble.pinned_items = this.stm.listPinned().map((p) => ({ ...p }))
       }
-      this.cleanupScope()
+      bubble.setActivity('idle')
+      await this.cleanupScope()
       await this.persistLog()
       if (bubble.isTerminal()) {
         this.usageStats?.recordBubbleOutcome({
@@ -330,6 +371,11 @@ export class BubbleMiniLoop {
     this.unsubscribeUsage = this.brain.onUsage((evt) => {
       if (evt.origin === 'bubble') return
       if (evt.scope === 'summary') {
+        // Summary and vision calls are made for this bubble, so their tokens
+        // count towards it and its activity names the step they belong to. The
+        // bubble's own `think` calls are counted where their response returns.
+        bubble.recordTokenUsage(evt.usage)
+        bubble.setActivity('summarizing')
         ilog.logSummaryLlmResponse({
           provider: evt.provider,
           model: evt.model,
@@ -340,6 +386,8 @@ export class BubbleMiniLoop {
           thinkingEffort: evt.thinkingEffort ?? null,
         })
       } else if (evt.scope === 'vision') {
+        bubble.recordTokenUsage(evt.usage)
+        bubble.setActivity('tool:visual_analyze')
         ilog.logVisionLlmResponse({
           provider: evt.provider,
           model: evt.model,
@@ -412,6 +460,14 @@ export class BubbleMiniLoop {
     // wired to the main thread's, a late job would report there, to a thread
     // that never started it and cannot look the job up. The bubble polls its
     // own job store instead, or waits with `block=true`.
+    // An inherited `call_client_tool` dispatches into a client's HTTP turn. A
+    // bound bubble pins it to its own participant and conversation, the way
+    // `communicate` is pinned by `createBubbleCommunicateTool`.
+    const inheritedClientTool = this.tools.get('call_client_tool')
+    const bubbleClientTool =
+      bubble.participant_id && inheritedClientTool
+        ? createBubbleClientTool(inheritedClientTool, bubble)
+        : null
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
       ...createCodeTools(jobRunner, this.workspaceRoot, { allowBlock: true }),
@@ -419,15 +475,21 @@ export class BubbleMiniLoop {
       ...bubbleVisionTools,
       ...scopedSystemTools,
       ...(this.bubbleCommunicateTool ? [this.bubbleCommunicateTool] : []),
+      ...(bubbleClientTool ? [bubbleClientTool] : []),
     ]
+    // A forked bubble keeps the parent's tool schemas byte-identical so its
+    // first request reuses the parent's prompt prefix cache; only a fresh
+    // bubble, which has no prefix to reuse, hides the intercepted tools.
     const scopedTools = this.tools.scoped({
       replacements,
       intercepts: this.toolIntercepts(),
+      hideIntercepted: bubble.fresh_start,
     })
 
     let cycle = bubble.cycles_used
     while (cycle < maxCycles) {
       // An admin pause parks the bubble here, and again before each tool call.
+      bubble.setActivity('idle')
       await this.store.waitWhilePaused(bubble.controller.signal)
       if (bubble.controller.signal.aborted || bubble.isTerminal()) {
         if (bubble.controller.signal.aborted && !bubble.isTerminal()) {
@@ -458,6 +520,7 @@ export class BubbleMiniLoop {
       )
 
       const startedAt = Date.now()
+      bubble.setActivity('thinking')
       const response = await this.brain.think(
         stm.buildContext(),
         this.systemPrompt,
@@ -466,6 +529,7 @@ export class BubbleMiniLoop {
         'bubble',
       )
       const durationMs = Math.max(0, Date.now() - startedAt)
+      bubble.recordTokenUsage(response.usage)
       bubbleState.current_provider = response.provider
       bubbleState.current_model = response.model
 
@@ -579,6 +643,7 @@ export class BubbleMiniLoop {
     const bubble = this.bubble
     scopedTools.prepareBatch(toolCalls.map((tc) => ({ name: tc.name, arguments: tc.arguments })))
     for (const tc of toolCalls) {
+      bubble.setActivity(`tool:${tc.name}`)
       ilog.logToolCall(tc.id, tc.name, tc.arguments)
       let content: string
       let contentBlocks: ContentBlock[] | undefined
@@ -655,6 +720,7 @@ export class BubbleMiniLoop {
       stm.append({ role: 'tool', content: contentBlocks ?? content, tool_call_id: tc.id })
       if (bubble.isTerminal()) break
     }
+    bubble.setActivity('idle')
     return bubble.isTerminal()
   }
 
@@ -667,11 +733,24 @@ export class BubbleMiniLoop {
     return extension
   }
 
-  protected cleanupScope(): void {
+  protected async cleanupScope(): Promise<void> {
     this.jobRunner?.killAll()
     this.jobRunner = null
     this.unsubscribeUsage?.()
     this.unsubscribeUsage = null
+    // Browser sessions belong to the thread that opened them. Left open, a
+    // bubble's browsers would outlive it on every path that ends a bubble
+    // (done, timeout, error, cancelled).
+    if (this.browserSessions) {
+      try {
+        const closed = await this.browserSessions.closeByOwner(this.bubble.id)
+        if (closed > 0) {
+          log.info(`Bubble ${this.bubble.id} closed ${closed} browser session(s)`)
+        }
+      } catch (err) {
+        log.warn(`Bubble ${this.bubble.id} browser cleanup failed:`, err)
+      }
+    }
   }
 
   private handleSend(target: string, messageText: string): string {
@@ -702,6 +781,7 @@ export class BubbleMiniLoop {
   private async autoSummarize(stm: ShortTermMemory): Promise<void> {
     const bubble = this.bubble
     bubble.status = 'timeout'
+    bubble.setActivity('summarizing')
     const forkPlusIdentity = bubble.forked_context.length + 1
     const innerMsgs = stm.all().slice(forkPlusIdentity)
     try {
@@ -720,6 +800,7 @@ export class BubbleMiniLoop {
         error: err instanceof Error ? err.message : String(err),
       })
     }
+    bubble.setActivity('idle')
     log.info(`Bubble ${bubble.id} timed out after ${bubble.max_cycles} cycles`)
   }
 
@@ -744,6 +825,9 @@ export class BubbleMiniLoop {
         palace_tags: bubble.palace_tags,
         resume_count: bubble.resume_count,
         last_resumed_at: bubble.last_resumed_at ? bubble.last_resumed_at.toISOString() : null,
+        fresh_start: bubble.fresh_start,
+        token_usage: { ...bubble.token_usage },
+        activity: bubble.activity,
         result: bubble.result,
       })
     } catch (err) {

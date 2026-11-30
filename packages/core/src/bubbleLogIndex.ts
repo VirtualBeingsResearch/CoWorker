@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import type { Bubble } from './bubble.js'
+import { type Bubble, type BubbleTokenUsage, emptyBubbleTokenUsage } from './bubble.js'
 
 export const BUBBLE_INDEX_FILENAME = 'bubble_index.json'
 export const BUBBLE_INDEX_VERSION = 2
@@ -42,6 +42,23 @@ export interface CompletedBubbleSummary {
   elapsed_seconds: number
   result: string
   error: string
+  token_usage: BubbleTokenUsage
+  activity: string
+}
+
+function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
+  const usage = emptyBubbleTokenUsage()
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return usage
+  const rec = raw as Record<string, unknown>
+  const count = (value: unknown): number => {
+    const n = Number(value)
+    return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+  }
+  usage.input_tokens = count(rec['input_tokens'])
+  usage.output_tokens = count(rec['output_tokens'])
+  usage.cached_tokens = count(rec['cached_tokens'])
+  usage.reasoning_tokens = Math.min(usage.output_tokens, count(rec['reasoning_tokens']))
+  return usage
 }
 
 export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
@@ -57,10 +74,13 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
+    fresh_start: bubble.fresh_start,
     palaces: bubble.palaces,
     created_at: bubble.created_at.toISOString(),
     finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
     elapsed_seconds: bubble.elapsedSeconds(),
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
     result: bubble.result,
     error: bubble.error,
   }
@@ -77,6 +97,8 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
     content:
       bubble.status === 'running'
         ? tr('api.admin.detail_log_pending')
@@ -112,6 +134,8 @@ export function buildCompletedBubbleSummary(
     elapsed_seconds: Math.max(0, (finishedAt.getTime() - bubble.created_at.getTime()) / 1000),
     result: bubble.result,
     error: bubble.error,
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
   }
 }
 
@@ -315,6 +339,8 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     elapsed_seconds: Number(meta['elapsed_seconds'] ?? 0) || 0,
     result: String(meta['result'] ?? result),
     error: String(meta['error'] ?? ''),
+    token_usage: normalizeTokenUsage(meta['token_usage']),
+    activity: String(meta['activity'] ?? 'idle'),
   }
 }
 

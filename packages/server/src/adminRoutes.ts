@@ -2351,6 +2351,8 @@ export function createAdminRouter(options: {
         resume_count: 0,
         palaces: [],
         elapsed_seconds: 0,
+        token_usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 },
+        activity: 'idle',
       })
     }
     for (const summary of normalSummaries) {

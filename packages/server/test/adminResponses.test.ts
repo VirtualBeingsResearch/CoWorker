@@ -187,6 +187,32 @@ describe('admin response shapes and status codes', () => {
       // A second call now reports the conflict instead of a silent success.
       expect((await post(`/api/admin/bubbles/${running.id}/cancel`)).status).toBe(409)
     })
+
+    it('exposes per-bubble token usage and live activity on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.token_usage = {
+        input_tokens: 12,
+        output_tokens: 6,
+        cached_tokens: 4,
+        reasoning_tokens: 2,
+      }
+      running.activity = 'tool:read_file'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item['token_usage']).toEqual({
+        input_tokens: 12,
+        output_tokens: 6,
+        cached_tokens: 4,
+        reasoning_tokens: 2,
+      })
+      expect(item['activity']).toBe('tool:read_file')
+      expect(item['fresh_start']).toBe(false)
+    })
   })
 
   describe('relay and tunnel', () => {

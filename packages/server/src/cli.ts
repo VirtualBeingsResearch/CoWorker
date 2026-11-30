@@ -1122,6 +1122,9 @@ export async function createRuntimeFromConfig(
           workspaceRoot,
           defaultThinking: () => liveBubbleThinking,
           usageStats,
+          // A bubble closes the browser sessions it opened when it ends; the
+          // main thread's and other bubbles' sessions stay open.
+          browserSessions,
           imageMaxDimension,
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
           codeHardTimeoutMs: codeRunner.hardTimeoutMs,
@@ -1160,6 +1163,7 @@ export async function createRuntimeFromConfig(
         : 5,
     workspaceRoot,
     usageStats,
+    browserSessions,
     imageMaxDimension,
     codeHardTimeoutMs: codeRunner.hardTimeoutMs,
   })
