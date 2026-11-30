@@ -2048,7 +2048,14 @@ html:has(.admin-login),
 .record b { overflow-wrap: anywhere; margin: 6px 0 4px; font-size: 13px; line-height: 1.45; }
 .record small { color: var(--admin-muted); font: 10px/1.5 var(--admin-data); }
 .bubble-list { overflow: hidden; border: 1px solid var(--admin-line); border-radius: 12px; background: var(--admin-surface); }
+.bubble-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.bubble-live { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--admin-line); border-radius: 99px; color: var(--admin-muted); background: var(--admin-surface); font: 650 9px var(--admin-data); white-space: nowrap; }
+.bubble-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--admin-muted); }
+.bubble-live.live { color: var(--admin-vital); border-color: color-mix(in oklch, var(--admin-vital) 28%, var(--admin-line)); }
+.bubble-live.live i { background: var(--admin-vital); box-shadow: 0 0 0 3px color-mix(in oklch, var(--admin-vital) 14%, transparent); }
+.bubble-live.reconnecting i { background: var(--admin-amber); }
 .bubble-record { border-bottom: 1px solid var(--admin-line); }
+.bubble-record.child { border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line)); }
 .bubble-record:last-child { border-bottom: 0; }
 .bubble-record-head { display: flex; align-items: center; justify-content: space-between; gap: 17px; min-height: 72px; padding: 13px 15px; transition: background .16s ease; }
 .bubble-record-head:hover,
@@ -2059,6 +2066,13 @@ html:has(.admin-login),
 .bubble-record .record-main { min-width: 0; }
 .bubble-record-tags { display: flex; align-items: center; gap: 5px; }
 .bubble-mode { padding: 4px 7px; border-radius: 99px; color: var(--admin-vital); background: var(--admin-soft); font: 680 9px var(--admin-data); }
+.bubble-workspace { padding: 4px 7px; border: 1px solid var(--admin-line); border-radius: 99px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-paper) 58%, var(--admin-surface)); font: 650 9px var(--admin-data); }
+.bubble-workspace.worktree { color: color-mix(in oklch, var(--admin-sky) 66%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line)); }
+.bubble-workspace.tempdir { color: color-mix(in oklch, var(--admin-amber) 62%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-amber) 42%, var(--admin-line)); }
+.bubble-depth { padding: 4px 7px; border: 1px dashed color-mix(in oklch, var(--admin-sky) 48%, var(--admin-line)); border-radius: 99px; color: var(--admin-muted); font: 650 9px var(--admin-data); }
+.bubble-activity { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border-radius: 99px; color: color-mix(in oklch, var(--admin-sky) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-sky) 12%, var(--admin-surface)); font: 680 9px var(--admin-data); }
+.bubble-activity.waiting { color: color-mix(in oklch, var(--admin-amber) 66%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 13%, var(--admin-surface)); }
+.bubble-activity.done, .bubble-activity.error, .bubble-activity.cancelled, .bubble-activity.timeout, .bubble-activity.interrupted { color: var(--admin-muted); background: var(--admin-paper); }
 .bubble-handoff-tag {
   display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px;
   border: 1px solid color-mix(in oklch, var(--admin-vital) 26%, var(--admin-line));
@@ -2088,6 +2102,7 @@ html:has(.admin-login),
 .status-pill.running,
 .status-pill.in_progress { color: color-mix(in oklch, var(--admin-vital) 82%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-vital) 10%, var(--admin-surface)); }
 .status-pill.error { color: var(--admin-red); background: color-mix(in oklch, var(--admin-red) 9%, var(--admin-surface)); }
+.status-pill.waiting { color: color-mix(in oklch, var(--admin-amber) 66%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 13%, var(--admin-surface)); }
 .status-pill.done,
 .status-pill.completed { color: var(--admin-muted); background: var(--admin-paper); }
 .row-actions { display: flex; align-items: center; gap: 8px; }

@@ -551,6 +551,12 @@ export class BubbleMiniLoop {
 
   async run(): Promise<void> {
     const bubble = this.bubble
+    // The creation event precedes workspace binding and participant setup; this
+    // second snapshot carries the finalized attributes. A resumed run already
+    // announced itself through `resumed`, so it must not look freshly spawned.
+    if (bubble.resume_count === 0) {
+      this.store.emitEvent('spawned', bubble, { phase: 'started' })
+    }
     this.startWallClockTimer()
     try {
       await this.runInner()
@@ -1188,6 +1194,10 @@ export class BubbleMiniLoop {
     bubble.status = 'waiting'
     bubble.setActivity('waiting')
     this.store.saveSnapshot(bubble)
+    this.store.emitEvent('waiting', bubble, {
+      reason,
+      timeout_seconds: seconds,
+    })
     const startedNotice = tr('bubble.wait_input_started', {
       reason: reason || tr('bubble.wait_input_no_reason'),
       seconds,
@@ -1210,6 +1220,7 @@ export class BubbleMiniLoop {
     bubble.setActivity('idle')
     this.store.saveSnapshot(bubble)
     if (outcome === 'message') {
+      this.store.emitEvent('resumed', bubble, { reason: 'input' })
       log.info(`Bubble ${bubble.id} woke from waiting because new input arrived`)
       return tr('bubble.wait_input_woken', {
         reason: reason || tr('bubble.wait_input_no_reason'),
@@ -1428,6 +1439,9 @@ export class BubbleMiniLoop {
         if (tc.arguments['checkpoint']) {
           bubble.partial_results.push(resultText)
           bubble.checkpoint_count += 1
+          this.store.emitEvent('checkpoint', bubble, {
+            checkpoint_count: bubble.checkpoint_count,
+          })
           const checkpointMsg = tr('bubble.checkpoint_message', {
             id: bubble.id,
             count: bubble.checkpoint_count,

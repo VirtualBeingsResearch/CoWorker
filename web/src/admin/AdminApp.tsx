@@ -34,7 +34,9 @@ import { AdminUsageOverview } from './UsageOverview';
 import { AdminUsageAnalytics } from './UsageAnalytics';
 import { LineNumberTextarea } from './LineNumberTextarea';
 import { isTargetBubbleRecord, shouldShowInteractionContextAction } from './interactionNavigation';
-import type { UsageStats } from '../api/types';
+import { bubbleTokenTotal, mergeBubbleEvent, mergeBubbleSnapshot } from './bubbleEvents';
+import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbleEventStream';
+import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import {
   formatDate,
   formatDateTime,
@@ -2090,6 +2092,28 @@ function Tasks() {
   </Panel>;
 }
 
+const BUBBLE_WORKSPACE_LABELS: Record<string, string> = {
+  shared: '共享工作区',
+  worktree: '独立工作树',
+  tempdir: '临时工作区',
+};
+
+function bubbleActivityLabel(activity: unknown): string {
+  const value = String(activity || 'idle');
+  if (value === 'idle') return t('待命');
+  if (value === 'thinking') return t('思考中');
+  if (value === 'summarizing') return t('压缩上下文');
+  if (value === 'waiting') return t('等待输入');
+  if (value.startsWith('tool:')) return t('正在使用 {{tool}}', { tool: value.slice('tool:'.length) });
+  return value;
+}
+
+function bubbleStreamLabel(status: BubbleStreamStatus): string {
+  if (status === 'live') return t('实时');
+  if (status === 'reconnecting') return t('重连中…');
+  return t('连接中…');
+}
+
 function Bubbles({ coworkerName }: { coworkerName: string }) {
   const [scope, setScope] = useState<'bubbles' | 'subconscious'>(thoughtScopeFromLocation);
   const [targetBubbleId, setTargetBubbleId] = useState(bubbleIdFromLocation);
@@ -2099,6 +2123,17 @@ function Bubbles({ coworkerName }: { coworkerName: string }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
   useEffect(() => setMoreError(''), [scope]);
+  const streamStatus = useBubbleEventStream({
+    scope,
+    bubbleId: targetBubbleId,
+    onSnapshot: bubbles => setData(current => current
+      ? { ...current, bubbles: mergeBubbleSnapshot(current.bubbles || [], bubbles, scope) }
+      : current),
+    onEvent: (event: BubbleLifecycleEvent) => setData(current => current
+      ? { ...current, bubbles: mergeBubbleEvent(current.bubbles || [], event, scope) }
+      : current),
+    onReconnect: () => { void reload(); },
+  });
   const selectScope = (next: 'bubbles' | 'subconscious') => {
     const url = new URL(window.location.href);
     if (next === 'bubbles') url.searchParams.delete('thought_scope');
@@ -2125,14 +2160,14 @@ function Bubbles({ coworkerName }: { coworkerName: string }) {
     } catch (error) { setMoreError(error instanceof Error ? error.message : t('更多历史记录加载失败')); }
     finally { setLoadingMore(false); }
   };
-  return <Panel title="并行思考记录" note="查看主动 Bubble 和潜意识已落盘的完整思考轨迹。"><div className="list-toolbar"><div className="task-filters"><button className={scope === 'bubbles' ? 'active' : ''} onClick={() => selectScope('bubbles')}>{t('主动 Bubble')}</button><button className={scope === 'subconscious' ? 'active' : ''} onClick={() => selectScope('subconscious')}>{t('潜意识')}</button></div><button className="icon-btn" onClick={() => void reload()} title={t('刷新思考记录')} aria-label={t('刷新思考记录')}><RefreshCw size={15} /></button></div>{targetBubbleId && <div className="notice bubble-target-notice"><Orbit size={15} />{t('已定位思考记录 {{id}}', { id: targetBubbleId })}</div>}<div className="bubble-list">{data.bubbles.length ? data.bubbles.map((bubble: Json) => {
+  return <Panel title="并行思考记录" note="查看主动 Bubble 和潜意识已落盘的完整思考轨迹，并实时接收状态、活动与 token 更新。"><div className="list-toolbar"><div className="task-filters"><button className={scope === 'bubbles' ? 'active' : ''} onClick={() => selectScope('bubbles')}>{t('主动 Bubble')}</button><button className={scope === 'subconscious' ? 'active' : ''} onClick={() => selectScope('subconscious')}>{t('潜意识')}</button></div><div className="bubble-toolbar-actions"><span className={'bubble-live ' + streamStatus} title={t('实时事件流')}><i aria-hidden="true" />{bubbleStreamLabel(streamStatus)}</span><button className="icon-btn" onClick={() => void reload()} title={t('刷新思考记录')} aria-label={t('刷新思考记录')}><RefreshCw size={15} /></button></div></div>{targetBubbleId && <div className="notice bubble-target-notice"><Orbit size={15} />{t('已定位思考记录 {{id}}', { id: targetBubbleId })}</div>}<div className="bubble-list">{data.bubbles.length ? data.bubbles.map((bubble: Json) => {
     const targeted = isTargetBubbleRecord(bubble, targetBubbleId);
     return <BubbleRecord bubble={bubble} reload={reload} scope={scope} coworkerName={coworkerName} defaultOpen={targeted} targeted={targeted} key={bubble.log_id || bubble.id} />;
   }) : <Empty text={targetBubbleId ? '没有找到对应的思考记录。' : scope === 'bubbles' ? '当前没有 Bubble 记录。' : '当前没有潜意识记录。'} />}</div>{moreError && <div className="notice error">{moreError}</div>}{data.has_more && <button className="bubble-load-more ghost" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t('加载中…') : t('加载更多（已显示 {{shown}}/{{total}}）', { shown: data.bubbles.length, total: data.total })}</button>}</Panel>;
 }
 
 const BUBBLE_STATUS: Record<string, string> = {
-  running: '运行中', done: '完成', error: '失败', cancelled: '已取消', timeout: '超时',
+  running: '运行中', waiting: '等待输入', done: '完成', error: '失败', cancelled: '已取消', timeout: '超时', interrupted: '已中断',
 };
 
 function bubbleHistoryMessages(events: Json[]) {
@@ -2186,19 +2221,30 @@ function BubbleRecord({ bubble, reload, scope, coworkerName, defaultOpen = false
   }, [targeted]);
   const model = [bubble.provider, bubble.model].filter(Boolean).join('/') || t('模型未记录');
   const createdAt = bubble.created_at ? t(' · {{time}}', { time: formatDateTime(bubble.created_at) }) : '';
-  return <article ref={recordRef} className={'bubble-record ' + (open ? 'open ' : '') + (targeted ? 'targeted' : '')}>
+  const depth = Math.max(1, Number(bubble.depth) || 1);
+  const workspaceMode = String(bubble.workspace_mode || '');
+  const activity = String(bubble.activity || 'idle');
+  const tokens = bubbleTokenTotal(bubble);
+  const usage = bubble.token_usage || {};
+  const hasRouting = Boolean(bubble.participant_id || bubble.conversation_id || bubble.resume_count || bubble.parent_id || tokens > 0);
+  return <article ref={recordRef} style={depth > 1 ? { marginLeft: `${Math.min(depth - 1, 2) * 18}px` } : undefined} className={'bubble-record ' + (depth > 1 ? 'child ' : '') + (open ? 'open ' : '') + (targeted ? 'targeted' : '')}>
     <div className="bubble-record-head">
       <div className="record-main">
         <div className="bubble-record-tags">
           <span className={'status-pill ' + bubble.status}>{t(BUBBLE_STATUS[bubble.status] || bubble.status)}</span>
           {bubble.mode && <span className="bubble-mode">{bubble.mode}</span>}
           {bubble.handoff_transparency && <span className="bubble-handoff-tag"><ShieldCheck size={11} />{t('透明转交')}</span>}
+          {workspaceMode && <span className={'bubble-workspace ' + workspaceMode} title={t('工作区模式 {{mode}}', { mode: workspaceMode })}>{t(BUBBLE_WORKSPACE_LABELS[workspaceMode] || workspaceMode)}</span>}
+          {depth > 1 && <span className="bubble-depth" title={t('树层级 {{depth}}', { depth })}>{t('层级 {{depth}}', { depth })}</span>}
+          {activity !== 'idle' && <span className={'bubble-activity ' + (bubble.status || '')}><Activity size={11} />{bubbleActivityLabel(activity)}</span>}
         </div>
         <b className="bubble-record-title" title={bubble.goal}>{bubble.goal}</b>
-        {(bubble.participant_id || bubble.conversation_id || bubble.resume_count) && <div className="bubble-record-routing">
+        {hasRouting && <div className="bubble-record-routing">
+          {bubble.parent_id && <span title={String(bubble.parent_id)}><Orbit size={11} />{t('父级 {{id}}', { id: bubble.parent_id })}</span>}
           {bubble.participant_id && <span title={bubble.participant_id}><MessagesSquare size={11} />{t('对象')}<code>{bubble.participant_id}</code></span>}
           {bubble.conversation_id && <span title={bubble.conversation_id}>{t('会话')}<code>{bubble.conversation_id}</code></span>}
           {bubble.resume_count > 0 && <span><RotateCcw size={11} />{t('续跑 {{count}} 次', { count: bubble.resume_count })}</span>}
+          {tokens > 0 && <span title={t('输入 {{input}} · 输出 {{output}} · 缓存 {{cached}}', { input: Number(usage.input_tokens || 0), output: Number(usage.output_tokens || 0), cached: Number(usage.cached_tokens || 0) })}><CircleGauge size={11} />{t('累计 {{count}} tokens', { count: tokens })}</span>}
         </div>}
         <small className="bubble-record-meta">{t('ID {{id}} · {{model}} · 执行 {{cycles}} 轮 · {{seconds}} 秒', { id: bubble.id, model, cycles: bubble.cycles_used, seconds: Math.round(bubble.elapsed_seconds || 0) })}{createdAt}</small>
       </div>

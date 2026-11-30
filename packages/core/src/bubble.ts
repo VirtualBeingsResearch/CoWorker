@@ -34,6 +34,14 @@ const BUBBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
   'interrupted',
 ])
 
+const TERMINAL_EVENT_KINDS: Partial<Record<BubbleRunStatus, BubbleEventKind>> = {
+  done: 'done',
+  timeout: 'timeout',
+  error: 'error',
+  cancelled: 'cancelled',
+  interrupted: 'interrupted',
+}
+
 /**
  * Why a bubble stopped with `status='timeout'`: the cycle budget, its
  * wall-clock deadline, or its cumulative input-token budget. Empty on bubbles
@@ -74,6 +82,35 @@ export interface BubbleTokenUsage {
 
 /** Live step a bubble is on, so the parent and the admin UI can show progress. */
 export type BubbleActivity = 'idle' | 'thinking' | 'summarizing' | 'waiting' | `tool:${string}`
+
+/**
+ * Lifecycle transitions an admin observer can follow without polling. The
+ * `bubble` field is a `bubbleToDict` snapshot, so an event is self-contained.
+ */
+export type BubbleEventKind =
+  | 'spawned'
+  | 'activity'
+  | 'checkpoint'
+  | 'waiting'
+  | 'resumed'
+  | 'done'
+  | 'timeout'
+  | 'error'
+  | 'cancelled'
+  | 'interrupted'
+
+/** Scope of a bubble event; `subconscious` is a silent mode bubble. */
+export type BubbleEventScope = 'bubbles' | 'subconscious'
+
+export interface BubbleLifecycleEvent {
+  kind: BubbleEventKind
+  ts: string
+  scope: BubbleEventScope
+  bubble: Record<string, unknown>
+  detail?: Record<string, unknown>
+}
+
+export type BubbleLifecycleListener = (event: BubbleLifecycleEvent) => void
 
 export function emptyBubbleTokenUsage(): BubbleTokenUsage {
   return { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 }
@@ -785,6 +822,9 @@ export class Bubble {
   controller: AbortController
   promise: Promise<void> | null = null
   brain: Brain | null = null
+  /** Store observer for activity/token snapshots; never affects the run itself. */
+  private lifecycleSink:
+    ((kind: BubbleEventKind, detail?: Record<string, unknown>) => void) | null = null
 
   constructor(options: {
     id: string
@@ -874,26 +914,50 @@ export class Bubble {
     return Math.max(0, (end.getTime() - this.created_at.getTime()) / 1000)
   }
 
+  /** Binds the store that observes lifecycle changes for the admin event stream. */
+  setLifecycleSink(
+    sink: ((kind: BubbleEventKind, detail?: Record<string, unknown>) => void) | null,
+  ): void {
+    this.lifecycleSink = sink
+  }
+
+  private publishLifecycle(kind: BubbleEventKind, detail?: Record<string, unknown>): void {
+    if (!this.lifecycleSink) return
+    try {
+      this.lifecycleSink(kind, detail)
+    } catch {
+      // An observer fault must never change how the bubble runs.
+    }
+  }
+
   /** Adds one provider call's usage to the bubble's lifetime totals. */
   recordTokenUsage(usage: Record<string, number> | null | undefined): void {
     if (!usage) return
+    const input = usageCount(usage['input_tokens'])
     const output = usageCount(usage['output_tokens'])
-    this.token_usage.input_tokens += usageCount(usage['input_tokens'])
-    this.token_usage.output_tokens += output
-    this.token_usage.cached_tokens += usageCount(usage['cached_tokens'])
+    const cached = usageCount(usage['cached_tokens'])
     // Reasoning tokens are part of output tokens; never let the two contradict.
-    this.token_usage.reasoning_tokens += Math.min(output, usageCount(usage['reasoning_tokens']))
+    const reasoning = Math.min(output, usageCount(usage['reasoning_tokens']))
+    if (input === 0 && output === 0 && cached === 0 && reasoning === 0) return
+    this.token_usage.input_tokens += input
+    this.token_usage.output_tokens += output
+    this.token_usage.cached_tokens += cached
+    this.token_usage.reasoning_tokens += reasoning
+    this.publishLifecycle('activity')
   }
 
   /**
    * Records what the bubble is doing right now and keeps the last non-idle
-   * step for the merge message and the completed-bubble history.
+   * step for the merge message and the completed-bubble history. A real change
+   * is published once; repeating `idle` does not flood the event stream.
    */
   setActivity(activity: BubbleActivity): void {
+    const changed = this.activity !== activity
     this.activity = activity
     if (activity !== 'idle') {
       this.last_activity = activity
     }
+    if (changed) this.publishLifecycle('activity')
   }
 
   /**
@@ -947,6 +1011,53 @@ export class Bubble {
   }
 }
 
+/**
+ * Serializable view of one bubble, shared by the admin REST API and lifecycle
+ * events. It carries identity, topology, live activity and lifetime usage.
+ */
+export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
+  return {
+    id: bubble.id,
+    goal: bubble.goal,
+    status: bubble.status,
+    mode: bubble.mode,
+    provider: bubble.provider,
+    model: bubble.model,
+    thinking: bubble.thinking,
+    thinking_effort: bubble.thinking_effort,
+    timeout_seconds: bubble.timeout_seconds,
+    max_input_tokens: bubble.max_input_tokens,
+    stop_reason: bubble.stop_reason,
+    cycles_used: bubble.cycles_used,
+    max_cycles: bubble.max_cycles,
+    participant_id: bubble.participant_id,
+    conversation_id: bubble.conversation_id,
+    handoff_transparency: bubble.handoff_transparency,
+    resume_count: bubble.resume_count,
+    fresh_start: bubble.fresh_start,
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
+    palaces: bubble.palaces,
+    created_at: bubble.created_at.toISOString(),
+    finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
+    elapsed_seconds: bubble.elapsedSeconds(),
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
+    last_activity: bubble.last_activity,
+    result: bubble.result,
+    error: bubble.error,
+  }
+}
+
 export interface BubbleStoreOptions {
   maxConcurrent?: number
   timeoutResumeSeconds?: number
@@ -988,6 +1099,9 @@ export class BubbleStore {
   private readonly _maxPersistedSnapshots: number
   private _paused = false
   private readonly resumeWaiters = new Set<() => void>()
+  private readonly lifecycleListeners = new Set<BubbleLifecycleListener>()
+  /** Last terminal transition announced per bubble, to avoid duplicate events. */
+  private readonly emittedTerminalEvents = new WeakMap<Bubble, string>()
 
   constructor(options: BubbleStoreOptions = {}) {
     this._maxConcurrent =
@@ -1095,6 +1209,73 @@ export class BubbleStore {
     return this.active.size
   }
 
+  /** Number of observers currently attached, used to assert clean teardown. */
+  get listenerCount(): number {
+    return this.lifecycleListeners.size
+  }
+
+  /**
+   * Follows every bubble lifecycle transition. The returned function
+   * unsubscribes and is safe to call more than once.
+   */
+  subscribe(listener: BubbleLifecycleListener): () => void {
+    this.lifecycleListeners.add(listener)
+    return () => {
+      this.lifecycleListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Publishes one snapshot event to every observer. A failing observer is
+   * isolated so it can never affect the bubble that emitted the transition.
+   */
+  emitEvent(kind: BubbleEventKind, bubble: Bubble, detail?: Record<string, unknown>): void {
+    let event: BubbleLifecycleEvent
+    try {
+      event = {
+        kind,
+        ts: new Date().toISOString(),
+        scope: bubble.mode ? 'subconscious' : 'bubbles',
+        bubble: bubbleToDict(bubble),
+        ...(detail ? { detail } : {}),
+      }
+    } catch (err) {
+      log.warn(`Failed to build bubble event ${kind} for ${bubble.id}:`, err)
+      return
+    }
+    for (const listener of [...this.lifecycleListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn(`Bubble event listener failed for ${kind} on ${bubble.id}:`, err)
+      }
+    }
+  }
+
+  private bindLifecycle(bubble: Bubble): void {
+    bubble.setLifecycleSink((kind, detail) => {
+      // The dedicated `waiting` event already carries this transition, and a
+      // terminal event already announced once must stay the last transition
+      // even if cleanup resets the activity afterwards.
+      if (kind === 'activity' && bubble.status === 'waiting') return
+      const terminalKey = this.emittedTerminalEvents.get(bubble)
+      if (kind === 'activity' && terminalKey === `${bubble.resume_count}:${bubble.status}`) {
+        return
+      }
+      this.emitEvent(kind, bubble, detail)
+    })
+  }
+
+  /** Announces a terminal status once per run; a resume starts a new run. */
+  private emitTerminalEvent(bubble: Bubble): void {
+    const kind = TERMINAL_EVENT_KINDS[bubble.status]
+    if (!kind) return
+    const key = `${bubble.resume_count}:${bubble.status}`
+    if (this.emittedTerminalEvents.get(bubble) === key) return
+    this.emittedTerminalEvents.set(bubble, key)
+    this.emitEvent(kind, bubble)
+  }
+
   create(options: {
     goal: string
     forkedContext: WireMessage[]
@@ -1151,7 +1332,9 @@ export class BubbleStore {
     })
     this.issuedIds.add(bubbleId)
     this.active.set(bubbleId, bubble)
+    this.bindLifecycle(bubble)
     this.saveSnapshot(bubble)
+    this.emitEvent('spawned', bubble, { phase: 'created' })
     return bubble
   }
 
@@ -1166,6 +1349,7 @@ export class BubbleStore {
     if (found) return found
     const hydrated = this.loadSnapshot(bubbleId)
     if (!hydrated) return undefined
+    this.bindLifecycle(hydrated)
     this.history.push(hydrated)
     this.trimHistory()
     return hydrated
@@ -1244,6 +1428,7 @@ export class BubbleStore {
       const bubble = this.loadSnapshotFile(file)
       if (!bubble) continue
       if (this.active.has(bubble.id) || this.history.some((b) => b.id === bubble.id)) continue
+      this.bindLifecycle(bubble)
       this.history.push(bubble)
       changed = true
     }
@@ -1382,7 +1567,9 @@ export class BubbleStore {
         bubble.compressed_context = cleanupIncompleteToolCalls(bubble.compressed_context).messages
       }
       bubble.inner_messages = cleanupIncompleteToolCalls(bubble.inner_messages).messages
+      this.bindLifecycle(bubble)
       this.saveSnapshot(bubble)
+      this.emitTerminalEvent(bubble)
       if (!this.active.has(bubble.id)) {
         // Replace a copy a prior `get()` hydrated while the snapshot was still
         // `running`, so later lookups observe the interrupted state.
@@ -1435,6 +1622,7 @@ export class BubbleStore {
     this.history.push(bubble)
     this.trimHistory()
     this.saveSnapshot(bubble)
+    this.emitTerminalEvent(bubble)
   }
 
   /**
@@ -1500,7 +1688,11 @@ export class BubbleStore {
     bubble.resume_count += 1
     bubble.last_resumed_at = now
     bubble.controller = new AbortController()
+    this.bindLifecycle(bubble)
     this.saveSnapshot(bubble)
+    this.emitEvent('resumed', bubble, {
+      previous_status: bubble.previous_status,
+    })
     return bubble
   }
 
@@ -1529,8 +1721,9 @@ export class BubbleStore {
     bubble.status = 'cancelled'
     bubble.error = tr('bubble.cancelled')
     bubble.finished_at = new Date()
-    bubble.controller.abort(new Error('bubble cancelled'))
     this.saveSnapshot(bubble)
+    this.emitTerminalEvent(bubble)
+    bubble.controller.abort(new Error('bubble cancelled'))
   }
 
   cancelAll(): void {

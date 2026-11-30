@@ -172,4 +172,15 @@ entry point for these operations; see
 [Web Management Console](../guides/README.en.md) and
 [Data and Trust Boundaries](../architecture/data-boundaries.en.md) for context.
 
+The console's Thought / Bubbles panel consumes the live bubble stream from
+`GET /api/admin/bubbles/events`. Like every other `/api/admin/*` endpoint it requires
+`Authorization: Bearer <ADMIN__TOKEN>`. Optional filters are
+`scope=bubbles|subconscious|all` (default `all`) and `bubble_id=<id>`. The connection opens with
+`event: snapshot` and the currently active (`running`/`waiting`) bubbles, then forwards every
+lifecycle change as `event: bubble`: `spawned`, `activity`, `checkpoint`, `waiting`, `resumed`,
+and the terminal `done`/`timeout`/`error`/`cancelled`/`interrupted`. The `bubble` field is a full
+snapshot with status, activity, cumulative `token_usage`, `parent_id`/`root_id`/`depth`, and
+`workspace_mode`. An idle stream receives a `: keepalive` comment every 15 seconds, and the server
+unsubscribes immediately when the client disconnects or aborts the request.
+
 [← Back to project home](../../README.en.md)

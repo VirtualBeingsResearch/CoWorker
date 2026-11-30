@@ -2386,6 +2386,99 @@ export function createAdminRouter(options: {
     })
   })
 
+  /**
+   * Live bubble lifecycle stream for the administration console. It starts with
+   * a snapshot of currently active bubbles so a client that connects mid-run
+   * does not miss them, then forwards matching `BubbleStore` events. Heartbeat
+   * comments keep intermediaries from closing an idle stream.
+   */
+  app.get('/bubbles/events', (c) => {
+    const rawScope = (c.req.query('scope') ?? 'all').trim().toLowerCase()
+    if (rawScope !== 'all' && rawScope !== 'bubbles' && rawScope !== 'subconscious') {
+      return c.json({ detail: tr('api.admin.bubble_events_invalid_scope') }, 400)
+    }
+    const rawBubbleId = c.req.query('bubble_id')
+    const bubbleId = rawBubbleId?.trim() ?? ''
+    if (rawBubbleId !== undefined && !SAFE_BUBBLE_ID.test(bubbleId)) {
+      return c.json({ detail: tr('api.admin.bubble_events_invalid_bubble_id') }, 400)
+    }
+
+    const scopeMatches = (scope: string): boolean => rawScope === 'all' || rawScope === scope
+    const idMatches = (bubble: Record<string, unknown>): boolean => {
+      if (!bubbleId) return true
+      const id = String(bubble['id'] ?? '')
+      const mode = String(bubble['mode'] ?? '').trim()
+      // The subconscious console addresses a record by its `<id>_<mode>` log id.
+      return id === bubbleId || (mode ? `${id}_${mode}` === bubbleId : false)
+    }
+    const snapshotBubbles = bubbles.store
+      .listActive()
+      .filter((bubble) => bubble.status === 'running' || bubble.status === 'waiting')
+      .filter((bubble) => scopeMatches(bubble.mode ? 'subconscious' : 'bubbles'))
+      .map((bubble) => bubbleToDict(bubble))
+      .filter(idMatches)
+
+    const encoder = new TextEncoder()
+    let cleanup = () => {}
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false
+        let keepaliveTimer: ReturnType<typeof setInterval> | null = null
+        let unsubscribe = () => {}
+
+        const safeEnqueue = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            cleanup()
+          }
+        }
+
+        cleanup = () => {
+          if (closed) return
+          closed = true
+          if (keepaliveTimer) {
+            clearInterval(keepaliveTimer)
+            keepaliveTimer = null
+          }
+          unsubscribe()
+          c.req.raw.signal?.removeEventListener('abort', cleanup)
+          try {
+            controller.close()
+          } catch {
+            // Already closed
+          }
+        }
+
+        unsubscribe = bubbles.store.subscribe((event) => {
+          if (!scopeMatches(event.scope) || !idMatches(event.bubble)) return
+          safeEnqueue(`event: bubble\ndata: ${JSON.stringify(event)}\n\n`)
+        })
+        c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
+
+        safeEnqueue(`event: snapshot\ndata: ${JSON.stringify({ bubbles: snapshotBubbles })}\n\n`)
+        keepaliveTimer = setInterval(() => {
+          safeEnqueue(': keepalive\n\n')
+        }, 15_000)
+        keepaliveTimer.unref?.()
+      },
+      cancel() {
+        cleanup()
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    })
+  })
+
   app.get('/bubbles/:bubble_id/history', (c) => {
     const bubbleId = c.req.param('bubble_id')
     if (!SAFE_BUBBLE_ID.test(bubbleId)) {

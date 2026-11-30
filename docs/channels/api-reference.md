@@ -155,4 +155,13 @@ FastAPI 错误通常为：
 管理端的契约设计。常规操作的入口是 Web 界面；相关背景见
 [Web 管理后台](../guides/README.md) 和[数据与信任边界](../architecture/data-boundaries.md)。
 
+管理端「思维 / Bubbles」面板通过 `GET /api/admin/bubbles/events` 消费实时泡泡事件流。该
+SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__TOKEN>`，可选
+`scope=bubbles|subconscious|all`（默认 `all`）与 `bubble_id=<id>` 过滤。连接建立后先收到
+`event: snapshot` 和当前活跃（`running`/`waiting`）泡泡数组，随后每次生命周期变化以
+`event: bubble` 推送 `spawned`、`activity`、`checkpoint`、`waiting`、`resumed` 及终态
+`done`/`timeout`/`error`/`cancelled`/`interrupted`；`bubble` 字段是完整快照，包含状态、
+活动、累计 `token_usage`、`parent_id`/`root_id`/`depth` 与 `workspace_mode` 等。空闲期间
+服务端每 15 秒发送 `: keepalive` 注释，客户端断开或请求中止时立即退订。
+
 [← 返回项目首页](../../README.md)

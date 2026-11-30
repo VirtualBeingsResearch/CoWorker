@@ -139,53 +139,12 @@ function normalizeCompletedBubbleSummary(record: Record<string, unknown>): Compl
   }
 }
 
-export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
-  return {
-    id: bubble.id,
-    goal: bubble.goal,
-    status: bubble.status,
-    provider: bubble.provider,
-    model: bubble.model,
-    thinking: bubble.thinking,
-    thinking_effort: bubble.thinking_effort,
-    timeout_seconds: bubble.timeout_seconds,
-    max_input_tokens: bubble.max_input_tokens,
-    stop_reason: bubble.stop_reason,
-    cycles_used: bubble.cycles_used,
-    max_cycles: bubble.max_cycles,
-    participant_id: bubble.participant_id,
-    conversation_id: bubble.conversation_id,
-    handoff_transparency: bubble.handoff_transparency,
-    resume_count: bubble.resume_count,
-    fresh_start: bubble.fresh_start,
-    context_mode: bubble.context_mode,
-    context_files: [...bubble.context_files],
-    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
-    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
-    parent_id: bubble.parent_id,
-    root_id: bubble.root_id,
-    depth: bubble.depth,
-    workspace_mode: bubble.workspace_mode,
-    workspace_path: bubble.workspace_path,
-    workspace_branch: bubble.workspace_branch,
-    workspace_diff_stat: bubble.workspace_diff_stat,
-    palaces: bubble.palaces,
-    created_at: bubble.created_at.toISOString(),
-    finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
-    elapsed_seconds: bubble.elapsedSeconds(),
-    token_usage: { ...bubble.token_usage },
-    activity: bubble.activity,
-    last_activity: bubble.last_activity,
-    result: bubble.result,
-    error: bubble.error,
-  }
-}
-
 export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
   return {
     type: 'bubble_snapshot',
     status: bubble.status,
     goal: bubble.goal,
+    mode: bubble.mode,
     result: bubble.result,
     error: bubble.error,
     participant_id: bubble.participant_id,

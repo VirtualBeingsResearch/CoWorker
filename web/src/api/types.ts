@@ -74,6 +74,34 @@ export type BubbleItem = {
   cycles?: number;
 };
 
+export type BubbleScope = 'bubbles' | 'subconscious';
+
+export type BubbleLifecycleEventKind =
+  | 'spawned'
+  | 'activity'
+  | 'checkpoint'
+  | 'waiting'
+  | 'resumed'
+  | 'done'
+  | 'timeout'
+  | 'error'
+  | 'cancelled'
+  | 'interrupted';
+
+/** One `bubble` SSE frame from `/api/admin/bubbles/events`. */
+export type BubbleLifecycleEvent = {
+  kind: BubbleLifecycleEventKind;
+  ts: string;
+  scope: BubbleScope;
+  bubble: Record<string, unknown>;
+  detail?: Record<string, unknown>;
+};
+
+/** The first `snapshot` SSE frame, carrying active bubbles only. */
+export type BubbleEventSnapshot = {
+  bubbles: Array<Record<string, unknown>>;
+};
+
 export type FullStatus = {
   status?: 'not_started' | string;
   identity?: IdentityInfo;
