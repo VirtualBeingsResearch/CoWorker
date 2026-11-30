@@ -564,7 +564,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         : {
             orphans: expecting.length,
             repaired,
-            stop: { problem: 'failed', detail: UNRESOLVED_ID_TEXT },
+            stop: { problem: 'write_ignored', detail: UNRESOLVED_ID_TEXT },
           }
     } catch (err) {
       return signal?.aborted
@@ -643,9 +643,50 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         signal,
       )
       if ('problem' in stored) return stored
-      written.push(...keeping.map(({ entry }) => entry.record.id))
+      const ids = keeping.map(({ entry }) => entry.record.id)
+      // A write accepted is not a record indexed. A server with nothing left to
+      // rebuild its index from takes the write and loses it, so each batch is
+      // checked before the next one is paid for.
+      const ignored = await this.confirmWritten(collection.id, ids, probe, signal)
+      if (ignored) return ignored
+      written.push(...ids)
     }
     return undefined
+  }
+
+  /**
+   * Whether the vector index resolves the records just written, asked once
+   * more after a pause when it does not, as a server may still be applying the
+   * write. Returns what to report when they stay unresolved, or when asking
+   * itself keeps failing.
+   */
+  private async confirmWritten(
+    collectionId: string,
+    ids: string[],
+    probe: number[],
+    signal?: AbortSignal,
+  ): Promise<RepairStop | undefined> {
+    for (let attempt = 0; ; attempt += 1) {
+      if (signal?.aborted) return undefined
+      // The batch is asked about as a whole, in one request: which of its records
+      // are missing is not the question here. A rejection hands back its cause.
+      const outcome: boolean | unknown = await (
+        ids.length <= INDEX_REPAIR_SMALL
+          ? this.storedVectorsResolve(collectionId, ids, signal)
+          : this.vectorIndexResolves(collectionId, ids, probe, signal)
+      ).then(
+        (found) => found,
+        (err: unknown) => err,
+      )
+      if (signal?.aborted) return undefined
+      if (outcome === true) return undefined
+      if (attempt > 0) {
+        return outcome === false
+          ? { problem: 'write_ignored', detail: UNRESOLVED_ID_TEXT }
+          : { problem: 'failed', detail: errorText(outcome) }
+      }
+      await pause(this.repairRetryDelaysMs[0] ?? 0, signal)
+    }
   }
 
   /** Tries an embedding or a write again after a failure, unless asked to stop. */

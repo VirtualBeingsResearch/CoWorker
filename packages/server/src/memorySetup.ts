@@ -150,6 +150,7 @@ export async function createMemoryStore(
 const INDEX_REPAIR_REASONS = {
   embed_unavailable: 'system.chroma_index_repair_embed_unavailable',
   dimension_mismatch: 'system.chroma_index_repair_dimension_mismatch',
+  write_ignored: 'system.chroma_index_repair_write_ignored',
   failed: 'system.chroma_index_repair_failed',
 } as const
 

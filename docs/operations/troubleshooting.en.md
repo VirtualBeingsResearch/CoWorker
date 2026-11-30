@@ -123,9 +123,12 @@ other embedding model, so migration requirements come first.
   the Chroma vector index lacks some memories, so filtered vector queries fail.
   After each start Coworker checks for them in the background and writes those
   records again (`MEMORY__CHROMA_AUTOFIX=false` turns it off) and logs the
-  outcome. If it reports an incomplete repair, address the reason given
-  (embedding unavailable, dimension mismatch, or a failed request) and restart.
-  A second process writing to the same data directory causes it again.
+  outcome. If it reports an incomplete repair and the reason is an unavailable
+  embedding, a dimension mismatch, or a failed request, fix the cause and
+  restart to retry. If the vector index did not take in the records written to
+  it, the server can no longer rebuild the index: the memories themselves are
+  intact, but vector search stays unavailable. A second process writing to the
+  same data directory causes it again.
 - Recent state is missing after restart: inspect the short-term snapshot,
   `data/logs`, and emergency backups in Runtime Center.
 - A task or alarm does not fire: check time zone, Passive mode, Agent state, and

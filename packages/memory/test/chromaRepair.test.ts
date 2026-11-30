@@ -77,7 +77,16 @@ function fakeChroma(
     count: null as number | null,
     /** Overrides the vector size a collection reports; `undefined` reads it from the records. */
     dimension: undefined as number | null | undefined,
+    /** Writes are stored but never reach the vector index: a server with nothing left to rebuild it from. */
+    ignoreWrites: false,
+    /**
+     * Writes reach the vector index only after this many checks have passed;
+     * `null` settles them at once.
+     */
+    settleAfterChecks: null as number | null,
   }
+  /** Written records the vector index has not taken yet while `settleAfterChecks` counts down. */
+  const settling: string[] = []
   /** Runs before a request is answered, to change what the server holds underneath a repair. */
   const hooks: {
     beforeRequest:
@@ -157,7 +166,9 @@ function fakeChroma(
           metadata: metadatas[idx]!,
           embedding: embeddings[idx]!,
         }
-        resolved().add(id)
+        if (state.ignoreWrites) return
+        if (state.settleAfterChecks === null) resolved().add(id)
+        else settling.push(id)
       })
       return json({})
     }
@@ -203,6 +214,14 @@ function fakeChroma(
     const offset = Number(body['offset'] ?? 0)
     const page = ids.slice(offset, offset + Number(body['limit'] ?? ids.length))
     if ((body['include'] as string[] | undefined)?.includes('embeddings')) {
+      // A server may take a moment to index what it was given: writes settle once enough checks have passed.
+      if (settling.length > 0) {
+        if ((state.settleAfterChecks ?? 0) > 0) state.settleAfterChecks! -= 1
+        else {
+          for (const id of settling) resolved().add(id)
+          settling.length = 0
+        }
+      }
       // Asked for their vectors, a record the vector index lacks fails the request,
       // while one that is not stored any more is left out of the answer.
       if (page.some((id) => !resolved().has(id))) {
@@ -406,8 +425,9 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     // The whole block, then both of its halves: once those fail alike, no search is
     // spent on it. One more search closes the repair by checking what was written.
     expect(chroma.checks('search')).toHaveLength(6)
-    // About two cheap requests per lost record, where a search per record would take far longer.
-    expect(chroma.checks('vectors').length).toBeLessThan(1500 * 2 + 10)
+    // About two cheap requests per lost record, where a search per record would take far
+    // longer; one more per batch of 32 written, to make sure the index took them.
+    expect(chroma.checks('vectors').length).toBeLessThan(1500 * 2 + 60)
     await store.close()
   })
 
@@ -536,6 +556,66 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     })
     // The write, then once per retry delay.
     expect(chroma.upserts('memories')).toHaveLength(3)
+    await store.close()
+  })
+
+  it('stops after the first batch the vector index does not take, instead of embedding the rest', async () => {
+    const lost: Record<string, Stored> = {}
+    const lostIds: string[] = []
+    for (let i = 0; i < 70; i += 1) {
+      lost[`lost-${i}`] = stored(`memory ${i}`)
+      lostIds.push(`lost-${i}`)
+    }
+    const chroma = fakeChroma({ memories: lost }, { memories: lostIds })
+    chroma.state.ignoreWrites = true
+    const reports: MemoryIndexRepairReport[] = []
+    const store = openStore(chroma, { onIndexRepair: (report) => reports.push(report) })
+    await store.init()
+    const embedded: string[][] = []
+
+    const outcome = await store.repairIndex(
+      repairOptions(async (texts) => {
+        embedded.push(texts)
+        return texts.map(fresh)
+      }),
+    )
+    // Written, accepted, and still not indexed: said as such, with Chroma's own answer attached.
+    expect(outcome[1]).toEqual({
+      collection: 'memories',
+      orphans: 70,
+      repaired: 0,
+      problem: 'write_ignored',
+      detail: 'Error finding id',
+    })
+    expect(reports[1]).toEqual(outcome[1])
+    // One batch of 32 is all that was paid for.
+    expect(chroma.upserts('memories')).toHaveLength(1)
+    expect(embedded).toHaveLength(1)
+    expect(embedded[0]).toHaveLength(32)
+    await store.close()
+  })
+
+  it('asks once more before concluding that the vector index ignored a write', async () => {
+    const lostIds = ['lost-1', 'lost-2', 'lost-3']
+    const chroma = fakeChroma(
+      { memories: Object.fromEntries(lostIds.map((id) => [id, stored(id)])) },
+      { memories: lostIds },
+    )
+    // What was written shows up in the index only at the second time of asking.
+    chroma.state.settleAfterChecks = 1
+    const store = openStore(chroma)
+    await store.init()
+    let checksWhenWritten = -1
+    chroma.hooks.beforeRequest = (call) => {
+      if (call.action === 'upsert' && checksWhenWritten < 0) {
+        checksWhenWritten = chroma.checks('vectors').length
+      }
+    }
+
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 3, repaired: 3 })
+    // Asked, found unresolved, asked again and found; then the closing check of what was written.
+    expect(chroma.checks('vectors').length - checksWhenWritten).toBe(3)
     await store.close()
   })
 

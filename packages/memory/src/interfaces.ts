@@ -40,6 +40,8 @@ export type MemoryIndexRepairProblem =
   | 'embed_unavailable'
   /** The current embedding does not fit the collection. */
   | 'dimension_mismatch'
+  /** Records were written again and the vector index still cannot resolve them. */
+  | 'write_ignored'
   /** A request while writing records again failed. */
   | 'failed'
 

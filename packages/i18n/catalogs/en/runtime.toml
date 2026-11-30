@@ -608,6 +608,7 @@ chroma_index_scan_failed = "The Chroma vector index of collection {{collection}}
 chroma_index_unsupported_server = "The Chroma server is older than version {{version}} and does not report what its collections hold, so their vector indexes were not checked; upgrade the server to have lost memories repaired"
 chroma_index_repair_embed_unavailable = "no embedding is available to vectorize them again"
 chroma_index_repair_dimension_mismatch = "the current embedding does not match the vector dimension of the collection"
+chroma_index_repair_write_ignored = "the vector index did not take in the records written to it"
 chroma_index_repair_failed = "a request while writing them again failed{{detail}}"
 
 [config.tunnel]

@@ -431,6 +431,7 @@ describe('memory index repair reports', () => {
     const reasons = {
       embed_unavailable: 'system.chroma_index_repair_embed_unavailable',
       dimension_mismatch: 'system.chroma_index_repair_dimension_mismatch',
+      write_ignored: 'system.chroma_index_repair_write_ignored',
     } as const
     const problems = Object.keys(reasons) as Array<keyof typeof reasons>
     withLocale(locale, () => {
@@ -444,7 +445,7 @@ describe('memory index repair reports', () => {
       }
     })
     const reasonTexts = problems.map((problem) => withLocale(locale, () => tr(reasons[problem])))
-    expect(lines.map((line) => line.level)).toEqual(['warn', 'warn'])
+    expect(lines.map((line) => line.level)).toEqual(['warn', 'warn', 'warn'])
     lines.forEach((line, idx) => {
       expect(line.message).toContain(reasonTexts[idx])
       expect(line.message).not.toContain('{{')
@@ -452,6 +453,12 @@ describe('memory index repair reports', () => {
     // The same line says which collection, and how many are still missing.
     expect(lines[0]!.message).toContain('memories')
     expect(lines[0]!.message).toContain('2')
+    // Written and still not indexed reads as that, not as a failed request.
+    expect(lines[2]!.message).toBe(
+      locale === 'en'
+        ? 'The Chroma vector index is missing 2 memories in collection memories and 0 of them were written again; the rest were left as they are because the vector index did not take in the records written to it'
+        : 'Chroma 向量索引缺少 memories 集合中的 2 条记忆，已补写 0 条，其余保持原状：向量索引没有接收写入的记录',
+    )
   })
 
   it('warns in both languages when the index could not be checked', () => {
