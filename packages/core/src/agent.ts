@@ -519,6 +519,10 @@ export class AgentRuntime {
           last_activity: bubble.last_activity,
         }),
       )
+      if (bubble.participant_id && bubble.handoff_notice_active) {
+        // The participant was told the bubble took over; it is still waiting.
+        lines.push(tr('bubble.interrupted_notice_waiting', { participant: bubble.participant_id }))
+      }
       lines.push(tr('bubble.interrupted_notice_hint', { id: bubble.id }))
     }
     this.inboxWatcher.push(

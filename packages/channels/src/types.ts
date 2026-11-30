@@ -111,6 +111,11 @@ export interface ChannelAdapter {
     message: OutboundChannelMessage,
   ): Promise<{ ok: boolean; result?: string }>
   closeProgress?(transport: ProgressTransport, text: string): Promise<void>
+  /**
+   * Changes the text of an open placeholder without ending it, for a handoff
+   * that keeps the user waiting ("handed to X; X is thinking").
+   */
+  updateProgress?(transport: ProgressTransport, text: string): Promise<void>
 }
 
 export function filterOutboundByCapabilities(

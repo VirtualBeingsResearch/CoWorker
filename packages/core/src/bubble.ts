@@ -174,6 +174,8 @@ export interface BubbleSnapshotRecord {
   participant_id: string
   conversation_id: string
   handoff_transparency: boolean
+  /** Whether the participant was told the bubble took over and still owes an end notice. */
+  handoff_notice_active: boolean
   palaces: string[]
   palace_tags: string[]
   created_at: string
@@ -605,6 +607,7 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     participant_id: bubble.participant_id,
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
+    handoff_notice_active: bubble.handoff_notice_active,
     palaces: [...bubble.palaces],
     palace_tags: [...bubble.palace_tags],
     created_at: bubble.created_at.toISOString(),
@@ -683,6 +686,7 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.participant_id = snapshotString(rec['participant_id'])
   bubble.conversation_id = snapshotString(rec['conversation_id'])
   bubble.handoff_transparency = snapshotBoolean(rec['handoff_transparency'], false)
+  bubble.handoff_notice_active = snapshotBoolean(rec['handoff_notice_active'], false)
   bubble.palaces = snapshotStringArray(rec['palaces'])
   bubble.palace_tags = snapshotStringArray(rec['palace_tags'])
   bubble.finished_at = snapshotDate(rec['finished_at'])

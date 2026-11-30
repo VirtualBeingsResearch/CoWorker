@@ -1307,6 +1307,21 @@ export class TelegramChannel implements ChannelAdapter {
     }
   }
 
+  /** Rewords the placeholder in place; it stays open for the reply. */
+  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
+    if (!this.bot?.api.editMessageText) {
+      throw new Error('telegram placeholder cannot be edited')
+    }
+    if (transport.telegram_chat_id == null || transport.telegram_message_id == null) {
+      throw new Error('telegram placeholder has no message to edit')
+    }
+    await this.bot.api.editMessageText(
+      transport.telegram_chat_id,
+      transport.telegram_message_id,
+      splitTelegramText(text)[0] ?? text,
+    )
+  }
+
   async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
     if (!this.bot || transport.telegram_chat_id == null || transport.telegram_message_id == null) {
       return

@@ -8,6 +8,7 @@ import {
   Brain,
   BUBBLE_CONTEXT_FILE_CHAR_LIMIT,
   BubbleMiniLoop,
+  BubbleHandoffNotifier,
   BubbleStore,
   buildMergeMessage,
   bubbleToDict,
@@ -29,6 +30,7 @@ import {
   tr,
   validateBubbleJsonSchema,
   type AgentState,
+  type HandoffCommunicateAdapter,
   type LLMCompleteRequest,
   type Tool,
 } from '../src/index.js'
@@ -1194,5 +1196,60 @@ describe('bubble snapshot compatibility', () => {
       { path: 'index.md', kind: 'doc' },
     ])
     expect(existsSync(path.join(stateDir, `${bubble.id}.state.json`))).toBe(true)
+  })
+})
+
+describe('handoff takeover on a live thinking placeholder', () => {
+  it('rewords the placeholder instead of sending a start notice, and clears it when done', async () => {
+    const store = new BubbleStore()
+    const bubble = store.create({
+      goal: 'take over quietly',
+      forkedContext: [],
+      maxCycles: 2,
+      provider: 'mock',
+      model: 'm1',
+      thinking: false,
+    })
+    if (typeof bubble === 'string') throw new Error(bubble)
+    bubble.participant_id = 'wecom:single:alice'
+    bubble.handoff_transparency = true
+    const sent: Array<{ participant_id: string; message: string }> = []
+    const handlers: Array<[string, string | null]> = []
+    let livePlaceholder = true
+    const adapter: HandoffCommunicateAdapter = {
+      async send(request) {
+        sent.push({ participant_id: request.participant_id, message: request.message })
+        return 'sent'
+      },
+      async setProgressHandler(participantId, text) {
+        handlers.push([participantId, text])
+        return livePlaceholder
+      },
+    }
+    const notifier = new BubbleHandoffNotifier(adapter)
+
+    // The user is looking at "thinking": it now says who is thinking. No
+    // second message is sent, and the placeholder stays open for the reply.
+    expect(await notifier.announceStarted(bubble)).toBe(true)
+    expect(handlers).toEqual([
+      ['wecom:single:alice', tr('handoff.progress_thinking', { id: bubble.id })],
+    ])
+    expect(sent).toEqual([])
+    expect(bubble.handoff_notice_active).toBe(true)
+
+    // When the bubble is done the end notice goes out as a message, and
+    // whoever handles the conversation next gets the ordinary placeholder.
+    livePlaceholder = false
+    expect(await notifier.announceFinished(bubble)).toBe(true)
+    expect(handlers.at(-1)).toEqual(['wecom:single:alice', null])
+    expect(sent).toEqual([
+      { participant_id: 'wecom:single:alice', message: tr('handoff.end', { id: bubble.id }) },
+    ])
+    expect(bubble.handoff_notice_active).toBe(false)
+
+    // Without a live placeholder the takeover notice is sent as before.
+    expect(await notifier.announceStarted(bubble, true)).toBe(true)
+    expect(sent.at(-1)?.message).toBe(tr('handoff.resume', { id: bubble.id }))
+    expect(bubble.handoff_notice_active).toBe(true)
   })
 })

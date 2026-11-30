@@ -325,6 +325,12 @@ export class TelegramChannelManager implements ChannelAdapter {
     await inst.channel.closeProgress(transport, text)
   }
 
+  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
+    const inst = this.resolveTargetInstance(transport.participant_id)
+    if (!inst) throw new Error('telegram instance is gone')
+    await inst.channel.updateProgress(transport, text)
+  }
+
   getInstanceConfig(instanceId: string) {
     return this.activeInstances.get(instanceId)?.channel.configSnapshot ?? null
   }

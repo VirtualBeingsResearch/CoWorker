@@ -1912,6 +1912,22 @@ export class WeComChannelManager implements ChannelAdapter {
     return delivery
   }
 
+  /** Rewords the open stream in place; it stays unfinished for the reply. */
+  async updateProgress(transport: ProgressTransport, text: string): Promise<void> {
+    if (!transport.frame || !transport.stream_id) {
+      throw new Error('wecom placeholder has no stream to update')
+    }
+    const { instanceId } = parseWeComParticipant(transport.participant_id)
+    const inst = this.instances.get(instanceId)
+    if (!inst) throw new Error(`wecom instance is gone: ${instanceId}`)
+    await inst.conn.replyStreamWithId(
+      transport.frame as WeComWsFrame,
+      transport.stream_id,
+      splitWeComMarkdown(text)[0] ?? text,
+      false,
+    )
+  }
+
   async closeProgress(transport: ProgressTransport, text: string): Promise<void> {
     if (!transport.frame || !transport.stream_id) return
     let instanceId: string

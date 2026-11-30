@@ -405,6 +405,7 @@ task_board_more = "... and {{count}} more; use task_list"
 concurrency_hint = "[parallel hint] {{count}} conversations have been active at the same time recently; a good moment to handle them in parallel with bubbles."
 reply_reminder = "[reply reminder] {{participant}} has been waiting {{seconds}} seconds without a communicate reply. Reply with communicate now if a response is still needed."
 placeholder_expired = "[placeholder ended] {{participant}} waited {{seconds}} seconds, so the system replaced the processing placeholder with \"{{notice}}\" and ended it. That message is still unanswered and there is no placeholder left to overwrite: send a new message with communicate if a reply is still needed."
+reply_reminder_restart = "[unanswered across a restart] The message {{participant}} sent before the process restarted has been waiting {{seconds}} seconds; after the restart there is no placeholder left to overwrite. If a reply is still needed, send a new message with communicate now."
 
 [bubble]
 cancelled = "The bubble was cancelled manually"
@@ -569,6 +570,7 @@ interrupted_notice_header = "[system] {{count}} bubble(s) were still running whe
 interrupted_notice_item = "- {{id}} | goal: {{goal}} | cycles: {{cycles}}/{{max_cycles}} | bound to: {{participant}} | last activity: {{last_activity}}"
 interrupted_notice_hint = "  resume: bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores the full context and continues."
 interrupted_unbound = "unbound"
+interrupted_notice_waiting = "  ⚠ {{participant}} was told this bubble took over and is still waiting for a reply: resume the bubble, or answer with communicate directly."
 
 [bubble.messaging]
 delivered_to_bubble = "Instruction delivered to {{target}}; it is injected on the bubble's next cycle, and a waiting bubble wakes up at once."
@@ -583,6 +585,8 @@ reply_prefix = "🫧 Bubble: "
 start = "🫧 This conversation has been handed to a bubble (ID: {{id}}). It will reply directly; the main thread will resume control when it finishes."
 resume = "🫧 This conversation has been handed back to the bubble (ID: {{id}}). It will reply directly; the main thread will resume control when it finishes."
 end = "🫧 Bubble handling has ended (ID: {{id}}). The main thread will handle subsequent messages."
+progress_thinking = "🫧 Handed to the bubble; the bubble is thinking…"
+progress_resumed = "🫧 Handed back to the bubble; the bubble is thinking…"
 
 [subconscious]
 intercept_switch_model = "The subconscious uses an independent brain, so switching the model here has no effect. Focus on the current reflection task."

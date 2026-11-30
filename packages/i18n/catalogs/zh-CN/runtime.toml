@@ -405,6 +405,7 @@ task_board_more = "……以及另外 {{count}} 个，用 task_list 查看"
 concurrency_hint = "[并行提示] 近期有 {{count}} 个会话同时活跃，适合用并行思维（bubble）并发处理"
 reply_reminder = "[回复催促] {{participant}} 已等待 {{seconds}} 秒仍未收到 communicate 回复。若仍需回复，请立即调用 communicate。"
 placeholder_expired = "[处理中提示已结束] {{participant}} 已等待 {{seconds}} 秒，系统把处理中提示换成了「{{notice}}」并结束。这条消息仍未回复，且已经没有可覆盖的处理中提示：如需回复，请用 communicate 发一条新消息。"
+reply_reminder_restart = "[重启后待回复] 进程重启前 {{participant}} 发来的消息已等待 {{seconds}} 秒仍未回复；重启后已没有可覆盖的处理中提示。若仍需回复，请立即用 communicate 发送一条新消息。"
 
 [bubble]
 cancelled = "泡泡被手动取消"
@@ -569,6 +570,7 @@ interrupted_notice_header = "[系统] 进程重启前有 {{count}} 个泡泡仍�
 interrupted_notice_item = "- {{id}} | 目标：{{goal}} | 轮次：{{cycles}}/{{max_cycles}} | 绑定对象：{{participant}} | 最后活动：{{last_activity}}"
 interrupted_notice_hint = "  续跑：bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 可恢复完整上下文继续执行。"
 interrupted_unbound = "未绑定"
+interrupted_notice_waiting = "  ⚠ {{participant}} 已被告知由该泡泡接手，仍在等待回复：续跑它，或直接用 communicate 回复对方。"
 
 [bubble.messaging]
 delivered_to_bubble = "指示已送达 {{target}}，将在它的下一轮注入；等待中的泡泡会被立即唤醒。"
@@ -583,6 +585,8 @@ reply_prefix = "🫧 泡泡："
 start = "🫧 当前会话已转交给泡泡处理（ID：{{id}}）。它会直接回复；完成后将由主线继续接手。"
 resume = "🫧 当前会话已再次转交给泡泡处理（ID：{{id}}）。它会直接回复；完成后将由主线继续接手。"
 end = "🫧 本次泡泡处理已结束（ID：{{id}}），后续消息将由主线继续处理。"
+progress_thinking = "🫧 已转交给泡泡处理，泡泡正在思考…"
+progress_resumed = "🫧 已再次转交给泡泡处理，泡泡正在思考…"
 
 [subconscious]
 intercept_switch_model = "潜意识使用独立 brain，切换模型对它毫无意义。请专注当前反思任务。"

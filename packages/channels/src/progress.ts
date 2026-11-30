@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { getLogger, tr } from '@coworker/core'
 import { ChannelDeliveryError } from './delivery.js'
 import { attachmentDisplayName } from './outboundUpload.js'
@@ -15,6 +17,8 @@ const OPEN_TIMEOUT_MS = 10_000
 const DEFAULT_MAINTENANCE_INTERVAL_MS = 5_000
 const NO_PLACEHOLDER_SOURCES = new Set(['channel_upload', 'progress_reminder', 'progress_expired'])
 const CUT_PREVIEW_LIMIT = 60
+/** Version of the on-disk record of unanswered placeholders. */
+const PROGRESS_STATE_VERSION = 1
 
 /**
  * How far a placeholder reply's remaining content got (Python
@@ -92,8 +96,14 @@ export interface ProgressPlaceholder {
   participant_id: string
   conversation_id: string | null
   openedAtMs: number
-  transport: ProgressTransport
+  /**
+   * How the channel addresses the placeholder. `null` for a placeholder a
+   * restart restored when its channel could not address it again.
+   */
+  transport: ProgressTransport | null
   reminded: boolean
+  /** Text shown while someone else handles the conversation, e.g. a handoff. */
+  handler: string | null
 }
 
 export interface ChannelProgressCoordinatorOptions {
@@ -104,6 +114,11 @@ export interface ChannelProgressCoordinatorOptions {
   onNotice?: (event: InboundChannelMessage) => Promise<void> | void
   maintenanceIntervalMs?: number
   clock?: () => number
+  /**
+   * File that keeps the placeholders nobody answered yet. Without it they
+   * live in memory only and a restart loses both the reminder and the record.
+   */
+  statePath?: string
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -135,13 +150,20 @@ export class ChannelProgressCoordinator {
   private readonly onNotice?: (event: InboundChannelMessage) => Promise<void> | void
   private readonly maintenanceIntervalMs: number
   private readonly clock: () => number
+  private readonly statePath: string | null
 
   private readonly placeholders = new Map<string, ProgressPlaceholder>()
+  /** Who handles a participant right now, for placeholders opened from now on. */
+  private readonly handlers = new Map<string, string>()
   private readonly locks = new Map<string, Promise<void>>()
   private maintenanceTimer: NodeJS.Timeout | null = null
+  /** The unanswered placeholders of a previous process are restored once. */
+  private restored = false
+  private restoring: Promise<void> = Promise.resolve()
 
   constructor(options: ChannelProgressCoordinatorOptions) {
     this.registry = options.registry
+    this.statePath = options.statePath?.trim() || null
     this.config = {
       enabled: options.config?.enabled ?? false,
       replyReminderSeconds:
@@ -193,6 +215,9 @@ export class ChannelProgressCoordinator {
       })
     }, this.maintenanceIntervalMs)
     this.maintenanceTimer.unref?.()
+    this.restoring = this.restoreUnanswered().catch((err) => {
+      log.warn('restoring unanswered placeholders failed:', err)
+    })
   }
 
   stop(): void {
@@ -236,6 +261,7 @@ export class ChannelProgressCoordinator {
       if (pending) await pending
       return
     }
+    await this.restoring
     const all = [...this.locks.values()]
     if (all.length > 0) await Promise.allSettled(all)
   }
@@ -266,7 +292,10 @@ export class ChannelProgressCoordinator {
       this.discard(existing)
     }
 
-    const text = tr('channel.progress.thinking')
+    // A participant handed to someone else keeps showing that, so the user
+    // reads who is thinking rather than a generic placeholder again.
+    const handler = this.handlers.get(canonical) ?? null
+    const text = handler ?? tr('channel.progress.thinking')
     let transport: ProgressTransport | null
     try {
       transport = await withTimeout(
@@ -284,7 +313,135 @@ export class ChannelProgressCoordinator {
       openedAtMs: this.clock(),
       transport,
       reminded: false,
+      handler,
     })
+    this.persistState()
+  }
+
+  /**
+   * Names who handles a participant from now on, e.g. "handed to X; X is
+   * thinking". A live placeholder is reworded in place and stays open for the
+   * reply; a placeholder opened later starts with the same text. `null`
+   * returns to the ordinary placeholder. Resolves to `true` when a live
+   * placeholder was reworded.
+   */
+  async setHandler(participantId: string, text: string | null): Promise<boolean> {
+    const { canonical } = this.registry.resolveParticipant(participantId)
+    return this.serializeFor(canonical, async () => {
+      if (text === null) this.handlers.delete(canonical)
+      else this.handlers.set(canonical, text)
+      const placeholder = this.placeholders.get(canonical)
+      if (!placeholder?.transport) {
+        this.persistState()
+        return false
+      }
+      if (placeholder.handler === text) return true
+      const reworded = await this.retitle(placeholder, text ?? tr('channel.progress.thinking'))
+      if (reworded) placeholder.handler = text
+      this.persistState()
+      return reworded
+    })
+  }
+
+  private async retitle(placeholder: ProgressPlaceholder, text: string): Promise<boolean> {
+    if (!placeholder.transport) return false
+    try {
+      const { adapter } = this.registry.resolveParticipant(placeholder.participant_id)
+      const target = adapter ?? this.registry.fallbackChannel
+      if (!target?.updateProgress) return false
+      await withTimeout(target.updateProgress(placeholder.transport, text), OPEN_TIMEOUT_MS)
+      return true
+    } catch (err) {
+      log.warn(`retitle failed participant=${placeholder.participant_id}:`, err)
+      return false
+    }
+  }
+
+  /** Writes the unanswered placeholders down, so a restart can still remind. */
+  private persistState(): void {
+    if (!this.statePath) return
+    const temporary = `${this.statePath}.${process.pid}.tmp`
+    try {
+      mkdirSync(path.dirname(this.statePath), { recursive: true })
+      writeFileSync(
+        temporary,
+        JSON.stringify(
+          {
+            version: PROGRESS_STATE_VERSION,
+            pending: [...this.placeholders.values()].map((placeholder) => ({
+              participant_id: placeholder.participant_id,
+              conversation_id: placeholder.conversation_id,
+              opened_at_ms: placeholder.openedAtMs,
+              reminded: placeholder.reminded,
+              handler: placeholder.handler,
+              // Only a Telegram placeholder can be addressed again after a
+              // restart; a WeCom stream needs the frame the old process held.
+              transport: restorableTransport(placeholder.transport),
+            })),
+          },
+          null,
+          2,
+        ),
+      )
+      renameSync(temporary, this.statePath)
+    } catch (err) {
+      rmSync(temporary, { force: true })
+      log.warn('failed to persist channel progress state:', err)
+    }
+  }
+
+  /**
+   * Brings back the placeholders a previous process left unanswered and
+   * reminds the agent about each one at once: a restart is itself an
+   * interruption, whatever the reminder timer would have said.
+   */
+  private async restoreUnanswered(): Promise<void> {
+    if (!this.statePath || this.restored) return
+    this.restored = true
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(readFileSync(this.statePath, 'utf8'))
+    } catch {
+      return
+    }
+    const state = parsed as { version?: unknown; pending?: unknown } | null
+    if (!state || state.version !== PROGRESS_STATE_VERSION || !Array.isArray(state.pending)) {
+      return
+    }
+    for (const item of state.pending) {
+      const record = item as Record<string, unknown> | null
+      if (!record || typeof record !== 'object') continue
+      const participantId =
+        typeof record['participant_id'] === 'string' ? record['participant_id'] : ''
+      if (!participantId || this.placeholders.has(participantId)) continue
+      const openedAtMs =
+        typeof record['opened_at_ms'] === 'number' && Number.isFinite(record['opened_at_ms'])
+          ? record['opened_at_ms']
+          : this.clock()
+      const placeholder: ProgressPlaceholder = {
+        participant_id: participantId,
+        conversation_id:
+          typeof record['conversation_id'] === 'string' ? record['conversation_id'] : null,
+        openedAtMs,
+        transport: restorableTransport(record['transport'] as ProgressTransport | null),
+        reminded: record['reminded'] === true,
+        // Whoever handled the conversation did not survive the restart; a
+        // resumed handler names itself again.
+        handler: null,
+      }
+      this.placeholders.set(participantId, placeholder)
+      if (placeholder.reminded || !this.isProgressAllowed()) continue
+      placeholder.reminded = true
+      await this.announce(
+        placeholder,
+        tr('loop.reply_reminder_restart', {
+          participant: participantId,
+          seconds: Math.max(0, Math.floor((this.clock() - openedAtMs) / 1000)),
+        }),
+        'progress_reminder',
+      )
+    }
+    this.persistState()
   }
 
   async overwriteOrSend(
@@ -294,8 +451,11 @@ export class ChannelProgressCoordinator {
   ): Promise<string | void> {
     return this.serializeFor(canonical, async () => {
       const placeholder = this.placeholders.get(canonical)
-      if (!placeholder || !adapter.overwriteProgress) {
-        return adapter.send(outbound)
+      if (!placeholder?.transport || !adapter.overwriteProgress) {
+        const result = await adapter.send(outbound)
+        // Sent as a new message, the reply still answers the participant.
+        if (placeholder) this.discard(placeholder)
+        return result
       }
       try {
         const outcome = await adapter.overwriteProgress(placeholder.transport, outbound)
@@ -355,6 +515,11 @@ export class ChannelProgressCoordinator {
     }
     const expired: string[] = []
     for (const placeholder of due) {
+      if (!placeholder.transport) {
+        // A restart restored this one without its channel message; the agent
+        // was told then, and there is nothing on the channel to close.
+        continue
+      }
       const notice = tr('channel.progress.expired')
       await this.closePlaceholder(placeholder, notice)
       const seconds = Math.floor((this.clock() - placeholder.openedAtMs) / 1000)
@@ -366,19 +531,39 @@ export class ChannelProgressCoordinator {
       await this.announce(placeholder, content, 'progress_expired')
       expired.push(content)
     }
+    this.persistState()
     return expired
   }
 
+  /**
+   * Ends every placeholder on its channel for a shutdown. The records stay:
+   * nobody answered yet, so the next process still has to remind the agent.
+   */
   async closeAllPlaceholders(): Promise<void> {
     await this.flush()
     const live = [...this.placeholders.values()]
-    this.placeholders.clear()
     if (live.length === 0) return
     const notice = tr('channel.progress.expired')
-    await Promise.allSettled(live.map((p) => this.closePlaceholder(p, notice)))
+    await Promise.allSettled(
+      live.map(async (placeholder) => {
+        if (!placeholder.transport) return
+        try {
+          await this.closeOnChannel(placeholder, notice)
+        } finally {
+          placeholder.transport = null
+        }
+      }),
+    )
+    this.persistState()
   }
 
   private async closePlaceholder(placeholder: ProgressPlaceholder, text: string): Promise<void> {
+    await this.closeOnChannel(placeholder, text)
+    this.discard(placeholder)
+  }
+
+  /** Closes the placeholder on its channel; the record is left to the caller. */
+  private async closeOnChannel(placeholder: ProgressPlaceholder, text: string): Promise<void> {
     let target: ChannelAdapter | null
     try {
       const { adapter } = this.registry.resolveParticipant(placeholder.participant_id)
@@ -394,7 +579,6 @@ export class ChannelProgressCoordinator {
         },
       )
     }
-    this.discard(placeholder)
   }
 
   private async closeTransport(
@@ -402,7 +586,7 @@ export class ChannelProgressCoordinator {
     adapter: ChannelAdapter,
     text: string,
   ): Promise<void> {
-    if (!adapter.closeProgress) return
+    if (!placeholder.transport || !adapter.closeProgress) return
     try {
       await adapter.closeProgress(placeholder.transport, text)
     } catch (err) {
@@ -434,6 +618,23 @@ export class ChannelProgressCoordinator {
   private discard(placeholder: ProgressPlaceholder): void {
     if (this.placeholders.get(placeholder.participant_id) === placeholder) {
       this.placeholders.delete(placeholder.participant_id)
+      this.persistState()
     }
+  }
+}
+
+/**
+ * A transport a restart can address again: the message of a Telegram
+ * placeholder. A WeCom stream needs the frame the previous process held.
+ */
+function restorableTransport(value: unknown): ProgressTransport | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Partial<ProgressTransport>
+  if (record.telegram_chat_id == null || record.telegram_message_id == null) return null
+  return {
+    channel: typeof record.channel === 'string' ? record.channel : 'telegram',
+    participant_id: typeof record.participant_id === 'string' ? record.participant_id : '',
+    telegram_chat_id: record.telegram_chat_id,
+    telegram_message_id: record.telegram_message_id,
   }
 }

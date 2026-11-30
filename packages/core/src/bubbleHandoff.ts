@@ -45,6 +45,14 @@ export function formatHandoffEndMessage(bubbleId: string): string {
   return tr('handoff.end', { id: bubbleId })
 }
 
+/**
+ * The placeholder text while a bubble handles the conversation. The user is
+ * already looking at "thinking"; this says who is thinking, in the same message.
+ */
+export function formatHandoffProgressMessage(bubbleId: string, resumed = false): string {
+  return tr(resumed ? 'handoff.progress_resumed' : 'handoff.progress_thinking', { id: bubbleId })
+}
+
 export function bubbleHandoffMessageExtra(
   bubbleId: string,
   phase: 'start' | 'end',
@@ -72,6 +80,12 @@ export function bubbleReplyMessageExtra(bubbleId: string): Record<string, unknow
 export interface HandoffCommunicateAdapter {
   send(request: CommunicateDispatchRequest): Promise<string>
   supportsMessageExtra?(participantId: string, extra?: Record<string, unknown>): boolean
+  /**
+   * Names who handles the participant on a live "thinking" placeholder,
+   * rewording it in place, or returns to the ordinary placeholder with `null`.
+   * Resolves to `true` when a live placeholder was reworded.
+   */
+  setProgressHandler?(participantId: string, text: string | null): Promise<boolean>
 }
 
 /**
@@ -114,6 +128,19 @@ export class BubbleHandoffNotifier {
 
   async announceStarted(bubble: Bubble, resumed = false): Promise<boolean> {
     if (bubble.handoff_notice_active) return true
+    if (bubble.handoff_transparency && bubble.participant_id && this.adapter) {
+      // While the user is looking at a "thinking" placeholder, the takeover is
+      // said in that same message: nothing extra is sent, and the placeholder
+      // stays open until the bubble's reply overwrites it.
+      const reworded = await this.setProgressHandler(
+        bubble.participant_id,
+        formatHandoffProgressMessage(bubble.id, resumed),
+      )
+      if (reworded) {
+        bubble.handoff_notice_active = true
+        return true
+      }
+    }
     const announced = await this.announce(
       bubble,
       formatHandoffStartMessage(bubble.id, resumed),
@@ -125,6 +152,8 @@ export class BubbleHandoffNotifier {
   }
 
   async announceFinished(bubble: Bubble): Promise<boolean> {
+    // Whoever handles the conversation next gets the ordinary placeholder again.
+    if (bubble.participant_id) await this.setProgressHandler(bubble.participant_id, null)
     if (!bubble.handoff_notice_active) return false
     const announced = await this.announce(
       bubble,
@@ -134,6 +163,16 @@ export class BubbleHandoffNotifier {
     )
     if (announced) bubble.handoff_notice_active = false
     return announced
+  }
+
+  private async setProgressHandler(participantId: string, text: string | null): Promise<boolean> {
+    if (!this.adapter?.setProgressHandler) return false
+    try {
+      return await this.adapter.setProgressHandler(participantId, text)
+    } catch (err) {
+      log.warn(`placeholder reword failed participant=${participantId}:`, err)
+      return false
+    }
   }
 
   private async announce(

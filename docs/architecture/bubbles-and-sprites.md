@@ -84,7 +84,8 @@ stateDiagram-v2
 ```
 
 - **版本化快照**：普通泡泡在创建、每轮结束、进入 `waiting`、续跑与终态时原子写入 `<logsDir>/bubbles/state/<id>.state.json`（默认保留最近 200 个终态快照），按 ID 查询时支持从磁盘水合。潜意识泡泡不写续跑快照。
-- **重启恢复与中断通告**：启动时扫描快照目录，将遗留的 `running` 和 `waiting` 泡泡标记为 `interrupted`，清理末尾悬空未配对的 `assistant[tool_calls]` 链，并向主线推送一条本地化中断清单通知（遵循 `passive_mode` 与 `setup_mode`）。
+- **重启恢复与中断通告**：启动时扫描快照目录，将遗留的 `running` 和 `waiting` 泡泡标记为 `interrupted`，清理末尾悬空未配对的 `assistant[tool_calls]` 链，并向主线推送一条本地化中断清单通知（遵循 `passive_mode` 与 `setup_mode`）。已告知对方由泡泡接手的泡泡（`handoff_notice_active` 随快照持久化）会在清单里标出「对方仍在等待回复」，续跑后仍会补发转交结束通知。
+- **转交时的占位**：开启透明转交且对方正看着信道的「正在思考中…」占位时，泡泡接手会把这条占位原地改为「已转交给泡泡处理，泡泡正在思考…」而不是另发一条转交通知；占位保持打开，直到泡泡的回复覆盖它（见[信道说明](../channels/api-and-channels.md)）。
 - **通用 `resume`**：`bubble_spawn(bubble_id=...)` 支持续跑 `done`、`timeout`、`error` 与 `interrupted` 泡泡（拒绝 `running`、`cancelled` 与已 `promoted` 泡泡），自动恢复完整上下文（含压缩后的记忆树）并按需重建 `Brain`；原 Provider 移除时自动回退到主线当前激活的 Provider/模型。
 
 ### 2.4 编排原语、挂起态与多维预算

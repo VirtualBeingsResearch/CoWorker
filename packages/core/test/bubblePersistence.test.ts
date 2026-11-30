@@ -523,6 +523,8 @@ describe('bubble snapshot persistence and restart recovery', () => {
         created.participant_id = 'telegram:alice'
         created.cycles_used = 2
         created.last_activity = 'tool:search_web'
+        // The participant was already told the bubble took over.
+        created.handoff_notice_active = true
         writer.saveSnapshot(created)
 
         const runtime = await makeRuntime(new BubbleManager({ stateDir }), { passiveMode: true })
@@ -532,6 +534,9 @@ describe('bubble snapshot persistence and restart recovery', () => {
         const call = push.mock.calls.at(-1)!
         expect(call[1]).toEqual({ wake: false })
         outputs[locale] = { notice: String(call[0].content), woke: false }
+        // The takeover flag survives the snapshot, so a resumed run still
+        // owes the participant its end notice.
+        expect(recovered[0]!.handoff_notice_active).toBe(true)
 
         const pending = runtime.inboxWatcher.getPending()
         expect(pending).toHaveLength(1)
@@ -541,6 +546,9 @@ describe('bubble snapshot persistence and restart recovery', () => {
         expect(notice).toContain('2/5')
         expect(notice).toContain('telegram:alice')
         expect(notice).toContain('tool:search_web')
+        expect(notice).toContain(
+          tr('bubble.interrupted_notice_waiting', { participant: 'telegram:alice' }),
+        )
         expect(notice).toContain(`bubble_spawn(bubble_id='${created.id}'`)
         outputs[locale]!.notice = notice
       })

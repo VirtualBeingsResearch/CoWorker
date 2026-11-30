@@ -1037,6 +1037,8 @@ export async function createRuntimeFromConfig(
     },
     isPaused: () => runtime.state.paused,
     isSetup: () => runtime.state.setup_mode,
+    // Unanswered placeholders survive a restart, which still has to remind.
+    statePath: path.join(config.dataDir, 'channel_progress.json'),
     onNotice: (notice) => {
       runtime.enqueue({
         sender_id: notice.participant_id,
@@ -1080,6 +1082,10 @@ export async function createRuntimeFromConfig(
       return Boolean(target?.capabilitiesFor?.(canonical)?.extra)
     },
     listConnections: () => channels.listConnections(),
+    // A handoff rewords a live "thinking" placeholder instead of sending a
+    // separate takeover notice next to it.
+    setProgressHandler: async (participantId: string, text: string | null) =>
+      (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
