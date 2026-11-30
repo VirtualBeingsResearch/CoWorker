@@ -74,7 +74,14 @@ export class Bubble {
    */
   fresh_start = false
   token_usage: BubbleTokenUsage = emptyBubbleTokenUsage()
+  /** What the bubble is doing right now; reset to `idle` when it ends. */
   activity: BubbleActivity = 'idle'
+  /**
+   * The last step the bubble actually reached. Unlike `activity`, it is kept
+   * when the bubble goes idle or terminates, so a failed, cancelled, or timed
+   * out bubble still reports where it stopped.
+   */
+  last_activity: BubbleActivity = 'idle'
   forked_context: WireMessage[]
   forked_tree: MemoryTreeNode[]
   inner_messages: WireMessage[] = []
@@ -150,9 +157,15 @@ export class Bubble {
     this.token_usage.reasoning_tokens += Math.min(output, usageCount(usage['reasoning_tokens']))
   }
 
-  /** Records what the bubble is doing right now. */
+  /**
+   * Records what the bubble is doing right now and keeps the last non-idle
+   * step for the merge message and the completed-bubble history.
+   */
   setActivity(activity: BubbleActivity): void {
     this.activity = activity
+    if (activity !== 'idle') {
+      this.last_activity = activity
+    }
   }
 }
 

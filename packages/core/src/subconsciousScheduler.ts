@@ -454,6 +454,9 @@ export class SubconsciousScheduler {
 
     const bubble = result
     bubble.mode = mode.name
+    // A fresh-start mode has no parent prefix to cache, so its bubble can hide
+    // the intercepted tools instead of only refusing them at execution time.
+    bubble.fresh_start = mode.fresh_start
     bubble.brain = this.brain.cloneForBubble({
       provider: this.brain.currentProvider,
       model: this.brain.currentModel,

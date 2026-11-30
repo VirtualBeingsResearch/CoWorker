@@ -17,7 +17,9 @@ import { tr } from '@coworker/i18n'
 import { type Bubble, type BubbleTokenUsage, emptyBubbleTokenUsage } from './bubble.js'
 
 export const BUBBLE_INDEX_FILENAME = 'bubble_index.json'
-export const BUBBLE_INDEX_VERSION = 2
+export const BUBBLE_INDEX_VERSION = 3
+/** Version 2 indexes predate the token-usage and activity fields. */
+const LEGACY_BUBBLE_INDEX_VERSION = 2
 
 const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled', 'timeout'])
 const TAIL_READ_BYTES = 16 * 1024
@@ -44,6 +46,12 @@ export interface CompletedBubbleSummary {
   error: string
   token_usage: BubbleTokenUsage
   activity: string
+  last_activity: string
+}
+
+function normalizeActivity(raw: unknown, fallback = 'idle'): string {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || fallback
 }
 
 function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
@@ -59,6 +67,16 @@ function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
   usage.cached_tokens = count(rec['cached_tokens'])
   usage.reasoning_tokens = Math.min(usage.output_tokens, count(rec['reasoning_tokens']))
   return usage
+}
+
+function normalizeCompletedBubbleSummary(record: Record<string, unknown>): CompletedBubbleSummary {
+  const activity = normalizeActivity(record['activity'])
+  return {
+    ...(record as unknown as CompletedBubbleSummary),
+    token_usage: normalizeTokenUsage(record['token_usage']),
+    activity,
+    last_activity: normalizeActivity(record['last_activity'], activity),
+  }
 }
 
 export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
@@ -81,6 +99,7 @@ export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
     elapsed_seconds: bubble.elapsedSeconds(),
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
+    last_activity: bubble.last_activity,
     result: bubble.result,
     error: bubble.error,
   }
@@ -99,6 +118,7 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     resume_count: bubble.resume_count,
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
+    last_activity: bubble.last_activity,
     content:
       bubble.status === 'running'
         ? tr('api.admin.detail_log_pending')
@@ -136,6 +156,7 @@ export function buildCompletedBubbleSummary(
     error: bubble.error,
     token_usage: { ...bubble.token_usage },
     activity: bubble.activity,
+    last_activity: bubble.last_activity,
   }
 }
 
@@ -146,13 +167,29 @@ export function loadCompletedBubbleIndex(logsRoot: string): CompletedBubbleSumma
     const payload = JSON.parse(readFileSync(indexPath, 'utf8')) as unknown
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
     const rec = payload as Record<string, unknown>
-    if (rec['version'] !== BUBBLE_INDEX_VERSION) return null
+    const version = rec['version']
+    if (version !== BUBBLE_INDEX_VERSION && version !== LEGACY_BUBBLE_INDEX_VERSION) {
+      return null
+    }
     const records = rec['records']
     if (!records || typeof records !== 'object' || Array.isArray(records)) return null
-    return Object.values(records as Record<string, unknown>).filter(
-      (item): item is CompletedBubbleSummary =>
+    const loaded = Object.values(records as Record<string, unknown>)
+      .filter((item): item is Record<string, unknown> =>
         Boolean(item && typeof item === 'object' && !Array.isArray(item)),
-    )
+      )
+      .map(normalizeCompletedBubbleSummary)
+    if (version === LEGACY_BUBBLE_INDEX_VERSION) {
+      try {
+        const migrated: Record<string, CompletedBubbleSummary> = {}
+        for (const item of loaded) {
+          if (item.log_id) migrated[item.log_id] = item
+        }
+        writeCompletedIndex(logsRoot, migrated)
+      } catch {
+        // The cache can be rebuilt on a later read; a read must not fail here.
+      }
+    }
+    return loaded
   } catch {
     return null
   }
@@ -319,6 +356,7 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
   const stem = path.basename(filePath, path.extname(filePath))
   const bubbleId = String(meta['id'] ?? stem)
   const mode = stem.startsWith(`${bubbleId}_`) ? stem.slice(bubbleId.length + 1) : ''
+  const activity = normalizeActivity(meta['activity'])
   return {
     id: bubbleId,
     log_id: stem,
@@ -340,7 +378,8 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     result: String(meta['result'] ?? result),
     error: String(meta['error'] ?? ''),
     token_usage: normalizeTokenUsage(meta['token_usage']),
-    activity: String(meta['activity'] ?? 'idle'),
+    activity,
+    last_activity: normalizeActivity(meta['last_activity'], activity),
   }
 }
 

@@ -113,7 +113,7 @@ export function buildMergeMessage(bubble: Bubble): string {
       reasoning: bubble.token_usage.reasoning_tokens,
     }),
   )
-  lines.push(tr('bubble.merge_activity', { activity: bubble.activity }))
+  lines.push(tr('bubble.merge_activity', { activity: bubble.last_activity }))
   lines.push('---')
 
   const cycleSummaries: string[] = []
@@ -828,6 +828,7 @@ export class BubbleMiniLoop {
         fresh_start: bubble.fresh_start,
         token_usage: { ...bubble.token_usage },
         activity: bubble.activity,
+        last_activity: bubble.last_activity,
         result: bubble.result,
       })
     } catch (err) {

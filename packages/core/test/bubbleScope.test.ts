@@ -11,6 +11,8 @@ import {
   AlarmStore,
   Brain,
   BrowserSessionStore,
+  BUBBLE_INDEX_FILENAME,
+  BUBBLE_INDEX_VERSION,
   BubbleManager,
   BubbleMiniLoop,
   BubbleStore,
@@ -39,6 +41,8 @@ import {
   ToolRegistry,
   UsageStatsStore,
   bubbleToDict,
+  loadCompletedBubbleIndex,
+  readBubbleLogSummary,
   tr,
   type AgentState,
   type Bubble,
@@ -671,6 +675,12 @@ describe('bubble tool scope', () => {
     await run(timedOut, noTool)
 
     expect([failed.status, timedOut.status]).toEqual(['error', 'timeout'])
+    // A terminal bubble keeps the step it actually stopped on.
+    expect([failed.activity, failed.last_activity]).toEqual(['idle', 'thinking'])
+    expect([timedOut.activity, timedOut.last_activity]).toEqual(['idle', 'summarizing'])
+    expect(buildMergeMessage(failed)).toContain(
+      tr('bubble.merge_activity', { activity: 'thinking' }),
+    )
     const reported = lines.filter((line) => line.includes('[core.bubbleLoop]'))
     expect(reported).toEqual([
       expect.stringMatching(
@@ -1419,7 +1429,9 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
       reasoning: usage.reasoning_tokens,
     }
     expect(bubble.token_usage).toEqual(usage)
+    // The live step is reset, but the last step the bubble reached survives.
     expect(bubble.activity).toBe('idle')
+    expect(bubble.last_activity).toBe('tool:bubble_done')
 
     // `bubble_check` shows the totals and the current activity.
     const check = await registry.invoke('x1', 'bubble_check', { bubble_id: bubble.id })
@@ -1436,10 +1448,10 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
       withLocale('en', () => tr('tool_result.bubble.check_usage', usageParams)),
     )
 
-    // The merge message carries the same totals.
+    // The merge message carries the same totals and the last real activity.
     const merge = inbox.getPending().find((event) => event.source === 'bubble')!
     expect(merge.content).toContain(tr('bubble.merge_usage', usageParams))
-    expect(merge.content).toContain(tr('bubble.merge_activity', { activity: 'idle' }))
+    expect(merge.content).toContain(tr('bubble.merge_activity', { activity: 'tool:bubble_done' }))
     const englishMerge = withLocale('en', () => buildMergeMessage(bubble))
     expect(englishMerge).toContain(withLocale('en', () => tr('bubble.merge_usage', usageParams)))
     expect(englishMerge).not.toBe(merge.content)
@@ -1452,17 +1464,95 @@ describe('bubble scope boundaries, cleanup, and accounting', () => {
     const meta = logLines.find((line) => line['__meta__'] === true)!
     expect(meta['token_usage']).toEqual(usage)
     expect(meta['activity']).toBe('idle')
+    expect(meta['last_activity']).toBe('tool:bubble_done')
     const summary = completedBubbleSummaries(path.join(root, 'bubbles')).find(
       (item) => item.id === bubble.id,
     )!
     expect(summary.token_usage).toEqual(usage)
     expect(summary.activity).toBe('idle')
+    expect(summary.last_activity).toBe('tool:bubble_done')
 
     // The admin API dictionary exposes them as well.
     expect(bubbleToDict(bubble)).toMatchObject({
       fresh_start: false,
       token_usage: usage,
       activity: 'idle',
+      last_activity: 'tool:bubble_done',
+    })
+  })
+
+  it('migrates a legacy v2 bubble index and fills its missing activity fields', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-index-legacy-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const base = {
+      mode: '',
+      goal: 'legacy goal',
+      status: 'done',
+      provider: 'mock',
+      model: 'm1',
+      cycles_used: 1,
+      max_cycles: 3,
+      participant_id: '',
+      conversation_id: '',
+      handoff_transparency: false,
+      resume_count: 0,
+      palaces: [],
+      created_at: '2026-01-02T03:03:00.000Z',
+      finished_at: '2026-01-02T03:04:00.000Z',
+      elapsed_seconds: 60,
+      result: '',
+      error: '',
+    }
+    const records = {
+      bbl_legacy: { ...base, id: 'bbl_legacy', log_id: 'bbl_legacy', activity: 'tool:write_file' },
+      bbl_blank: { ...base, id: 'bbl_blank', log_id: 'bbl_blank' },
+    }
+    const indexPath = path.join(root, BUBBLE_INDEX_FILENAME)
+    writeFileSync(indexPath, JSON.stringify({ version: 2, records }), 'utf8')
+
+    const loaded = loadCompletedBubbleIndex(root)!
+    expect(loaded).toHaveLength(2)
+    expect(loaded.find((item) => item.log_id === 'bbl_legacy')).toMatchObject({
+      token_usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 },
+      activity: 'tool:write_file',
+      last_activity: 'tool:write_file',
+    })
+    expect(loaded.find((item) => item.log_id === 'bbl_blank')).toMatchObject({
+      token_usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 },
+      activity: 'idle',
+      last_activity: 'idle',
+    })
+    // Reading a legacy cache upgrades it in place, so the next read is current.
+    const migrated = JSON.parse(readFileSync(indexPath, 'utf8')) as {
+      version: number
+      records: Record<string, Record<string, unknown>>
+    }
+    expect(migrated.version).toBe(BUBBLE_INDEX_VERSION)
+    expect(migrated.records['bbl_legacy']?.['activity']).toBe('tool:write_file')
+    expect(migrated.records['bbl_legacy']?.['last_activity']).toBe('tool:write_file')
+  })
+
+  it('normalizes missing usage and activity when recovering a bubble log summary', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-bubble-log-legacy-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const logPath = path.join(root, 'bbl_log_legacy.jsonl')
+    const lines = [
+      { ts: '2026-01-02T03:03:00.000Z', type: 'message_in', content: 'hello' },
+      {
+        __meta__: true,
+        ts: '2026-01-02T03:04:00.000Z',
+        id: 'bbl_log_legacy',
+        goal: 'legacy log',
+        status: 'done',
+        activity: 'tool:read_file',
+      },
+    ]
+    writeFileSync(logPath, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`, 'utf8')
+
+    expect(readBubbleLogSummary(logPath)).toMatchObject({
+      token_usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 },
+      activity: 'tool:read_file',
+      last_activity: 'tool:read_file',
     })
   })
 })

@@ -522,7 +522,77 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
       'DEBUG    | core.subconsciousScheduler | Subconscious scheduling state restored',
     )
 
-    void SubconsciousMode
     void BubbleMiniLoop
+  })
+
+  it('hides intercepted tools for a subconscious mode marked fresh_start', async () => {
+    const tmp = makeTempDir('fresh-start')
+    const requests: LLMCompleteRequest[] = []
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        requests.push(req)
+        return {
+          content: '',
+          toolCalls: [{ id: 'c1', name: 'bubble_done', arguments: { result: 'fresh done' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 3, output_tokens: 2 },
+          reasoningContent: null,
+        }
+      }),
+    )
+    const tools = new ToolRegistry()
+    tools.register({
+      definition: {
+        name: 'write_file',
+        description: 'write',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute() {
+        return 'wrote'
+      },
+    })
+    tools.register({
+      definition: {
+        name: 'bubble_done',
+        description: 'done',
+        parameters: { type: 'object', properties: { result: { type: 'string' } } },
+      },
+      async execute() {
+        return 'done'
+      },
+    })
+    const store = new BubbleStore()
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore: store,
+      brain,
+      toolRegistry: tools,
+      promptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'identity')),
+      }),
+      inbox: new InboxWatcher(),
+      logsDir: path.join(tmp, 'logs'),
+      modeLoader: new SubconsciousModeLoader(path.join(tmp, 'missing-modes')),
+    })
+    const mode = new SubconsciousMode({
+      name: 'fresh',
+      body: 'Fresh mode {bubble_id}',
+      freshStart: true,
+      maxCycles: 1,
+    })
+
+    expect(await scheduler.spawn(mode, [])).toBe(true)
+    const bubble = store.listActive()[0] ?? store.listHistory()[0]
+    expect(bubble).toBeDefined()
+    expect(bubble!.fresh_start).toBe(true)
+    await bubble!.promise
+
+    expect(bubble!.status).toBe('done')
+    expect(requests).toHaveLength(1)
+    const names = (requests[0]!.tools ?? []).map((tool) => tool.name)
+    expect(names).not.toContain('write_file')
+    expect(names).toContain('bubble_done')
   })
 })

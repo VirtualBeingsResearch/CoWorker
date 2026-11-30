@@ -196,7 +196,8 @@ describe('admin response shapes and status codes', () => {
         cached_tokens: 4,
         reasoning_tokens: 2,
       }
-      running.activity = 'tool:read_file'
+      running.activity = 'thinking'
+      running.last_activity = 'tool:read_file'
 
       const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
       expect(res.status).toBe(200)
@@ -210,7 +211,8 @@ describe('admin response shapes and status codes', () => {
         cached_tokens: 4,
         reasoning_tokens: 2,
       })
-      expect(item['activity']).toBe('tool:read_file')
+      expect(item['activity']).toBe('thinking')
+      expect(item['last_activity']).toBe('tool:read_file')
       expect(item['fresh_start']).toBe(false)
     })
   })
