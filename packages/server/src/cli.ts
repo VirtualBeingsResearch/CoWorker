@@ -855,6 +855,46 @@ export async function createRuntimeFromConfig(
     channelProgressEnabled,
   })
 
+  const shortTermMaxTokens =
+    typeof effMemory['short_term_max_tokens'] === 'number'
+      ? effMemory['short_term_max_tokens']
+      : config.memory.shortTermMaxTokens
+  const shortTermCompressRatio =
+    typeof effMemory['compress_ratio'] === 'number'
+      ? effMemory['compress_ratio']
+      : config.memory.compressRatio
+  const shortTermTreeEnabled =
+    typeof effMemory['tree_enabled'] === 'boolean'
+      ? effMemory['tree_enabled']
+      : config.memory.treeEnabled
+  const shortTermTreeSpineCapFraction =
+    typeof effMemory['tree_spine_cap_fraction'] === 'number'
+      ? effMemory['tree_spine_cap_fraction']
+      : config.memory.treeSpineCapFraction
+  const shortTermTreeMergeReachDepth =
+    typeof effMemory['tree_merge_reach_depth'] === 'number'
+      ? effMemory['tree_merge_reach_depth']
+      : config.memory.treeMergeReachDepth
+  const shortTermSummaryBudgetRetries =
+    typeof effMemory['summary_budget_retries'] === 'number'
+      ? effMemory['summary_budget_retries']
+      : config.memory.summaryBudgetRetries
+  const shortTermSummaryBudgetTolerance =
+    typeof effMemory['summary_budget_tolerance'] === 'number'
+      ? effMemory['summary_budget_tolerance']
+      : config.memory.summaryBudgetTolerance
+  // Bubbles get an isolated ShortTermMemory but inherit the main thread's
+  // budget, ratio, and memory-tree tuning so they compress the same way.
+  const bubbleShortTermOptions = {
+    maxTokens: shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
+  }
+
   const runtime = new AgentRuntime({
     brain,
     memory,
@@ -862,34 +902,13 @@ export async function createRuntimeFromConfig(
     systemPromptBuilder,
     identityName: identity.name,
     shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
-    shortTermMaxTokens:
-      typeof effMemory['short_term_max_tokens'] === 'number'
-        ? effMemory['short_term_max_tokens']
-        : config.memory.shortTermMaxTokens,
-    compressRatio:
-      typeof effMemory['compress_ratio'] === 'number'
-        ? effMemory['compress_ratio']
-        : config.memory.compressRatio,
-    treeEnabled:
-      typeof effMemory['tree_enabled'] === 'boolean'
-        ? effMemory['tree_enabled']
-        : config.memory.treeEnabled,
-    treeSpineCapFraction:
-      typeof effMemory['tree_spine_cap_fraction'] === 'number'
-        ? effMemory['tree_spine_cap_fraction']
-        : config.memory.treeSpineCapFraction,
-    treeMergeReachDepth:
-      typeof effMemory['tree_merge_reach_depth'] === 'number'
-        ? effMemory['tree_merge_reach_depth']
-        : config.memory.treeMergeReachDepth,
-    summaryBudgetRetries:
-      typeof effMemory['summary_budget_retries'] === 'number'
-        ? effMemory['summary_budget_retries']
-        : config.memory.summaryBudgetRetries,
-    summaryBudgetTolerance:
-      typeof effMemory['summary_budget_tolerance'] === 'number'
-        ? effMemory['summary_budget_tolerance']
-        : config.memory.summaryBudgetTolerance,
+    shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
     // Lets a restored memory tree repair nodes written by older versions.
     logStore: interactionLogStore,
     autoRecallEnabled:
@@ -1128,6 +1147,7 @@ export async function createRuntimeFromConfig(
           imageMaxDimension,
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
           codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+          shortTermOptions: bubbleShortTermOptions,
         })
       : []),
   ]) {
@@ -1166,6 +1186,7 @@ export async function createRuntimeFromConfig(
     browserSessions,
     imageMaxDimension,
     codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    shortTermOptions: bubbleShortTermOptions,
   })
   runtime.setSubconscious(subconscious)
 

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import type { ContentBlock } from '@coworker/contracts'
+import type { ContentBlock, WireMessage } from '@coworker/contracts'
 import type { MemoryEngine } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { Brain } from './brain.js'
@@ -17,7 +17,8 @@ import type { InboxWatcher } from './inboxWatcher.js'
 import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
-import { ShortTermMemory } from './shortTerm.js'
+import { writeFileAtomic } from './overrides.js'
+import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import type { BrowserSessionStore } from './tools/browserTools.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
@@ -28,6 +29,65 @@ import type { UsageStatsStore } from './usageStats.js'
 import type { AgentState } from './agent.js'
 
 const log = getLogger('core.bubbleLoop')
+
+/** Pin that keeps the bubble's identity visible across its own compressions. */
+export const BUBBLE_IDENTITY_PIN_ID = 'bubble_identity'
+
+/** How long a failed bubble compression is skipped before retrying. */
+const BUBBLE_COMPRESSION_RETRY_COOLDOWN_MS = 60_000
+
+/** Inline character budget for one bubble tool result before it is folded. */
+export const DEFAULT_BUBBLE_TOOL_RESULT_FOLD_CHARS = 16_000
+
+/** Head of a folded tool result shown inline so the model can judge its value. */
+const BUBBLE_TOOL_RESULT_FOLD_PREVIEW_CHARS = 2_000
+
+/**
+ * Tools whose output must never be folded while a bubble runs. `read_file` is
+ * excluded so reading a folded result can never fold again, and the bubble
+ * control tools are excluded because their text is the bubble's own report.
+ */
+const BUBBLE_TOOL_RESULT_FOLD_SKIP = new Set(['read_file', 'bubble_done', 'bubble_send'])
+
+/**
+ * Short-term memory budget inherited by a bubble from the main thread or the
+ * configured defaults. The bubble gets its own `ShortTermMemory`, but the same
+ * compression ratios and memory-tree tuning as the main line.
+ */
+export interface BubbleShortTermOptions {
+  maxTokens?: number
+  compressRatio?: number
+  treeEnabled?: boolean
+  treeSpineCapFraction?: number
+  treeMergeReachDepth?: number
+  summaryBudgetRetries?: number
+  summaryBudgetTolerance?: number
+}
+
+/** Reads the effective budget of an existing memory, for a bubble to inherit. */
+export function bubbleShortTermOptionsFrom(stm: ShortTermMemory): BubbleShortTermOptions {
+  return {
+    maxTokens: stm.maxTokens,
+    compressRatio: stm.compressRatio,
+    treeEnabled: stm.treeEnabled,
+    treeSpineCapFraction: stm.treeSpineCapFraction,
+    treeMergeReachDepth: stm.tree.reachDepth,
+    summaryBudgetRetries: stm.tree.summaryBudgetRetries,
+    summaryBudgetTolerance: stm.tree.summaryBudgetTolerance,
+  }
+}
+
+function normalizeToolResultFoldChars(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_BUBBLE_TOOL_RESULT_FOLD_CHARS
+  if (!Number.isFinite(value)) return DEFAULT_BUBBLE_TOOL_RESULT_FOLD_CHARS
+  return Math.trunc(value)
+}
+
+/** Makes a tool call id safe as one path segment. */
+function safeToolResultName(id: string): string {
+  const safe = id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120)
+  return safe || 'tool_call'
+}
 
 /** System tools that must be bound to the bubble's own brain and memory. */
 const BUBBLE_SCOPED_SYSTEM_TOOLS = new Set(['switch_model', 'get_context'])
@@ -193,6 +253,14 @@ export interface BubbleMiniLoopOptions {
    * configured limit has to be passed again or the runner keeps its default.
    */
   codeHardTimeoutMs?: number
+  /** Short-term memory budget and compression tuning the bubble inherits. */
+  shortTermOptions?: BubbleShortTermOptions
+  /**
+   * Inline character budget for one bubble tool result; longer plain-text
+   * results are written to disk and replaced by a folded pointer. `<= 0`
+   * disables folding.
+   */
+  toolResultFoldChars?: number
 }
 
 /**
@@ -219,6 +287,8 @@ export class BubbleMiniLoop {
   protected readonly browserSessions: BrowserSessionStore | null
   protected readonly imageMaxDimension?: number
   protected readonly codeHardTimeoutMs: number | undefined
+  protected readonly shortTermOptions: BubbleShortTermOptions
+  protected readonly toolResultFoldChars: number
 
   protected stm: ShortTermMemory | null = null
   protected ilog: InteractionLogger | null = null
@@ -227,6 +297,10 @@ export class BubbleMiniLoop {
   /** State seen by the bubble's scoped system tools; never the main thread's. */
   protected bubbleState: AgentState | null = null
   private unsubscribeUsage: (() => void) | null = null
+  /** Input tokens the provider reported for the latest bubble request. */
+  private lastObservedInputTokens = 0
+  /** Backoff after a failed inline compression, so a bad summary cannot spin. */
+  private compressRetryAtMs = 0
 
   constructor(options: BubbleMiniLoopOptions) {
     this.bubble = options.bubble
@@ -250,6 +324,8 @@ export class BubbleMiniLoop {
     this.browserSessions = options.browserSessions ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
+    this.shortTermOptions = options.shortTermOptions ?? {}
+    this.toolResultFoldChars = normalizeToolResultFoldChars(options.toolResultFoldChars)
   }
 
   protected toolIntercepts(): Record<string, string> {
@@ -311,12 +387,7 @@ export class BubbleMiniLoop {
         log.error(`Bubble ${bubble.id} failed`, err)
       }
     } finally {
-      const forkPlusIdentity = bubble.forked_context.length + 1
-      const msgs = this.stm ? [...this.stm.all()] : []
-      bubble.inner_messages = msgs.slice(forkPlusIdentity)
-      if (this.stm) {
-        bubble.pinned_items = this.stm.listPinned().map((p) => ({ ...p }))
-      }
+      this.captureStmState()
       bubble.setActivity('idle')
       await this.cleanupScope()
       await this.persistLog()
@@ -338,17 +409,37 @@ export class BubbleMiniLoop {
     const bubble = this.bubble
     let maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
 
-    const stm = new ShortTermMemory(undefined, { treeEnabled: true })
-    stm.setMessages(bubble.forked_context)
+    const stm = new ShortTermMemory(undefined, this.shortTermOptions)
+    const identityContent = this.buildIdentityContent(bubble)
+    // After an internal compression the live primary is a suffix of the old
+    // one, so restoring `forked_context` and appending `inner_messages` again
+    // would duplicate (or resurrect) messages the bubble already summarized.
+    const restoringCompressed = bubble.stm_compressed && bubble.compressed_context !== null
+    stm.setMessages(restoringCompressed ? bubble.compressed_context! : bubble.forked_context)
     stm.setPinnedItems(bubble.pinned_items)
+    // The identity is a pin so it comes back after a compression pushed the
+    // original message into the memory tree. Registering it before the first
+    // `think` does not alter the forked prompt or tool schemas.
+    stm.pin(BUBBLE_IDENTITY_PIN_ID, tr('bubble.identity_pin_label'), identityContent, {
+      systemManaged: true,
+    })
     if (bubble.forked_tree.length > 0) {
       stm.setTreeNodes(bubble.forked_tree)
     }
-    const identityContent = this.buildIdentityContent(bubble)
-    stm.append({ role: 'system', content: identityContent })
-    if (bubble.inner_messages.length > 0) {
-      for (const m of bubble.inner_messages) {
-        stm.append(m)
+    if (restoringCompressed) {
+      // A resume may start after a compression that removed the original
+      // identity and ended before the next cycle could reinject it.
+      stm.reinjectMissingPins()
+    } else {
+      stm.append({
+        role: 'system',
+        content: identityContent,
+        pin_id: BUBBLE_IDENTITY_PIN_ID,
+      })
+      if (bubble.inner_messages.length > 0) {
+        for (const m of bubble.inner_messages) {
+          stm.append(m)
+        }
       }
     }
     let resumeNotice = ''
@@ -530,6 +621,7 @@ export class BubbleMiniLoop {
       )
       const durationMs = Math.max(0, Date.now() - startedAt)
       bubble.recordTokenUsage(response.usage)
+      this.lastObservedInputTokens = Number(response.usage['input_tokens'] ?? 0) || 0
       bubbleState.current_provider = response.provider
       bubbleState.current_model = response.model
 
@@ -569,6 +661,7 @@ export class BubbleMiniLoop {
         const nudge = tr('bubble.nudge')
         stm.append({ role: 'user', content: nudge })
         ilog.logMessageIn({ participant_id: 'system', content: nudge, source: 'bubble' })
+        await this.maybeCompressStm(stm, ilog)
         cycle += 1
         maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
         continue
@@ -576,6 +669,9 @@ export class BubbleMiniLoop {
 
       const done = await this.executeTools(response.toolCalls, scopedTools, stm, ilog)
       if (done) break
+      // Compression happens after this cycle's tools and before the next
+      // request, so the first forked request always keeps the parent prefix.
+      await this.maybeCompressStm(stm, ilog)
 
       cycle += 1
       maxCycles = Math.min(bubble.max_cycles, BubbleMiniLoop.CYCLES_HARD_CAP)
@@ -586,6 +682,114 @@ export class BubbleMiniLoop {
       await this.store.waitWhilePaused(bubble.controller.signal)
       if (!bubble.isTerminal()) await this.autoSummarize(stm)
     }
+  }
+
+  /**
+   * Compresses the bubble's own short-term memory once its last provider
+   * response crossed the token budget. It runs inside the bubble loop, never
+   * notifies the main thread's subconscious, and never touches the parent's
+   * memory. A failed summary leaves the memory untouched and backs off, so the
+   * bubble can still finish its task.
+   */
+  private async maybeCompressStm(stm: ShortTermMemory, ilog: InteractionLogger): Promise<void> {
+    const bubble = this.bubble
+    if (bubble.controller.signal.aborted || bubble.isTerminal()) return
+    if (stm.compressionInProgress) return
+    if (!stm.compressionBudgetReached(this.lastObservedInputTokens)) return
+    if (Date.now() < this.compressRetryAtMs) return
+
+    // A pause parks the bubble before it spends a summary call.
+    await this.store.waitWhilePaused(bubble.controller.signal)
+    if (bubble.controller.signal.aborted || bubble.isTerminal()) return
+
+    const preview = stm.compressPreview()
+    if (preview.length === 0) {
+      log.warn(
+        `Bubble ${bubble.id} reached its context budget, but no complete message slice is compressible`,
+      )
+      return
+    }
+
+    const usage = createCompressionUsage()
+    const startedAt = Date.now()
+    bubble.setActivity('summarizing')
+    try {
+      const compressed = await stm.compressMessages(this.brain, {
+        expectedSlice: preview,
+        trigger: 'automatic',
+        // The bubble's own prompt keeps the summary in its first-person voice.
+        agentSystemPrompt: this.systemPrompt,
+        usage,
+      })
+      if (compressed > 0) {
+        bubble.stm_compressed = true
+        bubble.forked_tree = [...stm.listTreeNodes()]
+        // Re-inject the identity pin immediately: the loop may end before its
+        // next iteration (timeout or done), and the timeout summary still needs
+        // the bubble's identity in its context.
+        stm.reinjectMissingPins()
+        bubble.compressed_context = [...stm.all()]
+        ilog.logMemoryCompression({
+          trigger: 'automatic',
+          mode: 'incremental',
+          storage: stm.treeEnabled ? 'tree' : 'legacy',
+          messages_compressed: compressed,
+          duration_ms: Math.max(0, Date.now() - startedAt),
+          ...compressionUsageFields(usage),
+        })
+        log.info(`Bubble ${bubble.id} compressed ${compressed} message(s) into its own memory tree`)
+      }
+    } catch (err) {
+      if (bubble.controller.signal.aborted) {
+        // A cancelled bubble leaves normally; the loop would otherwise turn a
+        // last-cycle cancellation during compression into a timeout summary.
+        bubble.status = 'cancelled'
+        bubble.error = bubble.error || tr('bubble.cancelled')
+        log.info(`Bubble ${bubble.id} internal compression cancelled`)
+        return
+      }
+      // The original messages are still in `stm`; retry only after a cooldown.
+      this.compressRetryAtMs = Date.now() + BUBBLE_COMPRESSION_RETRY_COOLDOWN_MS
+      log.warn(
+        `Bubble ${bubble.id} internal compression failed; keeping its memory intact: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    } finally {
+      bubble.setActivity('idle')
+    }
+  }
+
+  /**
+   * Saves what a resumed run needs. Without compression the old fork + inner
+   * slice still describes the live context; after compression the memory tree
+   * and the full surviving primary are saved so a resume neither loses the
+   * spine nor replays the already-summarized fork.
+   */
+  private captureStmState(): void {
+    const bubble = this.bubble
+    if (!this.stm) return
+    const msgs = [...this.stm.all()]
+    bubble.pinned_items = this.stm.listPinned().map((p) => ({ ...p }))
+    if (bubble.stm_compressed) {
+      bubble.compressed_context = msgs
+      bubble.forked_tree = [...this.stm.listTreeNodes()]
+      bubble.inner_messages = this.innerMessagesAfterCompression(msgs)
+    } else {
+      bubble.inner_messages = msgs.slice(bubble.forked_context.length + 1)
+    }
+  }
+
+  /**
+   * Bubble-generated messages still in the live primary after a compression.
+   * The original identity survives only until the removal reaches it; once it
+   * is gone, every remaining primary message is bubble-generated because the
+   * fork precedes the identity in insertion order.
+   */
+  private innerMessagesAfterCompression(msgs: WireMessage[]): WireMessage[] {
+    const originalIdentity = msgs.findIndex(
+      (m) => m.pin_id === BUBBLE_IDENTITY_PIN_ID && m.role === 'system',
+    )
+    if (originalIdentity >= 0) return msgs.slice(originalIdentity + 1)
+    return msgs.filter((m) => m.pin_id !== BUBBLE_IDENTITY_PIN_ID)
   }
 
   private async drainInbox(stm: ShortTermMemory, ilog: InteractionLogger): Promise<void> {
@@ -703,7 +907,8 @@ export class BubbleMiniLoop {
         isError = res.is_error
       }
 
-      ilog.logToolResult(tc.id, tc.name, content, isError)
+      const modelContent = this.foldToolResult(tc.name, tc.id, content, contentBlocks)
+      ilog.logToolResult(tc.id, tc.name, modelContent, isError)
       const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
       this.usageStats?.recordToolCall({ toolName: tc.name, isError, scope: scopeName })
       if (tc.name === 'get_skill') {
@@ -717,11 +922,55 @@ export class BubbleMiniLoop {
           })
         }
       }
-      stm.append({ role: 'tool', content: contentBlocks ?? content, tool_call_id: tc.id })
+      stm.append({ role: 'tool', content: contentBlocks ?? modelContent, tool_call_id: tc.id })
       if (bubble.isTerminal()) break
     }
     bubble.setActivity('idle')
     return bubble.isTerminal()
+  }
+
+  /**
+   * Keeps one oversized tool result out of the bubble context. The complete
+   * text goes to `<logsDir>/bubbles/tool-results/<bubble>/<call>.txt` and the
+   * tool message becomes a localized preview with a `read_file` pointer.
+   * `read_file` itself is never folded, so a model cannot fold a folded result
+   * again; the bubble control tools are never folded because they carry the
+   * bubble's own report.
+   */
+  private foldToolResult(
+    toolName: string,
+    callId: string,
+    content: string,
+    contentBlocks: ContentBlock[] | undefined,
+  ): string {
+    if (this.toolResultFoldChars <= 0) return content
+    if (contentBlocks && contentBlocks.length > 0) return content
+    if (BUBBLE_TOOL_RESULT_FOLD_SKIP.has(toolName)) return content
+    if (content.length <= this.toolResultFoldChars) return content
+
+    const filePath = path.resolve(
+      this.logsDir,
+      'bubbles',
+      'tool-results',
+      this.bubble.id,
+      `${safeToolResultName(callId)}.txt`,
+    )
+    try {
+      writeFileAtomic(filePath, content)
+    } catch (err) {
+      log.warn(`Bubble ${this.bubble.id} failed to fold the ${toolName} output:`, err)
+      return content
+    }
+    const previewChars = Math.max(
+      0,
+      Math.min(BUBBLE_TOOL_RESULT_FOLD_PREVIEW_CHARS, this.toolResultFoldChars),
+    )
+    return tr('bubble.tool_result_folded', {
+      tool: toolName,
+      chars: content.length,
+      path: filePath,
+      preview: content.slice(0, previewChars),
+    })
   }
 
   private extendCycleBudgetForCheckpoint(): number {
@@ -782,8 +1031,12 @@ export class BubbleMiniLoop {
     const bubble = this.bubble
     bubble.status = 'timeout'
     bubble.setActivity('summarizing')
-    const forkPlusIdentity = bubble.forked_context.length + 1
-    const innerMsgs = stm.all().slice(forkPlusIdentity)
+    // Before compression only the bubble's own messages matter. Afterwards the
+    // fork may be partly gone and the tree spine carries the rest, so summarize
+    // the effective context the model actually saw.
+    const innerMsgs = bubble.stm_compressed
+      ? stm.buildContext()
+      : stm.all().slice(bubble.forked_context.length + 1)
     try {
       const summary = await this.brain.summarize(innerMsgs, {
         contextHint: tr('bubble.summary_hint', { goal: bubble.goal }),

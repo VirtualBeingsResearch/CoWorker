@@ -183,6 +183,8 @@ export class ShortTermMemory {
   readonly maxTokens: number
   readonly compressRatio: number
   readonly treeEnabled: boolean
+  /** Share of `maxTokens` the memory-tree spine may occupy (`MEMORY__TREE_SPINE_CAP_FRACTION`). */
+  readonly treeSpineCapFraction: number
   /**
    * A valid snapshot file was found and read at construction: this process
    * continues an earlier one (Python `is_restart = snapshot_valid`), whatever
@@ -221,6 +223,7 @@ export class ShortTermMemory {
       options.treeSpineCapFraction < 1
         ? options.treeSpineCapFraction
         : 0.3
+    this.treeSpineCapFraction = spineCapFraction
     this.tree = new MemoryBlockTree({
       spineCapTokens: Math.max(1024, Math.floor(this.maxTokens * spineCapFraction)),
       ...(options.treeMergeReachDepth !== undefined

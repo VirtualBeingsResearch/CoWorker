@@ -6,7 +6,11 @@ import type { Brain } from '../brain.js'
 import type { Bubble, BubbleStore } from '../bubble.js'
 import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleHandoff.js'
 import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
-import { BubbleMiniLoop } from '../bubbleLoop.js'
+import {
+  BubbleMiniLoop,
+  bubbleShortTermOptionsFrom,
+  type BubbleShortTermOptions,
+} from '../bubbleLoop.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
 import type { SystemPromptBuilder } from '../systemPrompt.js'
@@ -39,6 +43,13 @@ export interface BubbleToolsOptions {
   imageMaxDimension?: number
   /** Hard timeout of the bubbles' code jobs, the main thread's `AGENT__CODE_HARD_TIMEOUT`. */
   codeHardTimeoutMs?: number
+  /**
+   * Short-term memory budget a bubble inherits. Defaults to the effective
+   * budget of `shortTerm`, so a bubble compresses like the main line.
+   */
+  shortTermOptions?: BubbleShortTermOptions
+  /** Inline character budget for one bubble tool result; `<= 0` disables folding. */
+  toolResultFoldChars?: number
 }
 
 function resolveBubbleModelConfig(
@@ -75,6 +86,8 @@ export function startBubbleMiniLoop(
     browserSessions?: BrowserSessionStore | null
     imageMaxDimension?: number
     codeHardTimeoutMs?: number
+    shortTermOptions?: BubbleShortTermOptions
+    toolResultFoldChars?: number
   },
 ): void {
   if (!bubble.brain) {
@@ -96,6 +109,8 @@ export function startBubbleMiniLoop(
     browserSessions: options.browserSessions,
     imageMaxDimension: options.imageMaxDimension,
     codeHardTimeoutMs: options.codeHardTimeoutMs,
+    shortTermOptions: options.shortTermOptions,
+    toolResultFoldChars: options.toolResultFoldChars,
   })
   bubble.promise = miniLoop.run()
 }
@@ -125,7 +140,10 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     browserSessions,
     imageMaxDimension,
     codeHardTimeoutMs,
+    shortTermOptions,
+    toolResultFoldChars,
   } = options
+  const bubbleShortTermOptions = shortTermOptions ?? bubbleShortTermOptionsFrom(shortTerm)
   const handoffMatcher = options.handoffMatcher ?? new DefaultHandoffMatcher()
 
   const shouldUseHandoffTransparency = (participantId: string): boolean => {
@@ -316,6 +334,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
             browserSessions,
             imageMaxDimension,
             codeHardTimeoutMs,
+            shortTermOptions: bubbleShortTermOptions,
+            toolResultFoldChars,
           })
         } catch (err) {
           resumed.status = 'error'
@@ -472,6 +492,8 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         browserSessions,
         imageMaxDimension,
         codeHardTimeoutMs,
+        shortTermOptions: bubbleShortTermOptions,
+        toolResultFoldChars,
       })
 
       const contextDesc = freshStart

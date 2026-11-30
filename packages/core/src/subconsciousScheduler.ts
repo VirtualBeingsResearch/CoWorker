@@ -7,7 +7,7 @@ import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from './assets.js'
 import type { Brain } from './brain.js'
 import type { Bubble, BubbleStore } from './bubble.js'
-import { BubbleMiniLoop, bubbleBaseIntercepts } from './bubbleLoop.js'
+import { BubbleMiniLoop, bubbleBaseIntercepts, type BubbleShortTermOptions } from './bubbleLoop.js'
 import type { InboxWatcher } from './inboxWatcher.js'
 import type { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
@@ -148,6 +148,10 @@ export interface SubconsciousSchedulerOptions {
   imageMaxDimension?: number
   /** Hard timeout of the mode bubbles' code jobs, as for the bubbles `bubble_spawn` starts. */
   codeHardTimeoutMs?: number
+  /** Short-term memory budget inherited by this scheduler's mode bubbles. */
+  shortTermOptions?: BubbleShortTermOptions
+  /** Inline character budget for one mode-bubble tool result; `<= 0` disables folding. */
+  toolResultFoldChars?: number
 }
 
 /**
@@ -172,6 +176,8 @@ export class SubconsciousScheduler {
   private readonly browserSessions: BrowserSessionStore | null
   private readonly imageMaxDimension?: number
   private readonly codeHardTimeoutMs: number | undefined
+  private readonly shortTermOptions: BubbleShortTermOptions
+  private readonly toolResultFoldChars: number | undefined
 
   private thinking: boolean
   private summarizeBeforeCompress: boolean
@@ -216,6 +222,8 @@ export class SubconsciousScheduler {
     this.browserSessions = options.browserSessions ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
+    this.shortTermOptions = options.shortTermOptions ?? {}
+    this.toolResultFoldChars = options.toolResultFoldChars
     this.thinking = options.thinking ?? true
     this.summarizeBeforeCompress = options.summarizeBeforeCompress ?? true
     this.defaultMaxCycles = Math.max(1, options.maxCycles ?? 5)
@@ -481,6 +489,8 @@ export class SubconsciousScheduler {
       browserSessions: this.browserSessions,
       imageMaxDimension: this.imageMaxDimension,
       codeHardTimeoutMs: this.codeHardTimeoutMs,
+      shortTermOptions: this.shortTermOptions,
+      toolResultFoldChars: this.toolResultFoldChars,
     })
 
     this.activeByMode.set(mode.name, bubble.id)

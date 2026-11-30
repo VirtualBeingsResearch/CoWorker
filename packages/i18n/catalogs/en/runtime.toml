@@ -441,9 +441,15 @@ COMMUNICATION
 CAUTIONS
 {{external}}- Tools such as task_create and execute_code use independent job storage and do not affect the parent, but the filesystem is shared. Prefer a separate cwd for execute_code. When waiting for code output, block=true usually uses fewer cycles than repeatedly calling get_code_result.
 - Do not call restart_self, clear_short_term_memory, compress_memory, or other tools that alter parent-thread state.'''
+identity_pin_label = "Bubble identity"
 resume = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
 nudge = "[system] Continue the task, or call bubble_done(result=...) to submit the final conclusion."
 from_bubble = "[from {{sender}}] {{message}}"
+tool_result_folded = '''[tool output folded] The {{tool}} call returned {{chars}} characters, above the inline limit. The complete output was saved to {{path}}. Head preview:
+
+{{preview}}
+
+To read more, call read_file(path='{{path}}', offset=..., limit=...) in pages instead of reading the whole file at once.'''
 burst_warning = '''[system warning] This bubble is about to end.
 Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the parent automatically; do not duplicate it with bubble_send.
 Only call bubble_send(target='main', message=...) first for a separate matter that the parent must handle immediately and that does not belong in the conclusion.

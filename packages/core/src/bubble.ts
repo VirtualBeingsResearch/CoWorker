@@ -84,6 +84,18 @@ export class Bubble {
   last_activity: BubbleActivity = 'idle'
   forked_context: WireMessage[]
   forked_tree: MemoryTreeNode[]
+  /**
+   * Whether the bubble's own short-term memory has compressed. Once true, the
+   * live primary no longer starts with `forked_context`, so a resume restores
+   * `compressed_context` instead of appending `inner_messages` to the old fork.
+   */
+  stm_compressed = false
+  /**
+   * The bubble's full primary memory at the end of a run that compressed it,
+   * including the surviving messages and any reinjected identity pin. Kept in
+   * memory for the timeout-resume path of this milestone.
+   */
+  compressed_context: WireMessage[] | null = null
   inner_messages: WireMessage[] = []
   result = ''
   error = ''
