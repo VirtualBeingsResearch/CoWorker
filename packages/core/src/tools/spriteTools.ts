@@ -379,6 +379,19 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
       patch.promptTemplate = text(args['prompt_template'])
       fields.push(tr('tool_result.sprite.field_prompt_template'))
     }
+    if (has('provider')) {
+      patch.provider = text(args['provider'])
+      fields.push(tr('tool_result.sprite.field_provider'))
+    }
+    if (has('model')) {
+      patch.model = text(args['model'])
+      fields.push(tr('tool_result.sprite.field_model'))
+    }
+    if (args['thinking_effort'] !== undefined) {
+      const effort = text(args['thinking_effort'])
+      patch.thinkingEffort = effort || null
+      fields.push(tr('tool_result.sprite.field_thinking_effort'))
+    }
     if (fields.length === 0) throw new Error(tr('tool_result.sprite.update_nothing'))
     const updated = manager.update(spriteId, patch)
     return tr('tool_result.sprite.update_success', {
@@ -545,7 +558,7 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
               'release',
             ],
             description:
-              'list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限；transfer 把某个参与者的会话交给精灵直接处理；release 把会话收回主线。',
+              'list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责、提示词与模型（provider/model/thinking_effort 留空表示继承主线）；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限；transfer 把某个参与者的会话交给精灵直接处理；release 把会话收回主线。',
           },
           sprite_id: { type: 'string', description: '精灵 ID；list 时可只看这一个。' },
           bubble_id: { type: 'string', description: 'promote：要升格的泡泡 ID。' },
@@ -593,11 +606,15 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
             description: 'create：允许精灵直接对话的外部 participant_id；支持 * 通配。',
             items: { type: 'string' },
           },
-          provider: { type: 'string', description: '精灵默认模型 provider；留空继承主线。' },
-          model: { type: 'string', description: '精灵默认模型；留空继承主线。' },
+          provider: {
+            type: 'string',
+            description: 'create/update：精灵默认模型 provider；留空继承主线。',
+          },
+          model: { type: 'string', description: 'create/update：精灵默认模型；留空继承主线。' },
           thinking_effort: {
             type: 'string',
-            description: '精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。',
+            description:
+              'create/update：精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）；留空继承主线。',
           },
           palaces: {
             type: 'array',

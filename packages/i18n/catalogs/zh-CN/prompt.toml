@@ -123,6 +123,7 @@ participants = "我的授权通信对象：{{participants}}"
 participants_none = "我尚未获得直接对外通信授权；需要对外发声时由 {{host}} 转达。"
 bound = "我接手的会话：{{conversations}}。这些对象的消息会直接交给我，由我直接回复。"
 bound_none = "我尚未接手任何外部会话。"
+web_direct = '''来自网页直聊（`web_chat`，participant_id 形如 `w:...`）的消息可以直接用 communicate(participant_id=发送者, conversation_id="sprite:<我的 id>") 回复。这类对话不需要外部 IM 白名单，也会留在专属的一对一线程里，不经过主线转达。'''
 palaces = "我认领的记忆宫殿：{{palaces}}。"
 palaces_none = "我尚未认领记忆宫殿。"
 own_files = '''我自己的文件：思维框架在 {{thinking}}，用 write_file 维护（合并同类、删去过期内容，不记录一次性流水账）；身份目录是 {{identity_dir}}。{{host}} 的 thinking.md、身份、记忆、任务与闹钟不是我的，不能写入。'''

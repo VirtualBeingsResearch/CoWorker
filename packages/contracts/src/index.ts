@@ -52,6 +52,8 @@ export const MessagePayloadSchema = z.object({
   sender_id: z.string(),
   content: z.string().default(''),
   conversation_id: z.string().nullable().optional(),
+  /** Main-line delivery when omitted; `sprite:<id>` addresses a sprite's direct Web Chat. */
+  target: z.string().nullable().optional(),
   attachments: z.array(AttachmentSchema).default([]),
   message_id: z.string().nullable().optional(),
   protocol_version: z.number().int().nullable().optional(),
@@ -66,6 +68,7 @@ export const MessageQueuedResponseSchema = z.object({
   status: z.literal('queued'),
   sender_id: z.string(),
   conversation_id: z.string().nullable(),
+  target: z.string().nullable().optional(),
 })
 
 export const DesktopMessageAckResponseSchema = z.object({
@@ -75,8 +78,11 @@ export const DesktopMessageAckResponseSchema = z.object({
 })
 
 export const SwitchModelPayloadSchema = z.object({
-  provider: z.string().min(1),
+  /** Empty is only meaningful with `sprite_id`: the sprite inherits the main line again. */
+  provider: z.string().default(''),
   model_id: z.string().default(''),
+  /** Switches this sprite's model instead of the main line's. */
+  sprite_id: z.string().nullable().optional(),
 })
 export type SwitchModelPayload = z.infer<typeof SwitchModelPayloadSchema>
 

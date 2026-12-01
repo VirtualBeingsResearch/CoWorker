@@ -198,6 +198,7 @@ const SPRITE_ROUTER_SKIP_SOURCES = new Set([
   'system',
   'task_reminder',
   'web_async',
+  'web_chat',
   'channel_upload',
 ])
 
@@ -405,22 +406,46 @@ export function spriteMayMessage(manifest: SpriteManifest, participantId: string
 }
 
 /**
+ * Whether a sprite may answer this participant directly over Web Chat. The
+ * participant is remembered by the sprite host as a local foreground contact,
+ * which is independent of the external IM allow-list.
+ */
+export interface SpriteWebChatReply {
+  allowed: boolean
+  /**
+   * The canonical direct conversation (`sprite:<id>`), or `null` while the
+   * latest conversation with this participant is a handover and a reply that
+   * omits `conversation_id` would be ambiguous.
+   */
+  directConversationId: string | null
+}
+
+const NOT_A_WEB_CHAT_REPLY: SpriteWebChatReply = {
+  allowed: false,
+  directConversationId: null,
+}
+
+/**
  * Sprite -> external participant. The host control namespace is permanently
- * closed; every other address needs the allow-list or a handed-over
- * conversation. An authorized message is always signed so a sprite never
- * impersonates the main line, and channels that support `extra` receive
- * structured sprite metadata.
+ * closed; every other address needs the allow-list, a handed-over
+ * conversation, or a remembered direct Web Chat contact. An authorized
+ * external or handover message is always signed so a sprite never
+ * impersonates the main line. A direct Web Chat reply instead keeps its
+ * dedicated thread (`conversation_id: sprite:<id>`) and is attributed by the
+ * top-level `actor` / `actor_name`, so it needs neither a signature nor
+ * `extra.sprite` metadata.
  */
 export async function deliverSpriteToExternal(
   manifest: SpriteManifest,
   host: SpriteMessagingHost,
   request: CommunicateDispatchRequest,
+  webChatReply: SpriteWebChatReply = NOT_A_WEB_CHAT_REPLY,
 ): Promise<string> {
   const participant = request.participant_id.trim()
   if (isHostControlParticipant(participant)) {
     throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
   }
-  if (!spriteMayMessage(manifest, participant)) {
+  if (!spriteMayMessage(manifest, participant) && !webChatReply.allowed) {
     throw new Error(
       tr('sprite.messaging.external_not_authorized', {
         participant,
@@ -429,27 +454,25 @@ export async function deliverSpriteToExternal(
       }),
     )
   }
+  const directConversationId = spriteParticipantId(manifest.id)
+  const conversation =
+    typeof request.conversation_id === 'string' ? request.conversation_id.trim() : ''
+  const isDirectWebReply =
+    webChatReply.allowed &&
+    (conversation === directConversationId ||
+      (!conversation && webChatReply.directConversationId !== null))
   const signature = tr('sprite.messaging.signature', { name: manifest.name })
-  const message =
-    request.message && !request.message.startsWith(signature)
+  const message = isDirectWebReply
+    ? request.message
+    : request.message && !request.message.startsWith(signature)
       ? `${signature}${request.message}`
       : request.message
-  let extra = request.extra
-  if (host.external.supportsMessageExtra(participant)) {
-    extra = {
-      ...(request.extra ?? {}),
-      sprite: {
-        id: manifest.id,
-        name: manifest.name,
-        role: manifest.role,
-      },
-    }
-  }
   return host.external.send({
     ...request,
     participant_id: participant,
     message,
-    extra,
+    extra: request.extra,
+    ...(isDirectWebReply ? { conversation_id: directConversationId } : {}),
     actor: spriteParticipantId(manifest.id),
     actor_name: manifest.name,
   })
@@ -582,6 +605,14 @@ export function createSpriteCommunicateAdapter(options: {
   dataDir: string
   /** Current manifest, consulted on every send so authorization changes apply at once. */
   getManifest?: () => SpriteManifest | null
+  /**
+   * Resolves whether this participant is a remembered direct Web Chat contact
+   * of the sprite, and whether a reply may use the dedicated thread.
+   */
+  resolveWebChatReply?: (
+    participantId: string,
+    conversationId?: string | null,
+  ) => SpriteWebChatReply
 }): CommunicateDispatcher {
   const currentManifest = (): SpriteManifest | null => {
     const manifest = options.getManifest
@@ -652,7 +683,13 @@ export function createSpriteCommunicateAdapter(options: {
         })
         return reply
       }
-      return deliverSpriteToExternal(manifest, options.host, request)
+      return deliverSpriteToExternal(
+        manifest,
+        options.host,
+        request,
+        options.resolveWebChatReply?.(participant, request.conversation_id ?? null) ??
+          NOT_A_WEB_CHAT_REPLY,
+      )
     },
     listConnections() {
       const peers = spriteConnectionSummaries(options.registry.list())

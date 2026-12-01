@@ -22,6 +22,7 @@ export interface IncomingEvent {
 const SOURCE_LABEL_KEYS: Record<string, string> = {
   file: 'source.file',
   rest: 'source.rest',
+  web_chat: 'source.web_chat',
   websocket: 'source.websocket',
   wecom: 'source.wecom',
   weixin: 'source.weixin',

@@ -281,6 +281,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
           })
         : tr('sprite.prompt.bound_none'),
     )
+    authorization.push(tr('sprite.prompt.web_direct'))
     authorization.push(
       manifest.palaces.length > 0
         ? tr('sprite.prompt.palaces', { palaces: manifest.palaces.join(', ') })

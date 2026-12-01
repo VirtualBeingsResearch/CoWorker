@@ -152,6 +152,10 @@ export function filterOutboundByCapabilities(
       conversation_id,
       attachments,
       extra,
+      // Attribution is transport metadata, not a channel capability: keep it
+      // even after a channel-specific feature is stripped.
+      ...(message.actor ? { actor: message.actor } : {}),
+      ...(message.actor_name ? { actor_name: message.actor_name } : {}),
     },
     omitted,
   }

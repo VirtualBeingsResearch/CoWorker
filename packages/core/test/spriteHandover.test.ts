@@ -355,6 +355,8 @@ describe('handing a conversation to a sprite', () => {
             phase: 'start',
           },
         },
+        actor: 'main',
+        actor_name: 'Aster',
       },
     ])
     await h.manager.transferParticipant(

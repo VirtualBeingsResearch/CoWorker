@@ -35,6 +35,16 @@ export interface SystemToolsOptions {
   onRestartRequested?: () => void
   onModelSwitched?: (provider: string, model: string) => void
   /**
+   * Main line only: switches a sprite's model instead of the main line's.
+   * `provider === ''` returns the sprite to inheriting the main line. Sprites
+   * never receive this callback, so a `sprite_id` argument is refused there.
+   */
+  onSwitchSpriteModel?: (
+    spriteId: string,
+    provider: string,
+    modelId: string,
+  ) => { spriteId: string; name: string; provider: string; model: string }
+  /**
    * Lets the subconscious prepare before `clear_short_term_memory` compresses,
    * like Python's `subconscious.notify_pre_compress`. `compressing` holds the
    * messages about to be summarized (without the open tool-call tail) and
@@ -267,13 +277,26 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
           properties: {
             provider: {
               type: 'string',
-              ...(providers.length > 0 ? { enum: providers } : {}),
-              description: 'LLM 提供商实例名',
+              ...(providers.length > 0
+                ? { enum: options.onSwitchSpriteModel ? ['', ...providers] : providers }
+                : {}),
+              description: options.onSwitchSpriteModel
+                ? 'LLM 提供商实例名；切换精灵时留空表示让它跟随主线'
+                : 'LLM 提供商实例名',
             },
             model_id: {
               type: 'string',
               description: '模型 ID；省略则使用该 provider 的默认模型',
             },
+            ...(options.onSwitchSpriteModel
+              ? {
+                  sprite_id: {
+                    type: 'string',
+                    description:
+                      '主线专用：要切换模型的精灵 ID（spr_... 或 sprite:spr_...）；省略则切换主线自己',
+                  },
+                }
+              : {}),
           },
           required: ['provider'],
         },
@@ -282,6 +305,27 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
     async execute(args) {
       const provider = String(args['provider'] ?? '').trim()
       const modelId = typeof args['model_id'] === 'string' ? args['model_id'] : ''
+      const requestedSprite = String(args['sprite_id'] ?? '').trim()
+      if (requestedSprite) {
+        if (!options.onSwitchSpriteModel) {
+          throw new Error(tr('tool_result.system.sprite_model_forbidden'))
+        }
+        const spriteId = requestedSprite.startsWith('sprite:')
+          ? requestedSprite.slice('sprite:'.length)
+          : requestedSprite
+        const result = options.onSwitchSpriteModel(spriteId, provider, modelId)
+        return tr(
+          provider
+            ? 'tool_result.system.sprite_model_switched'
+            : 'tool_result.system.sprite_model_inherited',
+          {
+            name: result.name,
+            sprite: `sprite:${result.spriteId}`,
+            provider: result.provider,
+            model: result.model,
+          },
+        )
+      }
       brain.switchModel(provider, modelId)
       state.current_provider = brain.currentProvider
       state.current_model = brain.currentModel

@@ -29,36 +29,11 @@ const PARTICIPANT_SUGGESTION_DISTANCE = 4
 function resolveOutboundActor(source: {
   actor?: string
   actor_name?: string
-  extra?: Record<string, unknown>
 }): ChannelTrafficActor | null {
-  const explicitActor = typeof source.actor === 'string' ? source.actor.trim() : ''
-  if (explicitActor) {
-    const explicitName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
-    return { actor: explicitActor, ...(explicitName ? { actor_name: explicitName } : {}) }
-  }
-  const extra = source.extra
-  if (!extra || typeof extra !== 'object') return null
-  const sprite = extra['sprite']
-  if (sprite && typeof sprite === 'object' && !Array.isArray(sprite)) {
-    const rec = sprite as Record<string, unknown>
-    const id = typeof rec['id'] === 'string' ? rec['id'].trim() : ''
-    if (id) {
-      const name = typeof rec['name'] === 'string' ? rec['name'].trim() : ''
-      return {
-        actor: id.startsWith('sprite:') ? id : `sprite:${id}`,
-        ...(name ? { actor_name: name } : {}),
-      }
-    }
-  }
-  const bubble = extra['bubble']
-  if (bubble && typeof bubble === 'object' && !Array.isArray(bubble)) {
-    const rec = bubble as Record<string, unknown>
-    const id = typeof rec['id'] === 'string' ? rec['id'].trim() : ''
-    if (id) {
-      return { actor: id.startsWith('bubble:') ? id : `bubble:${id}` }
-    }
-  }
-  return null
+  const actor = typeof source.actor === 'string' ? source.actor.trim() : ''
+  if (!actor) return null
+  const actorName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
+  return { actor, ...(actorName ? { actor_name: actorName } : {}) }
 }
 
 function boundedEditDistance(left: string, right: string, limit: number): number | null {
@@ -345,6 +320,7 @@ export class ChannelRegistry {
       content: request.message,
       attachments: request.attachments,
       extra: request.extra,
+      ...actorMeta,
     }
     const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
     let res: string | void

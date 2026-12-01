@@ -753,9 +753,10 @@ describe('external trust boundary', () => {
       withLocale('zh-CN', () => tr('sprite.messaging.signature', { name: 'Courier' })) +
         'status update',
     )
-    expect(h.externalCalls[0]!.extra).toEqual({
-      sprite: { id: sprite.manifest.id, name: 'Courier', role: 'Delivers updates' },
-    })
+    expect(h.externalCalls[0]!.extra).toBeUndefined()
+    // Provenance travels as top-level actor fields, never as `extra.sprite`.
+    expect(h.externalCalls[0]!.actor).toBe(`sprite:${sprite.manifest.id}`)
+    expect(h.externalCalls[0]!.actor_name).toBe('Courier')
 
     const english = await withLocale('en', () =>
       sendAsSprite(sprite, {

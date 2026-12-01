@@ -123,6 +123,7 @@ participants = "My authorized communication targets: {{participants}}"
 participants_none = "I have no direct external communication authorization yet; {{host}} relays anything external."
 bound = "Conversations handed to me: {{conversations}}. Their messages reach me directly and I answer them myself."
 bound_none = "No external conversation has been handed to me yet."
+web_direct = '''Direct messages from Web Chat (`web_chat`, participant ids such as `w:...`) can be answered directly with communicate(participant_id=<the sender>, conversation_id="sprite:<my id>"). They do not need an external IM allow-list entry, and they stay in a dedicated one-to-one thread rather than being relayed through the main line.'''
 palaces = "Memory palaces I claim: {{palaces}}."
 palaces_none = "I do not claim a memory palace yet."
 own_files = '''My own files: my thinking framework is {{thinking}}, maintained with write_file (merge related ideas, remove stale content, never log one-off events), and my identity directory is {{identity_dir}}. The thinking.md, identity, memory, tasks, and alarms of {{host}} are not mine and I never write to them.'''

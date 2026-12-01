@@ -52,6 +52,10 @@ export interface StreamOutboundPayload {
   message?: string
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
+  /** Who spoke: `main`, `sprite:<id>`, or `bubble:<id>`. */
+  actor?: string
+  /** Display name of the speaker, when the host knows one. */
+  actor_name?: string
   data?: Record<string, unknown>
   timestamp: string
 }
@@ -893,6 +897,8 @@ export class StreamChannelAdapter implements ChannelAdapter {
       type: 'chat.reply',
       conversation_id: message.conversation_id ?? null,
       content: message.content,
+      ...(message.actor ? { actor: message.actor } : {}),
+      ...(message.actor_name ? { actor_name: message.actor_name } : {}),
       ...(encodedAttachments && encodedAttachments.length > 0
         ? { attachments: encodedAttachments }
         : {}),

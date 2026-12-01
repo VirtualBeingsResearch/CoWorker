@@ -16,6 +16,7 @@ import { SubconsciousModeLoader } from './subconsciousMode.js'
 import { SubconsciousScheduler } from './subconsciousScheduler.js'
 import type { RunningBuildDescription } from './envSnapshot.js'
 import { Identity } from './identity.js'
+import type { IncomingAttachment } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
 import {
@@ -33,8 +34,10 @@ import {
   makeSpriteManifest,
   normalizeSpriteManifest,
   normalizeSpriteName,
-  readSpriteManifest,
   readSpriteDirectChatPage,
+  readSpriteManifest,
+  readSpriteWebChatParticipants,
+  rememberSpriteWebChatParticipant,
   resolveSpriteWorkspace,
   spriteAlarmsPath,
   spriteBubbleStateDir,
@@ -54,6 +57,7 @@ import {
   type SpriteDirectChatMessage,
   type SpriteManifest,
   type SpriteParticipantBinding,
+  type SpriteStatus,
 } from './sprite.js'
 import { BubbleHandoffMatcher } from './bubbleHandoff.js'
 import type { BubbleStore } from './bubble.js'
@@ -70,6 +74,7 @@ import {
   spriteParticipantId,
   type SpriteMessagingHost,
   type SpriteMessagingRegistry,
+  type SpriteWebChatReply,
 } from './spriteMessaging.js'
 import type { BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
@@ -231,6 +236,33 @@ export interface SpriteUpdatePatch {
   systemPromptOverlay?: string
   /** `''` returns the sprite to the default prompt layout. */
   promptTemplate?: string
+  /** `''` inherits the main line's provider. */
+  provider?: string
+  /** `''` inherits the main line's model for the effective provider. */
+  model?: string
+  /** `null` inherits the main line's thinking effort. */
+  thinkingEffort?: string | null
+}
+
+/** The effective model view of one sprite, whether or not its runtime is loaded. */
+export interface SpriteModelSnapshot {
+  manifest: SpriteManifest
+  status: SpriteStatus
+  provider: string
+  model: string
+  thinkingEffort: string | null
+}
+
+export interface SpriteModelUpdateResult extends SpriteModelSnapshot {
+  activeChanged: boolean
+}
+
+export interface DeliverWebChatMessageOptions {
+  senderId: string
+  content: string
+  conversationId?: string | null
+  attachments?: IncomingAttachment[]
+  raw?: Record<string, unknown>
 }
 
 /**
@@ -334,6 +366,13 @@ export class SpriteManager {
   private readonly workspaceRoot: string
   private readonly _maxActiveSprites: number
   private readonly entries = new Map<string, SpriteEntry>()
+  /**
+   * The latest inbound mode per `(spriteId, participantId)`: a direct Web Chat
+   * turn or a handed-over conversation. It resolves the rare ambiguity when
+   * one Web Chat identity both holds a handover and chats directly, and the
+   * sprite omits `conversation_id` on its reply.
+   */
+  private readonly webChatModes = new Map<string, 'direct' | 'handover'>()
 
   constructor(options: SpriteManagerOptions) {
     this.options = options
@@ -526,9 +565,26 @@ export class SpriteManager {
    */
   update(spriteId: string, patch: SpriteUpdatePatch): SpriteManifest {
     const id = assertValidSpriteId(spriteId)
-    const entry = this.entries.get(id)
-    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    let entry = this.entries.get(id)
+    let stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
     if (!stored) throw new SpriteError('sprite.not_found', { id })
+
+    // Model fields follow the same rules as `updateModel`, so a single tool or
+    // API call can change identity and model together without writing the
+    // manifest twice with conflicting values.
+    if (
+      patch.provider !== undefined ||
+      patch.model !== undefined ||
+      patch.thinkingEffort !== undefined
+    ) {
+      this.updateModel(id, {
+        provider: patch.provider,
+        model: patch.model,
+        thinkingEffort: patch.thinkingEffort,
+      })
+      entry = this.entries.get(id)
+      stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id) ?? stored
+    }
 
     const name =
       patch.name === undefined ? stored.name : normalizeSpriteName(patch.name) || stored.name
@@ -562,6 +618,207 @@ export class SpriteManager {
       new Identity(spriteIdentityDir(this.dataDir, id)).update({ name })
     }
     return updated
+  }
+
+  /**
+   * The effective provider/model a sprite would run with, using exactly the
+   * inheritance rules of `createSpriteBrain`: an empty manifest field follows
+   * the host, and an explicit model under the host provider defaults to the
+   * host's active model.
+   */
+  private effectiveModel(manifest: SpriteManifest): {
+    provider: string
+    model: string
+    thinkingEffort: string | null
+  } {
+    const host = this.options.brain
+    const providerName = manifest.provider.trim() || host.currentProvider
+    const provider = host.getProvider(providerName)
+    const model =
+      manifest.model.trim() ||
+      (providerName === host.currentProvider ? host.currentModel : (provider?.defaultModel ?? ''))
+    const thinkingEffort = manifest.thinking_effort ?? host.modelConfigSnapshot().thinking_effort
+    return { provider: providerName, model, thinkingEffort }
+  }
+
+  /** The effective model of one sprite, plus whether its runtime is loaded. */
+  modelSnapshot(spriteId: string): SpriteModelSnapshot | null {
+    if (!isValidSpriteId(spriteId)) return null
+    const id = spriteId.trim()
+    const entry = this.entries.get(id)
+    const manifest = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!manifest) return null
+    const effective = this.effectiveModel(manifest)
+    return {
+      manifest,
+      status: manifest.status,
+      provider: effective.provider,
+      model: effective.model,
+      thinkingEffort: effective.thinkingEffort,
+    }
+  }
+
+  /**
+   * Changes a sprite's provider, model, and thinking effort. An empty
+   * `provider` (and empty `model`) returns it to inheriting the main line; a
+   * `null` thinking effort does the same for the effort. A loaded sprite's
+   * brain is switched in place, and the switch aborts its in-flight,
+   * interruptible model call exactly like the main line's model switch.
+   */
+  updateModel(
+    spriteId: string,
+    patch: { provider?: string; model?: string; thinkingEffort?: string | null },
+  ): SpriteModelUpdateResult {
+    const id = assertValidSpriteId(spriteId)
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
+
+    const provider = patch.provider === undefined ? stored.provider : patch.provider.trim()
+    this.assertProviderAvailable({ ...stored, provider })
+    // Empty provider means "inherit the main line", and a changed provider
+    // without a model returns to that provider's default rather than carrying
+    // a model id over from another provider.
+    const model =
+      patch.model !== undefined
+        ? patch.model.trim()
+        : provider === '' || provider !== stored.provider
+          ? ''
+          : stored.model
+    const thinkingEffort =
+      patch.thinkingEffort === undefined
+        ? stored.thinking_effort
+        : patch.thinkingEffort === null || !patch.thinkingEffort.trim()
+          ? null
+          : patch.thinkingEffort.trim()
+
+    const now = new Date().toISOString()
+    const updated = normalizeSpriteManifest({
+      ...stored,
+      provider,
+      model,
+      thinking_effort: thinkingEffort,
+      updated_at: now,
+    })
+    const effective = this.effectiveModel(updated)
+    const activeChanged = entry
+      ? entry.brain.currentProvider !== effective.provider ||
+        entry.brain.currentModel !== effective.model
+      : false
+
+    // Switch before persisting: a provider that cannot serve the model leaves
+    // both the loaded brain and manifest.json unchanged.
+    if (entry) {
+      if (activeChanged) entry.brain.switchModel(effective.provider, effective.model)
+      entry.brain.updateModelConfig({ thinking_effort: effective.thinkingEffort })
+      entry.runtime.state.current_provider = entry.brain.currentProvider
+      entry.runtime.state.current_model = entry.brain.currentModel
+    }
+    writeSpriteManifest(this.dataDir, updated)
+    if (entry) {
+      entry.manifest = updated
+      entry.promptBuilder.setManifest(updated)
+    }
+    return {
+      manifest: updated,
+      status: updated.status,
+      provider: effective.provider,
+      model: effective.model,
+      thinkingEffort: effective.thinkingEffort,
+      activeChanged,
+    }
+  }
+
+  /**
+   * Whether a direct Web Chat participant may receive a reply, and whether an
+   * omitted `conversation_id` unambiguously means the direct thread. The
+   * remembered participant list is local foreground state, separate from the
+   * external IM allow-list.
+   */
+  webChatReplyFor(
+    spriteId: string,
+    participantId: string,
+    conversationId?: string | null,
+  ): SpriteWebChatReply {
+    const participant = participantId.trim()
+    if (!participant || isHostControlAddress(participant)) {
+      return { allowed: false, directConversationId: null }
+    }
+    const manifest = this.getManifest(spriteId)
+    if (!manifest || manifest.status === 'archived') {
+      return { allowed: false, directConversationId: null }
+    }
+    if (!readSpriteWebChatParticipants(this.dataDir, manifest.id).includes(participant)) {
+      return { allowed: false, directConversationId: null }
+    }
+    const key = this.webChatModeKey(manifest.id, participant)
+    const mode = this.webChatModes.get(key)
+    const conversation = typeof conversationId === 'string' ? conversationId.trim() : ''
+    let ambiguous: boolean
+    if (mode === 'direct') {
+      ambiguous = false
+    } else if (mode === 'handover') {
+      ambiguous = true
+    } else {
+      // No inbound seen in this process (for example after a restart): a live
+      // binding for the same participant makes an omitted conversation ambiguous.
+      ambiguous = findSpriteBinding(manifest, participant, conversation || null) !== null
+    }
+    return {
+      allowed: true,
+      directConversationId: ambiguous ? null : spriteParticipantId(manifest.id),
+    }
+  }
+
+  private webChatModeKey(spriteId: string, participantId: string): string {
+    return `${spriteId}\u0000${participantId}`
+  }
+
+  /**
+   * A direct Web Chat turn from a local participant. The participant is
+   * persisted before the message is enqueued so a reply continues to work
+   * after a restart, and the runtime wakes for it like an external inbound
+   * message.
+   */
+  deliverWebChatMessage(
+    spriteId: string,
+    options: DeliverWebChatMessageOptions,
+  ): { manifest: SpriteManifest; conversationId: string } {
+    const id = assertValidSpriteId(spriteId)
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
+    if (stored.status === 'archived') {
+      throw new SpriteError('sprite.messaging.archived', { sprite: spriteParticipantId(id) })
+    }
+    if (!entry) {
+      throw new SpriteError('sprite.messaging.not_loaded', { sprite: spriteParticipantId(id) })
+    }
+    const senderId = options.senderId.trim()
+    if (!senderId || isHostControlAddress(senderId) || parseInternalAddress(senderId)) {
+      throw new SpriteError('sprite.messaging.invalid_participant', { participant: senderId })
+    }
+    const conversationId = options.conversationId?.trim() || spriteParticipantId(id)
+    rememberSpriteWebChatParticipant(this.dataDir, id, senderId)
+    this.webChatModes.set(this.webChatModeKey(id, senderId), 'direct')
+    entry.runtime.enqueue({
+      sender_id: senderId,
+      content: options.content,
+      conversation_id: conversationId,
+      source: 'web_chat',
+      attachments: options.attachments,
+      raw: options.raw,
+    })
+    this.options.messaging?.recordTraffic?.({
+      direction: 'inbound',
+      channel: 'stream',
+      participant_id: senderId,
+      status: 'received',
+      source: 'web_chat',
+      actor: spriteParticipantId(id),
+      actor_name: stored.name,
+    })
+    return { manifest: stored, conversationId }
   }
 
   private assertProviderAvailable(manifest: SpriteManifest): void {
@@ -791,6 +1048,11 @@ export class SpriteManager {
   routeInbound(event: SpriteConversationRef): { runtime: AgentRuntime } | null {
     const owner = this.findConversationOwner(event.participant_id, event.conversation_id)
     const runtime = owner ? this.getRuntime(owner.id) : null
+    if (owner) {
+      // Remember which kind of conversation spoke last, so a direct reply that
+      // omits `conversation_id` is not mistaken for a handover answer.
+      this.webChatModes.set(this.webChatModeKey(owner.id, event.participant_id.trim()), 'handover')
+    }
     return runtime ? { runtime } : null
   }
 
@@ -1167,6 +1429,8 @@ export class SpriteManager {
         host: this.options.messaging,
         dataDir: this.dataDir,
         getManifest: () => this.getManifest(manifest.id),
+        resolveWebChatReply: (participantId, conversationId) =>
+          this.webChatReplyFor(manifest.id, participantId, conversationId),
       })
       runtime.setOnUserErrorNotice(async (notice) => {
         await spriteAdapter.send({
@@ -1197,7 +1461,16 @@ export class SpriteManager {
           // `restart_self` is filtered out; keep the callback inert if a custom
           // tool factory reintroduces one.
         },
-        onModelSwitched: () => runtime.syncModelState(),
+        onModelSwitched: (provider, model) => {
+          runtime.syncModelState()
+          // A sprite that switches its own model must keep manifest.json in
+          // sync, so the next restart reloads the model it chose.
+          try {
+            this.updateModel(manifest.id, { provider, model })
+          } catch (err) {
+            log.warn(`Persisting model switch of sprite ${manifest.id} failed:`, err)
+          }
+        },
         onPreCompress: (compressing, fullSnapshot) =>
           runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
       }),

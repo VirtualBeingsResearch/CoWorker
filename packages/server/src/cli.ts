@@ -1169,6 +1169,22 @@ export async function createRuntimeFromConfig(
       validateBeforeRestart: cliOverrides.validateBeforeRestart,
       onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
       onModelSwitched: () => runtime.syncModelState(),
+      // Main line only: a sprite's own tools receive no such callback, so a
+      // sprite that passes sprite_id to switch_model is refused.
+      onSwitchSpriteModel: (spriteId, provider, modelId) => {
+        if (!spriteManager) {
+          throw new Error(
+            tr('sprite.messaging.not_loaded', { sprite: spriteParticipantId(spriteId) }),
+          )
+        }
+        const updated = spriteManager.updateModel(spriteId, { provider, model: modelId })
+        return {
+          spriteId: updated.manifest.id,
+          name: updated.manifest.name,
+          provider: updated.provider,
+          model: updated.model,
+        }
+      },
       onPreCompress: (compressing, fullSnapshot) =>
         runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
     }),

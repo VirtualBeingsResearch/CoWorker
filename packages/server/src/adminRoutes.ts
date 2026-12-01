@@ -77,6 +77,7 @@ import {
   spriteBubbleLogsDir,
   spriteIdentityDir,
   spriteLogsDir,
+  spriteParticipantId,
   spriteShortTermSnapshotPath,
   SPRITE_SYSTEM_PROMPT_VARIABLES,
   spriteTasksPath,
@@ -971,6 +972,47 @@ export function createAdminRouter(options: {
         provider: memExtract.provider ?? '',
         model: memExtract.model ?? '',
         thinking: Boolean(memExtract.thinking),
+      },
+    }
+  }
+
+  /** The model view of one sprite (`subject: sprite:<id>`) for the shared Model Settings page. */
+  const buildSpriteModelResponse = (
+    spriteId: string,
+  ): { ok: true; body: Record<string, unknown> } | { ok: false; body: Record<string, unknown> } => {
+    if (!sprites) {
+      return { ok: false, body: spriteFail('api.admin.sprite_manager_unavailable') }
+    }
+    const snapshot = sprites.modelSnapshot(spriteId)
+    if (!snapshot) {
+      return { ok: false, body: spriteFail('api.admin.sprite_missing') }
+    }
+    const manifest = snapshot.manifest
+    const host = runtime.brain.modelConfigSnapshot()
+    const handle = sprites.get(manifest.id)
+    const status =
+      manifest.status === 'archived'
+        ? 'archived'
+        : handle && !handle.runtime.state.is_sleeping
+          ? 'active'
+          : 'sleeping'
+    return {
+      ok: true,
+      body: {
+        subject: spriteParticipantId(manifest.id),
+        sprite: { id: manifest.id, name: manifest.name, status },
+        active: { provider: snapshot.provider, model: snapshot.model },
+        configured: {
+          provider: manifest.provider,
+          model: manifest.model,
+          thinking_effort: manifest.thinking_effort,
+        },
+        inherits_model: !manifest.provider.trim() && !manifest.model.trim(),
+        inherits_thinking_effort: manifest.thinking_effort === null,
+        thinking_effort: snapshot.thinkingEffort,
+        host_active: { provider: host.provider, model: host.model },
+        host_thinking_effort: host.thinking_effort,
+        providers: runtime.brain.listProviders(),
       },
     }
   }
@@ -2048,9 +2090,42 @@ export function createAdminRouter(options: {
     }
   })
 
-  app.get('/model', (c) => c.json(buildModelResponse()))
+  app.get('/model', (c) => {
+    const rawSprite = c.req.query('sprite')?.trim() ?? ''
+    if (!rawSprite) return c.json(buildModelResponse())
+    const id = spriteIdParam(rawSprite)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+    const result = buildSpriteModelResponse(id)
+    if (result.ok) return c.json(result.body)
+    const status = result.body['code'] === 'api.admin.sprite_manager_unavailable' ? 503 : 404
+    return c.json(result.body, status)
+  })
 
   app.patch('/model', async (c) => {
+    const rawSprite = c.req.query('sprite')?.trim() ?? ''
+    if (rawSprite) {
+      const id = spriteIdParam(rawSprite)
+      if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+      if (!sprites) return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return c.json({ detail: 'Expected JSON object' }, 422)
+      }
+      const rawEffort = body['thinking_effort']
+      const thinkingEffort =
+        rawEffort === null || rawEffort === undefined || rawEffort === ''
+          ? null
+          : String(rawEffort).trim() || null
+      try {
+        sprites.updateModel(id, { thinkingEffort })
+        const result = buildSpriteModelResponse(id)
+        if (!result.ok) return c.json(result.body, 404)
+        audit(c, 'sprite.model.update', id, 'ok', `thinking_effort=${thinkingEffort ?? ''}`)
+        return c.json(result.body)
+      } catch (err) {
+        return c.json(spriteErrorBody(err), spriteErrorStatus(err))
+      }
+    }
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: 'Expected JSON object' }, 422)
@@ -2245,10 +2320,38 @@ export function createAdminRouter(options: {
   )
 
   app.post('/model/switch', async (c) => {
+    const rawSprite = c.req.query('sprite')?.trim() ?? ''
     const body = (await c.req.json().catch(() => null)) as {
       provider?: string
       model_id?: string
     } | null
+    if (rawSprite) {
+      const id = spriteIdParam(rawSprite)
+      if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+      if (!sprites) return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+      if (!body || typeof body !== 'object') {
+        return c.json({ detail: 'Expected JSON object' }, 422)
+      }
+      try {
+        const updated = sprites.updateModel(id, {
+          provider: typeof body.provider === 'string' ? body.provider : '',
+          model: typeof body.model_id === 'string' ? body.model_id : '',
+        })
+        const result = buildSpriteModelResponse(id)
+        if (!result.ok) return c.json(result.body, 404)
+        audit(c, 'sprite.model.switch', id, 'ok', `${updated.provider}/${updated.model}`)
+        return c.json({
+          ...result.body,
+          active_changed: updated.activeChanged,
+          status: 'switched',
+          provider: updated.provider,
+          model_id: updated.model,
+        })
+      } catch (err) {
+        audit(c, 'sprite.model.switch', id, 'failed', err instanceof Error ? err.message : '')
+        return c.json(spriteErrorBody(err), spriteErrorStatus(err))
+      }
+    }
     if (!body?.provider) return c.json({ detail: 'provider is required' }, 422)
     const prev = `${runtime.brain.currentProvider}/${runtime.brain.currentModel}`
     try {
@@ -3124,6 +3227,16 @@ export function createAdminRouter(options: {
           ? { systemPromptOverlay: String(body['system_prompt_overlay']) }
           : {}),
         ...(has('prompt_template') ? { promptTemplate: String(body['prompt_template']) } : {}),
+        ...(has('provider') ? { provider: adminText(body['provider']) } : {}),
+        ...(has('model') ? { model: adminText(body['model']) } : {}),
+        ...(body['thinking_effort'] !== undefined
+          ? {
+              thinkingEffort:
+                body['thinking_effort'] === null
+                  ? null
+                  : adminText(body['thinking_effort']) || null,
+            }
+          : {}),
       })
       audit(c, 'sprite.update', id)
       return c.json({ sprite: spriteListItem(updated) })

@@ -376,6 +376,70 @@ export function spriteBubbleStateDir(dataDir: string, spriteId: string): string 
   return path.join(spriteLogsDir(dataDir, spriteId), 'bubbles', 'state')
 }
 
+export const SPRITE_WEB_CHAT_PARTICIPANTS_FILENAME = 'web_chat_participants.json'
+/** Upper bound on remembered direct Web Chat participants, newest first. */
+export const SPRITE_WEB_CHAT_PARTICIPANTS_LIMIT = 200
+
+/** `<spriteDir>/web_chat_participants.json`: direct Web Chat, never an IM allow-list. */
+export function spriteWebChatParticipantsPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteDirectory(dataDir, spriteId), SPRITE_WEB_CHAT_PARTICIPANTS_FILENAME)
+}
+
+/**
+ * The participants that have talked directly with this sprite over Web Chat.
+ * This list is deliberately independent of `authorized_participants` and
+ * `bound_participants`: the local foreground channel needs no external IM
+ * authorization, and remembering who spoke keeps a reply path open after a
+ * restart.
+ */
+export function readSpriteWebChatParticipants(dataDir: string, spriteId: string): string[] {
+  const file = spriteWebChatParticipantsPath(dataDir, spriteId)
+  if (!existsSync(file)) return []
+  try {
+    const raw = readJsonFileSync<unknown>(file)
+    const value = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)['participants']
+        : null
+    if (!Array.isArray(value)) return []
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const item of value) {
+      if (typeof item !== 'string') continue
+      const participant = item.trim()
+      if (!participant || seen.has(participant)) continue
+      seen.add(participant)
+      out.push(participant)
+    }
+    return out
+  } catch {
+    // A corrupt list only loses reply permission; the next direct message repairs it.
+    return []
+  }
+}
+
+/** Records a direct Web Chat participant, keeping the most recent `limit` entries. */
+export function rememberSpriteWebChatParticipant(
+  dataDir: string,
+  spriteId: string,
+  participantId: string,
+  limit = SPRITE_WEB_CHAT_PARTICIPANTS_LIMIT,
+): string[] {
+  const participant = participantId.trim()
+  if (!participant) return readSpriteWebChatParticipants(dataDir, spriteId)
+  const bounded = Number.isFinite(limit)
+    ? Math.max(1, Math.trunc(limit))
+    : SPRITE_WEB_CHAT_PARTICIPANTS_LIMIT
+  const current = readSpriteWebChatParticipants(dataDir, spriteId).filter(
+    (item) => item !== participant,
+  )
+  current.push(participant)
+  const next = current.slice(-bounded)
+  atomicWriteJsonSync(spriteWebChatParticipantsPath(dataDir, spriteId), next)
+  return next
+}
+
 /** Bubble logs and isolated workspaces of the sprite. */
 export function spriteBubbleLogsDir(dataDir: string, spriteId: string): string {
   return path.join(spriteLogsDir(dataDir, spriteId), 'bubbles')
