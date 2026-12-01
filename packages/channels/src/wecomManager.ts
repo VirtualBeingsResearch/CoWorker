@@ -1,7 +1,13 @@
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import {
+  getLogger,
+  hasInboundContent,
+  tr,
+  type ConnectionSummary,
+  type IncomingAttachment,
+} from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   resolveAttachmentMeta,
@@ -68,6 +74,14 @@ const WECOM_UPLOAD_MAX_CHUNKS = 100
 const WECOM_MEDIA_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 /** WeCom refuses files smaller than this. */
 const WECOM_MIN_MEDIA_BYTES = 5
+
+/**
+ * Message types that carry something the Agent can read (Python registers one
+ * handler per type). Any other `msgtype` — the `event` of an event callback, a
+ * type this channel cannot read — has neither text nor attachments, so
+ * publishing it would hand the model an empty message.
+ */
+const INBOUND_MESSAGE_TYPES = new Set(['text', 'voice', 'image', 'file', 'video', 'mixed'])
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
 const VOICE_EXTS = new Set(['.amr'])
@@ -670,7 +684,13 @@ export class WeComWsConnection {
         }
         return
       }
-      await this.options.onMessageFrame?.(frame)
+      // Every other event (a user entering the chat, a template-card click, a
+      // rating of a reply) is a notification, not a message: WeCom sends it on
+      // the same socket, but it carries no text and no attachments. Passing it
+      // on would deliver an empty message to the Agent, so it is only noted.
+      log.debug(
+        `ignoring WeCom event instance=${this.instanceId}: ${String(event['eventtype'] ?? '') || 'unknown'}`,
+      )
       return
     }
 
@@ -1127,6 +1147,12 @@ export class WeComChannelManager implements ChannelAdapter {
     if (!body) return
     const msgtype = String(body['msgtype'] ?? '')
     if (!msgtype) return
+    if (!INBOUND_MESSAGE_TYPES.has(msgtype)) {
+      // Nothing in this frame is a message the Agent could read; publishing it
+      // would only leave it looking at an empty message.
+      log.debug(`ignoring WeCom callback instance=${inst.instanceId}: msgtype=${msgtype}`)
+      return
+    }
 
     const chattype = body['chattype'] === 'group' ? 'group' : 'single'
     const fromRec =
@@ -1174,6 +1200,14 @@ export class WeComChannelManager implements ChannelAdapter {
       Math.max(1, inst.uploadTimeoutSeconds) * 1000,
     )
     const content = withAttachmentNotices(frameContent(body), collected.failureNotices)
+    // A frame that says nothing and brings no attachment is not a message:
+    // delivering it would make the model answer an empty turn.
+    if (!hasInboundContent(content, collected.attachments)) {
+      log.debug(
+        `Dropped empty WeCom message instance=${inst.instanceId}: msgtype=${msgtype} msgid=${String(body['msgid'] ?? '')}`,
+      )
+      return
+    }
 
     try {
       await inboundHandler({

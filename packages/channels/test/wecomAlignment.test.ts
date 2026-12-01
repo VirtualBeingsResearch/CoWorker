@@ -283,6 +283,15 @@ function createHarness(
         body: { msgid: reqId, ...body },
       }),
     })
+  /** Deliver one event callback (`aibot_event_callback`) to the Bot. */
+  const event = (reqId: string, body: Record<string, unknown>) =>
+    emit('message', {
+      data: JSON.stringify({
+        cmd: 'aibot_event_callback',
+        headers: { req_id: reqId },
+        body: { msgid: reqId, ...body },
+      }),
+    })
   const settle = () => new Promise((r) => setTimeout(r, 25))
   const frames = (cmd: string) => sentFrames.filter((f) => f.cmd === cmd)
   const markdownNotices = () =>
@@ -293,10 +302,87 @@ function createHarness(
     ac.abort()
     await manager.stop()
   }
-  return { manager, inbound, controls, start, receive, settle, frames, markdownNotices, stop, dir }
+  return {
+    manager,
+    inbound,
+    controls,
+    start,
+    receive,
+    event,
+    settle,
+    frames,
+    markdownNotices,
+    stop,
+    dir,
+  }
 }
 
 describe('WeCom channel alignment', () => {
+  it('does not turn a WeCom event callback into an empty message', async () => {
+    const { manager, start, receive, event, settle, inbound, frames, stop } = createHarness()
+    await start()
+    await settle()
+
+    // WeCom pushes events over the same socket as messages: entering the chat,
+    // clicking a template card, or rating a reply all arrive as
+    // `aibot_event_callback` with `msgtype: "event"` and no message content.
+    event('req-enter', {
+      chattype: 'single',
+      from: { userid: 'alice' },
+      msgtype: 'event',
+      event: { eventtype: 'enter_chat' },
+    })
+    event('req-feedback', {
+      chattype: 'single',
+      from: { userid: 'alice' },
+      msgtype: 'event',
+      event: { eventtype: 'feedback_event' },
+    })
+    await settle()
+    expect(inbound).toEqual([])
+
+    // An event is not an unanswered message either: a reply goes out on its own
+    // request id instead of streaming onto the event's.
+    await manager.send({ participant_id: 'wecom:corp:single:alice', content: 'hello' })
+    expect(frames('aibot_respond_msg')).toHaveLength(0)
+    expect(frames('aibot_send_msg')).toHaveLength(1)
+
+    // The user's next real message still arrives.
+    receive('req-text', {
+      chattype: 'single',
+      from: { userid: 'alice' },
+      msgtype: 'text',
+      text: { content: 'hi' },
+    })
+    await settle()
+    expect(inbound.map((msg) => msg.content)).toEqual(['hi'])
+    await stop()
+  })
+
+  it('drops a message callback that says nothing to the agent', async () => {
+    const { start, receive, settle, inbound, stop } = createHarness()
+    await start()
+    await settle()
+
+    // A message type the Agent has no reading for, and a text message with no
+    // text: neither may reach the model as an empty message.
+    receive('req-link', {
+      chattype: 'single',
+      from: { userid: 'alice' },
+      msgtype: 'link',
+      link: { url: 'https://wecom.invalid/doc' },
+    })
+    receive('req-blank', {
+      chattype: 'single',
+      from: { userid: 'alice' },
+      msgtype: 'text',
+      text: { content: '   ' },
+    })
+    await settle()
+    expect(inbound).toEqual([])
+    await stop()
+  })
+
   it('adds the quote line to the text and downloads attachments of the quoted message', async () => {
     const pdf = Buffer.from('%PDF-1.4 quoted')
     const { start, receive, settle, inbound, stop } = createHarness({

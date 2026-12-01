@@ -27,6 +27,7 @@ import {
   type AlarmStore,
   type BubbleManager,
   getLogger,
+  hasInboundContent,
   Identity,
   type IncomingAttachment,
   InteractionLogStore,
@@ -624,22 +625,31 @@ export function createApp(options: ServerAppOptions): Hono {
     }
 
     const inboundChannel = isDesktop ? 'coworker_desktop' : 'rest'
+    // A message that carries neither text nor an attachment is not a message.
+    // The caller is acknowledged as usual, so an integration that posts an
+    // empty body keeps working, but nothing reaches the model as an empty turn.
+    const deliverable = hasInboundContent(effectiveContent, savedAttachments)
     trafficStore?.record({
       direction: 'inbound',
       channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
       participant_id: message.sender_id,
       status: 'received',
       source: inboundChannel,
+      ...(deliverable ? {} : { reason: 'empty' }),
     })
 
-    runtime.enqueue({
-      sender_id: message.sender_id,
-      content: effectiveContent,
-      conversation_id: message.conversation_id ?? null,
-      source: inboundChannel,
-      ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
-      raw: rawBody as Record<string, unknown>,
-    })
+    if (deliverable) {
+      runtime.enqueue({
+        sender_id: message.sender_id,
+        content: effectiveContent,
+        conversation_id: message.conversation_id ?? null,
+        source: inboundChannel,
+        ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+        raw: rawBody as Record<string, unknown>,
+      })
+    } else {
+      log.debug(`Dropped empty inbound message from ${message.sender_id} via ${inboundChannel}`)
+    }
 
     if (message.message_id) {
       return c.json({

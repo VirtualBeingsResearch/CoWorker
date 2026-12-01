@@ -19,6 +19,7 @@ import {
   sniffMediaFromBuffer,
   UploadTracker,
   type ChannelAdapter,
+  type InboundChannelMessage,
 } from '../src/index.js'
 
 const tempDirs: string[] = []
@@ -146,6 +147,56 @@ describe('@coworker/channels edge cases', () => {
     expect(lines.at(-1)).toContain(
       '| ERROR    | [channels.registry] Channel runtime exited with error: boot failed',
     )
+  })
+
+  it('drops an inbound message that carries neither text nor an attachment', async () => {
+    let deliver: ((msg: InboundChannelMessage) => Promise<void>) | null = null
+    const probe: ChannelAdapter = {
+      name: 'probe',
+      participantPrefix: 'probe:',
+      async start(onInbound) {
+        deliver = async (msg) => onInbound(msg)
+      },
+      async stop() {},
+      async send() {},
+      status: () => ({ name: 'probe', running: false }),
+    }
+    const traffic = new ChannelTrafficStore()
+    const registry = new ChannelRegistry(new ChannelAccessPolicy(), traffic)
+    registry.register(probe)
+    const delivered: InboundChannelMessage[] = []
+    const lines = captureLogs()
+    await registry.startAll(async (msg) => {
+      delivered.push(msg)
+    })
+
+    const inbound = (content: string, attachments?: InboundChannelMessage['attachments']) =>
+      deliver!({
+        channel: 'probe',
+        participant_id: 'probe:alice',
+        conversation_id: null,
+        content,
+        ...(attachments ? { attachments } : {}),
+      })
+
+    await inbound('')
+    await inbound('   ')
+    expect(delivered).toEqual([])
+    // It was received, there is simply nothing in it: the traffic says which.
+    expect(traffic.recent(5, { status: 'received' }).map((entry) => entry.reason)).toEqual([
+      'empty',
+      'empty',
+    ])
+    expect(lines.at(-1)).toContain(
+      `${'DEBUG'.padEnd(8)} | [channels.registry] Dropped empty inbound message from probe:alice via probe`,
+    )
+
+    // Either kind of payload still reaches the agent, an attachment alone too.
+    await inbound('hi')
+    await inbound('', [{ filename: 'a.png', media_type: 'image/png', saved_path: '/tmp/a.png' }])
+    expect(delivered.map((msg) => msg.content)).toEqual(['hi', ''])
+    expect(delivered[1]?.attachments).toHaveLength(1)
+    await registry.stopAll()
   })
 
   it('sanitizes attachment filenames, sniffs magic headers, and guards outbound upload paths/errors', async () => {
