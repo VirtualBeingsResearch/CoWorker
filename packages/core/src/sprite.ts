@@ -631,3 +631,63 @@ export function spriteNameProblem(
   }
   return null
 }
+
+/** A conversation of an external participant, as a transfer or a message names it. */
+export interface SpriteConversationRef {
+  participant_id: string
+  conversation_id?: string | null
+}
+
+/** Whether `binding` covers a conversation; a whole-participant binding covers every one. */
+function bindingCoversConversation(
+  binding: SpriteConversationRef,
+  conversationId: string | null | undefined,
+): boolean {
+  if (binding.conversation_id === null || binding.conversation_id === undefined) return true
+  return binding.conversation_id === (conversationId ?? null)
+}
+
+/**
+ * The binding of `manifest` that covers a message: the one for exactly this
+ * conversation first, then the one for every conversation of the participant.
+ */
+export function findSpriteBinding(
+  manifest: Pick<SpriteManifest, 'bound_participants'>,
+  participantId: string,
+  conversationId?: string | null,
+): SpriteParticipantBinding | null {
+  const exact = manifest.bound_participants.find(
+    (binding) =>
+      binding.participant_id === participantId &&
+      binding.conversation_id !== null &&
+      binding.conversation_id === (conversationId ?? null),
+  )
+  if (exact) return exact
+  return (
+    manifest.bound_participants.find(
+      (binding) => binding.participant_id === participantId && binding.conversation_id === null,
+    ) ?? null
+  )
+}
+
+/** Whether the binding `outer` already covers every message `inner` would cover. */
+export function bindingCovers(outer: SpriteConversationRef, inner: SpriteConversationRef): boolean {
+  return (
+    outer.participant_id === inner.participant_id &&
+    bindingCoversConversation(outer, inner.conversation_id)
+  )
+}
+
+/** Whether a message could match both bindings, so one conversation would reach two owners. */
+export function bindingsOverlap(a: SpriteConversationRef, b: SpriteConversationRef): boolean {
+  if (a.participant_id !== b.participant_id) return false
+  const left = a.conversation_id ?? null
+  const right = b.conversation_id ?? null
+  return left === null || right === null || left === right
+}
+
+/** `wecom:single:alice`, or `wecom:single:alice / conv-1` for one conversation. */
+export function describeSpriteConversation(ref: SpriteConversationRef): string {
+  const conversation = typeof ref.conversation_id === 'string' ? ref.conversation_id.trim() : ''
+  return conversation ? `${ref.participant_id} / ${conversation}` : ref.participant_id
+}

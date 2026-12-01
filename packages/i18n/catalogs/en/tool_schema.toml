@@ -138,7 +138,7 @@ offset = "Zero-based event index to start from; defaults to 0."
 limit = "Maximum events in this page; defaults to 20 and is capped at 100."
 
 [tool_schema.parameter.sprite]
-action = "list lists sprites; create makes a new one; promote turns a bubble into a sprite that inherits its context; update changes the name, its meaning, the role, and the prompt texts; archive stops it; unarchive wakes it; authorize grants or revokes direct external communication."
+action = "list lists sprites; create makes a new one; promote turns a bubble into a sprite that inherits its context; update changes the name, its meaning, the role, and the prompt texts; archive stops it; unarchive wakes it; authorize grants or revokes direct external communication; transfer hands a participant's conversation to a sprite; release takes it back."
 sprite_id = "Sprite ID; with list, show only this one."
 bubble_id = "promote: ID of the bubble to promote."
 name = "The name of a new living being. Give it the care a name for a real lifeform deserves: weigh the words against its role and temperament, never reuse an existing sprite's name or your own, and avoid generic labels such as \"assistant\"."
@@ -146,7 +146,9 @@ name_meaning = "What the name means or where it comes from; told to the sprite a
 role = "One-sentence responsibility."
 system_prompt_overlay = "Sprite-specific positioning, working style, and boundaries; placed at the very start of its system prompt."
 prompt_template = "Optional: the sprite's own system prompt template: one variable per line, written as a double-brace placeholder such as OVERLAY, chosen from OVERLAY, IDENTITY, PARTNERSHIP, GUIDELINES, AUTHORIZATION, THINKING, ENVIRONMENT, LANGUAGE_POLICY, SKILLS, PALACES; IDENTITY, GUIDELINES, and LANGUAGE_POLICY are required. Empty uses the default layout."
-participant_id = "authorize: external participant_id; supports * wildcards such as wecom:group:*."
+participant_id = "authorize / transfer / release: external participant_id; authorize supports * wildcards such as wecom:group:*."
+conversation_id = "transfer / release: only this one conversation of the participant; omit for every conversation of the participant."
+handover_note = "transfer, optional: what the participant is asking and the background, told to the sprite at once so it starts on it."
 permission = "authorize: grant adds to the allow-list, revoke removes from it."
 authorized_participants = "create: external participant_ids the sprite may talk to directly; supports * wildcards."
 provider = "Default provider for the sprite; inherits the main line when empty."
@@ -154,7 +156,7 @@ model = "Default model for the sprite; inherits the main line when empty."
 thinking_effort = "Default thinking effort for the sprite (none/auto/minimal/low/medium/high/xhigh/max)."
 palaces = "Memory palaces the sprite claims; merged with the bubble's palaces on promote."
 workspace_path = "Working directory for the sprite; on promote, used when the bubble's isolated workspace is not inherited."
-transfer_participant = "promote: whether to add the bubble's participant_id to the sprite allow-list; defaults to false."
+transfer_participant = "promote: hand the participant conversation the bubble was handling over to the sprite for real, so the participant's messages reach the sprite from now on; defaults to false."
 transfer_workspace = "promote: whether to inherit the bubble's isolated workspace path; defaults to true."
 
 [tool_schema.parameter.bubble_cancel]

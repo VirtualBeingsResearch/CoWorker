@@ -734,6 +734,17 @@ name_taken = "There is already a sprite named \"{{name}}\". A new living being s
 name_is_host = "\"{{name}}\" is the main line's own name; a sprite cannot share its host's name. Choose another."
 name_reserved = "\"{{name}}\" is an address or a reserved word and cannot be a sprite's name; choose a real name."
 prompt_template_invalid = "The sprite prompt template is invalid ({{code}}{{variable}}). Each variable must stand alone on its own line and appear once, and IDENTITY, GUIDELINES, and LANGUAGE_POLICY are required; leave it empty for the default layout."
+transfer_participant_required = "transfer and release need a participant_id."
+transfer_forbidden_address = "{{participant}} cannot be handed to a sprite: host control channels and internal addresses are not external conversations."
+transfer_archived = "Sprite {{sprite}} is archived and cannot take over a conversation; wake it first."
+transfer_bubble_owns = "The conversation with {{participant}} is being handled by bubble {{bubble}}. Let it finish, or cancel it, before handing the conversation to a sprite."
+transfer_other_sprite = "The conversation with {{participant}} already belongs to sprite {{name}} ({{sprite}}). Release it first, or work with that sprite directly."
+
+[sprite.handoff]
+start = "{{host}} has handed this conversation to {{name}}, who answers directly from now on."
+end = "{{name}} is done with this conversation; {{host}} handles it again."
+progress_thinking = "Handed to {{name}}; {{name}} is thinking…"
+note = "[conversation handed over] {{host}} handed you the conversation with {{participant}}. What the participant is asking: {{note}}"
 
 [sprite.messaging]
 not_found = "Sprite not found: {{sprite}}"

@@ -10,7 +10,12 @@ import type {
   SpriteUpdatePatch,
 } from '../spriteManager.js'
 import { cleanupIncompleteToolCalls } from '../shortTerm.js'
+import { BUBBLE_IDENTITY_PIN_ID } from '../bubbleLoop.js'
 import type { Tool } from './registry.js'
+import { describeSpriteConversation } from '../sprite.js'
+import { getLogger } from '../logger.js'
+
+const log = getLogger('core.spriteTools')
 
 /** The one tool the main line uses for everything about sprites. */
 export const SPRITE_TOOL_NAME = 'sprite'
@@ -26,6 +31,8 @@ export type SpriteToolManager = Pick<
   | 'unarchive'
   | 'update'
   | 'updateAuthorizedParticipants'
+  | 'transferParticipant'
+  | 'releaseParticipant'
 >
 
 export interface SpriteToolsOptions {
@@ -131,7 +138,12 @@ export function buildPromotionSeed(bubble: Bubble): WireMessage[] {
         : bubble.forked_context
   // A running bubble may have been captured between an assistant tool call and
   // its result; drop that dangling tail before seeding the sprite's memory.
-  const seed = cleanupIncompleteToolCalls(source).messages.map((message) => ({ ...message }))
+  // The bubble's own identity ("[BUBBLE MODE] ... max N cycles") goes too,
+  // whether the original system message or a copy a compression re-injected:
+  // the sprite is no bubble, and gets its own identity.
+  const seed = cleanupIncompleteToolCalls(source)
+    .messages.filter((message) => message.pin_id !== BUBBLE_IDENTITY_PIN_ID)
+    .map((message) => ({ ...message }))
   const summaries: string[] = []
   if (bubble.result.trim()) summaries.push(bubble.result.trim())
   for (const partial of bubble.partial_results) {
@@ -266,6 +278,26 @@ export async function promoteBubbleToSprite(
     }
     throw err
   }
+  if (transferParticipant.length > 0) {
+    // A real handover: the participant's next message reaches the sprite, not
+    // the main line. The participant was talking to the bubble, so it is told
+    // who answers now rather than that the work ended.
+    try {
+      await options.manager.transferParticipant(
+        handle.manifest.id,
+        { participant_id: transferParticipant[0]!, conversation_id: bubble.conversation_id },
+        { announce: true },
+      )
+      bubble.participant_transferred = true
+    } catch (err) {
+      // The promotion stands; only the handover of the conversation failed,
+      // so the main line keeps answering the participant as before.
+      log.warn(
+        `handing ${transferParticipant[0]} over from bubble ${bubble.id} to its sprite failed:`,
+        err,
+      )
+    }
+  }
   return { bubble, handle }
 }
 
@@ -356,7 +388,7 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
     })
   }
 
-  const archiveSprite = (args: Record<string, unknown>): Promise<string> | string => {
+  const archiveSprite = async (args: Record<string, unknown>): Promise<string> => {
     const spriteId = text(args['sprite_id'])
     if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
     const manifest = manager.getManifest(spriteId)
@@ -364,12 +396,59 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
     if (manifest.status === 'archived') {
       return tr('tool_result.sprite.archive_already', { sprite: spriteParticipantId(spriteId) })
     }
-    return manager.archive(spriteId).then((archived) =>
-      tr('tool_result.sprite.archive_success', {
-        name: archived.name,
-        sprite: spriteParticipantId(archived.id),
-      }),
+    // Conversations the sprite had taken over return to the main line.
+    const released = manifest.bound_participants.map((binding) =>
+      describeSpriteConversation(binding),
     )
+    const archived = await manager.archive(spriteId)
+    const message = tr('tool_result.sprite.archive_success', {
+      name: archived.name,
+      sprite: spriteParticipantId(archived.id),
+    })
+    if (released.length === 0) return message
+    return `${message}\n${tr('tool_result.sprite.archive_released', {
+      participants: released.join(', '),
+    })}`
+  }
+
+  const transferConversation = async (args: Record<string, unknown>): Promise<string> => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const participant = text(args['participant_id'])
+    if (!participant) throw new Error(tr('tool_result.sprite.participant_required'))
+    const conversation = text(args['conversation_id']) || null
+    const updated = await manager.transferParticipant(
+      spriteId,
+      { participant_id: participant, conversation_id: conversation },
+      { handoverNote: text(args['handover_note']) },
+    )
+    return tr('tool_result.sprite.transfer_success', {
+      name: updated.name,
+      sprite: spriteParticipantId(updated.id),
+      conversation: describeSpriteConversation({
+        participant_id: participant,
+        conversation_id: conversation,
+      }),
+    })
+  }
+
+  const releaseConversation = async (args: Record<string, unknown>): Promise<string> => {
+    const spriteId = text(args['sprite_id'])
+    if (!spriteId) throw new Error(tr('tool_result.sprite.sprite_id_required'))
+    const participant = text(args['participant_id'])
+    if (!participant) throw new Error(tr('tool_result.sprite.participant_required'))
+    const updated = await manager.releaseParticipant(spriteId, {
+      participant_id: participant,
+      conversation_id: text(args['conversation_id']) || null,
+    })
+    return tr('tool_result.sprite.release_success', {
+      name: updated.name,
+      sprite: spriteParticipantId(updated.id),
+      conversation: describeSpriteConversation({
+        participant_id: participant,
+        conversation_id: text(args['conversation_id']) || null,
+      }),
+    })
   }
 
   const unarchiveSprite = (args: Record<string, unknown>): string => {
@@ -454,9 +533,19 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
         properties: {
           action: {
             type: 'string',
-            enum: ['list', 'create', 'promote', 'update', 'archive', 'unarchive', 'authorize'],
+            enum: [
+              'list',
+              'create',
+              'promote',
+              'update',
+              'archive',
+              'unarchive',
+              'authorize',
+              'transfer',
+              'release',
+            ],
             description:
-              'list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限。',
+              'list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限；transfer 把某个参与者的会话交给精灵直接处理；release 把会话收回主线。',
           },
           sprite_id: { type: 'string', description: '精灵 ID；list 时可只看这一个。' },
           bubble_id: { type: 'string', description: 'promote：要升格的泡泡 ID。' },
@@ -481,7 +570,18 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
           },
           participant_id: {
             type: 'string',
-            description: 'authorize：外部 participant_id；支持 * 通配，如 wecom:group:*。',
+            description:
+              'authorize / transfer / release：外部 participant_id；authorize 支持 * 通配。',
+          },
+          conversation_id: {
+            type: 'string',
+            description:
+              'transfer / release：只交接该参与者下的这一个会话；省略表示该参与者的全部会话。',
+          },
+          handover_note: {
+            type: 'string',
+            description:
+              'transfer 可选：对方当前的问题与来龙去脉，会立刻转告精灵并唤醒它开始处理。',
           },
           permission: {
             type: 'string',
@@ -508,7 +608,7 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
           transfer_participant: {
             type: 'boolean',
             description:
-              'promote：是否把原泡泡绑定的 participant_id 写入精灵对外白名单，默认 false。',
+              'promote：把原泡泡正在处理的参与者会话真正交给精灵，之后对方的消息直接到达精灵；默认 false。',
           },
           transfer_workspace: {
             type: 'boolean',
@@ -531,6 +631,10 @@ export function createSpriteTools(options: SpriteToolsOptions): Tool[] {
           return updateSprite(args)
         case 'archive':
           return archiveSprite(args)
+        case 'transfer':
+          return transferConversation(args)
+        case 'release':
+          return releaseConversation(args)
         case 'unarchive':
           return unarchiveSprite(args)
         case 'authorize':

@@ -3,9 +3,10 @@ import { tr } from '@coworker/i18n'
 import type { AgentRuntime } from './agent.js'
 import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
-import type { InboxWatcher } from './inboxWatcher.js'
+import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
 import {
   appendSpriteDirectChat,
+  findSpriteBinding,
   isValidSpriteId,
   type SpriteDirectChatAttachment,
   type SpriteManifest,
@@ -55,8 +56,9 @@ export function bubbleParticipantId(bubbleId: string): string {
  */
 export function parseBubbleParticipantId(raw: string): string | null {
   const text = typeof raw === 'string' ? raw.trim() : ''
-  if (text.startsWith(BUBBLE_PARTICIPANT_PREFIX))
+  if (text.startsWith(BUBBLE_PARTICIPANT_PREFIX)) {
     return text.slice(BUBBLE_PARTICIPANT_PREFIX.length) || null
+  }
   return BARE_BUBBLE_ID_PATTERN.test(text) ? text : null
 }
 
@@ -152,6 +154,62 @@ export interface SpriteMessagingHost {
   mainInbox: InboxWatcher
   /** The host channel bus used for an authorized external send. */
   external: SpriteExternalDispatcher
+  /**
+   * Rewords a live "thinking" placeholder of a participant without ending it
+   * (`null` returns to the ordinary one); `true` when one was reworded. Used
+   * when a conversation is handed to a sprite while the person is waiting.
+   */
+  setProgressHandler?(participantId: string, text: string | null): Promise<boolean>
+}
+
+/**
+ * Where a handed-over conversation is delivered. The main line's inbox runs
+ * this before its bubble router, so a sprite's conversation never falls
+ * through to a bubble or to the main line.
+ */
+export interface SpriteInboundRouter {
+  /** The sprite that owns the conversation of this message, or `null`. */
+  routeInbound(event: {
+    participant_id: string
+    conversation_id?: string | null
+  }): { runtime: AgentRuntime } | null
+}
+
+/** Sources that never carry an external participant's message. */
+const SPRITE_ROUTER_SKIP_SOURCES = new Set([
+  'alarm',
+  'bubble',
+  'sprite',
+  'code_job',
+  'compress_memory',
+  'system',
+  'task_reminder',
+  'web_async',
+  'channel_upload',
+])
+
+/**
+ * Main-line inbox interceptor for conversations handed to sprites. The
+ * message keeps its channel `source`, so the sprite reads the same
+ * "[from WeCom][wecom:single:...] message:" header the main line would.
+ */
+export function createSpriteInboundRouter(
+  getRouter: () => SpriteInboundRouter | null,
+): InboundInterceptor {
+  return (event: IncomingEvent): boolean => {
+    if (SPRITE_ROUTER_SKIP_SOURCES.has(event.source) || !event.participant_id) return false
+    const target = getRouter()?.routeInbound(event)
+    if (!target) return false
+    target.runtime.enqueue({
+      sender_id: event.participant_id,
+      content: event.content,
+      conversation_id: event.conversation_id ?? null,
+      source: event.source,
+      attachments: event.attachments,
+      raw: event.raw,
+    })
+    return true
+  }
 }
 
 function getSpriteOrThrow(
@@ -323,10 +381,22 @@ export function deliverSpriteToPeer(
 }
 
 /**
+ * Whether the sprite may message this participant: the allow-list, or a
+ * conversation the main line handed to it.
+ */
+export function spriteMayMessage(manifest: SpriteManifest, participantId: string): boolean {
+  return (
+    isParticipantAuthorized(manifest.authorized_participants, participantId) ||
+    findSpriteBinding(manifest, participantId) !== null
+  )
+}
+
+/**
  * Sprite -> external participant. The host control namespace is permanently
- * closed; every other address requires an explicit allow-list entry. An
- * authorized message is always signed so a sprite never impersonates the main
- * line, and channels that support `extra` receive structured sprite metadata.
+ * closed; every other address needs the allow-list or a handed-over
+ * conversation. An authorized message is always signed so a sprite never
+ * impersonates the main line, and channels that support `extra` receive
+ * structured sprite metadata.
  */
 export async function deliverSpriteToExternal(
   manifest: SpriteManifest,
@@ -337,7 +407,7 @@ export async function deliverSpriteToExternal(
   if (isHostControlParticipant(participant)) {
     throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
   }
-  if (!isParticipantAuthorized(manifest.authorized_participants, participant)) {
+  if (!spriteMayMessage(manifest, participant)) {
     throw new Error(
       tr('sprite.messaging.external_not_authorized', {
         participant,

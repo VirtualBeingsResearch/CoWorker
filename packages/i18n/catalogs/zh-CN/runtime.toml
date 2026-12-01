@@ -731,9 +731,20 @@ name_taken = "已经有一个叫「{{name}}」的精灵了。给新的生命体�
 name_is_host = "「{{name}}」是主线自己的名字，精灵不能与宿主同名，请另取一个。"
 name_reserved = "「{{name}}」是一个地址或保留字，不能作为精灵的名字，请取一个真正的名字。"
 prompt_template_invalid = "精灵提示词模板无效（{{code}}{{variable}}）。变量必须单独占一行、只出现一次，且必须包含 IDENTITY、GUIDELINES、LANGUAGE_POLICY；留空使用默认布局。"
+transfer_participant_required = "transfer / release 需要提供 participant_id。"
+transfer_forbidden_address = "{{participant}} 不能交给精灵：宿主控制通道和内部地址都不是可交接的外部会话。"
+transfer_archived = "精灵 {{sprite}} 已归档，不能接手会话；请先唤醒它。"
+transfer_bubble_owns = "{{participant}} 的这段会话正由泡泡 {{bubble}} 处理。等它结束，或先取消它，再把会话交给精灵。"
+transfer_other_sprite = "{{participant}} 的这段会话已经交给精灵 {{name}}（{{sprite}}）。先用 release 收回，或直接与那位精灵协作。"
 provider_unknown = "精灵配置的 provider 未注册：{{provider}}"
 tool_forbidden = "精灵不能使用宿主级工具 {{name}}；该操作只能由主线或人类照看者执行。"
 role_required = "创建精灵需要提供非空职责说明。"
+
+[sprite.handoff]
+start = "{{host}} 已把这段对话交给 {{name}} 来处理，之后由 {{name}} 直接回复。"
+end = "{{name}} 已处理完这段对话，后续消息由 {{host}} 继续。"
+progress_thinking = "已转交给 {{name}}，{{name}} 正在思考…"
+note = "[会话转交] {{host}} 把 {{participant}} 的这段对话交给你处理。对方当前的来龙去脉：{{note}}"
 
 [sprite.messaging]
 not_found = "精灵不存在：{{sprite}}"

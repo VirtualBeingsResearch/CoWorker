@@ -13,6 +13,7 @@ import type { PersonStore } from './persona.js'
 import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
 import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
 import { createBubbleMessageRouter, type Bubble } from './bubble.js'
+import type { InboundInterceptor } from './inboxWatcher.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
@@ -145,6 +146,8 @@ export class AgentRuntime {
   readonly usageStats: UsageStatsStore | null
   readonly bubbles: BubbleManager | null
   private _subconscious: SubconsciousScheduler | null
+  /** Claims the messages of conversations handed to sprites; see `setSpriteInboundRouter`. */
+  private spriteInboundRouter: InboundInterceptor | null = null
   readonly interactionLog: InteractionLogger | null
   readonly concurrencyHints: ConcurrencyHintTracker
   readonly contextBudget: ContextBudgetMonitor | null
@@ -306,6 +309,9 @@ export class AgentRuntime {
       }
     }
     this.restoredSnapshotModel = restoredSnapshotModel
+    // A conversation handed to a sprite is claimed before any bubble sees it,
+    // so the sprite router always runs first.
+    this.inboxWatcher.addInterceptor((event) => this.spriteInboundRouter?.(event) ?? false)
     if (this.bubbles?.store) {
       this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
     }
@@ -567,6 +573,15 @@ export class AgentRuntime {
 
   setSubconscious(scheduler: SubconsciousScheduler | null): void {
     this._subconscious = scheduler
+  }
+
+  /**
+   * Routes inbound messages of conversations handed to sprites to their
+   * sprite. Installed ahead of the bubble router; `null` hands everything
+   * to the main line again.
+   */
+  setSpriteInboundRouter(router: InboundInterceptor | null): void {
+    this.spriteInboundRouter = router
   }
 
   refreshSystemPrompt(): void {

@@ -547,4 +547,73 @@ describe('admin sprite API', () => {
     expect(afterReset.custom).toBe(false)
     expect(afterReset.rendered.startsWith('Cite measurements.')).toBe(true)
   })
+
+  it('hands a conversation to a sprite and takes it back, with stable refusal codes', async () => {
+    const { get, post, sprites } = await boot()
+    await post('/api/admin/sprites', {
+      name: 'Reef Watcher',
+      role: 'Tracks reef conditions',
+      sprite_id: 'spr_reef',
+    })
+    await post('/api/admin/sprites', {
+      name: 'Lantern Keeper',
+      role: 'Keeps the light',
+      sprite_id: 'spr_lantern',
+    })
+    const manifest = () => sprites.getManifest('spr_reef')!
+    const bob = { participant_id: 'wecom:single:bob', conversation_id: 'bob-1' }
+
+    const missingParticipant = await post('/api/admin/sprites/spr_reef/transfer', {
+      conversation_id: 'bob-1',
+    })
+    expect(missingParticipant.status).toBe(400)
+    const control = await post('/api/admin/sprites/spr_reef/transfer', {
+      participant_id: 'openai:control',
+    })
+    expect(control.status).toBe(400)
+    expect(await control.json()).toMatchObject({ code: 'sprite.transfer_forbidden_address' })
+    const unknown = await post('/api/admin/sprites/spr_missing/transfer', bob)
+    expect(unknown.status).toBe(404)
+
+    const transferred = await post('/api/admin/sprites/spr_reef/transfer', {
+      ...bob,
+      handover_note: 'Bob asks about the bleaching.',
+    })
+    expect(transferred.status).toBe(200)
+    const transferredManifest = (
+      (await transferred.json()) as { sprite: { manifest: { bound_participants: unknown[] } } }
+    ).sprite.manifest
+    expect(transferredManifest.bound_participants).toEqual([
+      expect.objectContaining({ participant_id: bob.participant_id, conversation_id: 'bob-1' }),
+    ])
+    expect(manifest().bound_participants).toHaveLength(1)
+    // The handover note reached the sprite.
+    expect(
+      sprites
+        .get('spr_reef')!
+        .runtime.inboxWatcher.getPending()
+        .map((event) => event.content)[0],
+    ).toContain('Bob asks about the bleaching.')
+
+    // The detail view shows the conversation, so the caretaker can take it back.
+    const detail = (await (await get('/api/admin/sprites/spr_reef')).json()) as {
+      sprite: { manifest: { bound_participants: unknown[] } }
+    }
+    expect(detail.sprite.manifest.bound_participants).toHaveLength(1)
+
+    // Another sprite cannot take the same conversation.
+    const clash = await post('/api/admin/sprites/spr_lantern/transfer', bob)
+    expect(clash.status).toBe(409)
+    expect(await clash.json()).toMatchObject({
+      code: 'sprite.transfer_other_sprite',
+      params: expect.objectContaining({ name: 'Reef Watcher', sprite: 'sprite:spr_reef' }),
+    })
+
+    const released = await post('/api/admin/sprites/spr_reef/release', bob)
+    expect(released.status).toBe(200)
+    expect(manifest().bound_participants).toEqual([])
+    // Taking back what was never handed over changes nothing and succeeds.
+    const again = await post('/api/admin/sprites/spr_reef/release', bob)
+    expect(again.status).toBe(200)
+  })
 })

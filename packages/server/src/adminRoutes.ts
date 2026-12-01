@@ -2960,6 +2960,94 @@ export function createAdminRouter(options: {
     }
   })
 
+  /** A conversation the caretaker hands to a sprite, or takes back from one. */
+  const spriteConversationRequest = async (
+    c: { req: { param: (name: string) => string | undefined; json: () => Promise<unknown> } },
+    respond: (body: Record<string, unknown>, status: 400) => Response,
+  ): Promise<
+    | {
+        id: string
+        participant: string
+        conversation: string | null
+        note: string
+      }
+    | Response
+  > => {
+    const id = spriteIdParam(c.req.param('sprite_id') ?? '')
+    if (!id) {
+      return respond({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    }
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return respond({ detail: tr('api.admin.expected_json_object') }, 400)
+    }
+    return {
+      id,
+      participant: adminText(body['participant_id']),
+      conversation: adminText(body['conversation_id']) || null,
+      note: adminText(body['handover_note']),
+    }
+  }
+
+  const spriteConversationErrorStatus = (err: unknown, id: string): 400 | 404 | 409 => {
+    if (err instanceof Error && err.message === tr('sprite.not_found', { id })) return 404
+    if (err instanceof SpriteError) {
+      if (
+        err.code === 'sprite.transfer_bubble_owns' ||
+        err.code === 'sprite.transfer_other_sprite' ||
+        err.code === 'sprite.transfer_archived'
+      ) {
+        return 409
+      }
+    }
+    return 400
+  }
+
+  app.post('/sprites/:sprite_id/transfer', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const request = await spriteConversationRequest(c, (body, status) => c.json(body, status))
+    if (!(request instanceof Object) || 'status' in request) return request as Response
+    const { id, participant, conversation, note } = request
+    if (!participant) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    try {
+      const updated = await sprites.transferParticipant(
+        id,
+        { participant_id: participant, conversation_id: conversation },
+        { handoverNote: note },
+      )
+      audit(c, 'sprite.transfer', id, 'ok', participant)
+      return c.json({ sprite: spriteListItem(updated) })
+    } catch (err) {
+      return c.json(spriteErrorBody(err), spriteConversationErrorStatus(err, id))
+    }
+  })
+
+  app.post('/sprites/:sprite_id/release', async (c) => {
+    if (!sprites) {
+      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+    }
+    const request = await spriteConversationRequest(c, (body, status) => c.json(body, status))
+    if (!(request instanceof Object) || 'status' in request) return request as Response
+    const { id, participant, conversation } = request
+    if (!participant) {
+      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+    }
+    try {
+      const updated = await sprites.releaseParticipant(id, {
+        participant_id: participant,
+        conversation_id: conversation,
+      })
+      audit(c, 'sprite.release', id, 'ok', participant)
+      return c.json({ sprite: spriteListItem(updated) })
+    } catch (err) {
+      return c.json(spriteErrorBody(err), spriteConversationErrorStatus(err, id))
+    }
+  })
+
   app.post('/sprites/:sprite_id/archive', async (c) => {
     if (!sprites) {
       return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)

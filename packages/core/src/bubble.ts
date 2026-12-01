@@ -886,6 +886,12 @@ export class Bubble {
   avg_cycle_ms: number | null = null
   /** Wall-clock reminders (0-2) already sent against the current budget window. */
   wall_clock_reminders = 0
+  /**
+   * Set when a promotion handed the bound participant's conversation over to
+   * the new sprite: the participant is told who answers now, not that the
+   * bubble's work ended.
+   */
+  participant_transferred = false
   /** Set by the loop while it runs, so `bubble_control` can adjust live budgets. */
   loop_control: BubbleLoopControl | null = null
   readonly inbox: BubbleInboxItem[] = []

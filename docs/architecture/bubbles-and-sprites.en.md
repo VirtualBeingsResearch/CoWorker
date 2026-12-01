@@ -23,6 +23,7 @@ flowchart TB
     main -->|"communicate (bubble:id)"| bubble
     bubble -->"sprite: promote" sprite
     main -->"sprite: create / communicate" sprite
+    main -->"sprite: transfer / release" sprite
     sprite -->|"communicate (sprite:id)"| main
     sprite -->|"bubble_spawn"| sbubble
     sbubble -->|"Merges back to owning Sprite"| sprite
@@ -36,7 +37,7 @@ flowchart TB
 | **Identity & prompt** | Core identity with proactive survival instinct and `<tick>` | Inherits parent identity and prompt (`full` mode preserves prefix cache) | Shared protocol base + independent name, role, prompt overlay, and `thinking.md` |
 | **Persistence** | Permanent (`data/`) | Snapshot-persisted (`bubbles/state/`), resumable across restarts, bounded by task completion | Fully persistent (`data/sprites/<id>/`) with own memory tree, tasks, alarms, direct chat, and logs |
 | **Autonomy** | Proactive (receives `<tick>` and full subconscious suite) | Goal-driven within cycle/time/token budgets | Event- and alarm-driven by default; `sleep` uses zero model calls; no `<tick>` |
-| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only; reports inward through `communicate` | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed |
+| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only; reports inward through `communicate` | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed; may take over conversations the main line hands to it and answer them directly |
 | **Child spawning** | Spawns Bubbles; promotes/creates Sprites | Bounded nested Bubbles (`depth <= 2`); cannot create Sprites | Spawns its own Bubbles; cannot create second-tier Sprites |
 
 ---
@@ -122,16 +123,16 @@ stateDiagram-v2
 
 ### 3.1 Creation Paths and Authority Boundaries
 
-- **Promote a Bubble** (`sprite(action='promote')` or `POST /api/admin/bubbles/:bubble_id/promote`): promotes a plain Bubble in `running`, `waiting`, `done`, `timeout`, `error`, or `interrupted` state into a persistent Sprite, seeding initial short-term memory from the Bubble's context and results, merging palaces, and optionally transferring its isolated workspace and bound participant. The source Bubble becomes `promoted` with `promoted_sprite_id` (preserving its worktree and refusing later `resume`). Subconscious and `cancelled` Bubbles cannot be promoted.
+- **Promote a Bubble** (`sprite(action='promote')` or `POST /api/admin/bubbles/:bubble_id/promote`): promotes a plain Bubble in `running`, `waiting`, `done`, `timeout`, `error`, or `interrupted` state into a persistent Sprite, seeding initial short-term memory from the Bubble's context and results (the Bubble's own `[BUBBLE MODE]` identity is left out), merging palaces, and optionally transferring its isolated workspace. With `transfer_participant=true` the participant conversation the Bubble was handling is handed to the Sprite for real (see 3.4). The source Bubble becomes `promoted` with `promoted_sprite_id` (preserving its worktree and refusing later `resume`). Subconscious and `cancelled` Bubbles cannot be promoted.
 - **Direct creation** (`sprite(action='create')` or `POST /api/admin/sprites`): creates a Sprite directly without a trial Bubble.
 - **Authority boundary**: Only the main line and human caretakers may create, promote, change, archive, unarchive, or authorize Sprites. Sprite tool tables strip `restart_self` and the `sprite` tool so they cannot self-replicate; active Sprites are capped by `AGENT__MAX_ACTIVE_SPRITES` (default `5`).
-- **One `sprite` tool**: `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` are actions of the same tool, whose description says when each applies. Bubble and Sprite tool tables keep it only so their prompt prefix matches the main line's; the call is intercepted.
+- **One `sprite` tool**: `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` are actions of the same tool, whose description says when each applies. Bubble and Sprite tool tables keep it only so their prompt prefix matches the main line's; the call is intercepted.
 - **Naming rules**: A display name is treated the way a name for a living being deserves. It never repeats an existing Sprite's name (ignoring case and whitespace), never equals the main line's own name, and is never an address or reserved word (`main`, `*:control`, `sprite:*`, `bubble:*`, `admin:direct`); it is at most 32 characters. An optional `name_meaning` records what the name means and is told to the Sprite as part of its identity. The main line talks to a Sprite only through `communicate` at `sprite:<id>`.
 
 ### 3.2 Lifecycle, Event-Driven Anti-Idle Design, and Layered Prompts
 
-- **State machine**: `active` ↔ `sleeping` (idle, zero model calls) ↔ `archived` (loop stopped, sprite Bubbles cancelled, snapshot saved, runtime unloaded from memory; re-activatable via `unarchive`).
-- **Anti-idle defaults**: Sprites start with `allow_tick=false` and `passiveMode=true`. They do not receive main-line `<tick>` heartbeats and wake only on messages from the main line, peer Sprites, local caretaker chat, authorized external participants, or their own alarms. Subconscious work defaults to pre-compression `summarize` only.
+- **State machine**: `active` ↔ `sleeping` (idle, zero model calls) ↔ `archived` (loop stopped, sprite Bubbles cancelled, snapshot saved, runtime unloaded from memory; re-activatable via `unarchive`). Archiving hands every conversation the Sprite had taken over back to the main line; waking it does not take them back.
+- **Anti-idle defaults**: Sprites start with `allow_tick=false` and `passiveMode=true`. They do not receive main-line `<tick>` heartbeats and wake only on messages from the main line, peer Sprites, local caretaker chat, external messages of conversations handed to them, or their own alarms. Subconscious work defaults to pre-compression `summarize` only.
 - **Layered system prompt**: `SpriteSystemPromptBuilder` composes the shared protocol base (tool contract, `LANGUAGE_POLICY`, environment, Skills/Palaces registry) with a Sprite-specific layer (name and what it means, role, temperament, `system_prompt_overlay`, partnership framing, independent `thinking.md`, and authorization summary) without injecting proactive `<tick>` survival instincts by default.
 - **Prompt template**: Every Sprite may carry its own template (manifest field `prompt_template`; empty means the default layout). A template lists one `{{VARIABLE}}` per line, from `OVERLAY`, `IDENTITY`, `PARTNERSHIP`, `GUIDELINES`, `AUTHORIZATION`, `THINKING`, `ENVIRONMENT`, `LANGUAGE_POLICY`, `SKILLS`, `PALACES` (a `{{VARIABLE_CONTENT}}` form takes only the body), under the main line's rules: each variable stands alone on its line and appears once; in addition `IDENTITY`, `GUIDELINES`, and `LANGUAGE_POLICY` are required. The default layout opens with `OVERLAY`, the positioning the main line wrote for the Sprite; a custom template that leaves no room for `OVERLAY` folds that text into the identity instead of dropping it. Change it with `sprite(action='update', prompt_template=...)`, `PATCH /api/admin/sprites/:id`, or `PUT /api/admin/sprites/:id/system-prompt`; it applies from the Sprite's next turn on.
 
@@ -160,8 +161,14 @@ data/sprites/<sprite_id>/
 - **Local foreground direct chat (`admin:direct`)**: Caretakers talk directly with any non-archived Sprite from the Web console's Sprites page; both sides persist to `direct_chat.jsonl` without using the external IM allow-list.
 - **External IM backstage default + signed authorization**:
   - Host control addresses (`*:control`, such as `openai:control` and `weixin:control`) are permanently rejected for Sprites.
-  - External participants not matched by `authorized_participants` are refused (directing the Sprite to coordinate through `main`).
+  - External participants that are neither matched by `authorized_participants` nor part of a conversation handed to the Sprite are refused (directing the Sprite to coordinate through `main`).
   - Authorized external replies automatically carry a localized Sprite identity signature and structured `{ sprite: { id, name, role } }` metadata when supported by the channel—a Sprite never impersonates the main line.
+- **Handed-over conversations**: With `sprite(action='transfer', sprite_id, participant_id, conversation_id?, handover_note?)` (or `POST /api/admin/sprites/:id/transfer`) the main line hands a participant's conversation to a Sprite; it is recorded in the manifest's `bound_participants`:
+  - From then on the conversation's inbound messages are claimed by the Sprite router ahead of the bubble router in the main line's inbox: they reach the Sprite directly and wake it, keeping the channel `source`. The Sprite answers the participant without any allow-list entry. A `conversation_id` hands over one conversation; without it every conversation of the participant is handed over (and a whole-participant binding subsumes the single-conversation ones it already had).
+  - Host control channels and internal addresses cannot be handed over. A conversation an active Bubble is handling, or that another Sprite already holds, is refused with the owner named; nor can the main line bind a Bubble to a handed-over conversation.
+  - A `handover_note` tells the Sprite, at once, what the participant is asking and wakes it.
+  - What the participant sees: while they are looking at the channel's "thinking" placeholder it is reworded in place to "handed to X; X is thinking…"; otherwise a participant covered by the handoff rules gets a short start notice.
+  - `sprite(action='release', ...)` (or `POST /api/admin/sprites/:id/release`) takes the conversation back and tells the participant the Sprite is done; archiving a Sprite hands back every conversation it held.
 
 ### 3.5 In-Process Hosting and Admin Surface
 

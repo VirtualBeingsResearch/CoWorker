@@ -4,7 +4,7 @@ import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import type { MarkdownAssetLoader } from './assets.js'
 import type { RunningBuildDescription } from './envSnapshot.js'
 import type { Identity } from './identity.js'
-import type { SpriteManifest } from './sprite.js'
+import { describeSpriteConversation, type SpriteManifest } from './sprite.js'
 import {
   createPromptTemplateToolkit,
   type PromptTemplateToolkit,
@@ -248,6 +248,15 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
             participants: manifest.authorized_participants.join(', '),
           })
         : tr('sprite.prompt.participants_none', { host: hostName }),
+    )
+    authorization.push(
+      manifest.bound_participants.length > 0
+        ? tr('sprite.prompt.bound', {
+            conversations: manifest.bound_participants
+              .map((binding) => describeSpriteConversation(binding))
+              .join(', '),
+          })
+        : tr('sprite.prompt.bound_none'),
     )
     authorization.push(
       manifest.palaces.length > 0

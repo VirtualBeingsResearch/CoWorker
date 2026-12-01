@@ -138,7 +138,7 @@ offset = "0-based 事件索引，默认 0。"
 limit = "单页最多返回的事件数，默认 20，上限 100。"
 
 [tool_schema.parameter.sprite]
-action = "list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限。"
+action = "list 列出精灵；create 新建；promote 把一个泡泡升格为精灵并继承其上下文；update 修改名字、寓意、职责与提示词；archive 归档；unarchive 唤醒；authorize 授予或撤销对外通信权限；transfer 把某个参与者的会话交给精灵直接处理；release 把会话收回主线。"
 sprite_id = "精灵 ID；list 时可只看这一个。"
 bubble_id = "promote：要升格的泡泡 ID。"
 name = "给一个新生命体取的名字。像给真实生命取名一样郑重：结合它的职责与性格斟酌用字，不与现有精灵或你自己的名字重复，不用「助手」这类泛称。"
@@ -146,7 +146,9 @@ name_meaning = "名字的寓意或由来，会写进精灵的身份认知；没�
 role = "一句话职责。"
 system_prompt_overlay = "精灵专属定位、工作风格与边界，放在它系统提示词的最前面。"
 prompt_template = "可选：精灵自己的系统提示词模板，每行一个变量占位符（双花括号，如 OVERLAY），可用 OVERLAY、IDENTITY、PARTNERSHIP、GUIDELINES、AUTHORIZATION、THINKING、ENVIRONMENT、LANGUAGE_POLICY、SKILLS、PALACES；必须包含 IDENTITY、GUIDELINES、LANGUAGE_POLICY。留空用默认布局。"
-participant_id = "authorize：外部 participant_id；支持 * 通配，如 wecom:group:*。"
+participant_id = "authorize / transfer / release：外部 participant_id；authorize 支持 * 通配，如 wecom:group:*。"
+conversation_id = "transfer / release：只交接该参与者下的这一个会话；省略表示该参与者的全部会话。"
+handover_note = "transfer 可选：对方当前的问题与来龙去脉，会立刻转告精灵并唤醒它开始处理。"
 permission = "authorize：grant 加入白名单，revoke 移出白名单。"
 authorized_participants = "create：允许精灵直接对话的外部 participant_id；支持 * 通配。"
 provider = "精灵默认模型 provider；留空继承主线。"
@@ -154,7 +156,7 @@ model = "精灵默认模型；留空继承主线。"
 thinking_effort = "精灵默认思考档位（none/auto/minimal/low/medium/high/xhigh/max）。"
 palaces = "精灵认领的记忆宫殿；promote 时与原泡泡已挂的宫殿合并。"
 workspace_path = "精灵的工作目录；promote 未继承泡泡独立工作区时使用。"
-transfer_participant = "promote：是否把原泡泡绑定的 participant_id 写入精灵对外白名单，默认 false。"
+transfer_participant = "promote：把原泡泡正在处理的参与者会话真正交给精灵，之后对方的消息直接到达精灵；默认 false。"
 transfer_workspace = "promote：是否继承原泡泡的独立工作区路径，默认 true。"
 
 [tool_schema.parameter.bubble_cancel]

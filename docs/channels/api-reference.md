@@ -185,13 +185,15 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
+| `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
+| `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |
 | `GET /api/admin/sprites/:sprite_id/messages` | 查询本机直聊历史 |
 | `POST /api/admin/sprites/:sprite_id/messages` | 发送本机直聊消息 |
 | `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
 
 列表项和创建、修改、归档、唤醒、授权响应使用同一 `sprite` 结构：
 
-被拒绝的创建或修改（名字与现有精灵或主线重名、名字是地址或保留字、提示词模板缺少必含变量等）返回 `detail` 之外还带稳定的 `code`（如 `sprite.name_taken`、`sprite.name_is_host`、`sprite.name_reserved`、`sprite.prompt_template_invalid`）与 `params`，便于客户端按界面语言自行本地化；重名与同名主线返回 `409`，其余 `400`。
+被拒绝的创建或修改（名字与现有精灵或主线重名、名字是地址或保留字、提示词模板缺少必含变量等）返回 `detail` 之外还带稳定的 `code`（如 `sprite.name_taken`、`sprite.name_is_host`、`sprite.name_reserved`、`sprite.prompt_template_invalid`、`sprite.transfer_bubble_owns`、`sprite.transfer_other_sprite`、`sprite.transfer_forbidden_address`）与 `params`，便于客户端按界面语言自行本地化；重名、同名主线与会话归属冲突返回 `409`，其余 `400`。
 
 ```json
 {

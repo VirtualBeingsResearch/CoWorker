@@ -46,6 +46,7 @@ import {
   createMainCommunicateAdapter,
   createMemoryTools,
   createPersonaTools,
+  createSpriteInboundRouter,
   createSpriteTools,
   createSystemTools,
   createTaskTools,
@@ -82,6 +83,7 @@ import {
   type RuntimeConfig,
   RuntimeEventCollector,
   SpriteManager,
+  spriteParticipantId,
   SubconsciousModeLoader,
   SubconsciousScheduler,
   SystemPromptBuilder,
@@ -1160,6 +1162,12 @@ export async function createRuntimeFromConfig(
           memory,
           communicateAdapter,
           resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
+          // A conversation handed to a sprite belongs to it; a bubble cannot
+          // be bound to it. The sprite host is created further down.
+          findParticipantOwner: (participantId, conversationId) => {
+            const owner = spriteManager?.findConversationOwner(participantId, conversationId)
+            return owner ? spriteParticipantId(owner.id) : null
+          },
           liveStreamTransport: (participantId) =>
             streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
           handoffMatcher,
@@ -1230,7 +1238,12 @@ export async function createRuntimeFromConfig(
         supportsMessageExtra: communicateAdapter.supportsMessageExtra,
         listConnections: () => channels.listConnections(),
       },
+      setProgressHandler: async (participantId: string, text: string | null) =>
+        (await channels.progress?.setHandler(participantId, text)) ?? false,
     },
+    // A conversation an active bubble owns cannot be handed to a sprite.
+    bubbleStore: bubbles.store,
+    handoffMatcher,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
@@ -1277,6 +1290,9 @@ export async function createRuntimeFromConfig(
   if (restoredSprites.length > 0) {
     log.info(`Sprites restored: ${restoredSprites.map((sprite) => sprite.id).join(', ')}`)
   }
+  // Messages of conversations handed to sprites reach their sprite. The
+  // router sits ahead of the bubble router in the main line's inbox.
+  runtime.setSpriteInboundRouter(createSpriteInboundRouter(() => spriteHost))
   // Sprite orchestration exists only on the main line. Bubble and sprite
   // registries intercept these names, and a sprite runtime filters them out.
   for (const tool of createSpriteTools({ manager: spriteHost, bubbles: bubbles.store })) {

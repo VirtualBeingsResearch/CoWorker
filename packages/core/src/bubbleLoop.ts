@@ -2230,7 +2230,7 @@ export class BubbleMiniLoop {
   private async writeBackToPalaces(): Promise<void> {
     const bubble = this.bubble
     if (
-      bubble.status !== 'done' ||
+      (bubble.status !== 'done' && bubble.status !== 'promoted') ||
       bubble.palace_tags.length === 0 ||
       !bubble.result.trim() ||
       !this.memory
@@ -2256,13 +2256,21 @@ export class BubbleMiniLoop {
     if (bubble.status === 'promoted' || bubble.suppress_auto_merge) {
       // The promotion tool already confirmed the new sprite to the main line;
       // a cancellation-style merge would contradict it. Descendant messages
-      // still need to be drained before the bubble leaves `active`.
+      // still need to be drained before the bubble leaves `active`. Leftover
+      // participant messages go back through the inbox, where a conversation
+      // handed to the sprite is claimed by it rather than by the main line.
       while (bubble.inbox.length > 0) {
         const item = bubble.inbox.shift()!
         if (item.kind === 'inbound_event') {
           this.inboxWatcher.push(item.event)
         }
       }
+      // The result the bubble had reached is worth as much to its palaces as
+      // a finished one's.
+      await this.writeBackToPalaces()
+      // A participant that was told the bubble took over hears how that ended,
+      // unless its conversation moved on to the sprite.
+      if (!bubble.participant_transferred) await this.handoffNotifier.announceFinished(bubble)
       this.store.markDone(bubble)
       return
     }

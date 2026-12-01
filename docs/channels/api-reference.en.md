@@ -206,13 +206,15 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
+| `POST /api/admin/sprites/:sprite_id/transfer` | Hand a participant conversation to a sprite; body `{ participant_id, conversation_id?, handover_note? }`. `409` while a bubble handles it or another sprite holds it |
+| `POST /api/admin/sprites/:sprite_id/release` | Take the conversation back for the main line; body `{ participant_id, conversation_id? }` |
 | `GET /api/admin/sprites/:sprite_id/messages` | Read local direct-chat history |
 | `POST /api/admin/sprites/:sprite_id/messages` | Send a local direct-chat message |
 | `GET /api/admin/sprites/:sprite_id/logs` | Read the sprite's recent interaction logs |
 
 List entries and create, update, archive, wake, and authorize responses share one `sprite` shape:
 
-A refused create or update (a name that repeats an existing sprite or the main line, a name that is an address or reserved word, a prompt template missing a mandatory variable, and so on) carries a stable `code` next to `detail` (`sprite.name_taken`, `sprite.name_is_host`, `sprite.name_reserved`, `sprite.prompt_template_invalid`, ...) plus `params`, so a client can localize the message in its own UI language. A clashing name returns `409`; everything else returns `400`.
+A refused create or update (a name that repeats an existing sprite or the main line, a name that is an address or reserved word, a prompt template missing a mandatory variable, a transfer onto an address that is not a conversation, and so on) carries a stable `code` next to `detail` (`sprite.name_taken`, `sprite.name_is_host`, `sprite.name_reserved`, `sprite.prompt_template_invalid`, `sprite.transfer_forbidden_address`, `sprite.transfer_bubble_owns`, `sprite.transfer_other_sprite`, ...) plus `params`, so a client can localize the message in its own UI language. A clashing name or a conversation that belongs to someone else returns `409`; everything else returns `400`.
 
 ```json
 {

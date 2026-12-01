@@ -23,6 +23,7 @@ flowchart TB
     main -->|"communicate (bubble:id)"| bubble
     bubble -->"sprite: promote" sprite
     main -->"sprite: create / communicate" sprite
+    main -->"sprite: transfer / release" sprite
     sprite -->|"communicate (sprite:id)"| main
     sprite -->|"bubble_spawn"| sbubble
     sbubble -->|"结果回传所属精灵"| sprite
@@ -36,7 +37,7 @@ flowchart TB
 | **身份与提示词** | 唯一核心身份，含主动生存本能与 `<tick>` | 继承父级身份与提示词（`full` 模式保前缀缓存） | 共享协议底座 + 精灵独立名字、职责、专属提示词层与 `thinking.md` |
 | **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊与日志 |
 | **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/闹钟驱动，无事 `sleep` 零调用，不接收 `<tick>` |
-| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言 |
+| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言；可接手主线交来的会话并直接回复 |
 | **派生子分支** | 可派生泡泡、可升格/创建精灵 | 有界嵌套子泡泡（`depth <= 2`），不可创建精灵 | 可派生属于自己的泡泡，禁止创建二级精灵 |
 
 ---
@@ -122,16 +123,16 @@ stateDiagram-v2
 
 ### 3.1 诞生路径与权力边界
 
-- **泡泡升格**（`sprite(action='promote')` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆，合并宫殿并可选继承其独立工作区与绑定参与者；原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
+- **泡泡升格**（`sprite(action='promote')` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆（泡泡自己的 `[BUBBLE MODE]` 身份不带入），合并宫殿并可选继承其独立工作区；`transfer_participant=true` 时把泡泡正在处理的参与者会话真正交给精灵（见 3.4）。原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
 - **直接创建**（`sprite(action='create')` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
 - **权力边界**：仅主线与人类照看者有权创建、升格、修改、归档、唤醒或授权精灵；精灵的工具表过滤 `restart_self` 与 `sprite` 工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
-- **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` 都是同一个工具的 `action`，描述里讲清各自适用场景；泡泡与精灵的工具表里保留它只是为了与主线的提示词前缀一致，调用会被拦截。
+- **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` 都是同一个工具的 `action`，描述里讲清各自适用场景；泡泡与精灵的工具表里保留它只是为了与主线的提示词前缀一致，调用会被拦截。
 - **命名规则**：显示名像给真实生命取名一样对待——不与现有精灵重名（忽略大小写与空白），不与主线自己的名字相同，不能是地址或保留字（`main`、`*:control`、`sprite:*`、`bubble:*`、`admin:direct`），最长 32 个字符；可附 `name_meaning` 记下名字的寓意，写进精灵的身份认知。主线与精灵的沟通一律走 `communicate`，地址为 `sprite:<id>`。
 
 ### 3.2 状态机、事件驱动与分层提示词
 
-- **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。
-- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已授权外部消息或精灵自己的闹钟唤醒；潜意识默认仅启用压缩前 `summarize`。
+- **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。归档时它接手的会话全部交还主线，唤醒后不会自动收回。
+- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已接手会话的外部消息或精灵自己的闹钟唤醒；潜意识默认仅启用压缩前 `summarize`。
 - **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、Skills/Palaces 注册表）与精灵专属层（名字与寓意、职责、性格、`system_prompt_overlay`、搭档关系说明、独立 `thinking.md` 与授权范围），默认不注入主动 `<tick>` 生存本能。
 - **提示词模板**：每个精灵可以有自己的模板（清单字段 `prompt_template`，空串为默认布局）。模板每行一个 `{{变量}}`，变量取 `OVERLAY`、`IDENTITY`、`PARTNERSHIP`、`GUIDELINES`、`AUTHORIZATION`、`THINKING`、`ENVIRONMENT`、`LANGUAGE_POLICY`、`SKILLS`、`PALACES`（也可用 `{{变量_CONTENT}}` 只取正文），规则与主线模板相同：变量单独占一行、只出现一次；此外必须包含 `IDENTITY`、`GUIDELINES`、`LANGUAGE_POLICY`。默认布局把 `OVERLAY`（主线为它写的专属定位）放在最前面；自定义模板若没有给 `OVERLAY` 留位置，这段文字并入身份段而不是丢失。模板可经 `sprite(action='update', prompt_template=...)`、`PATCH /api/admin/sprites/:id` 或 `PUT /api/admin/sprites/:id/system-prompt` 修改，从精灵的下一轮开始生效。
 
@@ -160,8 +161,14 @@ data/sprites/<sprite_id>/
 - **本机前台直聊（`admin:direct`）**：照看者可通过 Web 管理端「搭档（Sprites）」页面直接与任意非归档精灵对话，消息与精灵回复持久化在 `direct_chat.jsonl`，不占用外部 IM 白名单。
 - **外部 IM 默认幕后 + 授权署名**：
   - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；
-  - 未在 `authorized_participants` 白名单中的外部对象一律拒绝（引导精灵联系 `main` 转达）；
+  - 既不在 `authorized_participants` 白名单、也不属于精灵接手会话的外部对象一律拒绝（引导精灵联系 `main` 转达）；
   - 经 `sprite(action='authorize')` 或管理端授权后对外发声时，强制附加本地化精灵署名头，并在信道支持 `extra` 时写入 `{ sprite: { id, name, role } }` 结构化 provenance，绝不冒充主线。
+- **接手会话（转交）**：主线用 `sprite(action='transfer', sprite_id, participant_id, conversation_id?, handover_note?)`（或管理端 `POST /api/admin/sprites/:id/transfer`）把某个参与者的会话交给精灵，记录在清单的 `bound_participants` 里：
+  - 交接后该会话的入站消息在主线 inbox 里被精灵路由优先认领，直接进入精灵并唤醒它，消息保留原信道 `source`；精灵可直接回复该参与者，无需白名单。`conversation_id` 可只交接一个会话，省略则交接该参与者的全部会话（整参与者绑定吞并它已有的单会话绑定）；
+  - 宿主控制通道与内部地址不能交接；该会话正由活跃泡泡处理、或已交给别的精灵时拒绝并指明是谁；主线也不能再把已交接的会话绑定给泡泡；
+  - `handover_note` 把对方当前的来龙去脉立刻转告精灵并唤醒它；
+  - 对外表现：对方正看着信道的「正在思考中…」占位时原地改为「已转交给 X，X 正在思考…」；否则对符合透明转交规则的参与者发一条开始通知；
+  - `sprite(action='release', ...)`（或 `POST /api/admin/sprites/:id/release`）把会话收回主线，并通知对方精灵已处理完；归档精灵时自动交还其全部会话。
 
 ### 3.5 同进程承载与管理界面
 

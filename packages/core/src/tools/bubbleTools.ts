@@ -617,6 +617,11 @@ export interface BubbleToolsOptions {
   memory?: MemoryAccess | null
   communicateAdapter?: HandoffCommunicateAdapter | null
   resolveParticipantId?: (rawId: string) => string
+  /**
+   * The sprite (as `sprite:<id>`) that owns a conversation, when the main
+   * line handed it over. A bubble cannot be bound to such a conversation.
+   */
+  findParticipantOwner?: (participantId: string, conversationId: string | null) => string | null
   liveStreamTransport?: (participantId: string) => string | null
   handoffMatcher?: BubbleHandoffMatcher
   maintainPlaceholders?: () => Promise<void>
@@ -769,6 +774,7 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     memory,
     communicateAdapter,
     resolveParticipantId,
+    findParticipantOwner,
     liveStreamTransport,
     maintainPlaceholders,
     workspaceRoot,
@@ -1136,6 +1142,19 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
         typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
       if (contextMode === 'participant' && !resolvedParticipantId) {
         throw new Error(tr('tool_result.bubble.participant_context_requires_id'))
+      }
+      // A conversation handed to a sprite belongs to it; a bubble on it
+      // would never see a message.
+      if (resolvedParticipantId) {
+        const owner = findParticipantOwner?.(resolvedParticipantId, conversationId || null)
+        if (owner) {
+          throw new Error(
+            tr('tool_result.bubble.participant_owned_by_sprite', {
+              participant: resolvedParticipantId,
+              sprite: owner,
+            }),
+          )
+        }
       }
       const outputSchema = parseOutputSchema(args['output_schema'])
       const contextFiles = await loadContextFiles(args['context_files'], spawnWorkspaceRoot)

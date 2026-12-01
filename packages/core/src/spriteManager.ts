@@ -22,7 +22,10 @@ import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   appendSpriteDirectChat,
   assertValidSpriteId,
+  bindingCovers,
+  bindingsOverlap,
   countSpriteDirectChat,
+  describeSpriteConversation,
   ensureSpriteDirectoryLayout,
   generateSpriteId,
   isValidSpriteId,
@@ -39,14 +42,19 @@ import {
   spriteIdentityDir,
   spriteLogsDir,
   spriteNameProblem,
+  findSpriteBinding,
   SPRITE_NAME_MAX_LENGTH,
   spriteShortTermSnapshotPath,
   spriteTasksPath,
   spriteThinkingPath,
   writeSpriteManifest,
+  type SpriteConversationRef,
   type SpriteDirectChatMessage,
   type SpriteManifest,
+  type SpriteParticipantBinding,
 } from './sprite.js'
+import { BubbleHandoffMatcher } from './bubbleHandoff.js'
+import type { BubbleStore } from './bubble.js'
 import {
   SpritePromptTemplateError,
   SpriteSystemPromptBuilder,
@@ -55,6 +63,8 @@ import {
 import {
   ADMIN_DIRECT_PARTICIPANT_ID,
   createSpriteCommunicateAdapter,
+  MAIN_PARTICIPANT_ID,
+  parseInternalAddress,
   spriteParticipantId,
   type SpriteMessagingHost,
   type SpriteMessagingRegistry,
@@ -64,6 +74,7 @@ import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
 import { createFileTools } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
+import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
@@ -149,6 +160,13 @@ export interface SpriteManagerOptions {
   toolFactory?: SpriteToolFactory | null
   /** Main inbox and external channel bus used by each sprite's `communicate` tool. */
   messaging?: SpriteMessagingHost | null
+  /**
+   * The main line's bubble store. A conversation an active bubble owns cannot
+   * be handed to a sprite until that bubble finishes or is cancelled.
+   */
+  bubbleStore?: BubbleStore | null
+  /** Decides which participants are told when a conversation changes hands. */
+  handoffMatcher?: BubbleHandoffMatcher
   /** Start the passive event loop immediately; tests may turn this off. */
   startLoops?: boolean
 }
@@ -256,6 +274,20 @@ function assertSpritePromptTemplate(raw: string | undefined): string | undefined
       })
     }
     throw err
+  }
+}
+
+/** The participants a transfer may never name: host control, and every internal address. */
+function isHostControlAddress(participantId: string): boolean {
+  return participantId.trim().toLowerCase().endsWith(':control')
+}
+
+/** A transfer request as stored: trimmed participant, `null` for every conversation. */
+function normalizeConversationRef(ref: SpriteConversationRef): SpriteConversationRef {
+  const conversation = typeof ref.conversation_id === 'string' ? ref.conversation_id.trim() : ''
+  return {
+    participant_id: ref.participant_id.trim(),
+    conversation_id: conversation || null,
   }
 }
 
@@ -528,7 +560,9 @@ export class SpriteManager {
   /**
    * Stops the sprite loop, cancels its bubbles, saves the short-term snapshot,
    * marks the manifest archived, and releases every in-memory runtime object.
-   * The sprite directory and its memory remain on disk.
+   * The sprite directory and its memory remain on disk. Conversations the
+   * sprite had taken over go back to the main line, and their participants
+   * are told; waking the sprite again does not hand them back.
    */
   async archive(spriteId: string): Promise<SpriteManifest> {
     const id = assertValidSpriteId(spriteId)
@@ -542,13 +576,18 @@ export class SpriteManager {
       this.entries.delete(id)
     }
     const now = new Date().toISOString()
+    const released = [...stored.bound_participants]
     const archived = normalizeSpriteManifest({
       ...stored,
       status: 'archived',
       archived_at: now,
       updated_at: now,
+      bound_participants: [],
     })
     writeSpriteManifest(this.dataDir, archived)
+    for (const binding of released) {
+      await this.announceHandover(archived, binding, 'end')
+    }
     log.info(`Sprite archived: ${id}`)
     return archived
   }
@@ -660,6 +699,226 @@ export class SpriteManager {
       entry.promptBuilder.setManifest(updated)
     }
     return updated
+  }
+
+  /**
+   * The active sprite that a message to this participant (in this
+   * conversation) belongs to, or `null`. The transfer checks keep any
+   * conversation with at most one owner, so the first match is the only one.
+   */
+  findConversationOwner(
+    participantId: string,
+    conversationId?: string | null,
+  ): SpriteManifest | null {
+    const participant = participantId.trim()
+    if (!participant) return null
+    return (
+      this.listActive().find((manifest) =>
+        findSpriteBinding(manifest, participant, conversationId ?? undefined),
+      ) ?? null
+    )
+  }
+
+  /** The runtime of the sprite a message belongs to; `null` leaves it to the main line. */
+  routeInbound(event: SpriteConversationRef): { runtime: AgentRuntime } | null {
+    const owner = this.findConversationOwner(event.participant_id, event.conversation_id)
+    const runtime = owner ? this.getRuntime(owner.id) : null
+    return runtime ? { runtime } : null
+  }
+
+  /**
+   * Hands a participant's conversation to a sprite: from now on its messages
+   * reach the sprite directly, and the sprite may answer. The transfer is
+   * refused while an active bubble or another sprite owns the conversation.
+   * A `handoverNote` is told to the sprite at once, so it can start on what
+   * the participant asked before the handover.
+   */
+  async transferParticipant(
+    spriteId: string,
+    ref: SpriteConversationRef,
+    options: { handoverNote?: string; announce?: boolean } = {},
+  ): Promise<SpriteManifest> {
+    const id = assertValidSpriteId(spriteId)
+    const requested = normalizeConversationRef(ref)
+    if (!requested.participant_id) throw new SpriteError('sprite.transfer_participant_required')
+    if (
+      isHostControlAddress(requested.participant_id) ||
+      parseInternalAddress(requested.participant_id)
+    ) {
+      throw new SpriteError('sprite.transfer_forbidden_address', {
+        participant: requested.participant_id,
+      })
+    }
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
+    if (stored.status === 'archived') {
+      throw new SpriteError('sprite.transfer_archived', { sprite: spriteParticipantId(id) })
+    }
+
+    // Already covered: nothing changes and the participant is not told twice.
+    if (stored.bound_participants.some((binding) => bindingCovers(binding, requested))) {
+      this.deliverHandoverNote(entry ?? null, requested, options.handoverNote)
+      return stored
+    }
+    // A bubble that still owns the conversation has to finish or be cancelled
+    // first. One that already reached its end no longer owns it, even while
+    // its loop is still packing up.
+    const bubble = (this.options.bubbleStore?.listActive() ?? []).find(
+      (candidate) =>
+        !candidate.isTerminal() &&
+        candidate.participant_id === requested.participant_id &&
+        (!requested.conversation_id ||
+          !candidate.conversation_id ||
+          candidate.conversation_id === requested.conversation_id),
+    )
+    if (bubble) {
+      throw new SpriteError('sprite.transfer_bubble_owns', {
+        participant: requested.participant_id,
+        bubble: bubble.id,
+      })
+    }
+    // Another sprite already owns it.
+    for (const other of this.listActive()) {
+      if (other.id === id) continue
+      if (other.bound_participants.some((binding) => bindingsOverlap(binding, requested))) {
+        throw new SpriteError('sprite.transfer_other_sprite', {
+          participant: requested.participant_id,
+          sprite: spriteParticipantId(other.id),
+          name: other.name,
+        })
+      }
+    }
+
+    const binding: SpriteParticipantBinding = {
+      participant_id: requested.participant_id,
+      conversation_id: requested.conversation_id ?? null,
+      bound_at: new Date().toISOString(),
+    }
+    const updated = normalizeSpriteManifest({
+      ...stored,
+      // A whole-participant binding subsumes the ones for single conversations.
+      bound_participants: [
+        ...stored.bound_participants.filter((item) => !bindingCovers(binding, item)),
+        binding,
+      ],
+      updated_at: binding.bound_at,
+    })
+    writeSpriteManifest(this.dataDir, updated)
+    if (entry) {
+      entry.manifest = updated
+      entry.promptBuilder.setManifest(updated)
+    }
+    log.info(`Sprite ${id} took over ${describeSpriteConversation(requested)}`)
+    this.deliverHandoverNote(entry ?? null, requested, options.handoverNote)
+    if (options.announce !== false) await this.announceHandover(updated, binding, 'start')
+    return updated
+  }
+
+  /**
+   * Takes a conversation back from a sprite: its messages reach the main line
+   * again. With a `conversation_id` only that conversation is released; the
+   * participant is told that the sprite is done, unless `announce` is false.
+   */
+  async releaseParticipant(
+    spriteId: string,
+    ref: SpriteConversationRef,
+    options: { announce?: boolean } = {},
+  ): Promise<SpriteManifest> {
+    const id = assertValidSpriteId(spriteId)
+    const requested = normalizeConversationRef(ref)
+    if (!requested.participant_id) throw new SpriteError('sprite.transfer_participant_required')
+    const entry = this.entries.get(id)
+    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
+    const released = stored.bound_participants.filter(
+      (binding) =>
+        binding.participant_id === requested.participant_id &&
+        (!requested.conversation_id ||
+          binding.conversation_id === requested.conversation_id ||
+          binding.conversation_id === null),
+    )
+    if (released.length === 0) return stored
+    const releasedIds = new Set(released)
+    const updated = normalizeSpriteManifest({
+      ...stored,
+      bound_participants: stored.bound_participants.filter((binding) => !releasedIds.has(binding)),
+      updated_at: new Date().toISOString(),
+    })
+    writeSpriteManifest(this.dataDir, updated)
+    if (entry) {
+      entry.manifest = updated
+      entry.promptBuilder.setManifest(updated)
+    }
+    if (options.announce !== false) {
+      for (const binding of released) await this.announceHandover(updated, binding, 'end')
+    }
+    return updated
+  }
+
+  /** Tells the sprite what the participant asked, when the main line passes it on. */
+  private deliverHandoverNote(
+    entry: SpriteEntry | null,
+    ref: SpriteConversationRef,
+    handoverNote?: string,
+  ): void {
+    const note = handoverNote?.trim()
+    if (!entry || !note) return
+    entry.runtime.enqueue({
+      sender_id: MAIN_PARTICIPANT_ID,
+      content: tr('sprite.handoff.note', {
+        host: this.options.hostName?.trim() || tr('sprite.prompt.main_unnamed'),
+        participant: ref.participant_id,
+        note,
+      }),
+      conversation_id: ref.conversation_id ?? null,
+      source: 'main',
+    })
+  }
+
+  /**
+   * Tells a participant that a conversation changed hands. While the person
+   * is looking at a "thinking" placeholder it is reworded in place; a
+   * participant matched by the handoff rules gets a short notice instead.
+   * Failures are logged: the transfer itself stands.
+   */
+  private async announceHandover(
+    manifest: SpriteManifest,
+    binding: SpriteParticipantBinding,
+    phase: 'start' | 'end',
+  ): Promise<void> {
+    const host = this.options.messaging
+    if (!host) return
+    const hostName = this.options.hostName?.trim() || tr('sprite.prompt.main_unnamed')
+    const participant = binding.participant_id
+    const metadata = {
+      id: manifest.id,
+      name: manifest.name,
+      role: manifest.role,
+      kind: 'handoff',
+      phase,
+    }
+    try {
+      if (phase === 'start' && host.setProgressHandler) {
+        const thinking = tr('sprite.handoff.progress_thinking', { name: manifest.name })
+        if (await host.setProgressHandler(participant, thinking)) return
+      }
+      if (phase === 'end') await host.setProgressHandler?.(participant, null)
+      const matcher = this.options.handoffMatcher ?? new BubbleHandoffMatcher()
+      if (!matcher.matches(participant)) return
+      const request: CommunicateDispatchRequest = {
+        participant_id: participant,
+        conversation_id: binding.conversation_id,
+        message:
+          phase === 'start'
+            ? tr('sprite.handoff.start', { host: hostName, name: manifest.name })
+            : tr('sprite.handoff.end', { host: hostName, name: manifest.name }),
+        ...(host.external.supportsMessageExtra(participant) ? { extra: { sprite: metadata } } : {}),
+      }
+      await host.external.send(request)
+    } catch (err) {
+      log.warn(`handover-${phase} notice to ${participant} failed:`, err)
+    }
   }
 
   getRuntime(spriteId: string): AgentRuntime | null {
