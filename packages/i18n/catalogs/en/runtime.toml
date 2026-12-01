@@ -601,6 +601,15 @@ embedder_unavailable = "The local embedding runtime is unavailable; long-term me
 memory_backend_warning = "A long-term memory backend request failed; that source was skipped for this search: {{detail}}"
 embedder_ready = "Local embedding is ready ({{model}}, {{dimension}} dimensions)"
 chroma_dimension_mismatch = "The configured embedding does not match the vector dimension of existing Chroma memories; they are searched lexically instead: {{detail}}"
+chroma_vector_index_incomplete = "The Chroma vector index is missing some memories, so vector search falls back to lexical matching until the next start writes them again: {{detail}}"
+chroma_index_repaired = "The Chroma vector index was missing {{count}} memories in collection {{collection}}; they were written again and are found by vector search once more"
+chroma_index_repair_incomplete = "The Chroma vector index is missing {{count}} memories in collection {{collection}} and {{repaired}} of them were written again; the rest were left as they are because {{reason}}"
+chroma_index_scan_failed = "The Chroma vector index of collection {{collection}} could not be checked: {{detail}}"
+chroma_index_unsupported_server = "The Chroma server is older than version {{version}} and does not report what its collections hold, so their vector indexes were not checked; upgrade the server to have lost memories repaired"
+chroma_index_repair_embed_unavailable = "no embedding is available to vectorize them again"
+chroma_index_repair_dimension_mismatch = "the current embedding does not match the vector dimension of the collection"
+chroma_index_repair_write_ignored = "the vector index did not take in the records written to it"
+chroma_index_repair_failed = "a request while writing them again failed{{detail}}"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL is not a valid URL"

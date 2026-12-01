@@ -8,6 +8,7 @@ import {
 import type {
   Embedder,
   MemoryFactExtractor,
+  MemoryIndexRepairReport,
   MemoryLogger,
   MemoryStore,
   MemoryWriteOptions,
@@ -92,6 +93,19 @@ export class MemoryEngine {
 
   async init(): Promise<void> {
     await this.store.init()
+  }
+
+  /**
+   * Repairs records the store's vector index lost. Only a vector store has
+   * anything to repair; the answer says what each of its collections needed.
+   */
+  async repairIndex(signal?: AbortSignal): Promise<MemoryIndexRepairReport[] | null> {
+    if (!this.store.repairIndex) return null
+    return this.store.repairIndex({
+      dimension: this.embedder.dimension,
+      embed: (texts, embedSignal) => this.embedder.embedBatch(texts, embedSignal),
+      signal,
+    })
   }
 
   async write(content: string, options: MemoryWriteOptions = {}): Promise<MemoryWriteResult> {
