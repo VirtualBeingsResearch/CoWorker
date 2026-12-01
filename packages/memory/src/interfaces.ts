@@ -30,6 +30,40 @@ export interface MemorySearchOptions extends Partial<MemoryQuery> {
   queryVector?: number[] | null
 }
 
+/** Why records the vector index lost were not all written again. */
+export type MemoryIndexRepairProblem =
+  /** The check itself failed, so nothing was written. */
+  | 'scan_failed'
+  /** The server is older than the supported Chroma, so nothing was written. */
+  | 'unsupported_server'
+  /** No embedding produced vectors for the stored texts. */
+  | 'embed_unavailable'
+  /** The current embedding does not fit the collection. */
+  | 'dimension_mismatch'
+  /** Records were written again and the vector index still cannot resolve them. */
+  | 'write_ignored'
+  /** A request while writing records again failed. */
+  | 'failed'
+
+export interface MemoryIndexRepairReport {
+  collection: string
+  /** Records the metadata store holds that the vector index could not resolve. */
+  orphans: number
+  /** Orphans written again and resolved by the vector index afterwards. */
+  repaired: number
+  problem?: MemoryIndexRepairProblem
+  /** Error text behind the problem, when there is one. */
+  detail?: string
+}
+
+export interface MemoryIndexRepairOptions {
+  /** Dimension of the vectors `embed` returns; null while the embedder is not ready or absent. */
+  dimension: number | null
+  /** Embeds stored texts; a null entry is a text that could not be embedded. */
+  embed: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+  signal?: AbortSignal
+}
+
 export interface MemoryStore {
   readonly name: string
   /** False when the store ranks lexically and never consumes vectors. */
@@ -41,6 +75,11 @@ export interface MemoryStore {
   get(id: string): Promise<MemoryRecord | null>
   list(userId: string, limit?: number): Promise<MemoryRecord[]>
   delete(id: string): Promise<boolean>
+  /**
+   * Writes again the records the vector index lost, so filtered searches stop
+   * failing on them. Absent when the store keeps no vector index.
+   */
+  repairIndex?(options: MemoryIndexRepairOptions): Promise<MemoryIndexRepairReport[]>
   close(): Promise<void>
 }
 

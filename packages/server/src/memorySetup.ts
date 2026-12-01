@@ -7,6 +7,7 @@ import {
   writeAdminOverrides,
   type JsonObject,
   type RuntimeConfig,
+  type ScopedLogger,
 } from '@coworker/core'
 import type { EmbedderKind, MemoryBackend } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
@@ -15,11 +16,13 @@ import {
   FileMemoryStore,
   LocalSentenceTransformerEmbedder,
   ManagedChromaProcess,
+  MIN_CHROMA_VERSION,
   NoopEmbedder,
   OpenAICompatEmbedder,
   type ChromaStoreWarning,
   type Embedder,
   type LocalEmbedderStatus,
+  type MemoryIndexRepairReport,
   type MemoryStore,
 } from '@coworker/memory'
 
@@ -97,6 +100,7 @@ export function pinLegacyMemoryBackend(
 export interface MemoryRuntimeHooks {
   onWarning?: (warning: ChromaStoreWarning) => void
   onEmbedderStatus?: (status: LocalEmbedderStatus) => void
+  onIndexRepair?: (report: MemoryIndexRepairReport) => void
 }
 
 export interface MemoryStoreSetup {
@@ -135,8 +139,100 @@ export async function createMemoryStore(
       throw new Error(tr('system.memory_chroma_unavailable', { error: detail }), { cause: err })
     }
   }
-  const store = new ChromaHttpMemoryStore({ baseUrl: chromaUrl, onWarning: hooks.onWarning })
+  const store = new ChromaHttpMemoryStore({
+    baseUrl: chromaUrl,
+    onWarning: hooks.onWarning,
+    onIndexRepair: hooks.onIndexRepair,
+  })
   return { store, managedChroma }
+}
+
+const INDEX_REPAIR_REASONS = {
+  embed_unavailable: 'system.chroma_index_repair_embed_unavailable',
+  dimension_mismatch: 'system.chroma_index_repair_dimension_mismatch',
+  write_ignored: 'system.chroma_index_repair_write_ignored',
+  failed: 'system.chroma_index_repair_failed',
+} as const
+
+/**
+ * One line for a collection the start-up repair looked at. A healthy
+ * collection is not news; one that could not be checked, or not repaired in
+ * full, is a warning.
+ */
+export function reportMemoryIndexRepair(
+  log: Pick<ScopedLogger, 'info' | 'warn'>,
+  report: MemoryIndexRepairReport,
+): void {
+  const collection = report.collection
+  if (report.problem === 'scan_failed') {
+    log.warn(tr('system.chroma_index_scan_failed', { collection, detail: report.detail ?? '' }))
+    return
+  }
+  if (report.problem === 'unsupported_server') {
+    log.warn(tr('system.chroma_index_unsupported_server', { version: MIN_CHROMA_VERSION }))
+    return
+  }
+  if (report.orphans === 0) return
+  if (report.repaired === report.orphans) {
+    log.info(tr('system.chroma_index_repaired', { collection, count: report.orphans }))
+    return
+  }
+  const reason = tr(INDEX_REPAIR_REASONS[report.problem ?? 'failed'], {
+    // Punctuation around the error is added here, so the text stays the same in both languages.
+    detail: report.detail ? `: ${report.detail}` : '',
+  })
+  log.warn(
+    tr('system.chroma_index_repair_incomplete', {
+      collection,
+      count: report.orphans,
+      repaired: report.repaired,
+      reason,
+    }),
+  )
+}
+
+/**
+ * Runs the start-up repair of the memory index beside the instance instead of
+ * before it: `start()` returns before any work happens, and `stop()` cancels
+ * a run in flight and waits until it has let go of the memory store.
+ */
+export class MemoryIndexRepairJob {
+  private current: { controller: AbortController; done: Promise<void> } | null = null
+
+  constructor(
+    private readonly run: (signal: AbortSignal) => Promise<unknown>,
+    private readonly options: { enabled?: boolean } = {},
+  ) {}
+
+  get running(): boolean {
+    return this.current !== null
+  }
+
+  /** Starts one run, unless one is going or the repair is switched off. */
+  start(): boolean {
+    if (this.current || this.options.enabled === false) return false
+    const controller = new AbortController()
+    const current = { controller, done: Promise.resolve() }
+    current.done = Promise.resolve()
+      .then(() => this.run(controller.signal))
+      .then(
+        // The repair reports its own failures; a late rejection must not take the process down.
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.current === current) this.current = null
+      })
+    this.current = current
+    return true
+  }
+
+  async stop(): Promise<void> {
+    const current = this.current
+    if (!current) return
+    current.controller.abort()
+    await current.done
+  }
 }
 
 /**

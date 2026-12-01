@@ -51,6 +51,18 @@ const SELF_DESCRIBING_SOURCES = new Set([
 const SYSTEM_SOURCES = new Set(['system', 'compress_memory'])
 
 /**
+ * Whether an inbound event says anything: text the Agent can read, or an
+ * attachment it can open. An event with neither is not a message — delivering
+ * it would only leave the model answering an empty turn.
+ */
+export function hasInboundContent(
+  content: string,
+  attachments?: readonly unknown[] | null,
+): boolean {
+  return content.trim().length > 0 || (attachments?.length ?? 0) > 0
+}
+
+/**
  * Formats a single inbound event identically to Python's
  * `src/coworker/agent/incoming_content.py::format_event_text`.
  */

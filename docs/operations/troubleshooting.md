@@ -99,6 +99,12 @@ pnpm run browser:install --with-deps chromium
 - 回溯一直运行：进度见 `GET /backfill_tree` 或管理页；同时执行离线回溯会重复处理相同
   历史。
 - 长期记忆搜不到：确认 mem0 Provider、embedding 模型和数据库路径没有改变。
+- 长期记忆只能靠关键词命中、日志出现 `Error finding id`：Chroma 向量索引缺少部分记忆，带过滤的
+  向量查询因此失败。每次启动后 Coworker 会在后台检查并补写这些记录
+  （`MEMORY__CHROMA_AUTOFIX=false` 可关闭），并把结果写入日志。若提示未能全部修复：原因是
+  embedding 不可用、维度不一致或请求失败时，处理后重启即可重试；原因是“向量索引没有接收写入的
+  记录”时，服务端已无法重建索引，记忆内容完好，但向量检索保持不可用。同一数据目录被第二个进程
+  写入会再次造成这种情况。
 - 重启后缺少近期状态：检查短期快照和 `data/logs`，再查看“运行中心”的应急备份。
 - 任务或闹钟不触发：确认时区、Passive mode、Agent 是否正在运行，以及任务是否已被取消。
 

@@ -99,6 +99,10 @@ while IDs are stable, auditable, and unique to the participant. Attachment `data
 not that a model response has completed. If the channel's inbound access lists reject `sender_id`,
 the server returns `403` before decoding attachments or queuing the message.
 
+An empty (or whitespace-only) `content` with no attachments is not a message: the call still
+returns the same success response, but nothing is queued and no model turn starts. A payload with
+text, any attachment, or both is queued as usual.
+
 ### Status and models
 
 ```bash

@@ -121,6 +121,8 @@ export interface RuntimeConfig {
     backend: MemoryBackend
     chromaUrl: string
     chromaDataPath: string
+    /** Whether each start repairs records Chroma's vector index lost. */
+    chromaAutofix: boolean
     embedder: EmbedderKind
     /** True when MEMORY__EMBEDDER was set; otherwise the embedder follows the backend. */
     embedderExplicit: boolean
@@ -621,6 +623,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       backend: memoryBackend,
       chromaUrl,
       chromaDataPath: env['MEMORY__DB_PATH']?.trim() || path.join(dataDir, 'memory'),
+      chromaAutofix: parseOptionalBool(env['MEMORY__CHROMA_AUTOFIX'], true),
       embedder,
       embedderExplicit: Boolean(env['MEMORY__EMBEDDER']?.trim()),
       embedBaseUrl,

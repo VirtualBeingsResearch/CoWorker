@@ -102,7 +102,9 @@ import {
   createEmbedder,
   createMemoryStore,
   describeMemorySetupIssue,
+  MemoryIndexRepairJob,
   pinLegacyMemoryBackend,
+  reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
 } from './memorySetup.js'
@@ -465,6 +467,8 @@ export async function createRuntimeFromConfig(
   desktopUpdatesSyncOnStart: boolean
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
   memoryDbPath: string
+  /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
+  memoryIndexRepair: MemoryIndexRepairJob
   /** Present only on the first start after first-run setup completed. */
   startupIntent: BootstrapStartupIntent | null
   auditStore: AdminAuditStore
@@ -601,10 +605,13 @@ export async function createRuntimeFromConfig(
           tr(
             warning.code === 'embedding_dimension_mismatch'
               ? 'system.chroma_dimension_mismatch'
-              : 'system.memory_backend_warning',
+              : warning.code === 'vector_index_incomplete'
+                ? 'system.chroma_vector_index_incomplete'
+                : 'system.memory_backend_warning',
             { detail: warning.detail },
           ),
         ),
+    onIndexRepair: (report) => reportMemoryIndexRepair(log.child('memory'), report),
   })
   const embedder = createEmbedder(config, effMemory, {
     onEmbedderStatus: (status) => {
@@ -633,6 +640,12 @@ export async function createRuntimeFromConfig(
     .info(
       `Long-term memory initialized at ${memoryDbPath}, store=${store.name}, embedder=${embedder.name}, relevance_threshold=${config.memory.autoRecallRelevanceThreshold}`,
     )
+  // Chroma may have lost records its vector index never saw. Repairing them
+  // reads every memory and may embed some, so the job is started by the entry
+  // point once the instance is up instead of being awaited here.
+  const memoryIndexRepair = new MemoryIndexRepairJob((signal) => memory.repairIndex(signal), {
+    enabled: config.memory.chromaAutofix,
+  })
 
   const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
@@ -1431,6 +1444,7 @@ export async function createRuntimeFromConfig(
     desktopUpdateSync,
     desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     memoryDbPath,
+    memoryIndexRepair,
     startupIntent,
     auditStore,
     browserSessions,
@@ -1494,6 +1508,8 @@ export async function createRuntimeFromConfig(
       log
         .child('teardown')
         .info(`Short-term memory snapshot saved (${runtime.shortTerm.all().length} messages)`)
+      // Before the store and Chroma go away underneath a repair that is still running.
+      await runTeardownStep('memory_index_repair', () => memoryIndexRepair.stop(), 5_000)
       await runTeardownStep('memory', () => memory.close(), 5_000)
       if (managedChroma) {
         await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
@@ -1872,6 +1888,7 @@ async function main(): Promise<void> {
     desktopUpdateSync,
     desktopUpdatesSyncOnStart,
     memoryDbPath,
+    memoryIndexRepair,
     startupIntent,
     auditStore,
     trafficStore,
@@ -1989,6 +2006,8 @@ async function main(): Promise<void> {
   void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
   void relayClient.start()
   runtime.startLoop()
+  // Beside the running instance, never on the path that brings it up.
+  memoryIndexRepair.start()
   log.info(`Instance ready (pid=${process.pid}, is_restart=${runtime.snapshotRestored})`)
 
   let terminating = false

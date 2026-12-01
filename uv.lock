@@ -276,8 +276,8 @@ mem0 = [
 
 [package.metadata]
 requires-dist = [
-    { name = "chromadb", marker = "extra == 'chroma'", specifier = ">=0.5" },
-    { name = "chromadb", marker = "extra == 'mem0'", specifier = ">=0.5" },
+    { name = "chromadb", marker = "extra == 'chroma'", specifier = ">=1.5" },
+    { name = "chromadb", marker = "extra == 'mem0'", specifier = ">=1.5" },
     { name = "sentence-transformers", marker = "extra == 'mem0'", specifier = ">=6.1.0" },
     { name = "torch", marker = "extra == 'mem0'", specifier = "==2.14.0", index = "https://download.pytorch.org/whl/cpu" },
 ]
