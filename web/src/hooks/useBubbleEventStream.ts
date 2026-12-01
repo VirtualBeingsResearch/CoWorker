@@ -15,6 +15,7 @@ export type BubbleStreamStatus = 'connecting' | 'live' | 'reconnecting';
 type BubbleEventStreamOptions = {
   scope: BubbleScope;
   bubbleId?: string;
+  spriteId?: string;
   onSnapshot: (bubbles: BubbleRecord[]) => void;
   onEvent: (event: BubbleLifecycleEvent) => void;
   /** Called after a reconnect so the caller can reconcile finished records. */
@@ -32,7 +33,7 @@ export function useBubbleEventStream(options: BubbleEventStreamOptions): BubbleS
   const [status, setStatus] = useState<BubbleStreamStatus>('connecting');
   const handlers = useRef(options);
   handlers.current = options;
-  const { scope, bubbleId } = options;
+  const { scope, bubbleId, spriteId } = options;
 
   useEffect(() => {
     let disposed = false;
@@ -58,6 +59,7 @@ export function useBubbleEventStream(options: BubbleEventStreamOptions): BubbleS
       try {
         const params = new URLSearchParams({ scope });
         if (bubbleId) params.set('bubble_id', bubbleId);
+        if (spriteId) params.set('sprite', spriteId);
         const response = await fetch(`/api/admin/bubbles/events?${params.toString()}`, {
           headers: { Authorization: `Bearer ${readAdminToken()}` },
           signal: abort.signal,
@@ -105,7 +107,7 @@ export function useBubbleEventStream(options: BubbleEventStreamOptions): BubbleS
       if (reader) void reader.cancel().catch(() => {});
       controller?.abort();
     };
-  }, [scope, bubbleId]);
+  }, [scope, bubbleId, spriteId]);
 
   return status;
 }

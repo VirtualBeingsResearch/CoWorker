@@ -239,7 +239,7 @@ test('shows a sprite thinking while it is in a turn or has not answered yet', ()
 });
 
 test('names every sprite tab and the status of every task, bubble, role, and log', () => {
-  assert.deepEqual([...SPRITE_TABS], ['chat', 'overview', 'memory', 'tasks', 'bubbles', 'logs']);
+  assert.deepEqual([...SPRITE_TABS], ['chat', 'overview']);
   for (const status of ['pending', 'in_progress', 'completed', 'cancelled']) {
     assert.ok(SPRITE_TASK_STATUS_LABEL[status], `task status ${status}`);
   }

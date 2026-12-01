@@ -1,536 +1,879 @@
 /**
- * The console's sprite page: a directory on the left, one sprite's direct
- * chat, settings, memory, tasks, bubbles and logs on the right. The selected
- * sprite and tab live in the URL, so a view can be reloaded and linked to.
+ * Sprite management workbench: directory + detail panel focused on direct
+ * chat, overview, external authorization, and conversation handover. Tasks,
+ * alarms, logs, memory, bubbles, and identity/prompts live in the unified
+ * Runtime, MemoryCenter, and Identity pages via the shared subject switcher.
  */
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Archive, ArchiveRestore, Bot, Brain, FileText, Fingerprint, ListTodo, MessageSquare, MessagesSquare, Plus, RefreshCw, Search, Send,
-  ShieldCheck, SlidersHorizontal, TriangleAlert, X,
+  Activity,
+  Archive,
+  ArchiveRestore,
+  ArrowUpRight,
+  Brain,
+  Fingerprint,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  TriangleAlert,
+  X,
 } from 'lucide-react';
-import { formatDateTime } from '../lib/dateTime';
+import { EditableCombobox } from './EditableCombobox';
+import type { EditableComboboxOption } from './comboboxOptions';
+import { Select } from './Select';
+import { Empty, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
+import { SpriteChatPanel } from './SpriteChatPanel';
 import {
-  CHAT_POLL_MS, SPRITE_DEFAULT_TAB, SPRITE_ID_PATTERN, SPRITE_TABS, mergeDirectChatMessages, normalizeDirectChatMessages,
-  sortSprites, spriteApiPath, spriteChatCanSend, spriteChatThinking, spriteMatchesQuery, spriteMessageText,
-  spriteModelLabel, spriteParticipantGrant, spriteStatus, spriteStatusLabel,
-  SPRITE_BUBBLE_STATUS_LABEL, SPRITE_LOG_TYPE_LABEL, SPRITE_MESSAGE_ROLE_LABEL, SPRITE_TASK_STATUS_LABEL,
-  type SpriteDetail, type SpriteDirectChatMessage, type SpriteListItem, type SpriteLogEntry, type SpriteManifest, type SpriteStatus,
+  SPRITE_DEFAULT_TAB,
+  SPRITE_ID_PATTERN,
+  SPRITE_TABS,
+  sortSprites,
+  spriteActiveCount,
+  spriteApiPath,
+  spriteMatchesQuery,
+  spriteModelLabel,
+  spriteParticipantGrant,
+  spriteStatus,
+  spriteStatusLabel,
+  type SpriteDetail,
+  type SpriteListItem,
+  type SpriteParticipantBinding,
   type SpriteTab,
 } from './sprites';
-import { spriteEnumLabel, spriteErrorText } from './spriteWording';
-import { Empty, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
+import { spriteErrorText } from './spriteWording';
+import { formatDateTime } from '../lib/dateTime';
 import { t } from '../i18n/admin';
 
-type SpriteNotice = { kind: 'success' | 'error' | 'info'; text: string };
-type SpriteDetailBundle = { sprite: SpriteDetail; logs: SpriteLogEntry[] };
-type CreateDraft = {
-  name: string; name_meaning: string; role: string; system_prompt_overlay: string;
-  provider: string; model: string; palaces: string; workspace_path: string; authorized_participants: string;
+type SpriteFeedback = { kind: 'success' | 'error'; text: string };
+
+type SpriteCreateDraft = {
+  name: string;
+  role: string;
+  system_prompt_overlay: string;
+  provider: string;
+  model: string;
+  palaces: string[];
+  workspace_path: string;
+  authorized_participants: string[];
 };
-type ChatPage = { messages: unknown; cursor: string | null; thinking?: boolean };
 
-const EMPTY_CREATE: CreateDraft = {
-  name: '', name_meaning: '', role: '', system_prompt_overlay: '', provider: '', model: '', palaces: '', workspace_path: '', authorized_participants: '',
+const EMPTY_DRAFT: SpriteCreateDraft = {
+  name: '',
+  role: '',
+  system_prompt_overlay: '',
+  provider: '',
+  model: '',
+  palaces: [],
+  workspace_path: '',
+  authorized_participants: [],
 };
 
-const TAB_ITEMS: Array<{ id: SpriteTab; label: string; icon: typeof MessageSquare }> = [
-  { id: 'chat', label: '直聊', icon: MessageSquare },
-  { id: 'overview', label: '概览', icon: ShieldCheck },
-  { id: 'memory', label: '记忆', icon: Brain },
-  { id: 'tasks', label: '任务与闹钟', icon: ListTodo },
-  { id: 'bubbles', label: '泡泡', icon: Bot },
-  { id: 'logs', label: '日志', icon: FileText },
-];
+type ModelOverviewPayload = {
+  active?: { provider?: string; model?: string };
+  providers?: string[];
+};
 
-function splitList(value: string): string[] {
-  return value.split(',').map(item => item.trim()).filter(Boolean);
+type ModelCatalogPayload = {
+  providers?: Array<{ name?: string; provider?: string; models?: string[] }>;
+};
+
+type PalaceItem = { id: string; name?: string; description?: string };
+
+type PersonAlias = {
+  participant_id: string;
+  conversation_id?: string | null;
+  channel?: string;
+};
+
+type PersonItem = {
+  person_id: string;
+  display_name: string;
+  aliases?: PersonAlias[];
+};
+
+type TrafficEntry = {
+  participant_id?: string;
+  channel?: string;
+};
+
+type ParticipantSuggestion = EditableComboboxOption & {
+  conversationId?: string;
+};
+
+type SpriteFormSources = {
+  activeProvider: string;
+  providers: string[];
+  modelsByProvider: Map<string, string[]>;
+  palaces: PalaceItem[];
+  participants: ParticipantSuggestion[];
+};
+
+function isExternalParticipantCandidate(id: string): boolean {
+  const value = id.trim();
+  if (!value) return false;
+  const lower = value.toLowerCase();
+  if (lower === 'main' || lower === 'admin:direct') return false;
+  if (lower.startsWith('sprite:') || lower.startsWith('bubble:')) return false;
+  if (lower.endsWith(':control')) return false;
+  return true;
 }
 
-function initialOf(name: string): string {
-  const trimmed = name.trim();
-  return trimmed ? Array.from(trimmed)[0]!.toUpperCase() : '?';
-}
+function useSpriteFormSources(): SpriteFormSources {
+  const modelLoad = useLoad<ModelOverviewPayload>(() => api<ModelOverviewPayload>('/api/admin/model').catch(() => ({} as ModelOverviewPayload)), []);
+  const catalogLoad = useLoad<ModelCatalogPayload>(() => api<ModelCatalogPayload>('/api/admin/model/catalog').catch(() => ({} as ModelCatalogPayload)), []);
+  const palacesLoad = useLoad<{ items?: PalaceItem[] }>(() => api<{ items?: PalaceItem[] }>('/api/admin/content/palaces').catch(() => ({ items: [] })), []);
+  const personsLoad = useLoad<{ persons?: PersonItem[] }>(() => api<{ persons?: PersonItem[] }>('/api/admin/persons').catch(() => ({ persons: [] })), []);
+  const trafficLoad = useLoad<{ entries?: TrafficEntry[] }>(() => api<{ entries?: TrafficEntry[] }>('/api/admin/channel-traffic?limit=200').catch(() => ({ entries: [] })), []);
 
-async function loadDetail(spriteId: string): Promise<SpriteDetailBundle> {
-  const [detail, logs] = await Promise.all([
-    api<{ sprite: SpriteDetail }>(spriteApiPath(spriteId)),
-    api<{ entries: SpriteLogEntry[] }>(spriteApiPath(spriteId, 'logs?limit=100')),
-  ]);
-  return { sprite: detail.sprite, logs: logs.entries || [] };
-}
+  return useMemo(() => {
+    const activeProvider = String(modelLoad.data?.active?.provider || '');
+    const providers = [...new Set((modelLoad.data?.providers || []).filter(Boolean))];
+    const modelsByProvider = new Map<string, string[]>();
+    for (const item of catalogLoad.data?.providers || []) {
+      const key = String(item.name || item.provider || '').trim();
+      if (!key) continue;
+      const models = [...new Set((item.models || []).filter(Boolean))];
+      modelsByProvider.set(key, models);
+      if (!providers.includes(key)) providers.push(key);
+    }
 
-function Notice({ notice }: { notice: SpriteNotice | null }) {
-  if (!notice) return null;
-  return <div className={`notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
-    {notice.kind === 'error' && <TriangleAlert size={16} />}<span>{notice.text}</span>
-  </div>;
+    const palaces = (palacesLoad.data?.items || []).filter(item => Boolean(item?.id));
+
+    const participantMap = new Map<string, ParticipantSuggestion>();
+    for (const person of personsLoad.data?.persons || []) {
+      for (const alias of person.aliases || []) {
+        const pid = String(alias.participant_id || '').trim();
+        if (!isExternalParticipantCandidate(pid)) continue;
+        const label = [person.display_name, alias.channel].filter(Boolean).join(' · ');
+        const conv = alias.conversation_id ? String(alias.conversation_id).trim() : '';
+        if (!participantMap.has(pid)) {
+          participantMap.set(pid, {
+            value: pid,
+            label: label || undefined,
+            detail: conv || undefined,
+            conversationId: conv || undefined,
+          });
+        }
+      }
+    }
+    for (const entry of trafficLoad.data?.entries || []) {
+      const pid = String(entry.participant_id || '').trim();
+      if (!isExternalParticipantCandidate(pid) || participantMap.has(pid)) continue;
+      participantMap.set(pid, {
+        value: pid,
+        label: entry.channel ? String(entry.channel) : undefined,
+      });
+    }
+
+    return {
+      activeProvider,
+      providers,
+      modelsByProvider,
+      palaces,
+      participants: [...participantMap.values()],
+    };
+  }, [modelLoad.data, catalogLoad.data, palacesLoad.data, personsLoad.data, trafficLoad.data]);
 }
 
 export function SpritesPage() {
+  const [selectedId, setSelectedId] = useUrlParam('sprite', SPRITE_ID_PATTERN);
+  const [tab, selectTab] = useUrlTab<SpriteTab>('sprite_tab', SPRITE_TABS, SPRITE_DEFAULT_TAB);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
-  const [selectedParam, selectSprite] = useUrlParam('sprite', SPRITE_ID_PATTERN);
-  const [tab, selectTab] = useUrlTab<SpriteTab>('sprite_tab', SPRITE_TABS, SPRITE_DEFAULT_TAB);
-  const [notice, setNotice] = useState<SpriteNotice | null>(null);
-  const [createDraft, setCreateDraft] = useState<CreateDraft>(EMPTY_CREATE);
+  const [creatingBusy, setCreatingBusy] = useState(false);
   const [createError, setCreateError] = useState('');
-  const [creating2, setCreating2] = useState(false);
+  const [draft, setDraft] = useState<SpriteCreateDraft>(EMPTY_DRAFT);
+  const [feedback, setFeedback] = useState<SpriteFeedback | null>(null);
+  const sources = useSpriteFormSources();
+
   const list = useLoad(() => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites'), []);
-  const items = useMemo(() => sortSprites(list.data?.sprites ?? []), [list.data]);
-  // A sprite the URL names that no longer exists falls back to the first one.
-  const selectedId = selectedParam && items.some(item => item.manifest.id === selectedParam)
-    ? selectedParam
-    : items[0]?.manifest.id ?? '';
-  const detail = useLoad(() => (selectedId ? loadDetail(selectedId) : Promise.resolve(null)), [selectedId]);
-  // While a new selection loads, the previous sprite's data is still in the hook; never show it under the new name.
-  const bundle = detail.data && detail.data.sprite.manifest.id === selectedId ? detail.data : null;
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visible = items.filter(item => spriteMatchesQuery(item, normalizedQuery));
+  const sprites = useMemo(() => sortSprites(list.data?.sprites || []), [list.data?.sprites]);
+  const visible = useMemo(() => sprites.filter(item => spriteMatchesQuery(item, query)), [sprites, query]);
+
+  const activeId = useMemo(() => {
+    if (selectedId && sprites.some(item => item.manifest.id === selectedId)) return selectedId;
+    return sprites[0]?.manifest.id || '';
+  }, [selectedId, sprites]);
 
   useEffect(() => {
-    if (!creating) return;
-    setCreateDraft(EMPTY_CREATE);
-    setCreateError('');
-  }, [creating]);
+    if (selectedId && !list.loading && sprites.length > 0 && !sprites.some(item => item.manifest.id === selectedId)) {
+      setSelectedId('');
+    }
+  }, [selectedId, list.loading, sprites, setSelectedId]);
 
-  const createSprite = async (draft: CreateDraft) => {
+  const detail = useLoad<SpriteDetail | null>(async () => {
+    if (!activeId) return null;
+    const response = await api<{ sprite: SpriteDetail }>(spriteApiPath(activeId));
+    return response.sprite;
+  }, [activeId]);
+
+  const refreshAll = async () => {
+    await Promise.all([list.reload(), activeId ? detail.reload() : Promise.resolve()]);
+  };
+
+  const selectSprite = (id: string) => {
+    setCreating(false);
+    setCreateError('');
+    setFeedback(null);
+    setSelectedId(id);
+  };
+
+  const createSprite = async () => {
     setCreateError('');
     if (!draft.name.trim() || !draft.role.trim()) {
-      setCreateError(t('名字和一句话职责不能为空。'));
+      setCreateError(t('请填写名字和一句话职责。'));
       return;
     }
-    setCreating2(true);
+    setCreatingBusy(true);
     try {
-      const result = await api<{ sprite: SpriteListItem }>('/api/admin/sprites', {
+      const response = await api<{ sprite: SpriteListItem }>('/api/admin/sprites', {
         method: 'POST',
         body: JSON.stringify({
           name: draft.name.trim(),
-          ...(draft.name_meaning.trim() ? { name_meaning: draft.name_meaning.trim() } : {}),
           role: draft.role.trim(),
           ...(draft.system_prompt_overlay.trim() ? { system_prompt_overlay: draft.system_prompt_overlay.trim() } : {}),
           ...(draft.provider.trim() ? { provider: draft.provider.trim() } : {}),
           ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
-          palaces: splitList(draft.palaces),
+          palaces: draft.palaces,
           ...(draft.workspace_path.trim() ? { workspace_path: draft.workspace_path.trim() } : {}),
-          authorized_participants: splitList(draft.authorized_participants),
+          authorized_participants: draft.authorized_participants,
         }),
       });
+      const created = response.sprite;
+      setDraft(EMPTY_DRAFT);
       setCreating(false);
-      // The success stays until the next action, so it is not lost in the reload.
-      setNotice({ kind: 'success', text: t('已创建精灵 {{name}}', { name: result.sprite.manifest.name }) });
-      // Known to the directory at once, so the new sprite is selected before the list refetches.
-      list.setData(current => (current ? { sprites: [...current.sprites, result.sprite] } : current));
-      selectSprite(result.sprite.manifest.id);
-      await list.reload();
+      list.setData(prev => ({ sprites: [created, ...(prev?.sprites || []).filter(item => item.manifest.id !== created.manifest.id)] }));
+      setSelectedId(created.manifest.id);
+      setFeedback({ kind: 'success', text: t('已创建精灵 {{name}}', { name: created.manifest.name }) });
+      void list.reload();
     } catch (error) {
       setCreateError(spriteErrorText(error, t('创建精灵失败')));
     } finally {
-      setCreating2(false);
+      setCreatingBusy(false);
     }
   };
 
-  const refresh = async () => {
-    await list.reload();
-    if (selectedId) await detail.reload();
-  };
+  const activeCount = spriteActiveCount(sprites);
+  const currentDetail = detail.data && detail.data.manifest.id === activeId ? detail.data : null;
 
   return <div className="page-stack">
-    <Panel title="精灵目录" note="主线之外持续存在的生命体，各有自己的记忆、任务和提示词；休眠时不调用模型。" className="sprites-panel" action={<button className="ghost mini" disabled={list.loading} onClick={() => void refresh()}><RefreshCw size={14} />{t('重新读取')}</button>}>
-      {list.error && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{list.error}</span></div>}
-      <div className="people-workbench sprites-workbench">
+    <Panel
+      title="精灵目录"
+      note="主线之外持续存在的生命体，休眠时不调用模型；任务、闹钟、记忆、泡泡与提示词已整合进对应的运行中心、记忆中心和身份档案。"
+      className="sprites-panel"
+      action={<div className="row-actions">
+        <span className="sprite-count">{t('活跃 {{active}} · 共 {{total}}', { active: activeCount, total: sprites.length })}</span>
+        <button className="icon-btn" onClick={() => void refreshAll()} title={t('刷新精灵')} aria-label={t('刷新精灵')}><RefreshCw size={15} /></button>
+      </div>}
+    >
+      {list.loading && !list.data ? <Loading error={list.error} /> : <div className="people-workbench">
         <aside className="people-directory">
-          <div className="people-directory-tools">
-            <div className="person-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label={t('搜索精灵')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索精灵')} />{query && <button type="button" className="person-search-clear" aria-label={t('清空搜索')} title={t('清空')} onClick={() => setQuery('')}><X size={14} /></button>}</div>
-            <button type="button" className={`person-add-toggle${creating ? ' active' : ''}`} aria-expanded={creating} aria-controls="sprite-create-form" aria-label={t('新建精灵')} title={t('新建精灵')} onClick={() => setCreating(open => !open)}><Plus size={16} /></button>
+          <div className="person-search">
+            <Search size={14} aria-hidden="true" />
+            <input aria-label={t('搜索精灵')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索名字或职责')} />
+            {query && <button className="icon-btn" aria-label={t('清空搜索')} onClick={() => setQuery('')}><X size={13} /></button>}
           </div>
-          <div className="people-directory-heading"><span>{normalizedQuery ? t('搜索结果') : t('精灵')}</span><b>{normalizedQuery ? `${visible.length}/${items.length}` : items.length}</b></div>
-          {items.length === 0 ? <div className="person-directory-empty">{t('还没有精灵；可以直接创建，或由主线从泡泡升格。')}</div>
-            : visible.length === 0 ? <div className="person-directory-empty searched"><Search size={18} /><span>{t('没有匹配的精灵')}</span></div>
-            : <div className="person-list">{visible.map(item => {
+          <button
+            className={'ghost mini person-add-toggle' + (creating ? ' active' : '')}
+            onClick={() => { setCreating(open => !open); setCreateError(''); }}
+          >
+            <Plus size={14} />{t(creating ? '取消新建' : '新建精灵')}
+          </button>
+          <div className="person-list" role="listbox" aria-label={t('精灵列表')}>
+            {visible.length ? visible.map(item => {
               const status = spriteStatus(item);
-              const selected = item.manifest.id === selectedId && !creating;
-              return <button type="button" className={`person-row sprite-row${selected ? ' selected' : ''}`} aria-pressed={selected} onClick={() => { setCreating(false); selectSprite(item.manifest.id); }} key={item.manifest.id}>
-                <i className={`sprite-status-dot ${status}`} title={t(spriteStatusLabel(status))} aria-label={t(spriteStatusLabel(status))} />
-                <span className="person-list-copy"><b>{item.manifest.name}</b><small>{item.manifest.role || t('未填写职责')}</small></span>
+              const selected = !creating && item.manifest.id === activeId;
+              return <button
+                key={item.manifest.id}
+                role="option"
+                aria-selected={selected}
+                className={'person-row sprite-row' + (selected ? ' active' : '') + (status === 'archived' ? ' archived' : '')}
+                onClick={() => selectSprite(item.manifest.id)}
+              >
+                <span className={`sprite-status-dot ${status}`} title={t(spriteStatusLabel(status))} aria-label={t(spriteStatusLabel(status))} />
+                <span>
+                  <b>{item.manifest.name}</b>
+                  <small>{item.manifest.role || item.manifest.id}</small>
+                </span>
               </button>;
-            })}</div>}
+            }) : <Empty text={sprites.length ? '没有匹配的精灵。' : '还没有精灵。'} />}
+          </div>
         </aside>
-        <section className="person-detail sprite-detail" aria-label={t('精灵详情')}>
-          {creating
-            ? <SpriteCreateForm busy={creating2} error={createError} draft={createDraft} onChange={setCreateDraft} onSubmit={draft => void createSprite(draft)} onCancel={() => setCreating(false)} />
-            : !selectedId
-              ? <div className="person-detail-empty"><Bot size={30} /><b>{t('还没有精灵')}</b><p>{t('点左上角的 + 新建一位；主线也能把一次泡泡的思考沉淀为精灵。')}</p></div>
-              : !bundle
-                ? <Loading error={detail.error} />
-                : <SpriteDetailBody key={selectedId} bundle={bundle} notice={notice} setNotice={setNotice} tab={tab} selectTab={selectTab} onMutated={async () => { await list.reload(); await detail.reload(); }} />}
+
+        <section className="person-detail sprite-detail">
+          {creating ? (
+            <SpriteCreateForm
+              draft={draft}
+              sources={sources}
+              busy={creatingBusy}
+              error={createError}
+              onChange={setDraft}
+              onCancel={() => { setCreating(false); setCreateError(''); }}
+              onSubmit={() => void createSprite()}
+            />
+          ) : !activeId ? (
+            <div className="person-detail-empty">
+              <Sparkles size={22} />
+              <b>{t('还没有精灵')}</b>
+              <p>{t('从左侧新建一个持续存在的精灵，或由主线在需要长期分工时创建。')}</p>
+            </div>
+          ) : !currentDetail ? (
+            <Loading error={detail.error} />
+          ) : (
+            <SpriteDetailBody
+              detail={currentDetail}
+              sources={sources}
+              tab={tab}
+              onTab={selectTab}
+              feedback={feedback}
+              onFeedback={setFeedback}
+              onRefresh={refreshAll}
+            />
+          )}
         </section>
-      </div>
+      </div>}
     </Panel>
   </div>;
 }
 
-function SpriteCreateForm({ busy, error, draft, onChange, onSubmit, onCancel }: { busy: boolean; error: string; draft: CreateDraft; onChange: (next: CreateDraft) => void; onSubmit: (draft: CreateDraft) => void; onCancel: () => void }) {
-  const [advanced, setAdvanced] = useState(false);
-  const set = (patch: Partial<CreateDraft>) => onChange({ ...draft, ...patch });
-  return <form className="sprite-create" id="sprite-create-form" onSubmit={(event: FormEvent) => { event.preventDefault(); onSubmit(draft); }}>
-    <header className="sprite-create-head"><p className="eyebrow">{t('新建精灵')}</p><h3>{t('给一个新的生命体取名')}</h3><p>{t('名字要像给真实的生命体取名一样郑重：唯一、有寓意，不与主线同名。')}</p></header>
-    <div className="identity-form">
-      <label className="field"><span>{t('名字')}</span><input autoFocus maxLength={32} required value={draft.name} onChange={event => set({ name: event.target.value })} placeholder={t('例如：Athena')} /><small>{t('1–32 个字符；不能与现有精灵或主线重名，也不能是地址。')}</small></label>
-      <label className="field"><span>{t('名字的寓意')}</span><input maxLength={200} value={draft.name_meaning} onChange={event => set({ name_meaning: event.target.value })} placeholder={t('例如：智慧与守望')} /><small>{t('这个名字寄托了什么；会写进它的身份段。')}</small></label>
-      <label className="field"><span>{t('职责')}</span><input maxLength={200} required value={draft.role} onChange={event => set({ role: event.target.value })} placeholder={t('例如：维护项目的长期资料')} /><small>{t('一句话说明它负责什么。')}</small></label>
-    </div>
-    <button type="button" className="ghost mini sprite-create-toggle" aria-expanded={advanced} onClick={() => setAdvanced(open => !open)}><SlidersHorizontal size={14} />{t(advanced ? '收起更多设置' : '更多设置')}</button>
-    {advanced && <div className="sprite-create-advanced">
-      <label className="field"><span>{t('专属定位与边界')}</span><textarea value={draft.system_prompt_overlay} onChange={event => set({ system_prompt_overlay: event.target.value })} placeholder={t('可选：工作风格、汇报方式与行为边界')} /></label>
-      <div className="field-grid">
-        <label className="field"><span>{t('Provider')}</span><input value={draft.provider} onChange={event => set({ provider: event.target.value })} placeholder={t('留空继承主线')} /></label>
-        <label className="field"><span>{t('模型')}</span><input value={draft.model} onChange={event => set({ model: event.target.value })} placeholder={t('留空继承主线')} /></label>
+function SpriteCreateForm({
+  draft,
+  sources,
+  busy,
+  error,
+  onChange,
+  onCancel,
+  onSubmit,
+}: {
+  draft: SpriteCreateDraft;
+  sources: SpriteFormSources;
+  busy: boolean;
+  error: string;
+  onChange: (next: SpriteCreateDraft) => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}) {
+  const [palacePick, setPalacePick] = useState('');
+  const [participantPick, setParticipantPick] = useState('');
+  const [participantWarning, setParticipantWarning] = useState('');
+  const set = (patch: Partial<SpriteCreateDraft>) => onChange({ ...draft, ...patch });
+
+  const providerOptions = useMemo(() => [
+    { value: '', label: sources.activeProvider ? t('留空继承主线（{{provider}}）', { provider: sources.activeProvider }) : t('留空继承主线') },
+    ...sources.providers.map(name => ({ value: name, label: name })),
+  ], [sources.activeProvider, sources.providers]);
+
+  const effectiveProvider = draft.provider || sources.activeProvider;
+  const modelOptions = useMemo<EditableComboboxOption[]>(() => {
+    const list = sources.modelsByProvider.get(effectiveProvider) || [];
+    return list.map(modelId => ({ value: modelId }));
+  }, [effectiveProvider, sources.modelsByProvider]);
+
+  const availablePalaces = useMemo(() => sources.palaces.filter(item => !draft.palaces.includes(item.id)), [sources.palaces, draft.palaces]);
+  const availableParticipants = useMemo(
+    () => sources.participants.filter(item => !draft.authorized_participants.includes(item.value)),
+    [sources.participants, draft.authorized_participants],
+  );
+
+  const addPalace = (id: string) => {
+    const clean = id.trim();
+    if (!clean || draft.palaces.includes(clean)) return;
+    set({ palaces: [...draft.palaces, clean] });
+    setPalacePick('');
+  };
+
+  const addParticipant = (raw = participantPick) => {
+    const participantId = spriteParticipantGrant(raw);
+    if (!participantId) {
+      setParticipantWarning(t('请输入有效的外部通信对象，不能授权 *:control 地址。'));
+      return;
+    }
+    setParticipantWarning('');
+    if (!draft.authorized_participants.includes(participantId)) {
+      set({ authorized_participants: [...draft.authorized_participants, participantId] });
+    }
+    setParticipantPick('');
+  };
+
+  return <form className="sprite-create" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
+    <header className="sprite-create-head">
+      <div>
+        <h3>{t('新建精灵')}</h3>
+        <p>{t('像给一个真实的生命体取名一样认真对待；创建后处于休眠，发消息或到闹钟才会唤醒。')}</p>
       </div>
-      <label className="field"><span>{t('认领宫殿')}</span><input value={draft.palaces} onChange={event => set({ palaces: event.target.value })} placeholder={t('逗号分隔，例如 ocean, records')} /></label>
-      <label className="field"><span>{t('工作目录')}</span><input value={draft.workspace_path} onChange={event => set({ workspace_path: event.target.value })} placeholder={t('留空使用当前工作区')} /></label>
-      <label className="field"><span>{t('外部通信白名单')}</span><input value={draft.authorized_participants} onChange={event => set({ authorized_participants: event.target.value })} placeholder={t('逗号分隔；之后可单独授权')} /></label>
-    </div>}
+    </header>
+    <div className="field-grid">
+      <label className="field">
+        <span>{t('名字')}</span>
+        <input required maxLength={32} value={draft.name} onChange={event => set({ name: event.target.value })} placeholder={t('例如：Athena')} />
+        <small>{t('唯一、不与主线同名，也不能使用地址或保留字。')}</small>
+      </label>
+      <label className="field">
+        <span>{t('一句话职责')}</span>
+        <input required maxLength={200} value={draft.role} onChange={event => set({ role: event.target.value })} placeholder={t('例如：长期维护代码库健康度')} />
+        <small>{t('说明它长期负责什么，会写进它的身份提示词。')}</small>
+      </label>
+    </div>
+
+    <details className="sprite-create-more">
+      <summary>{t('更多设置（专属定位、模型、宫殿、工作目录、白名单）')}</summary>
+      <div className="sprite-create-more-body">
+        <label className="field">
+          <span>{t('专属定位（Overlay）')}</span>
+          <textarea value={draft.system_prompt_overlay} onChange={event => set({ system_prompt_overlay: event.target.value })} placeholder={t('默认放在提示词最前面：定义它的工作方式、领域口径或边界')} />
+        </label>
+
+        <div className="field-grid">
+          <div className="field">
+            <span className="field-label">{t('Provider')}</span>
+            <Select
+              aria-label={t('精灵 Provider')}
+              value={draft.provider}
+              onChange={value => set({ provider: value, model: value !== draft.provider ? '' : draft.model })}
+              options={providerOptions}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="sprite-create-model">{t('模型')}</label>
+            <EditableCombobox
+              id="sprite-create-model"
+              value={draft.model}
+              options={modelOptions}
+              onChange={value => set({ model: value })}
+              placeholder={t('留空继承主线')}
+              emptyMessage={t('当前 Provider 没有预设模型目录，可直接输入模型 ID。')}
+              toggleLabel={t('展开模型列表')}
+            />
+          </div>
+        </div>
+
+        <label className="field">
+          <span>{t('工作目录')}</span>
+          <input value={draft.workspace_path} onChange={event => set({ workspace_path: event.target.value })} placeholder={t('留空继承主线工作目录')} />
+        </label>
+
+        <div className="field">
+          <span className="field-label">{t('认领宫殿')}</span>
+          <div className="sprite-chip-picker">
+            {sources.palaces.length > 0 ? (
+              <Select
+                aria-label={t('选择要认领的宫殿')}
+                value={palacePick}
+                onChange={addPalace}
+                options={[
+                  { value: '', label: availablePalaces.length ? t('选择一个宫殿添加…') : t('已添加全部宫殿') },
+                  ...availablePalaces.map(item => ({ value: item.id, label: item.name ? `${item.name} (${item.id})` : item.id })),
+                ]}
+              />
+            ) : (
+              <small className="sprite-muted-hint">{t('尚未在能力内容中创建宫殿；可创建后再调整。')}</small>
+            )}
+            {draft.palaces.length > 0 && (
+              <div className="sprite-chips">
+                {draft.palaces.map(id => (
+                  <span className="sprite-chip" key={id}>
+                    <code>{id}</code>
+                    <button type="button" className="icon-btn" aria-label={t('移除宫殿 {{id}}', { id })} onClick={() => set({ palaces: draft.palaces.filter(item => item !== id) })}>
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="sprite-create-participant">{t('外部通信白名单')}</label>
+          <div className="sprite-chip-picker">
+            <div className="sprite-picker-row">
+              <EditableCombobox
+                id="sprite-create-participant"
+                value={participantPick}
+                options={availableParticipants}
+                onChange={value => { setParticipantPick(value); setParticipantWarning(''); }}
+                placeholder={t('从通信录选择或输入外部通信对象')}
+                emptyMessage={t('没有匹配的通信录或近期通道对象，可直接输入完整地址。')}
+                toggleLabel={t('展开通信对象列表')}
+              />
+              <button type="button" className="ghost" disabled={!participantPick.trim()} onClick={() => addParticipant()}>
+                <Plus size={14} />{t('添加')}
+              </button>
+            </div>
+            {participantWarning && <small className="sprite-field-error">{participantWarning}</small>}
+            {draft.authorized_participants.length > 0 && (
+              <div className="sprite-chips">
+                {draft.authorized_participants.map(pid => (
+                  <span className="sprite-chip" key={pid}>
+                    <code>{pid}</code>
+                    <button type="button" className="icon-btn" aria-label={t('移除授权对象 {{id}}', { id: pid })} onClick={() => set({ authorized_participants: draft.authorized_participants.filter(item => item !== pid) })}>
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </details>
+
     {error && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{error}</span></div>}
-    <div className="panel-actions"><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button type="submit" className="primary" disabled={busy}><Plus size={15} />{t(busy ? '创建中…' : '创建精灵')}</button></div>
+    <div className="panel-actions">
+      <button type="button" className="ghost" disabled={busy} onClick={onCancel}>{t('取消')}</button>
+      <button type="submit" className="primary" disabled={busy || !draft.name.trim() || !draft.role.trim()}>
+        <Sparkles size={15} />{t(busy ? '创建中…' : '创建精灵')}
+      </button>
+    </div>
   </form>;
 }
 
-type DetailProps = {
-  bundle: SpriteDetailBundle;
-  notice: SpriteNotice | null;
-  setNotice: (notice: SpriteNotice | null) => void;
+function SpriteDetailBody({
+  detail,
+  sources,
+  tab,
+  onTab,
+  feedback,
+  onFeedback,
+  onRefresh,
+}: {
+  detail: SpriteDetail;
+  sources: SpriteFormSources;
   tab: SpriteTab;
-  selectTab: (next: SpriteTab) => void;
-  onMutated: () => Promise<void>;
-};
-
-function SpriteDetailBody({ bundle, notice, setNotice, tab, selectTab, onMutated }: DetailProps) {
-  const { sprite } = bundle;
-  const [lifecycleBusy, setLifecycleBusy] = useState(false);
-  const status = spriteStatus(sprite);
-  const manifest = sprite.manifest;
+  onTab: (next: SpriteTab) => void;
+  feedback: SpriteFeedback | null;
+  onFeedback: (next: SpriteFeedback | null) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const { manifest, runtime } = detail;
+  const status = spriteStatus(detail);
   const archived = status === 'archived';
-  const setLifecycle = async (action: 'archive' | 'unarchive') => {
-    if (action === 'archive' && !window.confirm(t('归档精灵 {{name}}？它的运行态会释放，接手的会话交还主线，直聊历史保留。', { name: manifest.name }))) return;
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+
+  const toggleArchive = async () => {
+    const prompt = archived
+      ? t('唤醒精灵 {{name}}？它会以被动休眠模式重新加载。', { name: manifest.name })
+      : t('归档精灵 {{name}}？它会停止运行、交还全部接手会话，并保留记忆与历史供随时唤醒。', { name: manifest.name });
+    if (!window.confirm(prompt)) return;
     setLifecycleBusy(true);
-    setNotice(null);
+    onFeedback(null);
     try {
-      await api(spriteApiPath(manifest.id, action), { method: 'POST' });
-      setNotice({ kind: 'success', text: t(action === 'archive' ? '精灵已归档' : '精灵已唤醒') });
-      await onMutated();
+      await api(spriteApiPath(manifest.id, archived ? 'unarchive' : 'archive'), { method: 'POST' });
+      onFeedback({ kind: 'success', text: t(archived ? '已唤醒精灵 {{name}}' : '已归档精灵 {{name}}', { name: manifest.name }) });
+      await onRefresh();
     } catch (error) {
-      setNotice({ kind: 'error', text: spriteErrorText(error, t('操作失败')) });
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t(archived ? '唤醒失败' : '归档失败')) });
     } finally {
       setLifecycleBusy(false);
     }
   };
+
+  const identityHref = `?section=identity&subject=${encodeURIComponent(manifest.id)}`;
+
   return <>
     <header className="person-profile-head sprite-detail-head">
-      <span className={`person-avatar large sprite-avatar ${status}`} aria-hidden="true">{initialOf(manifest.name)}</span>
+      <div className={`sprite-avatar ${status}`} aria-hidden="true">{(manifest.name || '?').trim().slice(0, 1).toUpperCase()}</div>
       <div className="person-identity-copy">
-        <div className="person-name-display"><h3>{manifest.name}</h3><span className={`sprite-status-pill ${status}`}><i className={`sprite-status-dot ${status}`} aria-hidden="true" />{t(spriteStatusLabel(status))}</span></div>
-        <p className="sprite-detail-role">{manifest.role || t('未填写职责')}</p>
-        <small className="sprite-detail-meta">{spriteModelLabel(sprite)} · {t('活跃泡泡 {{count}}', { count: sprite.runtime.active_bubbles })} · {t('直聊 {{count}} 条', { count: sprite.runtime.direct_message_count })}</small>
+        <div className="sprite-title-line">
+          <h3>{manifest.name}</h3>
+          <span className={`sprite-status-pill ${status}`}>{t(spriteStatusLabel(status))}</span>
+        </div>
+        <p className="sprite-role-line">{manifest.role || t('未填写职责')}</p>
+        <small className="sprite-meta-line">{manifest.id}{' · '}{spriteModelLabel(detail)}</small>
       </div>
       <div className="row-actions">
-        <a className="ghost mini" href={`?section=identity&subject=${encodeURIComponent(manifest.id)}`} title={t('身份与提示词')}><Fingerprint size={14} />{t('设置')}</a>
-        {archived
-          ? <button type="button" className="primary mini" disabled={lifecycleBusy} onClick={() => void setLifecycle('unarchive')}><ArchiveRestore size={14} />{t('唤醒')}</button>
-          : <button type="button" className="danger-outline mini" disabled={lifecycleBusy} onClick={() => void setLifecycle('archive')}><Archive size={14} />{t('归档')}</button>}
+        <a className="ghost mini" href={identityHref}><Settings2 size={14} />{t('身份与提示词')}</a>
+        <button className={archived ? 'primary mini' : 'danger-outline mini'} disabled={lifecycleBusy} onClick={() => void toggleArchive()}>
+          {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+          {t(lifecycleBusy ? (archived ? '唤醒中…' : '归档中…') : (archived ? '唤醒' : '归档'))}
+        </button>
       </div>
     </header>
-    <Notice notice={notice} />
-    <TabBar className="sprite-tabs" label={t('精灵视图')} value={tab} onChange={selectTab} items={TAB_ITEMS} />
-    {tab === 'chat' && <SpriteChat sprite={sprite} setNotice={setNotice} onSent={onMutated} />}
-    {tab === 'overview' && <SpriteOverview key={`${manifest.id}-${manifest.authorized_participants.length}-${manifest.bound_participants.length}`} sprite={sprite} archived={archived} setNotice={setNotice} onMutated={onMutated} />}
-    {tab === 'memory' && <SpriteMemory sprite={sprite} />}
-    {tab === 'tasks' && <SpriteTasks sprite={sprite} />}
-    {tab === 'bubbles' && <SpriteBubbles sprite={sprite} />}
-    {tab === 'logs' && <SpriteLogs logs={bundle.logs} />}
+
+    {feedback && (
+      <div className={`notice ${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
+        {feedback.kind === 'error' && <TriangleAlert size={15} />}
+        <span>{feedback.text}</span>
+      </div>
+    )}
+
+    <TabBar className="sprite-tabs" label="精灵视图" value={tab} onChange={onTab} items={[
+      { id: 'chat', label: '对话', icon: MessageSquare },
+      { id: 'overview', label: '概览与授权', icon: ShieldCheck },
+    ]} />
+
+    {tab === 'chat'
+      ? <SpriteChatPanel detail={detail} onSent={onRefresh} />
+      : <SpriteOverview detail={detail} sources={sources} archived={archived} onFeedback={onFeedback} onRefresh={onRefresh} activeBubbles={runtime.active_bubbles} />}
   </>;
 }
 
-function SpriteChat({ sprite, setNotice, onSent }: { sprite: SpriteDetail; setNotice: (notice: SpriteNotice | null) => void; onSent: () => Promise<void> }) {
-  const manifest = sprite.manifest;
-  const canSend = spriteChatCanSend(spriteStatus(sprite));
-  const [messages, setMessages] = useState<SpriteDirectChatMessage[]>([]);
-  const [thinking, setThinking] = useState(false);
-  const [chatError, setChatError] = useState('');
-  const [sending, setSending] = useState(false);
-  const [draft, setDraft] = useState('');
-  const logRef = useRef<HTMLDivElement | null>(null);
-  const stick = useRef(true);
-  const scrollToEnd = () => {
-    const node = logRef.current;
-    if (node && stick.current) node.scrollTop = node.scrollHeight;
-  };
-  // Newest direct turns only: each poll asks for what follows the last message held.
-  useEffect(() => {
-    let disposed = false;
-    let timer = 0;
-    let cursor: string | null = null;
-    setMessages([]);
-    setChatError('');
-    const poll = async () => {
-      const after = cursor ? `&after=${encodeURIComponent(cursor)}` : '';
-      try {
-        const page = await api<ChatPage>(spriteApiPath(manifest.id, `messages?limit=200${after}`));
-        if (disposed) return;
-        const incoming = normalizeDirectChatMessages(page.messages);
-        if (page.cursor) cursor = page.cursor;
-        else if (incoming.length > 0) cursor = incoming[incoming.length - 1]!.id;
-        setMessages(current => (incoming.length > 0 ? mergeDirectChatMessages(current, incoming) : current));
-        setThinking(Boolean(page.thinking));
-        setChatError('');
-      } catch (error) {
-        if (!disposed) setChatError(spriteErrorText(error, t('直聊记录加载失败')));
-      }
-    };
-    // The first read is immediate, so the history is there even in a tab opened in the background;
-    // the ones that follow ask only for what is new.
-    const tick = async () => {
-      await poll();
-      if (!disposed) timer = window.setTimeout(() => void tick(), CHAT_POLL_MS);
-    };
-    void tick();
-    return () => { disposed = true; window.clearTimeout(timer); };
-  }, [manifest.id]);
-  useEffect(() => { scrollToEnd(); }, [messages]);
-  const onScroll = () => {
-    const node = logRef.current;
-    if (node) stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
-  };
-  const send = async () => {
-    const content = draft.trim();
-    if (!content || !canSend || sending) return;
-    setSending(true);
-    setChatError('');
-    setNotice(null);
-    try {
-      const result = await api<{ message: SpriteDirectChatMessage; messages?: unknown }>(spriteApiPath(manifest.id, 'messages'), { method: 'POST', body: JSON.stringify({ content }) });
-      const incoming = result.messages ? normalizeDirectChatMessages(result.messages) : [result.message];
-      stick.current = true;
-      setMessages(current => mergeDirectChatMessages(current, incoming));
-      setDraft('');
-      // The sprite has the message now; the next poll reports whether it is thinking.
-      void onSent();
-    } catch (error) {
-      setChatError(spriteErrorText(error, t('消息发送失败')));
-    } finally {
-      setSending(false);
-    }
-  };
-  const showThinking = canSend && spriteChatThinking(messages, thinking);
-  return <div className="sprite-chat">
-    <div className="sprite-chat-log" ref={logRef} onScroll={onScroll} role="log" aria-label={t('与 {{name}} 的直聊', { name: manifest.name })}>
-      {messages.length === 0 && !showThinking
-        ? <div className="empty"><MessageSquare size={22} /><p>{t('还没有本机直聊记录。')}</p></div>
-        : messages.map(message => <article className={`sprite-chat-message ${message.role}`} key={message.id}>
-          <header><b>{message.role === 'caretaker' ? t('照看者') : manifest.name}</b><small>{message.timestamp ? formatDateTime(message.timestamp) : ''}</small></header>
-          <p>{message.content}</p>
-          {message.attachments.length > 0 && <small className="sprite-chat-attachments">{message.attachments.map(attachment => attachment.filename).join(' · ')}</small>}
-        </article>)}
-      {showThinking && <div className="sprite-chat-thinking" role="status"><span className="state-pulse" aria-hidden="true"><i /><i /><i /></span><span>{t('{{name}} 正在思考…', { name: manifest.name })}</span></div>}
-    </div>
-    <form className="sprite-chat-compose" onSubmit={(event: FormEvent) => { event.preventDefault(); void send(); }}>
-      <textarea aria-label={t('发给 {{name}} 的消息', { name: manifest.name })} rows={3} value={draft} disabled={!canSend || sending} onChange={event => setDraft(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}
-        placeholder={canSend ? t('直接和它说话；消息会唤醒休眠中的精灵。Enter 发送，Shift+Enter 换行。') : t('已归档的精灵不能接收新消息；请先唤醒。')} />
-      <button type="submit" className="primary" disabled={!canSend || sending || !draft.trim()}><Send size={15} />{t(sending ? '发送中…' : '发送')}</button>
-    </form>
-    <Notice notice={chatError ? { kind: 'error', text: chatError } : null} />
-  </div>;
-}
-
-function SpriteOverview({ sprite, archived, setNotice, onMutated }: { sprite: SpriteDetail; archived: boolean; setNotice: (notice: SpriteNotice | null) => void; onMutated: () => Promise<void> }) {
-  const manifest = sprite.manifest;
-  const [authorizeDraft, setAuthorizeDraft] = useState('');
+function SpriteOverview({
+  detail,
+  sources,
+  archived,
+  activeBubbles,
+  onFeedback,
+  onRefresh,
+}: {
+  detail: SpriteDetail;
+  sources: SpriteFormSources;
+  archived: boolean;
+  activeBubbles: number;
+  onFeedback: (next: SpriteFeedback | null) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const { manifest, runtime } = detail;
+  const [grantInput, setGrantInput] = useState('');
   const [authorizeBusy, setAuthorizeBusy] = useState(false);
-  const [revokePending, setRevokePending] = useState<string | null>(null);
-  const [transferDraft, setTransferDraft] = useState({ participant_id: '', conversation_id: '', handover_note: '' });
+  const [revokePending, setRevokePending] = useState('');
+  const [transferParticipant, setTransferParticipant] = useState('');
+  const [transferConversation, setTransferConversation] = useState('');
+  const [transferNote, setTransferNote] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
-  const [releaseBusy, setReleaseBusy] = useState<string | null>(null);
-  const [actionError, setActionError] = useState('');
-  const grant = async (event: FormEvent) => {
-    event.preventDefault();
-    const participant = spriteParticipantGrant(authorizeDraft);
-    if (!participant) {
-      setActionError(t('请输入有效的通信对象；宿主控制通道不能授权。'));
+  const [releaseBusy, setReleaseBusy] = useState('');
+
+  useEffect(() => { setRevokePending(''); }, [manifest.id]);
+
+  const grantOptions = useMemo(
+    () => sources.participants.filter(item => !manifest.authorized_participants.includes(item.value)),
+    [sources.participants, manifest.authorized_participants],
+  );
+
+  const transferOptions = useMemo(
+    () => sources.participants,
+    [sources.participants],
+  );
+
+  const grant = async () => {
+    const participantId = spriteParticipantGrant(grantInput);
+    if (!participantId) {
+      onFeedback({ kind: 'error', text: t('请输入有效的外部通信对象，不能授权 *:control 地址。') });
       return;
     }
     setAuthorizeBusy(true);
-    setActionError('');
+    onFeedback(null);
     try {
-      await api(spriteApiPath(manifest.id, 'authorize'), { method: 'POST', body: JSON.stringify({ action: 'grant', participant_id: participant }) });
-      setAuthorizeDraft('');
-      setRevokePending(null);
-      setNotice({ kind: 'success', text: t('已授予外部通信权限：{{participant}}', { participant }) });
-      await onMutated();
+      await api(spriteApiPath(manifest.id, 'authorize'), {
+        method: 'POST',
+        body: JSON.stringify({ action: 'grant', participant_id: participantId }),
+      });
+      setGrantInput('');
+      onFeedback({ kind: 'success', text: t('已授权直接联系 {{participant}}', { participant: participantId }) });
+      await onRefresh();
     } catch (error) {
-      setActionError(spriteErrorText(error, t('授权失败')));
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t('授权失败')) });
     } finally {
       setAuthorizeBusy(false);
     }
   };
-  const revoke = async (participant: string) => {
+
+  const revoke = async (participantId: string) => {
     setAuthorizeBusy(true);
-    setActionError('');
+    onFeedback(null);
     try {
-      await api(spriteApiPath(manifest.id, 'authorize'), { method: 'POST', body: JSON.stringify({ action: 'revoke', participant_id: participant }) });
-      setRevokePending(null);
-      setNotice({ kind: 'success', text: t('已撤销外部通信权限：{{participant}}', { participant }) });
-      await onMutated();
+      await api(spriteApiPath(manifest.id, 'authorize'), {
+        method: 'POST',
+        body: JSON.stringify({ action: 'revoke', participant_id: participantId }),
+      });
+      setRevokePending('');
+      onFeedback({ kind: 'success', text: t('已撤销 {{participant}} 的直接通信授权', { participant: participantId }) });
+      await onRefresh();
     } catch (error) {
-      setActionError(spriteErrorText(error, t('授权失败')));
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t('撤销授权失败')) });
     } finally {
       setAuthorizeBusy(false);
     }
   };
-  const transfer = async (event: FormEvent) => {
-    event.preventDefault();
-    const participant = transferDraft.participant_id.trim();
-    if (!participant) {
-      setActionError(t('请提供要转交的通信对象。'));
+
+  const transfer = async () => {
+    const participantId = spriteParticipantGrant(transferParticipant);
+    if (!participantId) {
+      onFeedback({ kind: 'error', text: t('请输入有效的外部通信对象，不能授权 *:control 地址。') });
       return;
     }
     setTransferBusy(true);
-    setActionError('');
+    onFeedback(null);
     try {
       await api(spriteApiPath(manifest.id, 'transfer'), {
         method: 'POST',
         body: JSON.stringify({
-          participant_id: participant,
-          ...(transferDraft.conversation_id.trim() ? { conversation_id: transferDraft.conversation_id.trim() } : {}),
-          ...(transferDraft.handover_note.trim() ? { handover_note: transferDraft.handover_note.trim() } : {}),
+          participant_id: participantId,
+          ...(transferConversation.trim() ? { conversation_id: transferConversation.trim() } : {}),
+          ...(transferNote.trim() ? { handover_note: transferNote.trim() } : {}),
         }),
       });
-      setTransferDraft({ participant_id: '', conversation_id: '', handover_note: '' });
-      setNotice({ kind: 'success', text: t('已把 {{participant}} 的会话交给 {{name}}', { participant, name: manifest.name }) });
-      await onMutated();
+      setTransferParticipant('');
+      setTransferConversation('');
+      setTransferNote('');
+      onFeedback({ kind: 'success', text: t('已把 {{participant}} 转交给 {{name}}', { participant: participantId, name: manifest.name }) });
+      await onRefresh();
     } catch (error) {
-      setActionError(spriteErrorText(error, t('转交失败')));
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t('转交失败')) });
     } finally {
       setTransferBusy(false);
     }
   };
-  const release = async (binding: SpriteManifest['bound_participants'][number]) => {
-    setReleaseBusy(binding.participant_id);
-    setActionError('');
+
+  const release = async (binding: SpriteParticipantBinding) => {
+    const key = `${binding.participant_id}|${binding.conversation_id || ''}`;
+    setReleaseBusy(key);
+    onFeedback(null);
     try {
-      await api(spriteApiPath(manifest.id, 'release'), { method: 'POST', body: JSON.stringify({ participant_id: binding.participant_id, ...(binding.conversation_id ? { conversation_id: binding.conversation_id } : {}) }) });
-      setNotice({ kind: 'success', text: t('已收回 {{participant}} 的会话', { participant: binding.participant_id }) });
-      await onMutated();
+      await api(spriteApiPath(manifest.id, 'release'), {
+        method: 'POST',
+        body: JSON.stringify({
+          participant_id: binding.participant_id,
+          ...(binding.conversation_id ? { conversation_id: binding.conversation_id } : {}),
+        }),
+      });
+      onFeedback({ kind: 'success', text: t('已收回 {{participant}}，交还主线处理', { participant: binding.participant_id }) });
+      await onRefresh();
     } catch (error) {
-      setActionError(spriteErrorText(error, t('交还失败')));
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t('交还失败')) });
     } finally {
-      setReleaseBusy(null);
+      setReleaseBusy('');
     }
   };
+
+  const handleTransferParticipantChange = (nextValue: string) => {
+    setTransferParticipant(nextValue);
+    const matched = transferOptions.find(item => item.value === nextValue);
+    if (matched?.conversationId && !transferConversation.trim()) {
+      setTransferConversation(matched.conversationId);
+    }
+  };
+
+  const subjectParam = encodeURIComponent(manifest.id);
+
   return <div className="sprite-overview">
+    <div className="sprite-jump-grid">
+      <a className="sprite-jump-card" href={`?section=identity&subject=${subjectParam}`}>
+        <span className="sprite-jump-icon"><Fingerprint size={17} /></span>
+        <div>
+          <b>{t('身份与提示词')}</b>
+          <small>{manifest.prompt_template ? t('自定义模板 · 编辑名字、职责与 Overlay') : t('默认模板 · 编辑名字、职责与 Overlay')}</small>
+        </div>
+        <ArrowUpRight size={15} />
+      </a>
+      <a className="sprite-jump-card" href={`?section=runtime&subject=${subjectParam}`}>
+        <span className="sprite-jump-icon"><Activity size={17} /></span>
+        <div>
+          <b>{t('运行中心')}</b>
+          <small>{t('任务 {{tasks}} · 闹钟 {{alarms}} · 运行日志', { tasks: runtime.task_count, alarms: runtime.alarm_count })}</small>
+        </div>
+        <ArrowUpRight size={15} />
+      </a>
+      <a className="sprite-jump-card" href={`?section=memory&subject=${subjectParam}`}>
+        <span className="sprite-jump-icon"><Brain size={17} /></span>
+        <div>
+          <b>{t('记忆中心')}</b>
+          <small>{t('短期 {{messages}} · 脊柱 {{nodes}} · 活跃泡泡 {{bubbles}}', { messages: runtime.short_term_messages, nodes: runtime.memory_tree_nodes, bubbles: activeBubbles })}</small>
+        </div>
+        <ArrowUpRight size={15} />
+      </a>
+    </div>
+
     <dl className="sprite-facts">
-      <div><dt>{t('精灵 ID')}</dt><dd><code>{manifest.id}</code></dd></div>
-      <div><dt>{t('模型')}</dt><dd>{spriteModelLabel(sprite)}</dd></div>
-      <div><dt>{t('名字的寓意')}</dt><dd>{manifest.name_meaning || t('未填写')}</dd></div>
-      <div><dt>{t('认领宫殿')}</dt><dd>{manifest.palaces.length ? manifest.palaces.join(', ') : t('未认领')}</dd></div>
-      <div><dt>{t('工作区')}</dt><dd><code>{manifest.workspace_path}</code></dd></div>
-      <div><dt>{t('升格来源')}</dt><dd>{manifest.promoted_from_bubble_id ? <code>{manifest.promoted_from_bubble_id}</code> : t('直接创建')}</dd></div>
-      <div><dt>{t('创建时间')}</dt><dd>{manifest.created_at ? formatDateTime(manifest.created_at) : '—'}</dd></div>
-      <div><dt>{t('空闲唤醒')}</dt><dd>{manifest.allow_tick ? t('跟随主线 tick') : t('仅显式事件或闹钟')}</dd></div>
-      <div><dt>{t('周期潜意识')}</dt><dd>{manifest.enable_periodic_subconscious ? t('已开启') : t('仅压缩前总结')}</dd></div>
-      <div><dt>{t('提示词模板')}</dt><dd>{manifest.prompt_template.trim() ? t('自定义') : t('默认布局')}</dd></div>
+      <div><dt>{t('模型')}</dt><dd>{spriteModelLabel(detail)}</dd></div>
+      <div><dt>{t('认领宫殿')}</dt><dd>{manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定')}</dd></div>
+      <div><dt>{t('工作目录')}</dt><dd><code>{manifest.workspace_path || t('继承主线')}</code></dd></div>
+      <div><dt>{t('创建时间')}</dt><dd>{formatDateTime(manifest.created_at)}</dd></div>
+      {manifest.system_prompt_overlay.trim() && (
+        <div className="sprite-fact-wide">
+          <dt>{t('专属定位（Overlay）')}</dt>
+          <dd className="sprite-overlay-preview">{manifest.system_prompt_overlay}</dd>
+        </div>
+      )}
     </dl>
-    <a className="ghost mini sprite-settings-link" href={`?section=identity&subject=${encodeURIComponent(manifest.id)}`}><Fingerprint size={14} />{t('编辑身份与提示词')}</a>
-    {manifest.system_prompt_overlay && <div className="sprite-overlay"><b>{t('专属定位与边界')}</b><pre>{manifest.system_prompt_overlay}</pre></div>}
+
     <section className="sprite-section">
-      <header><ShieldCheck size={15} /><b>{t('外部通信授权')}</b><small>{t('本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small></header>
-      <form className="sprite-authorize-form" onSubmit={event => void grant(event)}>
-        <input aria-label={t('通信对象')} value={authorizeDraft} onChange={event => setAuthorizeDraft(event.target.value)} placeholder={t('例如 wecom:group:proj1')} />
-        <button type="submit" className="ghost" disabled={authorizeBusy || !authorizeDraft.trim()}>{t('授予')}</button>
+      <header>
+        <h4><ShieldCheck size={15} />{t('外部通信授权')}</h4>
+        <small>{t('本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+      </header>
+      <form className="sprite-authorize-form" onSubmit={event => { event.preventDefault(); void grant(); }}>
+        <div className="field">
+          <EditableCombobox
+            id={`sprite-auth-${manifest.id}`}
+            value={grantInput}
+            options={grantOptions}
+            onChange={setGrantInput}
+            placeholder={t('从通信录选择或输入，例如 wecom:group:proj1')}
+            emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
+            toggleLabel={t('展开外部通信对象')}
+          />
+        </div>
+        <button type="submit" className="primary" disabled={authorizeBusy || !grantInput.trim()}>
+          {t(authorizeBusy ? '处理中…' : '授予')}
+        </button>
       </form>
-      <div className="sprite-authorize-list">
-        {manifest.authorized_participants.length === 0 && <span className="sprite-muted">{t('仅允许主线转达；没有直接外发对象。')}</span>}
-        {manifest.authorized_participants.map(participant => (revokePending === participant
-          ? <span className="sprite-chip pending" key={participant}><span>{participant}</span><button type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participant)}>{t('确认撤销')}</button><button type="button" className="ghost mini" aria-label={t('取消撤销 {{participant}}', { participant })} onClick={() => setRevokePending(null)}><X size={12} /></button></span>
-          : <button type="button" className="sprite-chip" title={t('撤销授权 {{participant}}', { participant })} aria-label={t('撤销授权 {{participant}}', { participant })} disabled={authorizeBusy} onClick={() => setRevokePending(participant)} key={participant}>{participant} ×</button>))}
+      <div className="sprite-chips">
+        {manifest.authorized_participants.length ? manifest.authorized_participants.map(participantId => {
+          const confirming = revokePending === participantId;
+          return <span className={'sprite-chip' + (confirming ? ' pending' : '')} key={participantId}>
+            <code>{participantId}</code>
+            {confirming ? <>
+              <button type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participantId)}>{t('确认撤销')}</button>
+              <button type="button" className="ghost mini" disabled={authorizeBusy} onClick={() => setRevokePending('')}>{t('取消')}</button>
+            </> : (
+              <button type="button" className="icon-btn" disabled={authorizeBusy} title={t('撤销授权')} aria-label={t('撤销 {{participant}} 的授权', { participant: participantId })} onClick={() => setRevokePending(participantId)}><X size={13} /></button>
+            )}
+          </span>;
+        }) : <p className="sprite-muted">{t('仅允许主线转达；没有直接外发对象。')}</p>}
       </div>
     </section>
+
     <section className="sprite-section">
-      <header><MessagesSquare size={15} /><b>{t('接手的会话')}</b><small>{t('这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small></header>
-      {manifest.bound_participants.length === 0
-        ? <span className="sprite-muted">{t('还没有接手任何会话。')}</span>
-        : <div className="record-list">{manifest.bound_participants.map(binding => <article className="record" key={`${binding.participant_id}|${binding.conversation_id ?? ''}`}>
-          <div className="record-main"><b>{binding.participant_id}</b><small>{binding.conversation_id ? `${t('会话')} ${binding.conversation_id} · ` : ''}{t('接手于 {{time}}', { time: formatDateTime(binding.bound_at) })}</small></div>
-          <button type="button" className="ghost mini" disabled={releaseBusy !== null} onClick={() => void release(binding)}>{releaseBusy === binding.participant_id ? t('交还中…') : t('交还')}</button>
-        </article>)}</div>}
-      <form className="sprite-transfer-form" onSubmit={event => void transfer(event)}>
-        <input aria-label={t('通信对象')} value={transferDraft.participant_id} onChange={event => setTransferDraft({ ...transferDraft, participant_id: event.target.value })} placeholder={t('通信对象，例如 wecom:group:proj1')} />
-        <input aria-label={t('会话 ID（可选）')} value={transferDraft.conversation_id} onChange={event => setTransferDraft({ ...transferDraft, conversation_id: event.target.value })} placeholder={t('会话 ID（可选）')} />
-        <input aria-label={t('转交说明（可选）')} value={transferDraft.handover_note} onChange={event => setTransferDraft({ ...transferDraft, handover_note: event.target.value })} placeholder={t('转交说明（可选）：对方当前在问什么')} />
-        <button type="submit" className="ghost" disabled={archived || transferBusy || !transferDraft.participant_id.trim()}>{t(transferBusy ? '转交中…' : '转交给它')}</button>
-      </form>
-      {archived && <div className="notice amber"><TriangleAlert size={16} /><span>{t('精灵已归档，不能接手会话；请先唤醒它。')}</span></div>}
+      <header>
+        <h4><MessageSquare size={15} />{t('接手的会话')}</h4>
+        <small>{t('这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small>
+      </header>
+      <div className="sprite-chips">
+        {manifest.bound_participants.length ? manifest.bound_participants.map(binding => {
+          const key = `${binding.participant_id}|${binding.conversation_id || ''}`;
+          const label = binding.conversation_id ? `${binding.participant_id} (${binding.conversation_id})` : binding.participant_id;
+          return <span className="sprite-chip" key={key}>
+            <code>{label}</code>
+            <button type="button" className="ghost mini" disabled={releaseBusy === key} onClick={() => void release(binding)}>
+              {t(releaseBusy === key ? '交还中…' : '交还主线')}
+            </button>
+          </span>;
+        }) : <p className="sprite-muted">{t('还没有接手任何会话。')}</p>}
+      </div>
+      {!archived && (
+        <form className="sprite-transfer-form" onSubmit={event => { event.preventDefault(); void transfer(); }}>
+          <div className="field">
+            <label className="field-label" htmlFor={`sprite-transfer-pid-${manifest.id}`}>{t('通信对象')}</label>
+            <EditableCombobox
+              id={`sprite-transfer-pid-${manifest.id}`}
+              value={transferParticipant}
+              options={transferOptions}
+              onChange={handleTransferParticipantChange}
+              placeholder={t('从通信录选择或输入外部地址')}
+              emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
+              toggleLabel={t('展开通信对象')}
+            />
+          </div>
+          <label className="field">
+            <span>{t('会话 ID（可选）')}</span>
+            <input value={transferConversation} onChange={event => setTransferConversation(event.target.value)} placeholder={t('留空表示接手该对象的全部会话')} />
+          </label>
+          <label className="field sprite-transfer-note">
+            <span>{t('转交说明（可选）')}</span>
+            <input value={transferNote} onChange={event => setTransferNote(event.target.value)} placeholder={t('告诉精灵对方当前在问什么，提交后立即唤醒它')} />
+          </label>
+          <div className="sprite-transfer-actions">
+            <button type="submit" className="primary" disabled={transferBusy || !transferParticipant.trim()}>
+              {t(transferBusy ? '转交中…' : '转交给它')}
+            </button>
+          </div>
+        </form>
+      )}
     </section>
-    <Notice notice={actionError ? { kind: 'error', text: actionError } : null} />
-  </div>;
-}
-
-function SpriteMemory({ sprite }: { sprite: SpriteDetail }) {
-  return <div className="sprite-memory">
-    <div className="sprite-stats">
-      <article><span>{t('短期消息')}</span><b>{sprite.short_term.message_count}</b></article>
-      <article><span>{t('记忆树节点')}</span><b>{sprite.short_term.tree_nodes}</b></article>
-      <article><span>{t('估算 token')}</span><b>{sprite.short_term.token_estimate}</b></article>
-      <article><span>{t('运行轮次')}</span><b>{sprite.runtime.cycle_count}</b></article>
-      <article><span>{t('任务')}</span><b>{sprite.runtime.task_count}</b></article>
-      <article><span>{t('闹钟')}</span><b>{sprite.runtime.alarm_count}</b></article>
-    </div>
-    <h3>{t('最近短期消息')}</h3>
-    <div className="sprite-message-list">
-      {sprite.short_term.recent_messages.length === 0 ? <div className="empty"><Brain size={22} /><p>{t('这位精灵还没有短期记忆。')}</p></div>
-        : [...sprite.short_term.recent_messages].reverse().map((message, index) => <article className="sprite-message" key={`${message.timestamp || ''}-${message.index ?? index}`}>
-          <header><b>{spriteEnumLabel(SPRITE_MESSAGE_ROLE_LABEL, message.role)}</b><small>{message.timestamp ? formatDateTime(message.timestamp) : ''}{message.source ? ` · ${message.source}` : ''}</small></header>
-          <p>{spriteMessageText(message.content)}</p>
-        </article>)}
-    </div>
-  </div>;
-}
-
-function SpriteTasks({ sprite }: { sprite: SpriteDetail }) {
-  return <div className="sprite-tasks">
-    <h3>{t('任务板')}</h3>
-    {sprite.tasks.length === 0 ? <div className="empty"><ListTodo size={22} /><p>{t('这位精灵还没有任务。')}</p></div>
-      : <div className="record-list">{sprite.tasks.map(task => <article className={`record task-record ${task.status}`} key={task.id}>
-        <div className="record-main"><span className={`status-pill ${task.status}`}>{spriteEnumLabel(SPRITE_TASK_STATUS_LABEL, task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{task.updated_at ? formatDateTime(task.updated_at) : ''} · {task.id}</small></div>
-      </article>)}</div>}
-    <h3>{t('闹钟')}</h3>
-    {sprite.alarms.length === 0 ? <div className="empty"><ListTodo size={22} /><p>{t('这位精灵还没有待触发闹钟。')}</p></div>
-      : <div className="record-list">{sprite.alarms.map(alarm => <article className="record" key={alarm.id}>
-        <div className="record-main"><b>{alarm.message || t('未记录事项')}</b><small>{alarm.fire_at || alarm.trigger_at ? formatDateTime(String(alarm.fire_at || alarm.trigger_at)) : ''} · {alarm.id}</small></div>
-      </article>)}</div>}
-  </div>;
-}
-
-function SpriteBubbles({ sprite }: { sprite: SpriteDetail }) {
-  return <div className="sprite-bubbles">
-    <h3>{t('由这位精灵派生的泡泡')}</h3>
-    {sprite.bubbles.length === 0 ? <div className="empty"><Bot size={22} /><p>{t('还没有派生泡泡。')}</p></div>
-      : <div className="record-list">{sprite.bubbles.map(bubble => {
-        const id = String(bubble['id'] || '');
-        const status = String(bubble['status'] || '');
-        return <article className={`record task-record ${status}`} key={id}>
-          <div className="record-main"><span className={`status-pill ${status}`}>{spriteEnumLabel(SPRITE_BUBBLE_STATUS_LABEL, status)}</span><b>{String(bubble['goal'] || t('未记录目标'))}</b><small>{id}{bubble['created_at'] ? ` · ${formatDateTime(String(bubble['created_at']))}` : ''}</small></div>
-        </article>;
-      })}</div>}
-  </div>;
-}
-
-function SpriteLogs({ logs }: { logs: SpriteLogEntry[] }) {
-  return <div className="sprite-logs">
-    <h3>{t('近期交互日志')}</h3>
-    {logs.length === 0 ? <div className="empty"><FileText size={22} /><p>{t('还没有交互日志。')}</p></div>
-      : <div className="sprite-log-list">{logs.map((entry, index) => <article className="sprite-log" key={`${entry.seq ?? 'log'}-${index}`}>
-        <header><b>{spriteEnumLabel(SPRITE_LOG_TYPE_LABEL, entry.type)}</b><small>{entry.ts ? formatDateTime(entry.ts) : ''}{entry.seq !== null && entry.seq !== undefined ? ` · #${entry.seq}` : ''}</small></header>
-        <p>{entry.preview || '—'}</p>
-      </article>)}</div>}
   </div>;
 }

@@ -233,7 +233,7 @@ export function spriteMessageText(content: unknown): string {
   }
 }
 
-export const SPRITE_TABS = ['chat', 'overview', 'memory', 'tasks', 'bubbles', 'logs'] as const;
+export const SPRITE_TABS = ['chat', 'overview'] as const;
 export type SpriteTab = (typeof SPRITE_TABS)[number];
 export const SPRITE_DEFAULT_TAB: SpriteTab = 'chat';
 export const SPRITE_ID_PATTERN = /^spr_[A-Za-z0-9_-]{1,80}$/;
@@ -258,7 +258,7 @@ export const SPRITE_LOG_TYPE_LABEL: Record<string, string> = {
 /** What each template variable of a sprite's prompt stands for. */
 export const SPRITE_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
   OVERLAY: '专属定位与边界：照看者或主线的补充要求',
-  IDENTITY: '名字、寓意、职责与性格',
+  IDENTITY: '名字与职责',
   PARTNERSHIP: '与宿主主线的关系和汇报方式',
   GUIDELINES: '通用行为与记忆指引',
   AUTHORIZATION: '可用的工具、可写的范围与接手的会话',
