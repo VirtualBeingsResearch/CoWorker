@@ -1,4 +1,4 @@
-import { getLogger, tr } from '@coworker/core'
+import { getLogger, hasInboundContent, tr } from '@coworker/core'
 import { randomBytes } from 'node:crypto'
 import {
   existsSync,
@@ -518,6 +518,21 @@ export class StreamHub {
     const attachments = options.dataDir
       ? saveStreamInboundAttachments(frame.attachments, options.dataDir)
       : []
+    // A frame that carries neither text nor an attachment is not a message: a
+    // client keepalive, or an envelope for something that is not a message.
+    // Publishing it would only leave the model answering an empty turn.
+    if (!hasInboundContent(frame.content, attachments)) {
+      options.traffic?.record({
+        direction: 'inbound',
+        channel: policyChannel,
+        participant_id: participantId,
+        status: 'received',
+        source: 'websocket',
+        reason: 'empty',
+      })
+      log.debug(`Dropped empty inbound frame from ${participantId}`)
+      return
+    }
     options.traffic?.record({
       direction: 'inbound',
       channel: policyChannel,

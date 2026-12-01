@@ -1,5 +1,6 @@
 import {
   getLogger,
+  hasInboundContent,
   tr,
   type CommunicateDispatchRequest,
   type ConnectionSummary,
@@ -399,6 +400,21 @@ export class ChannelRegistry {
         }),
       )
       throw new ChannelAccessDeniedError(msg.channel, msg.participant_id)
+    }
+    if (!hasInboundContent(msg.content, msg.attachments)) {
+      // An empty frame is not a message (a keepalive, a mutation-only
+      // envelope): recording it as received keeps the traffic readable while
+      // nothing reaches the model.
+      this.traffic.record({
+        direction: 'inbound',
+        channel: msg.channel,
+        participant_id: msg.participant_id,
+        status: 'received',
+        source: inboundSource,
+        reason: 'empty',
+      })
+      log.debug(`Dropped empty inbound message from ${msg.participant_id} via ${msg.channel}`)
+      return
     }
     if (this.progressCoordinator) {
       void this.progressCoordinator.onInbound(msg).catch((err) => {

@@ -89,6 +89,66 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     expect(runtime.inboxWatcher.getPending().map((evt) => evt.content)).toEqual(['hello'])
   })
 
+  it('acknowledges a message with neither text nor an attachment without queueing it', async () => {
+    const { app, runtime, traffic, tmp } = await boot({})
+    const logFile = path.join(tmp, 'coworker.log')
+    configureLogging({
+      filePath: logFile,
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: () => {},
+    })
+
+    const empty = await postMessage(app, { sender_id: 'alice' })
+    expect(empty.status).toBe(200)
+    expect(await empty.json()).toEqual({
+      status: 'queued',
+      sender_id: 'alice',
+      conversation_id: null,
+    })
+    const blank = await postMessage(app, { sender_id: 'alice', content: '   ' })
+    expect(blank.status).toBe(200)
+    expect(runtime.inboxWatcher.getPending()).toEqual([])
+    expect(traffic.recent(5).filter((entry) => entry.reason === 'empty')).toHaveLength(2)
+
+    // An attachment alone is still a message.
+    const attachmentOnly = await postMessage(app, {
+      sender_id: 'alice',
+      attachments: [{ filename: 'note.txt', media_type: 'text/plain', data: 'aGVsbG8=' }],
+    })
+    expect(attachmentOnly.status).toBe(200)
+    const pending = runtime.inboxWatcher.getPending()
+    expect(pending.map((event) => event.content)).toEqual([''])
+    expect(pending[0]?.attachments).toHaveLength(1)
+
+    await flushLogging()
+    expect(readFileSync(logFile, 'utf8')).toContain(
+      `${'DEBUG'.padEnd(8)} | server.app | Dropped empty inbound message from alice via rest`,
+    )
+  })
+
+  it('drops a desktop thread event that carries nothing', async () => {
+    const { app, runtime } = await boot({})
+    const res = await postMessage(
+      app,
+      {
+        sender_id: 'coworker-desktop:desk-1',
+        protocol_version: 1,
+        message_id: 'msg-empty-thread',
+        type: 'desktop.thread.event',
+        payload: { message: '   ' },
+      },
+      { authorization: 'Bearer comm-tok' },
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      message_id: 'msg-empty-thread',
+      accepted: true,
+      duplicate: false,
+    })
+    expect(runtime.inboxWatcher.getPending()).toEqual([])
+  })
+
   it('uses the owning channel namespace when the sender resolves to a specific channel', async () => {
     const { app } = await boot({
       openai: { inbound_deny: ['openai:api'] },

@@ -1,7 +1,13 @@
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
+import {
+  getLogger,
+  hasInboundContent,
+  tr,
+  type ConnectionSummary,
+  type IncomingAttachment,
+} from '@coworker/core'
 import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
 import {
   resolveAttachmentMeta,
@@ -1196,9 +1202,9 @@ export class WeComChannelManager implements ChannelAdapter {
     const content = withAttachmentNotices(frameContent(body), collected.failureNotices)
     // A frame that says nothing and brings no attachment is not a message:
     // delivering it would make the model answer an empty turn.
-    if (!content.trim() && collected.attachments.length === 0) {
+    if (!hasInboundContent(content, collected.attachments)) {
       log.debug(
-        `ignoring empty WeCom message instance=${inst.instanceId}: msgtype=${msgtype} msgid=${String(body['msgid'] ?? '')}`,
+        `Dropped empty WeCom message instance=${inst.instanceId}: msgtype=${msgtype} msgid=${String(body['msgid'] ?? '')}`,
       )
       return
     }

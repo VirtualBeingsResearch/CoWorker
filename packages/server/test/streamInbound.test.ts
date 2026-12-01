@@ -278,6 +278,30 @@ describe('WS / SSE inbound security parity', () => {
     client.socket.close()
   })
 
+  it('drops a frame that carries neither text nor an attachment', async () => {
+    const { port, inbound, traffic } = await bootTestServer()
+    const client = new TestClient(`ws://127.0.0.1:${port}/ws/alice?token=comm-tok`)
+    await client.opened()
+    // A client keepalive, a blank body, and an envelope for something that is
+    // not a message: none of them may reach the agent as an empty message.
+    client.send('')
+    client.send(JSON.stringify({ message: '   ' }))
+    client.send(JSON.stringify({ conversation_id: 'thr_empty' }))
+    expect(
+      await waitFor(
+        () => traffic.recent(10).filter((entry) => entry.reason === 'empty').length === 3,
+      ),
+    ).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(inbound).toEqual([])
+
+    // The same socket still carries a real message.
+    client.send('hi')
+    expect(await waitFor(() => inbound.length === 1)).toBe(true)
+    expect(inbound[0]?.content).toBe('hi')
+    client.socket.close()
+  })
+
   it('consumes raw frames from Desktop identities instead of enqueueing them', async () => {
     const { port, inbound, streamHub, traffic } = await bootTestServer()
     const participantId = 'coworker-desktop:d:claude:x1'
