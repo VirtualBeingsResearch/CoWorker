@@ -39,6 +39,7 @@ import {
   spriteAlarmsPath,
   spriteBubbleStateDir,
   spriteDirectory,
+  spritesRoot,
   spriteIdentityDir,
   spriteLogsDir,
   spriteNameProblem,
@@ -72,7 +73,7 @@ import {
 import type { BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
-import { createFileTools } from './tools/builtin.js'
+import { createFileTools, type FileWriteDenial } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
@@ -167,6 +168,15 @@ export interface SpriteManagerOptions {
   bubbleStore?: BubbleStore | null
   /** Decides which participants are told when a conversation changes hands. */
   handoffMatcher?: BubbleHandoffMatcher
+  /**
+   * Files and directories of the host that no sprite may write: the main
+   * line's `thinking.md`, identity, memory snapshot, tasks, and alarms. A
+   * sprite that shares the host workspace is otherwise one habitual
+   * `write_file('data/thinking.md')` away from editing its host's mind.
+   */
+  hostPrivatePaths?: string[]
+  /** The channels' stable instructions, the same the main line's prompt carries. */
+  channelInstructions?: () => string[]
   /** Start the passive event loop immediately; tests may turn this off. */
   startLoops?: boolean
 }
@@ -1106,7 +1116,10 @@ export class SpriteManager {
       }),
       ...createAlarmTools(context.alarms),
       ...createTaskTools(context.tasks),
-      ...createFileTools(context.workspaceRoot, { extraRoots: [context.directory] }),
+      ...createFileTools(context.workspaceRoot, {
+        extraRoots: [context.directory],
+        writeDenied: this.spriteWriteDenials(context.manifest.id),
+      }),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1128,6 +1141,19 @@ export class SpriteManager {
         ownerAddress: spriteParticipantId(manifest.id),
       }),
     ]
+  }
+
+  /** Files and directories of the host and of other sprites that no sprite may write. */
+  private spriteWriteDenials(spriteId: string): FileWriteDenial[] {
+    const hint = tr('sprite.write_denied_hint', {
+      path: spriteDirectory(this.dataDir, spriteId),
+    })
+    const denials: FileWriteDenial[] = [
+      // Every sprite's directory but its own.
+      { path: spritesRoot(this.dataDir), except: spriteDirectory(this.dataDir, spriteId), hint },
+    ]
+    for (const denied of this.options.hostPrivatePaths ?? []) denials.push({ path: denied, hint })
+    return denials
   }
 
   private instantiate(
@@ -1165,10 +1191,12 @@ export class SpriteManager {
       manifest,
       hostName: this.options.hostName,
       identity,
+      identityDirectory: spriteIdentityDir(this.dataDir, id),
       thinkingPath: spriteThinkingPath(this.dataDir, id),
       workspacePath,
       skills: this.options.skills,
       palaces: this.options.palaces,
+      channelInstructions: this.options.channelInstructions?.() ?? [],
       locale: this.options.locale,
       gitCommit: this.options.gitCommit,
       build: this.options.build,
@@ -1197,9 +1225,11 @@ export class SpriteManager {
       autoRecallRelevanceThreshold: this.options.autoRecallRelevanceThreshold ?? 0.5,
       contextBudgetWarnThreshold: this.options.contextBudgetWarnThreshold,
       maxToolRounds: this.options.maxToolRounds,
-      // A sprite's discipline is already in its prompt; a no-tool reply is a
-      // valid end of turn and must not trigger repeated correction cycles.
-      enforceToolRequired: false,
+      // A sprite works under the same tool protocol as the main line: text
+      // alone reaches nobody. A reply without a tool call gets the same
+      // correction, bounded by the main line's limit, instead of ending the
+      // turn with the answer lost.
+      enforceToolRequired: true,
       alarms,
       tasks,
       bubbles,

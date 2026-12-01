@@ -745,6 +745,7 @@ start = "{{host}} has handed this conversation to {{name}}, who answers directly
 end = "{{name}} is done with this conversation; {{host}} handles it again."
 progress_thinking = "Handed to {{name}}; {{name}} is thinking…"
 note = "[conversation handed over] {{host}} handed you the conversation with {{participant}}. What the participant is asking: {{note}}"
+write_denied_hint = "A sprite writes only its own files; yours is {{path}}."
 
 [sprite.messaging]
 not_found = "Sprite not found: {{sprite}}"

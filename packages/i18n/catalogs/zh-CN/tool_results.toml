@@ -57,6 +57,7 @@ grep_output_limit = "（输出已达字符上限 {{limit}}，请缩小搜索范�
 grep_match_limit = "（已达上限 {{limit}}，可能还有更多）"
 regex_error = "正则表达式错误: {{error}}"
 path_outside = "路径超出工作区及允许访问的目录: {{path}}"
+write_denied = "不能写入 {{path}}：这里不属于当前运行时。{{hint}}"
 content_not_string = "content 必须是字符串；已拒绝写入，文件未被修改。"
 invalid_argument = "参数 {{name}} 必须是字符串。"
 patch_empty_old = "patch 失败：old_string 不能为空。"

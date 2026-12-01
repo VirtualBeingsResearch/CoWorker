@@ -745,6 +745,7 @@ start = "{{host}} 已把这段对话交给 {{name}} 来处理，之后由 {{name
 end = "{{name}} 已处理完这段对话，后续消息由 {{host}} 继续。"
 progress_thinking = "已转交给 {{name}}，{{name}} 正在思考…"
 note = "[会话转交] {{host}} 把 {{participant}} 的这段对话交给你处理。对方当前的来龙去脉：{{note}}"
+write_denied_hint = "精灵只写自己的文件；你的目录是 {{path}}。"
 
 [sprite.messaging]
 not_found = "精灵不存在：{{sprite}}"

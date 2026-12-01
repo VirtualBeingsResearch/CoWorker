@@ -57,6 +57,7 @@ grep_output_limit = "(output reached the {{limit}}-character limit; narrow the s
 grep_match_limit = "(match limit {{limit}} reached; more may exist)"
 regex_error = "Invalid regular expression: {{error}}"
 path_outside = "Path is outside the workspace and the allowed directories: {{path}}"
+write_denied = "Cannot write {{path}}: this place does not belong to the current runtime. {{hint}}"
 content_not_string = "content must be a string; the write was rejected and the file was left unchanged."
 invalid_argument = "The {{name}} parameter must be a string."
 patch_empty_old = "Patch failed: old_string must not be empty."

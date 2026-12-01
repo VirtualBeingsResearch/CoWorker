@@ -5,6 +5,7 @@ import type { MarkdownAssetLoader } from './assets.js'
 import type { RunningBuildDescription } from './envSnapshot.js'
 import type { Identity } from './identity.js'
 import { describeSpriteConversation, type SpriteManifest } from './sprite.js'
+import { MAIN_PARTICIPANT_ID, spriteParticipantId } from './spriteMessaging.js'
 import {
   createPromptTemplateToolkit,
   type PromptTemplateToolkit,
@@ -23,6 +24,8 @@ const SPRITE_BASE_TEMPLATE = '{{ENVIRONMENT}}\n\n{{LANGUAGE_POLICY}}\n\n{{SKILLS
  * Section variables of a sprite's system prompt. `OVERLAY` is the text the
  * main line or the caretaker wrote for this sprite; the default layout opens
  * with it, so the sprite reads its own positioning before anything else.
+ * `CHANNELS` carries the channels' stable instructions, so a sprite that
+ * answers a handed-over conversation knows the same rules as the main line.
  */
 export const SPRITE_SYSTEM_PROMPT_VARIABLES = [
   'OVERLAY',
@@ -30,6 +33,7 @@ export const SPRITE_SYSTEM_PROMPT_VARIABLES = [
   'PARTNERSHIP',
   'GUIDELINES',
   'AUTHORIZATION',
+  'CHANNELS',
   'THINKING',
   'ENVIRONMENT',
   'LANGUAGE_POLICY',
@@ -103,12 +107,16 @@ export interface SpriteSystemPromptBuilderOptions {
   hostName?: string
   /** The sprite's own `identity/` store. */
   identity: Identity
+  /** The sprite's own `identity/` directory, told to the sprite as its own. */
+  identityDirectory: string
   /** The sprite's own `thinking.md`. */
   thinkingPath: string
   /** Authorized working directory shown in the authorization block. */
   workspacePath: string
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
+  /** The channels' stable instructions, the same the main line's prompt carries. */
+  channelInstructions?: string[]
   locale?: SupportedLocale
   gitCommit?: string | null
   build?: RunningBuildDescription | null
@@ -150,6 +158,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       template: SPRITE_BASE_TEMPLATE,
       locale,
       workingDirectory: options.workspacePath,
+      channelInstructions: options.channelInstructions ?? [],
     })
   }
 
@@ -220,16 +229,30 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
         tr('sprite.prompt.name_meaning', { meaning: manifest.name_meaning.trim() }),
       )
     }
+    identityLines.push(tr('sprite.prompt.named_by', { host: hostName }))
     if (manifest.role.trim()) {
       identityLines.push(tr('sprite.prompt.role', { role: manifest.role.trim() }))
     }
     const personality = this.spriteOptions.identity.personality.trim()
     if (personality) identityLines.push(personality)
     if (overlay && !overlayInTemplate) identityLines.push(overlay)
+    // Who to reach, and whose partner this sprite is, whatever a custom
+    // template does with the rest: a sprite that cannot be addressed, or
+    // mistakes itself for its host, cannot do its job.
+    identityLines.push(
+      tr('sprite.prompt.anchor', {
+        address: spriteParticipantId(manifest.id),
+        host: hostName,
+        main: MAIN_PARTICIPANT_ID,
+      }),
+    )
 
     const partnership = ['[PARTNERSHIP]', tr('sprite.prompt.partnership', { host: hostName })]
 
-    const guidelines = ['[GUIDELINES]', tr('sprite.prompt.guidelines')]
+    const guidelines = [
+      '[GUIDELINES]',
+      tr('sprite.prompt.guidelines', { main: MAIN_PARTICIPANT_ID }),
+    ]
     guidelines.push(
       manifest.allow_tick
         ? tr('sprite.prompt.tick_enabled', { host: hostName })
@@ -263,6 +286,16 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
         ? tr('sprite.prompt.palaces', { palaces: manifest.palaces.join(', ') })
         : tr('sprite.prompt.palaces_none'),
     )
+    // The sprite's own files, by their real paths: told nothing, it would
+    // follow the habit of the main line's prompt and write `data/thinking.md`,
+    // which is its host's mind.
+    authorization.push(
+      tr('sprite.prompt.own_files', {
+        thinking: this.spriteOptions.thinkingPath,
+        identity_dir: this.spriteOptions.identityDirectory,
+        host: hostName,
+      }),
+    )
 
     const thinkingPath = this.spriteOptions.thinkingPath
     const thinkingText = existsSync(thinkingPath) ? readFileSync(thinkingPath, 'utf8').trim() : ''
@@ -274,6 +307,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
       PARTNERSHIP: partnership.join('\n'),
       GUIDELINES: guidelines.join('\n'),
       AUTHORIZATION: authorization.join('\n'),
+      CHANNELS: base['CHANNELS'] ?? '',
       THINKING: thinkingText ? `[THINKING]\n${thinkingText}` : '',
       ENVIRONMENT: base['ENVIRONMENT'] ?? '',
       LANGUAGE_POLICY: base['LANGUAGE_POLICY'] ?? '',

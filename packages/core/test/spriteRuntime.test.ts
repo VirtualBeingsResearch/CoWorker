@@ -367,6 +367,7 @@ describe('sprite runtime host', () => {
       manifest: sprite.manifest,
       hostName: 'Main',
       identity,
+      identityDirectory: spriteIdentityDir(dataDir, sprite.manifest.id),
       thinkingPath: spriteThinkingPath(dataDir, sprite.manifest.id),
       workspacePath: sprite.manifest.workspace_path,
       locale: 'en',
