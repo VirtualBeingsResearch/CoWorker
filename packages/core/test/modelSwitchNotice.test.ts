@@ -175,7 +175,7 @@ describe('consecutive-error waits', () => {
   const errorMessages = (runtime: AgentRuntime): WireMessage[] =>
     runtime.shortTerm.all().filter((m) => m.source === 'system_error')
 
-  it('backs off exponentially and cools down for 30 seconds after a reset', async () => {
+  it('backs off exponentially without polluting shortTerm and cools down for 30 seconds after a reset', async () => {
     vi.useFakeTimers()
     const { runtime, calls } = failingRuntime()
     // One cycle is one think, three attempts of the single candidate.
@@ -184,7 +184,12 @@ describe('consecutive-error waits', () => {
     runtime.startLoop()
     await vi.advanceTimersByTimeAsync(0)
     expect(calls()).toBe(perCycle)
-    expect(errorMessages(runtime)).toHaveLength(1)
+    expect(errorMessages(runtime)).toHaveLength(0)
+    expect(runtime.state.error_state).toMatchObject({
+      category: 'unknown',
+      consecutive_count: 1,
+      recovery_action: 'retrying',
+    })
 
     // 1s, 2s, 4s: each wait is twice the previous one and cannot be cut short
     // by an inbound message, which is only processed once the wait is over.
@@ -197,6 +202,7 @@ describe('consecutive-error waits', () => {
       expect(calls()).toBe(perCycle * (index + 2))
     }
     expect(runtime.shortTerm.all().some((m) => String(m.content).includes('anyone?'))).toBe(true)
+    expect(errorMessages(runtime)).toHaveLength(0)
 
     // The fourth wait is 8 seconds.
     await vi.advanceTimersByTimeAsync(7_999)
@@ -204,9 +210,14 @@ describe('consecutive-error waits', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(calls()).toBe(perCycle * 5)
 
-    // The fifth consecutive failure reset the context: only the recovery
-    // notice is left, the queued message was consumed with it.
+    // The fifth consecutive failure reset the substantive context: only the
+    // recovery notice is left, the queued message was consumed with it.
     expect(runtime.shortTerm.all().map((m) => m.source)).toEqual(['system_recovery'])
+    expect(runtime.state.error_state).toMatchObject({
+      category: 'unknown',
+      recovery_action: 'context_reset',
+      backoff_seconds: 30,
+    })
 
     runtime.enqueue({
       sender_id: 'u',
@@ -231,24 +242,23 @@ describe('consecutive-error waits', () => {
     expect(runtime.state.is_running).toBe(false)
   })
 
-  it('repeats the schedule after a reset and lets stopLoop end a pending wait', async () => {
+  it('skips resetting empty contexts, enters long backoff, and lets stopLoop end a pending wait', async () => {
     vi.useFakeTimers()
     const { runtime, calls } = failingRuntime()
     const perCycle = 3
 
     runtime.startLoop()
-    // Five failures reset the context (30s cool-down); the next series of
-    // errors waits 1, 2, 4, 8 seconds again. Without inbound messages the
-    // error line is replaced instead of piling up.
-    for (const waitSeconds of [1, 2, 4, 8, 30, 1, 2, 4]) {
+    // Five failures on a tick-only context skip empty reset and enter 15s long backoff.
+    for (const waitSeconds of [1, 2, 4, 8]) {
       await vi.advanceTimersByTimeAsync(waitSeconds * 1000)
     }
-    expect(calls()).toBe(perCycle * 9)
-    expect(errorMessages(runtime)).toHaveLength(1)
-    expect(runtime.shortTerm.all().map((m) => m.source)).toEqual([
-      'system_recovery',
-      'system_error',
-    ])
+    expect(calls()).toBe(perCycle * 5)
+    expect(errorMessages(runtime)).toHaveLength(0)
+    expect(runtime.state.error_state).toMatchObject({
+      category: 'unknown',
+      recovery_action: 'long_backoff',
+      backoff_seconds: 15,
+    })
 
     // Stopping the loop does not wait for the pending back-off.
     const stopped = runtime.stopLoop()

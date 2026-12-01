@@ -131,6 +131,14 @@ other embedding model, so migration requirements come first.
   same data directory causes it again.
 - Recent state is missing after restart: inspect the short-term snapshot,
   `data/logs`, and emergency backups in Runtime Center.
+- Model requests keep failing or the Agent is backing off: check the error banner at the top of
+  Overview in the admin console (or `error_state` on authenticated `GET /status`). Transient
+  network, rate-limit, and 5xx errors preserve context and retry with backoff (up to 60s); auth,
+  quota, and configuration errors also preserve context and probe with a longer backoff (up to 5
+  minutes) that wakes immediately when you switch models, update credentials, or click **Retry now**.
+  Context overflows first attempt emergency compression and only save an emergency backup and reset
+  context if compression cannot recover. External senders waiting for a reply also receive a
+  sanitized status notice describing the error category.
 - A task or alarm does not fire: check time zone, Passive mode, Agent state, and
   whether it was canceled.
 

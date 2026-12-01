@@ -62,7 +62,7 @@ import remarkGfm from 'remark-gfm';
 type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'content' | 'relay' | 'releases' | 'audit';
 type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced';
 type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
-type LifeState = 'live' | 'resting' | 'paused' | 'quiet';
+type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet';
 type AdminIdentity = { name: string; confirmation_name: string };
 
 const NAV: Array<{ id: Section; label: string; description: string; workspace: Workspace; icon: typeof Activity }> = [
@@ -786,9 +786,33 @@ function ReleaseNotes({ text }: { text: string }) {
   </>;
 }
 
+function runtimeErrorCategoryLabel(category: string) {
+  switch (category) {
+    case 'transient': return t('瞬时网络/上游故障');
+    case 'auth': return t('模型鉴权失败');
+    case 'quota': return t('额度/计费受限');
+    case 'config': return t('模型配置不可用');
+    case 'context_overflow': return t('上下文长度溢出');
+    case 'invalid_request': return t('请求格式异常');
+    default: return t('执行异常');
+  }
+}
+
+function runtimeErrorActionLabel(action: string) {
+  switch (action) {
+    case 'long_backoff': return t('上下文已保留，长退避探活中');
+    case 'compressing': return t('正在尝试紧急压缩上下文');
+    case 'context_reset': return t('已应急备份并重置上下文，冷却中');
+    default: return t('上下文已保留，自动退避重试中');
+  }
+}
+
 function runtimePresenceLabel(status: Json) {
   if (!status.is_running) return t('未运行');
   if (status.paused) return t('已暂停');
+  if (status.error_state) {
+    return status.error_state.recovery_action === 'long_backoff' ? t('故障等待中') : t('异常退避中');
+  }
   if (status.is_sleeping) return t(status.passive_mode ? '等待事件' : '休息中');
   return t(status.passive_mode ? '处理事件' : '正在运行');
 }
@@ -834,9 +858,12 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
   const status = data.status; const counts = data.counts;
   const running = status.is_running;
   const paused = running && Boolean(status.paused);
+  const errorState = status.error_state ?? null;
+  const degraded = running && !paused && Boolean(errorState);
   const resting = running && Boolean(status.is_sleeping);
   const firstPassiveStart = running && status.startup_reason === 'bootstrap' && Boolean(status.passive_mode) && Number(status.cycle_count || 0) === 0;
-  const presenceState = running ? (paused ? 'paused' : resting ? 'resting' : 'running') : 'quiet';
+  const presenceState = running ? (paused ? 'paused' : degraded ? 'degraded' : resting ? 'resting' : 'running') : 'quiet';
+  const isConfigLikeError = errorState && ['auth', 'quota', 'config'].includes(String(errorState.category));
   const presenceLabel = runtimePresenceLabel(status);
   const wakePolicy = runtimeWakePolicy(status);
   const sampledAt = formatTime(new Date(), undefined, { hour: '2-digit', minute: '2-digit' });
@@ -867,6 +894,26 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
       </div>
     </section>
     {paused && <div className="notice paused"><Pause size={17} /><span>{t('搭档已暂停：当前模型调用已中断，新消息会保留在收件队列，恢复运行后一起处理。暂停状态在重启后保持。')}</span></div>}
+    {errorState && <div className={`notice runtime-error-notice ${errorState.category === 'transient' ? 'amber' : 'error'}`}>
+      <TriangleAlert size={17} />
+      <div className="runtime-error-body">
+        <div className="runtime-error-head">
+          <strong>{runtimeErrorCategoryLabel(String(errorState.category))}</strong>
+          {errorState.status_code ? <span className="runtime-error-pill">HTTP {errorState.status_code}</span> : null}
+          <span className="runtime-error-pill">{t('连续 {{count}} 次', { count: errorState.consecutive_count || 1 })}</span>
+          <span className="runtime-error-action-note">{runtimeErrorActionLabel(String(errorState.recovery_action))}</span>
+        </div>
+        {errorState.message && <p className="runtime-error-detail">{errorState.message}</p>}
+        <small className="runtime-error-meta">
+          {errorState.provider || status.provider}/{errorState.model || status.model}
+          {errorState.next_retry_at ? ` · ${t('下次预计重试 {{time}}', { time: formatDateTime(errorState.next_retry_at) })}` : ''}
+        </small>
+      </div>
+      <div className="runtime-error-actions">
+        {isConfigLikeError && <a className="ghost mini" href={sectionHref('models')} onClick={event => onNavigate(event, 'models')}>{t('检查模型设置')}</a>}
+        {running && !paused && <button type="button" className="ghost mini" disabled={resuming} onClick={() => void resume()}>{t(resuming ? '正在重试…' : '立即重试')}</button>}
+      </div>
+    </div>}
     {firstPassiveStart && <section className="overview-first-cycle" role="note"><div className="overview-first-cycle-mark"><Orbit size={22} /><i /></div><div><span>{t('Passive 模式 · 第一次运行')}</span><h2>{t('请由你开启她对世界的第一次观察')}</h2><p>{t('被动模式不会自行开始生命循环。点击“开始第一次运行”会在不添加对话消息的情况下主动继续；这次醒来所感知的环境，将参与形成她最初的世界记忆。')}</p></div>{resting ? <button type="button" className="primary" disabled={resuming} onClick={() => void resume()}><Play size={15} />{t(resuming ? '正在开始…' : '开始第一次运行')}</button> : <small>{t('正在准备第一次运行，请稍候刷新。')}</small>}</section>}
     {resumeError && <div className="notice error"><TriangleAlert size={17} /><span>{resumeError}</span></div>}
     {data.pending_restart && <div className="notice amber"><TriangleAlert size={17} /><span>{t('有配置等待重启后生效。')}</span></div>}
@@ -4401,7 +4448,7 @@ export default function AdminApp() {
         const result = await api<Json>('/api/admin/overview');
         if (!active) return;
         const running = Boolean(result.status?.is_running);
-        setLifeState(!running ? 'quiet' : result.status?.paused ? 'paused' : result.status?.is_sleeping ? 'resting' : 'live');
+        setLifeState(!running ? 'quiet' : result.status?.paused ? 'paused' : result.status?.error_state ? 'degraded' : result.status?.is_sleeping ? 'resting' : 'live');
       } catch {
         if (active) setLifeState('quiet');
       }
@@ -4457,7 +4504,7 @@ export default function AdminApp() {
   }, [navigate]);
   const name = identity.name || '';
   const confirmationName = identity.confirmation_name || '';
-  const lifeLabel = t(lifeState === 'live' ? '生命信号在线' : lifeState === 'resting' ? '安静休息中' : lifeState === 'paused' ? '已暂停响应' : '等待生命信号');
+  const lifeLabel = t(lifeState === 'live' ? '生命信号在线' : lifeState === 'resting' ? '安静休息中' : lifeState === 'paused' ? '已暂停响应' : lifeState === 'degraded' ? '请求异常退避中' : '等待生命信号');
   if (!sessionChecked) return <><AdminLanguageSwitch className="admin-language-toggle-floating" /><main className="admin-login"><div className="state-box"><span className="state-pulse"><i /><i /><i /></span><span>{t('正在确认本地值守状态…')}</span></div></main></>;
   if (!ready) return <Login onReady={result => { setIdentity(result); setReady(true); }} />;
   if (!bootstrap) return <><AdminLanguageSwitch className="admin-language-toggle-floating" /><main className="admin-login"><div className="state-box"><span className="state-pulse"><i /><i /><i /></span><span>{t('正在读取初始化状态…')}</span></div></main></>;

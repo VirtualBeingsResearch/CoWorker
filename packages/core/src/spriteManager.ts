@@ -982,6 +982,8 @@ export class SpriteManager {
             ? tr('sprite.handoff.start', { host: hostName, name: manifest.name })
             : tr('sprite.handoff.end', { host: hostName, name: manifest.name }),
         ...(host.external.supportsMessageExtra(participant) ? { extra: { sprite: metadata } } : {}),
+        actor: MAIN_PARTICIPANT_ID,
+        ...(this.options.hostName?.trim() ? { actor_name: this.options.hostName.trim() } : {}),
       }
       await host.external.send(request)
     } catch (err) {
@@ -1157,17 +1159,31 @@ export class SpriteManager {
 
   private defaultTools(context: SpriteToolContext): Tool[] {
     const { runtime, manifest } = context
-    const communicateTools = this.options.messaging
-      ? createCommunicateTools(
-          createSpriteCommunicateAdapter({
-            spriteId: manifest.id,
-            registry: this.messagingRegistry(),
-            host: this.options.messaging,
-            dataDir: this.dataDir,
-            getManifest: () => this.getManifest(manifest.id),
-          }),
-        )
-      : []
+    let communicateTools: Tool[] = []
+    if (this.options.messaging) {
+      const spriteAdapter = createSpriteCommunicateAdapter({
+        spriteId: manifest.id,
+        registry: this.messagingRegistry(),
+        host: this.options.messaging,
+        dataDir: this.dataDir,
+        getManifest: () => this.getManifest(manifest.id),
+      })
+      runtime.setOnUserErrorNotice(async (notice) => {
+        await spriteAdapter.send({
+          participant_id: notice.participant_id,
+          conversation_id: notice.conversation_id,
+          message: notice.message,
+        })
+      })
+      communicateTools = createCommunicateTools({
+        ...spriteAdapter,
+        send: async (req) => {
+          const result = await spriteAdapter.send(req)
+          runtime.markParticipantReplied(req.participant_id)
+          return result
+        },
+      })
+    }
     return [
       ...communicateTools,
       ...createSystemTools({

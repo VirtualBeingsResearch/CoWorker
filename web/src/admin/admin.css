@@ -991,6 +991,7 @@ html:has(.admin-login),
 }
 .overview-status-strip.resting { --presence-color: var(--admin-amber); }
 .overview-status-strip.paused { --presence-color: var(--admin-sky); }
+.overview-status-strip.degraded { --presence-color: var(--admin-red); }
 .overview-status-strip.quiet { --presence-color: #869396; }
 .overview-status-lead { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .overview-status-lead > div { min-width: 0; }
@@ -1003,6 +1004,7 @@ html:has(.admin-login),
 .overview-mini-signal i { width: 3px; height: var(--h); max-height: 30px; border-radius: 99px; background: var(--presence-color); animation: vital-beat 1.8s ease-in-out var(--d) infinite; }
 .overview-status-strip.resting .overview-mini-signal i { animation-duration: 4s; }
 .overview-status-strip.paused .overview-mini-signal i { animation: none; opacity: .55; transform: scaleY(.45); }
+.overview-status-strip.degraded .overview-mini-signal i { animation-duration: 2.8s; opacity: .82; }
 .overview-status-strip.quiet .overview-mini-signal i { animation: none; opacity: .46; transform: scaleY(.35); }
 .overview-status-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); min-width: 0; border-left: 1px solid var(--admin-line); }
 .overview-status-facts > div { min-width: 0; padding: 2px 13px; border-right: 1px solid var(--admin-line); }
@@ -1429,6 +1431,19 @@ html:has(.admin-login),
 .notice.paused { color: color-mix(in oklch, var(--admin-sky) 60%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-sky) 40%, var(--admin-surface)); background: color-mix(in oklch, var(--admin-sky) 14%, var(--admin-surface)); }
 .notice.success { color: color-mix(in oklch, var(--admin-vital) 82%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-vital) 28%, var(--admin-surface)); background: color-mix(in oklch, var(--admin-vital) 8%, var(--admin-surface)); }
 .notice.error { color: color-mix(in oklch, var(--admin-red) 82%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-red) 28%, var(--admin-surface)); background: color-mix(in oklch, var(--admin-red) 7%, var(--admin-surface)); }
+.runtime-error-notice { align-items: flex-start; gap: 12px; padding: 12px 15px; }
+.runtime-error-notice > svg { flex: 0 0 auto; margin-top: 2px; }
+.runtime-error-body { flex: 1 1 auto; min-width: 0; }
+.runtime-error-head { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.runtime-error-pill { padding: 1px 7px; border: 1px solid color-mix(in oklch, currentColor 26%, transparent); border-radius: 999px; font: 600 10px var(--admin-data); }
+.runtime-error-action-note { opacity: .85; font-size: 11px; }
+.runtime-error-detail { margin: 5px 0 0; overflow-wrap: anywhere; font: 500 11px/1.5 var(--admin-data); }
+.runtime-error-meta { display: block; margin-top: 4px; opacity: .78; font-size: 10px; }
+.runtime-error-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+.life-degraded .admin-sidebar::after { background: linear-gradient(transparent, color-mix(in oklch, var(--admin-red) 55%, transparent), transparent); }
+.life-degraded .brand-mark i,
+.life-degraded .sidebar-presence > i,
+.life-degraded .shell-life > span > i { background: var(--admin-red); }
 .state-box { display: grid; place-items: center; align-content: center; gap: 12px; min-height: 180px; border: 1px dashed var(--admin-line); border-radius: 15px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-surface) 82%, transparent); font-size: 12px; }
 .state-box.error { color: var(--admin-red); }
 .state-pulse { display: flex; align-items: center; gap: 4px; height: 24px; }

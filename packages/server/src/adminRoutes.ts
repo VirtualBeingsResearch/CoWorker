@@ -1771,6 +1771,7 @@ export function createAdminRouter(options: {
         passive_mode: runtime.state.passive_mode,
         paused: runtime.state.paused,
         idle_sleep_seconds: runtime.state.idle_sleep_seconds,
+        error_state: runtime.state.error_state ?? null,
       },
       counts: {
         tasks: allTasks.length,
@@ -1933,6 +1934,7 @@ export function createAdminRouter(options: {
       setup_mode: runtime.state.setup_mode,
       provider: runtime.state.current_provider,
       model: runtime.state.current_model,
+      error_state: runtime.state.error_state ?? null,
       memory_store: runtime.memory.storeName,
       memory_embedder: runtime.memory.embedderName,
       connected_clients: streamHub.connectedParticipants(),

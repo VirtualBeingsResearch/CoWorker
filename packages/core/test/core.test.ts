@@ -6,7 +6,6 @@ import { tr } from '@coworker/i18n'
 import { MemoryEngine, NoopEmbedder, SqliteMemoryStore, FileMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
-  AnthropicProvider,
   Brain,
   BubbleManager,
   CommunicationTokenRegistry,
@@ -439,7 +438,7 @@ describe('@coworker/core', () => {
     }
   })
 
-  it('reconciles WeCom legacy layers, sparsifies admin overrides, and calls native AnthropicProvider', async () => {
+  it('reconciles WeCom legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
     const baseWecom = foldLegacyWeComConfig({
       enabled: true,
       bot_id: 'bot-1',
@@ -490,54 +489,7 @@ describe('@coworker/core', () => {
       },
     })
 
-    let capturedUrl = ''
-    let capturedBody: Record<string, unknown> = {}
-    const provider = new AnthropicProvider({
-      name: 'claude',
-      apiKey: 'sk-ant-test',
-      defaultModel: 'claude-sonnet-4-6',
-      fetchImpl: async (url, init) => {
-        capturedUrl = String(url)
-        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-        return new Response(
-          JSON.stringify({
-            model: 'claude-sonnet-4-6',
-            stop_reason: 'tool_use',
-            content: [
-              { type: 'thinking', thinking: 'hmm' },
-              { type: 'text', text: 'calling tool' },
-              { type: 'tool_use', id: 'tu_1', name: 'breathe', input: {} },
-            ],
-            usage: { input_tokens: 15, output_tokens: 7, cache_read_input_tokens: 10 },
-          }),
-          { status: 200 },
-        )
-      },
-    })
-    const res = await provider.complete({
-      systemPrompt: 'SYS',
-      messages: [
-        { role: 'user', content: 'hi' },
-        {
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            { id: 'tc0', type: 'function', function: { name: 'get_context', arguments: '{}' } },
-          ],
-        },
-        { role: 'tool', content: 'ok', tool_call_id: 'tc0' },
-      ],
-      tools: [
-        { name: 'breathe', description: 'rest', parameters: { type: 'object', properties: {} } },
-      ],
-      thinkingEffort: 'high',
-    })
-    expect(capturedUrl).toBe('https://api.anthropic.com/v1/messages')
-    expect(capturedBody['thinking']).toEqual({ type: 'adaptive' })
-    expect(capturedBody['output_config']).toEqual({ effort: 'high' })
-    expect(res.reasoningContent).toBe('hmm')
-    expect(res.toolCalls[0]).toEqual({ id: 'tu_1', name: 'breathe', arguments: {} })
-    expect(res.usage).toEqual({ input_tokens: 15, output_tokens: 7, cached_tokens: 10 })
+    const provider = new MockLLMProvider('claude', 'claude-sonnet-4-6')
 
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-brain-cfg-'))
     try {

@@ -111,6 +111,32 @@ export const PublicStatusResponseSchema = z.object({
   authenticated: z.boolean().optional(),
 })
 
+export const RuntimeErrorCategorySchema = z.enum([
+  'transient',
+  'auth',
+  'quota',
+  'config',
+  'context_overflow',
+  'invalid_request',
+  'unknown',
+])
+export type RuntimeErrorCategory = z.infer<typeof RuntimeErrorCategorySchema>
+
+export const RuntimeErrorStateSchema = z.object({
+  category: RuntimeErrorCategorySchema,
+  message: z.string(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  status_code: z.number().int().nullable(),
+  consecutive_count: z.number().int().nonnegative(),
+  first_occurred_at: z.string(),
+  last_occurred_at: z.string(),
+  next_retry_at: z.string().nullable(),
+  backoff_seconds: z.number().int().nonnegative(),
+  recovery_action: z.enum(['retrying', 'long_backoff', 'compressing', 'context_reset']),
+})
+export type RuntimeErrorState = z.infer<typeof RuntimeErrorStateSchema>
+
 export const FullStatusResponseSchema = z.object({
   is_running: z.boolean(),
   is_sleeping: z.boolean(),
@@ -118,6 +144,7 @@ export const FullStatusResponseSchema = z.object({
   model: z.string(),
   cycle_count: z.number().int(),
   setup_mode: z.boolean(),
+  error_state: RuntimeErrorStateSchema.nullable().optional(),
   communication_token_configured: z.boolean().optional(),
   authenticated: z.boolean().optional(),
   providers: z.array(z.unknown()).optional(),

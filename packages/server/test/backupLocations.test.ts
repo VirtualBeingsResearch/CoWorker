@@ -176,9 +176,7 @@ describe('emergency backup locations', () => {
           }),
         )
         runtime.brain.switchModel('mock', 'mock-model')
-        const recordedErrors = () =>
-          runtime.shortTerm.all().filter((m) => m.role === 'user' && m.source === 'system_error')
-            .length
+        const recordedErrors = () => runtime.state.error_state?.consecutive_count ?? 0
         const recovered = () =>
           runtime.shortTerm.all().some((m) => m.role === 'user' && m.source === 'system_recovery')
         const trigger = (attempt: number) =>
@@ -189,9 +187,9 @@ describe('emergency backup locations', () => {
             source: 'system',
           })
         runtime.startLoop()
-        // Each failed cycle appends a `system_error` notice; the fifth one writes
-        // the emergency backup, clears the context, and appends one
-        // `system_recovery` notice instead.
+        // The first four failed cycles track consecutive errors in state without
+        // polluting shortTerm; the fifth writes the emergency backup, clears the
+        // substantive context, and appends one `system_recovery` notice.
         for (let attempt = 0; attempt < 4; attempt += 1) {
           trigger(attempt)
           expect(

@@ -1246,6 +1246,16 @@ export class ShortTermMemory {
     return false
   }
 
+  /**
+   * Whether short-term memory holds real conversation/tool/event content worth
+   * backing up, as opposed to only internal error/recovery/tick notices.
+   */
+  hasSubstantiveContent(): boolean {
+    return this.messages.some(
+      (m) => m.source !== 'system_recovery' && m.source !== 'system_error' && m.source !== 'tick',
+    )
+  }
+
   saveBackup(backupPath: string): void {
     atomicWriteJsonSync(backupPath, {
       ...this.serialize(),

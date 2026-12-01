@@ -123,8 +123,9 @@ target still counts as an explicit switch and can be used to unstick a request.
 
 When an administrator has configured a communication token, unauthenticated `/status` returns
 `status`, `is_running`, `is_sleeping`, `setup_mode`, `communication_token_configured`, and
-`authenticated`; it never includes providers, model configuration, or usage. When no token is
-configured or a valid Bearer is supplied, the endpoint returns the full snapshot. The endpoint may
+`authenticated`; it never includes providers, model configuration, usage, or internal `error_state`.
+When no token is configured or a valid Bearer is supplied, the endpoint returns the full snapshot
+(including the redacted `error_state`, or `null` when healthy). The endpoint may
 gain fields when optional modules are available; clients that tolerate unknown fields keep working
 across versions. Integrations that require an audit trail typically retain the raw response and
 Coworker version.

@@ -1085,7 +1085,7 @@ export async function createRuntimeFromConfig(
   // every send, so `sprite:<id>` routing becomes live as soon as it exists.
   let spriteManager: SpriteManager | null = null
   const communicateAdapter = {
-    send: (req: {
+    send: async (req: {
       participant_id: string
       message: string
       conversation_id?: string | null
@@ -1093,7 +1093,15 @@ export async function createRuntimeFromConfig(
       extra?: Record<string, unknown>
       actor?: string
       actor_name?: string
-    }) => channels.dispatch(req),
+    }) => {
+      const result = await channels.dispatch(req)
+      const { canonical } = channels.resolveParticipant(req.participant_id)
+      runtime.markParticipantReplied(req.participant_id)
+      if (canonical !== req.participant_id) {
+        runtime.markParticipantReplied(canonical)
+      }
+      return result
+    },
     supportsMessageExtra: (participantId: string) => {
       const { canonical, adapter } = channels.resolveParticipant(participantId)
       const target = adapter ?? channels.fallbackChannel
@@ -1105,6 +1113,14 @@ export async function createRuntimeFromConfig(
     setProgressHandler: async (participantId: string, text: string | null) =>
       (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
+  runtime.setOnUserErrorNotice(async (notice) => {
+    await channels.dispatch({
+      participant_id: notice.participant_id,
+      conversation_id: notice.conversation_id,
+      message: notice.message,
+      actor: 'system',
+    })
+  })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,

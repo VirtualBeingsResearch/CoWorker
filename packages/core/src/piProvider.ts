@@ -4,6 +4,8 @@ import { tr } from '@coworker/i18n'
 import {
   createModels,
   createProvider,
+  isContextOverflow,
+  isRetryableAssistantError,
   type Api,
   type AssistantMessage,
   type Context,
@@ -39,6 +41,7 @@ import type {
   ModelCapabilityDeclaration,
 } from './brain.js'
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
+import { classifyProviderResponseError, LLMRequestError, parseRetryAfterMs } from './errors.js'
 import { getLogger } from './logger.js'
 
 const log = getLogger('core.piProvider')
@@ -1198,6 +1201,8 @@ export class PiAIProvider implements LLMProvider {
       description: t.description,
       parameters: t.parameters,
     }))
+    let lastHttpStatus: number | null = null
+    let lastRetryAfterMs: number | null = null
     const streamOpts: SimpleStreamOptions = {
       apiKey: this.apiKey || undefined,
       maxTokens: request.maxTokens,
@@ -1206,6 +1211,15 @@ export class PiAIProvider implements LLMProvider {
       sessionId: this.sessionId,
       headers,
       ...(reasoning ? { reasoning } : {}),
+      onResponse: (response) => {
+        if (typeof response.status === 'number' && Number.isFinite(response.status)) {
+          lastHttpStatus = response.status
+        }
+        const parsedRetryAfter = parseRetryAfterMs(response.headers)
+        if (parsedRetryAfter !== null) {
+          lastRetryAfterMs = parsedRetryAfter
+        }
+      },
       onPayload: (payload) => {
         let next = payload
         if (payloadReplacements.size > 0) {
@@ -1244,7 +1258,21 @@ export class PiAIProvider implements LLMProvider {
       throw request.signal?.reason ?? new DOMException('Aborted', 'AbortError')
     }
     if (res.stopReason === 'error') {
-      throw new Error(res.errorMessage || `Provider ${this.name} request failed`)
+      const rawMessage = res.errorMessage || `Provider ${this.name} request failed`
+      const category = classifyProviderResponseError({
+        message: rawMessage,
+        statusCode: lastHttpStatus,
+        isOverflow: isContextOverflow(res, model.contextWindow),
+        isRetryable: isRetryableAssistantError(res),
+      })
+      throw new LLMRequestError(rawMessage, {
+        category,
+        statusCode: lastHttpStatus ?? undefined,
+        retryAfterMs: lastRetryAfterMs ?? undefined,
+        provider: this.name,
+        model: modelId,
+        rawMessage,
+      })
     }
 
     const textParts: string[] = []

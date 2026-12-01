@@ -114,7 +114,8 @@ curl -X POST http://127.0.0.1:8000/switch_model \
 
 管理员配置了通信令牌时，未认证的 `/status` 返回 `status`、`is_running`、`is_sleeping`、
 `setup_mode`、`communication_token_configured` 和 `authenticated`；不包含 Provider、模型
-配置与用量。未配置通信令牌或携带有效 Bearer 时返回完整快照。字段会随可用模块增加，容忍未知字段的
+配置、用量与内部故障状态 `error_state`。未配置通信令牌或携带有效 Bearer 时返回完整快照（包含
+当前脱敏故障恢复状态 `error_state`，无故障时为 `null`）。字段会随可用模块增加，容忍未知字段的
 客户端在不同版本间保持兼容。需要稳定审计的集成通常保存原始响应和 Coworker 版本。
 
 ## SSE 与 WebSocket

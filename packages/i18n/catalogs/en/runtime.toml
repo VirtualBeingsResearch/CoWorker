@@ -384,6 +384,14 @@ recovery = '''[system recovery] The previous cycle stopped after {{count}} conse
 The current context has been cleared and reset.
 Most recent error: {{error}}.'''
 system_error = "[system error] {{error}}"
+user_error_transient = "[System Notice] The model service is temporarily unavailable (network issue, rate limit, or upstream congestion). Your message is saved and the system is retrying automatically; I will reply once it recovers."
+user_error_auth = "[System Notice] Model authentication failed, so I cannot process your message right now. Your message is saved — please ask an administrator to check the API credentials or switch models."
+user_error_quota = "[System Notice] The model service quota or billing limit has been reached, so I cannot process your message right now. Your message is saved — please ask an administrator to top up or switch models."
+user_error_config = "[System Notice] The current model configuration is unavailable (no active model or target model not found). Your message is saved — please ask an administrator to check the model settings."
+user_error_overflow = "[System Notice] The conversation exceeded the model's context length limit; attempting automatic compression before retrying."
+user_error_overflow_reset = "[System Notice] The conversation exceeded the model's context length limit and automatic compression could not resolve it. An emergency backup was saved and the context was reset — please resend your message."
+user_error_request = "[System Notice] Encountered a request error while processing your message. Retrying shortly, please wait."
+user_error_context_reset = "[System Notice] Processing failed {{count}} times in a row. An emergency backup was saved and the current context was reset to recover — please resend your message."
 tool_required = "[System reminder] No tool was called. Please call a tool to accomplish your goal. Messages to the user must be sent through the communicate tool."
 skill_warning_title = "[skill loading warning] The following skills failed to load or are unavailable:"
 skill_warning_tail = "Do not assume these skills are available. If the current task depends on them, repair the skill files first or use other tools."

@@ -6,6 +6,29 @@ export type ProfileInfo = {
   current_location?: string | null;
 };
 
+export type RuntimeErrorCategory =
+  | 'transient'
+  | 'auth'
+  | 'quota'
+  | 'config'
+  | 'context_overflow'
+  | 'invalid_request'
+  | 'unknown';
+
+export type RuntimeErrorState = {
+  category: RuntimeErrorCategory;
+  message: string;
+  provider: string | null;
+  model: string | null;
+  status_code: number | null;
+  consecutive_count: number;
+  first_occurred_at: string;
+  last_occurred_at: string;
+  next_retry_at: string | null;
+  backoff_seconds: number;
+  recovery_action: 'retrying' | 'long_backoff' | 'compressing' | 'context_reset';
+};
+
 export type BasicStatus = {
   status?: 'not_started' | string;
   is_running?: boolean;
@@ -13,6 +36,7 @@ export type BasicStatus = {
   provider?: string;
   model?: string;
   cycle_count?: number;
+  error_state?: RuntimeErrorState | null;
   communication_token_configured?: boolean;
   authenticated?: boolean;
 };
@@ -107,6 +131,7 @@ export type FullStatus = {
   identity?: IdentityInfo;
   vitals?: VitalsInfo;
   usage_stats?: UsageStats;
+  error_state?: RuntimeErrorState | null;
   communication_token_configured?: boolean;
   authenticated?: boolean;
   short_term_memory?: ShortTermMemoryInfo;
