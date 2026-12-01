@@ -281,12 +281,18 @@ mirrored at the top level of `sprite` for convenience (for example, `sprite.acti
 ```
 
 `GET /sprites/:sprite_id/messages?limit=200` returns
-`{ "messages": [...], "total": 3 }`. Each message contains `id`, `role` (`caretaker` or `sprite`),
-`participant_id`, `content`, `timestamp`, and `conversation_id`. `POST` accepts
+`{ "messages": [...], "total": 3, "cursor": "dmsg_…", "thinking": false }`. Each message contains
+`id`, `role` (`caretaker` or `sprite`), `participant_id`, `content`, `timestamp`, and
+`conversation_id`. With `after=<message id>` only the turns that follow it are returned, and
+`cursor` is the id of the last one returned, so the console can poll for new turns only; a cursor
+the file no longer holds falls back to the newest page. `thinking` reports whether the sprite is in
+a turn right now. `POST` accepts
 `{ "content": "…", "conversation_id": "optional" }`, appends the message to
 `<spriteDir>/direct_chat.jsonl`, and wakes a sleeping sprite; an archived sprite returns `409`.
 `GET /sprites/:sprite_id/logs?limit=100` returns `{ "entries": [...] }` with the same preview shape
 as the console interaction log. The `counts` object of `/api/admin/overview` gains
 `active_sprites` without changing existing fields, reporting the number of non-archived sprites.
+Sprite endpoint errors carry a stable `code` with `params` (such as `sprite.name_taken`); `detail`
+follows the server's language, and the console words the `code` in its own.
 
 [← Back to project home](../../README.en.md)

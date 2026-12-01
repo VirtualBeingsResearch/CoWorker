@@ -6,6 +6,8 @@ const component = await readFile(new URL('../src/admin/LineNumberTextarea.tsx', 
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
 const adminCss = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
 const channelAccess = await readFile(new URL('../src/admin/settings/panels/ChannelAccessSettingsPanel.tsx', import.meta.url), 'utf8');
+// The System Prompt template editor is shared by the main line's and a sprite's identity page.
+const promptEditor = await readFile(new URL('../src/admin/PromptTemplateEditor.tsx', import.meta.url), 'utf8');
 
 test('the shared line editor marks blank lines and keeps its gutter synchronized', () => {
   assert.match(component, /text \? lines\.filter\(line => !line\.trim\(\)\)\.length : 0/);
@@ -23,7 +25,8 @@ test('line-oriented administration fields use the shared editor', () => {
   assert.match(adminApp, /<LineNumberTextarea className="code-area short"/);
   assert.match(adminApp, /setFallbackText\(e\.target\.value\)/);
   assert.match(adminApp, /<LineNumberTextarea className=\{`code-area compact/);
-  assert.match(adminApp, /wrapperClassName="system-prompt-line-number-field"/);
+  assert.match(promptEditor, /wrapperClassName="system-prompt-line-number-field"/);
+  assert.match(promptEditor, /aria-label=\{t\('System Prompt 期望模板'\)\}/);
   assert.match(adminApp, /个性化备注（每行一条）'\)}><LineNumberTextarea/);
   assert.match(adminApp, /wrapperClassName="source-line-number-field"/);
   assert.match(adminApp, /\{\{count\}\} 个空白行/);

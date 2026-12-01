@@ -271,12 +271,16 @@ function normalizeDirectChatLine(raw: unknown): SpriteDirectChatMessage | null {
   }
 }
 
-/** Newest `limit` messages, oldest first; malformed JSONL lines are skipped. */
-export function readSpriteDirectChat(
-  dataDir: string,
-  spriteId: string,
-  limit = 200,
-): SpriteDirectChatMessage[] {
+/** One page of the direct chat, oldest first, and where the next page starts. */
+export interface SpriteDirectChatPage {
+  messages: SpriteDirectChatMessage[]
+  /** The id of the last message in `messages`, or `after` when nothing is newer. */
+  cursor: string | null
+  /** Every persisted turn, including those outside this page. */
+  total: number
+}
+
+function readDirectChatLines(dataDir: string, spriteId: string): SpriteDirectChatMessage[] {
   const file = spriteDirectChatPath(dataDir, spriteId)
   if (!existsSync(file)) return []
   const messages: SpriteDirectChatMessage[] = []
@@ -289,8 +293,44 @@ export function readSpriteDirectChat(
       // A partially written final line must not hide the readable history.
     }
   }
+  return messages
+}
+
+/**
+ * Newest `limit` messages, oldest first; malformed JSONL lines are skipped.
+ * With `after`, the id of a message the caller already has, only what follows
+ * it is returned; an id the file no longer holds falls back to the newest messages.
+ */
+export function readSpriteDirectChatPage(
+  dataDir: string,
+  spriteId: string,
+  limit = 200,
+  after: string | null = null,
+): SpriteDirectChatPage {
+  const messages = readDirectChatLines(dataDir, spriteId)
   const bounded = Number.isFinite(limit) ? Math.max(0, Math.min(1000, Math.trunc(limit))) : 200
-  return bounded > 0 ? messages.slice(-bounded) : []
+  const cursor = after ? messages.findIndex((message) => message.id === after) : -1
+  const page =
+    bounded <= 0
+      ? []
+      : cursor >= 0
+        ? messages.slice(cursor + 1, cursor + 1 + bounded)
+        : messages.slice(-bounded)
+  const last = page.at(-1)
+  return {
+    messages: page,
+    cursor: last ? last.id : after,
+    total: messages.length,
+  }
+}
+
+/** Newest `limit` messages, oldest first. */
+export function readSpriteDirectChat(
+  dataDir: string,
+  spriteId: string,
+  limit = 200,
+): SpriteDirectChatMessage[] {
+  return readSpriteDirectChatPage(dataDir, spriteId, limit).messages
 }
 
 /** Total persisted direct-chat turns, including turns outside a limited read. */

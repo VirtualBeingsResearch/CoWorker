@@ -1,0 +1,135 @@
+/**
+ * Building blocks shared by the console pages: the API client, the panel
+ * frame, the small state pieces, and a tab bar whose choice lives in the URL.
+ * A page file then stays about its own content.
+ */
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Wrench } from 'lucide-react';
+import { adminApi, AdminApiError } from '../api/client';
+import type { Json } from './settings/types';
+import { t } from '../i18n/admin';
+
+export { AdminApiError as ApiError };
+
+/** Authenticated JSON request to the administration API. */
+export function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> {
+  return adminApi<T>(path, init);
+}
+
+export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const requestId = useRef(0);
+  // A request that finishes after a newer one started must not overwrite it.
+  const reload = useCallback(async () => {
+    const currentRequest = ++requestId.current;
+    setLoading(true); setError('');
+    try {
+      const result = await loader();
+      if (requestId.current === currentRequest) setData(result);
+    } catch (e) {
+      if (requestId.current === currentRequest) setError(e instanceof Error ? e.message : t('加载失败'));
+    } finally {
+      if (requestId.current === currentRequest) setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  useEffect(() => {
+    void reload();
+    return () => { requestId.current += 1; };
+  }, [reload]);
+  return { data, error, loading, reload, setData };
+}
+
+export function Panel({ title, note, action, children, className = '' }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+  return <section className={`admin-panel ${className}`}>
+    <header><div><h2>{t(title)}</h2>{typeof note === 'string' ? <p>{t(note)}</p> : note}</div>{action}</header>
+    {children}
+  </section>;
+}
+
+export function Loading({ error }: { error?: string }) {
+  return <div className={error ? 'state-box error' : 'state-box'} role={error ? 'alert' : 'status'}>{!error && <span className="state-pulse" aria-hidden="true"><i /><i /><i /></span>}<span>{t(error || '正在读取生命迹象…')}</span></div>;
+}
+
+export function Empty({ text }: { text: string }) { return <div className="empty"><Wrench size={23} /><p>{t(text)}</p></div>; }
+
+export function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <label className="field"><span>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</span>{children}{hint && <small>{t(hint)}</small>}</label>; }
+
+export type TabItem<T extends string> = { id: T; label: string; icon?: typeof Wrench };
+
+export function TabBar<T extends string>({ items, value, onChange, className = '', label }: { items: readonly TabItem<T>[]; value: T; onChange: (next: T) => void; className?: string; label?: string }) {
+  return <div className={`tabbar${className ? ` ${className}` : ''}`} aria-label={label ? t(label) : undefined}>
+    {items.map(item => {
+      const Icon = item.icon;
+      return <button key={item.id} type="button" className={value === item.id ? 'active' : ''} aria-current={value === item.id ? 'page' : undefined} onClick={() => onChange(item.id)}>
+        {Icon && <Icon size={14} />}{t(item.label)}
+      </button>;
+    })}
+  </div>;
+}
+
+/** The tab a URL parameter names, or `fallback` when it names none of the allowed ones. */
+export function tabFromLocation<T extends string>(param: string, allowed: readonly T[], fallback: T): T {
+  const value = new URLSearchParams(window.location.search).get(param);
+  return allowed.includes(value as T) ? value as T : fallback;
+}
+
+/** Records a URL parameter in place: `fallback` is stored as its absence. */
+export function writeLocationParam(param: string, value: string, fallback = '') {
+  const url = new URL(window.location.href);
+  if (value === fallback) url.searchParams.delete(param);
+  else url.searchParams.set(param, value);
+  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+/** A tab kept in a URL parameter, in step with back and forward as well. */
+export function useUrlTab<T extends string>(
+  param: string,
+  allowed: readonly T[],
+  fallback: T,
+  adjust?: (url: URL) => void,
+): [T, (next: T) => void] {
+  const [tab, setTab] = useState<T>(() => tabFromLocation(param, allowed, fallback));
+  useEffect(() => {
+    const sync = () => setTab(tabFromLocation(param, allowed, fallback));
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, [allowed, fallback, param]);
+  const select = (next: T) => {
+    const url = new URL(window.location.href);
+    if (next === fallback) url.searchParams.delete(param);
+    else url.searchParams.set(param, next);
+    adjust?.(url);
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    setTab(next);
+  };
+  return [tab, select];
+}
+
+/** A URL parameter kept in step with back and forward; empty means absent. */
+export function useUrlParam(param: string, pattern: RegExp): [string, (next: string) => void] {
+  const read = () => {
+    const value = new URLSearchParams(window.location.search).get(param) || '';
+    return pattern.test(value) ? value : '';
+  };
+  const [value, setValue] = useState(read);
+  useEffect(() => {
+    const sync = () => setValue(read());
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [param, pattern]);
+  const select = (next: string) => {
+    writeLocationParam(param, next);
+    setValue(next);
+  };
+  return [value, select];
+}
+
+/** The message of a failed request; a refusal the server named keeps its code for the page to word. */
+export function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}

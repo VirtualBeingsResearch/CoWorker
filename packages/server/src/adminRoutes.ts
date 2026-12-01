@@ -76,7 +76,6 @@ import {
   spriteBubbleLogsDir,
   spriteIdentityDir,
   spriteLogsDir,
-  spriteParticipantId,
   spriteShortTermSnapshotPath,
   SPRITE_SYSTEM_PROMPT_VARIABLES,
   spriteTasksPath,
@@ -1178,6 +1177,7 @@ export function createAdminRouter(options: {
       cycle_count: runtime?.state.cycle_count ?? 0,
       current_provider: runtime?.brain.currentProvider || manifest.provider,
       current_model: runtime?.brain.currentModel || manifest.model,
+      thinking: Boolean(runtime?.isThinking),
       direct_message_count: countSpriteDirectChat(config.dataDir, manifest.id),
     }
   }
@@ -1279,6 +1279,18 @@ export function createAdminRouter(options: {
     (err.code === 'sprite.name_taken' || err.code === 'sprite.name_is_host')
       ? 409
       : 400
+  /**
+   * A refusal the console can word in its own language: the message follows the
+   * server's locale, the code and its parameters do not.
+   */
+  const spriteFail = (
+    code: string,
+    params: Record<string, string> = {},
+  ): Record<string, unknown> => ({
+    detail: tr(code, params),
+    code,
+    params,
+  })
 
   const app = new Hono()
 
@@ -2681,11 +2693,11 @@ export function createAdminRouter(options: {
 
   app.post('/bubbles/:bubble_id/promote', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const bubbleId = c.req.param('bubble_id')
     if (!SAFE_BUBBLE_ID.test(bubbleId)) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     }
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -2693,7 +2705,7 @@ export function createAdminRouter(options: {
     }
     const palaces = adminStringList(body['palaces'])
     if (palaces === null) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     try {
       const { bubble, handle } = await promoteBubbleToSprite({
@@ -2730,14 +2742,14 @@ export function createAdminRouter(options: {
 
   app.get('/sprites', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     return c.json({ sprites: sprites.list().map((manifest) => spriteListItem(manifest)) })
   })
 
   app.post('/sprites', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -2749,24 +2761,24 @@ export function createAdminRouter(options: {
     if (!role) return c.json({ detail: tr('sprite.role_required') }, 400)
     const spriteId = adminText(body['sprite_id'])
     if (spriteId && !isValidSpriteId(spriteId)) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     }
     const palaces = adminStringList(body['palaces'])
     const authorized = adminStringList(body['authorized_participants'])
     if (palaces === null || authorized === null) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     for (const participant of authorized) {
       if (isHostControlParticipant(participant)) {
-        return c.json({ detail: tr('api.admin.sprite_authorize_control', { participant }) }, 400)
+        return c.json(spriteFail('api.admin.sprite_authorize_control', { participant }), 400)
       }
     }
     if (spriteId && sprites.getManifest(spriteId)) {
-      return c.json({ detail: tr('api.admin.sprite_exists') }, 409)
+      return c.json(spriteFail('api.admin.sprite_exists'), 409)
     }
     const activeCount = sprites.list().filter((manifest) => manifest.status !== 'archived').length
     if (activeCount >= sprites.maxActiveSprites) {
-      return c.json({ detail: tr('api.admin.sprite_capacity') }, 409)
+      return c.json(spriteFail('api.admin.sprite_capacity'), 409)
     }
     const thinkingEffort = adminText(body['thinking_effort'])
     try {
@@ -2793,22 +2805,22 @@ export function createAdminRouter(options: {
 
   app.get('/sprites/:sprite_id', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     return c.json({ sprite: spriteDetailItem(manifest) })
   })
 
   /** Changes the name, what it means, the role, and the prompt texts of a sprite. */
   app.patch('/sprites/:sprite_id', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
@@ -2836,12 +2848,12 @@ export function createAdminRouter(options: {
   /** The sprite's prompt: its template, the rendered result, and per-section previews. */
   app.get('/sprites/:sprite_id/system-prompt', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     // An archived sprite has no runtime, so only its template can be shown.
     const builder = sprites.get(id)?.runtime.systemPromptBuilder ?? null
     const content = builder ? builder.build() : ''
@@ -2872,16 +2884,16 @@ export function createAdminRouter(options: {
   /** Replaces the sprite's prompt template; an empty body field returns the default layout. */
   app.put('/sprites/:sprite_id/system-prompt', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
     }
     if (typeof body['template'] !== 'string') {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     try {
       const updated = sprites.update(id, { promptTemplate: body['template'] })
@@ -2911,22 +2923,22 @@ export function createAdminRouter(options: {
 
   app.get('/sprites/:sprite_id/identity', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     return c.json(spriteIdentityView(manifest))
   })
 
   /** Name, its meaning, role, and temperament; the prompt is rebuilt at once. */
   app.put('/sprites/:sprite_id/identity', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
@@ -2975,7 +2987,7 @@ export function createAdminRouter(options: {
   > => {
     const id = spriteIdParam(c.req.param('sprite_id') ?? '')
     if (!id) {
-      return respond({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+      return respond(spriteFail('api.admin.sprite_invalid_id'), 400)
     }
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -3005,13 +3017,13 @@ export function createAdminRouter(options: {
 
   app.post('/sprites/:sprite_id/transfer', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const request = await spriteConversationRequest(c, (body, status) => c.json(body, status))
     if (!(request instanceof Object) || 'status' in request) return request as Response
     const { id, participant, conversation, note } = request
     if (!participant) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     try {
       const updated = await sprites.transferParticipant(
@@ -3028,13 +3040,13 @@ export function createAdminRouter(options: {
 
   app.post('/sprites/:sprite_id/release', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const request = await spriteConversationRequest(c, (body, status) => c.json(body, status))
     if (!(request instanceof Object) || 'status' in request) return request as Response
     const { id, participant, conversation } = request
     if (!participant) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     try {
       const updated = await sprites.releaseParticipant(id, {
@@ -3050,14 +3062,14 @@ export function createAdminRouter(options: {
 
   app.post('/sprites/:sprite_id/archive', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     if (manifest.status === 'archived') {
-      return c.json({ detail: tr('api.admin.sprite_archived') }, 409)
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
     }
     const archived = await sprites.archive(id)
     audit(c, 'sprite.archive', id)
@@ -3066,46 +3078,47 @@ export function createAdminRouter(options: {
 
   app.post('/sprites/:sprite_id/unarchive', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     if (manifest.status !== 'archived') {
-      return c.json({ detail: tr('api.admin.sprite_not_archived') }, 409)
+      return c.json(spriteFail('api.admin.sprite_not_archived'), 409)
     }
     try {
       const handle = sprites.unarchive(id)
       audit(c, 'sprite.unarchive', id)
       return c.json({ sprite: spriteListItem(handle.manifest) })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 409)
+      // The active-sprite cap, an unknown provider: a conflict with the current setup.
+      return c.json(spriteErrorBody(err), 409)
     }
   })
 
   app.post('/sprites/:sprite_id/authorize', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
     }
     const action = adminText(body['action'])
     if (action !== 'grant' && action !== 'revoke') {
-      return c.json({ detail: tr('api.admin.sprite_authorize_invalid_action') }, 400)
+      return c.json(spriteFail('api.admin.sprite_authorize_invalid_action'), 400)
     }
     const participant = adminText(body['participant_id'])
     if (!participant) {
-      return c.json({ detail: tr('api.admin.sprite_invalid_payload') }, 400)
+      return c.json(spriteFail('api.admin.sprite_invalid_payload'), 400)
     }
     if (isHostControlParticipant(participant)) {
-      return c.json({ detail: tr('api.admin.sprite_authorize_control', { participant }) }, 400)
+      return c.json(spriteFail('api.admin.sprite_authorize_control', { participant }), 400)
     }
     const next =
       action === 'grant'
@@ -3118,31 +3131,38 @@ export function createAdminRouter(options: {
 
   app.get('/sprites/:sprite_id/messages', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     if (!sprites.getManifest(id)) {
-      return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+      return c.json(spriteFail('api.admin.sprite_missing'), 404)
     }
     const rawLimit = Number(c.req.query('limit') ?? '200')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.trunc(rawLimit))) : 200
+    // `after` is the id of the last message the console holds, so a poll only
+    // carries what is new; a cursor the file no longer has returns the newest page.
+    const after = adminText(c.req.query('after') ?? '') || null
+    const page = sprites.directChatPage(id, limit, after)
     return c.json({
-      messages: sprites.directChat(id, limit),
-      total: countSpriteDirectChat(config.dataDir, id),
+      messages: page.messages,
+      total: page.total,
+      cursor: page.cursor,
+      // Whether the sprite is in a turn right now, so the console can show it thinking.
+      thinking: sprites.get(id)?.runtime.isThinking ?? false,
     })
   })
 
   app.post('/sprites/:sprite_id/messages', async (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
     if (manifest.status === 'archived') {
-      return c.json({ detail: tr('api.admin.sprite_archived') }, 409)
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
     }
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -3150,7 +3170,7 @@ export function createAdminRouter(options: {
     }
     const content = adminText(body['content'])
     if (!content) {
-      return c.json({ detail: tr('api.admin.sprite_message_required') }, 400)
+      return c.json(spriteFail('api.admin.sprite_message_required'), 400)
     }
     const conversationId = adminText(body['conversation_id']) || null
     try {
@@ -3165,20 +3185,18 @@ export function createAdminRouter(options: {
         201,
       )
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err)
-      const archived = tr('sprite.messaging.archived', { sprite: spriteParticipantId(id) })
-      return c.json({ detail }, detail === archived ? 409 : 400)
+      return c.json(spriteErrorBody(err), spriteErrorStatus(err))
     }
   })
 
   app.get('/sprites/:sprite_id/logs', (c) => {
     if (!sprites) {
-      return c.json({ detail: tr('api.admin.sprite_manager_unavailable') }, 503)
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
     }
     const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json({ detail: tr('api.admin.sprite_invalid_id') }, 400)
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     if (!sprites.getManifest(id)) {
-      return c.json({ detail: tr('api.admin.sprite_missing') }, 404)
+      return c.json(spriteFail('api.admin.sprite_missing'), 404)
     }
     const rawLimit = Number(c.req.query('limit') ?? '100')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(300, Math.trunc(rawLimit))) : 100

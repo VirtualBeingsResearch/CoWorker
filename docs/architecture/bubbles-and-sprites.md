@@ -158,7 +158,7 @@ data/sprites/<sprite_id>/
 ### 3.4 通信与对外信任边界
 
 - **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，`list_connections` 同步展示活跃/休眠精灵。
-- **本机前台直聊（`admin:direct`）**：照看者可通过 Web 管理端「搭档（Sprites）」页面直接与任意非归档精灵对话，消息与精灵回复持久化在 `direct_chat.jsonl`，不占用外部 IM 白名单。
+- **本机前台直聊（`admin:direct`）**：照看者可通过 Web 管理端「精灵」页面直接与任意非归档精灵对话，消息与精灵回复持久化在 `direct_chat.jsonl`，不占用外部 IM 白名单。
 - **外部 IM 默认幕后 + 授权署名**：
   - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；
   - 既不在 `authorized_participants` 白名单、也不属于精灵接手会话的外部对象一律拒绝（引导精灵联系 `main` 转达）；

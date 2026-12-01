@@ -185,8 +185,10 @@ authorization, direct-chat history and sending, and recent-log queries.
 `POST /api/admin/bubbles/:bubble_id/promote` provides the console promotion entry point. Every
 endpoint uses the administrator token. Malformed ids return `400`, unknown sprites or bubbles return
 `404`, and state conflicts such as messaging an archived sprite or archiving twice return `409`. The
-Web console's Sprites page shows the sprite list and a create form on the left, with direct chat,
-overview and authorization, memory, tasks and alarms, bubbles, and logs on the right. The Bubbles
+Web console's Sprites page reuses the address book's directory-and-detail workbench: the left column
+holds the search, the sprite list, and the create button, while the right switches between direct
+chat, overview (authorization and handed-over conversations), memory, tasks and alarms, bubbles, and
+logs; identity and prompt are edited per subject on the Identity page. The Bubbles
 panel also offers a promotion form for ordinary bubbles that can become sprites.
 
 ## Memory system

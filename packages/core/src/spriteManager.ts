@@ -33,8 +33,8 @@ import {
   makeSpriteManifest,
   normalizeSpriteManifest,
   normalizeSpriteName,
-  readSpriteDirectChat,
   readSpriteManifest,
+  readSpriteDirectChatPage,
   resolveSpriteWorkspace,
   spriteAlarmsPath,
   spriteBubbleStateDir,
@@ -50,6 +50,7 @@ import {
   spriteThinkingPath,
   writeSpriteManifest,
   type SpriteConversationRef,
+  type SpriteDirectChatPage,
   type SpriteDirectChatMessage,
   type SpriteManifest,
   type SpriteParticipantBinding,
@@ -375,12 +376,10 @@ export class SpriteManager {
 
   private assertCapacity(action: string, excludeId?: string): void {
     if (this.nonArchivedManifests(excludeId).size >= this._maxActiveSprites) {
-      throw new Error(
-        tr('sprite.max_active', {
-          max: this._maxActiveSprites,
-          action,
-        }),
-      )
+      throw new SpriteError('sprite.max_active', {
+        max: String(this._maxActiveSprites),
+        action,
+      })
     }
   }
 
@@ -426,7 +425,7 @@ export class SpriteManager {
    */
   create(options: SpriteCreateOptions): SpriteHandle {
     const name = normalizeSpriteName(options.name)
-    if (!name) throw new Error(tr('sprite.name_required'))
+    if (!name) throw new SpriteError('sprite.name_required')
     this.assertSpriteName(name)
     const promptTemplate = assertSpritePromptTemplate(options.promptTemplate)
     this.assertCapacity(tr('sprite.action_create'))
@@ -434,7 +433,7 @@ export class SpriteManager {
     const id = options.id?.trim()
       ? assertValidSpriteId(options.id)
       : generateSpriteId(name, (candidate) => this.idExists(candidate))
-    if (this.idExists(id)) throw new Error(tr('sprite.already_exists', { id }))
+    if (this.idExists(id)) throw new SpriteError('sprite.already_exists', { id })
 
     const directory = spriteDirectory(this.dataDir, id)
     ensureSpriteDirectoryLayout(directory)
@@ -523,7 +522,7 @@ export class SpriteManager {
     const id = assertValidSpriteId(spriteId)
     const entry = this.entries.get(id)
     const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
 
     const name =
       patch.name === undefined ? stored.name : normalizeSpriteName(patch.name) || stored.name
@@ -563,7 +562,7 @@ export class SpriteManager {
     const provider = manifest.provider.trim()
     if (!provider) return
     if (!this.options.brain.getProvider(provider)) {
-      throw new Error(tr('sprite.provider_unknown', { provider }))
+      throw new SpriteError('sprite.provider_unknown', { provider })
     }
   }
 
@@ -578,7 +577,7 @@ export class SpriteManager {
     const id = assertValidSpriteId(spriteId)
     const entry = this.entries.get(id)
     const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
     if (stored.status === 'archived' && !entry) return stored
 
     if (entry) {
@@ -611,7 +610,7 @@ export class SpriteManager {
     const existing = this.entries.get(id)
     if (existing) return handleFor(existing)
     const stored = readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
     this.assertCapacity(tr('sprite.action_unarchive'), id)
     this.assertProviderAvailable(stored)
 
@@ -696,7 +695,7 @@ export class SpriteManager {
     const id = assertValidSpriteId(spriteId)
     const entry = this.entries.get(id)
     const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
     const now = new Date().toISOString()
     const updated = normalizeSpriteManifest({
       ...stored,
@@ -935,11 +934,20 @@ export class SpriteManager {
     return this.get(spriteId)?.runtime ?? null
   }
 
-  /** Persisted local caretaker chat, oldest first. */
-  directChat(spriteId: string, limit = 200): SpriteDirectChatMessage[] {
+  /** Persisted local caretaker chat, oldest first; with `after`, only newer turns. */
+  directChat(
+    spriteId: string,
+    limit = 200,
+    after: string | null = null,
+  ): SpriteDirectChatMessage[] {
+    return this.directChatPage(spriteId, limit, after).messages
+  }
+
+  /** One page of the local caretaker chat for a polling console. */
+  directChatPage(spriteId: string, limit = 200, after: string | null = null): SpriteDirectChatPage {
     const id = assertValidSpriteId(spriteId)
-    if (!this.getManifest(id)) throw new Error(tr('sprite.not_found', { id }))
-    return readSpriteDirectChat(this.dataDir, id, limit)
+    if (!this.getManifest(id)) throw new SpriteError('sprite.not_found', { id })
+    return readSpriteDirectChatPage(this.dataDir, id, limit, after)
   }
 
   /** Number of persisted direct-chat turns, available even after archival. */
@@ -961,15 +969,15 @@ export class SpriteManager {
     const id = assertValidSpriteId(spriteId)
     const entry = this.entries.get(id)
     const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new Error(tr('sprite.not_found', { id }))
+    if (!stored) throw new SpriteError('sprite.not_found', { id })
     if (stored.status === 'archived') {
-      throw new Error(tr('sprite.messaging.archived', { sprite: spriteParticipantId(id) }))
+      throw new SpriteError('sprite.messaging.archived', { sprite: spriteParticipantId(id) })
     }
     if (!entry) {
-      throw new Error(tr('sprite.messaging.not_loaded', { sprite: spriteParticipantId(id) }))
+      throw new SpriteError('sprite.messaging.not_loaded', { sprite: spriteParticipantId(id) })
     }
     const text = String(content ?? '').trim()
-    if (!text) throw new Error(tr('sprite.messaging.direct_message_required'))
+    if (!text) throw new SpriteError('sprite.messaging.direct_message_required')
     const message = appendSpriteDirectChat(this.dataDir, id, {
       role: 'caretaker',
       participant_id: ADMIN_DIRECT_PARTICIPANT_ID,

@@ -39,6 +39,9 @@ import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbl
 import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import { SpritesPage } from './SpriteAdmin';
 import { spriteIsPromotable } from './sprites';
+import { SpriteIdentitySubject } from './SpriteIdentity';
+import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
+import { ApiError, Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
 import {
   formatDate,
   formatDateTime,
@@ -60,15 +63,6 @@ type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' |
 type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
 type LifeState = 'live' | 'resting' | 'paused' | 'quiet';
 type AdminIdentity = { name: string; confirmation_name: string };
-type PromptSectionPreview = {
-  name: string;
-  variable: string;
-  content_variable: string;
-  full_text: string;
-  content: string;
-  available: boolean;
-  lines: number;
-};
 
 const NAV: Array<{ id: Section; label: string; description: string; workspace: Workspace; icon: typeof Activity }> = [
   { id: 'overview', label: '生命总览', description: '状态、模型用量和关键运行指标', workspace: 'overview', icon: HeartPulse },
@@ -78,8 +72,8 @@ const NAV: Array<{ id: Section; label: string; description: string; workspace: W
   { id: 'audit', label: '诊断与审计', description: '事件循环健康与管理员操作记录', workspace: 'operations', icon: ShieldCheck },
   { id: 'models', label: '模型编排', description: '主线模型、摘要与失败降级链', workspace: 'configuration', icon: Brain },
   { id: 'settings', label: '运行设置', description: '连接、记忆与循环参数', workspace: 'configuration', icon: Settings2 },
-  { id: 'identity', label: '身份档案', description: '姓名、现居地和人格', workspace: 'relationships', icon: Fingerprint },
-  { id: 'sprites', label: '搭档（Sprites）', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
+  { id: 'identity', label: '身份档案', description: '主线与精灵的姓名、人格和提示词', workspace: 'relationships', icon: Fingerprint },
+  { id: 'sprites', label: '精灵', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
   { id: 'people', label: '通信录', description: '人物与跨信道身份', workspace: 'relationships', icon: Users },
   { id: 'content', label: '能力内容', description: 'Skill、Palace 与潜意识模式', workspace: 'advanced', icon: FileCog },
   { id: 'relay', label: '远程访问', description: '安全连接自托管 Relay 或 Cloudflare Tunnel', workspace: 'advanced', icon: CloudUpload },
@@ -158,13 +152,6 @@ function modelPricingHref() {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function runtimeTabFromLocation(): RuntimeTab {
-  const requested = new URLSearchParams(window.location.search).get('runtime_tab');
-  return requested === 'alarms' || requested === 'logs' || requested === 'maintenance'
-    ? requested
-    : 'tasks';
-}
-
 function logTimeFromLocation(key: 'log_start' | 'log_end'): string {
   const value = new URLSearchParams(window.location.search).get(key) || '';
   return toAbsoluteIso(value);
@@ -189,11 +176,6 @@ function logSeqFromLocation(): number | null {
   const value = safeLocationParam('log_seq', /^\d+$/);
   const seq = value ? Number(value) : NaN;
   return Number.isSafeInteger(seq) ? seq : null;
-}
-
-function memoryTabFromLocation(): 'short' | 'long' | 'thoughts' {
-  const value = new URLSearchParams(window.location.search).get('memory_tab');
-  return value === 'long' || value === 'thoughts' ? value : 'short';
 }
 
 function thoughtScopeFromLocation(): 'bubbles' | 'subconscious' {
@@ -318,30 +300,6 @@ function ExtraCommunicationTokens({
   </div>;
 }
 
-class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
-
-async function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> {
-  const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData;
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...(init.body && !isForm ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${storedToken()}`,
-      ...init.headers,
-    },
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const detail = Array.isArray(body.detail)
-      ? body.detail.map((item: Json) => (typeof item === 'string' ? item : String(item?.msg ?? JSON.stringify(item)))).join('；')
-      : typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status }));
-    throw new ApiError(detail, response.status);
-  }
-  return response.status === 204 ? ({} as T) : response.json();
-}
-
 async function downloadApiFile(path: string, filename: string) {
   const response = await fetch(path, {
     headers: { Authorization: `Bearer ${storedToken()}` },
@@ -358,31 +316,6 @@ async function downloadApiFile(path: string, filename: string) {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(href), 0);
-}
-
-function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const requestId = useRef(0);
-  const reload = useCallback(async () => {
-    const currentRequest = ++requestId.current;
-    setLoading(true); setError('');
-    try {
-      const result = await loader();
-      if (requestId.current === currentRequest) setData(result);
-    } catch (e) {
-      if (requestId.current === currentRequest) setError(e instanceof Error ? e.message : t('加载失败'));
-    } finally {
-      if (requestId.current === currentRequest) setLoading(false);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  useEffect(() => {
-    void reload();
-    return () => { requestId.current += 1; };
-  }, [reload]);
-  return { data, error, loading, reload, setData };
 }
 
 function Login({ onReady }: { onReady: (identity: AdminIdentity) => void }) {
@@ -852,17 +785,6 @@ function ReleaseNotes({ text }: { text: string }) {
   </>;
 }
 
-function Panel({ title, note, action, children, className = '' }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return <section className={`admin-panel ${className}`}>
-    <header><div><h2>{t(title)}</h2>{typeof note === 'string' ? <p>{t(note)}</p> : note}</div>{action}</header>
-    {children}
-  </section>;
-}
-
-function Loading({ error }: { error?: string }) {
-  return <div className={error ? 'state-box error' : 'state-box'} role={error ? 'alert' : 'status'}>{!error && <span className="state-pulse" aria-hidden="true"><i /><i /><i /></span>}<span>{t(error || '正在读取生命迹象…')}</span></div>;
-}
-
 function runtimePresenceLabel(status: Json) {
   if (!status.is_running) return t('未运行');
   if (status.paused) return t('已暂停');
@@ -1087,8 +1009,6 @@ function Models() {
     </Panel>
   </div>;
 }
-
-function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <label className="field"><span>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</span>{children}{hint && <small>{t(hint)}</small>}</label>; }
 
 function ComboboxField({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return <div className="field"><label className="field-label" htmlFor={id}>{t(label)}</label>{children}{hint && <small>{t(hint)}</small>}</div>;
@@ -1785,49 +1705,38 @@ function repeatLabel(seconds?: number | null) {
   return t('每 {{amount}} 秒', { amount: seconds });
 }
 
+const RUNTIME_TABS = ['tasks', 'alarms', 'logs', 'maintenance'] as const;
+
 function Runtime({ confirmationName }: { confirmationName: string }) {
-  const [tab, setTab] = useState<RuntimeTab>(runtimeTabFromLocation);
-  const selectTab = (next: RuntimeTab) => {
-    const url = new URL(window.location.href);
-    if (next === 'tasks') url.searchParams.delete('runtime_tab');
-    else url.searchParams.set('runtime_tab', next);
-    if (next !== 'logs') {
+  const [tab, selectTab] = useUrlTab<RuntimeTab>('runtime_tab', RUNTIME_TABS, 'tasks', url => {
+    // Leaving the log view drops its filters with it.
+    if (url.searchParams.get('runtime_tab') !== 'logs') {
       ['log_start', 'log_end', 'log_type', 'log_seq', 'log_q', 'log_seq_start', 'log_seq_end', 'log_cursor'].forEach(key => url.searchParams.delete(key));
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    setTab(next);
-  };
-  return <div className="page-stack"><div className="tabbar">{[
-    ['tasks', '任务'], ['alarms', '闹钟'], ['logs', '运行日志'], ['maintenance', '维护'],
-  ].map(([id, label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => selectTab(id as RuntimeTab)}>{t(label)}</button>)}</div>
+  });
+  return <div className="page-stack">
+    <TabBar label="运行中心视图" value={tab} onChange={selectTab} items={[
+      { id: 'tasks', label: '任务' }, { id: 'alarms', label: '闹钟' }, { id: 'logs', label: '运行日志' }, { id: 'maintenance', label: '维护' },
+    ]} />
     {tab === 'tasks' && <Tasks />}{tab === 'alarms' && <Alarms />}{tab === 'logs' && <Logs />}{tab === 'maintenance' && <Maintenance confirmationName={confirmationName} />}
   </div>;
 }
 
+const MEMORY_TABS = ['short', 'long', 'thoughts'] as const;
+
 function MemoryCenter({ coworkerName, confirmationName }: { coworkerName: string; confirmationName: string }) {
-  const [tab, setTab] = useState<'short' | 'long' | 'thoughts'>(memoryTabFromLocation);
-  const selectTab = (next: 'short' | 'long' | 'thoughts') => {
-    const url = new URL(window.location.href);
-    if (next === 'short') url.searchParams.delete('memory_tab');
-    else url.searchParams.set('memory_tab', next);
-    if (next !== 'thoughts') {
+  const [tab, selectTab] = useUrlTab<'short' | 'long' | 'thoughts'>('memory_tab', MEMORY_TABS, 'short', url => {
+    if (url.searchParams.get('memory_tab') !== 'thoughts') {
       url.searchParams.delete('thought_scope');
       url.searchParams.delete('bubble_id');
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    setTab(next);
-  };
-  useEffect(() => {
-    const sync = () => setTab(memoryTabFromLocation());
-    window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
-  }, []);
+  });
   return <div className="page-stack memory-center">
-    <div className="tabbar memory-tabs">
-      <button className={tab === 'short' ? 'active' : ''} onClick={() => selectTab('short')}><MessagesSquare size={14} />{t('短期记忆')}</button>
-      <button className={tab === 'long' ? 'active' : ''} onClick={() => selectTab('long')}><Database size={14} />{t('长期记忆')}</button>
-      <button className={tab === 'thoughts' ? 'active' : ''} onClick={() => selectTab('thoughts')}><Orbit size={14} />{t('并行思考记录')}</button>
-    </div>
+    <TabBar className="memory-tabs" label="记忆中心视图" value={tab} onChange={selectTab} items={[
+      { id: 'short', label: '短期记忆', icon: MessagesSquare },
+      { id: 'long', label: '长期记忆', icon: Database },
+      { id: 'thoughts', label: '并行思考记录', icon: Orbit },
+    ]} />
     {tab === 'short' ? <ShortTermMemoryView coworkerName={coworkerName} confirmationName={confirmationName} /> : tab === 'long' ? <Memories /> : <Bubbles coworkerName={coworkerName} />}
   </div>;
 }
@@ -2924,24 +2833,55 @@ function BackupDelete({ filename, confirmationName, onDeleted }: { filename: str
   </>;
 }
 
-function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => void }) {
+type PromptSubject = { id: string; name: string; status: string };
+
+const SPRITE_ID_PATTERN = /^spr_[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * Identity and prompt of the main line or of one sprite, picked at the top:
+ * both use the same editor, only where the files live differs. The subject is
+ * a URL parameter, so a sprite's page can be linked to from its sprite page.
+ */
+function Identity({ onIdentity, hostName }: { onIdentity: (identity: AdminIdentity) => void; hostName: string }) {
+  const sprites = useLoad(() => api<{ sprites: Array<{ manifest: PromptSubject }> }>('/api/admin/sprites'), []);
+  const [subject, selectSubject] = useUrlParam('subject', SPRITE_ID_PATTERN);
+  const [subjectDirty, setSubjectDirty] = useState(false);
+  const selected = sprites.data?.sprites.find(item => item.manifest.id === subject) ?? null;
+  const pick = (next: string) => {
+    // Another subject is another page as far as unsaved edits are concerned.
+    if (subjectDirty && !window.confirm(t('当前页面有未保存修改，确定离开？'))) return;
+    setSubjectDirty(false);
+    selectSubject(next);
+  };
+  const spriteOptions = (sprites.data?.sprites ?? []).map(item => ({ value: item.manifest.id, label: item.manifest.name }));
+  return <div className="page-stack">
+    <div className="subject-bar">
+      <label className="subject-picker"><span>{t('对象')}</span><Select aria-label={t('身份档案的对象')} value={selected?.manifest.id ?? ''} onChange={pick} options={[
+        { value: '', label: hostName ? t('主线 · {{name}}', { name: hostName }) : t('主线') },
+        ...(spriteOptions.length > 0 ? [{ label: t('精灵'), options: spriteOptions }] : []),
+      ]} /></label>
+      {selected && <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(selected.manifest.id)}`}><Bot size={14} />{t('打开精灵页')}</a>}
+      {sprites.error && <div className="notice error" role="alert">{sprites.error}</div>}
+    </div>
+    {selected
+      ? <SpriteIdentitySubject key={selected.manifest.id} id={selected.manifest.id} archived={selected.manifest.status === 'archived'} onDirtyChange={setSubjectDirty} />
+      : <MainIdentity onIdentity={onIdentity} onDirtyChange={setSubjectDirty} />}
+  </div>;
+}
+
+function MainIdentity({ onIdentity, onDirtyChange }: { onIdentity: (identity: AdminIdentity) => void; onDirtyChange: (dirty: boolean) => void }) {
   const identity = useLoad(() => api<Json>('/api/admin/identity'), []);
-  const systemPrompt = useLoad(() => api<Json>('/api/admin/system-prompt'), []);
+  const systemPrompt = useLoad(() => api<PromptTemplateData>('/api/admin/system-prompt'), []);
   const [draft, setDraft] = useState<Json | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [promptDraft, setPromptDraft] = useState<string | null>(null);
-  const [promptSaving, setPromptSaving] = useState(false);
-  const [promptMessage, setPromptMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const promptEditor = useRef<HTMLTextAreaElement | null>(null);
+  const [promptDirty, setPromptDirty] = useState(false);
   useEffect(() => { if (identity.data) setDraft({ ...identity.data }); }, [identity.data]);
-  useEffect(() => {
-    if (systemPrompt.data) setPromptDraft(String(systemPrompt.data.desired_template || systemPrompt.data.default_template || ''));
-  }, [systemPrompt.data]);
   const identityDirty = Boolean(identity.data && draft && ['name', 'current_location', 'personality'].some(key => (draft[key] || '') !== (identity.data?.[key] || '')));
-  const promptDirty = Boolean(systemPrompt.data && promptDraft !== null && promptDraft !== String(systemPrompt.data.desired_template || ''));
-  useNavigationGuard('identity', identityDirty || promptDirty);
+  const dirtyCallback = useRef(onDirtyChange);
+  dirtyCallback.current = onDirtyChange;
+  useEffect(() => { dirtyCallback.current(identityDirty || promptDirty); }, [identityDirty, promptDirty]);
   if (identity.loading || !draft) return <Loading error={identity.error} />;
   const updateIdentityDraft = (patch: Json) => {
     setSaved(false);
@@ -2965,72 +2905,8 @@ function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => voi
       setSaving(false);
     }
   };
-  const savePrompt = async () => {
-    if (!systemPrompt.data || promptDraft === null || !promptDraft.trim()) {
-      setPromptMessage({ kind: 'error', text: t('完整替换模式需要填写非空 System Prompt。') });
-      return;
-    }
-    setPromptSaving(true);
-    setPromptMessage(null);
-    try {
-      const storedTemplate = promptDraft === systemPrompt.data.default_template ? '' : promptDraft;
-      await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ changes: { agent: { system_prompt_template: storedTemplate } } }) });
-      setPromptMessage({ kind: 'success', text: t('模板已保存，将在安全重启后用于所有新推理。') });
-      await systemPrompt.reload();
-    } catch (error) {
-      setPromptMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') });
-    } finally {
-      setPromptSaving(false);
-    }
-  };
-  const restoreInheritedPrompt = async () => {
-    setPromptSaving(true);
-    setPromptMessage(null);
-    try {
-      await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ clear_overrides: ['agent.system_prompt_template'] }) });
-      setPromptMessage({ kind: 'success', text: t('管理端模板覆盖已清除，将在安全重启后恢复启动配置。') });
-      await systemPrompt.reload();
-    } catch (error) {
-      setPromptMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') });
-    } finally {
-      setPromptSaving(false);
-    }
-  };
-  const insertPromptVariable = (name: string) => {
-    const token = `{{${name}}}`;
-    const editor = promptEditor.current;
-    const current = promptDraft || '';
-    const start = editor?.selectionStart ?? current.length;
-    const end = editor?.selectionEnd ?? start;
-    const prefix = start > 0 && current[start - 1] !== '\n' ? '\n' : '';
-    const suffix = end < current.length && current[end] !== '\n' ? '\n' : '';
-    const inserted = `${prefix}${token}${suffix}`;
-    setPromptDraft(current.slice(0, start) + inserted + current.slice(end));
-    requestAnimationFrame(() => {
-      const cursor = start + inserted.length;
-      promptEditor.current?.focus();
-      promptEditor.current?.setSelectionRange(cursor, cursor);
-    });
-  };
-  const promptVariables = (systemPrompt.data?.variables || []) as string[];
   const promptData = systemPrompt.data;
-  const sectionPreviews = (promptData?.section_previews || promptVariables.map(name => ({
-    name,
-    variable: name,
-    content_variable: `${name}_CONTENT`,
-    full_text: '',
-    content: '',
-    available: false,
-    lines: 0,
-  }))) as PromptSectionPreview[];
-  const usedPromptSections = new Set(sectionPreviews.filter(section => (
-    promptDraft?.includes(`{{${section.variable}}}`)
-    || promptDraft?.includes(`{{${section.content_variable}}}`)
-  )).map(section => section.name));
-  const usesBuiltInSections = usedPromptSections.size > 0;
-  const promptLines = (promptDraft || '').split('\n');
-  const blankPromptLines = promptLines.filter(line => !line.trim()).length;
-  return <div className="page-stack">
+  return <>
     <Panel title="身份信息" note="保存会直接写入身份文件，并立即刷新 System Prompt 缓存以保持一致；后续推理将使用新身份。">
       <div className="identity-form">
         <Field label="姓名" hint="留空时，她可以自己决定称呼。"><input value={draft.name || ''} placeholder={t('尚未命名')} onChange={event => updateIdentityDraft({ name: event.target.value })} /></Field>
@@ -3042,43 +2918,14 @@ function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => voi
       <div className="panel-actions"><span className={'save-state ' + (identityDirty ? 'dirty' : '')}>{t(identityDirty ? '有未保存修改' : '身份档案已同步')}</span><button className="primary" disabled={saving || !identityDirty} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存档案')}</button></div>
     </Panel>
     <Panel title="System Prompt 模板" note="通过只读分段变量组合 Prompt；自定义正文和方括号标题会原样保留。保存后需要安全重启。">
-      {systemPrompt.loading || promptDraft === null || !promptData ? <Loading error={systemPrompt.error} /> : <div className="system-prompt-template-workbench">
-        <div className="system-prompt-template-status"><span><b>{t(promptData.overridden ? '管理端覆盖' : '继承启动配置')}</b><small>{t(promptData.overridden ? '当前期望模板保存在 admin_config.json。' : '当前没有管理端模板覆盖。')}</small></span><em className={promptData.prompt_pending_restart ? 'pending' : 'active'}>{t(promptData.prompt_pending_restart ? '等待安全重启' : '当前已生效')}</em></div>
-        {promptData.prompt_pending_restart && <div className="notice amber"><TriangleAlert size={16} /><span>{t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}</span><a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">{t('前往安全重启')}</a></div>}
-        {!usesBuiltInSections && promptDraft.trim() && <div className="notice amber"><TriangleAlert size={16} /><span>{t('此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。')}</span></div>}
-        <div className="system-prompt-presets"><span>{t('快捷预设')}</span><button type="button" className="ghost mini" onClick={() => setPromptDraft(String(promptData.default_template || ''))}>{t('恢复标准模板')}</button><button type="button" className="ghost mini" onClick={() => setPromptDraft(`${promptData.default_template}\n\n[CUSTOM]\n`)}>{t('在标准模板后追加')}</button><button type="button" className="ghost mini" onClick={() => setPromptDraft('')}>{t('完全替换')}</button></div>
-        <div className="system-prompt-template-grid">
-          <div className="system-prompt-variable-list">
-            <b>{t('可用分段变量')}</b>
-            <small>{t('展开区段可预览当前运行内容，并选择插入完整区段或仅正文；同一区段只能选择一种。')}</small>
-            {sectionPreviews.map(section => <details className="system-prompt-variable-card" key={section.name}>
-              <summary><span><code>{`{{${section.variable}}}`}</code><small>{t(SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS[section.name] || '')}</small></span><em>{section.available ? t('{{count}} 行', { count: section.lines }) : t('当前为空')}</em></summary>
-              <div className="system-prompt-variable-card-body">
-                <div className="system-prompt-variable-actions">
-                  <button type="button" disabled={usedPromptSections.has(section.name)} onClick={() => insertPromptVariable(section.variable)}><Plus size={12} /><span>{t('完整区段')}<code>{`{{${section.variable}}}`}</code></span></button>
-                  <button type="button" disabled={usedPromptSections.has(section.name)} onClick={() => insertPromptVariable(section.content_variable)}><Plus size={12} /><span>{t('仅正文')}<code>{`{{${section.content_variable}}}`}</code></span></button>
-                </div>
-                {!section.available ? <p>{t('当前运行实例中此可选区段为空；渲染时会自动省略。')}</p> : <div className="system-prompt-section-previews">
-                  <span>{t('完整区段')}</span><pre>{section.full_text}</pre>
-                  <span>{t('仅正文')}</span><pre>{section.content}</pre>
-                </div>}
-              </div>
-            </details>)}
-          </div>
-          <label className="system-prompt-template-editor">
-            <span>{t('期望模板')}<small>{t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', { lines: promptLines.length, blank: blankPromptLines, count: promptDraft.length })}</small></span>
-            <LineNumberTextarea ref={promptEditor} wrapperClassName="system-prompt-line-number-field" showSummary={false} maxLength={100000} spellCheck={false} value={promptDraft} aria-label={t('System Prompt 期望模板')} onChange={event => { setPromptDraft(event.target.value); setPromptMessage(null); }} placeholder={t('填写完整 System Prompt，或插入左侧分段变量。')} />
-          </label>
-        </div>
-        <div className="system-prompt-template-help"><code>{'\\{{NAME}}'}</code><span>{t('用于输出字面量 {{NAME}}；未知、重复、未独占一行，或同一区段同时使用完整与正文变量都会被拒绝。')}</span></div>
-        {promptMessage && <div className={`notice ${promptMessage.kind}`} role={promptMessage.kind === 'error' ? 'alert' : 'status'}>{promptMessage.text}</div>}
-        <div className="panel-actions"><span className={'save-state ' + (promptDirty ? 'dirty' : '')}>{t(promptDirty ? '有未保存修改' : '当前模板草稿已同步')}</span><button type="button" className="primary" disabled={promptSaving || !promptDirty || !promptDraft.trim()} onClick={() => void savePrompt()}><Save size={15} />{t(promptSaving ? '正在保存…' : '保存模板')}</button><button type="button" className="ghost" disabled={promptSaving || !promptData.overridden} onClick={() => void restoreInheritedPrompt()}><RotateCcw size={15} />{t('恢复继承')}</button><button type="button" className="ghost" disabled={promptSaving || !promptDirty} onClick={() => setPromptDraft(String(promptData.desired_template || ''))}>{t('放弃修改')}</button></div>
-      </div>}
+      {systemPrompt.loading || !promptData ? <Loading error={systemPrompt.error} /> : <PromptTemplateEditor data={promptData} variant="main" descriptions={SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS} onDirtyChange={setPromptDirty}
+        onSave={async template => { await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ changes: { agent: { system_prompt_template: template } } }) }); await systemPrompt.reload(); }}
+        onRestoreInherited={async () => { await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ clear_overrides: ['agent.system_prompt_template'] }) }); await systemPrompt.reload(); }} />}
     </Panel>
     <Panel title="当前 System Prompt" note="只读展示 Agent 当前实际使用的缓存版本；不包含工具 Schema、短期上下文或本轮消息。" action={<button className="ghost mini" disabled={systemPrompt.loading} onClick={() => void systemPrompt.reload()}><RefreshCw size={14} />{t('重新读取')}</button>}>
       {systemPrompt.loading || !promptData ? <Loading error={systemPrompt.error} /> : <><div className="system-prompt-facts"><span><b>{promptData.characters ?? 0}</b>{t('字符')}</span><span><b>{promptData.lines ?? 0}</b>{t('行')}</span><em>{t('只读')}</em></div><details className="system-prompt-preview"><summary><FileText size={16} /><span>{t('展开完整 System Prompt')}</span><small>{t('内容可选择复制，但不能在这里编辑')}</small></summary><pre tabIndex={0}><code>{promptData.content || ''}</code></pre></details></>}
     </Panel>
-  </div>;
+  </>;
 }
 
 type PersonAliasView = {
@@ -4040,8 +3887,6 @@ function Audit() {
   </div>;
 }
 
-function Empty({ text }: { text: string }) { return <div className="empty"><Wrench size={23} /><p>{t(text)}</p></div>; }
-
 function RelayPanels() {
   const relay = useLoad<Json>(() => api('/api/admin/relay'), []);
   const [relayUrl, setRelayUrl] = useState('');
@@ -4590,7 +4435,7 @@ export default function AdminApp() {
         {section === 'settings' && <Settings />}
         {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
         {section === 'runtime' && <Runtime confirmationName={confirmationName} />}
-        {section === 'identity' && <Identity onIdentity={setIdentity} />}
+        {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
         {section === 'sprites' && <SpritesPage />}
         {section === 'people' && <PeopleView />}
         {section === 'content' && <ContentManager />}

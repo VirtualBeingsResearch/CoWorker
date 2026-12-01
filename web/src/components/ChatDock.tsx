@@ -35,6 +35,8 @@ type BubbleChatMeta = {
   kind: 'handoff' | 'reply';
   phase: 'start' | 'end' | null;
   resumed: boolean;
+  /** Set when a sprite, not a bubble, took the conversation over. */
+  spriteName?: string;
 };
 
 type ChatAttachment = {
@@ -185,6 +187,15 @@ function readBubbleMetadata(value: unknown): BubbleChatMeta | null {
   return { id, kind, phase, resumed: bubble.resumed === true };
 }
 
+/** A sprite taking a conversation over arrives as `extra.sprite`, with its name instead of a bubble id. */
+function readSpriteHandoffMetadata(value: unknown): BubbleChatMeta | null {
+  const meta = readBubbleMetadata(value);
+  if (!meta || meta.kind !== 'handoff') return null;
+  const sprite = value as Record<string, unknown>;
+  const name = typeof sprite.name === 'string' ? sprite.name.trim() : '';
+  return name ? { ...meta, kind: 'handoff', spriteName: name } : meta;
+}
+
 function readConnectionStatus(value: unknown): ConnectionStatusMeta | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const action = value as Record<string, unknown>;
@@ -324,7 +335,7 @@ function readOutboundMessage(raw: unknown): {
     const extra = payload.extra && typeof payload.extra === 'object' && !Array.isArray(payload.extra)
       ? payload.extra as Record<string, unknown>
       : null;
-    const bubble = readBubbleMetadata(extra?.bubble);
+    const bubble = readBubbleMetadata(extra?.bubble) ?? readSpriteHandoffMetadata(extra?.sprite);
     const connectionStatus = readConnectionStatus(extra?.connection_status);
     const attachments = readWireImageAttachments(payload.attachments);
     const message = payload.message ?? payload.content;
@@ -373,6 +384,12 @@ function activeBubbleFromMessages(messages: ChatMessage[]): BubbleChatMeta | nul
 }
 
 function bubbleHandoffCopy(bubble: BubbleChatMeta): string {
+  const name = bubble.spriteName;
+  if (name) {
+    return bubble.phase === 'end'
+      ? t('{{name}} 已结束接手，主线继续接手', { name })
+      : t('{{name}} 已接管会话', { name });
+  }
   if (bubble.phase === 'end') return t('泡泡已结束，主线继续接手');
   return bubble.resumed ? t('泡泡再次接管会话') : t('泡泡已接管会话');
 }
@@ -1003,9 +1020,9 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   if (bubble?.kind === 'handoff') {
                     return (
                       <article className={`msg bubble-handoff phase-${bubble.phase || 'unknown'}`} key={message.id}>
-                        <span className="bubble-handoff-mark" aria-hidden="true">🫧</span>
+                        <span className="bubble-handoff-mark" aria-hidden="true">{bubble.spriteName ? '✦' : '🫧'}</span>
                         <span>{bubbleHandoffCopy(bubble)}</span>
-                        <code title={bubble.id}>{bubble.id}</code>
+                        <code title={bubble.id}>{bubble.spriteName || bubble.id}</code>
                       </article>
                     );
                   }
@@ -1047,7 +1064,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     <span className="typing-dot" />
                     <span className="typing-dot" />
                     <span className="typing-dot" />
-                    <span>{activeBubble ? t('泡泡正在处理') : t('正在组织回应')}</span>
+                    <span>{activeBubble?.spriteName ? t('{{name}} 正在处理', { name: activeBubble.spriteName }) : activeBubble ? t('泡泡正在处理') : t('正在组织回应')}</span>
                   </div>
                 )}
                 <div ref={endRef} />
@@ -1058,8 +1075,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   <span className="tool-live"><i className="live-dot" aria-hidden="true" />{status}</span>
                   {activeBubble && (
                     <span className="chat-bubble-live" title={activeBubble.id}>
-                      <span aria-hidden="true">🫧</span>
-                      {t('{{id}} 接管中', { id: activeBubble.id })}
+                      <span aria-hidden="true">{activeBubble.spriteName ? '✦' : '🫧'}</span>
+                      {activeBubble.spriteName
+                        ? t('{{name}} 接手中', { name: activeBubble.spriteName })
+                        : t('{{id}} 接管中', { id: activeBubble.id })}
                     </span>
                   )}
                 </span>

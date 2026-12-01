@@ -260,11 +260,15 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 ```
 
 `GET /sprites/:sprite_id/messages?limit=200` 返回
-`{ "messages": [...], "total": 3 }`，每条消息包含 `id`、`role`（`caretaker` 或 `sprite`）、
-`participant_id`、`content`、`timestamp` 与 `conversation_id`。`POST` 请求体为
+`{ "messages": [...], "total": 3, "cursor": "dmsg_…", "thinking": false }`，每条消息包含 `id`、
+`role`（`caretaker` 或 `sprite`）、`participant_id`、`content`、`timestamp` 与 `conversation_id`。
+带上 `after=<消息 id>` 时只返回该消息之后的记录，`cursor` 是本次最后一条的 id，供管理端轮询
+增量拉取；`cursor` 在文件里已不存在时退回最新一页。`thinking` 表示精灵当前是否正在一轮推理中。
+`POST` 请求体为
 `{ "content": "…", "conversation_id": "可选" }`，会把消息追加到 `<spriteDir>/direct_chat.jsonl`
 并唤醒休眠精灵；已归档精灵返回 `409`。`GET /sprites/:sprite_id/logs?limit=100` 返回
 `{ "entries": [...] }`，结构与管理端交互日志预览一致。`/api/admin/overview` 的 `counts`
-在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。
+在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。精灵接口的错误响应带稳定的
+`code` 与 `params`（如 `sprite.name_taken`），`detail` 跟随服务进程语言，管理端按 `code` 自行本地化。
 
 [← 返回项目首页](../../README.md)

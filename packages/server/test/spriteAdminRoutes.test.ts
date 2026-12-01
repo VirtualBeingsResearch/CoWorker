@@ -248,14 +248,22 @@ describe('admin sprite API', () => {
     const empty = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
       messages: unknown[]
       total: number
+      cursor: string | null
     }
-    expect(empty).toEqual({ messages: [], total: 0 })
+    expect(empty).toEqual({ messages: [], total: 0, cursor: null, thinking: false })
 
     const sent = await post('/api/admin/sprites/spr_courier/messages', {
       content: 'hello from the caretaker',
     })
     expect(sent.status).toBe(201)
     expect(handle.runtime.inboxWatcher.size).toBe(1)
+    const firstId = String(((await sent.json()) as { message: { id: string } }).message.id)
+
+    // A poll after the message the console already has carries only newer turns.
+    const nothingNew = (await (
+      await get(`/api/admin/sprites/spr_courier/messages?after=${encodeURIComponent(firstId)}`)
+    ).json()) as { messages: unknown[]; total: number; cursor: string | null }
+    expect(nothingNew).toEqual({ messages: [], total: 1, cursor: firstId, thinking: false })
 
     const communicate = handle.runtime.tools.get('communicate')
     expect(communicate).toBeDefined()
@@ -268,6 +276,7 @@ describe('admin sprite API', () => {
     const chat = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
       messages: Array<Record<string, unknown>>
       total: number
+      cursor: string | null
     }
     expect(chat.total).toBe(2)
     expect(chat.messages.map((message) => message['role'])).toEqual(['caretaker', 'sprite'])
@@ -275,6 +284,21 @@ describe('admin sprite API', () => {
       'hello from the caretaker',
       'hello from the sprite',
     ])
+    expect(chat.cursor).toBe(chat.messages[1]!['id'])
+    const incremental = (await (
+      await get(`/api/admin/sprites/spr_courier/messages?after=${encodeURIComponent(firstId)}`)
+    ).json()) as { messages: Array<Record<string, unknown>>; total: number; cursor: string }
+    expect(incremental.messages.map((message) => message['content'])).toEqual([
+      'hello from the sprite',
+    ])
+    expect(incremental.total).toBe(2)
+    expect(incremental.cursor).toBe(chat.cursor)
+    // A cursor the file no longer holds falls back to the newest page.
+    const stale = (await (
+      await get('/api/admin/sprites/spr_courier/messages?after=dmsg_gone')
+    ).json()) as { messages: unknown[]; cursor: string }
+    expect(stale.messages).toHaveLength(2)
+    expect(stale.cursor).toBe(chat.cursor)
     const file = spriteDirectChatPath(harness.config.dataDir, 'spr_courier')
     expect(existsSync(file)).toBe(true)
     expect(readFileSync(file, 'utf8').trim().split(/\r?\n/)).toHaveLength(2)
@@ -304,9 +328,11 @@ describe('admin sprite API', () => {
       participant_id: 'weixin:control',
     })
     expect(control.status).toBe(400)
-    expect(String(((await control.json()) as { detail: string }).detail)).toContain(
-      'weixin:control',
-    )
+    // The refusal carries a stable code, so the console words it in its own language.
+    const controlBody = (await control.json()) as { detail: string; code: string; params: unknown }
+    expect(controlBody.detail).toContain('weixin:control')
+    expect(controlBody.code).toBe('api.admin.sprite_authorize_control')
+    expect(controlBody.params).toEqual({ participant: 'weixin:control' })
     const invalidAction = await post('/api/admin/sprites/spr_courier/authorize', {
       action: 'allow',
       participant_id: 'wecom:group:courier',
@@ -345,6 +371,7 @@ describe('admin sprite API', () => {
       content: 'are you there?',
     })
     expect(archivedSend.status).toBe(409)
+    expect(((await archivedSend.json()) as { code: string }).code).toBe('api.admin.sprite_archived')
     const archivedChat = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
       total: number
     }

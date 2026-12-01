@@ -309,6 +309,15 @@ Identity Profile manages name, current location, and personality. Saving writes
 the identity files and refreshes the System Prompt cache, so later reasoning
 uses the new identity immediately.
 
+The **Subject** switcher at the top moves between the main line and each sprite
+(URL parameter `subject`). A sprite gets the same page: its identity fields are
+its name, what the name means, its responsibility, and its temperament, and the
+System Prompt template editor edits that sprite's own full prompt template. A
+custom template must contain `IDENTITY`, `GUIDELINES`, and `LANGUAGE_POLICY`;
+left empty, the default layout applies (the overlay first). A sprite's template
+lives in its manifest, takes effect from its next turn after saving, and needs
+no restart; an archived sprite picks it up once it is woken.
+
 The System Prompt template editor on the same page can reorder or omit read-only
 built-in section variables and add arbitrary custom text. Presets restore the
 standard template, append an editable `[CUSTOM]` example section, or fully replace
@@ -337,12 +346,18 @@ personality, task details, and release notes keeps the standard text editor.
 
 ### Sprites
 
-The Sprites page manages persistent Sprite partners created or promoted by the main line or caretaker:
+The Sprites page reuses the address book's directory-and-detail workbench to
+manage persistent sprites created or promoted by the main line or the caretaker:
 
-- **Sidebar list and creation**: inspect each Sprite's name, role, active/sleeping/archived status, model, and active Bubble count, or create a new Sprite directly;
-- **Direct caretaker chat**: message any non-archived Sprite through `admin:direct` (waking sleeping Sprites immediately, with both sides persisted in the Sprite's directory);
-- **Overview and external authorization**: review identity, claimed palaces, and workspace, archive or wake a Sprite, and grant or revoke external IM `participant_id` allow-list entries (host control addresses are always rejected);
-- **Isolated runtime views**: inspect the Sprite's own short-term memory and memory tree, task board, alarms, spawned Bubbles, and recent interaction logs.
+- **Directory on the left**: a search box, the list of sprites (status dot, name, responsibility), and the create button at the top right. The form asks for a name and a responsibility and encourages what the name means: the main line and the caretaker name a sprite as seriously as a real living being, with a name that is unique, is not the host's, and is not an address. **More settings** hold the overlay, model, palaces, working directory, and the external communication allow-list;
+- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Settings** (the identity page, for identity and prompt) and archive/wake;
+- **Direct chat**: talk to any non-archived sprite through `admin:direct`; a message wakes a sleeping sprite, and the history stays in the sprite's directory. It opens at the newest turn and, while in view, pulls new turns every 2 seconds (`GET /api/admin/sprites/:id/messages?after=`), showing "thinking" while the sprite is in a turn. Enter sends, Shift+Enter adds a line;
+- **Overview**: what the name means, the model, palaces, workspace, and whether it was promoted from a bubble; external communication authorization (add or remove the external IM `participant_id`s the sprite may answer directly, with a two-step revoke; host control addresses are always rejected); **Handed-over conversations** lists the participants the main line handed to it, where a conversation can be taken back or handed over;
+- **Memory, Tasks and alarms, Bubbles, Logs**: the sprite's own short-term memory, task board, alarms, spawned bubbles, and recent interaction logs.
+
+The selected sprite and tab live in the URL (`sprite`, `sprite_tab`), and
+switching sprites keeps the tab. Sprite API errors are worded in the console's
+language from their stable `code`, whatever language the server runs in.
 
 See [Bubbles and Sprites Runtime Model](../architecture/bubbles-and-sprites.en.md) for full details.
 

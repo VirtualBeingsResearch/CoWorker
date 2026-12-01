@@ -1,5 +1,6 @@
 import type { FullStatus, ProfileInfo } from './types';
 import { readAdminToken } from '../lib/adminToken';
+import { t } from '../i18n/admin';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -17,6 +18,32 @@ function describeError(detail: unknown): string {
       .join('；');
   }
   return detail ? JSON.stringify(detail) : '';
+}
+
+/**
+ * A refused administration request. `code` and `params` are stable across
+ * languages when the server names the refusal, so a page can word the error in
+ * the console's own language instead of the server's.
+ */
+export class AdminApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string = '',
+    readonly params: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'AdminApiError';
+  }
+}
+
+function readErrorCode(body: Record<string, unknown>): string {
+  return typeof body.code === 'string' ? body.code : '';
+}
+
+function readErrorParams(body: Record<string, unknown>): Record<string, unknown> {
+  if (!body.params || typeof body.params !== 'object' || Array.isArray(body.params)) return {};
+  return body.params as Record<string, unknown>;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -44,9 +71,9 @@ export async function adminApi<T>(path: string, init: RequestInit = {}): Promise
     },
   });
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const detail = describeError(body.detail || body.message);
-    throw new Error(detail || `请求失败：${response.status}`);
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const detail = describeError(body.detail || body.message) || t('请求失败 {{status}}', { status: response.status });
+    throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body));
   }
   if (response.status === 204) return undefined as T;
   const text = await response.text();
