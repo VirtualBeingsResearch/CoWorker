@@ -203,10 +203,10 @@ recorded in the administrator audit log.
 | `POST /api/admin/bubbles/:bubble_id/promote` | Promote the specified bubble to a sprite from the console |
 | `GET /api/admin/sprites/:sprite_id` | Full details for one sprite |
 | `PATCH /api/admin/sprites/:sprite_id` | Change the name, what it means, the role, `system_prompt_overlay`, or `prompt_template` (an empty `prompt_template` returns to the default layout) |
-| `GET /api/admin/sprites/:sprite_id/system-prompt` | The sprite's prompt template, rendered result, and section previews (`variables`, `mandatory_variables`, `custom`) |
+| `GET /api/admin/sprites/:sprite_id/system-prompt` | The sprite's prompt template, rendered result, and section previews (`variables`, `mandatory_variables`, `custom`; archived sprites also return `section_previews` and `rendered`) |
 | `PUT /api/admin/sprites/:sprite_id/system-prompt` | Replace the prompt template with `{ "template": "..." }`; an empty string is the default layout |
-| `GET /api/admin/sprites/:sprite_id/identity` | Name, its meaning, role, temperament, and location |
-| `PUT /api/admin/sprites/:sprite_id/identity` | Change those identity fields; the temperament enters the prompt at once |
+| `GET /api/admin/sprites/:sprite_id/identity` | Name, role, `system_prompt_overlay`, and legacy identity fields |
+| `PUT /api/admin/sprites/:sprite_id/identity` | Update name, role, `system_prompt_overlay`, and related fields, refreshing the prompt at once |
 | `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
@@ -298,5 +298,16 @@ as the console interaction log. The `counts` object of `/api/admin/overview` gai
 `active_sprites` without changing existing fields, reporting the number of non-archived sprites.
 Sprite endpoint errors carry a stable `code` with `params` (such as `sprite.name_taken`); `detail`
 follows the server's language, and the console words the `code` in its own.
+
+The main-line Runtime and Memory Center admin endpoints (`/api/admin/tasks*`, `/api/admin/alarms*`,
+`/api/admin/interactions*`, `/api/admin/memory/*`, `/api/admin/memories*`, `/api/admin/bubbles*`,
+`/api/admin/subconscious*`) accept an optional `?sprite=<sprite_id>` query parameter to inspect or
+manage a sprite's own tasks, alarms, interaction logs, short-term/long-term memory, and bubbles
+(including SSE). Archived sprites remain readable and return `409` with `api.admin.sprite_archived`
+on runtime write operations.
+
+`GET /api/admin/channel-traffic` accepts an optional `?actor=` filter (`main`, `sprite`,
+`sprite:<id>`, `bubble`, `bubble:<id>`), and each entry may include `actor` and `actor_name` naming
+the partner-side sender (outbound) or recipient (inbound).
 
 [← Back to project home](../../README.en.md)

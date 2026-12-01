@@ -2006,6 +2006,7 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '{{name}} 正在处理': '{{name}} is working on it',
   '{{name}} 接手中': '{{name}} has taken over',
   '{{name}}（已归档）': '{{name}} (archived)',
+  '当前对象': 'Subject',
   '选择对象': 'Choose subject',
   '该精灵已归档：以下为磁盘快照只读视图，唤醒后可继续编辑与维护。': 'This sprite is archived: the following is a read-only view of its on-disk snapshot; wake it to edit or maintain it again.',
   '该精灵已归档：任务板为只读视图，唤醒后可继续增删改。': 'This sprite is archived: its task board is read-only; wake it to add, edit, or delete tasks again.',

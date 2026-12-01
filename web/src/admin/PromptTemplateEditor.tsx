@@ -101,9 +101,10 @@ export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited
   })), [data.section_previews, variables]);
   const preview = useMemo(() => renderPromptPreview(draft ?? '', sectionPreviews, {
     defaultTemplate: String(data.default_template || ''),
+    allowedVariables: variables,
     fallbackToDefault: isSprite,
     mandatoryVariables: mandatory,
-  }), [draft, sectionPreviews, data.default_template, isSprite, mandatory]);
+  }), [draft, sectionPreviews, data.default_template, variables, isSprite, mandatory]);
 
   if (draft === null) return <Loading />;
 

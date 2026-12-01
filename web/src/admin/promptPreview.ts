@@ -39,6 +39,7 @@ export function renderPromptPreview(
   sections: readonly PromptPreviewSection[],
   options: {
     defaultTemplate: string;
+    allowedVariables?: readonly string[];
     fallbackToDefault?: boolean;
     mandatoryVariables?: readonly string[];
   },
@@ -46,6 +47,10 @@ export function renderPromptPreview(
   const issues: PromptTemplateIssue[] = [];
   const values = new Map<string, string>();
   const allVars = new Set<string>();
+  for (const name of options.allowedVariables ?? []) {
+    allVars.add(name);
+    allVars.add(`${name}_CONTENT`);
+  }
   for (const section of sections) {
     allVars.add(section.variable);
     allVars.add(section.content_variable);

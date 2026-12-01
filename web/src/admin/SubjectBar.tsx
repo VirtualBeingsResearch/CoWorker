@@ -83,7 +83,7 @@ export function SubjectBar({
   const handleChange = onChange ?? subject.setSubjectId;
   return <div className="subject-bar">
     <div className="subject-picker">
-      <span>{t('对象')}</span>
+      <span>{t('当前对象')}</span>
       <Select aria-label={t('选择对象')} value={subject.subjectId} onChange={handleChange} options={subject.options} />
     </div>
     <div className="row-actions">

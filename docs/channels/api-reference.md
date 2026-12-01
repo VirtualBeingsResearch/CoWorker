@@ -181,10 +181,10 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/bubbles/:bubble_id/promote` | 从管理端把指定泡泡升格为精灵 |
 | `GET /api/admin/sprites/:sprite_id` | 单个精灵的完整详情 |
 | `PATCH /api/admin/sprites/:sprite_id` | 修改名字、名字寓意、职责、`system_prompt_overlay`、`prompt_template`（`prompt_template` 传空串回到默认布局） |
-| `GET /api/admin/sprites/:sprite_id/system-prompt` | 精灵的提示词模板、渲染结果与分段预览（含 `variables`、`mandatory_variables`、`custom`） |
+| `GET /api/admin/sprites/:sprite_id/system-prompt` | 精灵的提示词模板、渲染结果与分段预览（含 `variables`、`mandatory_variables`、`custom`；归档态同样返回 `section_previews` 与 `rendered`） |
 | `PUT /api/admin/sprites/:sprite_id/system-prompt` | 以 `{ "template": "..." }` 替换提示词模板，空串为默认布局 |
-| `GET /api/admin/sprites/:sprite_id/identity` | 名字、寓意、职责、性格与现居地 |
-| `PUT /api/admin/sprites/:sprite_id/identity` | 修改上述身份字段；性格立即进入提示词 |
+| `GET /api/admin/sprites/:sprite_id/identity` | 名字、职责、`system_prompt_overlay` 及兼容身份字段 |
+| `PUT /api/admin/sprites/:sprite_id/identity` | 修改名字、职责、`system_prompt_overlay` 等身份字段并立即刷新提示词 |
 | `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
@@ -273,5 +273,14 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 `{ "entries": [...] }`，结构与管理端交互日志预览一致。`/api/admin/overview` 的 `counts`
 在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。精灵接口的错误响应带稳定的
 `code` 与 `params`（如 `sprite.name_taken`），`detail` 跟随服务进程语言，管理端按 `code` 自行本地化。
+
+运行中心与记忆中心的主线管理端点（`/api/admin/tasks*`、`/api/admin/alarms*`、
+`/api/admin/interactions*`、`/api/admin/memory/*`、`/api/admin/memories*`、`/api/admin/bubbles*`、
+`/api/admin/subconscious*`）均支持可选查询参数 `?sprite=<sprite_id>`：传入后直接读写该精灵自己的
+任务板、闹钟、交互日志、短期/长期记忆与泡泡（含 SSE）；已归档精灵保留只读查询，写操作返回 `409`
+与错误码 `api.admin.sprite_archived`。
+
+`GET /api/admin/channel-traffic` 新增可选筛选参数 `?actor=`（支持 `main`、`sprite`、`sprite:<id>`、
+`bubble`、`bubble:<id>`），每条记录增加可选字段 `actor` 与 `actor_name`，标明出站发送方或入站接收方。
 
 [← 返回项目首页](../../README.md)

@@ -278,7 +278,7 @@ export function SpritesPage() {
             {query && <button className="icon-btn" aria-label={t('清空搜索')} onClick={() => setQuery('')}><X size={13} /></button>}
           </div>
           <button
-            className={'ghost mini person-add-toggle' + (creating ? ' active' : '')}
+            className={'ghost mini sprite-add-btn' + (creating ? ' active' : '')}
             onClick={() => { setCreating(open => !open); setCreateError(''); }}
           >
             <Plus size={14} />{t(creating ? '取消新建' : '新建精灵')}
