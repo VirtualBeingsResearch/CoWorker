@@ -1515,19 +1515,26 @@ export class BubbleMiniLoop {
       Number.isFinite(rawSeconds) && rawSeconds > 0
         ? Math.min(rawSeconds, BUBBLE_WAIT_INPUT_MAX_SECONDS) * 1000
         : BUBBLE_WAIT_INPUT_DEFAULT_SECONDS * 1000
-    // A wall-clock budget bounds the wait as well; the hard timer still fires
-    // independently and aborts the wait at the exact deadline. The last two
-    // cycles are kept for the wall-clock reminders whenever that leaves a
-    // usable wait, so the bubble still gets its chance to call `bubble_done`.
+    // When enough wall-clock budget remains to keep the two-cycle reminder
+    // window, cap the wait before the first reminder so the bubble wakes up in
+    // time to call `bubble_done`. Otherwise let the wait use `requestedMs` and
+    // let the hard wall-clock timer abort it at the exact deadline, avoiding a
+    // same-tick race between two timers aimed at the same millisecond.
     const wallRemaining = this.wallClockRemainingMs()
+    if (this.wallClockTimedOut || (wallRemaining !== null && wallRemaining <= 0)) {
+      if (!this.wallClockTimedOut) this.expireWallClock()
+      bubble.error = bubble.error || this.wallClockTimeoutMessage()
+      await this.autoSummarize(this.stm, 'wall_clock')
+      return tr('bubble.wait_input_wall_clock')
+    }
     const reservedMs = BUBBLE_REMINDER_LEVELS[0] * this.estimatedCycleMs()
-    const timeoutMs =
-      wallRemaining === null
-        ? requestedMs
-        : wallRemaining - reservedMs >= 1_000
-          ? Math.max(1, Math.min(requestedMs, wallRemaining - reservedMs))
-          : Math.max(1, Math.min(requestedMs, wallRemaining))
-    const seconds = Number((timeoutMs / 1000).toFixed(timeoutMs < 1000 ? 2 : 1))
+    const cappedForReminders = wallRemaining !== null && wallRemaining - reservedMs >= 1_000
+    const waitTimeoutMs = cappedForReminders
+      ? Math.max(1, Math.min(requestedMs, wallRemaining - reservedMs))
+      : requestedMs
+    const displayTimeoutMs =
+      wallRemaining === null ? waitTimeoutMs : Math.max(1, Math.min(waitTimeoutMs, wallRemaining))
+    const seconds = Number((displayTimeoutMs / 1000).toFixed(displayTimeoutMs < 1000 ? 2 : 1))
 
     bubble.status = 'waiting'
     bubble.setActivity('waiting')
@@ -1544,10 +1551,14 @@ export class BubbleMiniLoop {
     log.info(`Bubble ${bubble.id} is waiting for input (up to ${seconds}s)`)
 
     const waitStartedAtMs = this.clock()
-    const outcome = await bubble.waitForInbox(timeoutMs, bubble.controller.signal)
+    const outcome = await bubble.waitForInbox(waitTimeoutMs, bubble.controller.signal)
     this.waitedMsThisCycle += Math.max(0, this.clock() - waitStartedAtMs)
 
-    if (this.wallClockTimedOut) {
+    const wallExpired =
+      this.wallClockTimedOut ||
+      (this.wallClockDeadlineMs !== null && this.clock() >= this.wallClockDeadlineMs)
+    if (wallExpired) {
+      if (!this.wallClockTimedOut) this.expireWallClock()
       bubble.error = bubble.error || this.wallClockTimeoutMessage()
       await this.autoSummarize(this.stm, 'wall_clock')
       return tr('bubble.wait_input_wall_clock')

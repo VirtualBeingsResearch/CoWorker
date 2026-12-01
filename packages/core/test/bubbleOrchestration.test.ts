@@ -1158,6 +1158,39 @@ describe('wall-clock reminders and live budget control', () => {
     expect(waits[0]!['timeout_seconds']).toBe(60)
   })
 
+  it('settles as wall_clock without starting another cycle when the deadline passes before the hard timer fires', async () => {
+    const root = tempDir('wall-clock-wait-race')
+    const clock = { now: 1_000_000 }
+    const brain = makeBrain((request) => {
+      if ((request.tools ?? []).length === 0) return reply('WAIT-DEADLINE-SUMMARY')
+      return toolResponse('w1', 'bubble_wait_input', {
+        reason: 'waiting near the wall clock',
+        timeout_seconds: 0.05,
+      })
+    })
+    const harnessed = harness(root, brain)
+    const bubble = createBubble(harnessed.store, brain, {
+      goal: 'do not spend a second cycle once the wall clock passed during wait',
+      maxCycles: 5,
+      timeoutSeconds: 10,
+    })
+    const unsubscribe = harnessed.store.subscribe((event) => {
+      if (event.kind === 'waiting') {
+        // Advance past the wall-clock deadline before the real 10s timer fires
+        // so the 50ms wait resolves first, matching a same-tick timer race.
+        clock.now += 15_000
+      }
+    })
+    cleanups.push(unsubscribe)
+
+    await runTimedBubble(bubble, brain, harnessed, () => clock.now)
+
+    expect(bubble.status).toBe('timeout')
+    expect(bubble.stop_reason).toBe('wall_clock')
+    expect(bubble.result).toContain('WAIT-DEADLINE-SUMMARY')
+    expect(bubble.cycles_used).toBe(1)
+  })
+
   it('validates bubble_control and applies it to a bubble that is not running', async () => {
     const root = tempDir('wall-clock-control')
     const brain = makeBrain(() => reply('ok'))
