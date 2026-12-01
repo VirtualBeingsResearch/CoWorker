@@ -44,6 +44,9 @@ export interface OutboundChannelMessage {
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
   metadata?: Record<string, unknown>
+  /** Internal provenance for traffic logs; never sent to the channel adapter payload. */
+  actor?: string
+  actor_name?: string
 }
 
 export interface ProgressTransport {

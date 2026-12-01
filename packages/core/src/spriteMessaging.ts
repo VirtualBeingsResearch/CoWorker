@@ -445,7 +445,14 @@ export async function deliverSpriteToExternal(
       },
     }
   }
-  return host.external.send({ ...request, participant_id: participant, message, extra })
+  return host.external.send({
+    ...request,
+    participant_id: participant,
+    message,
+    extra,
+    actor: spriteParticipantId(manifest.id),
+    actor_name: manifest.name,
+  })
 }
 
 /** `sprite:<id>` connection rows for the main line's `list_connections`. */

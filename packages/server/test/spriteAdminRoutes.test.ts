@@ -2,7 +2,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChannelAccessPolicy, ChannelRegistry, ChannelTrafficStore } from '@coworker/channels'
-import { BubbleManager, SpriteManager, spriteDirectChatPath } from '@coworker/core'
+import {
+  BubbleManager,
+  deliverSpriteToExternal,
+  makeSpriteManifest,
+  SpriteManager,
+  spriteDirectChatPath,
+} from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
@@ -805,17 +811,29 @@ describe('admin sprite API', () => {
       status: () => ({ name: 'wecom', running: true, connected: true }),
     })
 
-    // Main outbound, sprite outbound, bubble outbound, and routed inbound.
+    // Main outbound, sprite outbound (even on channels without `extra` support, like WeCom), bubble outbound, and routed inbound.
     await registry.dispatch({ participant_id: 'wecom:user:alice', message: 'hello from main' })
-    await registry.dispatch({
-      participant_id: 'wecom:user:bob',
-      message: 'hello from sprite',
-      extra: { sprite: { id: 'spr_reef', name: 'Reef' } },
+    const reefManifest = makeSpriteManifest({
+      id: 'spr_reef',
+      name: 'Reef',
+      role: 'Watch the reef',
+      authorized_participants: ['wecom:user:bob'],
     })
+    await deliverSpriteToExternal(
+      reefManifest,
+      {
+        mainInbox: harness.runtime.inboxWatcher,
+        external: {
+          send: (req) => registry.dispatch(req),
+          supportsMessageExtra: () => false,
+        },
+      },
+      { participant_id: 'wecom:user:bob', message: 'hello from sprite without extra' },
+    )
     await registry.dispatch({
       participant_id: 'wecom:user:alice',
       message: 'hello from bubble',
-      extra: { bubble: { id: 'bbl_01' } },
+      actor: 'bubble:bbl_01',
     })
     trafficStore.record({
       direction: 'inbound',

@@ -1091,6 +1091,8 @@ export async function createRuntimeFromConfig(
       conversation_id?: string | null
       attachments?: Array<Record<string, unknown>>
       extra?: Record<string, unknown>
+      actor?: string
+      actor_name?: string
     }) => channels.dispatch(req),
     supportsMessageExtra: (participantId: string) => {
       const { canonical, adapter } = channels.resolveParticipant(participantId)

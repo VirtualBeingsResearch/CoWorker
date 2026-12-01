@@ -192,6 +192,7 @@ export class BubbleHandoffNotifier {
         conversation_id: bubble.conversation_id || null,
         message,
         ...(supportsExtra ? { extra } : {}),
+        actor: bubbleParticipantId(bubble.id),
       })
       return true
     } catch (err) {
@@ -353,6 +354,7 @@ export function createBubbleCommunicateTool(
         message: outgoingMessage,
         attachments,
         ...(Object.keys(outgoingExtra).length > 0 ? { extra: outgoingExtra } : {}),
+        actor: bubbleParticipantId(bubble.id),
       })
     },
   }

@@ -26,7 +26,17 @@ const progressLog = log.child('progress')
 
 const PARTICIPANT_SUGGESTION_DISTANCE = 4
 
-function resolveOutboundActor(extra?: Record<string, unknown>): ChannelTrafficActor | null {
+function resolveOutboundActor(source: {
+  actor?: string
+  actor_name?: string
+  extra?: Record<string, unknown>
+}): ChannelTrafficActor | null {
+  const explicitActor = typeof source.actor === 'string' ? source.actor.trim() : ''
+  if (explicitActor) {
+    const explicitName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
+    return { actor: explicitActor, ...(explicitName ? { actor_name: explicitName } : {}) }
+  }
+  const extra = source.extra
   if (!extra || typeof extra !== 'object') return null
   const sprite = extra['sprite']
   if (sprite && typeof sprite === 'object' && !Array.isArray(sprite)) {
@@ -240,7 +250,7 @@ export class ChannelRegistry {
    * and capability filtering with omitted-field notices.
    */
   async dispatch(request: CommunicateDispatchRequest): Promise<string> {
-    const actorMeta = resolveOutboundActor(request.extra) ?? {}
+    const actorMeta = resolveOutboundActor(request) ?? {}
     const { canonical, adapter } = this.resolveParticipant(request.participant_id)
     const target = adapter ?? this.fallbackAdapter
     if (!target) {
@@ -479,7 +489,7 @@ export class ChannelRegistry {
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
     const adapter = this.adapters.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
-    const actorMeta = resolveOutboundActor(message.extra) ?? {}
+    const actorMeta = resolveOutboundActor(message) ?? {}
     try {
       this.access.assertAllowed(channelName, message.participant_id, 'outbound')
     } catch (err) {

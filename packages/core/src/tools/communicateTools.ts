@@ -7,6 +7,10 @@ export interface CommunicateDispatchRequest {
   conversation_id?: string | null
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
+  /** Internal provenance for traffic logs (`main`, `sprite:<id>`, `bubble:<id>`); never sent over the channel. */
+  actor?: string
+  /** Optional display name paired with `actor` for traffic logs. */
+  actor_name?: string
 }
 
 export interface ConnectionSummary {
