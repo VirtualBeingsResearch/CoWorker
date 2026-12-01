@@ -35,9 +35,9 @@ flowchart TB
 |---|---|---|---|
 | **定位** | 唯一核心生命体（“我”） | 同一自我的任务级并行思维分支 | 主线或照看者升格/创建的持久化搭档 |
 | **身份与提示词** | 唯一核心身份，含主动生存本能与 `<tick>` | 继承父级身份与提示词（`full` 模式保前缀缓存） | 共享协议底座 + 精灵独立名字、职责、专属提示词层与 `thinking.md` |
-| **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊与日志 |
+| **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊参与者与日志 |
 | **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/闹钟驱动，无事 `sleep` 零调用，不接收 `<tick>` |
-| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | 本机 `admin:direct` 可直聊；外部 IM 默认幕后，显式授权后强制署名发言；可接手主线交来的会话并直接回复 |
+| **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | Web Chat 可直聊（`target: "sprite:<id>"`）；外部 IM 默认幕后，显式授权后强制署名发言；可接手主线交来的会话并直接回复 |
 | **派生子分支** | 可派生泡泡、可升格/创建精灵 | 有界嵌套子泡泡（`depth <= 2`），不可创建精灵 | 可派生属于自己的泡泡，禁止创建二级精灵 |
 
 ---
@@ -158,21 +158,30 @@ data/sprites/<sprite_id>/
 ### 3.4 通信与对外信任边界
 
 - **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，`list_connections` 同步展示活跃/休眠精灵。
-- **本机前台直聊（`admin:direct`）**：照看者可通过 Web 管理端「精灵」页面直接与任意非归档精灵对话，消息与精灵回复持久化在 `direct_chat.jsonl`，不占用外部 IM 白名单。
+- **Web Chat 前台直聊**：网页端通过 `GET /api/chat/sprites` 列出全部非归档精灵，并用统一的 `POST /messages`（`target: "sprite:<id>"`）与 `GET /sse/:participant_id` 直接对话。这是与 `/profile`、`/messages`、`/sse` 相同的第一方前台通道，按通信令牌鉴权（本地未配置实例保持开放），不占用、也不污染 `authorized_participants` / `bound_participants`。直聊参与者记录在精灵目录的 `web_chat_participants.json`（最多 200 个最近的 ID），重启后仍可回复；`admin:direct` 与管理端 `/api/admin/sprites/:id/messages` 接口保留以兼容旧调用。
+- **出站归属协议**：顶层 `actor` / `actor_name` 说明“谁在说话”（`main`、`sprite:<id>`、`bubble:<id>` 及显示名），顶层 `conversation_id` 说明“属于哪个会话”（主线为 `null`，精灵直聊为 `sprite:<id>`）。`extra` 只承载信道级事件或元数据（`handoff`、`connection_status`、桌面 `request_id`），不再注入 `extra.sprite`；Web Chat 前端只按顶层 `conversation_id` 分流，并从顶层 `actor` / `actor_name` 读取说话者。
 - **外部 IM 默认幕后 + 授权署名**：
   - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；
-  - 既不在 `authorized_participants` 白名单、也不属于精灵接手会话的外部对象一律拒绝（引导精灵联系 `main` 转达）；
-  - 经 `sprite(action='authorize')` 或管理端授权后对外发声时，强制附加本地化精灵署名头，并在信道支持 `extra` 时写入 `{ sprite: { id, name, role } }` 结构化 provenance，绝不冒充主线。
+  - 既不在 `authorized_participants` 白名单、也不属于精灵接手会话或已记录直聊对象的外部对象一律拒绝（引导精灵联系 `main` 转达）；
+  - 经 `sprite(action='authorize')` 或管理端授权后对外发声时，强制附加本地化精灵署名头；只有真正的直聊回复才使用专属线程、省略署名，并以顶层 `actor` / `actor_name` 标注身份，绝不冒充主线。
 - **接手会话（转交）**：主线用 `sprite(action='transfer', sprite_id, participant_id, conversation_id?, handover_note?)`（或管理端 `POST /api/admin/sprites/:id/transfer`）把某个参与者的会话交给精灵，记录在清单的 `bound_participants` 里：
   - 交接后该会话的入站消息在主线 inbox 里被精灵路由优先认领，直接进入精灵并唤醒它，消息保留原信道 `source`；精灵可直接回复该参与者，无需白名单。`conversation_id` 可只交接一个会话，省略则交接该参与者的全部会话（整参与者绑定吞并它已有的单会话绑定）；
+  - 同一个 `w:<clientId>` 既可能被主线转交、也可能直接与精灵对话；精灵在内存中记录 `(spriteId, participantId)` 最近的入站模式（`direct` / `handover`），模型省略 `conversation_id` 时据此判断该回复属于直聊线程还是接手会话；
   - 宿主控制通道与内部地址不能交接；该会话正由活跃泡泡处理、或已交给别的精灵时拒绝并指明是谁；主线也不能再把已交接的会话绑定给泡泡；
   - `handover_note` 把对方当前的来龙去脉立刻转告精灵并唤醒它；
   - 对外表现：对方正看着信道的「正在思考中…」占位时原地改为「已转交给 X，X 正在思考…」；否则对符合透明转交规则的参与者发一条开始通知；
   - `sprite(action='release', ...)`（或 `POST /api/admin/sprites/:id/release`）把会话收回主线，并通知对方精灵已处理完；归档精灵时自动交还其全部会话。
 
-### 3.5 同进程承载与管理界面
+### 3.5 精灵模型切换
+
+- 每个精灵可在清单里独立配置 `provider` / `model` / `thinking_effort`，留空继承主线；未配置时与主线共用当前模型与思考强度。
+- `SpriteManager.updateModel()` 负责校验 provider、计算继承后的有效模型、热切换已加载精灵的 brain 并同步 `runtime.state`，同时把结果写回 `manifest.json`；已加载精灵的在途可中断调用会随模型切换中止。
+- 主线可通过 `switch_model(sprite_id=...)`（支持裸 `spr_...` 或 `sprite:spr_...`，`provider=""` 表示恢复继承主线）、`POST /switch_model`（带 `sprite_id`）、`POST /api/admin/model/switch?sprite=<id>`、`PATCH /api/admin/model?sprite=<id>`、`PATCH /api/admin/sprites/:id` 与 `sprite(action='update', provider=..., model=..., thinking_effort=...)` 调整精灵模型。精灵自己的 `switch_model` 不能指定 `sprite_id`，其自身切换会同步回清单。
+- 管理端「模型设置」页通过共享对象切换器（`?subject=<spriteId>`）在主线与精灵之间切换；精灵面板只覆盖主模型与思考强度，摘要、视觉、记忆 LLM 与失败降级链继续继承主线。
+
+### 3.6 同进程承载与管理界面
 
 - `SpriteManager` 在现有单进程内托管多个轻量 `AgentRuntime`，共享宿主 Provider 池、Channel 总线、Server、`MemoryEngine`、`BrowserSessionStore` 与 Skills/Palaces 加载器；随主进程统一启动恢复、暂停/恢复与优雅停机。
-- 管理端提供 `/api/admin/sprites` 系列接口与 `POST /api/admin/bubbles/:bubble_id/promote`（详见 [API 参考](../channels/api-reference.md)），以及 Web 后台「关系 → 搭档（Sprites）」独立页面（详见 [Web 管理后台](../guides/README.md)）。
+- 管理端提供 `/api/admin/sprites` 系列接口与 `POST /api/admin/bubbles/:bubble_id/promote`（详见 [API 参考](../channels/api-reference.md)），以及 Web 后台「关系 → 搭档（Sprites）」独立页面（详见 [Web 管理后台](../guides/README.md)）。精灵页只负责管理、观测与授权；对话统一入口是 Web Chat 的 `/?chat=sprite:<id>`，不再嵌入控制台聊天面板。
 
 [← 返回项目首页](../../README.md)

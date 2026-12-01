@@ -14,17 +14,32 @@ import {
   Pencil,
   Send,
   Trash2,
+  TriangleAlert,
   UserRound,
   X,
 } from 'lucide-react';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
-import { getChatEventStreamUrl, postMessage } from '../api/client';
+import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client';
+import type { ChatSpriteSummary } from '../api/types';
 import { useCommunicationToken } from '../hooks/useCommunicationToken';
 import {
   COMMUNICATION_CREDENTIAL_USERNAME,
   COMMUNICATION_PASSWORD_AUTOCOMPLETE,
   COMMUNICATION_USERNAME_AUTOCOMPLETE,
 } from '../lib/browserCredentials';
+import {
+  MAIN_CHAT_TARGET,
+  chatHistoryKey,
+  clearUnreadCount,
+  nextUnreadCount,
+  parseInitialChatTarget,
+  parseSpriteChatTarget,
+  routeInboundChatTarget,
+  spriteChatTarget,
+  totalUnreadCount,
+  unreadBadgeText,
+  type InboundChatRoute,
+} from '../lib/chatTargets';
 import { t } from '../i18n/admin';
 
 type ChatRole = 'user' | 'assistant';
@@ -59,6 +74,9 @@ type ChatMessage = {
   bubble?: BubbleChatMeta | null;
   attachments?: ChatAttachment[];
   connectionStatus?: ConnectionStatusMeta | null;
+  /** Top-level speaker provenance (`main`, `sprite:<id>`, `bubble:<id>`). */
+  actor?: string | null;
+  actorName?: string | null;
 };
 
 type ChatProfile = {
@@ -68,7 +86,6 @@ type ChatProfile = {
 
 const CHAT_PROFILE_STORAGE_KEY = 'coworker-web-chat-profile';
 const LEGACY_USER_NAME_STORAGE_KEY = 'coworker-web-chat-user-name';
-const CHAT_HISTORY_PREFIX = 'coworker-web-chat-history:';
 const CHAT_NOTIFICATIONS_STORAGE_KEY = 'coworker-web-chat-notifications';
 const MAX_STORED_MESSAGES = 160;
 const MAX_STORED_ATTACHMENT_CHARS = 600_000;
@@ -76,6 +93,7 @@ const MAX_STORED_ATTACHMENT_TOTAL_CHARS = 1_200_000;
 const MAX_LIVE_ATTACHMENT_CHARS = 28_000_000;
 const BUBBLE_REPLY_PREFIX = '🫧 泡泡：';
 const COMPACT_ID_RE = /^[A-Za-z0-9_-]{12}$/;
+const SPRITE_POLL_MS = 15_000;
 
 function newId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -92,9 +110,9 @@ function compactStoredClientId(clientId: string): string {
   if (COMPACT_ID_RE.test(clientId)) return clientId;
   const compactId = newId();
   try {
-    const previousHistory = window.localStorage.getItem(historyKey(clientId));
-    if (previousHistory && !window.localStorage.getItem(historyKey(compactId))) {
-      window.localStorage.setItem(historyKey(compactId), previousHistory);
+    const previousHistory = window.localStorage.getItem(chatHistoryKey(clientId, MAIN_CHAT_TARGET));
+    if (previousHistory && !window.localStorage.getItem(chatHistoryKey(compactId, MAIN_CHAT_TARGET))) {
+      window.localStorage.setItem(chatHistoryKey(compactId, MAIN_CHAT_TARGET), previousHistory);
     }
   } catch {
     // 身份仍可缩短；旧历史保留在原 key 下，存储恢复后也不会被删除。
@@ -173,10 +191,6 @@ function notificationBody(content: string, attachments: ChatAttachment[]): strin
   return t('收到 {{count}} 张图片。', { count: attachments.length });
 }
 
-function historyKey(clientId: string): string {
-  return `${CHAT_HISTORY_PREFIX}${clientId}`;
-}
-
 function readBubbleMetadata(value: unknown): BubbleChatMeta | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const bubble = value as Record<string, unknown>;
@@ -187,7 +201,7 @@ function readBubbleMetadata(value: unknown): BubbleChatMeta | null {
   return { id, kind, phase, resumed: bubble.resumed === true };
 }
 
-/** A sprite taking a conversation over arrives as `extra.sprite`, with its name instead of a bubble id. */
+/** A sprite taking a conversation over arrives as `extra.sprite`, a channel handoff event. */
 function readSpriteHandoffMetadata(value: unknown): BubbleChatMeta | null {
   const meta = readBubbleMetadata(value);
   if (!meta || meta.kind !== 'handoff') return null;
@@ -211,6 +225,7 @@ function createMessage(
   bubble: BubbleChatMeta | null = null,
   attachments: ChatAttachment[] = [],
   connectionStatus: ConnectionStatusMeta | null = null,
+  route: InboundChatRoute | null = null,
 ): ChatMessage {
   return {
     id: newId(),
@@ -220,6 +235,8 @@ function createMessage(
     bubble,
     attachments,
     connectionStatus,
+    actor: route?.actor || null,
+    actorName: route?.actorName || null,
   };
 }
 
@@ -271,9 +288,9 @@ function readStoredImageAttachments(value: unknown): ChatAttachment[] {
   });
 }
 
-function loadChatHistory(clientId: string): ChatMessage[] {
+function loadChatHistory(clientId: string, target: string): ChatMessage[] {
   try {
-    const raw = window.localStorage.getItem(historyKey(clientId));
+    const raw = window.localStorage.getItem(chatHistoryKey(clientId, target));
     if (!raw) return [];
 
     const parsed: unknown = JSON.parse(raw);
@@ -302,6 +319,8 @@ function loadChatHistory(clientId: string): ChatMessage[] {
         bubble: readBubbleMetadata(message.bubble),
         attachments,
         connectionStatus: readConnectionStatus(message.connectionStatus),
+        actor: typeof message.actor === 'string' ? message.actor : null,
+        actorName: typeof message.actorName === 'string' ? message.actorName : null,
       }];
     }).slice(-MAX_STORED_MESSAGES);
   } catch {
@@ -315,23 +334,38 @@ function participantIdFor(profile: ChatProfile): string {
 }
 
 function readOutboundMessage(raw: unknown): {
+  route: InboundChatRoute;
   content: string;
   bubble: BubbleChatMeta | null;
   attachments: ChatAttachment[];
   connectionStatus: ConnectionStatusMeta | null;
 } {
+  const mainRoute = routeInboundChatTarget(null);
   const text = typeof raw === 'string' ? raw.trim() : String(raw ?? '').trim();
   if (!text) {
-    return { content: '', bubble: null, attachments: [], connectionStatus: null };
+    return {
+      route: mainRoute,
+      content: '',
+      bubble: null,
+      attachments: [],
+      connectionStatus: null,
+    };
   }
 
   try {
     const decoded: unknown = JSON.parse(text);
     if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
-      return { content: text, bubble: null, attachments: [], connectionStatus: null };
+      return {
+        route: mainRoute,
+        content: text,
+        bubble: null,
+        attachments: [],
+        connectionStatus: null,
+      };
     }
 
     const payload = decoded as Record<string, unknown>;
+    const route = routeInboundChatTarget(payload);
     const extra = payload.extra && typeof payload.extra === 'object' && !Array.isArray(payload.extra)
       ? payload.extra as Record<string, unknown>
       : null;
@@ -341,19 +375,26 @@ function readOutboundMessage(raw: unknown): {
     const message = payload.message ?? payload.content;
     const content = typeof message === 'string' ? message.trim() : '';
     if (content || attachments.length) {
-      return { content, bubble, attachments, connectionStatus };
+      return { route, content, bubble, attachments, connectionStatus };
     }
     if (Array.isArray(payload.attachments) && payload.attachments.length) {
       return {
+        route,
         content: t('收到了暂不支持预览的附件。'),
         bubble,
         attachments: [],
         connectionStatus,
       };
     }
-    return { content: '', bubble, attachments: [], connectionStatus };
+    return { route, content: '', bubble, attachments: [], connectionStatus };
   } catch {
-    return { content: text, bubble: null, attachments: [], connectionStatus: null };
+    return {
+      route: mainRoute,
+      content: text,
+      bubble: null,
+      attachments: [],
+      connectionStatus: null,
+    };
   }
 }
 
@@ -411,6 +452,10 @@ function localizedConnectionDetail(detail: string): string {
     : t(detail);
 }
 
+function initialOf(name: string): string {
+  return (name.trim().slice(0, 1) || '?').toUpperCase();
+}
+
 function SignalMark() {
   return (
     <svg className="sprite-svg" viewBox="0 0 44 44" aria-hidden="true">
@@ -425,11 +470,20 @@ function SignalMark() {
 }
 
 export function ChatDock({ counterpartName }: { counterpartName: string }) {
+  const [initialTarget] = useState(() => parseInitialChatTarget(window.location.search));
   const [profile, setProfile] = useState<ChatProfile>(() => readChatProfile());
   const [participantId, setParticipantId] = useState(() => participantIdFor(profile));
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadChatHistory(profile.clientId));
-  const [open, setOpen] = useState(false);
-  const [isFullPage, setIsFullPage] = useState(false);
+  const [activeTarget, setActiveTarget] = useState(initialTarget);
+  const [messagesByTarget, setMessagesByTarget] = useState<Record<string, ChatMessage[]>>(
+    () => ({ [initialTarget]: loadChatHistory(profile.clientId, initialTarget) }),
+  );
+  const [pendingByTarget, setPendingByTarget] = useState<Record<string, number>>({});
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [sharedNameTargets, setSharedNameTargets] = useState<Record<string, boolean>>({});
+  const [chatSprites, setChatSprites] = useState<ChatSpriteSummary[]>([]);
+  const [spriteListLoaded, setSpriteListLoaded] = useState(false);
+  const [open, setOpen] = useState(initialTarget !== MAIN_CHAT_TARGET);
+  const [isFullPage, setIsFullPage] = useState(initialTarget !== MAIN_CHAT_TARGET);
   const [shouldConnect, setShouldConnect] = useState(false);
   const [connectionGeneration, setConnectionGeneration] = useState(0);
   const [connection, setConnection] = useState<ConnectionState>('idle');
@@ -440,39 +494,86 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   const [tokenDraft, setTokenDraft] = useState(chatToken);
   const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false);
   const [draft, setDraft] = useState('');
-  const [pendingReplies, setPendingReplies] = useState(0);
   const [isSending, setIsSending] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsEnabled, setNotificationsEnabled] = useState(readNotificationPreference);
   const [notificationPermission, setNotificationPermission] = useState(currentNotificationPermission);
   const eventSourceRef = useRef<AbortController | null>(null);
-  const openRef = useRef(false);
+  const openRef = useRef(open);
+  const activeTargetRef = useRef(activeTarget);
   const notificationsEnabledRef = useRef(notificationsEnabled);
   const counterpartNameRef = useRef(counterpartName);
+  const targetNameRef = useRef(counterpartName);
+  const profileRef = useRef(profile);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const hasSharedNameRef = useRef(false);
   const userName = profile.name;
+  const activeSpriteId = parseSpriteChatTarget(activeTarget);
+  const activeSprite = activeSpriteId
+    ? chatSprites.find(item => item.id === activeSpriteId) ?? null
+    : null;
+  const targetUnavailable = Boolean(activeSpriteId) && spriteListLoaded && !activeSprite;
+  const targetName = activeSprite
+    ? activeSprite.name
+    : activeSpriteId
+      ? activeSpriteId
+      : counterpartName;
+  const messages = messagesByTarget[activeTarget] ?? [];
+  const pendingReplies = pendingByTarget[activeTarget] ?? 0;
   const activeBubble = useMemo(() => activeBubbleFromMessages(messages), [messages]);
   const desktopNotificationsActive = notificationsEnabled && notificationPermission === 'granted';
+  const totalUnread = totalUnreadCount(unreadCounts);
+  const showTargetSwitcher = chatSprites.length > 0 || Boolean(activeSpriteId);
   notificationsEnabledRef.current = desktopNotificationsActive;
   counterpartNameRef.current = counterpartName;
+  targetNameRef.current = targetName;
+  openRef.current = open;
+  activeTargetRef.current = activeTarget;
+  profileRef.current = profile;
 
   useEffect(() => {
     persistChatProfile(profile);
   }, [profile]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        historyKey(profile.clientId),
-        JSON.stringify(storedChatMessages(messages)),
-      );
-    } catch {
-      // 存储写入失败不影响在线收发。
+    for (const [target, targetMessages] of Object.entries(messagesByTarget)) {
+      try {
+        window.localStorage.setItem(
+          chatHistoryKey(profile.clientId, target),
+          JSON.stringify(storedChatMessages(targetMessages)),
+        );
+      } catch {
+        // 存储写入失败不影响在线收发。
+      }
     }
-  }, [messages, profile.clientId]);
+  }, [messagesByTarget, profile.clientId]);
+
+  // A deep link opens the dock; it connects as soon as the browser knows who is talking.
+  useEffect(() => {
+    if (open && userName) setShouldConnect(true);
+  }, [open, userName]);
+
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    const loadSprites = async () => {
+      try {
+        const response = await getChatSprites(chatToken);
+        if (disposed) return;
+        setChatSprites(Array.isArray(response.sprites) ? response.sprites : []);
+      } catch {
+        // A failed refresh keeps the last known directory; the notice path handles disappearance.
+      } finally {
+        if (!disposed) setSpriteListLoaded(true);
+      }
+    };
+    void loadSprites();
+    const timer = window.setInterval(() => void loadSprites(), SPRITE_POLL_MS);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [chatToken, open]);
 
   useEffect(() => {
     if (!shouldConnect || !userName) return;
@@ -489,6 +590,52 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
 
     const headers: Record<string, string> = {};
     if (chatToken) headers['Authorization'] = `Bearer ${chatToken}`;
+
+    const appendReply = (
+      target: string,
+      message: ChatMessage,
+      bubble: BubbleChatMeta | null,
+    ) => {
+      setMessagesByTarget(current => {
+        const existing = current[target] ?? loadChatHistory(profileRef.current.clientId, target);
+        return {
+          ...current,
+          [target]: [...existing, message].slice(-MAX_STORED_MESSAGES),
+        };
+      });
+      if (bubble?.kind === 'handoff') return;
+      setPendingByTarget(current => ({
+        ...current,
+        [target]: Math.max(0, (current[target] || 0) - 1),
+      }));
+      const isVisible = openRef.current && activeTargetRef.current === target;
+      if (isVisible) return;
+      setUnreadCounts(current => nextUnreadCount(current, target, false));
+      if (
+        notificationsEnabledRef.current
+        && document.hidden
+        && typeof Notification !== 'undefined'
+        && Notification.permission === 'granted'
+      ) {
+        try {
+          const notification = new Notification(
+            t('{{name}} 发来消息', { name: message.actorName || targetNameRef.current }),
+            { body: notificationBody(message.content, message.attachments || []), icon: '/favicon.png' },
+          );
+          notification.onclick = () => {
+            window.focus();
+            openRef.current = true;
+            setOpen(true);
+            setActiveTarget(target);
+            activeTargetRef.current = target;
+            setUnreadCounts(current => clearUnreadCount(current, target));
+            notification.close();
+          };
+        } catch {
+          setConnectionDetail('桌面通知发送失败；消息仍保留在页面内。');
+        }
+      }
+    };
 
     void fetchEventSource(getChatEventStreamUrl(participantId), {
       headers,
@@ -524,7 +671,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       },
       onmessage: event => {
         if (disposed || eventSourceRef.current !== controller) return;
-        const { content, bubble, attachments, connectionStatus } = readOutboundMessage(event.data);
+        const { route, content, bubble, attachments, connectionStatus } = readOutboundMessage(event.data);
         if (!content && !attachments.length) return;
 
         if (rejectedByHeader || content.startsWith('连接被拒绝：')) {
@@ -535,38 +682,11 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
           return;
         }
 
-        setMessages(current => [
-          ...current,
-          createMessage('assistant', content, bubble, attachments, connectionStatus),
-        ].slice(-MAX_STORED_MESSAGES));
-        if (bubble?.kind !== 'handoff') {
-          setPendingReplies(current => Math.max(0, current - 1));
-          if (!openRef.current) {
-            setUnreadCount(current => Math.min(99, current + 1));
-            if (
-              notificationsEnabledRef.current
-              && document.hidden
-              && typeof Notification !== 'undefined'
-              && Notification.permission === 'granted'
-            ) {
-              try {
-                const notification = new Notification(
-                  t('{{name}} 发来消息', { name: counterpartNameRef.current }),
-                  { body: notificationBody(content, attachments), icon: '/favicon.png' },
-                );
-                notification.onclick = () => {
-                  window.focus();
-                  openRef.current = true;
-                  setOpen(true);
-                  setUnreadCount(0);
-                  notification.close();
-                };
-              } catch {
-                setConnectionDetail('桌面通知发送失败；消息仍保留在页面内。');
-              }
-            }
-          }
-        }
+        appendReply(
+          route.target,
+          createMessage('assistant', content, bubble, attachments, connectionStatus, route),
+          bubble,
+        );
       },
       onerror: error => {
         if (disposed || rejected || eventSourceRef.current !== controller) {
@@ -609,13 +729,13 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       else composerRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isProfileEditorOpen, open, userName]);
+  }, [isProfileEditorOpen, open, userName, activeTarget]);
 
   useEffect(() => {
     if (!open || isProfileEditorOpen) return;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     endRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'end' });
-  }, [isProfileEditorOpen, messages, open, pendingReplies]);
+  }, [activeTarget, isProfileEditorOpen, messages, open, pendingReplies]);
 
   useEffect(() => {
     if (!open) return;
@@ -641,22 +761,41 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     };
   }, [isFullPage, open]);
 
+  const ensureTargetHistory = (target: string) => {
+    setMessagesByTarget(current => {
+      if (current[target]) return current;
+      return { ...current, [target]: loadChatHistory(profile.clientId, target) };
+    });
+  };
+
+  const selectTarget = (target: string) => {
+    setActiveTarget(target);
+    activeTargetRef.current = target;
+    ensureTargetHistory(target);
+    setUnreadCounts(current => clearUnreadCount(current, target));
+    if (userName) setShouldConnect(true);
+  };
+
   const streamIsReady = connection === 'connected'
     && eventSourceRef.current !== null;
 
   const sendMessage = async () => {
     const content = draft.trim();
-    if (!content || !streamIsReady || isSending) {
+    if (!content || !streamIsReady || isSending || targetUnavailable) {
       if (content && !streamIsReady) setConnectionDetail('还没有接通 SSE，请稍候再发送。');
       return;
     }
 
-    const outgoing = hasSharedNameRef.current
+    const target = activeTarget;
+    const outgoing = sharedNameTargets[target]
       ? content
       : t('我叫{{name}}。\n\n{{content}}', { name: userName, content });
     const localMessage = createMessage('user', content);
-    setMessages(current => [...current, localMessage].slice(-MAX_STORED_MESSAGES));
-    setPendingReplies(current => current + 1);
+    setMessagesByTarget(current => {
+      const existing = current[target] ?? loadChatHistory(profile.clientId, target);
+      return { ...current, [target]: [...existing, localMessage].slice(-MAX_STORED_MESSAGES) };
+    });
+    setPendingByTarget(current => ({ ...current, [target]: (current[target] || 0) + 1 }));
     setDraft('');
     setIsSending(true);
 
@@ -664,12 +803,21 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       await postMessage({
         sender_id: participantId,
         content: outgoing,
+        ...(target !== MAIN_CHAT_TARGET
+          ? { target, conversation_id: target }
+          : {}),
       }, chatToken);
-      hasSharedNameRef.current = true;
+      setSharedNameTargets(current => ({ ...current, [target]: true }));
       setConnectionDetail('');
     } catch {
-      setMessages(current => current.filter(message => message.id !== localMessage.id));
-      setPendingReplies(current => Math.max(0, current - 1));
+      setMessagesByTarget(current => ({
+        ...current,
+        [target]: (current[target] || []).filter(message => message.id !== localMessage.id),
+      }));
+      setPendingByTarget(current => ({
+        ...current,
+        [target]: Math.max(0, (current[target] || 0) - 1),
+      }));
       setDraft(content);
       setConnectionDetail('消息未能送达，请检查连接后重试。');
     } finally {
@@ -703,14 +851,16 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     const nextProfile = { ...profile, name: nextName };
     persistChatProfile(nextProfile);
     setProfile(nextProfile);
+    profileRef.current = nextProfile;
     setNameDraft(nextName);
     setNameError('');
     setIsProfileEditorOpen(false);
 
     if (isNewIdentity) {
       setParticipantId(participantIdFor(nextProfile));
-      setPendingReplies(0);
-      hasSharedNameRef.current = false;
+      setPendingByTarget({});
+      setSharedNameTargets({});
+      setMessagesByTarget({ [activeTarget]: loadChatHistory(nextProfile.clientId, activeTarget) });
     }
     setConnectionGeneration(current => current + 1);
     setShouldConnect(true);
@@ -764,10 +914,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   };
 
   const clearStoredMessages = () => {
-    if (!window.confirm(t('清除这个浏览器保存的全部聊天记录？此操作无法恢复。'))) return;
-    setMessages([]);
+    if (!window.confirm(t('清除这个浏览器保存的当前对话记录？此操作无法恢复。'))) return;
+    setMessagesByTarget(current => ({ ...current, [activeTarget]: [] }));
     try {
-      window.localStorage.removeItem(historyKey(profile.clientId));
+      window.localStorage.removeItem(chatHistoryKey(profile.clientId, activeTarget));
     } catch {
       // 接下来的本次会话仍会保留为空白状态。
     }
@@ -776,7 +926,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   const openChat = () => {
     openRef.current = true;
     setOpen(true);
-    setUnreadCount(0);
+    setUnreadCounts(current => clearUnreadCount(current, activeTarget));
     if (userName) setShouldConnect(true);
   };
 
@@ -787,15 +937,116 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
 
   const status = t(connectionCopy(connection));
   const visibleConnectionDetail = localizedConnectionDetail(connectionDetail);
-  const launcherLabel = unreadCount
-    ? t('与 {{name}} 对话，{{count}} 条未读消息', { name: counterpartName, count: unreadCount })
+  const launcherLabel = totalUnread
+    ? t('与 {{name}} 对话，{{count}} 条未读消息', { name: counterpartName, count: totalUnread })
     : t('与 {{name}} 对话', { name: counterpartName });
+  const headerTitle = !userName
+    ? t('先告诉我该怎么称呼你')
+    : isProfileEditorOpen
+      ? t('修改你的名字')
+      : t('和 {{name}} 说话', { name: targetName });
+  const headerEyebrow = t(
+    !userName ? '初次信号' : isProfileEditorOpen ? '资料信号' : activeSpriteId ? '精灵直聊' : isFullPage ? '全页信号' : '直连信号',
+  );
+
+  const targetStrip = <div
+    className={`chat-target-strip${isFullPage ? ' chat-target-strip-page' : ''}`}
+    role="tablist"
+    aria-label={t('对话对象')}
+  >
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTarget === MAIN_CHAT_TARGET}
+      className={`chat-target-chip${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`}
+      onClick={() => selectTarget(MAIN_CHAT_TARGET)}
+    >
+      <span className="chat-target-chip-mark">{initialOf(counterpartName)}</span>
+      <span className="chat-target-chip-copy">
+        <b>{counterpartName}</b>
+        <small>{t('主线')}</small>
+      </span>
+      {(unreadCounts[MAIN_CHAT_TARGET] || 0) > 0 && (
+        <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[MAIN_CHAT_TARGET] || 0)}</span>
+      )}
+    </button>
+    {chatSprites.map(sprite => {
+      const target = spriteChatTarget(sprite.id);
+      return <button
+        type="button"
+        role="tab"
+        key={sprite.id}
+        aria-selected={activeTarget === target}
+        className={`chat-target-chip${activeTarget === target ? ' active' : ''}`}
+        onClick={() => selectTarget(target)}
+      >
+        <span className="chat-target-chip-mark">{initialOf(sprite.name)}</span>
+        <span className="chat-target-chip-copy">
+          <b>{sprite.name}</b>
+          <small>{sprite.role || sprite.id}</small>
+        </span>
+        <span className={`chat-status-dot ${sprite.status}`} aria-hidden="true" />
+        {(unreadCounts[target] || 0) > 0 && (
+          <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[target] || 0)}</span>
+        )}
+      </button>;
+    })}
+  </div>;
+
+  const sidebar = isFullPage
+    ? <aside className="chat-sidebar" aria-label={t('对话对象')}>
+      <div className="chat-sidebar-head">
+        <b>{t('对话')}</b>
+        <small>{t('主线与精灵')}</small>
+      </div>
+      <div className="chat-sidebar-list" role="tablist" aria-label={t('对话对象')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTarget === MAIN_CHAT_TARGET}
+          className={`chat-conv${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`}
+          onClick={() => selectTarget(MAIN_CHAT_TARGET)}
+        >
+          <span className="chat-conv-mark">{initialOf(counterpartName)}</span>
+          <span className="chat-conv-copy">
+            <b>{counterpartName}</b>
+            <small>{t('主线')}</small>
+          </span>
+          {(unreadCounts[MAIN_CHAT_TARGET] || 0) > 0 && (
+            <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[MAIN_CHAT_TARGET] || 0)}</span>
+          )}
+        </button>
+        {chatSprites.map(sprite => {
+          const target = spriteChatTarget(sprite.id);
+          return <button
+            type="button"
+            role="tab"
+            key={sprite.id}
+            aria-selected={activeTarget === target}
+            className={`chat-conv${activeTarget === target ? ' active' : ''}`}
+            onClick={() => selectTarget(target)}
+          >
+            <span className="chat-conv-mark">{initialOf(sprite.name)}</span>
+            <span className="chat-conv-copy">
+              <b>{sprite.name}</b>
+              <small>{sprite.role || sprite.id}</small>
+            </span>
+            <span className={`chat-status-dot ${sprite.status}`} aria-hidden="true" title={t(sprite.status === 'active' ? '活跃' : '休眠')} />
+            {(unreadCounts[target] || 0) > 0 && (
+              <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[target] || 0)}</span>
+            )}
+          </button>;
+        })}
+      </div>
+      <p className="chat-sidebar-note">{t('直接在网页里和精灵一对一对话；主线与精灵的聊天记录各自保存在此浏览器。')}</p>
+    </aside>
+    : null;
 
   return (
     <>
       <button
         type="button"
-        className={`sprite-btn ${open ? 'open' : ''} ${unreadCount ? 'has-unread' : ''}`}
+        className={`sprite-btn ${open ? 'open' : ''} ${totalUnread ? 'has-unread' : ''}`}
         onClick={openChat}
         aria-label={launcherLabel}
         aria-expanded={open}
@@ -803,15 +1054,15 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       >
         <span className="sprite-pulse" aria-hidden="true" />
         <SignalMark />
-        {unreadCount > 0 && (
+        {totalUnread > 0 && (
           <span className="sprite-unread" aria-hidden="true">
-            {unreadCount >= 99 ? '99+' : unreadCount}
+            {unreadBadgeText(totalUnread)}
           </span>
         )}
         <span className="sprite-greeting" aria-hidden="true">
           <b>{t('和 {{name}} 说句话', { name: counterpartName })}</b>
-          <small>{unreadCount
-            ? t('{{count}} 条新消息等你查看', { count: unreadCount })
+          <small>{totalUnread
+            ? t('{{count}} 条新消息等你查看', { count: totalUnread })
             : t('把眼前的想法直接交给她。')}</small>
         </span>
       </button>
@@ -825,285 +1076,310 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       >
         <section
           id="coworker-chat"
-          className={`chat-modal ${userName ? '' : 'chat-modal-name'} ${isFullPage ? 'chat-modal-page' : ''}`}
+          className={`chat-modal ${userName ? '' : 'chat-modal-name'} ${isFullPage ? 'chat-modal-page chat-page' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-labelledby="chat-title"
         >
-          <header className="chat-header">
-            <div>
-              <p className="chat-eyebrow">
-                {t(!userName ? '初次信号' : isProfileEditorOpen ? '资料信号' : isFullPage ? '全页信号' : '直连信号')}
-              </p>
-              <h2 id="chat-title">
-                {!userName ? t('先告诉我该怎么称呼你') : isProfileEditorOpen ? t('修改你的名字') : t('和 {{name}} 说话', { name: counterpartName })}
-              </h2>
-            </div>
-            <div className="chat-header-actions">
-              <button
-                type="button"
-                className="chat-view-toggle"
-                onClick={() => setIsFullPage(current => !current)}
-                aria-label={isFullPage ? t('退出全页面聊天') : t('以全页面方式打开聊天')}
-                aria-pressed={isFullPage}
-                title={isFullPage ? t('退出全页面聊天') : t('全页面聊天')}
-              >
-                {isFullPage ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
-                <span>{isFullPage ? t('收起') : t('全页面聊天')}</span>
-              </button>
-              {userName && (
+          {sidebar}
+          <div className="chat-panel">
+            <header className="chat-header">
+              <div>
+                <p className="chat-eyebrow">{headerEyebrow}</p>
+                <h2 id="chat-title">{headerTitle}</h2>
+              </div>
+              <div className="chat-header-actions">
                 <button
                   type="button"
-                  className={`chat-notification-toggle ${desktopNotificationsActive ? 'active' : ''}`}
-                  onClick={() => void toggleDesktopNotifications()}
-                  aria-label={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
-                  aria-pressed={desktopNotificationsActive}
-                  title={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
+                  className="chat-view-toggle"
+                  onClick={() => setIsFullPage(current => !current)}
+                  aria-label={isFullPage ? t('退出全页面聊天') : t('以全页面方式打开聊天')}
+                  aria-pressed={isFullPage}
+                  title={isFullPage ? t('退出全页面聊天') : t('全页面聊天')}
                 >
-                  {desktopNotificationsActive
-                    ? <Bell size={15} aria-hidden="true" />
-                    : <BellOff size={15} aria-hidden="true" />}
+                  {isFullPage ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+                  <span>{isFullPage ? t('收起') : t('全页面聊天')}</span>
                 </button>
-              )}
-              {userName && (
-                <button type="button" className="chat-user-chip" onClick={openProfileEditor} aria-label={t('修改名字：{{name}}', { name: userName })}>
-                  <UserRound size={14} aria-hidden="true" />
-                  <span title={userName}>{userName}</span>
-                  <Pencil size={12} aria-hidden="true" />
-                </button>
-              )}
-              <button type="button" className="chat-close" onClick={closeChat} aria-label={t('关闭对话')}>
-                <X size={17} aria-hidden="true" />
-              </button>
-            </div>
-          </header>
-
-          {!userName ? (
-            <div className="chat-name-step">
-              <div className="chat-name-mark" aria-hidden="true">
-                <SignalMark />
-                <span>{t('你的名字，是这段对话的第一个信号')}</span>
-              </div>
-              <div className="chat-name-copy">
-                <p>{t('先留一个称呼，{{name}} 就能更自然地和你说话。', { name: counterpartName })}</p>
-              </div>
-              <form className="chat-name-form" onSubmit={handleNameSubmit}>
-                <label htmlFor="chat-user-name">{t('你的名字')}</label>
-                <input
-                  ref={nameInputRef}
-                  id="chat-user-name"
-                  type="text"
-                  value={nameDraft}
-                  onChange={event => {
-                    setNameDraft(event.target.value);
-                    if (nameError) setNameError('');
-                  }}
-                  placeholder={t('例如，小林')}
-                  autoComplete="name"
-                  maxLength={40}
-                />
-                {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
-                <label htmlFor="chat-user-token">{t('通信令牌（可选）')}</label>
-                <input
-                  className="credential-username"
-                  type="text"
-                  name="username"
-                  value={COMMUNICATION_CREDENTIAL_USERNAME}
-                  autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
-                  readOnly
-                  tabIndex={-1}
-                  aria-hidden="true"
-                />
-                <input
-                  id="chat-user-token"
-                  type="password"
-                  name="password"
-                  value={tokenDraft}
-                  onChange={event => setTokenDraft(event.target.value)}
-                  placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
-                  autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-                  maxLength={4096}
-                />
-                <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
-                  <span>{t('开始对话')}</span>
-                  <Send size={15} aria-hidden="true" />
-                </button>
-              </form>
-              <p className="chat-name-note">{t('名字会用于建立这次连接；资料和界面聊天副本保存在此浏览器。')}</p>
-              <p className="chat-name-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
-            </div>
-          ) : isProfileEditorOpen ? (
-            <div className="chat-profile-editor">
-              <div className="chat-profile-ident" aria-hidden="true">
-                <span><UserRound size={17} /></span>
-                <p>{t('这个名字会显示在这里，并作为新 SSE 连接身份的一部分。')}</p>
-              </div>
-              <form className="chat-profile-form" onSubmit={handleNameSubmit}>
-                <label htmlFor="chat-profile-name">{t('你的名字')}</label>
-                <input
-                  ref={nameInputRef}
-                  id="chat-profile-name"
-                  type="text"
-                  value={nameDraft}
-                  onChange={event => {
-                    setNameDraft(event.target.value);
-                    if (nameError) setNameError('');
-                  }}
-                  autoComplete="name"
-                  maxLength={40}
-                />
-                {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
-                <label htmlFor="chat-profile-token">{t('通信令牌（可选）')}</label>
-                <input
-                  className="credential-username"
-                  type="text"
-                  name="username"
-                  value={COMMUNICATION_CREDENTIAL_USERNAME}
-                  autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
-                  readOnly
-                  tabIndex={-1}
-                  aria-hidden="true"
-                />
-                <input
-                  id="chat-profile-token"
-                  type="password"
-                  name="password"
-                  value={tokenDraft}
-                  onChange={event => setTokenDraft(event.target.value)}
-                  placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
-                  autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-                  maxLength={4096}
-                />
-                <div className="chat-profile-actions">
-                  <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
-                    <span>{t('保存并重新连接')}</span>
-                    <Send size={15} aria-hidden="true" />
-                  </button>
+                {userName && (
                   <button
                     type="button"
-                    className="chat-profile-cancel"
-                    onClick={() => {
-                      setNameDraft(userName);
-                      setNameError('');
-                      setTokenDraft(chatToken);
-                      setIsProfileEditorOpen(false);
-                    }}
+                    className={`chat-notification-toggle ${desktopNotificationsActive ? 'active' : ''}`}
+                    onClick={() => void toggleDesktopNotifications()}
+                    aria-label={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
+                    aria-pressed={desktopNotificationsActive}
+                    title={t(desktopNotificationsActive ? '关闭桌面通知' : '开启桌面通知')}
                   >
-                    {t('取消')}
+                    {desktopNotificationsActive
+                      ? <Bell size={15} aria-hidden="true" />
+                      : <BellOff size={15} aria-hidden="true" />}
+                  </button>
+                )}
+                {userName && (
+                  <button type="button" className="chat-user-chip" onClick={openProfileEditor} aria-label={t('修改名字：{{name}}', { name: userName })}>
+                    <UserRound size={14} aria-hidden="true" />
+                    <span title={userName}>{userName}</span>
+                    <Pencil size={12} aria-hidden="true" />
+                  </button>
+                )}
+                <button type="button" className="chat-close" onClick={closeChat} aria-label={t('关闭对话')}>
+                  <X size={17} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+
+            {showTargetSwitcher && targetStrip}
+
+            {!userName ? (
+              <div className="chat-name-step">
+                <div className="chat-name-mark" aria-hidden="true">
+                  <SignalMark />
+                  <span>{t('你的名字，是这段对话的第一个信号')}</span>
+                </div>
+                <div className="chat-name-copy">
+                  <p>{t('先留一个称呼，{{name}} 就能更自然地和你说话。', { name: counterpartName })}</p>
+                </div>
+                <form className="chat-name-form" onSubmit={handleNameSubmit}>
+                  <label htmlFor="chat-user-name">{t('你的名字')}</label>
+                  <input
+                    ref={nameInputRef}
+                    id="chat-user-name"
+                    type="text"
+                    value={nameDraft}
+                    onChange={event => {
+                      setNameDraft(event.target.value);
+                      if (nameError) setNameError('');
+                    }}
+                    placeholder={t('例如，小林')}
+                    autoComplete="name"
+                    maxLength={40}
+                  />
+                  {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
+                  <label htmlFor="chat-user-token">{t('通信令牌（可选）')}</label>
+                  <input
+                    className="credential-username"
+                    type="text"
+                    name="username"
+                    value={COMMUNICATION_CREDENTIAL_USERNAME}
+                    autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
+                    readOnly
+                    tabIndex={-1}
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="chat-user-token"
+                    type="password"
+                    name="password"
+                    value={tokenDraft}
+                    onChange={event => setTokenDraft(event.target.value)}
+                    placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+                    autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
+                    maxLength={4096}
+                  />
+                  <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
+                    <span>{t('开始对话')}</span>
+                    <Send size={15} aria-hidden="true" />
+                  </button>
+                </form>
+                <p className="chat-name-note">{t('名字会用于建立这次连接；资料和界面聊天副本保存在此浏览器。')}</p>
+                <p className="chat-name-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
+              </div>
+            ) : isProfileEditorOpen ? (
+              <div className="chat-profile-editor">
+                <div className="chat-profile-ident" aria-hidden="true">
+                  <span><UserRound size={17} /></span>
+                  <p>{t('这个名字会显示在这里，并作为新 SSE 连接身份的一部分。')}</p>
+                </div>
+                <form className="chat-profile-form" onSubmit={handleNameSubmit}>
+                  <label htmlFor="chat-profile-name">{t('你的名字')}</label>
+                  <input
+                    ref={nameInputRef}
+                    id="chat-profile-name"
+                    type="text"
+                    value={nameDraft}
+                    onChange={event => {
+                      setNameDraft(event.target.value);
+                      if (nameError) setNameError('');
+                    }}
+                    autoComplete="name"
+                    maxLength={40}
+                  />
+                  {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
+                  <label htmlFor="chat-profile-token">{t('通信令牌（可选）')}</label>
+                  <input
+                    className="credential-username"
+                    type="text"
+                    name="username"
+                    value={COMMUNICATION_CREDENTIAL_USERNAME}
+                    autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
+                    readOnly
+                    tabIndex={-1}
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="chat-profile-token"
+                    type="password"
+                    name="password"
+                    value={tokenDraft}
+                    onChange={event => setTokenDraft(event.target.value)}
+                    placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+                    autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
+                    maxLength={4096}
+                  />
+                  <div className="chat-profile-actions">
+                    <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
+                      <span>{t('保存并重新连接')}</span>
+                      <Send size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="chat-profile-cancel"
+                      onClick={() => {
+                        setNameDraft(userName);
+                        setNameError('');
+                        setTokenDraft(chatToken);
+                        setIsProfileEditorOpen(false);
+                      }}
+                    >
+                      {t('取消')}
+                    </button>
+                  </div>
+                </form>
+                <div className="chat-history-control">
+                  <div>
+                    <strong>{t('本机聊天记录')}</strong>
+                    <p>{t('当前对话已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。', { count: messages.length })}</p>
+                  </div>
+                  <button type="button" className="chat-history-danger" onClick={clearStoredMessages}>
+                    <Trash2 size={14} aria-hidden="true" />
+                    {t('清除记录')}
                   </button>
                 </div>
-              </form>
-              <div className="chat-history-control">
-                <div>
-                  <strong>{t('本机聊天记录')}</strong>
-                  <p>{t('已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。', { count: messages.length })}</p>
-                </div>
-                <button type="button" className="chat-history-danger" onClick={clearStoredMessages}>
-                  <Trash2 size={14} aria-hidden="true" />
-                  {t('清除记录')}
-                </button>
+                <p className="chat-profile-note">{t('此界面的聊天副本只保存在当前浏览器，不会同步到其他设备。')}</p>
+                <p className="chat-profile-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
               </div>
-              <p className="chat-profile-note">{t('此界面的聊天副本只保存在当前浏览器，不会同步到其他设备。')}</p>
-              <p className="chat-profile-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
-            </div>
-          ) : (
-            <>
-              <div className="chat-messages" aria-live="polite" aria-label={t('{{name}} 的对话记录', { name: counterpartName })}>
-                {!messages.length && (
-                  <div className="chat-empty">
-                    <SignalMark />
-                    <p>{t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', { name: counterpartName })}</p>
-                  </div>
-                )}
-                {messages.map(message => {
-                  const bubble = message.bubble;
-                  if (bubble?.kind === 'handoff') {
+            ) : (
+              <>
+                <div className="chat-messages" aria-live="polite" aria-label={t('{{name}} 的对话记录', { name: targetName })}>
+                  {targetUnavailable && <div className="chat-target-unavailable" role="alert">
+                    <TriangleAlert size={16} aria-hidden="true" />
+                    <span>{t('这个精灵已归档或不可用，暂时无法继续发送。')}</span>
+                    <button type="button" className="ghost mini" onClick={() => selectTarget(MAIN_CHAT_TARGET)}>{t('回到主线')}</button>
+                  </div>}
+                  {!messages.length && !targetUnavailable && (
+                    <div className="chat-empty">
+                      <SignalMark />
+                      <p>{activeSpriteId
+                        ? t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', { name: targetName })
+                        : t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', { name: counterpartName })}</p>
+                    </div>
+                  )}
+                  {messages.map(message => {
+                    const bubble = message.bubble;
+                    if (bubble?.kind === 'handoff') {
+                      return (
+                        <article className={`msg bubble-handoff phase-${bubble.phase || 'unknown'}`} key={message.id}>
+                          <span className="bubble-handoff-mark" aria-hidden="true">{bubble.spriteName ? '✦' : '🫧'}</span>
+                          <span>{bubbleHandoffCopy(bubble)}</span>
+                          <code title={bubble.id}>{bubble.spriteName || bubble.id}</code>
+                        </article>
+                      );
+                    }
+                    const bubbleReply = bubble?.kind === 'reply';
+                    const content = bubbleReply && message.content.startsWith(BUBBLE_REPLY_PREFIX)
+                      ? message.content.slice(BUBBLE_REPLY_PREFIX.length).trimStart()
+                      : message.content;
+                    const speaker = message.role === 'assistant'
+                      && message.actor
+                      && message.actor !== 'main'
+                      && message.actor !== activeTarget
+                      ? message.actorName || message.actor
+                      : '';
                     return (
-                      <article className={`msg bubble-handoff phase-${bubble.phase || 'unknown'}`} key={message.id}>
-                        <span className="bubble-handoff-mark" aria-hidden="true">{bubble.spriteName ? '✦' : '🫧'}</span>
-                        <span>{bubbleHandoffCopy(bubble)}</span>
-                        <code title={bubble.id}>{bubble.spriteName || bubble.id}</code>
+                      <article
+                        className={`msg ${message.role === 'user' ? 'user' : 'ai'}${bubbleReply ? ' bubble-reply' : ''}`}
+                        key={message.id}
+                      >
+                        {speaker && <span className="chat-speaker-label">{speaker}</span>}
+                        {bubbleReply && (
+                          <span className="bubble-reply-label">
+                            <span aria-hidden="true">🫧</span>
+                            {t('泡泡直接回复')}
+                            <code title={bubble.id}>{bubble.id}</code>
+                          </span>
+                        )}
+                        {message.connectionStatus && <span className="connection-status-label">
+                          <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
+                          <em>{t(message.connectionStatus.status)}</em>
+                        </span>}
+                        {content && <span>{content}</span>}
+                        {!!message.attachments?.length && <div className="chat-message-images">
+                          {message.attachments.map((attachment, attachmentIndex) => {
+                            const source = `data:${attachment.mediaType};base64,${attachment.data}`;
+                            return <a href={source} target="_blank" rel="noreferrer" download={attachment.filename} key={`${attachment.filename}-${attachmentIndex}`}>
+                              <img src={source} alt={attachment.filename} loading="lazy" />
+                              <small>{attachment.filename}</small>
+                            </a>;
+                          })}
+                        </div>}
                       </article>
                     );
-                  }
-                  const bubbleReply = bubble?.kind === 'reply';
-                  const content = bubbleReply && message.content.startsWith(BUBBLE_REPLY_PREFIX)
-                    ? message.content.slice(BUBBLE_REPLY_PREFIX.length).trimStart()
-                    : message.content;
-                  return (
-                    <article
-                      className={`msg ${message.role === 'user' ? 'user' : 'ai'}${bubbleReply ? ' bubble-reply' : ''}`}
-                      key={message.id}
-                    >
-                      {bubbleReply && (
-                        <span className="bubble-reply-label">
-                          <span aria-hidden="true">🫧</span>
-                          {t('泡泡直接回复')}
-                          <code title={bubble.id}>{bubble.id}</code>
-                        </span>
-                      )}
-                      {message.connectionStatus && <span className="connection-status-label">
-                        <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
-                        <em>{t(message.connectionStatus.status)}</em>
-                      </span>}
-                      {content && <span>{content}</span>}
-                      {!!message.attachments?.length && <div className="chat-message-images">
-                        {message.attachments.map((attachment, attachmentIndex) => {
-                          const source = `data:${attachment.mediaType};base64,${attachment.data}`;
-                          return <a href={source} target="_blank" rel="noreferrer" download={attachment.filename} key={`${attachment.filename}-${attachmentIndex}`}>
-                            <img src={source} alt={attachment.filename} loading="lazy" />
-                            <small>{attachment.filename}</small>
-                          </a>;
-                        })}
-                      </div>}
-                    </article>
-                  );
-                })}
-                {pendingReplies > 0 && (
-                  <div className="msg thinking" role="status">
-                    <span className="typing-dot" />
-                    <span className="typing-dot" />
-                    <span className="typing-dot" />
-                    <span>{activeBubble?.spriteName ? t('{{name}} 正在处理', { name: activeBubble.spriteName }) : activeBubble ? t('泡泡正在处理') : t('正在组织回应')}</span>
-                  </div>
-                )}
-                <div ref={endRef} />
-              </div>
-
-              <div className={`chat-tool chat-tool-${connection}`} role="status" aria-live="polite">
-                <span className="chat-tool-statuses">
-                  <span className="tool-live"><i className="live-dot" aria-hidden="true" />{status}</span>
-                  {activeBubble && (
-                    <span className="chat-bubble-live" title={activeBubble.id}>
-                      <span aria-hidden="true">{activeBubble.spriteName ? '✦' : '🫧'}</span>
-                      {activeBubble.spriteName
-                        ? t('{{name}} 接手中', { name: activeBubble.spriteName })
-                        : t('{{id}} 接管中', { id: activeBubble.id })}
-                    </span>
+                  })}
+                  {pendingReplies > 0 && (
+                    <div className="msg thinking" role="status">
+                      <span className="typing-dot" />
+                      <span className="typing-dot" />
+                      <span className="typing-dot" />
+                      <span>{activeBubble?.spriteName
+                        ? t('{{name}} 正在处理', { name: activeBubble.spriteName })
+                        : activeBubble
+                          ? t('泡泡正在处理')
+                          : activeSpriteId
+                            ? t('{{name}} 正在处理', { name: targetName })
+                            : t('正在组织回应')}</span>
+                    </div>
                   )}
-                </span>
-                <span className="chat-session-note">{visibleConnectionDetail || t('回复通过 SSE 实时送达；界面副本保存在此浏览器。')}</span>
-              </div>
+                  <div ref={endRef} />
+                </div>
 
-              <form className="chat-composer" onSubmit={handleSubmit}>
-                <label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: counterpartName })}</label>
-                <textarea
-                  ref={composerRef}
-                  id="chat-composer-input"
-                  value={draft}
-                  onChange={event => setDraft(event.target.value)}
-                  onKeyDown={handleComposerKeyDown}
-                  placeholder={streamIsReady ? t('想和 {{name}} 说什么？', { name: counterpartName }) : t('正在接通 SSE…')}
-                  disabled={!streamIsReady || isSending}
-                  rows={1}
-                />
-                <button type="submit" className="send-btn" disabled={!streamIsReady || isSending || !draft.trim()}>
-                  <span>{isSending ? t('发送中') : t('发送')}</span>
-                  <Send size={15} aria-hidden="true" />
-                </button>
-              </form>
-            </>
-          )}
+                <div className={`chat-tool chat-tool-${connection}`} role="status" aria-live="polite">
+                  <span className="chat-tool-statuses">
+                    <span className="tool-live"><i className="live-dot" aria-hidden="true" />{status}</span>
+                    {activeBubble && (
+                      <span className="chat-bubble-live" title={activeBubble.id}>
+                        <span aria-hidden="true">{activeBubble.spriteName ? '✦' : '🫧'}</span>
+                        {activeBubble.spriteName
+                          ? t('{{name}} 接手中', { name: activeBubble.spriteName })
+                          : t('{{id}} 接管中', { id: activeBubble.id })}
+                      </span>
+                    )}
+                  </span>
+                  <span className="chat-session-note">{visibleConnectionDetail || t('回复通过 SSE 实时送达；界面副本保存在此浏览器。')}</span>
+                </div>
+
+                <form className="chat-composer" onSubmit={handleSubmit}>
+                  <label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: targetName })}</label>
+                  <textarea
+                    ref={composerRef}
+                    id="chat-composer-input"
+                    value={draft}
+                    onChange={event => setDraft(event.target.value)}
+                    onKeyDown={handleComposerKeyDown}
+                    placeholder={targetUnavailable
+                      ? t('这个精灵已不可用，请回到主线')
+                      : streamIsReady
+                        ? t('想和 {{name}} 说什么？', { name: targetName })
+                        : t('正在接通 SSE…')}
+                    disabled={!streamIsReady || isSending || targetUnavailable}
+                    rows={1}
+                  />
+                  <button type="submit" className="send-btn" disabled={!streamIsReady || isSending || targetUnavailable || !draft.trim()}>
+                    <span>{isSending ? t('发送中') : t('发送')}</span>
+                    <Send size={15} aria-hidden="true" />
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
         </section>
       </div>
     </>

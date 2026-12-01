@@ -103,6 +103,40 @@ An empty (or whitespace-only) `content` with no attachments is not a message: th
 returns the same success response, but nothing is queued and no model turn starts. A payload with
 text, any attachment, or both is queued as usual.
 
+#### Direct Web Chat with a Sprite
+
+`POST /messages` accepts an optional `target`:
+
+- omitted, empty, or `"main"`: the ordinary main-line flow above;
+- `"sprite:<id>"`: deliver the message to that Sprite instead of the main line. An omitted
+  `conversation_id` is normalized to `"sprite:<id>"`, and the response also carries `target`:
+
+```json
+{
+  "status": "queued",
+  "sender_id": "w:alice",
+  "conversation_id": "sprite:spr_atlas",
+  "target": "sprite:spr_atlas"
+}
+```
+
+Direct Web Chat is a local first-party foreground channel: it uses the same authentication rules as
+`/profile`, `/messages`, and `/sse/:participant_id`, and does not consult the external IM
+allow-lists. A malformed target returns `400`, an internal / `*:control` / empty `sender_id` returns
+`400`, a missing Sprite returns `404`, an archived one `409`, an unloaded runtime `503`, and a
+Desktop envelope may not target a Sprite (`422`). `GET /api/chat/sprites` lists every non-archived
+Sprite (active first, then sleeping) for the Web Chat conversation list.
+
+#### Outbound attribution and `extra`
+
+- Top-level `actor` / `actor_name` identify who spoke (`main`, `sprite:<id>`, `bubble:<id>`, plus a
+  display name).
+- Top-level `conversation_id` identifies the conversation (`null` for the main line,
+  `sprite:<id>` for a Sprite's direct Web Chat).
+- `extra` carries only channel-level events or metadata (handoff events under `extra.bubble` /
+  `extra.sprite`, `connection_status`, Desktop `request_id`); it is no longer used for outbound
+  Sprite provenance.
+
 ### Status and models
 
 ```bash
@@ -113,13 +147,20 @@ curl http://127.0.0.1:8000/status \
 curl -X POST http://127.0.0.1:8000/switch_model \
   -H "Content-Type: application/json" \
   -d '{"provider":"deepseek","model_id":"deepseek-chat"}'
+
+# Switch one Sprite; an empty provider restores inheritance from the main line
+curl -X POST http://127.0.0.1:8000/switch_model \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"anthropic","model_id":"claude-sonnet-4-6","sprite_id":"spr_atlas"}'
 ```
 
 `/switch_model` installs the new main Provider/model immediately and aborts any main-model call in
 progress: the interrupted turn retries on the new model, and summary calls that follow the main
 model also retry there. Explicitly configured summary and vision calls are unaffected. A hung
 request on the previous Provider therefore cannot keep the Agent stuck. Re-submitting the same
-target still counts as an explicit switch and can be used to unstick a request.
+target still counts as an explicit switch and can be used to unstick a request. With `sprite_id`,
+only that Sprite switches; a bare `spr_...` or `sprite:spr_...` is accepted, and `provider: ""`
+returns it to inheriting the main line.
 
 When an administrator has configured a communication token, unauthenticated `/status` returns
 `status`, `is_running`, `is_sleeping`, `setup_mode`, `communication_token_configured`, and
@@ -148,6 +189,10 @@ Coworker version.
 
 Outbound events contain message text and may include structured `extra`, such as Bubble handoff
 state. Handoff state is read from `extra.bubble`; localized notice text is not a stable interface.
+Sprite handoff notices still travel under `extra.sprite`
+(`{ id, name, role, kind: "handoff", phase }`). A Sprite's direct Web Chat reply carries no
+signature prefix, uses `conversation_id: "sprite:<id>"`, and identifies the speaker through
+top-level `actor` / `actor_name`.
 
 ## Errors and retries
 
@@ -203,7 +248,7 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites` | Create a sprite directly |
 | `POST /api/admin/bubbles/:bubble_id/promote` | Promote the specified bubble to a sprite from the console |
 | `GET /api/admin/sprites/:sprite_id` | Full details for one sprite |
-| `PATCH /api/admin/sprites/:sprite_id` | Change the name, what it means, the role, `system_prompt_overlay`, or `prompt_template` (an empty `prompt_template` returns to the default layout) |
+| `PATCH /api/admin/sprites/:sprite_id` | Change the name, what it means, the role, `system_prompt_overlay`, or `prompt_template` (an empty `prompt_template` returns to the default layout), plus `provider` / `model` / `thinking_effort` (empty or `null` inherits the main line) |
 | `GET /api/admin/sprites/:sprite_id/system-prompt` | The sprite's prompt template, rendered result, and section previews (`variables`, `mandatory_variables`, `custom`; archived sprites also return `section_previews` and `rendered`) |
 | `PUT /api/admin/sprites/:sprite_id/system-prompt` | Replace the prompt template with `{ "template": "..." }`; an empty string is the default layout |
 | `GET /api/admin/sprites/:sprite_id/identity` | Name, role, `system_prompt_overlay`, and legacy identity fields |
@@ -213,8 +258,8 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
 | `POST /api/admin/sprites/:sprite_id/transfer` | Hand a participant conversation to a sprite; body `{ participant_id, conversation_id?, handover_note? }`. `409` while a bubble handles it or another sprite holds it |
 | `POST /api/admin/sprites/:sprite_id/release` | Take the conversation back for the main line; body `{ participant_id, conversation_id? }` |
-| `GET /api/admin/sprites/:sprite_id/messages` | Read local direct-chat history |
-| `POST /api/admin/sprites/:sprite_id/messages` | Send a local direct-chat message |
+| `GET /api/admin/sprites/:sprite_id/messages` | Read local `admin:direct` chat history (kept for API compatibility) |
+| `POST /api/admin/sprites/:sprite_id/messages` | Send a local `admin:direct` chat message (kept for API compatibility) |
 | `GET /api/admin/sprites/:sprite_id/logs` | Read the sprite's recent interaction logs |
 
 List entries and create, update, archive, wake, and authorize responses share one `sprite` shape:
@@ -310,5 +355,20 @@ on runtime write operations.
 `GET /api/admin/channel-traffic` accepts an optional `?actor=` filter (`main`, `sprite`,
 `sprite:<id>`, `bubble`, `bubble:<id>`), and each entry may include `actor` and `actor_name` naming
 the partner-side sender (outbound) or recipient (inbound).
+
+#### Sprite model endpoints
+
+The console's **Model settings** page reads and changes a Sprite's model under `?sprite=<id>`;
+without `sprite` the endpoint behaves exactly like the main-line model API.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/admin/model?sprite=<id>` | Returns `subject: "sprite:<id>"`, `sprite: { id, name, status }`, `active: { provider, model }`, `configured: { provider, model, thinking_effort }`, `inherits_model`, `inherits_thinking_effort`, `thinking_effort`, `host_active`, `host_thinking_effort`, and `providers` |
+| `POST /api/admin/model/switch?sprite=<id>` | Body `{ provider, model_id }`; `provider: ""` restores inheritance from the main line. Returns the updated view and `active_changed` |
+| `PATCH /api/admin/model?sprite=<id>` | Body `{ thinking_effort }`; an empty string or `null` inherits the main line. Returns the updated view |
+
+These Sprite model changes are audited as `sprite.model.switch` and `sprite.model.update`
+respectively; an unknown Sprite returns `404` and an unregistered Provider `400`. The same fields
+may be sent through `PATCH /api/admin/sprites/:sprite_id`.
 
 [← Back to project home](../../README.en.md)

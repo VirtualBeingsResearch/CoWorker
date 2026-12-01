@@ -1,4 +1,4 @@
-import type { FullStatus, ProfileInfo } from './types';
+import type { ChatSpriteSummary, FullStatus, ProfileInfo } from './types';
 import { readAdminToken } from '../lib/adminToken';
 import { t } from '../i18n/admin';
 
@@ -85,16 +85,32 @@ export function postMessage(
     sender_id: string;
     content: string;
     conversation_id?: string;
+    /** `'sprite:<id>'` opens that sprite's direct Web Chat; main line when omitted. */
+    target?: string;
   },
   communicationToken = '',
 ) {
-  return requestJson<{ status: string; sender_id: string; conversation_id?: string }>('/messages', {
+  return requestJson<{
+    status: string;
+    sender_id: string;
+    conversation_id?: string;
+    target?: string;
+  }>('/messages', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(communicationToken ? { Authorization: `Bearer ${communicationToken}` } : {}),
     },
     body: JSON.stringify(payload),
+  });
+}
+
+/** Non-archived sprites the local Web Chat may talk to directly. */
+export function getChatSprites(communicationToken = '') {
+  return requestJson<{ sprites: ChatSpriteSummary[] }>('/api/chat/sprites', {
+    headers: communicationToken
+      ? { Authorization: `Bearer ${communicationToken}` }
+      : undefined,
   });
 }
 

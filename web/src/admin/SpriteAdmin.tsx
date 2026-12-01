@@ -1,8 +1,8 @@
 /**
- * Sprite management workbench: directory + detail panel focused on direct
- * chat, overview, external authorization, and conversation handover. Tasks,
- * alarms, logs, memory, bubbles, and identity/prompts live in the unified
- * Runtime, MemoryCenter, and Identity pages via the shared subject switcher.
+ * Sprite management workbench: directory + detail panel focused on overview,
+ * external authorization, conversation handover, and jumps to the shared
+ * Runtime, MemoryCenter, Identity, and Model Settings pages. Direct chat lives
+ * in the Web Chat dock (`/?chat=sprite:<id>`), not in the console.
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -10,6 +10,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
+  Bot,
   Brain,
   Fingerprint,
   MessageSquare,
@@ -25,12 +26,9 @@ import {
 import { EditableCombobox } from './EditableCombobox';
 import type { EditableComboboxOption } from './comboboxOptions';
 import { Select } from './Select';
-import { Empty, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
-import { SpriteChatPanel } from './SpriteChatPanel';
+import { Empty, Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
-  SPRITE_DEFAULT_TAB,
   SPRITE_ID_PATTERN,
-  SPRITE_TABS,
   sortSprites,
   spriteActiveCount,
   spriteApiPath,
@@ -42,7 +40,6 @@ import {
   type SpriteDetail,
   type SpriteListItem,
   type SpriteParticipantBinding,
-  type SpriteTab,
 } from './sprites';
 import { spriteErrorText } from './spriteWording';
 import { formatDateTime } from '../lib/dateTime';
@@ -181,7 +178,6 @@ function useSpriteFormSources(): SpriteFormSources {
 
 export function SpritesPage() {
   const [selectedId, setSelectedId] = useUrlParam('sprite', SPRITE_ID_PATTERN);
-  const [tab, selectTab] = useUrlTab<SpriteTab>('sprite_tab', SPRITE_TABS, SPRITE_DEFAULT_TAB);
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [creatingBusy, setCreatingBusy] = useState(false);
@@ -327,8 +323,6 @@ export function SpritesPage() {
             <SpriteDetailBody
               detail={currentDetail}
               sources={sources}
-              tab={tab}
-              onTab={selectTab}
               feedback={feedback}
               onFeedback={setFeedback}
               onRefresh={refreshAll}
@@ -535,16 +529,12 @@ function SpriteCreateForm({
 function SpriteDetailBody({
   detail,
   sources,
-  tab,
-  onTab,
   feedback,
   onFeedback,
   onRefresh,
 }: {
   detail: SpriteDetail;
   sources: SpriteFormSources;
-  tab: SpriteTab;
-  onTab: (next: SpriteTab) => void;
   feedback: SpriteFeedback | null;
   onFeedback: (next: SpriteFeedback | null) => void;
   onRefresh: () => Promise<void>;
@@ -586,6 +576,11 @@ function SpriteDetailBody({
         <small className="sprite-meta-line">{manifest.id}{' · '}{spriteModelLabel(detail)}</small>
       </div>
       <div className="row-actions">
+        {!archived && (
+          <a className="primary mini sprite-web-chat-link" href={`/?chat=sprite:${encodeURIComponent(manifest.id)}`}>
+            <MessageSquare size={14} />{t('在 Chat 中对话')}
+          </a>
+        )}
         <a className="ghost mini" href={identityHref}><Settings2 size={14} />{t('身份与提示词')}</a>
         <button className={archived ? 'primary mini' : 'danger-outline mini'} disabled={lifecycleBusy} onClick={() => void toggleArchive()}>
           {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
@@ -601,14 +596,7 @@ function SpriteDetailBody({
       </div>
     )}
 
-    <TabBar className="sprite-tabs" label="精灵视图" value={tab} onChange={onTab} items={[
-      { id: 'chat', label: '对话', icon: MessageSquare },
-      { id: 'overview', label: '概览与授权', icon: ShieldCheck },
-    ]} />
-
-    {tab === 'chat'
-      ? <SpriteChatPanel detail={detail} onSent={onRefresh} />
-      : <SpriteOverview detail={detail} sources={sources} archived={archived} onFeedback={onFeedback} onRefresh={onRefresh} activeBubbles={runtime.active_bubbles} />}
+    <SpriteOverview detail={detail} sources={sources} archived={archived} onFeedback={onFeedback} onRefresh={onRefresh} activeBubbles={runtime.active_bubbles} />
   </>;
 }
 
@@ -773,6 +761,14 @@ function SpriteOverview({
         <div>
           <b>{t('记忆中心')}</b>
           <small>{t('短期 {{messages}} · 脊柱 {{nodes}} · 活跃泡泡 {{bubbles}}', { messages: runtime.short_term_messages, nodes: runtime.memory_tree_nodes, bubbles: activeBubbles })}</small>
+        </div>
+        <ArrowUpRight size={15} />
+      </a>
+      <a className="sprite-jump-card" href={`?section=models&subject=${subjectParam}`}>
+        <span className="sprite-jump-icon"><Bot size={17} /></span>
+        <div>
+          <b>{t('模型设置')}</b>
+          <small>{t('当前 {{model}} · 可切换或恢复跟随主线', { model: spriteModelLabel(detail) })}</small>
         </div>
         <ArrowUpRight size={15} />
       </a>

@@ -35,9 +35,9 @@ flowchart TB
 |---|---|---|---|
 | **Role** | Sole core lifeform ("self") | Task-scoped parallel thought branch of the same self | Persistent partner promoted or created by the main line or caretaker |
 | **Identity & prompt** | Core identity with proactive survival instinct and `<tick>` | Inherits parent identity and prompt (`full` mode preserves prefix cache) | Shared protocol base + independent name, role, prompt overlay, and `thinking.md` |
-| **Persistence** | Permanent (`data/`) | Snapshot-persisted (`bubbles/state/`), resumable across restarts, bounded by task completion | Fully persistent (`data/sprites/<id>/`) with own memory tree, tasks, alarms, direct chat, and logs |
+| **Persistence** | Permanent (`data/`) | Snapshot-persisted (`bubbles/state/`), resumable across restarts, bounded by task completion | Fully persistent (`data/sprites/<id>/`) with own memory tree, tasks, alarms, direct-chat participants, and logs |
 | **Autonomy** | Proactive (receives `<tick>` and full subconscious suite) | Goal-driven within cycle/time/token budgets | Event- and alarm-driven by default; `sleep` uses zero model calls; no `<tick>` |
-| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only; reports inward through `communicate` | Direct local chat via `admin:direct`; backstage by default on external IM unless explicitly allow-listed and signed; may take over conversations the main line hands to it and answer them directly |
+| **External messaging** | Default handler for all external channels | Bound `participant_id/conversation_id` only; reports inward through `communicate` | Web Chat may talk to it directly (`target: "sprite:<id>"`); backstage by default on external IM unless explicitly allow-listed and signed; may take over conversations the main line hands to it and answer them directly |
 | **Child spawning** | Spawns Bubbles; promotes/creates Sprites | Bounded nested Bubbles (`depth <= 2`); cannot create Sprites | Spawns its own Bubbles; cannot create second-tier Sprites |
 
 ---
@@ -158,21 +158,30 @@ data/sprites/<sprite_id>/
 ### 3.4 Communication and External Trust Boundaries
 
 - **Internal collaboration via `communicate`**: The main line uses address `main` and each Sprite uses `sprite:<id>`. Main↔Sprite and Sprite↔Sprite messaging routes in-process through `spriteMessaging.ts`, wakes sleeping targets immediately, marks main-line inbound events with `source='sprite'`, and exposes active/sleeping Sprites in `list_connections`.
-- **Local foreground direct chat (`admin:direct`)**: Caretakers talk directly with any non-archived Sprite from the Web console's Sprites page; both sides persist to `direct_chat.jsonl` without using the external IM allow-list.
+- **Web Chat foreground direct chat**: The browser lists every non-archived Sprite through `GET /api/chat/sprites` and talks to it through the shared `POST /messages` (`target: "sprite:<id>"`) and `GET /sse/:participant_id` transport. It is a first-party foreground channel governed by the same communication-token rules as `/profile`, `/messages`, and `/sse` (open on an unconfigured local instance), and it neither uses nor pollutes `authorized_participants` / `bound_participants`. Direct-chat participants are recorded in the Sprite directory's `web_chat_participants.json` (up to the 200 most recent ids) so replies keep working after a restart; `admin:direct` and the `POST /api/admin/sprites/:id/messages` API remain for backward compatibility.
+- **Outbound attribution protocol**: Top-level `actor` / `actor_name` name who spoke (`main`, `sprite:<id>`, `bubble:<id>`, plus a display name), and top-level `conversation_id` names which conversation a message belongs to (`null` for the main line, `sprite:<id>` for a Sprite's direct Web Chat). `extra` carries only channel-level events or metadata (`handoff`, `connection_status`, Desktop `request_id`); `extra.sprite` is no longer injected. The Web Chat frontend routes only by top-level `conversation_id` and reads top-level `actor` / `actor_name` for speaker identity.
 - **External IM backstage default + signed authorization**:
   - Host control addresses (`*:control`, such as `openai:control` and `weixin:control`) are permanently rejected for Sprites.
-  - External participants that are neither matched by `authorized_participants` nor part of a conversation handed to the Sprite are refused (directing the Sprite to coordinate through `main`).
-  - Authorized external replies automatically carry a localized Sprite identity signature and structured `{ sprite: { id, name, role } }` metadata when supported by the channel—a Sprite never impersonates the main line.
+  - External participants that are neither matched by `authorized_participants`, part of a conversation handed to the Sprite, nor a remembered Web Chat contact are refused (directing the Sprite to coordinate through `main`).
+  - Authorized external replies automatically carry a localized Sprite identity signature. Only a real direct Web Chat reply uses the dedicated thread and omits that signature; it is attributed by top-level `actor` / `actor_name` and never impersonates the main line.
 - **Handed-over conversations**: With `sprite(action='transfer', sprite_id, participant_id, conversation_id?, handover_note?)` (or `POST /api/admin/sprites/:id/transfer`) the main line hands a participant's conversation to a Sprite; it is recorded in the manifest's `bound_participants`:
   - From then on the conversation's inbound messages are claimed by the Sprite router ahead of the bubble router in the main line's inbox: they reach the Sprite directly and wake it, keeping the channel `source`. The Sprite answers the participant without any allow-list entry. A `conversation_id` hands over one conversation; without it every conversation of the participant is handed over (and a whole-participant binding subsumes the single-conversation ones it already had).
+  - The same `w:<clientId>` may be both handed over by the main line and chatting directly with the Sprite. The Sprite keeps the latest inbound mode per `(spriteId, participantId)` in memory (`direct` / `handover`) so an omitted `conversation_id` on a reply still lands in the right thread.
   - Host control channels and internal addresses cannot be handed over. A conversation an active Bubble is handling, or that another Sprite already holds, is refused with the owner named; nor can the main line bind a Bubble to a handed-over conversation.
   - A `handover_note` tells the Sprite, at once, what the participant is asking and wakes it.
   - What the participant sees: while they are looking at the channel's "thinking" placeholder it is reworded in place to "handed to X; X is thinking…"; otherwise a participant covered by the handoff rules gets a short start notice.
   - `sprite(action='release', ...)` (or `POST /api/admin/sprites/:id/release`) takes the conversation back and tells the participant the Sprite is done; archiving a Sprite hands back every conversation it held.
 
-### 3.5 In-Process Hosting and Admin Surface
+### 3.5 Sprite Model Switching
+
+- Each Sprite may configure `provider` / `model` / `thinking_effort` in its manifest; empty fields inherit the main line's current model and thinking effort.
+- `SpriteManager.updateModel()` validates the provider, computes the effective inherited model, hot-switches a loaded Sprite's brain, updates `runtime.state`, and writes the result to `manifest.json`; an in-flight interruptible call on a loaded Sprite is aborted by the switch.
+- The main line may change a Sprite's model through `switch_model(sprite_id=...)` (bare `spr_...` or `sprite:spr_...`; `provider=""` restores inheritance), `POST /switch_model` with `sprite_id`, `POST /api/admin/model/switch?sprite=<id>`, `PATCH /api/admin/model?sprite=<id>`, `PATCH /api/admin/sprites/:id`, and `sprite(action='update', provider=..., model=..., thinking_effort=...)`. A Sprite's own `switch_model` cannot name a `sprite_id`, and its own switch is persisted back to the manifest.
+- The console's **Model settings** page uses the shared subject switcher (`?subject=<spriteId>`) to move between the main line and Sprites. A Sprite panel covers only its primary model and thinking effort; summaries, vision, the memory LLM, and the fallback chain continue to inherit the main line.
+
+### 3.6 In-Process Hosting and Admin Surface
 
 - `SpriteManager` hosts lightweight `AgentRuntime` instances inside the same Node.js process, sharing the provider pool, channel router, HTTP/WS server, `MemoryEngine`, `BrowserSessionStore`, and Skills/Palaces loaders, participating in startup recovery, admin pause/resume, and graceful shutdown.
-- The HTTP surface under `/api/admin/sprites` and `POST /api/admin/bubbles/:bubble_id/promote` is documented in the [API Reference](../channels/api-reference.en.md), and the Web console's **Relationships → Sprites** page is covered in the [Web Management Console](../guides/README.en.md) guide.
+- The HTTP surface under `/api/admin/sprites` and `POST /api/admin/bubbles/:bubble_id/promote` is documented in the [API Reference](../channels/api-reference.en.md), and the Web console's **Relationships → Sprites** page is covered in the [Web Management Console](../guides/README.en.md) guide. The Sprite page is a management, observability, and authorization workbench; conversations open in Web Chat at `/?chat=sprite:<id>`, and the console no longer embeds a chat panel.
 
 [← Back to project home](../../README.en.md)

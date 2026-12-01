@@ -96,6 +96,35 @@ Authorization: Bearer <API__COMMUNICATION_TOKEN>
 `content` 为空（或只有空白）且没有附件时不构成消息：接口仍返回上面同样的成功响应，但不会入队，
 也不会开始一个模型回合。有效载荷只要包含正文或任一附件就会正常入队。
 
+#### Web Chat 直聊精灵
+
+`POST /messages` 可带可选 `target`：
+
+- 省略、空串或 `"main"`：沿用上面的主线流程；
+- `"sprite:<id>"`：把这条消息直接交给该精灵，而不是主线。响应中的 `conversation_id` 在省略时规范化为
+  `"sprite:<id>"`，并额外返回 `target`：
+
+```json
+{
+  "status": "queued",
+  "sender_id": "w:alice",
+  "conversation_id": "sprite:spr_atlas",
+  "target": "sprite:spr_atlas"
+}
+```
+
+直聊是本地第一方前台通道：鉴权规则与 `/profile`、`/messages`、`/sse/:participant_id` 相同，不检查外部 IM
+白名单。目标格式无效返回 `400`，内部/`*:control`/空的 `sender_id` 返回 `400`，精灵不存在返回 `404`，
+已归档返回 `409`，运行态未加载返回 `503`；Desktop 信封不能指定精灵目标（`422`）。`GET /api/chat/sprites`
+列出全部非归档精灵（活跃在前、休眠在后），供网页端构建会话列表。
+
+#### 出站归属与 `extra`
+
+- 顶层 `actor` / `actor_name` 标识说话者（`main`、`sprite:<id>`、`bubble:<id>` 及显示名）；
+- 顶层 `conversation_id` 标识会话（主线为 `null`；精灵直聊为 `sprite:<id>`）；
+- `extra` 只承载信道级事件或元数据（`extra.bubble` / `extra.sprite` 的 `handoff` 事件、
+  `connection_status`、桌面 `request_id`），不再用于出站精灵 provenance。
+
 ### 状态与模型
 
 ```bash
@@ -106,11 +135,17 @@ curl http://127.0.0.1:8000/status \
 curl -X POST http://127.0.0.1:8000/switch_model \
   -H "Content-Type: application/json" \
   -d '{"provider":"deepseek","model_id":"deepseek-chat"}'
+
+# 切换某个精灵；provider 传空串表示恢复继承主线
+curl -X POST http://127.0.0.1:8000/switch_model \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"anthropic","model_id":"claude-sonnet-4-6","sprite_id":"spr_atlas"}'
 ```
 
 `/switch_model` 立即写入新的主线 Provider/模型，并中断正在执行的主线调用：被打断的回合会用新模型重试，
 跟随主线的摘要调用也会改在新模型上重试；独立配置的摘要与视觉调用不受影响。因此旧 Provider 卡住的请求
-不会继续拖住 Agent。重复提交同一个目标也算一次显式切换，可作为解卡手段。
+不会继续拖住 Agent。重复提交同一个目标也算一次显式切换，可作为解卡手段。带 `sprite_id` 时只切换该精灵，
+支持裸 `spr_...` 或 `sprite:spr_...`，`provider: ""` 让它重新继承主线。
 
 管理员配置了通信令牌时，未认证的 `/status` 返回 `status`、`is_running`、`is_sleeping`、
 `setup_mode`、`communication_token_configured` 和 `authenticated`；不包含 Provider、模型
@@ -132,7 +167,9 @@ curl -X POST http://127.0.0.1:8000/switch_model \
   Authorization 的 fetch 流消费该接口。
 
 出站事件包含正文，并可能包含结构化 `extra`，例如 Bubble 接管状态。接管状态由
-`extra.bubble` 承载，本地化提示文字不是稳定接口。
+`extra.bubble` 承载，本地化提示文字不是稳定接口。精灵接手通知仍由 `extra.sprite`
+（`{ id, name, role, kind: "handoff", phase }`）承载；精灵直聊回复不带署名前缀，其
+`conversation_id` 为 `sprite:<id>`，说话者身份由顶层 `actor` / `actor_name` 给出。
 
 ## 错误与重试
 
@@ -181,7 +218,7 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites` | 直接创建精灵 |
 | `POST /api/admin/bubbles/:bubble_id/promote` | 从管理端把指定泡泡升格为精灵 |
 | `GET /api/admin/sprites/:sprite_id` | 单个精灵的完整详情 |
-| `PATCH /api/admin/sprites/:sprite_id` | 修改名字、名字寓意、职责、`system_prompt_overlay`、`prompt_template`（`prompt_template` 传空串回到默认布局） |
+| `PATCH /api/admin/sprites/:sprite_id` | 修改名字、名字寓意、职责、`system_prompt_overlay`、`prompt_template`（传空串回到默认布局），以及 `provider` / `model` / `thinking_effort`（空串或 `null` 表示继承主线） |
 | `GET /api/admin/sprites/:sprite_id/system-prompt` | 精灵的提示词模板、渲染结果与分段预览（含 `variables`、`mandatory_variables`、`custom`；归档态同样返回 `section_previews` 与 `rendered`） |
 | `PUT /api/admin/sprites/:sprite_id/system-prompt` | 以 `{ "template": "..." }` 替换提示词模板，空串为默认布局 |
 | `GET /api/admin/sprites/:sprite_id/identity` | 名字、职责、`system_prompt_overlay` 及兼容身份字段 |
@@ -191,8 +228,8 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
 | `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |
-| `GET /api/admin/sprites/:sprite_id/messages` | 查询本机直聊历史 |
-| `POST /api/admin/sprites/:sprite_id/messages` | 发送本机直聊消息 |
+| `GET /api/admin/sprites/:sprite_id/messages` | 查询本机 `admin:direct` 直聊历史（为兼容旧调用保留） |
+| `POST /api/admin/sprites/:sprite_id/messages` | 发送本机 `admin:direct` 直聊消息（为兼容旧调用保留） |
 | `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
 
 列表项和创建、修改、归档、唤醒、授权响应使用同一 `sprite` 结构：
@@ -283,5 +320,18 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 
 `GET /api/admin/channel-traffic` 新增可选筛选参数 `?actor=`（支持 `main`、`sprite`、`sprite:<id>`、
 `bubble`、`bubble:<id>`），每条记录增加可选字段 `actor` 与 `actor_name`，标明出站发送方或入站接收方。
+
+#### 精灵模型接口
+
+管理端「模型设置」页在 `?sprite=<id>` 下读取和修改精灵模型；不传 `sprite` 时行为与主线模型接口完全一致。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/admin/model?sprite=<id>` | 返回 `subject: "sprite:<id>"`、`sprite: { id, name, status }`、`active: { provider, model }`、`configured: { provider, model, thinking_effort }`、`inherits_model`、`inherits_thinking_effort`、`thinking_effort`、`host_active`、`host_thinking_effort` 与 `providers` |
+| `POST /api/admin/model/switch?sprite=<id>` | body 为 `{ provider, model_id }`；`provider: ""` 恢复继承主线，返回更新后的视图与 `active_changed` |
+| `PATCH /api/admin/model?sprite=<id>` | body 为 `{ thinking_effort }`；空串或 `null` 表示继承主线，返回更新后的视图 |
+
+这两类精灵模型变更分别写入管理员审计 `sprite.model.switch` 与 `sprite.model.update`；未知精灵返回
+`404`，未注册 Provider 返回 `400`。相同字段也可通过 `PATCH /api/admin/sprites/:sprite_id` 提交。
 
 [← 返回项目首页](../../README.md)

@@ -2,22 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  CHAT_OPTIMISTIC_WINDOW_MS,
   SPRITE_BUBBLE_STATUS_LABEL,
   SPRITE_ERROR_TEXT,
   SPRITE_LOG_TYPE_LABEL,
-  SPRITE_MESSAGE_ROLE_LABEL,
   SPRITE_PROMPT_VARIABLE_DESCRIPTIONS,
-  SPRITE_TABS,
   SPRITE_TASK_STATUS_LABEL,
-  mergeDirectChatMessages,
-  normalizeDirectChatMessages,
   sortSprites,
   spriteActiveCount,
   spriteApiPath,
-  spriteChatCanSend,
-  spriteChatCursor,
-  spriteChatThinking,
   spriteIsPromotable,
   spriteMatchesQuery,
   spriteMessageText,
@@ -113,59 +105,13 @@ test('offers promotion only for ordinary non-terminal bubbles', () => {
   assert.equal(spriteIsPromotable({ status: 'done', mode: 'explore' }), false);
 });
 
-test('deduplicates and chronologically merges direct-chat pages', () => {
-  const older = {
-    id: 'dmsg_1',
-    role: 'caretaker',
-    participant_id: 'admin:direct',
-    content: 'hello',
-    timestamp: '2026-01-01T00:00:00.000Z',
-    conversation_id: null,
-    attachments: [],
-  };
-  const newer = {
-    ...older,
-    id: 'dmsg_2',
-    role: 'sprite',
-    participant_id: 'sprite:spr_atlas',
-    content: 'hi',
-    timestamp: '2026-01-01T00:00:05.000Z',
-  };
-  assert.deepEqual(mergeDirectChatMessages([newer], [older]), [older, newer]);
-  assert.deepEqual(mergeDirectChatMessages([older], [older, newer]), [older, newer]);
-  assert.deepEqual(mergeDirectChatMessages([], []), []);
-});
-
-test('normalizes and rejects malformed direct-chat payloads', () => {
-  const normalized = normalizeDirectChatMessages([
-    {
-      id: 'dmsg_1',
-      role: 'caretaker',
-      participant_id: 'admin:direct',
-      content: 'hello',
-      timestamp: '2026-01-01T00:00:00.000Z',
-      conversation_id: null,
-      attachments: [],
-    },
-    { id: 'bad', role: 'system', content: 'ignore me' },
-    { id: 'bad2', role: 'sprite' },
-    null,
-  ]);
-  assert.equal(normalized.length, 1);
-  assert.equal(normalized[0].content, 'hello');
-  assert.deepEqual(normalizeDirectChatMessages(undefined), []);
-});
-
-test('encodes sprite ids and refuses archived chat sends', () => {
+test('encodes sprite ids for the admin API', () => {
   assert.equal(spriteApiPath('spr_atlas'), '/api/admin/sprites/spr_atlas');
   assert.equal(
     spriteApiPath('spr_atlas', '/messages?limit=5'),
     '/api/admin/sprites/spr_atlas/messages?limit=5',
   );
   assert.match(spriteApiPath('spr a/b'), /spr%20a%2Fb/);
-  assert.equal(spriteChatCanSend('active'), true);
-  assert.equal(spriteChatCanSend('sleeping'), true);
-  assert.equal(spriteChatCanSend('archived'), false);
 });
 
 test('validates external participants without accepting host control addresses', () => {
@@ -213,38 +159,9 @@ test('searches a sprite by its name, meaning, or role', () => {
   assert.equal(spriteMatchesQuery(item, 'nothing'), false);
 });
 
-test('shows a sprite thinking while it is in a turn or has not answered yet', () => {
-  const caretaker = {
-    id: 'dmsg_1',
-    role: 'caretaker',
-    participant_id: 'admin:direct',
-    content: 'hello',
-    timestamp: '2026-01-01T00:00:00.000Z',
-    conversation_id: null,
-    attachments: [],
-  };
-  const reply = { ...caretaker, id: 'dmsg_2', role: 'sprite', participant_id: 'sprite:spr_atlas', content: 'hi' };
-  const justAfter = Date.parse('2026-01-01T00:00:10.000Z');
-  // The runtime is the authority while a turn runs.
-  assert.equal(spriteChatThinking([reply], true, justAfter), true);
-  assert.equal(spriteChatThinking([], true, justAfter), true);
-  // A caretaker turn not yet answered reads as thinking for a while, then gives up.
-  assert.equal(spriteChatThinking([reply, caretaker], false, justAfter), true);
-  assert.equal(spriteChatThinking([reply, caretaker], false, justAfter + CHAT_OPTIMISTIC_WINDOW_MS), false);
-  assert.equal(spriteChatThinking([caretaker, reply], false, justAfter), false);
-  assert.equal(spriteChatThinking([], false, justAfter), false);
-  // The cursor for the next poll is the newest message held.
-  assert.equal(spriteChatCursor([caretaker, reply]), 'dmsg_2');
-  assert.equal(spriteChatCursor([]), null);
-});
-
-test('names every sprite tab and the status of every task, bubble, role, and log', () => {
-  assert.deepEqual([...SPRITE_TABS], ['chat', 'overview']);
+test('names every status of a task, bubble, and log', () => {
   for (const status of ['pending', 'in_progress', 'completed', 'cancelled']) {
     assert.ok(SPRITE_TASK_STATUS_LABEL[status], `task status ${status}`);
-  }
-  for (const role of ['system', 'user', 'assistant', 'tool']) {
-    assert.ok(SPRITE_MESSAGE_ROLE_LABEL[role], `message role ${role}`);
   }
   for (const status of ['running', 'waiting', 'done', 'error', 'cancelled', 'timeout', 'interrupted', 'promoted']) {
     assert.ok(SPRITE_BUBBLE_STATUS_LABEL[status], `bubble status ${status}`);

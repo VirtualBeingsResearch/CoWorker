@@ -65,16 +65,6 @@ export type SpriteListItem = {
   runtime: SpriteRuntimeSummary;
 };
 
-export type SpriteDirectChatMessage = {
-  id: string;
-  role: 'caretaker' | 'sprite';
-  participant_id: string;
-  content: string;
-  timestamp: string;
-  conversation_id: string | null;
-  attachments: Array<{ filename: string; media_type: string; saved_path: string }>;
-};
-
 export type SpriteTask = {
   id: string;
   description: string;
@@ -146,55 +136,10 @@ export function spriteIsPromotable(bubble: Record<string, unknown>): boolean {
   return status !== 'cancelled' && status !== 'promoted';
 }
 
-/** Merge a fresh page into existing history without duplicating ids or reordering. */
-export function mergeDirectChatMessages(
-  current: readonly SpriteDirectChatMessage[],
-  incoming: readonly SpriteDirectChatMessage[],
-): SpriteDirectChatMessage[] {
-  const byId = new Map<string, SpriteDirectChatMessage>();
-  for (const message of [...current, ...incoming]) {
-    if (!message || typeof message.id !== 'string' || !message.id) continue;
-    byId.set(message.id, message);
-  }
-  return [...byId.values()].sort((a, b) => {
-    const byTime = String(a.timestamp).localeCompare(String(b.timestamp));
-    return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
-  });
-}
-
-/** Defensive parser for the `/sprites/:id/messages` response. */
-export function normalizeDirectChatMessages(value: unknown): SpriteDirectChatMessage[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap(item => {
-    if (!item || typeof item !== 'object') return [];
-    const record = item as Record<string, unknown>;
-    if (record.role !== 'caretaker' && record.role !== 'sprite') return [];
-    if (typeof record.content !== 'string' || typeof record.id !== 'string') return [];
-    return [{
-      id: record.id,
-      role: record.role,
-      participant_id: typeof record.participant_id === 'string' ? record.participant_id : '',
-      content: record.content,
-      timestamp: typeof record.timestamp === 'string' ? record.timestamp : '',
-      conversation_id: typeof record.conversation_id === 'string' ? record.conversation_id : null,
-      attachments: Array.isArray(record.attachments)
-        ? record.attachments.filter((attachment): attachment is SpriteDirectChatMessage['attachments'][number] => (
-            Boolean(attachment) && typeof attachment === 'object'
-          ))
-        : [],
-    }];
-  });
-}
-
 /** Encode a sprite id once before composing an admin API path. */
 export function spriteApiPath(spriteId: string, suffix = ''): string {
   const base = `/api/admin/sprites/${encodeURIComponent(spriteId.trim())}`;
   return suffix ? `${base}/${suffix.replace(/^\/+/, '')}` : base;
-}
-
-/** Archived sprites may be read but cannot receive new direct messages. */
-export function spriteChatCanSend(status: SpriteStatus): boolean {
-  return status !== 'archived';
 }
 
 /** Validate an external allow-list entry; host control addresses are never valid. */
@@ -233,9 +178,6 @@ export function spriteMessageText(content: unknown): string {
   }
 }
 
-export const SPRITE_TABS = ['chat', 'overview'] as const;
-export type SpriteTab = (typeof SPRITE_TABS)[number];
-export const SPRITE_DEFAULT_TAB: SpriteTab = 'chat';
 export const SPRITE_ID_PATTERN = /^spr_[A-Za-z0-9_-]{1,80}$/;
 
 export const SPRITE_TASK_STATUS_LABEL: Record<string, string> = {
@@ -243,9 +185,6 @@ export const SPRITE_TASK_STATUS_LABEL: Record<string, string> = {
 };
 export const SPRITE_BUBBLE_STATUS_LABEL: Record<string, string> = {
   running: '运行中', waiting: '等待输入', done: '完成', error: '失败', cancelled: '已取消', timeout: '超时', interrupted: '已中断', promoted: '已升格',
-};
-export const SPRITE_MESSAGE_ROLE_LABEL: Record<string, string> = {
-  system: '系统', user: '消息', assistant: '精灵', tool: '工具结果',
 };
 export const SPRITE_LOG_TYPE_LABEL: Record<string, string> = {
   message_in: '收到消息', message_tick: '自主轮次', thinking_start: '开始思考', llm_response: '模型回复',
@@ -304,21 +243,6 @@ export const SPRITE_ERROR_TEXT: Record<string, string> = {
 };
 
 /** Whether the sprite is still to answer the newest direct message, or is in a turn right now. */
-export function spriteChatThinking(messages: readonly SpriteDirectChatMessage[], runtimeThinking: boolean, now = Date.now()): boolean {
-  if (runtimeThinking) return true;
-  const last = messages[messages.length - 1];
-  // A caretaker turn the sprite has not answered yet reads as thinking, but
-  // only for a while: a turn left unanswered before a restart must not spin forever.
-  if (!last || last.role !== 'caretaker') return false;
-  const sentAt = Date.parse(last.timestamp);
-  return Number.isFinite(sentAt) && now - sentAt < CHAT_OPTIMISTIC_WINDOW_MS;
-}
-
-/** A caretaker turn counts as unanswered for this long before the indicator gives up. */
-export const CHAT_OPTIMISTIC_WINDOW_MS = 2 * 60 * 1000;
-/** How often the console asks for newer direct-chat turns while the chat is in view. */
-export const CHAT_POLL_MS = 2000;
-
 const STATUS_ORDER: Record<SpriteStatus, number> = { active: 0, sleeping: 1, archived: 2 };
 
 /** Active first, then sleeping, then archived; the most recently changed within each group. */
@@ -335,10 +259,4 @@ export function spriteMatchesQuery(item: SpriteListItem, query: string): boolean
   if (!needle) return true;
   return [item.manifest.name, item.manifest.name_meaning, item.manifest.role]
     .some(value => String(value || '').toLocaleLowerCase().includes(needle));
-}
-
-/** The newest message of a page, to ask the server only for what follows it. */
-export function spriteChatCursor(messages: readonly SpriteDirectChatMessage[]): string | null {
-  const last = messages[messages.length - 1];
-  return last ? last.id : null;
 }

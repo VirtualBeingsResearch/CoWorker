@@ -1,3 +1,11 @@
+export type ChatSpriteSummary = {
+  id: string;
+  name: string;
+  role: string;
+  status: 'active' | 'sleeping';
+  thinking: boolean;
+};
+
 export type ProfileInfo = {
   name?: string | null;
   is_initialized?: boolean;

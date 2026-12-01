@@ -258,6 +258,14 @@ request input with a tiny output budget and switches back automatically once the
 `LLM__FALLBACK_RECOVERY_SECONDS` sets the probe cadence, and `switch_model` still switches back
 immediately.
 
+The **Subject** switcher at the top of **Model settings** is the same one used by Identity, Runtime,
+and Memory Center (URL parameter `subject`). With the main line selected, the page shows the
+orchestration above; with a sprite selected, it edits only that sprite's primary model and thinking
+effort, either explicitly (provider/model) or by choosing **Follow the main line** to inherit again.
+Summaries, vision, the memory LLM, and the fallback chain always follow the main line. The main line
+may also pass `sprite_id` to `switch_model` (bare `spr_...` or `sprite:spr_...`) to switch a sprite
+directly; `provider: ""` restores inheritance.
+
 The first real call may incur cost or expose an incompatible model or gateway.
 The common practice is to confirm the Provider's data boundary, tool-calling
 support, and cost before changing it.
@@ -353,17 +361,23 @@ personality, task details, and release notes keeps the standard text editor.
 
 ### Sprites
 
-The Sprites page reuses the address book's directory-and-detail workbench to
-focus on persistent sprite management, direct chat, and authorization:
+The Sprites page reuses the address book's directory-and-detail workbench as a
+management, observability, and authorization workbench; conversations live in Web Chat:
 
 - **Directory on the left**: a search box, the list of sprites (status dot, name, responsibility), and the create button. The form asks for a name and a responsibility—the main line and the caretaker name a sprite as seriously as a real living being, with a name that is unique, is not the host's, and is not an address. **More settings** provide structured selectors and comboboxes for the overlay, provider, model, claimed palaces, working directory, and external communication allow-list;
-- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Identity and prompt** and archive/wake;
-- **Chat**: talk to any non-archived sprite through `admin:direct`; a message wakes a sleeping sprite, and the history stays in the sprite's directory. Uses left/right message bubbles, a pulsing thinking indicator, and an auto-growing composer; pulls new turns every 2 seconds (`GET /api/admin/sprites/:id/messages?after=`). Enter sends, Shift+Enter adds a line;
-- **Overview and authorization**: quick-jump cards open the sprite's **Identity and prompt**, **Runtime** (tasks, alarms, logs), and **Memory Center** (short-term/long-term memory and bubbles). Below sit profile facts, external communication authorization (backed by a combobox over Contacts and recent traffic, with a two-step revoke; host control addresses are always rejected), and **Handed-over conversations** (where handing over also suggests contacts and fills in known conversation IDs, and conversations can be returned to the main line).
+- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Chat with it** (`/?chat=sprite:<id>`, opening that sprite's one-to-one Web Chat), **Identity and prompt**, and archive/wake for non-archived sprites;
+- **Overview and authorization**: quick-jump cards open the sprite's **Identity and prompt**, **Runtime** (tasks, alarms, logs), **Memory Center** (short-term/long-term memory and bubbles), and **Model settings**. Below sit profile facts, external communication authorization (backed by a combobox over Contacts and recent traffic, with a two-step revoke; host control addresses are always rejected), and **Handed-over conversations** (where handing over also suggests contacts and fills in known conversation IDs, and conversations can be returned to the main line).
 
-The selected sprite and tab live in the URL (`sprite`, `sprite_tab`), and
-switching sprites keeps the tab. Sprite API errors are worded in the console's
-language from their stable `code`, whatever language the server runs in.
+Web Chat opens from the floating launcher or the `/?chat=sprite:<id>` deep link. Full-page mode
+lists the main line and every non-archived sprite on the left, with active/sleeping status and
+per-conversation unread counts; each object's history is kept separately in this browser's
+`localStorage`. If a selected sprite is archived or disappears, the thread explains why and lets you
+switch back to the main line. The `GET/POST /api/admin/sprites/:id/messages` endpoints remain for
+API compatibility, but the console no longer embeds a chat panel.
+
+The selected sprite lives in the URL (`sprite`), and switching sprites keeps the detail. Sprite API
+errors are worded in the console's language from their stable `code`, whatever language the server
+runs in.
 
 See [Bubbles and Sprites Runtime Model](../architecture/bubbles-and-sprites.en.md) for full details.
 
