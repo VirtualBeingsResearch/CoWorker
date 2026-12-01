@@ -635,6 +635,7 @@ export function createApp(options: ServerAppOptions): Hono {
       direction: 'inbound',
       channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
       participant_id: message.sender_id,
+      conversation_id: message.conversation_id ?? null,
       status: 'received',
       source: inboundChannel,
       ...(deliverable ? {} : { reason: 'empty' }),

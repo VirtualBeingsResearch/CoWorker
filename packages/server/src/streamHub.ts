@@ -537,6 +537,7 @@ export class StreamHub {
       direction: 'inbound',
       channel: policyChannel,
       participant_id: participantId,
+      conversation_id: frame.conversation_id ?? null,
       status: 'received',
       source: 'websocket',
     })

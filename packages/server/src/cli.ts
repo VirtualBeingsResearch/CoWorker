@@ -31,6 +31,7 @@ import {
   BrowserSessionStore,
   BubbleHandoffMatcher,
   BubbleManager,
+  bubbleParticipantId,
   CodeJobRunner,
   CommunicationTokenRegistry,
   createAlarmTools,
@@ -1108,6 +1109,13 @@ export async function createRuntimeFromConfig(
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
+    recordTraffic: (entry) =>
+      trafficStore.record({
+        ...entry,
+        ...(entry.actor === 'main' && !entry.actor_name && identity.name
+          ? { actor_name: identity.name }
+          : {}),
+      }),
   })
 
   const browserSessions = new BrowserSessionStore({
@@ -1253,6 +1261,7 @@ export async function createRuntimeFromConfig(
       },
       setProgressHandler: async (participantId: string, text: string | null) =>
         (await channels.progress?.setHandler(participantId, text)) ?? false,
+      recordTraffic: (entry) => trafficStore.record(entry),
     },
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
@@ -1309,6 +1318,27 @@ export async function createRuntimeFromConfig(
     interactionLogRotationBytes: rotationBytes,
   })
   spriteManager = spriteHost
+  trafficStore.setDefaultOutboundActor(() => ({
+    actor: 'main',
+    ...(identity.name ? { actor_name: identity.name } : {}),
+  }))
+  trafficStore.setInboundActorResolver(({ participant_id, conversation_id }) => {
+    const spriteOwner = spriteHost.findConversationOwner(participant_id, conversation_id)
+    if (spriteOwner) {
+      return {
+        actor: spriteParticipantId(spriteOwner.id),
+        actor_name: spriteOwner.name,
+      }
+    }
+    const bubbleOwner = bubbles.store.findActiveForMessage(participant_id, conversation_id)
+    if (bubbleOwner) {
+      return { actor: bubbleParticipantId(bubbleOwner.id) }
+    }
+    return {
+      actor: 'main',
+      ...(identity.name ? { actor_name: identity.name } : {}),
+    }
+  })
   const restoredSprites = spriteHost.loadAll()
   if (restoredSprites.length > 0) {
     log.info(`Sprites restored: ${restoredSprites.map((sprite) => sprite.id).join(', ')}`)

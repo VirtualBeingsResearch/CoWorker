@@ -218,6 +218,9 @@ export interface SpriteHandle {
   readonly runtime: AgentRuntime
   readonly memory: ScopedMemoryEngine
   readonly bubbles: BubbleManager
+  readonly tasks: TaskStore
+  readonly alarms: AlarmStore
+  readonly subconscious: SubconsciousScheduler | null
 }
 
 /** What the main line or a caretaker may change on an existing sprite. */
@@ -309,6 +312,9 @@ function handleFor(entry: SpriteEntry): SpriteHandle {
     runtime: entry.runtime,
     memory: entry.memory,
     bubbles: entry.bubbles,
+    tasks: entry.tasks,
+    alarms: entry.alarms,
+    subconscious: entry.subconscious,
   }
 }
 
@@ -711,6 +717,59 @@ export class SpriteManager {
   }
 
   /**
+   * Builds the sprite's prompt sections and rendered preview even when the
+   * sprite is archived and has no live runtime, so the template editor can
+   * preview drafts without waking it first.
+   */
+  previewPrompt(spriteId: string): {
+    content: string
+    sections: ReturnType<SpriteSystemPromptBuilder['sectionPreviews']>
+    activeTemplate: string
+  } | null {
+    const id = assertValidSpriteId(spriteId)
+    const entry = this.entries.get(id)
+    if (entry) {
+      return {
+        content: entry.promptBuilder.build(),
+        sections: entry.promptBuilder.sectionPreviews(),
+        activeTemplate: entry.promptBuilder.activeTemplate,
+      }
+    }
+    const manifest = this.getManifest(id)
+    if (!manifest) return null
+    const workspacePath = resolveSpriteWorkspace(manifest.workspace_path, this.workspaceRoot)
+    const identity = new Identity(spriteIdentityDir(this.dataDir, id))
+    identity.load()
+    const builder = this.createPromptBuilder(manifest, identity, workspacePath)
+    return {
+      content: builder.build(),
+      sections: builder.sectionPreviews(),
+      activeTemplate: builder.activeTemplate,
+    }
+  }
+
+  private createPromptBuilder(
+    manifest: SpriteManifest,
+    identity: Identity,
+    workspacePath: string,
+  ): SpriteSystemPromptBuilder {
+    return new SpriteSystemPromptBuilder({
+      manifest,
+      hostName: this.options.hostName,
+      identity,
+      identityDirectory: spriteIdentityDir(this.dataDir, manifest.id),
+      thinkingPath: spriteThinkingPath(this.dataDir, manifest.id),
+      workspacePath,
+      skills: this.options.skills,
+      palaces: this.options.palaces,
+      channelInstructions: this.options.channelInstructions?.() ?? [],
+      locale: this.options.locale,
+      gitCommit: this.options.gitCommit,
+      build: this.options.build,
+    })
+  }
+
+  /**
    * The active sprite that a message to this participant (in this
    * conversation) belongs to, or `null`. The transfer checks keep any
    * conversation with at most one owner, so the first match is the only one.
@@ -990,6 +1049,15 @@ export class SpriteManager {
       conversation_id: options.conversationId ?? null,
       source: 'admin_direct',
     })
+    this.options.messaging?.recordTraffic?.({
+      direction: 'inbound',
+      channel: 'admin_direct',
+      participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
+      status: 'received',
+      source: 'admin_direct',
+      actor: spriteParticipantId(id),
+      actor_name: stored.name,
+    })
     return message
   }
 
@@ -1195,20 +1263,7 @@ export class SpriteManager {
       readableOwners: [SHARED_MEMORY_OWNER],
       sharedTags: this.palaceSharedTags(manifest),
     })
-    const promptBuilder = new SpriteSystemPromptBuilder({
-      manifest,
-      hostName: this.options.hostName,
-      identity,
-      identityDirectory: spriteIdentityDir(this.dataDir, id),
-      thinkingPath: spriteThinkingPath(this.dataDir, id),
-      workspacePath,
-      skills: this.options.skills,
-      palaces: this.options.palaces,
-      channelInstructions: this.options.channelInstructions?.() ?? [],
-      locale: this.options.locale,
-      gitCommit: this.options.gitCommit,
-      build: this.options.build,
-    })
+    const promptBuilder = this.createPromptBuilder(manifest, identity, workspacePath)
     const registry = new ToolRegistry(
       Object.fromEntries(
         [...SPRITE_FORBIDDEN_TOOLS].map((name) => [name, tr('sprite.tool_forbidden', { name })]),

@@ -148,6 +148,17 @@ export interface SpriteExternalDispatcher {
   listConnections?(): ConnectionSummary[]
 }
 
+export interface SpriteTrafficRecord {
+  direction: 'inbound' | 'outbound'
+  channel: string
+  participant_id: string
+  status: 'received' | 'sent' | 'denied' | 'failed'
+  source: string
+  reason?: string
+  actor?: string
+  actor_name?: string
+}
+
 /** Host-side dependencies shared by the main-line and per-sprite adapters. */
 export interface SpriteMessagingHost {
   /** The main line's inbox, which receives `source='sprite'` messages. */
@@ -160,6 +171,8 @@ export interface SpriteMessagingHost {
    * when a conversation is handed to a sprite while the person is waiting.
    */
   setProgressHandler?(participantId: string, text: string | null): Promise<boolean>
+  /** Optional metadata-only traffic recorder for in-process and direct-chat deliveries. */
+  recordTraffic?(entry: SpriteTrafficRecord): void
 }
 
 /**
@@ -490,6 +503,8 @@ export function createMainCommunicateAdapter(options: {
   getSpriteManifests?: () => SpriteManifest[]
   /** The main line's bubble store; resolved per send so it may be created later. */
   getBubbles?: () => BubbleStore | null
+  /** Optional metadata-only traffic recorder for in-process deliveries. */
+  recordTraffic?: (entry: SpriteTrafficRecord) => void
 }): CommunicateDispatcher {
   return {
     async send(request) {
@@ -503,7 +518,16 @@ export function createMainCommunicateAdapter(options: {
             }),
           )
         }
-        return deliverMainToSprite(registry, spriteId, request)
+        const reply = deliverMainToSprite(registry, spriteId, request)
+        options.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'internal',
+          participant_id: spriteParticipantId(spriteId),
+          status: 'sent',
+          source: 'main',
+          actor: MAIN_PARTICIPANT_ID,
+        })
+        return reply
       }
       const bubbleId = parseBubbleParticipantId(request.participant_id)
       if (bubbleId) {
@@ -513,7 +537,16 @@ export function createMainCommunicateAdapter(options: {
             tr('bubble.messaging.no_bubble_store', { target: bubbleParticipantId(bubbleId) }),
           )
         }
-        return deliverMainToBubble(store, bubbleId, request)
+        const reply = deliverMainToBubble(store, bubbleId, request)
+        options.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'internal',
+          participant_id: bubbleParticipantId(bubbleId),
+          status: 'sent',
+          source: 'main',
+          actor: MAIN_PARTICIPANT_ID,
+        })
+        return reply
       }
       return options.fallback.send(request)
     },
@@ -568,14 +601,49 @@ export function createSpriteCommunicateAdapter(options: {
         throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
       }
       if (participant === ADMIN_DIRECT_PARTICIPANT_ID) {
-        return deliverSpriteToAdminDirect(options.spriteId, options.dataDir, request)
+        const reply = deliverSpriteToAdminDirect(options.spriteId, options.dataDir, request)
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'admin_direct',
+          participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return reply
       }
       if (participant === MAIN_PARTICIPANT_ID) {
-        return deliverSpriteToMain(options.spriteId, options.host, request)
+        const reply = deliverSpriteToMain(options.spriteId, options.host, request)
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'internal',
+          participant_id: MAIN_PARTICIPANT_ID,
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return reply
       }
       const targetSpriteId = parseSpriteParticipantId(participant)
       if (targetSpriteId) {
-        return deliverSpriteToPeer(options.registry, options.spriteId, targetSpriteId, request)
+        const reply = deliverSpriteToPeer(
+          options.registry,
+          options.spriteId,
+          targetSpriteId,
+          request,
+        )
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'internal',
+          participant_id: spriteParticipantId(targetSpriteId),
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return reply
       }
       return deliverSpriteToExternal(manifest, options.host, request)
     },

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ChannelAccessPolicy, ChannelRegistry, ChannelTrafficStore } from '@coworker/channels'
 import { BubbleManager, SpriteManager, spriteDirectChatPath } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
@@ -642,5 +643,238 @@ describe('admin sprite API', () => {
     // Taking back what was never handed over changes nothing and succeeds.
     const again = await post('/api/admin/sprites/spr_reef/release', bob)
     expect(again.status).toBe(200)
+  })
+
+  it('serves Runtime and MemoryCenter routes per sprite, and keeps archived sprites read-only', async () => {
+    const { harness, sprites, request, get, post } = await boot()
+    const created = await post('/api/admin/sprites', {
+      sprite_id: 'spr_atlas',
+      name: 'Atlas',
+      role: 'Maps everything',
+      system_prompt_overlay: 'Be concise.',
+    })
+    expect(created.status).toBe(201)
+
+    // Tasks & alarms isolate cleanly from the main line.
+    const spriteTask = await post('/api/admin/tasks?sprite=spr_atlas', {
+      description: 'Survey the north ridge',
+      details: 'Log coordinates',
+    })
+    expect(spriteTask.status).toBe(200)
+    const createdTask = (await spriteTask.json()) as { id: string }
+    const patchedTask = await request(
+      'PATCH',
+      `/api/admin/tasks/${createdTask.id}?sprite=spr_atlas`,
+      {
+        status: 'completed',
+      },
+    )
+    expect(patchedTask.status).toBe(200)
+    expect(
+      ((await (await get('/api/admin/tasks?sprite=spr_atlas')).json()) as { tasks: unknown[] })
+        .tasks,
+    ).toHaveLength(1)
+    expect(
+      ((await (await get('/api/admin/tasks')).json()) as { tasks: unknown[] }).tasks,
+    ).toHaveLength(0)
+
+    const alarmAt = new Date(Date.now() + 3_600_000).toISOString()
+    const spriteAlarm = await post('/api/admin/alarms?sprite=spr_atlas', {
+      trigger_at: alarmAt,
+      message: 'Check compass',
+    })
+    expect(spriteAlarm.status).toBe(200)
+    expect(
+      ((await (await get('/api/admin/alarms?sprite=spr_atlas')).json()) as { alarms: unknown[] })
+        .alarms,
+    ).toHaveLength(1)
+    expect(
+      ((await (await get('/api/admin/alarms')).json()) as { alarms: unknown[] }).alarms,
+    ).toHaveLength(0)
+
+    // Short-term memory & pinned context.
+    const handle = sprites.get('spr_atlas')!
+    handle.runtime.shortTerm.append({
+      role: 'user',
+      content: '[来自主线][main]的消息:\nChart the pass.',
+      source: 'main',
+    })
+    const pinned = await post('/api/admin/memory/pinned?sprite=spr_atlas', {
+      label: 'Compass',
+      content: 'North is up',
+    })
+    expect(pinned.status).toBe(201)
+    const st = (await (await get('/api/admin/memory/short-term?sprite=spr_atlas')).json()) as {
+      messages: Array<{ source: string | null }>
+      pinned_items: Array<{ label: string }>
+      archived: boolean
+    }
+    expect(st.archived).toBe(false)
+    expect(st.messages.some((m) => m.source === 'main')).toBe(true)
+    expect(st.pinned_items.some((p) => p.label === 'Compass')).toBe(true)
+
+    // Long-term memory is scoped to the sprite owner.
+    await harness.memory.write('Main line secret', { tags: ['host'] })
+    await handle.memory.write('Atlas terrain note', { tags: ['ridge'] })
+    const spriteMemories = (await (await get('/api/admin/memories?sprite=spr_atlas')).json()) as {
+      memories: Array<{ id: string; content: string }>
+    }
+    expect(spriteMemories.memories.map((m) => m.content)).toEqual(['Atlas terrain note'])
+    const mainMemories = (await (await get('/api/admin/memories')).json()) as {
+      memories: Array<{ id: string; content: string }>
+    }
+    expect(mainMemories.memories.map((m) => m.content)).toEqual(['Main line secret'])
+    // Updating a main-line memory through the sprite scope is rejected.
+    const crossEdit = await request(
+      'PATCH',
+      `/api/admin/memories/${mainMemories.memories[0]!.id}?sprite=spr_atlas`,
+      { content: 'tampered' },
+    )
+    expect(crossEdit.status).toBe(404)
+
+    // Interaction logs & detail via /interactions?sprite=...
+    const logFile = spriteLogFile(harness, 'spr_atlas')
+    mkdirSync(path.dirname(logFile), { recursive: true })
+    writeFileSync(
+      logFile,
+      `${JSON.stringify({ seq: 0, ts: new Date().toISOString(), type: 'message_in', participant_id: 'main', content: 'hi', source: 'main' })}\n`,
+      'utf8',
+    )
+    const logs = (await (await get('/api/admin/interactions?sprite=spr_atlas')).json()) as {
+      events: Array<{ seq: number; type: string }>
+    }
+    expect(logs.events).toHaveLength(1)
+    expect((await get('/api/admin/interactions/0?sprite=spr_atlas')).status).toBe(200)
+
+    // Identity updates system_prompt_overlay directly.
+    const overlayUpdate = await request('PUT', '/api/admin/sprites/spr_atlas/identity', {
+      name: 'Atlas',
+      role: 'Maps everything',
+      system_prompt_overlay: 'Prefer topographic sketches.',
+    })
+    expect(overlayUpdate.status).toBe(200)
+    expect(
+      ((await overlayUpdate.json()) as { system_prompt_overlay: string }).system_prompt_overlay,
+    ).toBe('Prefer topographic sketches.')
+
+    // Archiving keeps reads available (including prompt section_previews) and blocks runtime writes.
+    expect((await post('/api/admin/sprites/spr_atlas/archive')).status).toBe(200)
+    expect(
+      (
+        (await (await get('/api/admin/tasks?sprite=spr_atlas')).json()) as {
+          tasks: unknown[]
+          archived: boolean
+        }
+      ).archived,
+    ).toBe(true)
+    const archivedWrite = await post('/api/admin/tasks?sprite=spr_atlas', { description: 'nope' })
+    expect(archivedWrite.status).toBe(409)
+    expect(await archivedWrite.json()).toMatchObject({ code: 'api.admin.sprite_archived' })
+
+    const archivedPrompt = (await (
+      await get('/api/admin/sprites/spr_atlas/system-prompt')
+    ).json()) as {
+      rendered: string
+      content: string
+      section_previews: Array<{ name: string }>
+    }
+    expect(archivedPrompt.content).toBe('')
+    expect(archivedPrompt.rendered).toContain('Prefer topographic sketches.')
+    expect(archivedPrompt.section_previews.length).toBeGreaterThan(0)
+  })
+
+  it('records partner-side actor and actor_name in channel traffic and filters by actor', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    cleanups.push(() => harness.close())
+    const trafficStore = new ChannelTrafficStore(
+      path.join(harness.config.dataDir, 'logs', 'channel_traffic.jsonl'),
+    )
+    trafficStore.setDefaultOutboundActor(() => ({ actor: 'main', actor_name: 'Aster' }))
+    trafficStore.setInboundActorResolver(({ participant_id }) =>
+      participant_id === 'wecom:user:bob'
+        ? { actor: 'sprite:spr_reef', actor_name: 'Reef' }
+        : { actor: 'main', actor_name: 'Aster' },
+    )
+    const registry = new ChannelRegistry(new ChannelAccessPolicy({}), trafficStore)
+    registry.register({
+      name: 'wecom',
+      participantPrefix: 'wecom:',
+      start: async () => {},
+      stop: async () => {},
+      send: async () => 'ok',
+      status: () => ({ name: 'wecom', running: true, connected: true }),
+    })
+
+    // Main outbound, sprite outbound, bubble outbound, and routed inbound.
+    await registry.dispatch({ participant_id: 'wecom:user:alice', message: 'hello from main' })
+    await registry.dispatch({
+      participant_id: 'wecom:user:bob',
+      message: 'hello from sprite',
+      extra: { sprite: { id: 'spr_reef', name: 'Reef' } },
+    })
+    await registry.dispatch({
+      participant_id: 'wecom:user:alice',
+      message: 'hello from bubble',
+      extra: { bubble: { id: 'bbl_01' } },
+    })
+    trafficStore.record({
+      direction: 'inbound',
+      channel: 'wecom',
+      participant_id: 'wecom:user:bob',
+      status: 'received',
+      source: 'wecom',
+    })
+    trafficStore.record({
+      direction: 'inbound',
+      channel: 'wecom',
+      participant_id: 'wecom:user:alice',
+      status: 'received',
+      source: 'wecom',
+    })
+    trafficStore.record({
+      direction: 'inbound',
+      channel: 'wecom',
+      participant_id: 'wecom:user:bob',
+      status: 'received',
+      source: 'wecom',
+      reason: 'empty',
+    })
+
+    const app = mountApp(harness, { trafficStore })
+    const allResp = await app.request('/api/admin/channel-traffic', { headers: ADMIN })
+    expect(allResp.status).toBe(200)
+    const allEntries = (
+      (await allResp.json()) as {
+        entries: Array<{
+          direction: string
+          participant_id: string
+          actor?: string
+          actor_name?: string
+          reason: string
+        }>
+      }
+    ).entries
+    expect(allEntries).toHaveLength(6)
+    expect(allEntries.find((e) => e.reason === 'empty')?.actor).toBeUndefined()
+    expect(
+      allEntries.find(
+        (e) => e.direction === 'inbound' && e.participant_id === 'wecom:user:bob' && !e.reason,
+      ),
+    ).toMatchObject({ actor: 'sprite:spr_reef', actor_name: 'Reef' })
+    expect(allEntries.find((e) => e.direction === 'outbound' && e.actor === 'main')).toMatchObject({
+      actor_name: 'Aster',
+    })
+
+    const spriteOnly = await app.request('/api/admin/channel-traffic?actor=sprite:spr_reef', {
+      headers: ADMIN,
+    })
+    expect(((await spriteOnly.json()) as { entries: unknown[] }).entries).toHaveLength(2)
+
+    const bubbleOnly = await app.request('/api/admin/channel-traffic?actor=bubble', {
+      headers: ADMIN,
+    })
+    expect(((await bubbleOnly.json()) as { entries: Array<{ actor?: string }> }).entries).toEqual([
+      expect.objectContaining({ actor: 'bubble:bbl_01' }),
+    ])
   })
 })

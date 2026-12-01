@@ -17,6 +17,20 @@ const log = getLogger('channels.traffic')
 export type TrafficDirection = 'inbound' | 'outbound'
 export type TrafficStatus = 'received' | 'sent' | 'denied' | 'failed' | 'duplicate'
 
+export interface ChannelTrafficActor {
+  /** Standardized partner-side identity: `main`, `sprite:<id>`, or `bubble:<id>`. */
+  actor: string
+  /** Optional human-readable label (e.g. main-line or sprite display name). */
+  actor_name?: string
+}
+
+export type ChannelTrafficInboundResolver = (input: {
+  participant_id: string
+  conversation_id?: string | null
+  channel: string
+  source: string
+}) => ChannelTrafficActor | null
+
 export interface ChannelTrafficEntry {
   ts: string
   direction: TrafficDirection
@@ -25,12 +39,17 @@ export interface ChannelTrafficEntry {
   status: TrafficStatus
   source: string
   reason: string
+  /** Partner-side sender (outbound) or recipient (inbound): `main`, `sprite:<id>`, `bubble:<id>`. */
+  actor?: string
+  /** Human-readable name for `actor` at the time of delivery. */
+  actor_name?: string
 }
 
 export interface ChannelTrafficFilter {
   direction?: TrafficDirection | null
   status?: TrafficStatus | null
   channel?: string
+  actor?: string
 }
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024
@@ -78,6 +97,8 @@ export class ChannelTrafficStore {
   private readonly backups: number
   private readonly memoryLimit: number
   private readonly memory: ChannelTrafficEntry[] = []
+  private inboundActorResolver: ChannelTrafficInboundResolver | null = null
+  private defaultOutboundActor: (() => ChannelTrafficActor | null) | null = null
 
   constructor(
     filePath?: string | null,
@@ -89,6 +110,16 @@ export class ChannelTrafficStore {
     this.memoryLimit = Math.max(1, options.memoryLimit ?? DEFAULT_MEMORY_LIMIT)
   }
 
+  /** Sets a read-only resolver that names which partner runtime receives an inbound message. */
+  setInboundActorResolver(resolver: ChannelTrafficInboundResolver | null): void {
+    this.inboundActorResolver = resolver
+  }
+
+  /** Sets the default partner-side sender when an outbound record does not name a sprite/bubble. */
+  setDefaultOutboundActor(resolver: (() => ChannelTrafficActor | null) | null): void {
+    this.defaultOutboundActor = resolver
+  }
+
   record(input: {
     direction: TrafficDirection
     channel: string
@@ -96,15 +127,62 @@ export class ChannelTrafficStore {
     status: TrafficStatus
     source?: string
     reason?: string
+    actor?: string
+    actor_name?: string
+    conversation_id?: string | null
   }): ChannelTrafficEntry {
+    const channel = String(input.channel ?? '').slice(0, 80)
+    const participantId = String(input.participant_id ?? '').slice(0, 400)
+    const source = String(input.source ?? '').slice(0, 80)
+    const reason = String(input.reason ?? '').slice(0, 80)
+
+    let actor = typeof input.actor === 'string' ? input.actor.trim().slice(0, 120) : ''
+    let actorName =
+      typeof input.actor_name === 'string' ? input.actor_name.trim().slice(0, 120) : ''
+    if (!actor) {
+      if (
+        input.direction === 'inbound' &&
+        input.status === 'received' &&
+        reason !== 'empty' &&
+        this.inboundActorResolver
+      ) {
+        try {
+          const resolved = this.inboundActorResolver({
+            participant_id: participantId,
+            conversation_id: input.conversation_id ?? null,
+            channel,
+            source,
+          })
+          if (resolved?.actor) {
+            actor = resolved.actor.trim().slice(0, 120)
+            actorName = resolved.actor_name?.trim().slice(0, 120) ?? ''
+          }
+        } catch {
+          // Traffic metadata must never break message delivery.
+        }
+      } else if (input.direction === 'outbound' && this.defaultOutboundActor) {
+        try {
+          const resolved = this.defaultOutboundActor()
+          if (resolved?.actor) {
+            actor = resolved.actor.trim().slice(0, 120)
+            actorName = resolved.actor_name?.trim().slice(0, 120) ?? ''
+          }
+        } catch {
+          // Traffic metadata must never break message delivery.
+        }
+      }
+    }
+
     const entry: ChannelTrafficEntry = {
       ts: new Date().toISOString(),
       direction: input.direction,
-      channel: String(input.channel ?? '').slice(0, 80),
-      participant_id: String(input.participant_id ?? '').slice(0, 400),
+      channel,
+      participant_id: participantId,
       status: input.status,
-      source: String(input.source ?? '').slice(0, 80),
-      reason: String(input.reason ?? '').slice(0, 80),
+      source,
+      reason,
+      ...(actor ? { actor } : {}),
+      ...(actor && actorName ? { actor_name: actorName } : {}),
     }
 
     this.memory.push(entry)
@@ -127,11 +205,22 @@ export class ChannelTrafficStore {
     const bounded = Math.max(0, Math.min(1000, Math.trunc(limit)))
     if (bounded === 0) return []
     const normalizedChannel = filter.channel?.trim() ?? ''
+    const normalizedActor = filter.actor?.trim() ?? ''
 
     const matches = (entry: ChannelTrafficEntry): boolean => {
       if (filter.direction && entry.direction !== filter.direction) return false
       if (filter.status && entry.status !== filter.status) return false
       if (normalizedChannel && entry.channel !== normalizedChannel) return false
+      if (normalizedActor) {
+        const entryActor = entry.actor ?? ''
+        if (normalizedActor === 'sprite') {
+          if (!entryActor.startsWith('sprite:')) return false
+        } else if (normalizedActor === 'bubble') {
+          if (!entryActor.startsWith('bubble:')) return false
+        } else if (entryActor !== normalizedActor) {
+          return false
+        }
+      }
       return true
     }
 
@@ -159,6 +248,14 @@ export class ChannelTrafficStore {
           try {
             const parsed = JSON.parse(line) as Partial<ChannelTrafficEntry>
             if (!parsed || typeof parsed !== 'object') continue
+            const actor =
+              typeof parsed.actor === 'string' && parsed.actor.trim()
+                ? parsed.actor.trim()
+                : undefined
+            const actorName =
+              typeof parsed.actor_name === 'string' && parsed.actor_name.trim()
+                ? parsed.actor_name.trim()
+                : undefined
             const entry: ChannelTrafficEntry = {
               ts: String(parsed.ts ?? ''),
               direction: parsed.direction === 'outbound' ? 'outbound' : 'inbound',
@@ -167,6 +264,8 @@ export class ChannelTrafficStore {
               status: (parsed.status ?? 'received') as TrafficStatus,
               source: String(parsed.source ?? ''),
               reason: String(parsed.reason ?? ''),
+              ...(actor ? { actor } : {}),
+              ...(actor && actorName ? { actor_name: actorName } : {}),
             }
             if (!matches(entry)) continue
             out.push(entry)

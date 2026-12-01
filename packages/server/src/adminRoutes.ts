@@ -16,6 +16,7 @@ import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { AGENT_USER_ID } from '@coworker/contracts'
+import { spriteMemoryOwner } from '@coworker/memory'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -417,7 +418,11 @@ function serverTimezone(): string {
   }
 }
 
-function sanitizeAdminMessageContent(content: unknown, messageIndex?: number): unknown {
+function sanitizeAdminMessageContent(
+  content: unknown,
+  messageIndex?: number,
+  spriteId?: string,
+): unknown {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return String(content ?? '')
   const safe: unknown[] = []
@@ -459,8 +464,9 @@ function sanitizeAdminMessageContent(content: unknown, messageIndex?: number): u
         srcRec['data'].length > 0 &&
         ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType)
       ) {
+        const query = spriteId ? `?sprite=${encodeURIComponent(spriteId)}` : ''
         item['preview_url'] =
-          `/api/admin/memory/short-term/messages/${messageIndex}/content/${blockIndex}`
+          `/api/admin/memory/short-term/messages/${messageIndex}/content/${blockIndex}${query}`
       }
     }
     safe.push(item)
@@ -494,9 +500,12 @@ function findBootstrapManagedPath(
   return null
 }
 
-function formatShortTermMessages(runtime: {
-  shortTerm: ShortTermMemory
-}): Array<Record<string, unknown>> {
+function formatShortTermMessages(
+  runtime: {
+    shortTerm: ShortTermMemory
+  },
+  spriteId?: string,
+): Array<Record<string, unknown>> {
   const all = runtime.shortTerm.all()
   const toolResults = new Map<string, { index: number; content: unknown }>()
   const pairedIds = new Set<string>()
@@ -544,7 +553,7 @@ function formatShortTermMessages(runtime: {
       }
       const toolRes = callId ? toolResults.get(callId) : undefined
       if (toolRes) {
-        item['result'] = sanitizeAdminMessageContent(toolRes.content, toolRes.index)
+        item['result'] = sanitizeAdminMessageContent(toolRes.content, toolRes.index, spriteId)
       }
       return item
     })
@@ -552,7 +561,7 @@ function formatShortTermMessages(runtime: {
     out.push({
       index,
       role: msg.role,
-      content: sanitizeAdminMessageContent(msg.content, index),
+      content: sanitizeAdminMessageContent(msg.content, index, spriteId),
       timestamp: msg.timestamp ?? new Date().toISOString(),
       tool_calls: formattedCalls,
       recalled_memory_ids: msg.recalled_memory_ids ?? [],
@@ -1291,6 +1300,146 @@ export function createAdminRouter(options: {
     code,
     params,
   })
+
+  type AdminSubject =
+    | {
+        kind: 'main'
+        spriteId: null
+        manifest: null
+        archived: false
+        runtime: AgentRuntime
+        memoryOwner: string
+        tasks: TaskStore | null
+        alarms: AlarmStore
+        bubbles: BubbleManager
+        subconscious: SubconsciousScheduler | null
+        logsDir: string
+        interactionLogStore: InteractionLogStore
+      }
+    | {
+        kind: 'sprite'
+        spriteId: string
+        manifest: SpriteManifest
+        archived: boolean
+        runtime: AgentRuntime | null
+        memoryOwner: string
+        tasks: TaskStore | null
+        alarms: AlarmStore | null
+        bubbles: BubbleManager | null
+        subconscious: SubconsciousScheduler | null
+        logsDir: string
+        interactionLogStore: InteractionLogStore
+      }
+
+  /**
+   * Resolves the subject of a Runtime or MemoryCenter route from `?sprite=`.
+   * Without the query param it returns the main line; with one it returns the
+   * sprite's stores (live when loaded, or disk-backed read-only when archived).
+   */
+  const resolveAdminSubject = (
+    rawSprite: string | undefined,
+  ):
+    | { ok: true; subject: AdminSubject }
+    | { ok: false; status: ContentfulStatusCode; body: Record<string, unknown> } => {
+    const trimmed = typeof rawSprite === 'string' ? rawSprite.trim() : ''
+    if (!trimmed) {
+      return {
+        ok: true,
+        subject: {
+          kind: 'main',
+          spriteId: null,
+          manifest: null,
+          archived: false,
+          runtime,
+          memoryOwner: AGENT_USER_ID,
+          tasks: runtime.tasks ?? null,
+          alarms,
+          bubbles,
+          subconscious: subconscious ?? null,
+          logsDir,
+          interactionLogStore,
+        },
+      }
+    }
+    if (!sprites) {
+      return { ok: false, status: 503, body: spriteFail('api.admin.sprite_manager_unavailable') }
+    }
+    const id = spriteIdParam(trimmed)
+    if (!id) {
+      return { ok: false, status: 400, body: spriteFail('api.admin.sprite_invalid_id') }
+    }
+    const manifest = sprites.getManifest(id)
+    if (!manifest) {
+      return { ok: false, status: 404, body: spriteFail('api.admin.sprite_missing') }
+    }
+    const handle = sprites.get(id)
+    const dir = spriteLogsDir(config.dataDir, id)
+    return {
+      ok: true,
+      subject: {
+        kind: 'sprite',
+        spriteId: id,
+        manifest,
+        archived: manifest.status === 'archived' || !handle,
+        runtime: handle?.runtime ?? null,
+        memoryOwner: spriteMemoryOwner(id),
+        tasks: handle?.tasks ?? null,
+        alarms: handle?.alarms ?? null,
+        bubbles: handle?.bubbles ?? null,
+        subconscious: handle?.subconscious ?? null,
+        logsDir: dir,
+        interactionLogStore: new InteractionLogStore(dir),
+      },
+    }
+  }
+
+  /** Runs a callback against the subject's short-term memory, closing any temporary archived handle. */
+  const withSubjectShortTerm = <T>(
+    subject: AdminSubject,
+    fn: (shortTerm: ShortTermMemory | null) => T,
+  ): T => {
+    if (subject.runtime) return fn(subject.runtime.shortTerm)
+    if (subject.kind !== 'sprite') return fn(null)
+    const snapshotPath = spriteShortTermSnapshotPath(config.dataDir, subject.spriteId)
+    if (!existsSync(snapshotPath)) return fn(null)
+    let loaded: ShortTermMemory | null = null
+    try {
+      loaded = new ShortTermMemory(snapshotPath)
+      return fn(loaded)
+    } catch {
+      return fn(null)
+    } finally {
+      loaded?.close()
+    }
+  }
+
+  const readSubjectTasks = (subject: AdminSubject) => {
+    if (subject.tasks) return subject.tasks.list()
+    if (subject.kind !== 'sprite') return []
+    let store: TaskStore | null = null
+    try {
+      store = new TaskStore(spriteTasksPath(config.dataDir, subject.spriteId))
+      return store.list()
+    } catch {
+      return []
+    } finally {
+      store?.close()
+    }
+  }
+
+  const readSubjectAlarms = (subject: AdminSubject) => {
+    if (subject.alarms) return subject.alarms.list(false)
+    if (subject.kind !== 'sprite') return []
+    let store: AlarmStore | null = null
+    try {
+      store = new AlarmStore(spriteAlarmsPath(config.dataDir, subject.spriteId))
+      return store.list(false)
+    } catch {
+      return []
+    } finally {
+      store?.close()
+    }
+  }
 
   const app = new Hono()
 
@@ -2182,17 +2331,29 @@ export function createAdminRouter(options: {
   })
 
   app.get('/memories', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const q = c.req.query('q')?.trim() ?? ''
     const category = c.req.query('category')?.trim() || undefined
     const rawLimit = Number(c.req.query('limit') ?? (q ? '20' : '100'))
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
     const items = q
-      ? await runtime.memory.search({ query: q, category, top_k: limit, threshold: 0.05 })
-      : await runtime.memory.list(AGENT_USER_ID, limit)
+      ? await runtime.memory.search({
+          query: q,
+          category,
+          top_k: limit,
+          threshold: 0.05,
+          ...(subject.kind === 'sprite' ? { user_id: subject.memoryOwner } : {}),
+        })
+      : await runtime.memory.list(subject.memoryOwner, limit)
     return c.json({ memories: items, items, total: items.length })
   })
 
   app.patch('/memories/:id', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const id = c.req.param('id')
     const body = (await c.req.json().catch(() => null)) as {
       content?: string
@@ -2201,6 +2362,12 @@ export function createAdminRouter(options: {
     const content = typeof body?.content === 'string' ? body.content.trim() : ''
     if (!content) {
       return c.json({ detail: 'Memory content is required' }, 422)
+    }
+    if (subject.kind === 'sprite') {
+      const existing = await runtime.memory.get(id)
+      if (!existing || existing.user_id !== subject.memoryOwner) {
+        return c.json({ detail: 'Memory not found' }, 404)
+      }
     }
     const tags = Array.isArray(body?.tags)
       ? [...new Set(body.tags.map((t) => String(t).trim()).filter(Boolean))]
@@ -2214,7 +2381,16 @@ export function createAdminRouter(options: {
   })
 
   app.delete('/memories/:id', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const id = c.req.param('id')
+    if (subject.kind === 'sprite') {
+      const existing = await runtime.memory.get(id)
+      if (!existing || existing.user_id !== subject.memoryOwner) {
+        return c.json({ detail: 'Not Found' }, 404)
+      }
+    }
     const ok = await runtime.memory.delete(id)
     if (ok) {
       audit(c, 'memory.delete', id)
@@ -2224,6 +2400,12 @@ export function createAdminRouter(options: {
   })
 
   app.post('/memory/pinned', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.runtime) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const body = (await c.req.json().catch(() => null)) as {
       label?: string
       content?: string
@@ -2234,14 +2416,20 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'label and content are required' }, 422)
     }
     const pinId = `admin-${randomBytes(6).toString('hex')}`
-    runtime.shortTerm.pin(pinId, label, content, { systemManaged: false })
+    subject.runtime.shortTerm.pin(pinId, label, content, { systemManaged: false })
     audit(c, 'memory.pin', pinId)
     return c.json({ pinned: true, pin_id: pinId }, 201)
   })
 
   app.delete('/memory/pinned/:pin_id', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.runtime) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const pinId = c.req.param('pin_id')
-    if (!runtime.shortTerm.unpin(pinId)) {
+    if (!subject.runtime.shortTerm.unpin(pinId)) {
       return c.json({ detail: 'Pinned context not found' }, 404)
     }
     audit(c, 'memory.unpin', pinId)
@@ -2249,114 +2437,147 @@ export function createAdminRouter(options: {
   })
 
   app.post('/memory/compress', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.runtime) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const body = (await c.req.json().catch(() => null)) as { confirm_name?: unknown } | null
     const errDetail = checkConfirmName(body?.confirm_name)
     if (errDetail) return c.json({ detail: errDetail }, 400)
+    const targetRuntime = subject.runtime
     const startedAt = Date.now()
-    const compressed = await runtime.shortTerm.compressMessages(runtime.brain, {
+    const compressed = await targetRuntime.shortTerm.compressMessages(targetRuntime.brain, {
       keepTailCount: 0,
       trigger: 'admin',
     })
     if (compressed > 0) {
       const durationMs = Date.now() - startedAt
-      runtime.interactionLog?.logMemoryCompression({
+      targetRuntime.interactionLog?.logMemoryCompression({
         trigger: 'admin',
         mode: 'full',
-        storage: runtime.shortTerm.treeEnabled ? 'tree' : 'legacy',
+        storage: targetRuntime.shortTerm.treeEnabled ? 'tree' : 'legacy',
         messages_compressed: compressed,
         duration_ms: durationMs,
       })
-      runtime.usageStats?.recordCompression({
+      targetRuntime.usageStats?.recordCompression({
         trigger: 'admin',
         messagesCompressed: compressed,
         durationMs,
       })
     }
-    audit(c, 'memory.compress', 'short_term', 'ok', `compressed=${compressed}`)
+    audit(c, 'memory.compress', subject.spriteId ?? 'short_term', 'ok', `compressed=${compressed}`)
     return c.json({ messages_compressed: compressed, memories_saved: 0 })
   })
 
   app.post('/memory/backfill', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.runtime) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    const targetRuntime = subject.runtime
     const rawMax = Number(c.req.query('max_leaves') ?? config.memory.treeBackfillMaxLeaves ?? 64)
     const maxLeaves = Number.isFinite(rawMax) ? Math.max(1, Math.min(512, Math.trunc(rawMax))) : 64
-    if (runtime.shortTerm.backfillProgress.running) {
+    if (targetRuntime.shortTerm.backfillProgress.running) {
       return c.json({ detail: tr('api.admin.backfill_running') }, 409)
     }
-    runtime.shortTerm.backfillProgress = { running: true, done: 0, total: 0 }
-    void runtime.shortTerm
+    targetRuntime.shortTerm.backfillProgress = { running: true, done: 0, total: 0 }
+    void targetRuntime.shortTerm
       .backfillTreeOnline(
-        runtime.brain,
-        interactionLogStore,
+        targetRuntime.brain,
+        subject.interactionLogStore,
         maxLeaves,
         config.memory.treeBackfillConcurrency,
       )
       .catch((err) => {
         log.error('Memory backfill failed:', err)
-        runtime.shortTerm.backfillProgress.running = false
+        targetRuntime.shortTerm.backfillProgress.running = false
       })
-    audit(c, 'memory.backfill', 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)
+    audit(c, 'memory.backfill', subject.spriteId ?? 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)
     return c.json({ started: true }, 202)
   })
 
   app.get('/memory/short-term', (c) => {
-    const rawMsgs = runtime.shortTerm.all()
-    const formattedMsgs = formatShortTermMessages(runtime)
-    const capacity = runtime.shortTerm.maxTokens
-    const primaryTokens = rawMsgs.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
-    const treeNodes = runtime.shortTerm.listTreeNodes()
-    const pinnedItems = runtime.shortTerm.listPinned()
-    const treeTokens = treeNodes.reduce((sum, n) => sum + n.token_estimate, 0)
-    const estimatedTokens = primaryTokens + treeTokens
-    let latestInputTokens = 0
-    let latestMeasuredAt: string | null = null
-    for (let i = rawMsgs.length - 1; i >= 0; i -= 1) {
-      const m = rawMsgs[i]
-      const inp = m?.usage?.['input_tokens'] ?? 0
-      if (inp > 0) {
-        latestInputTokens = inp
-        latestMeasuredAt = m?.timestamp ?? null
-        break
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    return withSubjectShortTerm(subject, (shortTerm) => {
+      const rawMsgs = shortTerm?.all() ?? []
+      const formattedMsgs = shortTerm
+        ? formatShortTermMessages({ shortTerm }, subject.spriteId ?? undefined)
+        : []
+      const capacity = shortTerm?.maxTokens ?? config.memory.shortTermMaxTokens
+      const primaryTokens = rawMsgs.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
+      const treeNodes = shortTerm?.listTreeNodes() ?? []
+      const pinnedItems = shortTerm?.listPinned() ?? []
+      const treeTokens = treeNodes.reduce((sum, n) => sum + n.token_estimate, 0)
+      const estimatedTokens = primaryTokens + treeTokens
+      let latestInputTokens = 0
+      let latestMeasuredAt: string | null = null
+      for (let i = rawMsgs.length - 1; i >= 0; i -= 1) {
+        const m = rawMsgs[i]
+        const inp = m?.usage?.['input_tokens'] ?? 0
+        if (inp > 0) {
+          latestInputTokens = inp
+          latestMeasuredAt = m?.timestamp ?? null
+          break
+        }
       }
-    }
-    const tokens = latestInputTokens > 0 ? latestInputTokens : estimatedTokens
-    return c.json({
-      token_watermark: {
-        tokens,
-        capacity,
-        ratio: capacity > 0 ? tokens / capacity : 0,
-        source: latestInputTokens > 0 ? 'provider' : 'estimated',
-        measured_at: latestMeasuredAt,
-        provider: runtime.state.current_provider,
-        model: runtime.state.current_model,
-        estimated_short_term_tokens: estimatedTokens,
-      },
-      stats: {
-        message_count: rawMsgs.length,
-        tree_node_count: treeNodes.length,
-        tree_tokens: treeTokens,
-        pinned_count: pinnedItems.length,
-        thread_count: 0,
-        tree_enabled: runtime.shortTerm.treeEnabled,
-        compressing: runtime.shortTerm.compressionInProgress,
-      },
-      messages: formattedMsgs,
-      tree: { nodes: treeNodes },
-      pinned_items: pinnedItems,
-      context_budget: runtime.shortTerm.contextBudget,
-      backfill: { ...runtime.shortTerm.backfillProgress },
-      active_model: {
-        provider: runtime.state.current_provider,
-        model: runtime.state.current_model,
-      },
+      const tokens = latestInputTokens > 0 ? latestInputTokens : estimatedTokens
+      const provider = subject.runtime?.state.current_provider ?? subject.manifest?.provider ?? ''
+      const model = subject.runtime?.state.current_model ?? subject.manifest?.model ?? ''
+      return c.json({
+        token_watermark: {
+          tokens,
+          capacity,
+          ratio: capacity > 0 ? tokens / capacity : 0,
+          source: latestInputTokens > 0 ? 'provider' : 'estimated',
+          measured_at: latestMeasuredAt,
+          provider,
+          model,
+          estimated_short_term_tokens: estimatedTokens,
+        },
+        stats: {
+          message_count: rawMsgs.length,
+          tree_node_count: treeNodes.length,
+          tree_tokens: treeTokens,
+          pinned_count: pinnedItems.length,
+          thread_count: 0,
+          tree_enabled: shortTerm?.treeEnabled ?? config.memory.treeEnabled,
+          compressing: shortTerm?.compressionInProgress ?? false,
+        },
+        messages: formattedMsgs,
+        tree: { nodes: treeNodes },
+        pinned_items: pinnedItems,
+        context_budget: shortTerm?.contextBudget ?? null,
+        backfill: shortTerm
+          ? { ...shortTerm.backfillProgress }
+          : { running: false, done: 0, total: 0 },
+        active_model: { provider, model },
+        archived: subject.archived,
+      })
     })
   })
 
   app.get('/memory/short-term/messages', (c) => {
-    const msgs = formatShortTermMessages(runtime)
-    return c.json({ messages: msgs, total: msgs.length })
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    return withSubjectShortTerm(subject, (shortTerm) => {
+      const msgs = shortTerm
+        ? formatShortTermMessages({ shortTerm }, subject.spriteId ?? undefined)
+        : []
+      return c.json({ messages: msgs, total: msgs.length })
+    })
   })
 
   app.get('/memory/short-term/messages/:message_index/content/:block_index', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const missing = tr('api.admin.image_preview_missing')
     const rawMsgIdx = c.req.param('message_index')
     const rawBlockIdx = c.req.param('block_index')
@@ -2365,57 +2586,70 @@ export function createAdminRouter(options: {
     }
     const msgIdx = Number.parseInt(rawMsgIdx, 10)
     const blockIdx = Number.parseInt(rawBlockIdx, 10)
-    const msgs = runtime.shortTerm.all()
-    if (msgIdx < 0 || msgIdx >= msgs.length) {
-      return c.json({ detail: missing }, 404)
-    }
-    const content = msgs[msgIdx]?.content
-    if (!Array.isArray(content) || blockIdx < 0 || blockIdx >= content.length) {
-      return c.json({ detail: missing }, 404)
-    }
-    const block = content[blockIdx]
-    if (!block || typeof block !== 'object' || Array.isArray(block)) {
-      return c.json({ detail: missing }, 404)
-    }
-    const rec = block as Record<string, unknown>
-    if (rec['type'] !== 'image') {
-      return c.json({ detail: missing }, 404)
-    }
-    const source = rec['source']
-    if (!source || typeof source !== 'object' || Array.isArray(source)) {
-      return c.json({ detail: missing }, 404)
-    }
-    const srcRec = source as Record<string, unknown>
-    const mediaType = String(srcRec['media_type'] ?? '')
-    const encoded = srcRec['data']
-    if (
-      srcRec['type'] !== 'base64' ||
-      !ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType) ||
-      typeof encoded !== 'string' ||
-      !encoded.trim() ||
-      !/^[A-Za-z0-9+/=\s]+$/.test(encoded)
-    ) {
-      return c.json({ detail: missing }, 404)
-    }
-    const bytes = Buffer.from(encoded, 'base64')
-    if (bytes.byteLength === 0) {
-      return c.json({ detail: missing }, 404)
-    }
-    return new Response(new Uint8Array(bytes), {
-      status: 200,
-      headers: {
-        'content-type': mediaType,
-        'cache-control': 'private, no-store',
-        'x-content-type-options': 'nosniff',
-      },
+    return withSubjectShortTerm(subject, (shortTerm) => {
+      const msgs = shortTerm?.all() ?? []
+      if (msgIdx < 0 || msgIdx >= msgs.length) {
+        return c.json({ detail: missing }, 404)
+      }
+      const content = msgs[msgIdx]?.content
+      if (!Array.isArray(content) || blockIdx < 0 || blockIdx >= content.length) {
+        return c.json({ detail: missing }, 404)
+      }
+      const block = content[blockIdx]
+      if (!block || typeof block !== 'object' || Array.isArray(block)) {
+        return c.json({ detail: missing }, 404)
+      }
+      const rec = block as Record<string, unknown>
+      if (rec['type'] !== 'image') {
+        return c.json({ detail: missing }, 404)
+      }
+      const source = rec['source']
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        return c.json({ detail: missing }, 404)
+      }
+      const srcRec = source as Record<string, unknown>
+      const mediaType = String(srcRec['media_type'] ?? '')
+      const encoded = srcRec['data']
+      if (
+        srcRec['type'] !== 'base64' ||
+        !ADMIN_PREVIEW_IMAGE_TYPES.has(mediaType) ||
+        typeof encoded !== 'string' ||
+        !encoded.trim() ||
+        !/^[A-Za-z0-9+/=\s]+$/.test(encoded)
+      ) {
+        return c.json({ detail: missing }, 404)
+      }
+      const bytes = Buffer.from(encoded, 'base64')
+      if (bytes.byteLength === 0) {
+        return c.json({ detail: missing }, 404)
+      }
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          'content-type': mediaType,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      })
     })
   })
 
   app.get('/alarms', (c) => {
-    return c.json({ alarms: alarms.list(false) })
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    return c.json({
+      alarms: readSubjectAlarms(resolved.subject),
+      archived: resolved.subject.archived,
+    })
   })
 
   app.post('/alarms', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.alarms) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const body = (await c.req.json().catch(() => null)) as {
       trigger_at?: string
       fire_at?: string
@@ -2435,14 +2669,20 @@ export function createAdminRouter(options: {
       typeof body?.repeat_seconds === 'number' && Number.isFinite(body.repeat_seconds)
         ? Math.trunc(body.repeat_seconds)
         : null
-    const record = alarms.set(fireAt, message, repeatSeconds)
+    const record = subject.alarms.set(fireAt, message, repeatSeconds)
     audit(c, 'alarm.create', record.id)
     return c.json({ id: record.id, alarm: record })
   })
 
   app.delete('/alarms/:id', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.alarms) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const id = c.req.param('id')
-    const ok = alarms.cancel(id)
+    const ok = subject.alarms.cancel(id)
     if (ok) {
       audit(c, 'alarm.delete', id)
       return c.json({ deleted: true, cancelled: true })
@@ -2450,30 +2690,49 @@ export function createAdminRouter(options: {
     return c.json({ detail: 'Not Found' }, 404)
   })
 
-  app.get('/tasks', (c) => c.json({ tasks: runtime.tasks?.list() ?? [] }))
+  app.get('/tasks', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    return c.json({
+      tasks: readSubjectTasks(resolved.subject),
+      archived: resolved.subject.archived,
+    })
+  })
 
   app.post('/tasks', async (c) => {
-    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (subject.kind === 'sprite' && !subject.tasks) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    if (!subject.tasks) return c.json({ detail: 'Task store not configured' }, 503)
     const body = (await c.req.json().catch(() => null)) as {
       description?: string
       details?: string
     } | null
     const desc = typeof body?.description === 'string' ? body.description.trim() : ''
     if (!desc) return c.json({ detail: 'description is required' }, 422)
-    const task = runtime.tasks.create(desc, typeof body?.details === 'string' ? body.details : '')
+    const task = subject.tasks.create(desc, typeof body?.details === 'string' ? body.details : '')
     audit(c, 'task.create', task.id)
     return c.json(task)
   })
 
   app.patch('/tasks/:task_id', async (c) => {
-    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (subject.kind === 'sprite' && !subject.tasks) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    if (!subject.tasks) return c.json({ detail: 'Task store not configured' }, 503)
     const taskId = c.req.param('task_id')
     const body = (await c.req.json().catch(() => null)) as {
       description?: string
       details?: string
       status?: 'pending' | 'in_progress' | 'completed' | 'cancelled'
     } | null
-    const updated = runtime.tasks.update(taskId, {
+    const updated = subject.tasks.update(taskId, {
       ...(typeof body?.description === 'string' ? { description: body.description } : {}),
       ...(typeof body?.details === 'string' ? { details: body.details } : {}),
       ...(body?.status ? { status: body.status } : {}),
@@ -2484,9 +2743,15 @@ export function createAdminRouter(options: {
   })
 
   app.delete('/tasks/:task_id', (c) => {
-    if (!runtime.tasks) return c.json({ detail: 'Task store not configured' }, 503)
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (subject.kind === 'sprite' && !subject.tasks) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    if (!subject.tasks) return c.json({ detail: 'Task store not configured' }, 503)
     const taskId = c.req.param('task_id')
-    if (!runtime.tasks.delete(taskId)) {
+    if (!subject.tasks.delete(taskId)) {
       return c.json({ detail: 'Task not found' }, 404)
     }
     audit(c, 'task.delete', taskId)
@@ -2494,6 +2759,9 @@ export function createAdminRouter(options: {
   })
 
   app.get('/bubbles', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const rawLimit = Number(c.req.query('limit') ?? '50')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 50
     const rawOffset = Number(c.req.query('offset') ?? '0')
@@ -2503,22 +2771,22 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Bubble record not found' }, 404)
     }
 
-    const normalLogDir = path.join(logsDir, 'bubbles')
-    const subconsciousLogDir = path.join(logsDir, 'subconscious', 'bubbles')
+    const normalLogDir = path.join(subject.logsDir, 'bubbles')
+    const subconsciousLogDir = path.join(subject.logsDir, 'subconscious', 'bubbles')
     const normalSummaries = completedBubbleSummaries(normalLogDir)
     const subconsciousSummaries = completedBubbleSummaries(subconsciousLogDir)
 
     const subconsciousIds = new Set<string>(subconsciousSummaries.map((s) => s.id))
-    for (const bid of Object.values(subconscious?.getActiveByMode() ?? {})) {
+    for (const bid of Object.values(subject.subconscious?.getActiveByMode() ?? {})) {
       if (bid) subconsciousIds.add(bid)
     }
 
     const byId = new Map<string, Record<string, unknown>>()
-    for (const b of bubbles.store.listAll()) {
+    for (const b of subject.bubbles?.store.listAll() ?? []) {
       if (subconsciousIds.has(b.id) || b.mode) continue
       byId.set(b.id, bubbleToDict(b))
     }
-    for (const b of bubbles.list()) {
+    for (const b of subject.bubbles?.list() ?? []) {
       if (subconsciousIds.has(b.id) || byId.has(b.id)) continue
       byId.set(b.id, {
         ...b,
@@ -2574,6 +2842,9 @@ export function createAdminRouter(options: {
    * comments keep intermediaries from closing an idle stream.
    */
   app.get('/bubbles/events', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const rawScope = (c.req.query('scope') ?? 'all').trim().toLowerCase()
     if (rawScope !== 'all' && rawScope !== 'bubbles' && rawScope !== 'subconscious') {
       return c.json({ detail: tr('api.admin.bubble_events_invalid_scope') }, 400)
@@ -2592,8 +2863,8 @@ export function createAdminRouter(options: {
       // The subconscious console addresses a record by its `<id>_<mode>` log id.
       return id === bubbleId || (mode ? `${id}_${mode}` === bubbleId : false)
     }
-    const snapshotBubbles = bubbles.store
-      .listActive()
+    const targetStore = subject.bubbles?.store ?? null
+    const snapshotBubbles = (targetStore?.listActive() ?? [])
       .filter((bubble) => bubble.status === 'running' || bubble.status === 'waiting')
       .filter((bubble) => scopeMatches(bubble.mode ? 'subconscious' : 'bubbles'))
       .map((bubble) => bubbleToDict(bubble))
@@ -2632,10 +2903,12 @@ export function createAdminRouter(options: {
           }
         }
 
-        unsubscribe = bubbles.store.subscribe((event) => {
-          if (!scopeMatches(event.scope) || !idMatches(event.bubble)) return
-          safeEnqueue(`event: bubble\ndata: ${JSON.stringify(event)}\n\n`)
-        })
+        if (targetStore) {
+          unsubscribe = targetStore.subscribe((event) => {
+            if (!scopeMatches(event.scope) || !idMatches(event.bubble)) return
+            safeEnqueue(`event: bubble\ndata: ${JSON.stringify(event)}\n\n`)
+          })
+        }
         c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
 
         safeEnqueue(`event: snapshot\ndata: ${JSON.stringify({ bubbles: snapshotBubbles })}\n\n`)
@@ -2661,15 +2934,18 @@ export function createAdminRouter(options: {
   })
 
   app.get('/bubbles/:bubble_id/history', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const bubbleId = c.req.param('bubble_id')
     if (!SAFE_BUBBLE_ID.test(bubbleId)) {
       return c.json({ detail: 'Bubble record not found' }, 404)
     }
-    const logPath = path.join(logsDir, 'bubbles', `${bubbleId}.jsonl`)
+    const logPath = path.join(subject.logsDir, 'bubbles', `${bubbleId}.jsonl`)
     if (existsSync(logPath)) {
       return c.json({ bubble_id: bubbleId, events: readBubbleLog(logPath) })
     }
-    const live = bubbles.store.get(bubbleId)
+    const live = subject.bubbles?.store.get(bubbleId)
     if (live) {
       return c.json({ bubble_id: bubbleId, events: [bubbleToSnapshotEvent(live)] })
     }
@@ -2677,16 +2953,22 @@ export function createAdminRouter(options: {
   })
 
   app.post('/bubbles/:bubble_id/cancel', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.bubbles) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
     const bubbleId = c.req.param('bubble_id')
     // Python `cancel_bubble`: 404 for an unknown record, 409 once it has finished.
-    const bubble = SAFE_BUBBLE_ID.test(bubbleId) ? bubbles.store.get(bubbleId) : undefined
+    const bubble = SAFE_BUBBLE_ID.test(bubbleId) ? subject.bubbles.store.get(bubbleId) : undefined
     if (!bubble) {
       return c.json({ detail: tr('api.admin.bubble_missing') }, 404)
     }
     if (bubble.isTerminal()) {
       return c.json({ detail: tr('api.admin.bubble_finished') }, 409)
     }
-    bubbles.cancel(bubbleId)
+    subject.bubbles.cancel(bubbleId)
     audit(c, 'bubble.cancel', bubbleId)
     return c.json(bubbleToDict(bubble))
   })
@@ -2694,6 +2976,11 @@ export function createAdminRouter(options: {
   app.post('/bubbles/:bubble_id/promote', async (c) => {
     if (!sprites) {
       return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+    }
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    if (!resolved.subject.bubbles) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
     }
     const bubbleId = c.req.param('bubble_id')
     if (!SAFE_BUBBLE_ID.test(bubbleId)) {
@@ -2710,7 +2997,7 @@ export function createAdminRouter(options: {
     try {
       const { bubble, handle } = await promoteBubbleToSprite({
         manager: sprites,
-        bubbles: bubbles.store,
+        bubbles: resolved.subject.bubbles.store,
         bubbleId,
         name: adminText(body['name']),
         nameMeaning: adminText(body['name_meaning']),
@@ -2854,21 +3141,22 @@ export function createAdminRouter(options: {
     if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
     const manifest = sprites.getManifest(id)
     if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
-    // An archived sprite has no runtime, so only its template can be shown.
-    const builder = sprites.get(id)?.runtime.systemPromptBuilder ?? null
-    const content = builder ? builder.build() : ''
-    const sections = builder ? builder.sectionPreviews() : []
+    const liveBuilder = sprites.get(id)?.runtime.systemPromptBuilder ?? null
+    const preview = sprites.previewPrompt(id)
+    const content = liveBuilder ? liveBuilder.build() : ''
+    const rendered = preview?.content ?? content
+    const sections = preview?.sections ?? []
     return c.json({
       template: manifest.prompt_template,
-      rendered: content,
+      rendered,
       sections,
       content,
       characters: content.length,
       lines: content ? content.split(/\r?\n/).length : 0,
       active_template:
-        builder instanceof SpriteSystemPromptBuilder
-          ? builder.activeTemplate
-          : DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
+        liveBuilder instanceof SpriteSystemPromptBuilder
+          ? liveBuilder.activeTemplate
+          : preview?.activeTemplate || DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
       desired_template: manifest.prompt_template || DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
       default_template: DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
       variables: [...SPRITE_SYSTEM_PROMPT_VARIABLES],
@@ -2913,6 +3201,7 @@ export function createAdminRouter(options: {
       name: manifest.name,
       name_meaning: manifest.name_meaning,
       role: manifest.role,
+      system_prompt_overlay: manifest.system_prompt_overlay,
       location: identity.currentLocation,
       current_location: identity.currentLocation,
       personality: identity.personality,
@@ -2932,7 +3221,7 @@ export function createAdminRouter(options: {
     return c.json(spriteIdentityView(manifest))
   })
 
-  /** Name, its meaning, role, and temperament; the prompt is rebuilt at once. */
+  /** Name, role, overlay, and legacy identity fields; the prompt is rebuilt at once. */
   app.put('/sprites/:sprite_id/identity', async (c) => {
     if (!sprites) {
       return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
@@ -2949,6 +3238,9 @@ export function createAdminRouter(options: {
         ...(has('name') ? { name: adminText(body['name']) } : {}),
         ...(has('name_meaning') ? { nameMeaning: adminText(body['name_meaning']) } : {}),
         ...(has('role') ? { role: adminText(body['role']) } : {}),
+        ...(has('system_prompt_overlay')
+          ? { systemPromptOverlay: String(body['system_prompt_overlay']) }
+          : {}),
       })
       const personality =
         [body['personality'], body['content'], body['persona']].find(
@@ -3205,6 +3497,9 @@ export function createAdminRouter(options: {
   })
 
   app.get('/subconscious', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const rawLimit = Number(c.req.query('limit') ?? '50')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 50
     const rawOffset = Number(c.req.query('offset') ?? '0')
@@ -3215,9 +3510,9 @@ export function createAdminRouter(options: {
     }
 
     const byLogId = new Map<string, Record<string, unknown>>()
-    for (const [mode, bid] of Object.entries(subconscious?.getActiveByMode() ?? {})) {
+    for (const [mode, bid] of Object.entries(subject.subconscious?.getActiveByMode() ?? {})) {
       if (!bid) continue
-      const bubble = bubbles.store.get(bid)
+      const bubble = subject.bubbles?.store.get(bid)
       if (!bubble) continue
       const logId = `${bubble.id}_${mode}`
       byLogId.set(logId, {
@@ -3226,7 +3521,7 @@ export function createAdminRouter(options: {
         mode,
       })
     }
-    const subconsciousLogDir = path.join(logsDir, 'subconscious', 'bubbles')
+    const subconsciousLogDir = path.join(subject.logsDir, 'subconscious', 'bubbles')
     for (const summary of completedBubbleSummaries(subconsciousLogDir)) {
       byLogId.set(summary.log_id, { ...summary })
     }
@@ -3245,17 +3540,20 @@ export function createAdminRouter(options: {
   })
 
   app.get('/subconscious/:log_id/history', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const logId = c.req.param('log_id')
     if (!SAFE_BUBBLE_ID.test(logId)) {
       return c.json({ detail: 'Subconscious record not found' }, 404)
     }
-    const logPath = path.join(logsDir, 'subconscious', 'bubbles', `${logId}.jsonl`)
+    const logPath = path.join(subject.logsDir, 'subconscious', 'bubbles', `${logId}.jsonl`)
     if (existsSync(logPath)) {
       return c.json({ bubble_id: logId, events: readBubbleLog(logPath) })
     }
-    for (const [mode, bid] of Object.entries(subconscious?.getActiveByMode() ?? {})) {
+    for (const [mode, bid] of Object.entries(subject.subconscious?.getActiveByMode() ?? {})) {
       if (!bid || `${bid}_${mode}` !== logId) continue
-      const live = bubbles.store.get(bid)
+      const live = subject.bubbles?.store.get(bid)
       if (live) {
         return c.json({ bubble_id: logId, events: [bubbleToSnapshotEvent(live)] })
       }
@@ -3314,6 +3612,9 @@ export function createAdminRouter(options: {
   })
 
   app.get('/interactions', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
     const rawLimit = Number(c.req.query('limit') ?? '100')
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 100
     const cursor = c.req.query('cursor') || null
@@ -3356,7 +3657,7 @@ export function createAdminRouter(options: {
     }
 
     try {
-      const page = interactionLogStore.readHistoryPage({
+      const page = subject.interactionLogStore.readHistoryPage({
         limit,
         cursor,
         eventType,
@@ -3380,12 +3681,14 @@ export function createAdminRouter(options: {
   })
 
   app.get('/interactions/:seq', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
     const raw = c.req.param('seq')
     const seq = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : -1
     if (seq < 0) {
       return c.json({ detail: 'Log entry not found' }, 404)
     }
-    const entry = interactionLogStore.readBySeq(seq)
+    const entry = resolved.subject.interactionLogStore.readBySeq(seq)
     if (!entry) {
       return c.json({ detail: 'Log entry not found' }, 404)
     }
@@ -3434,7 +3737,10 @@ export function createAdminRouter(options: {
         ? rawStatus
         : null
     const channel = (c.req.query('channel') ?? '').slice(0, 80)
-    const entries = trafficStore ? trafficStore.recent(limit, { direction, status, channel }) : []
+    const actor = (c.req.query('actor') ?? '').slice(0, 120)
+    const entries = trafficStore
+      ? trafficStore.recent(limit, { direction, status, channel, actor })
+      : []
     return c.json({ entries })
   })
 
