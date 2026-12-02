@@ -20,6 +20,7 @@ import {
   WeComChannelManager,
   WeixinChannelManager,
   type ChannelAccessRule,
+  type ClosePlaceholdersReason,
   type TelegramBotEntry,
   type WeComBotEntry,
   type WeComWebSocketLike,
@@ -489,7 +490,7 @@ export async function createRuntimeFromConfig(
   startChannels: () => Promise<void>
   updateWebSearchConfig: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange: (thinking: boolean) => void
-  close: () => Promise<void>
+  close: (options?: { reason?: ClosePlaceholdersReason }) => Promise<void>
 }> {
   const inheritedConfig = structuredClone(config)
   // Reported once logging is configured below, so that it reaches the log file.
@@ -1548,14 +1549,16 @@ export async function createRuntimeFromConfig(
         })
       })
     },
-    close: async () => {
+    close: async (closeOptions?: { reason?: ClosePlaceholdersReason }) => {
+      const closeReason: ClosePlaceholdersReason =
+        closeOptions?.reason ?? (runtime.state.restart_requested ? 'restart' : 'shutdown')
       progressCoordinator.stop()
       await runTeardownStep(
         'close_placeholders',
-        () => progressCoordinator.closeAllPlaceholders(),
+        () => progressCoordinator.closeAllPlaceholders({ reason: closeReason }),
         5_000,
       )
-      await runTeardownStep('channels', () => channels.stopAll(), 5_000)
+      await runTeardownStep('channels', () => channels.stopAll({ reason: closeReason }), 5_000)
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
@@ -2105,7 +2108,7 @@ async function main(): Promise<void> {
       }),
       new Promise<void>((resolve) => setTimeout(resolve, 1500)),
     ])
-    await close()
+    await close({ reason: opts.restart ? 'restart' : 'shutdown' })
     if (opts.restart && (!isSupervisedWorker || typeof process.send !== 'function')) {
       performInPlaceRestart()
     }

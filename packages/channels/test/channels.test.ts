@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { InputFile } from 'grammy'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configureLogging, resetLogging, tr } from '@coworker/core'
+import { configureLogging, resetLogging, tr, withLocale } from '@coworker/core'
 import {
   CHANNEL_UPLOAD_SOURCE,
   ChannelAccessDeniedError,
@@ -695,6 +695,83 @@ describe('@coworker/channels', () => {
       expect(pendingOnDisk()).toEqual([])
       coordinatorAfterRestart.stop()
       await restarted.stopAll()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('closes live placeholders with the localized restarting notice on restart teardown while keeping the unanswered record', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-progress-restart-'))
+    try {
+      for (const [locale, expectedRestartNotice, expectedShutdownNotice] of [
+        ['zh-CN', '当前正在重启，稍后用新消息回你', '这条我还在处理，稍后用新消息回你'],
+        [
+          'en',
+          "Restarting now; I'll reply in a new message",
+          "Still working on this; I'll reply in a new message",
+        ],
+      ] as const) {
+        const statePath = path.join(tmp, `progress-${locale}.json`)
+        const closedTexts: string[] = []
+        const adapter: ChannelAdapter = {
+          name: `probe-${locale}`,
+          participantPrefix: 'probe:',
+          async start() {},
+          async stop() {},
+          async send() {},
+          status: () => ({ name: `probe-${locale}`, running: true }),
+          capabilitiesFor: () => ({
+            conversation_id: true,
+            attachments: false,
+            extra: false,
+            progress: true,
+          }),
+          async openProgress(event) {
+            return { channel: `probe-${locale}`, participant_id: event.participant_id }
+          },
+          async closeProgress(_transport, text) {
+            closedTexts.push(text)
+          },
+        }
+        const registry = new ChannelRegistry()
+        const coordinator = new ChannelProgressCoordinator({
+          registry,
+          config: { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 },
+          statePath,
+        })
+        registry.setProgressCoordinator(coordinator)
+        registry.register(adapter)
+
+        await withLocale(locale, async () => {
+          await coordinator.onInbound({
+            channel: `probe-${locale}`,
+            participant_id: 'probe:u1',
+            conversation_id: null,
+            content: 'restart me',
+          })
+          await registry.stopAll({ reason: 'restart' })
+        })
+        expect(closedTexts).toEqual([expectedRestartNotice])
+        const saved = JSON.parse(readFileSync(statePath, 'utf8')) as {
+          pending: Array<{ participant_id: string; transport: unknown }>
+        }
+        expect(saved.pending).toEqual([
+          expect.objectContaining({ participant_id: 'probe:u1', transport: null }),
+        ])
+
+        // Ordinary shutdown keeps the generic expiry notice.
+        closedTexts.length = 0
+        await withLocale(locale, async () => {
+          await coordinator.onInbound({
+            channel: `probe-${locale}`,
+            participant_id: 'probe:u2',
+            conversation_id: null,
+            content: 'shutting down',
+          })
+          await registry.stopAll()
+        })
+        expect(closedTexts).toEqual([expectedShutdownNotice])
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
