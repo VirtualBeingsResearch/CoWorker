@@ -1,57 +1,35 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   ChromaHttpMemoryStore,
+  InMemoryMemoryStore,
   MemoryEngine,
   NoopEmbedder,
   OpenAICompatEmbedder,
-  SqliteMemoryStore,
 } from '../src/index.js'
 
 describe('@coworker/memory torture & edge cases', () => {
-  const dirs: string[] = []
-
-  afterEach(() => {
-    while (dirs.length > 0) {
-      const d = dirs.pop()
-      if (d) rmSync(d, { recursive: true, force: true })
-    }
-  })
-
-  it('handles SQL injection payloads, CJK, emoji, multi-user isolation, and disk persistence across restarts', async () => {
-    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-mem-torture-'))
-    dirs.push(tmp)
-    const dbPath = path.join(tmp, 'mem.sqlite')
-
-    const store1 = new SqliteMemoryStore(dbPath)
-    const engine1 = new MemoryEngine({ store: store1, embedder: new NoopEmbedder() })
-    await engine1.init()
+  it('handles injection-like payloads, CJK, emoji, multi-user isolation, and delete semantics', async () => {
+    const store = new InMemoryMemoryStore()
+    const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+    await engine.init()
 
     const evil = `'; DROP TABLE memories; -- 用户喜欢"手冲咖啡" ☕ <script>alert(1)</script>`
-    const w1 = await engine1.write(evil, { userId: 'alice', category: 'pref' })
+    const w1 = await engine.write(evil, { userId: 'alice', category: 'pref' })
     expect(w1.status).toBe('stored')
 
     // Same text for a DIFFERENT user must NOT collide with alice's hash
-    const w2 = await engine1.write(evil, { userId: 'bob', category: 'pref' })
+    const w2 = await engine.write(evil, { userId: 'bob', category: 'pref' })
     expect(w2.status).toBe('stored')
     expect(w2.ids[0]).not.toBe(w1.ids[0])
 
     // Empty & whitespace writes must return empty
-    expect((await engine1.write('   \n\t  ')).status).toBe('empty')
-    await engine1.close()
+    expect((await engine.write('   \n\t  ')).status).toBe('empty')
 
-    // Reopen from disk and verify survival + user isolation + category filter
-    const store2 = new SqliteMemoryStore(dbPath)
-    const engine2 = new MemoryEngine({ store: store2, embedder: new NoopEmbedder() })
-    await engine2.init()
-
-    const aliceHits = await engine2.search({ query: '手冲咖啡', user_id: 'alice', threshold: 0.1 })
+    const aliceHits = await engine.search({ query: '手冲咖啡', user_id: 'alice', threshold: 0.1 })
     expect(aliceHits).toHaveLength(1)
     expect(aliceHits[0]?.user_id).toBe('alice')
 
-    const wrongCat = await engine2.search({
+    const wrongCat = await engine.search({
       query: '手冲咖啡',
       user_id: 'alice',
       category: 'other',
@@ -60,13 +38,13 @@ describe('@coworker/memory torture & edge cases', () => {
     expect(wrongCat).toHaveLength(0)
 
     // Delete works and returns false on second delete
-    expect(await engine2.delete(w1.ids[0]!)).toBe(true)
-    expect(await engine2.delete(w1.ids[0]!)).toBe(false)
-    await engine2.close()
+    expect(await engine.delete(w1.ids[0]!)).toBe(true)
+    expect(await engine.delete(w1.ids[0]!)).toBe(false)
+    await engine.close()
   })
 
   it('handles zero-norm vectors and dimension mismatches gracefully without NaN', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     await store.init()
     const now = new Date().toISOString()
 

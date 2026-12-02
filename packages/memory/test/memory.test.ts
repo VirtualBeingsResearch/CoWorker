@@ -7,7 +7,7 @@ import {
   FileMemoryStore,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   type Embedder,
   type MemoryLogger,
 } from '../src/index.js'
@@ -54,7 +54,7 @@ class DeterministicEmbedder implements Embedder {
 }
 
 describe('@coworker/memory', () => {
-  const storesToClose: SqliteMemoryStore[] = []
+  const storesToClose: InMemoryMemoryStore[] = []
   const dirsToRemove: string[] = []
 
   afterEach(async () => {
@@ -67,7 +67,7 @@ describe('@coworker/memory', () => {
   })
 
   it('reports each memory written, updated, tagged and deleted at debug', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const logger = new RecordingLogger()
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder(), logger })
@@ -119,8 +119,8 @@ describe('@coworker/memory', () => {
     expect(await store.get('good')).toMatchObject({ content: 'Readable memory' })
   })
 
-  it('Desktop profile: SQLite + NoopEmbedder falls back cleanly to lexical search & dedups', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+  it('Desktop profile: in-memory store + NoopEmbedder falls back cleanly to lexical search & dedups', async () => {
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await engine.init()
@@ -141,8 +141,8 @@ describe('@coworker/memory', () => {
     expect(hits[0]?.content).toContain('coffee')
   })
 
-  it('Desktop profile: SQLite + Embedder performs hybrid vector+lexical search and Brain-backed extraction', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+  it('Desktop profile: in-memory store + Embedder performs hybrid vector+lexical search and Brain-backed extraction', async () => {
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const engine = new MemoryEngine({
       store,

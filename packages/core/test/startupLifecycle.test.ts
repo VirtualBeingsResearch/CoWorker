@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   AlarmStore,
@@ -39,7 +39,7 @@ type MockResponder = ConstructorParameters<typeof MockLLMProvider>[2]
 
 async function makeMemory(extractor?: Brain): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
     ...(extractor ? { extractor } : {}),
   })

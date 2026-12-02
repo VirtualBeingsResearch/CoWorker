@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -101,7 +101,7 @@ describe('bubbles at capacity', () => {
 describe('the hint the runtime injects', () => {
   async function step(takenOver: number): Promise<string[]> {
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

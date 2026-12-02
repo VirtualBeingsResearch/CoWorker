@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -20,7 +20,7 @@ import {
 
 function makeMemory(): MemoryEngine {
   return new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
 }

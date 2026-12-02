@@ -9,7 +9,7 @@ import {
   MemoryEngine,
   NoopEmbedder,
   SHARED_MEMORY_OWNER,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   isSpriteMemoryOwner,
   spriteMemoryOwner,
   type MemoryStore,
@@ -29,12 +29,11 @@ function tempDir(): string {
   return dir
 }
 
-function createEngine(backend: 'file' | 'sqlite'): MemoryEngine {
-  const dir = tempDir()
+function createEngine(backend: 'file' | 'memory'): MemoryEngine {
   const store =
     backend === 'file'
-      ? new FileMemoryStore(path.join(dir, 'memories'))
-      : new SqliteMemoryStore(path.join(dir, 'memories.sqlite'))
+      ? new FileMemoryStore(path.join(tempDir(), 'memories'))
+      : new InMemoryMemoryStore()
   const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
   cleanups.push(async () => engine.close())
   return engine
@@ -51,7 +50,7 @@ describe('memory namespaces', () => {
     expect(() => spriteMemoryOwner('../escape')).toThrow()
   })
 
-  for (const backend of ['file', 'sqlite'] as const) {
+  for (const backend of ['file', 'memory'] as const) {
     describe(`${backend} backend`, () => {
       it('isolates owner writes and makes a scoped view recall own and shared only', async () => {
         const engine = createEngine(backend)

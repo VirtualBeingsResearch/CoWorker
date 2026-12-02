@@ -12,7 +12,7 @@ import {
   MockLLMProvider,
   tr,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import { StreamHub } from '../src/streamHub.js'
@@ -55,7 +55,7 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
     )
 
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

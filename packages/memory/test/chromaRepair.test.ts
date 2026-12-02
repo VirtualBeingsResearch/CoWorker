@@ -9,7 +9,7 @@ import {
   ManagedChromaProcess,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   lexicalFallbackVector,
   resolveChromaCommand,
   type ChromaStoreWarning,
@@ -808,13 +808,13 @@ describe('MemoryEngine.repairIndex', () => {
   })
 
   it('has nothing to do for stores that keep no vector index', async () => {
-    const sqlite = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+    const memory = new MemoryEngine({
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
-    await sqlite.init()
-    expect(await sqlite.repairIndex()).toBeNull()
-    await sqlite.close()
+    await memory.init()
+    expect(await memory.repairIndex()).toBeNull()
+    await memory.close()
 
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-repair-'))
     dirs.push(dir)

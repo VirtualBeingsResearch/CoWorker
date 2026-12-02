@@ -40,7 +40,7 @@ import {
   type TunnelProcessHandle,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   createApp,
   createRuntimeFromConfig,
@@ -66,7 +66,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
 
   async function bootTestServer() {
     const config = loadConfig({ COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -282,7 +282,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     writeFileSync(path.join(webDir, 'assets', 'app.js'), 'console.log("ok")')
 
     const config = loadConfig({ COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -375,7 +375,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       COWORKER_DATA_DIR: dataDir,
       TELEGRAM__BOT_TOKEN: 'env-tg-secret-9999',
     })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -521,7 +521,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       'utf8',
     )
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -631,7 +631,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-all-'))
     const dataDir = path.join(tmp, 'data')
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -1402,7 +1402,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
 
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -1560,7 +1560,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(tmp, { recursive: true, force: true })
     })
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -1620,7 +1620,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(tmp, { recursive: true, force: true })
     })
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('opencode-go', 'deepseek-v4.1-flash')
@@ -1724,7 +1724,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     logger.logMessageIn({ participant_id: 'u1', content: 'early message', source: 'rest' })
     const logStore = new InteractionLogStore(logsDir)
 
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -1838,7 +1838,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(tmp, { recursive: true, force: true })
     })
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -1997,7 +1997,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       rmSync(tmp, { recursive: true, force: true })
     })
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -2052,7 +2052,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       COWORKER_PROFILE: 'desktop',
       ADMIN__CONFIG_FILE: path.join(tmp, 'admin_config.json'),
     })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')
@@ -2564,7 +2564,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     logger.logThinkingStart(1, true, 'high')
 
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()
@@ -2901,7 +2901,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     })
 
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')

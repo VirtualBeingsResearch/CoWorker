@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -29,7 +29,7 @@ function makeTempDir(prefix: string): string {
 
 async function makeMemory(): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await memory.init()

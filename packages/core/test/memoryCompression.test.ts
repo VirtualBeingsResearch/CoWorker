@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WireMessage } from '@coworker/contracts'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -76,7 +76,7 @@ function brainWith(responder: MockResponder): Brain {
 
 async function makeMemory(): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await memory.init()

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore, FileMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore, FileMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -100,7 +100,7 @@ describe('@coworker/core', () => {
   })
 
   it('runs a full AgentRuntime step with SQLite memory recall (as user message, preserving system prompt cache) and MockLLMProvider', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const brain = new Brain()
     let capturedSystemPrompt = ''
     brain.registerProvider(
@@ -132,7 +132,7 @@ describe('@coworker/core', () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-core-s2-'))
     try {
       const stDb = path.join(tmp, 'short_term_snapshot.json')
-      const memStore = new SqliteMemoryStore(':memory:')
+      const memStore = new InMemoryMemoryStore()
       const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
       await memory.init()
 
@@ -196,7 +196,7 @@ describe('@coworker/core', () => {
   })
 
   it('enforces the communicate paradigm: plain text stays internal monologue and only communicate() sends externally', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -629,7 +629,7 @@ describe('@coworker/core', () => {
   })
 
   it('triggers automatic short-term compression, concurrency hints, and live passive_mode sleep updates', async () => {
-    const memStore = new SqliteMemoryStore(':memory:')
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
 

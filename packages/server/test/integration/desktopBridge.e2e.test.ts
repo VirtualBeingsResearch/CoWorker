@@ -17,7 +17,7 @@ import {
   SystemPromptBuilder,
   ToolRegistry,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 
@@ -32,7 +32,7 @@ describe('E2E: Desktop Bridge HTTP + WebSocket workflow', () => {
   it('registers client, connects WS, pins snapshot, folds long user input, pushes request_id outbound, and cleans up on disconnect', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-e2e-bridge-'))
     const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     const brain = new Brain('mock', 'm1')

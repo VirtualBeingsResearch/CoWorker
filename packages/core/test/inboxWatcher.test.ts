@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -280,7 +280,7 @@ describe('InboxWatcher drop-directory polling', () => {
 describe('AgentRuntime inbox wiring', () => {
   it('polls the configured drop directory while the loop runs and stops with it', async () => {
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()
@@ -331,7 +331,7 @@ describe('AgentRuntime inbox wiring', () => {
 
   it('logs a file it cannot process as an error that names the file and carries the failure as its cause', async () => {
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

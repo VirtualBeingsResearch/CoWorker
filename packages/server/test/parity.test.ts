@@ -34,7 +34,7 @@ import {
   tr,
   UsageStatsStore,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../src/app.js'
 import { StreamHub } from '../src/streamHub.js'
 
@@ -64,7 +64,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
   })
 
   it('P0 #1 + #2 + #4: Continuous AgentLoop handles /v1/chat/completions via communicate (multi-chunk SSE, 409 busy, client tool) without leaking monologue', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -298,7 +298,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
 
     // Setup full runtime with Identity, SystemPromptBuilder, UsageStatsStore, AlarmStore, TaskStore, PersonStore
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: tmp })
-    const memStore = new SqliteMemoryStore(':memory:')
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
 

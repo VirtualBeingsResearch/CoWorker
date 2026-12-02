@@ -10,7 +10,7 @@ import {
   LocalSentenceTransformerEmbedder,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   lexicalFallbackVector,
   type ChromaStoreWarning,
 } from '../src/index.js'
@@ -35,7 +35,7 @@ function record(id: string, content: string, extra: Partial<MemoryRecord> = {}):
 
 describe('memory owner aliases', () => {
   const dirs: string[] = []
-  const stores: Array<SqliteMemoryStore | FileMemoryStore> = []
+  const stores: Array<InMemoryMemoryStore | FileMemoryStore> = []
 
   afterEach(async () => {
     while (stores.length > 0) await stores.pop()?.close()
@@ -46,7 +46,7 @@ describe('memory owner aliases', () => {
   })
 
   it('writes new memories as the canonical owner Python used', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     stores.push(store)
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await engine.init()
@@ -56,10 +56,10 @@ describe('memory owner aliases', () => {
   })
 
   it('finds memories written by Python (agent) and early TypeScript (coworker) under either name', async () => {
-    for (const Store of [SqliteMemoryStore, FileMemoryStore]) {
+    for (const Store of [InMemoryMemoryStore, FileMemoryStore]) {
       const store =
-        Store === SqliteMemoryStore
-          ? new SqliteMemoryStore(':memory:')
+        Store === InMemoryMemoryStore
+          ? new InMemoryMemoryStore()
           : (() => {
               const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-owners-'))
               dirs.push(dir)

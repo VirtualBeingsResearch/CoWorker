@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MemoryRecord } from '@coworker/contracts'
 import type { Embedder } from '@coworker/memory'
-import { FileMemoryStore, MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { FileMemoryStore, MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -15,14 +15,14 @@ afterEach(async () => {
 })
 
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), `coworker-sqlite-${prefix}-`))
+  const dir = mkdtempSync(path.join(os.tmpdir(), `coworker-memory-${prefix}-`))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
 
 async function lexicalEngine(): Promise<MemoryEngine> {
   const engine = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await engine.init()
@@ -32,8 +32,8 @@ async function lexicalEngine(): Promise<MemoryEngine> {
 
 async function storeWith(
   entries: Array<{ id: string; content: string; tags?: string[]; vector?: number[] }>,
-): Promise<SqliteMemoryStore> {
-  const store = new SqliteMemoryStore(':memory:')
+): Promise<InMemoryMemoryStore> {
+  const store = new InMemoryMemoryStore()
   await store.init()
   cleanups.push(() => store.close())
   const now = new Date().toISOString()
@@ -54,7 +54,7 @@ async function storeWith(
   return store
 }
 
-describe('SQLite store lexical search', () => {
+describe('In-memory store lexical search', () => {
   it('finds a Chinese memory with a shorter or rephrased Chinese query', async () => {
     const engine = await lexicalEngine()
     await engine.write('我上周去了北京出差，顺便见了老同学', { category: 'work' })
@@ -110,7 +110,7 @@ describe('SQLite store lexical search', () => {
       { id: 'trip', content: '我上周去了北京出差，顺便见了老同学', tags: ['work'] },
       { id: 'cat', content: '用户养了一只猫，名字叫团子', tags: [] },
     ]
-    const sqlite = await storeWith(entries)
+    const memoryStore = await storeWith(entries)
     const file = new FileMemoryStore(makeTempDir('file-store'))
     await file.init()
     cleanups.push(() => file.close())
@@ -137,7 +137,7 @@ describe('SQLite store lexical search', () => {
       'TypeScript 编译器',
       '咖啡 tea',
     ]) {
-      const fromSqlite = await sqlite.search({
+      const fromMemory = await memoryStore.search({
         query,
         user_id: 'coworker',
         top_k: 10,
@@ -145,8 +145,8 @@ describe('SQLite store lexical search', () => {
       })
       const fromFile = await file.search({ query, user_id: 'coworker', top_k: 10, threshold: 0 })
       // The file store only looks at documents sharing a term with the query;
-      // drop the documents SQLite scores at zero so the two can be compared.
-      const matched = fromSqlite.filter((memory) => (memory.score ?? 0) > 0)
+      // drop the documents the in-memory store scores at zero so the two can be compared.
+      const matched = fromMemory.filter((memory) => (memory.score ?? 0) > 0)
       expect(matched.map((m) => m.id)).toEqual(fromFile.map((m) => m.id))
       matched.forEach((memory, index) => {
         expect(memory.score).toBeCloseTo(fromFile[index]!.score!, 4)
@@ -180,7 +180,7 @@ describe('SQLite store lexical search', () => {
   })
 
   it('breaks a tie by the newest update', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     await store.init()
     cleanups.push(() => store.close())
     const base = { user_id: 'coworker', category: 'general', tags: [], hash: 'h', metadata: {} }
@@ -229,7 +229,7 @@ class KeywordEmbedder implements Embedder {
   }
 }
 
-describe('SQLite store hybrid search', () => {
+describe('In-memory store hybrid search', () => {
   it('keeps the 0.8 vector + 0.2 lexical weighting', async () => {
     const embedder = new KeywordEmbedder()
     const queryVector = await embedder.embed('咖啡')

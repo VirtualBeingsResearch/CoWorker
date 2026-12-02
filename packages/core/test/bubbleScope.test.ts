@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withLocale } from '@coworker/i18n'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   AlarmStore,
@@ -701,7 +701,7 @@ describe('an admin pause parks bubbles', () => {
   /** A runtime whose bubble store is the one the bubble under test runs in. */
   async function runtime() {
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

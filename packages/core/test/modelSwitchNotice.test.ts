@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WireMessage } from '@coworker/contracts'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { AgentRuntime, Brain, MockLLMProvider, tr, type LLMCompleteRequest } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -15,7 +15,7 @@ afterEach(async () => {
 
 async function makeMemory(): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await memory.init()
@@ -164,7 +164,7 @@ describe('consecutive-error waits', () => {
     const runtime = new AgentRuntime({
       brain,
       memory: new MemoryEngine({
-        store: new SqliteMemoryStore(':memory:'),
+        store: new InMemoryMemoryStore(),
         embedder: new NoopEmbedder(),
       }),
     })

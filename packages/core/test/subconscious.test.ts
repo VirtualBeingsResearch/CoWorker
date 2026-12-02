@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -126,7 +126,7 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
       'utf8',
     )
 
-    const memStore = new SqliteMemoryStore(path.join(tmp, 'mem.sqlite'))
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
     cleanups.push(() => memory.close())
@@ -360,7 +360,7 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
       'utf8',
     )
 
-    const memStore = new SqliteMemoryStore(path.join(tmp, 'mem.sqlite'))
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
     cleanups.push(() => memory.close())

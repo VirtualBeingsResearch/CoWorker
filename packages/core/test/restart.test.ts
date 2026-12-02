@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -35,7 +35,7 @@ function makeTempDir(prefix: string): string {
 
 describe('restart_self lifecycle and post-restart tool recovery', () => {
   it('cancels restart when preflight validation fails or times out', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     cleanups.push(() => memory.close())
@@ -96,7 +96,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     const tmp = makeTempDir('relaunch')
     const stDb = path.join(tmp, 'short_term_snapshot.json')
 
-    const store1 = new SqliteMemoryStore(':memory:')
+    const store1 = new InMemoryMemoryStore()
     const mem1 = new MemoryEngine({ store: store1, embedder: new NoopEmbedder() })
     await mem1.init()
     cleanups.push(() => mem1.close())
@@ -169,7 +169,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     runtime1.close()
 
     // Simulate new worker process starting on the same shortTerm JSON snapshot in passiveMode=true
-    const store2 = new SqliteMemoryStore(':memory:')
+    const store2 = new InMemoryMemoryStore()
     const mem2 = new MemoryEngine({ store: store2, embedder: new NoopEmbedder() })
     await mem2.init()
     cleanups.push(() => mem2.close())
@@ -236,7 +236,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     expect(snap.localeDiff).toContain('en')
     expect(snap.environmentFragment.length).toBeGreaterThan(0)
 
-    const store1 = new SqliteMemoryStore(':memory:')
+    const store1 = new InMemoryMemoryStore()
     const mem1 = new MemoryEngine({ store: store1, embedder: new NoopEmbedder() })
     await mem1.init()
     cleanups.push(() => mem1.close())
@@ -270,7 +270,7 @@ describe('restart_self lifecycle and post-restart tool recovery', () => {
     })
     rt1.close()
 
-    const store2 = new SqliteMemoryStore(':memory:')
+    const store2 = new InMemoryMemoryStore()
     const mem2 = new MemoryEngine({ store: store2, embedder: new NoopEmbedder() })
     await mem2.init()
     cleanups.push(() => mem2.close())

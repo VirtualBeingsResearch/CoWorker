@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { FileMemoryStore, MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { FileMemoryStore, MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -90,7 +90,7 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
     writeFileSync(imgPath, TINY_PNG)
     writeFileSync(badPath, 'not an image', 'utf8')
 
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
     cleanups.push(() => memory.close())
@@ -194,10 +194,10 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
     expect(blockRes.content).toContain('red pixel detected')
   })
 
-  it('updates content and tags via MemoryEngine.update on both SqliteMemoryStore and FileMemoryStore', async () => {
+  it('updates content and tags via MemoryEngine.update on both InMemoryMemoryStore and FileMemoryStore', async () => {
     const tmp = makeTempDir('mem-update')
     const sqliteEngine = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await sqliteEngine.init()
@@ -253,7 +253,7 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
 
     const tools = new ToolRegistry()
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

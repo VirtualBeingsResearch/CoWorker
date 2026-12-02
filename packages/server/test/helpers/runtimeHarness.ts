@@ -18,7 +18,7 @@ import {
   SystemPromptBuilder,
   ToolRegistry,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 
@@ -46,7 +46,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     COWORKER_PROFILE: 'desktop',
     ...options.env,
   })
-  const store = new SqliteMemoryStore(':memory:')
+  const store = new InMemoryMemoryStore()
   const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
   await memory.init()
   const brain = new Brain('mock', 'm1')

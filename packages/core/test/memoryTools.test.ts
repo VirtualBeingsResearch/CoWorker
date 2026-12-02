@@ -10,7 +10,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
@@ -51,7 +51,7 @@ function newestSnapshot(dir: string): string {
 
 async function newMemory(): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await memory.init()
@@ -283,7 +283,15 @@ describe('query_memory recalls a time window (T6)', () => {
 
   it('combines the window-filtered long-term hits with an LLM summary focused on the query', async () => {
     const memory = await newMemory()
-    await memory.write('提到了方案 A', { category: 'task' })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-06-01T09:30:00'))
+      await memory.write('提到了方案 A', { category: 'task' })
+      vi.setSystemTime(new Date('2026-06-02T09:30:00'))
+      await memory.write('窗口外的方案 B', { category: 'task' })
+    } finally {
+      vi.useRealTimers()
+    }
     const search = vi.spyOn(memory, 'search')
     const brain = brainAnswering('{"summary":"时间窗聚焦摘要"}')
     const summarize = vi.spyOn(brain, 'summarize')
