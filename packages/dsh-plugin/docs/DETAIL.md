@@ -1,0 +1,77 @@
+# Coworker for DeepSeek Harness
+
+`@virtualbeings/dsh-plugin-coworker` brings Coworker teammates into DSH Web and DSH
+Desktop: direct messages with the main line and sprites, group rooms, attention
+controls, proactive toasts, and a local teammate managed as an isolated child
+process.
+
+## What it does
+
+- Connects remote teammates over HTTPS or the Coworker Relay (TLS 1.3 inner
+  channel pinned to the instance certificate public key plus an Ed25519 client
+  proof).
+- Starts a local Coworker child with `launchLocalCoworker()` in
+  `<DSH_HOME>/coworker/<instanceId>`, and lends DSH models to it through a
+  loopback OpenAI-compatible bridge protected by a one-time 32-byte token.
+- Registers a `coworker-dsh` participant, publishes `desktop.actor.snapshot`
+  with DSH agent presets and subagent providers, and handles
+  `list_conversations`, local agent assignment, and `resolve_request`.
+- Adds two Host tools to local DSH agents: `list_coworkers` and
+  `send_to_coworker`. A normal agent answer stays local; only an explicit tool
+  call reaches a teammate.
+- Follows `permissions_mode × approvals_reviewer`: local user, deny, or
+  teammate review with fail-closed timeouts.
+- Renders a three-column workbench (teammates, conversations/rooms, attention),
+  unread badges, settings, and frame-wide proactive toasts.
+
+## Configuration
+
+Open **Settings → Coworker**. Each remote teammate records a display name, base
+URL, and bearer token. The token is stored in DSH credentials
+(`coworker/dsh-tokens`), never in the profile patch. A URL whose path is exactly
+`/i/<instance_id>` is detected as Relay and labelled **Relay / end-to-end
+encrypted**; any other URL uses direct HTTPS (loopback HTTP only when
+`developmentMode` is on).
+
+Local teammates need no token: the plugin launches the child, generates its
+communication token, and records the child URL at runtime.
+
+## Security boundaries
+
+- The relay transport never falls back to plaintext when authentication,
+  certificate pinning, or the client proof fails.
+- The LLM bridge listens on `127.0.0.1:0` only and requires a fresh random token.
+- Approval forwarding defaults to fail-closed. `approvals_reviewer: none`
+  rejects read-only/workspace-write approvals and allows danger-full-access,
+  matching the Desktop protocol contract.
+- Tokens are kept out of logs and settings responses (only a `configured`
+  boolean is returned).
+
+## Limitations
+
+- The Relay route policy is read-only outside rooms, profile, status, sprites,
+  mailbox unread, and the attention snapshot. Attention writes require a direct
+  local/admin connection.
+- Message history for direct messages is the in-memory cache of this plugin
+  session; the Coworker API exposes no communication-token history route.
+- DSH notifications require an explicit settings toggle; the plugin never asks
+  for the browser notification permission on load.
+
+---
+
+## 中文说明
+
+`@virtualbeings/dsh-plugin-coworker` 把 Coworker 搭档接入 DSH Web 与 Desktop：主线/精灵
+私聊、群聊房间、注意力面板、主动 Toast，以及以隔离子进程方式运行的本地搭档。
+
+- 远程连接支持 HTTPS 直连与 Relay 端到端加密（TLS 1.3 + 实例证书公钥固定 +
+  Ed25519 客户端证明），失败绝不降级明文。
+- 本地搭档使用 `launchLocalCoworker()` 启动，数据目录隔离在
+  `<DSH_HOME>/coworker/<instanceId>`；DSH 模型通过仅监听 `127.0.0.1:0`、使用一次性
+  32 字节令牌的 OpenAI 兼容桥接提供给子进程。
+- 以 `coworker-dsh` 身份注册，定期上报 `desktop.actor.snapshot`（含 Preset 与
+  Subagent 能力），并处理 `list_conversations`、本地智能体派单与 `resolve_request`。
+- 为本地 DSH 智能体注册 `list_coworkers` 与 `send_to_coworker` 工具；普通回复只留
+  本地，显式调用工具才上报搭档。
+- 审批遵循 `permissions_mode × approvals_reviewer`：本机用户、直接拒绝或搭档代审，
+  超时 fail-closed。

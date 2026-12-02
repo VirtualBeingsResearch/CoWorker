@@ -1,0 +1,560 @@
+import type { CoworkerPluginConfig } from '../config.js'
+import { configForRpc, normalizeConfig } from '../config.js'
+import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
+import type { ConnectionPool } from '../bridge/connectionPool.js'
+import type { ProactiveHub } from '../bridge/proactiveHub.js'
+import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
+
+export interface RpcDependencies {
+  readonly ctx: DshContext
+  readonly config: CoworkerPluginConfig
+  readonly pool: ConnectionPool
+  readonly hub: ProactiveHub
+  readonly orchestrator: CoworkerAgentOrchestrator
+  readonly tokenConfigured: (id: string) => boolean
+  readonly adminTokenConfigured: (id: string) => boolean
+  readonly saveConfig: (
+    next: Record<string, unknown>,
+  ) => Promise<{ persisted: boolean; restartRequired: boolean }>
+  readonly saveToken: (id: string, token: string, kind: 'communication' | 'admin') => Promise<void>
+  /** Re-read credential records before answering a request (plugin restart safety). */
+  readonly refreshSecrets?: () => Promise<void>
+  readonly logger?: {
+    info(...args: unknown[]): void
+    warn(...args: unknown[]): void
+    error(...args: unknown[]): void
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function fail(code: string, message: string, details: object = {}): RpcResult {
+  return { ok: false, error: { code, message, details } }
+}
+
+function ok<T>(value: T): RpcResult<T> {
+  return { ok: true, value }
+}
+
+function connectionFor(deps: RpcDependencies, payload: Record<string, unknown>): string {
+  const id = str(payload['coworkerId'] ?? payload['coworker_id'] ?? payload['id']).trim()
+  if (!id) throw new Error('coworkerId is required')
+  return id
+}
+
+function coworkerListFrom(input: unknown): unknown[] {
+  if (!Array.isArray(input)) return []
+  return input
+}
+
+/** Never persist credential fields in the profile patch. */
+function withoutSecrets(coworkers: unknown[]): Array<Record<string, unknown>> {
+  return coworkers.map((candidate) => {
+    const copy = { ...record(candidate) }
+    delete copy['token']
+    delete copy['adminToken']
+    delete copy['admin_token']
+    return copy
+  })
+}
+
+async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>> {
+  const coworkers = deps.pool.list()
+  await deps.orchestrator.publishSnapshots(false).catch(() => {})
+  const details = await Promise.all(
+    coworkers.map(async (coworker) => {
+      if (!coworker.online) {
+        return {
+          coworkerId: coworker.id,
+          channels: defaultChannels(deps, coworker.id),
+          messages: messagesFor(deps, coworker.id, ['main']),
+          rooms: deps.hub.rooms(coworker.id),
+          attention: deps.hub.attention(coworker.id) ?? null,
+        }
+      }
+      const [sprites, rooms, attention] = await Promise.all([
+        deps.pool.sprites(coworker.id).catch(() => []),
+        deps.pool.listRooms(coworker.id).catch(() => [...deps.hub.rooms(coworker.id)]),
+        deps.pool.attention(coworker.id).catch(() => null),
+      ])
+      const channels = [
+        { id: 'main', kind: 'main', label: 'Main line' },
+        ...sprites.map((sprite) => ({
+          id: `sprite:${str(sprite['id'])}`,
+          kind: 'sprite',
+          label: str(sprite['name']) || str(sprite['id']),
+          status: str(sprite['status']),
+          thinking: sprite['thinking'] === true,
+        })),
+        ...rooms.map((rawRoom) => {
+          const room = record(rawRoom)
+          return {
+            id: `room:${str(room['id'])}`,
+            kind: 'room',
+            label: str(room['name']) || str(room['id']),
+            members: Array.isArray(room['members']) ? room['members'] : [],
+            defaultUnmentionedPolicy: str(
+              room['default_unmentioned_policy'] ?? room['defaultUnmentionedPolicy'],
+            ),
+          }
+        }),
+        ...extraChannels(deps, coworker.id),
+      ]
+      return {
+        coworkerId: coworker.id,
+        channels,
+        messages: messagesFor(
+          deps,
+          coworker.id,
+          channels.map((channel) => String(channel.id)),
+        ),
+        rooms,
+        attention,
+      }
+    }),
+  )
+  return {
+    config: configForRpc(deps.config),
+    coworkers: coworkers.map((coworker) => ({
+      ...coworker,
+      tokenConfigured: deps.tokenConfigured(coworker.id),
+      adminTokenConfigured: deps.adminTokenConfigured(coworker.id),
+    })),
+    details,
+    hub: deps.hub.baseline(),
+    capabilities: await deps.orchestrator
+      .capabilities()
+      .catch(() => ({ presets: [], subagents: [] })),
+    generatedAt: new Date().toISOString(),
+  }
+}
+
+function defaultChannels(
+  deps: RpcDependencies,
+  coworkerId: string,
+): Array<Record<string, unknown>> {
+  return [{ id: 'main', kind: 'main', label: 'Main line' }, ...extraChannels(deps, coworkerId)]
+}
+
+function extraChannels(deps: RpcDependencies, coworkerId: string): Array<Record<string, unknown>> {
+  const known = new Set(['main'])
+  for (const room of deps.hub.rooms(coworkerId)) known.add(`room:${room.id}`)
+  const out: Array<Record<string, unknown>> = []
+  for (const key of Object.keys(deps.hub.unreadByChannel(coworkerId))) {
+    if (known.has(key)) continue
+    known.add(key)
+    out.push({ id: key, kind: 'dm', label: key })
+  }
+  return out
+}
+
+function messagesFor(
+  deps: RpcDependencies,
+  coworkerId: string,
+  channelIds: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const channelId of channelIds) {
+    if (channelId.startsWith('room:')) {
+      out[channelId] = deps.hub.roomMessages(coworkerId, channelId.slice('room:'.length))
+    } else {
+      out[channelId] = deps.hub.messages(coworkerId, channelId)
+    }
+  }
+  return out
+}
+
+function roomMessageSummary(raw: Record<string, unknown>): Record<string, unknown> {
+  const speakerKind = str(raw['speaker_kind'])
+  return {
+    id: str(raw['message_id']) || `${str(raw['seq'])}`,
+    actor: speakerKind === 'sprite' ? str(raw['speaker_id']) : speakerKind || 'main',
+    actorName: str(raw['speaker_name']) || str(raw['speaker_id']),
+    text: str(raw['content']),
+    timestamp: str(raw['created_at']),
+    fromUser: speakerKind === 'user',
+    mentions: Array.isArray(raw['mentions']) ? raw['mentions'] : [],
+    attachments: Array.isArray(raw['attachments']) ? raw['attachments'] : [],
+  }
+}
+
+/** Complete Client ↔ Host RPC surface mounted at `/coworker`. */
+export function createRpcHandler(deps: RpcDependencies): RpcHandler {
+  return async (endpoint, payloadValue, signal): Promise<RpcResult> => {
+    const payload = record(payloadValue)
+    try {
+      await deps.refreshSecrets?.()
+      switch (endpoint) {
+        case 'baseline':
+          return ok(await baseline(deps))
+        case 'coworkers.list':
+          return ok({
+            coworkers: deps.pool.list().map((coworker) => ({
+              ...coworker,
+              tokenConfigured: deps.tokenConfigured(coworker.id),
+              adminTokenConfigured: deps.adminTokenConfigured(coworker.id),
+            })),
+          })
+        case 'coworkers.status': {
+          const id = connectionFor(deps, payload)
+          return ok(deps.pool.statusOf(id))
+        }
+        case 'coworkers.connect': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.connect(id))
+        }
+        case 'coworkers.reconnect': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.reconnect(id))
+        }
+        case 'coworkers.disconnect': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.stop(id))
+        }
+        case 'coworkers.diagnose': {
+          const id = connectionFor(deps, payload)
+          return ok({
+            transport: await deps.pool.diagnose(id),
+            local: deps.pool.localDiagnose(id),
+            status: deps.pool.statusOf(id),
+          })
+        }
+        case 'coworkers.upsert': {
+          const rawCoworkers = coworkerListFrom(payload['coworkers'])
+          const current = configForRpc(deps.config)
+          const next = {
+            ...current,
+            coworkers: withoutSecrets(rawCoworkers),
+          }
+          const normalized = normalizeConfig(next)
+          if (normalized.coworkers.length !== rawCoworkers.length) {
+            return fail(
+              'coworker/config_invalid',
+              'one or more teammate entries are invalid (check id, base URL, token mode)',
+            )
+          }
+          for (const item of normalized.coworkers) {
+            const source = rawCoworkers.find(
+              (candidate) => str(record(candidate)['id']) === item.id,
+            )
+            const token = str(record(source)['token'])
+            if (token) await deps.saveToken(item.id, token, 'communication')
+            const adminToken = str(record(source)['adminToken'] ?? record(source)['admin_token'])
+            if (adminToken) await deps.saveToken(item.id, adminToken, 'admin')
+          }
+          const result = await deps.saveConfig(next)
+          return ok({ ...result, config: configForRpc(normalized) })
+        }
+        case 'coworkers.remove': {
+          const id = connectionFor(deps, payload)
+          await deps.pool.stop(id).catch(() => undefined)
+          const current = configForRpc(deps.config)
+          const next = {
+            ...current,
+            coworkers: deps.config.coworkers
+              .filter((coworker) => coworker.id !== id)
+              .map((coworker) => ({
+                ...coworker,
+                exposedActors: [...coworker.exposedActors],
+              })),
+          }
+          await deps.saveToken(id, '', 'communication')
+          await deps.saveToken(id, '', 'admin')
+          return ok(await deps.saveConfig(next))
+        }
+        case 'local.start': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.startLocal(id))
+        }
+        case 'local.stop': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.stopLocal(id))
+        }
+        case 'local.diagnose': {
+          const id = connectionFor(deps, payload)
+          return ok(deps.pool.localDiagnose(id))
+        }
+        case 'messages.send': {
+          const id = connectionFor(deps, payload)
+          const text = str(payload['text'] ?? payload['message'])
+          if (!text.trim()) return fail('coworker/message_required', 'text is required')
+          const channelId = str(payload['channelId'] ?? payload['channel_id'], 'main')
+          const attachments = Array.isArray(payload['attachments'])
+            ? payload['attachments']
+                .filter(
+                  (item): item is Record<string, unknown> =>
+                    Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+                )
+                .map((item) => ({
+                  filename: str(item['filename']),
+                  media_type:
+                    str(item['media_type'] ?? item['mediaType']) || 'application/octet-stream',
+                  data: str(item['data']),
+                }))
+                .filter((item) => item.filename && item.data)
+            : undefined
+          const message = await deps.pool.sendText(id, {
+            text,
+            channelId,
+            ...(attachments && attachments.length > 0 ? { attachments } : {}),
+            ...(str(payload['quote']) ? { quote: str(payload['quote']) } : {}),
+          })
+          return ok({ message })
+        }
+        case 'messages.history': {
+          const id = connectionFor(deps, payload)
+          const channelId = str(payload['channelId'] ?? payload['channel_id'], 'main')
+          const limit = Math.min(Math.max(Number(payload['limit'] ?? 100), 1), 300)
+          if (channelId.startsWith('room:')) {
+            const roomId = channelId.slice('room:'.length)
+            const [remote, cached] = await Promise.all([
+              deps.pool.roomMessages(id, roomId, { limit }).catch(() => []),
+              Promise.resolve(deps.hub.roomMessages(id, roomId, limit)),
+            ])
+            const merged = new Map<string, Record<string, unknown>>()
+            for (const message of remote) {
+              const summary = roomMessageSummary(message)
+              merged.set(str(summary['id']), summary)
+            }
+            for (const message of cached) {
+              merged.set(message.id, { ...message })
+            }
+            return ok({ messages: [...merged.values()] })
+          }
+          return ok({ messages: deps.hub.messages(id, channelId, limit) })
+        }
+        case 'messages.markRead': {
+          const id = connectionFor(deps, payload)
+          const channelId = str(payload['channelId'] ?? payload['channel_id'], 'main')
+          if (payload['all'] === true) deps.hub.markAllRead(id)
+          else deps.hub.markRead(id, channelId)
+          return ok({ unread: deps.hub.unreadByChannel(id), total: deps.hub.unreadFor(id) })
+        }
+        case 'rooms.list': {
+          const id = connectionFor(deps, payload)
+          const rooms = await deps.pool.listRooms(id).catch(() => deps.hub.rooms(id))
+          deps.hub.ingestRooms(id, rooms)
+          return ok({ rooms })
+        }
+        case 'rooms.create': {
+          const id = connectionFor(deps, payload)
+          const name = str(payload['name']).trim()
+          if (!name) return fail('coworker/room_name_required', 'name is required')
+          const room = await deps.pool.createRoom(id, {
+            name,
+            ...(str(payload['description']) ? { description: str(payload['description']) } : {}),
+            ...(Array.isArray(payload['members'])
+              ? {
+                  members: payload['members'].filter(
+                    (member) => member && typeof member === 'object',
+                  ) as Array<Record<string, unknown>>,
+                }
+              : {}),
+            ...(str(payload['defaultUnmentionedPolicy']) === 'member_modes'
+              ? { defaultUnmentionedPolicy: 'member_modes' as const }
+              : {}),
+            ...(Number.isFinite(Number(payload['maxAutoHops']))
+              ? { maxAutoHops: Number(payload['maxAutoHops']) }
+              : {}),
+          })
+          return ok({ room })
+        }
+        case 'rooms.update': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const patch = record(payload['patch'])
+          const room = await deps.pool.updateRoom(id, roomId, patch)
+          return ok({ room })
+        }
+        case 'rooms.messages': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const messages = await deps.pool.roomMessages(id, roomId, {
+            ...(Number.isFinite(Number(payload['afterSeq']))
+              ? { afterSeq: Number(payload['afterSeq']) }
+              : {}),
+            ...(Number.isFinite(Number(payload['limit']))
+              ? { limit: Number(payload['limit']) }
+              : {}),
+          })
+          return ok({ messages: messages.map(roomMessageSummary) })
+        }
+        case 'rooms.send': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id'])
+          const text = str(payload['text'] ?? payload['message'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!text.trim()) return fail('coworker/message_required', 'text is required')
+          const mentions = Array.isArray(payload['mentions'])
+            ? payload['mentions'].map((item) => String(item))
+            : []
+          const result = await deps.pool.sendRoomMessage(id, roomId, {
+            text,
+            ...(mentions.length > 0 ? { mentions } : {}),
+          })
+          return ok(result)
+        }
+        case 'rooms.nudge': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id'])
+          const memberIds = Array.isArray(payload['memberIds'])
+            ? payload['memberIds'].map((item) => String(item))
+            : []
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (memberIds.length === 0) {
+            return fail('coworker/mentions_required', 'memberIds is required')
+          }
+          const note = str(payload['note'], 'Please review the unread messages.')
+          const result = await deps.pool.sendRoomMessage(id, roomId, {
+            text: note,
+            mentions: memberIds,
+          })
+          return ok(result)
+        }
+        case 'attention.snapshot': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.attention(id))
+        }
+        case 'attention.setLock': {
+          const id = connectionFor(deps, payload)
+          const ownerId = str(payload['ownerId'] ?? payload['owner_id'], 'main')
+          const channelKey = str(payload['channelKey'] ?? payload['channel_key'])
+          if (!channelKey) return fail('coworker/channel_required', 'channelKey is required')
+          const mode = str(payload['mode'])
+          const result = await deps.pool.adminAttention(id, ownerId, 'lock', {
+            channel_key: channelKey,
+            ...(mode ? { mode } : {}),
+            ...(str(payload['reason']) ? { reason: str(payload['reason']) } : {}),
+          })
+          return ok(result)
+        }
+        case 'attention.setPolicy': {
+          const id = connectionFor(deps, payload)
+          const ownerId = str(payload['ownerId'] ?? payload['owner_id'], 'main')
+          const patch = record(payload['patch'])
+          if (Object.keys(patch).length === 0) {
+            return fail('coworker/policy_required', 'patch is required')
+          }
+          return ok(await deps.pool.adminAttention(id, ownerId, 'policy', patch))
+        }
+        case 'attention.rollback': {
+          const id = connectionFor(deps, payload)
+          const ownerId = str(payload['ownerId'] ?? payload['owner_id'], 'main')
+          const version = Number(payload['version'])
+          if (!Number.isInteger(version) || version < 1) {
+            return fail('coworker/version_required', 'version must be a positive integer')
+          }
+          return ok(await deps.pool.adminAttention(id, ownerId, 'rollback', { version }))
+        }
+        case 'agents.presets':
+          return ok(await deps.orchestrator.capabilities())
+        case 'agents.conversations': {
+          const limit = Number(payload['limit'] ?? 50)
+          return ok({
+            conversations: await deps.orchestrator.listConversations(
+              Number.isFinite(limit) ? limit : 50,
+            ),
+          })
+        }
+        case 'agents.config':
+          return ok({
+            exposeAgents: deps.config.exposeAgents,
+            coworkers: deps.config.coworkers.map((coworker) => ({
+              id: coworker.id,
+              permissionsMode: coworker.permissionsMode,
+              approvalsReviewer: coworker.approvalsReviewer,
+              exposedActors: coworker.exposedActors,
+            })),
+          })
+        case 'agents.saveConfig': {
+          const current = configForRpc(deps.config)
+          const exposeAgents = record(payload['exposeAgents'])
+          const merged = {
+            ...current,
+            exposeAgents: { ...record(current['exposeAgents']), ...exposeAgents },
+          }
+          const result = await deps.saveConfig(merged)
+          return ok(result)
+        }
+        case 'settings.get':
+          return ok({
+            config: configForRpc(deps.config),
+            capabilities: await deps.orchestrator.capabilities().catch(() => ({
+              presets: [],
+              subagents: [],
+            })),
+            coworkers: deps.pool.list().map((coworker) => ({
+              ...coworker,
+              tokenConfigured: deps.tokenConfigured(coworker.id),
+              adminTokenConfigured: deps.adminTokenConfigured(coworker.id),
+            })),
+          })
+        case 'settings.save': {
+          const current = configForRpc(deps.config)
+          const incoming = record(payload['config'])
+          const incomingCoworkers = coworkerListFrom(incoming['coworkers'])
+          const merged = {
+            ...current,
+            ...incoming,
+            coworkers:
+              incoming['coworkers'] !== undefined
+                ? withoutSecrets(incomingCoworkers)
+                : current['coworkers'],
+          }
+          const normalized = normalizeConfig(merged)
+          const requestedCoworkers = Array.isArray(merged['coworkers'])
+            ? merged['coworkers'].length
+            : 0
+          if (requestedCoworkers !== normalized.coworkers.length) {
+            return fail(
+              'coworker/config_invalid',
+              'one or more teammate entries are invalid (check id, base URL, token mode)',
+            )
+          }
+          // Credentials first: the profile edit below restarts this plugin, and
+          // the new instance must already be able to read the tokens.
+          for (const raw of incomingCoworkers) {
+            const item = record(raw)
+            const id = str(item['id'])
+            if (!id) continue
+            if (typeof item['token'] === 'string') {
+              await deps.saveToken(id, str(item['token']), 'communication')
+            }
+            if (typeof item['adminToken'] === 'string' || typeof item['admin_token'] === 'string') {
+              await deps.saveToken(id, str(item['adminToken'] ?? item['admin_token']), 'admin')
+            }
+          }
+          const result = await deps.saveConfig(merged)
+          return ok({ ...result, config: configForRpc(normalized) })
+        }
+        case 'settings.setToken': {
+          const id = connectionFor(deps, payload)
+          const kind = str(payload['kind'], 'communication') === 'admin' ? 'admin' : 'communication'
+          await deps.saveToken(id, str(payload['token']), kind)
+          return ok({ saved: true })
+        }
+        default:
+          return fail('coworker/unknown_endpoint', `unknown endpoint ${endpoint}`, { endpoint })
+      }
+    } catch (error) {
+      const message =
+        signal.aborted && (error as Error)?.name === 'AbortError'
+          ? 'request aborted'
+          : error instanceof Error
+            ? error.message
+            : String(error)
+      deps.logger?.warn(`RPC ${endpoint} failed: ${message}`)
+      return fail('coworker/rpc_failed', message)
+    }
+  }
+}

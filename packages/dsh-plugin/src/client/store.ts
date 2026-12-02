@@ -1,0 +1,806 @@
+import type {
+  ActiveView,
+  ChannelView,
+  ClientContext,
+  CoworkerDetail,
+  CoworkerUiState,
+  CoworkerView,
+  RoomView,
+  ToastView,
+  UiAttachment,
+  UiMessage,
+} from './types.js'
+
+const EMPTY_STATE: CoworkerUiState = {
+  ready: false,
+  loading: false,
+  error: null,
+  config: null,
+  coworkers: [],
+  details: {},
+  capabilities: { presets: [], subagents: [] },
+  activeCoworkerId: null,
+  activeChannelId: 'main',
+  view: 'chat',
+  messages: {},
+  unread: {},
+  totalUnread: 0,
+  onlineCount: 0,
+  toasts: [],
+  roomCursors: {},
+  settingsSaved: false,
+  pendingSends: 0,
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function array(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function text(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function messageKey(coworkerId: string, channelId: string): string {
+  return `${coworkerId}::${channelId}`
+}
+
+function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessage | null {
+  const item = record(raw)
+  const id = text(item['id']) || text(item['message_id'])
+  if (!id) return null
+  return {
+    id,
+    coworkerId,
+    channelId,
+    actor: text(item['actor'], 'main'),
+    ...(text(item['actorName'] ?? item['actor_name'])
+      ? { actorName: text(item['actorName'] ?? item['actor_name']) }
+      : {}),
+    text: text(item['text'] ?? item['content']),
+    timestamp: text(item['timestamp'] ?? item['created_at']) || new Date().toISOString(),
+    fromUser: item['fromUser'] === true || item['from_user'] === true,
+    attachments: Array.isArray(item['attachments']) ? item['attachments'] : [],
+    ...(Array.isArray(item['mentions']) ? { mentions: item['mentions'].map(String) } : {}),
+    ...(item['pending'] === true ? { pending: true } : {}),
+    ...(item['failed'] === true ? { failed: true } : {}),
+  }
+}
+
+function asChannel(raw: unknown): ChannelView | null {
+  const item = record(raw)
+  const id = text(item['id'])
+  if (!id) return null
+  const kindRaw = text(item['kind'], 'dm')
+  const kind: ChannelView['kind'] =
+    kindRaw === 'main' || kindRaw === 'sprite' || kindRaw === 'room' ? kindRaw : 'dm'
+  return {
+    id,
+    kind,
+    label: text(item['label'], id),
+    ...(text(item['status']) ? { status: text(item['status']) } : {}),
+    ...(item['thinking'] === true ? { thinking: true } : {}),
+    ...(Array.isArray(item['members'])
+      ? {
+          members: item['members'].filter(
+            (member) => member && typeof member === 'object',
+          ) as Array<Record<string, unknown>>,
+        }
+      : {}),
+    ...(text(item['defaultUnmentionedPolicy'] ?? item['default_unmentioned_policy'])
+      ? {
+          defaultUnmentionedPolicy: text(
+            item['defaultUnmentionedPolicy'] ?? item['default_unmentioned_policy'],
+          ),
+        }
+      : {}),
+  }
+}
+
+function asRoom(raw: unknown): RoomView | null {
+  const item = record(raw)
+  const id = text(item['id'])
+  if (!id) return null
+  return {
+    id,
+    name: text(item['name'], id),
+    description: text(item['description']),
+    members: Array.isArray(item['members'])
+      ? (item['members'].filter((member) => member && typeof member === 'object') as Array<
+          Record<string, unknown>
+        >)
+      : [],
+    ...(text(item['default_unmentioned_policy'] ?? item['defaultUnmentionedPolicy'])
+      ? {
+          default_unmentioned_policy: text(
+            item['default_unmentioned_policy'] ?? item['defaultUnmentionedPolicy'],
+          ),
+        }
+      : {}),
+    ...(typeof item['max_auto_hops'] === 'number'
+      ? { max_auto_hops: item['max_auto_hops'] }
+      : typeof item['maxAutoHops'] === 'number'
+        ? { maxAutoHops: item['maxAutoHops'] }
+        : {}),
+    ...(text(item['updated_at']) ? { updated_at: text(item['updated_at']) } : {}),
+  }
+}
+
+function asCoworker(raw: unknown): CoworkerView | null {
+  const item = record(raw)
+  const id = text(item['id'])
+  if (!id) return null
+  const statusRaw = text(item['status'], 'offline')
+  const status: CoworkerView['status'] =
+    statusRaw === 'online' || statusRaw === 'connecting' || statusRaw === 'error'
+      ? statusRaw
+      : 'offline'
+  const modeRaw = text(item['mode'], 'direct')
+  return {
+    id,
+    displayName: text(item['displayName'], id),
+    mode: modeRaw === 'relay' || modeRaw === 'local' ? modeRaw : 'direct',
+    baseUrl: text(item['baseUrl']),
+    enabled: item['enabled'] !== false,
+    online: item['online'] === true,
+    status,
+    participantId: text(item['participantId']) || null,
+    latencyMs: typeof item['latencyMs'] === 'number' ? item['latencyMs'] : null,
+    detail: text(item['detail']) || null,
+    permissionsMode:
+      text(item['permissionsMode']) === 'deny' || text(item['permissionsMode']) === 'delegate'
+        ? (text(item['permissionsMode']) as CoworkerView['permissionsMode'])
+        : 'user',
+    approvalsReviewer:
+      text(item['approvalsReviewer']) === 'coworker' || text(item['approvalsReviewer']) === 'none'
+        ? (text(item['approvalsReviewer']) as CoworkerView['approvalsReviewer'])
+        : 'user',
+    actorId: text(item['actorId'], 'standard'),
+    tokenConfigured: item['tokenConfigured'] === true,
+    adminTokenConfigured: item['adminTokenConfigured'] === true,
+    local:
+      item['local'] && typeof item['local'] === 'object'
+        ? (item['local'] as CoworkerView['local'])
+        : null,
+  }
+}
+
+export interface CoworkerStoreOptions {
+  readonly notify?: (toast: ToastView) => void
+}
+
+/** Observable UI store shared by every slot. */
+export class CoworkerStore {
+  private state: CoworkerUiState = EMPTY_STATE
+  private readonly listeners = new Set<() => void>()
+  private readonly ctx: ClientContext
+  private readonly options: CoworkerStoreOptions
+  private disposed = false
+
+  constructor(ctx: ClientContext, options: CoworkerStoreOptions = {}) {
+    this.ctx = ctx
+    this.options = options
+  }
+
+  getSnapshot = (): CoworkerUiState => this.state
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private set(patch: Partial<CoworkerUiState>): void {
+    this.state = { ...this.state, ...patch }
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  private async call<T>(endpoint: string, payload: unknown = {}): Promise<T> {
+    const result = await this.ctx.connection.rpc.call('/coworker', endpoint, payload)
+    if (!result.ok) throw new Error(result.error.message)
+    return result.value as T
+  }
+
+  private totalUnreadOf(unread: Record<string, Record<string, number>>): number {
+    let total = 0
+    for (const channels of Object.values(unread)) {
+      for (const count of Object.values(channels)) total += count
+    }
+    return total
+  }
+
+  private onlineCountOf(coworkers: CoworkerView[]): number {
+    return coworkers.filter((coworker) => coworker.online).length
+  }
+
+  async loadBaseline(): Promise<void> {
+    if (this.disposed) return
+    this.set({ loading: true, error: null })
+    try {
+      const value = record(await this.call<Record<string, unknown>>('baseline'))
+      const coworkers = array(value['coworkers'])
+        .map(asCoworker)
+        .filter((item): item is CoworkerView => item !== null)
+      const details: Record<string, CoworkerDetail> = {}
+      const messages: Record<string, UiMessage[]> = { ...this.state.messages }
+      const unread: Record<string, Record<string, number>> = { ...this.state.unread }
+      for (const rawDetail of array(value['details'])) {
+        const detail = record(rawDetail)
+        const coworkerId = text(detail['coworkerId'])
+        if (!coworkerId) continue
+        const channels = array(detail['channels'])
+          .map(asChannel)
+          .filter((item): item is ChannelView => item !== null)
+        const rooms = array(detail['rooms'])
+          .map(asRoom)
+          .filter((item): item is RoomView => item !== null)
+        const attention = record(detail['attention'])
+        details[coworkerId] = {
+          coworkerId,
+          channels:
+            channels.length > 0 ? channels : [{ id: 'main', kind: 'main', label: 'Main line' }],
+          rooms,
+          attention: Object.keys(attention).length > 0 ? attention : null,
+        }
+        const rawMessages = record(detail['messages'])
+        for (const [channelId, list] of Object.entries(rawMessages)) {
+          const key = messageKey(coworkerId, channelId)
+          const converted = array(list)
+            .map((item) => asMessage(item, coworkerId, channelId))
+            .filter((item): item is UiMessage => item !== null)
+          const existing = messages[key] ?? []
+          const pending = existing.filter((item) => item.pending || item.failed)
+          const merged = new Map(converted.map((item) => [item.id, item]))
+          for (const item of pending) merged.set(item.id, item)
+          messages[key] = [...merged.values()]
+        }
+      }
+      const hub = record(value['hub'])
+      for (const rawState of array(hub['coworkers'])) {
+        const state = record(rawState)
+        const coworkerId = text(state['coworkerId'])
+        if (!coworkerId) continue
+        unread[coworkerId] = {
+          ...(unread[coworkerId] ?? {}),
+          ...(record(state['unread']) as Record<string, number>),
+        }
+      }
+      const capabilities = record(value['capabilities'])
+      const activeExists = coworkers.some((coworker) => coworker.id === this.state.activeCoworkerId)
+      const active =
+        (activeExists ? this.state.activeCoworkerId : null) ??
+        coworkers.find((coworker) => coworker.online)?.id ??
+        coworkers[0]?.id ??
+        null
+      const activeDetail = active ? details[active] : undefined
+      const activeChannelId =
+        activeDetail?.channels.some((channel) => channel.id === this.state.activeChannelId) === true
+          ? this.state.activeChannelId
+          : 'main'
+      this.set({
+        ready: true,
+        loading: false,
+        error: null,
+        config: record(value['config']),
+        coworkers,
+        details,
+        capabilities: {
+          presets: array(capabilities['presets']).filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+          ),
+          subagents: array(capabilities['subagents']).map(String),
+        },
+        activeCoworkerId: active,
+        activeChannelId,
+        messages,
+        unread,
+        totalUnread: this.totalUnreadOf(unread),
+        onlineCount: this.onlineCountOf(coworkers),
+      })
+    } catch (error) {
+      this.set({
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  selectCoworker(coworkerId: string): void {
+    const detail = this.state.details[coworkerId]
+    const channelId = detail?.channels[0]?.id ?? 'main'
+    this.set({ activeCoworkerId: coworkerId, activeChannelId: channelId, view: 'chat' })
+    if (!detail) void this.refreshCoworker(coworkerId)
+  }
+
+  selectChannel(channelId: string): void {
+    this.set({ activeChannelId: channelId, view: 'chat' })
+    this.markRead(channelId)
+  }
+
+  setView(view: ActiveView): void {
+    this.set({ view })
+  }
+
+  async refreshCoworker(coworkerId: string): Promise<void> {
+    try {
+      const [sprites, rooms, attention] = await Promise.all([
+        this.call<Record<string, unknown>>('coworkers.status', { coworkerId }),
+        this.call<Record<string, unknown>>('rooms.list', { coworkerId }).catch(() => ({
+          rooms: [],
+        })),
+        this.call<Record<string, unknown>>('attention.snapshot', { coworkerId }).catch(() => null),
+      ])
+      const coworker = asCoworker(sprites['coworker'] ?? sprites)
+      const roomList = array(rooms['rooms'])
+        .map(asRoom)
+        .filter((item): item is RoomView => item !== null)
+      const existing = this.state.details[coworkerId]
+      const channels: ChannelView[] = [
+        { id: 'main', kind: 'main', label: 'Main line' },
+        ...(existing?.channels.filter((channel) => channel.kind === 'sprite') ?? []),
+        ...roomList.map((room) => ({
+          id: `room:${room.id}`,
+          kind: 'room' as const,
+          label: room.name,
+          members: room.members,
+          defaultUnmentionedPolicy:
+            room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy ?? 'main_only',
+        })),
+        ...(existing?.channels.filter((channel) => channel.kind === 'dm') ?? []),
+      ]
+      this.set({
+        details: {
+          ...this.state.details,
+          [coworkerId]: {
+            coworkerId,
+            channels,
+            rooms: roomList,
+            attention:
+              attention && Object.keys(record(attention)).length > 0 ? record(attention) : null,
+          },
+        },
+        coworkers: this.state.coworkers.map((item) =>
+          item.id === coworkerId && coworker ? { ...item, ...coworker } : item,
+        ),
+      })
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  markRead(channelId: string, all = false): void {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return
+    const unread = { ...this.state.unread }
+    if (all) {
+      unread[coworkerId] = {}
+    } else {
+      unread[coworkerId] = { ...(unread[coworkerId] ?? {}) }
+      unread[coworkerId][channelId] = 0
+    }
+    this.set({ unread, totalUnread: this.totalUnreadOf(unread) })
+    void this.call('messages.markRead', { coworkerId, channelId, all }).catch(() => undefined)
+  }
+
+  private appendMessage(coworkerId: string, channelId: string, message: UiMessage): void {
+    const key = messageKey(coworkerId, channelId)
+    const list = this.state.messages[key] ?? []
+    const index = list.findIndex((item) => item.id === message.id)
+    let next: UiMessage[]
+    if (index >= 0) {
+      next = [...list]
+      next[index] = message
+    } else {
+      next = [...list, message]
+    }
+    this.set({ messages: { ...this.state.messages, [key]: next } })
+  }
+
+  private replaceMessage(
+    coworkerId: string,
+    channelId: string,
+    localId: string,
+    message: UiMessage | null,
+    failed = false,
+  ): void {
+    const key = messageKey(coworkerId, channelId)
+    const list = this.state.messages[key] ?? []
+    const index = list.findIndex((item) => item.id === localId)
+    if (index < 0) {
+      if (message) this.appendMessage(coworkerId, channelId, message)
+      return
+    }
+    if (failed) {
+      const next = [...list]
+      next[index] = { ...next[index]!, pending: false, failed: true }
+      this.set({ messages: { ...this.state.messages, [key]: next } })
+      return
+    }
+    if (!message) {
+      this.set({
+        messages: { ...this.state.messages, [key]: list.filter((item) => item.id !== localId) },
+      })
+      return
+    }
+    const next = list.filter((item) => item.id !== localId && item.id !== message.id)
+    next.push(message)
+    this.set({ messages: { ...this.state.messages, [key]: next } })
+  }
+
+  async sendMessage(input: {
+    text: string
+    attachments?: readonly UiAttachment[]
+    quote?: string
+  }): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    const channelId = this.state.activeChannelId
+    if (!coworkerId || (!input.text.trim() && (input.attachments?.length ?? 0) === 0)) return
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const local: UiMessage = {
+      id: localId,
+      coworkerId,
+      channelId,
+      actor: 'user',
+      actorName: 'You',
+      text: input.text,
+      timestamp: new Date().toISOString(),
+      fromUser: true,
+      pending: true,
+      ...(input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : {}),
+    }
+    this.appendMessage(coworkerId, channelId, local)
+    this.set({ pendingSends: this.state.pendingSends + 1 })
+    try {
+      if (channelId.startsWith('room:')) {
+        const result = await this.call<Record<string, unknown>>('rooms.send', {
+          coworkerId,
+          roomId: channelId.slice('room:'.length),
+          text: input.text,
+          ...(this.mentionsFrom(input.text).length > 0
+            ? { mentions: this.mentionsFrom(input.text) }
+            : {}),
+        })
+        const rawMessage = record(result['message'])
+        const room = asRoom(result['room'])
+        const message = asMessage(
+          {
+            id: text(rawMessage['message_id']) || `${Date.now()}`,
+            actor: text(rawMessage['speaker_kind'], 'main'),
+            actorName: text(rawMessage['speaker_name']),
+            text: text(rawMessage['content']),
+            timestamp: text(rawMessage['created_at']),
+            fromUser: true,
+          },
+          coworkerId,
+          channelId,
+        )
+        this.replaceMessage(coworkerId, channelId, localId, message)
+        if (room) this.upsertRoom(coworkerId, room)
+      } else {
+        const result = await this.call<Record<string, unknown>>('messages.send', {
+          coworkerId,
+          channelId,
+          text: input.text,
+          ...(input.attachments && input.attachments.length > 0
+            ? { attachments: input.attachments }
+            : {}),
+          ...(input.quote ? { quote: input.quote } : {}),
+        })
+        const rawMessage = record(result['message'])
+        const message = asMessage(
+          {
+            ...rawMessage,
+            actor: 'user',
+            actorName: 'You',
+            fromUser: true,
+          },
+          coworkerId,
+          channelId,
+        )
+        this.replaceMessage(coworkerId, channelId, localId, message)
+      }
+      this.set({ pendingSends: Math.max(0, this.state.pendingSends - 1) })
+    } catch (error) {
+      this.replaceMessage(coworkerId, channelId, localId, null, true)
+      this.set({
+        pendingSends: Math.max(0, this.state.pendingSends - 1),
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  private mentionsFrom(textValue: string): string[] {
+    const matches = textValue.matchAll(/@([A-Za-z0-9._:-]+)/g)
+    const out: string[] = []
+    for (const match of matches) {
+      if (match[1] && !out.includes(match[1])) out.push(match[1])
+    }
+    return out
+  }
+
+  private upsertRoom(coworkerId: string, room: RoomView): void {
+    const detail = this.state.details[coworkerId]
+    if (!detail) return
+    const rooms = detail.rooms.some((item) => item.id === room.id)
+      ? detail.rooms.map((item) => (item.id === room.id ? room : item))
+      : [...detail.rooms, room]
+    const channelId = `room:${room.id}`
+    const channels = detail.channels.some((channel) => channel.id === channelId)
+      ? detail.channels
+      : [
+          ...detail.channels,
+          {
+            id: channelId,
+            kind: 'room' as const,
+            label: room.name,
+            members: room.members,
+            defaultUnmentionedPolicy:
+              room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy ?? 'main_only',
+          },
+        ]
+    this.set({
+      details: {
+        ...this.state.details,
+        [coworkerId]: { ...detail, rooms, channels },
+      },
+    })
+  }
+
+  async createRoom(input: {
+    name: string
+    description?: string
+    defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
+  }): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    const result = await this.call<Record<string, unknown>>('rooms.create', {
+      coworkerId,
+      ...input,
+    })
+    const room = asRoom(result['room'])
+    if (room) this.upsertRoom(coworkerId, room)
+    return room
+  }
+
+  async refreshAttention(): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return
+    try {
+      const snapshot = await this.call<Record<string, unknown>>('attention.snapshot', {
+        coworkerId,
+      })
+      const detail = this.state.details[coworkerId]
+      if (!detail) return
+      this.set({
+        details: {
+          ...this.state.details,
+          [coworkerId]: { ...detail, attention: snapshot },
+        },
+      })
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async setAttentionLock(input: {
+    ownerId: string
+    channelKey: string
+    mode?: string
+    reason?: string
+  }): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return
+    await this.call('attention.setLock', { coworkerId, ...input })
+    await this.refreshAttention()
+  }
+
+  async setAttentionPolicy(ownerId: string, patch: Record<string, unknown>): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return
+    await this.call('attention.setPolicy', { coworkerId, ownerId, patch })
+    await this.refreshAttention()
+  }
+
+  async rollbackAttention(ownerId: string, version: number): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return
+    await this.call('attention.rollback', { coworkerId, ownerId, version })
+    await this.refreshAttention()
+  }
+
+  async connectCoworker(id: string): Promise<void> {
+    try {
+      await this.call('coworkers.reconnect', { coworkerId: id })
+      await this.loadBaseline()
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async disconnectCoworker(id: string): Promise<void> {
+    try {
+      await this.call('coworkers.disconnect', { coworkerId: id })
+      await this.loadBaseline()
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async startLocal(id: string): Promise<void> {
+    try {
+      await this.call('local.start', { coworkerId: id })
+      await this.loadBaseline()
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async stopLocal(id: string): Promise<void> {
+    try {
+      await this.call('local.stop', { coworkerId: id })
+      await this.loadBaseline()
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async saveSettings(config: Record<string, unknown>): Promise<boolean> {
+    try {
+      const result = await this.call<Record<string, unknown>>('settings.save', { config })
+      this.set({
+        config: record(result['config']) ?? config,
+        settingsSaved: true,
+        error: null,
+      })
+      setTimeout(() => {
+        void this.loadBaseline()
+      }, 1_200)
+      return true
+    } catch (error) {
+      this.set({ error: error instanceof Error ? error.message : String(error) })
+      return false
+    }
+  }
+
+  clearSettingsSaved(): void {
+    this.set({ settingsSaved: false })
+  }
+
+  dismissToast(id: string): void {
+    this.set({ toasts: this.state.toasts.filter((toast) => toast.id !== id) })
+  }
+
+  navigateToast(toast: ToastView): void {
+    const detail = this.state.details[toast.coworkerId]
+    if (detail) {
+      this.set({
+        activeCoworkerId: toast.coworkerId,
+        activeChannelId: toast.channelId,
+        view: 'chat',
+      })
+      this.markRead(toast.channelId)
+    } else {
+      this.selectCoworker(toast.coworkerId)
+    }
+    this.dismissToast(toast.id)
+  }
+
+  applyEvent(type: string, rawData: unknown): void {
+    const data = record(rawData)
+    if (type === 'coworker.message') {
+      const coworkerId = text(data['coworkerId'])
+      const channelId = text(data['channelId'])
+      if (!coworkerId || !channelId) return
+      const message = asMessage({ ...data, id: data['id'] }, coworkerId, channelId)
+      if (message) this.appendMessage(coworkerId, channelId, message)
+      return
+    }
+    if (type === 'coworker.room.message') {
+      const coworkerId = text(data['coworkerId'])
+      const room = asRoom(data['room'])
+      const rawMessage = record(data['message'])
+      if (!coworkerId || !room) return
+      this.upsertRoom(coworkerId, room)
+      const message = asMessage(
+        {
+          id: text(rawMessage['id']) || `${Date.now()}`,
+          actor: text(rawMessage['actor'], 'main'),
+          actorName: text(rawMessage['actorName']),
+          text: text(rawMessage['text']),
+          timestamp: text(rawMessage['timestamp']),
+          fromUser: rawMessage['fromUser'] === true,
+          mentions: rawMessage['mentions'],
+        },
+        coworkerId,
+        `room:${room.id}`,
+      )
+      if (message) this.appendMessage(coworkerId, `room:${room.id}`, message)
+      return
+    }
+    if (type === 'coworker.unread') {
+      const coworkerId = text(data['coworkerId'])
+      const channelId = text(data['channelId'])
+      if (!coworkerId) return
+      const unread = { ...this.state.unread }
+      unread[coworkerId] = { ...(unread[coworkerId] ?? {}) }
+      unread[coworkerId][channelId] = Number(data['unread'] ?? 0)
+      if (unread[coworkerId][channelId] === 0) delete unread[coworkerId][channelId]
+      this.set({ unread, totalUnread: this.totalUnreadOf(unread) })
+      return
+    }
+    if (type === 'coworker.status') {
+      const coworkerId = text(data['coworkerId'])
+      const status = text(data['status'])
+      if (!coworkerId) return
+      const coworkers = this.state.coworkers.map((coworker) =>
+        coworker.id === coworkerId
+          ? {
+              ...coworker,
+              status:
+                status === 'online' || status === 'connecting' || status === 'error'
+                  ? (status as CoworkerView['status'])
+                  : ('offline' as const),
+              online: status === 'online',
+              ...(text(data['participantId'])
+                ? { participantId: text(data['participantId']) }
+                : {}),
+            }
+          : coworker,
+      )
+      this.set({ coworkers, onlineCount: this.onlineCountOf(coworkers) })
+      return
+    }
+    if (type === 'coworker.notify') {
+      const toast: ToastView = {
+        id: text(data['id']) || `${Date.now()}`,
+        coworkerId: text(data['coworkerId']),
+        coworkerName: text(data['coworkerName'], 'Coworker'),
+        channelId: text(data['channelId'], 'main'),
+        actor: text(data['actor'], 'main'),
+        ...(text(data['actorName']) ? { actorName: text(data['actorName']) } : {}),
+        text: text(data['text']),
+        timestamp: text(data['timestamp']) || new Date().toISOString(),
+      }
+      if (!toast.id || !toast.text) return
+      const toasts = [toast, ...this.state.toasts.filter((item) => item.id !== toast.id)].slice(
+        0,
+        4,
+      )
+      this.set({ toasts })
+      this.options.notify?.(toast)
+      return
+    }
+    if (type === 'coworker.attention.updated') {
+      const coworkerId = text(data['coworkerId'])
+      if (!coworkerId) return
+      const detail = this.state.details[coworkerId]
+      if (!detail) return
+      const snapshot = { owners: [data], generated_at: new Date().toISOString() }
+      this.set({
+        details: {
+          ...this.state.details,
+          [coworkerId]: { ...detail, attention: snapshot },
+        },
+      })
+      return
+    }
+    if (type === 'coworker.room.read_cursor') {
+      const cursor = record(data['cursor'])
+      const channelKey = text(cursor['channel_key'])
+      if (!channelKey) return
+      this.set({ roomCursors: { ...this.state.roomCursors, [channelKey]: cursor } })
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.listeners.clear()
+  }
+}

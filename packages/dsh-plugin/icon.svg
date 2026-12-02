@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Coworker">
+  <defs>
+    <linearGradient id="cw" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5b8def" />
+      <stop offset="1" stop-color="#8b5cf6" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#cw)" />
+  <path
+    d="M17 20.5A5.5 5.5 0 0 1 22.5 15h13A5.5 5.5 0 0 1 41 20.5v7A5.5 5.5 0 0 1 35.5 33H26l-6.2 4.6a1 1 0 0 1-1.6-.8V33h-.7A5.5 5.5 0 0 1 12 27.5v-7Z"
+    fill="#fff"
+    opacity=".95"
+  />
+  <path
+    d="M27 31.5A5.5 5.5 0 0 1 32.5 26h9A5.5 5.5 0 0 1 47 31.5v5a5.5 5.5 0 0 1-5.5 5.5H41v3.7a1 1 0 0 1-1.6.8L34 42h-1.5A5.5 5.5 0 0 1 27 36.5v-5Z"
+    fill="#fff"
+    opacity=".72"
+  />
+  <circle cx="32" cy="24" r="2.1" fill="#5b8def" />
+  <circle cx="37" cy="24" r="2.1" fill="#5b8def" opacity=".75" />
+</svg>

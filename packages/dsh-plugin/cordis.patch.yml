@@ -1,0 +1,3 @@
+- insert:
+    - id: coworker
+      name: '@virtualbeings/dsh-plugin-coworker'

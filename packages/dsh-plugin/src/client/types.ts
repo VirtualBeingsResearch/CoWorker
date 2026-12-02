@@ -1,0 +1,157 @@
+export type RpcResult<T = unknown> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: { code: string; message: string; details: object } }
+
+export interface ClientConnection {
+  readonly rpc: {
+    call(
+      channel: string,
+      endpoint: string,
+      payload: unknown,
+      signal?: AbortSignal,
+    ): Promise<RpcResult>
+  }
+}
+
+export interface ClientLocale {
+  register(ns: string, dicts: Record<string, Record<string, string>>): () => void
+  getLocale(): { active: string }
+  subscribe?(fn: () => void): () => void
+}
+
+export interface ClientSlotRegistration {
+  [key: string]: unknown
+}
+
+export interface ClientSlots {
+  inject(key: string, register: () => () => void): () => void
+  register(options: Record<string, unknown>, component: (props: never) => unknown): () => void
+}
+
+export interface ClientLayout {
+  selectPanel(panelId: string | null): void
+}
+
+export interface ClientContext {
+  effect(fn: () => void | (() => void), label?: string): () => void
+  on(event: string, listener: (...args: never[]) => unknown): () => void
+  readonly connection: ClientConnection
+  readonly locale: ClientLocale
+  readonly slots: ClientSlots
+  readonly layout?: ClientLayout
+}
+
+export interface CoworkerView {
+  id: string
+  displayName: string
+  mode: 'direct' | 'relay' | 'local'
+  baseUrl: string
+  enabled: boolean
+  online: boolean
+  status: 'online' | 'offline' | 'connecting' | 'error'
+  participantId: string | null
+  latencyMs: number | null
+  detail: string | null
+  permissionsMode: 'user' | 'deny' | 'delegate'
+  approvalsReviewer: 'user' | 'coworker' | 'none'
+  actorId: string
+  tokenConfigured?: boolean
+  adminTokenConfigured?: boolean
+  local: LocalDiagnosis | null
+}
+
+export interface LocalDiagnosis {
+  state: 'stopped' | 'starting' | 'running' | 'error'
+  instanceId: string
+  dataDir: string
+  url: string | null
+  port: number | null
+  pid: number | null
+  llmBridge: { state: string; url: string | null; model: string; providerName: string }
+  logs: string[]
+  lastError: string | null
+}
+
+export interface ChannelView {
+  id: string
+  kind: 'main' | 'sprite' | 'room' | 'dm'
+  label: string
+  status?: string
+  thinking?: boolean
+  members?: Array<Record<string, unknown>>
+  defaultUnmentionedPolicy?: string
+}
+
+export interface RoomView {
+  id: string
+  name: string
+  description: string
+  members: Array<Record<string, unknown>>
+  default_unmentioned_policy?: string
+  defaultUnmentionedPolicy?: string
+  max_auto_hops?: number
+  maxAutoHops?: number
+  updated_at?: string
+}
+
+export interface UiAttachment {
+  filename: string
+  media_type: string
+  data: string
+}
+
+export interface UiMessage {
+  id: string
+  coworkerId: string
+  channelId: string
+  actor: string
+  actorName?: string
+  text: string
+  timestamp: string
+  fromUser: boolean
+  attachments?: readonly unknown[]
+  mentions?: readonly string[]
+  pending?: boolean
+  failed?: boolean
+}
+
+export interface ToastView {
+  id: string
+  coworkerId: string
+  coworkerName: string
+  channelId: string
+  actor: string
+  actorName?: string
+  text: string
+  timestamp: string
+}
+
+export interface CoworkerDetail {
+  coworkerId: string
+  channels: ChannelView[]
+  rooms: RoomView[]
+  attention: Record<string, unknown> | null
+}
+
+export type ActiveView = 'chat' | 'attention'
+
+export interface CoworkerUiState {
+  ready: boolean
+  loading: boolean
+  error: string | null
+  config: Record<string, unknown> | null
+  coworkers: CoworkerView[]
+  details: Record<string, CoworkerDetail>
+  capabilities: { presets: Array<Record<string, unknown>>; subagents: string[] }
+  activeCoworkerId: string | null
+  activeChannelId: string
+  view: ActiveView
+  messages: Record<string, UiMessage[]>
+  unread: Record<string, Record<string, number>>
+  totalUnread: number
+  onlineCount: number
+  toasts: ToastView[]
+  roomCursors: Record<string, Record<string, unknown>>
+  settingsSaved: boolean
+  pendingSends: number
+}

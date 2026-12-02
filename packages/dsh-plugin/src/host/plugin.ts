@@ -1,0 +1,399 @@
+import type { ServerResponse } from 'node:http'
+import type {
+  ApprovalWaterfall,
+  DshAttachments,
+  DshConnection,
+  DshContext,
+  DshLlm,
+  DshSessionController,
+  DshTools,
+  DshWebServer,
+  UserQuestionWaterfall,
+} from './dsh/types.js'
+import { serviceOf } from './dsh/service.js'
+import {
+  configForRpc,
+  loadSecrets,
+  normalizeConfig,
+  persistConfig,
+  setCoworkerToken,
+  type CoworkerPluginConfig,
+  type CoworkerSecrets,
+} from './config.js'
+import { createDshLlmAdapter } from './local/llmBridge.js'
+import { ProactiveHub, type HubEvent } from './bridge/proactiveHub.js'
+import { ConnectionPool } from './bridge/connectionPool.js'
+import { CoworkerAgentOrchestrator } from './bridge/agentOrchestrator.js'
+import { createRpcHandler } from './rpc/endpoints.js'
+
+const EVENT_PATH = '/coworker/events'
+const HEARTBEAT_MS = 15_000
+
+interface PluginLogger {
+  info(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  error(...args: unknown[]): void
+}
+
+function loggerOf(ctx: DshContext): PluginLogger {
+  const logger = ctx.logger
+  if (logger) {
+    return {
+      info: (...args) => logger.info(...args),
+      warn: (...args) => logger.warn(...args),
+      error: (...args) => logger.error(...args),
+    }
+  }
+  return { info: () => {}, warn: () => {}, error: () => {} }
+}
+
+function writeEvent(res: ServerResponse, event: HubEvent | { type: string; data?: unknown }): void {
+  if (res.writableEnded || res.destroyed) return
+  const data = 'data' in event ? event.data : undefined
+  res.write(`event: ${event.type}\ndata: ${JSON.stringify(data ?? {})}\n\n`)
+}
+
+/**
+ * Mount the Coworker Host: transports, local child, proactive fan-out, RPC,
+ * client SSE, tools, and approval hooks.
+ */
+class CoworkerHost {
+  readonly config: CoworkerPluginConfig
+  private readonly ctx: DshContext
+  private readonly logger: PluginLogger
+  private readonly hub: ProactiveHub
+  private readonly pool: ConnectionPool
+  private readonly orchestrator: CoworkerAgentOrchestrator
+  private readonly clients = new Set<ServerResponse>()
+  private secrets: CoworkerSecrets = { tokens: {}, adminTokens: {} }
+  private ready: Promise<void>
+  private readonly disposers: Array<() => void | Promise<void>> = []
+  private disposed = false
+
+  constructor(ctx: DshContext, rawConfig: unknown) {
+    this.ctx = ctx
+    this.logger = loggerOf(ctx)
+    this.config = normalizeConfig(rawConfig)
+    const workspaceRoot = this.config.coworkers.length > 0 ? process.cwd() : process.cwd()
+    const llm = createDshLlmAdapter({
+      get llm() {
+        return serviceOf<DshLlm>(ctx, 'llm')
+      },
+      get attachments() {
+        return serviceOf<DshAttachments>(ctx, 'attachments')
+      },
+      get sessionController() {
+        return serviceOf<DshSessionController>(ctx, 'sessionController')
+      },
+    })
+    this.hub = new ProactiveHub({
+      displayName: (id) =>
+        this.config.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
+      toast: this.config.notifications.toast,
+      onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
+      onMessage: (message) => this.orchestrator.handleIncomingMessage(message),
+    })
+    this.pool = new ConnectionPool({
+      config: this.config,
+      ctx,
+      hub: this.hub,
+      secrets: this.secrets,
+      workspaceRoot,
+      ...(llm ? { llm } : {}),
+      logger: this.logger,
+    })
+    this.orchestrator = new CoworkerAgentOrchestrator({
+      ctx,
+      config: this.config,
+      pool: this.pool,
+      hub: this.hub,
+      logger: this.logger,
+    })
+    this.registerInfrastructure()
+    this.ready = this.initialize()
+  }
+
+  private registerInfrastructure(): void {
+    this.orchestrator.attachHooks()
+    this.withService('tools', (scope) => {
+      this.orchestrator.registerTools(serviceOf<DshTools>(scope, 'tools'))
+    })
+    this.withService('webServer', (scope) => this.registerSse(scope))
+    // The RPC registry registers its physical route through the caller's
+    // webServer, so the injected scope must carry both services.
+    this.withServices(['connection', 'webServer'], (scope) => this.registerRpc(scope))
+  }
+
+  /**
+   * Run once the named services are available. Cordis delays `inject` callbacks
+   * until activation order satisfies them; profiles without the capability
+   * simply never run the callback.
+   */
+  private withService(name: string, run: (scope: DshContext) => void): void {
+    this.withServices([name], run)
+  }
+
+  private withServices(names: readonly string[], run: (scope: DshContext) => void): void {
+    if (typeof this.ctx.inject === 'function') {
+      this.disposers.push(
+        this.ctx.inject(names, (scope) => {
+          if (!names.every((name) => serviceOf(scope, name) !== undefined)) return
+          run(scope)
+        }),
+      )
+      return
+    }
+    if (names.every((name) => serviceOf(this.ctx, name) !== undefined)) run(this.ctx)
+  }
+
+  private registerSse(scope: DshContext): void {
+    const webServer = serviceOf<DshWebServer>(scope, 'webServer')
+    if (!webServer) return
+    const dispose = webServer.register({
+      kind: 'prefix',
+      path: EVENT_PATH,
+      handler: (req, res) => {
+        const rejection = serviceOf<DshConnection>(this.ctx, 'connection')?.requestRejection({
+          headers: req.headers,
+        })
+        if (rejection !== undefined) {
+          res.writeHead(rejection)
+          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        res.write(': connected\n\n')
+        this.clients.add(res)
+        writeEvent(res, { type: 'coworker.ready', data: { at: new Date().toISOString() } })
+        const unsubscribe = this.hub.subscribe((event) => writeEvent(res, event))
+        const heartbeat = setInterval(() => {
+          if (!res.writableEnded) res.write(': ping\n\n')
+        }, HEARTBEAT_MS)
+        heartbeat.unref?.()
+        const close = (): void => {
+          clearInterval(heartbeat)
+          unsubscribe()
+          this.clients.delete(res)
+          if (!res.writableEnded) res.end()
+        }
+        req.on('close', close)
+        req.on('error', close)
+      },
+    })
+    this.disposers.push(dispose)
+  }
+
+  private registerRpc(scope: DshContext): void {
+    const connection = serviceOf<DshConnection>(scope, 'connection')
+    if (!connection) return
+    const handler = createRpcHandler({
+      ctx: this.ctx,
+      config: this.config,
+      pool: this.pool,
+      hub: this.hub,
+      orchestrator: this.orchestrator,
+      tokenConfigured: (id) => Boolean(this.secrets.tokens[id]),
+      adminTokenConfigured: (id) => Boolean(this.secrets.adminTokens[id]),
+      saveConfig: (next) => persistConfig(this.ctx, next),
+      saveToken: async (id, token, kind) => {
+        await setCoworkerToken(this.ctx, id, token, kind)
+        this.secrets = await loadSecrets(this.ctx)
+        await this.pool.refreshSecrets(this.secrets)
+      },
+      refreshSecrets: async () => {
+        this.secrets = await loadSecrets(this.ctx)
+      },
+      logger: this.logger,
+    })
+    let dispose: () => void | Promise<void>
+    try {
+      dispose = connection.rpc.handle('/coworker', async (endpoint, payload, signal, peer) => {
+        await this.ready.catch(() => undefined)
+        return handler(endpoint, payload, signal, peer)
+      })
+    } catch {
+      // Some DSH compositions bind the Connection service to a context that
+      // cannot read `webServer`; mount the same JSON envelope route directly.
+      this.registerManualRpc(scope, connection, handler)
+      return
+    }
+    this.disposers.push(() => Promise.resolve(dispose()).then(() => undefined))
+  }
+
+  /**
+   * Compatible fallback for the generic Connection RPC route.
+   *
+   * It applies the same browser-trust admission and client-request envelope as
+   * `connection.rpc.handle`, so the Client transport sees no difference.
+   */
+  private registerManualRpc(
+    scope: DshContext,
+    connection: DshConnection,
+    handler: ReturnType<typeof createRpcHandler>,
+  ): void {
+    const webServer = serviceOf<DshWebServer>(scope, 'webServer')
+    if (!webServer) return
+    const dispose = webServer.register({
+      kind: 'prefix',
+      path: '/coworker',
+      handler: async (req, res) => {
+        const rejection = connection.requestRejection({ headers: req.headers })
+        if (rejection !== undefined) {
+          res.writeHead(rejection)
+          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
+        if (req.method !== 'POST') {
+          res.writeHead(404)
+          res.end()
+          return
+        }
+        const endpoint = new URL(req.url ?? '/', 'http://127.0.0.1').pathname.slice(
+          '/coworker/'.length,
+        )
+        if (!endpoint || endpoint.includes('/')) {
+          res.writeHead(404)
+          res.end()
+          return
+        }
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const chunk of req) {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+          size += buffer.byteLength
+          if (size > 1024 * 1024) {
+            res.writeHead(413)
+            res.end()
+            return
+          }
+          chunks.push(buffer)
+        }
+        let body: Record<string, unknown>
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+        } catch {
+          res.writeHead(400)
+          res.end('body is not JSON')
+          return
+        }
+        const rpcId = typeof body['rpcId'] === 'string' ? body['rpcId'] : 'invalid-request'
+        const method = typeof body['method'] === 'string' ? body['method'] : ''
+        if (body['type'] !== 'client-request' || method !== endpoint) {
+          const payload = JSON.stringify({
+            type: 'server-response',
+            rpcId,
+            result: {
+              ok: false,
+              error: {
+                code: 'gateway/bad-request',
+                message: 'invalid client-request message',
+                details: {},
+              },
+            },
+          })
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(payload)
+          return
+        }
+        await this.ready.catch(() => undefined)
+        const result = await handler(endpoint, body['payload'], new AbortController().signal)
+        const payload = JSON.stringify({ type: 'server-response', rpcId, result })
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        res.end(payload)
+      },
+    })
+    this.disposers.push(dispose)
+  }
+
+  private async initialize(): Promise<void> {
+    try {
+      this.secrets = await loadSecrets(this.ctx)
+      await this.pool.refreshSecrets(this.secrets)
+      await this.pool.start()
+      this.orchestrator.startSnapshots()
+      // Credentials may be mounted after this plugin (activation order); adopt
+      // the record as soon as the service becomes available.
+      this.withService('credentials', () => {
+        void loadSecrets(this.ctx).then(async (secrets) => {
+          this.secrets = secrets
+          await this.pool.refreshSecrets(secrets)
+        })
+      })
+      this.logger.info(
+        `Coworker plugin ready: ${this.pool.list().filter((item) => item.online).length} online teammate(s)`,
+      )
+    } catch (error) {
+      this.logger.error(
+        `Coworker plugin initialization failed: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  /** Read-only snapshot for tests and diagnostics. */
+  async snapshot(): Promise<Record<string, unknown>> {
+    await this.ready.catch(() => undefined)
+    return {
+      config: configForRpc(this.config),
+      coworkers: this.pool.list(),
+      hub: this.hub.baseline(),
+      capabilities: await this.orchestrator.capabilities().catch(() => ({
+        presets: [],
+        subagents: [],
+      })),
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    for (const client of [...this.clients]) {
+      if (!client.writableEnded) client.end()
+    }
+    this.clients.clear()
+    this.orchestrator.dispose()
+    await this.pool.stopAll().catch(() => undefined)
+    for (const dispose of this.disposers.splice(0)) {
+      try {
+        await dispose()
+      } catch {
+        // A disposer that already ran is harmless.
+      }
+    }
+  }
+}
+
+export interface AppliedCoworkerPlugin {
+  readonly dispose: () => Promise<void>
+  readonly snapshot: () => Promise<Record<string, unknown>>
+}
+
+/** Apply the Host half and return the runtime handle (used by the package entry). */
+export function applyCoworkerHost(ctx: DshContext, config: unknown): AppliedCoworkerPlugin {
+  const host = new CoworkerHost(ctx, config)
+  const dispose = (): Promise<void> => host.dispose()
+  ctx.effect(
+    () => () => {
+      void host.dispose()
+    },
+    'coworker: host',
+  )
+  // A Cordis dispose hook is registered as well; dispose() is idempotent.
+  try {
+    ctx.on('dispose', (() => {
+      void host.dispose()
+    }) as never)
+  } catch {
+    // Older Cordis surfaces may not expose a generic dispose listener.
+  }
+  return { dispose, snapshot: () => host.snapshot() }
+}
+
+export type { ApprovalWaterfall, UserQuestionWaterfall }
