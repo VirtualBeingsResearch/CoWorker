@@ -2017,6 +2017,8 @@ async function main(): Promise<void> {
     workspaceRoot,
     adminToken,
     corsOrigins: effectiveApi.corsOrigins,
+    // The webhook route uses the same guardrails as the runtime's trigger engine.
+    triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
     getTunnelUrl: () => tunnelManager.url,
     onWebSearchChange: updateWebSearchConfig,

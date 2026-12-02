@@ -1,4 +1,4 @@
-import type { TriggerKind, TriggerRecord } from '@coworker/contracts'
+import type { TriggerKind, TriggerProbeState, TriggerRecord } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
 import { isWithinActiveWindow, truncateTriggerContext } from './policy.js'
@@ -131,6 +131,24 @@ export class TriggerEngine {
     return this.handleCandidateInternal(candidate, false)
   }
 
+  /**
+   * Persists a probe baseline without running the policy gate. Probe sources
+   * use it for their first observation, which must not fire, and for every
+   * healthy poll whose value did not change. Persisting it makes `diff` and
+   * edge-triggered `match` modes survive a restart, and clearing
+   * `consecutive_errors` acknowledges that the endpoint is healthy again.
+   */
+  recordProbeObservation(recordId: string, patch: Partial<TriggerProbeState>): void {
+    this.store.applyStateMutation(recordId, (live) => {
+      live.state.probe = {
+        ...live.state.probe,
+        ...patch,
+        last_checked_at: patch.last_checked_at ?? new Date().toISOString(),
+      }
+      return true
+    })
+  }
+
   /** Delivers a manual test notification without touching counters or schedules. */
   triggerTest(id: string): boolean {
     const record = this.store.get(id)
@@ -203,7 +221,17 @@ export class TriggerEngine {
     } catch {
       text = String(context)
     }
-    return truncateTriggerContext(text, this.config.contextMaxChars)
+    return this.frameUntrusted(truncateTriggerContext(text, this.config.contextMaxChars))
+  }
+
+  /**
+   * Frames external payload data so it cannot masquerade as runtime
+   * instructions. Webhook bodies, HTTP response excerpts, and command output
+   * are attacker-controlled; the delimiters make their boundary explicit even
+   * after the text was truncated.
+   */
+  private frameUntrusted(text: string): string {
+    return `${tr('tool_result.trigger.untrusted_begin')}\n${text}\n${tr('tool_result.trigger.untrusted_end')}`
   }
 
   private deliver(payload: TriggerDeliveryPayload): void {

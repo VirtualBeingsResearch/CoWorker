@@ -17,6 +17,8 @@ import {
   MockLLMProvider,
   SystemPromptBuilder,
   ToolRegistry,
+  type AlarmStore,
+  type TriggerRuntimeConfig,
   type UsageStatsStore,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
@@ -36,6 +38,10 @@ export interface HarnessOptions {
   env?: Record<string, string>
   /** Optional UsageStatsStore attached to the main runtime. */
   usageStats?: UsageStatsStore
+  /** Trigger store wired into the runtime; omitted means the runtime has none. */
+  alarms?: AlarmStore
+  /** Overrides for the runtime's `TRIGGER__*` guardrails. */
+  triggerConfig?: Partial<TriggerRuntimeConfig>
 }
 
 /**
@@ -67,6 +73,8 @@ export async function createHarness(options: HarnessOptions = {}) {
     idleSleepSeconds: 0,
     setupMode,
     ...(options.usageStats ? { usageStats: options.usageStats } : {}),
+    ...(options.alarms ? { alarms: options.alarms } : {}),
+    ...(options.triggerConfig ? { triggerConfig: options.triggerConfig } : {}),
   })
   const traffic = new ChannelTrafficStore()
   const channels = new ChannelRegistry(new ChannelAccessPolicy(options.access ?? {}), traffic)

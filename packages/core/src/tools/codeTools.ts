@@ -66,7 +66,7 @@ const QUICK_WAIT_MS = 2_000
  * Makes Python write UTF-8 on its pipes. Left alone it uses the system
  * encoding there, which is not UTF-8 on a Chinese Windows.
  */
-const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+export const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
 
 // The PowerShell parts below follow the `powershell` tool of the pi coding
 // agent (MIT), https://github.com/earendil-works/pi.
@@ -85,7 +85,7 @@ const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'B
 const WINDOWS_POWERSHELL_EXIT_SUFFIX =
   '\n;\nif ($?) { exit 0 }\nif (($LASTEXITCODE -eq 0) -and ("$($Error[0].FullyQualifiedErrorId)" -like "NativeCommandError*")) { exit 0 }\nexit 1'
 
-function killProcessTree(pid: number | undefined): void {
+export function killProcessTree(pid: number | undefined): void {
   if (!pid) return
   if (process.platform === 'win32') {
     try {
@@ -168,9 +168,10 @@ function findPowerShell(): string {
 
 /**
  * Starts a shell command as `shell: true` would, with Python writing UTF-8.
- * On Windows the shell is PowerShell.
+ * On Windows the shell is PowerShell. Shared with `CommandProbeTriggerSource`
+ * so probes and `execute_code` agree on encoding and process behavior.
  */
-function spawnShell(command: string, options: SpawnOptions): ChildProcess {
+export function spawnShell(command: string, options: SpawnOptions): ChildProcess {
   const env = { ...process.env, ...UTF8_ENV }
   if (process.platform !== 'win32') {
     return spawn(command, { ...options, shell: true, env })

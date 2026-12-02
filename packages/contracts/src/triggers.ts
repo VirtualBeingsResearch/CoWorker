@@ -90,11 +90,25 @@ export const WebhookTriggerSpecSchema = z.object({
   /** Only the SHA-256 digest of the token is ever persisted; never the token itself. */
   token_hash: z.string().min(1),
   /** Opaque prefix used by list views to identify the token. */
-  token_preview: z.string(),
+  token_preview: z.string().min(1),
   label: z.string().optional(),
   payload_pattern: z.string().optional(),
 })
 export type WebhookTriggerSpec = z.infer<typeof WebhookTriggerSpecSchema>
+
+/**
+ * Caller-supplied webhook condition. The runtime generates `token_hash` and
+ * `token_preview` when they are omitted, so the plaintext token never has to
+ * travel through an input schema or be persisted by the caller.
+ */
+export const WebhookTriggerInputSchema = z.object({
+  kind: z.literal('webhook'),
+  token_hash: z.string().min(1).optional(),
+  token_preview: z.string().min(1).optional(),
+  label: z.string().optional(),
+  payload_pattern: z.string().optional(),
+})
+export type WebhookTriggerInput = z.infer<typeof WebhookTriggerInputSchema>
 
 export const HttpPollExtractSchema = z.object({
   status_code: z.boolean().optional(),
@@ -153,6 +167,36 @@ export const TriggerSpecSchema = z
     }
   })
 export type TriggerSpec = z.infer<typeof TriggerSpecSchema>
+
+/**
+ * Creation-time trigger condition. It mirrors {@link TriggerSpecSchema} but
+ * lets a `webhook` omit its token digest so that tools and the admin API can
+ * generate one server-side. Persisted records always parse with the stricter
+ * {@link TriggerSpecSchema}.
+ */
+export const TriggerSpecInputSchema = z
+  .discriminatedUnion('kind', [
+    TimeTriggerSpecSchema,
+    CronTriggerSpecSchema,
+    MessageTriggerSpecSchema,
+    NoReplyTriggerSpecSchema,
+    IdleTriggerSpecSchema,
+    LifecycleTriggerSpecSchema,
+    FileTriggerSpecSchema,
+    WebhookTriggerInputSchema,
+    HttpPollTriggerSpecSchema,
+    CommandProbeTriggerSpecSchema,
+  ])
+  .superRefine((spec, ctx) => {
+    if (spec.kind === 'http_poll' && spec.body !== undefined && spec.method !== 'POST') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['body'],
+        message: "body is only allowed when method is 'POST'",
+      })
+    }
+  })
+export type TriggerSpecInput = z.infer<typeof TriggerSpecInputSchema>
 
 export const TriggerKindSchema = z.enum([
   'time',

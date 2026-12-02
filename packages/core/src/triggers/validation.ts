@@ -1,14 +1,20 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type {
+  CommandProbeTriggerSpec,
   CronTriggerSpec,
   FileTriggerEvent,
   FileTriggerSpec,
+  HttpPollTriggerSpec,
   LifecycleTriggerSpec,
+  TriggerKind,
   TriggerSpec,
+  WebhookTriggerSpec,
 } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { Cron } from 'croner'
+import { validateHttpPollHeaders } from './httpHeaders.js'
+import type { TriggerRuntimeConfig } from './types.js'
 
 /** Longest regular expression a trigger pattern may use. */
 export const MAX_TRIGGER_REGEX_LENGTH = 256
@@ -42,6 +48,16 @@ export interface TriggerSpecValidationOptions {
   dataDir?: string
   /** Runtime log directories, which change constantly and are never watched. */
   logsDirs?: readonly string[]
+  /**
+   * Guardrails applied at creation time. The tool and admin API pass their
+   * engine's config, so interval floors, body caps, and feature toggles match
+   * the runtime that will execute the trigger.
+   */
+  triggerConfig?: Partial<TriggerRuntimeConfig>
+  /** Convenience alias for {@link TriggerRuntimeConfig.minPollIntervalSeconds}. */
+  minPollIntervalSeconds?: number
+  /** Convenience alias for {@link TriggerRuntimeConfig.httpPollMaxBodyBytes}. */
+  httpPollMaxBodyBytes?: number
 }
 
 /** Raised when a trigger condition is structurally valid but unsafe or unusable. */
@@ -619,6 +635,121 @@ export function validateRawTriggerEnums(raw: unknown): void {
   }
 }
 
+/**
+ * Rejects a kind whose source was turned off in configuration. A disabled
+ * source is not registered in the engine, so creation must say why instead of
+ * reporting a generic "unsupported kind".
+ */
+export function assertTriggerKindEnabled(
+  kind: TriggerKind,
+  config?: Partial<TriggerRuntimeConfig>,
+): void {
+  if (!config) return
+  const disabled =
+    (kind === 'webhook' && config.enableWebhook === false) ||
+    (kind === 'http_poll' && config.enableHttpPoll === false) ||
+    (kind === 'command_probe' && config.enableCommandProbe === false)
+  if (disabled) {
+    throw new TriggerValidationError(tr('tool_result.alarm.kind_disabled', { kind }))
+  }
+}
+
+/** Validates the non-secret webhook identity fields on a persisted trigger. */
+export function validateWebhookTrigger(spec: WebhookTriggerSpec): void {
+  if (!trimOrUndefined(spec.token_hash)) {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.webhook_token_missing'))
+  }
+  if (!trimOrUndefined(spec.token_preview)) {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.webhook_preview_missing'))
+  }
+}
+
+/** Validates an HTTP poll URL, headers, body framing, and poll interval. */
+export function validateHttpPollTrigger(
+  spec: HttpPollTriggerSpec,
+  options: TriggerSpecValidationOptions = {},
+): void {
+  let parsed: URL
+  try {
+    parsed = new URL(spec.url)
+  } catch {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.http_poll_url_invalid', { url: spec.url }),
+    )
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.http_poll_url_invalid', { url: spec.url }),
+    )
+  }
+
+  validateHttpPollHeaders(spec.headers)
+
+  if (spec.body !== undefined) {
+    if (spec.method !== 'POST') {
+      throw new TriggerValidationError(
+        tr('tool_result.trigger_validation.http_poll_body_not_allowed'),
+      )
+    }
+    const maxBody = options.triggerConfig?.httpPollMaxBodyBytes ?? options.httpPollMaxBodyBytes
+    if (typeof maxBody === 'number' && Number.isFinite(maxBody) && maxBody > 0) {
+      const bytes = Buffer.byteLength(spec.body, 'utf8')
+      if (bytes > maxBody) {
+        throw new TriggerValidationError(
+          tr('tool_result.trigger_validation.http_poll_body_too_large', { max: maxBody }),
+        )
+      }
+    }
+  }
+
+  const minInterval =
+    options.triggerConfig?.minPollIntervalSeconds ?? options.minPollIntervalSeconds
+  if (
+    typeof minInterval === 'number' &&
+    Number.isFinite(minInterval) &&
+    minInterval > 0 &&
+    spec.interval_seconds < minInterval
+  ) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.http_poll_interval_too_short', {
+        seconds: spec.interval_seconds,
+        min: minInterval,
+      }),
+    )
+  }
+
+  if (spec.mode === 'match' && trimOrUndefined(spec.expect) === undefined) {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.http_poll_expect_required'))
+  }
+}
+
+/** Validates a command probe's interval and mode-specific expectation. */
+export function validateCommandProbeTrigger(
+  spec: CommandProbeTriggerSpec,
+  options: TriggerSpecValidationOptions = {},
+): void {
+  const minInterval =
+    options.triggerConfig?.minPollIntervalSeconds ?? options.minPollIntervalSeconds
+  if (
+    typeof minInterval === 'number' &&
+    Number.isFinite(minInterval) &&
+    minInterval > 0 &&
+    spec.interval_seconds < minInterval
+  ) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.command_probe_interval_too_short', {
+        seconds: spec.interval_seconds,
+        min: minInterval,
+      }),
+    )
+  }
+  if (spec.mode === 'stdout_match' && trimOrUndefined(spec.expect_pattern) === undefined) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.command_probe_expect_pattern_required'),
+    )
+  }
+}
+
 type ValidationNowOrOptions = Date | TriggerSpecValidationOptions
 
 function splitValidationArguments(
@@ -643,6 +774,7 @@ export function validateTriggerSpecForCreate(
   maybeOptions: TriggerSpecValidationOptions = {},
 ): TriggerSpecValidationResult {
   const { now, options } = splitValidationArguments(nowOrOptions, maybeOptions)
+  assertTriggerKindEnabled(spec.kind, options.triggerConfig)
   switch (spec.kind) {
     case 'cron':
       return validateCronTrigger(spec, now)
@@ -705,6 +837,18 @@ export function validateTriggerSpecForCreate(
 
     case 'file':
       validateFileTrigger(spec, options)
+      return { nextFireAt: null }
+
+    case 'webhook':
+      validateWebhookTrigger(spec)
+      return { nextFireAt: null }
+
+    case 'http_poll':
+      validateHttpPollTrigger(spec, options)
+      return { nextFireAt: null }
+
+    case 'command_probe':
+      validateCommandProbeTrigger(spec, options)
       return { nextFireAt: null }
 
     default:

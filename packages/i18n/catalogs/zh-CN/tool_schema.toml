@@ -3,7 +3,7 @@ tool = "使用 {{name}} 工具。"
 parameter = "调用 {{tool}} 时使用的 {{parameter}} 参数。"
 
 [tool_schema.description]
-set_alarm = "设置在指定时间触发的提醒，可选择重复，也可以创建 cron、消息、未回复、静默、生命周期或工作区文件触发器。"
+set_alarm = "设置在指定时间触发的提醒，可选择重复，也可以创建 cron、消息、未回复、静默、生命周期、工作区文件、Webhook、HTTP 轮询或命令探针触发器。"
 list_alarms = "列出待触发的闹钟和触发器，可按状态或类型筛选。"
 cancel_alarm = "按 ID 取消、暂停或恢复闹钟或触发器。"
 breathe = "结束当前轮次并等待下一条输入，不设置定时唤醒。"
@@ -58,7 +58,7 @@ trigger_at = "首次触发时间，格式 YYYY-MM-DD HH:MM:SS。"
 message = "提醒内容。"
 alarm_id = "闹钟 ID；可选，用于后续取消，省略时自动生成。"
 repeat_seconds = "循环间隔秒数；省略或为 0 表示一次性闹钟，正整数表示重复触发直到手动取消。"
-trigger = "统一触发条件。示例：{kind:'time', at:'2026-01-01T09:00:00Z'}、{kind:'cron', expression:'0 9 * * 1-5', timezone:'Asia/Shanghai'}、{kind:'message', participant_id:'wecom:alice', pattern:'deploy', match_mode:'contains'}、{kind:'no_reply', participant_id:'wecom:alice', deadline_at:'2026-01-01T09:00:00Z'}、{kind:'idle', idle_seconds:3600, scope:'global'}、{kind:'lifecycle', event:'task_status', target_statuses:['completed']} 或 {kind:'file', paths:['dist/out.txt'], events:['create'], content_pattern:'success'}；文件路径必须位于工作区内，且不能监听 Coworker 自身的运行时状态。省略时使用 trigger_at 与 repeat_seconds。"
+trigger = "统一触发条件。示例：{kind:'time', at:'2026-01-01T09:00:00Z'}、{kind:'cron', expression:'0 9 * * 1-5', timezone:'Asia/Shanghai'}、{kind:'message', participant_id:'wecom:alice', pattern:'deploy', match_mode:'contains'}、{kind:'no_reply', participant_id:'wecom:alice', deadline_at:'2026-01-01T09:00:00Z'}、{kind:'idle', idle_seconds:3600, scope:'global'}、{kind:'lifecycle', event:'task_status', target_statuses:['completed']}、{kind:'file', paths:['dist/out.txt'], events:['create'], content_pattern:'success'}、{kind:'webhook', label:'ci', payload_pattern:'deploy'}、{kind:'http_poll', url:'https://example.test/status', interval_seconds:300, mode:'diff', extract:{json_path:'deploy.status'}} 或 {kind:'command_probe', language:'node', command:'console.log(1)', interval_seconds:300, mode:'stdout_match', expect_pattern:'1'}；文件路径必须位于工作区内，且不能监听 Coworker 自身的运行时状态；Webhook 的 token 字段由服务端生成并只返回一次；HTTP 轮询请求头支持 ${ENV_VAR} 引用，读取时敏感请求头会自动脱敏。省略时使用 trigger_at 与 repeat_seconds。"
 policy = "可选的治理策略：max_fires、expires_at、on_expire、cooldown_seconds、debounce_ms、active_window。"
 tags = "可选的标签，用于分组和筛选触发器。"
 

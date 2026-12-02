@@ -38,6 +38,12 @@ export interface TriggerSource<K extends TriggerKind = TriggerKind> {
 /** Where a source reports candidates; satisfied by `TriggerEngine`. */
 export interface TriggerCandidateSink {
   handleCandidate(candidate: TriggerMatchCandidate): unknown
+  /**
+   * Persists a probe baseline that did not produce a candidate (a first poll,
+   * or a healthy poll whose value did not change). Optional so lightweight
+   * sinks in tests only need `handleCandidate`.
+   */
+  recordProbeObservation?(recordId: string, patch: Partial<TriggerProbeState>): void
 }
 
 /** What the engine hands to the runtime after a trigger passes the policy gate. */

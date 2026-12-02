@@ -1,11 +1,28 @@
-import type { TriggerKind, TriggerPolicy, TriggerRecord, TriggerSpec } from '@coworker/contracts'
-import { TriggerKindSchema, TriggerPolicyInputSchema, TriggerSpecSchema } from '@coworker/contracts'
+import type {
+  TriggerKind,
+  TriggerPolicy,
+  TriggerRecord,
+  TriggerSpec,
+  TriggerSpecInput,
+} from '@coworker/contracts'
+import {
+  TriggerKindSchema,
+  TriggerPolicyInputSchema,
+  TriggerSpecInputSchema,
+} from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { TriggerEngine } from '../triggers/engine.js'
+import { redactTriggerRecordForRead } from '../triggers/httpHeaders.js'
 import { describeTriggerSpec } from '../triggers/policy.js'
 import { TriggerLimitError } from '../triggers/store.js'
 import type { TriggerStore } from '../triggers/store.js'
-import { validateRawTriggerEnums, validateTriggerSpecForCreate } from '../triggers/validation.js'
+import { loadTriggerRuntimeConfig } from '../triggers/types.js'
+import {
+  assertTriggerKindEnabled,
+  validateRawTriggerEnums,
+  validateTriggerSpecForCreate,
+} from '../triggers/validation.js'
+import { generateWebhookToken, webhookTriggerUrl } from '../triggers/webhookSource.js'
 import type { Tool } from './registry.js'
 
 export { TriggerStore as AlarmStore } from '../triggers/store.js'
@@ -88,6 +105,43 @@ function isLive(record: TriggerRecord): boolean {
 }
 
 /**
+ * Turns a creation-time trigger into the persisted form, generating a webhook
+ * token when the caller did not supply one. The plaintext token is returned
+ * separately so it can be shown exactly once; only its digest is persisted.
+ */
+export function prepareTriggerForCreate(spec: TriggerSpecInput): {
+  trigger: TriggerSpec
+  webhookToken?: string
+} {
+  if (spec.kind !== 'webhook') return { trigger: spec }
+  // Either both identity fields came from the caller or the runtime generates
+  // a fresh pair. Mixing a caller hash with a generated preview would produce
+  // a token that can never authenticate.
+  if (spec.token_hash && spec.token_preview) {
+    return {
+      trigger: {
+        kind: 'webhook',
+        token_hash: spec.token_hash,
+        token_preview: spec.token_preview,
+        ...(spec.label !== undefined ? { label: spec.label } : {}),
+        ...(spec.payload_pattern !== undefined ? { payload_pattern: spec.payload_pattern } : {}),
+      },
+    }
+  }
+  const material = generateWebhookToken()
+  return {
+    trigger: {
+      kind: 'webhook',
+      token_hash: material.tokenHash,
+      token_preview: material.tokenPreview,
+      ...(spec.label !== undefined ? { label: spec.label } : {}),
+      ...(spec.payload_pattern !== undefined ? { payload_pattern: spec.payload_pattern } : {}),
+    },
+    webhookToken: material.token,
+  }
+}
+
+/**
  * Alarm/trigger tools aligned with Python's `tools/alarm_tools.py`. The three
  * historical names stay unchanged: `set_alarm`, `list_alarms`, `cancel_alarm`.
  * Legacy `trigger_at`/`fire_at`/`delay_seconds`/`repeat_seconds` callers keep
@@ -111,7 +165,7 @@ export function createAlarmTools(
     definition: {
       name: 'set_alarm',
       description:
-        'Schedule a future reminder alarm by ISO timestamp (trigger_at), optionally repeating, or create a unified trigger with a `trigger` condition.',
+        'Schedule a future reminder alarm by ISO timestamp (trigger_at), optionally repeating, or create a unified trigger with a `trigger` condition (time, cron, message, no_reply, idle, lifecycle, file, webhook, http_poll, command_probe).',
       parameters: {
         type: 'object',
         properties: {
@@ -145,7 +199,7 @@ export function createAlarmTools(
 
       if (args['trigger'] !== undefined && args['trigger'] !== null) {
         validateRawTriggerEnums(args['trigger'])
-        const parsedTrigger = TriggerSpecSchema.safeParse(args['trigger'])
+        const parsedTrigger = TriggerSpecInputSchema.safeParse(args['trigger'])
         if (!parsedTrigger.success) {
           throw new Error(
             tr('tool_result.alarm.invalid_trigger', {
@@ -153,7 +207,9 @@ export function createAlarmTools(
             }),
           )
         }
-        const trigger: TriggerSpec = parsedTrigger.data
+        const { trigger, webhookToken } = prepareTriggerForCreate(parsedTrigger.data)
+        const triggerConfig = options?.engine?.config ?? loadTriggerRuntimeConfig()
+        assertTriggerKindEnabled(trigger.kind, triggerConfig)
         if (!supportedKinds.includes(trigger.kind)) {
           throw new Error(
             tr('tool_result.alarm.unsupported_kind', {
@@ -166,6 +222,7 @@ export function createAlarmTools(
         validateTriggerSpecForCreate(trigger, new Date(), {
           workspaceRoot: options?.workspaceRoot,
           blockedPaths: options?.blockedPaths,
+          triggerConfig,
         })
         try {
           const record = store.upsert({
@@ -178,6 +235,13 @@ export function createAlarmTools(
             workspaceRoot: options?.workspaceRoot,
             blockedPaths: options?.blockedPaths,
           })
+          if (webhookToken) {
+            return tr('tool_result.alarm.webhook_created', {
+              id: record.id,
+              url: webhookTriggerUrl(webhookToken),
+              token: webhookToken,
+            })
+          }
           return tr('tool_result.alarm.set_trigger', {
             id: record.id,
             kind: record.trigger.kind,
@@ -292,7 +356,10 @@ export function createAlarmTools(
       if (records.length === 0) return tr('tool_result.alarm.none')
 
       const lines = [tr('tool_result.alarm.title')]
-      for (const record of records) {
+      for (const storedRecord of records) {
+        // Never let a read path echo a secret: `http_poll` header values are
+        // masked here, and webhook records only ever contain a token preview.
+        const record = redactTriggerRecordForRead(storedRecord)
         if (record.trigger.kind === 'time' && record.state.status === 'active') {
           const repeatSeconds = record.trigger.repeat_seconds ?? null
           const mode = repeatSeconds

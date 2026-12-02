@@ -83,6 +83,7 @@ import { ToolRegistry } from './tools/registry.js'
 import { createSystemTools } from './tools/systemTools.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { UsageStatsStore } from './usageStats.js'
+import type { WebhookTriggerSource } from './triggers/webhookSource.js'
 
 const log = getLogger('core.spriteManager')
 
@@ -223,6 +224,8 @@ export interface SpriteHandle {
   readonly tasks: TaskStore
   readonly alarms: AlarmStore
   readonly usageStats: UsageStatsStore | null
+  /** The sprite's own webhook receiver, so its tokens route to this runtime. */
+  readonly webhookTriggerSource: WebhookTriggerSource | null
   readonly subconscious: SubconsciousScheduler | null
 }
 
@@ -346,6 +349,7 @@ function handleFor(entry: SpriteEntry): SpriteHandle {
     tasks: entry.tasks,
     alarms: entry.alarms,
     usageStats: entry.usageStats,
+    webhookTriggerSource: entry.runtime.webhookTriggerSource,
     subconscious: entry.subconscious,
   }
 }

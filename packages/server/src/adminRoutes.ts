@@ -19,7 +19,7 @@ import { AGENT_USER_ID } from '@coworker/contracts'
 import {
   TriggerKindSchema,
   TriggerPolicyInputSchema,
-  TriggerSpecSchema,
+  TriggerSpecInputSchema,
   type TriggerKind,
   type TriggerPolicyInput,
   type TriggerRecord,
@@ -46,6 +46,7 @@ import {
   bubbleToSnapshotEvent,
   buildSystemPrompt,
   type CommunicationTokenRegistry,
+  CommandProbeTriggerSource,
   completedBubbleSummaries,
   createLLMProvider,
   CronTriggerSource,
@@ -56,6 +57,7 @@ import {
   fetchProviderRemoteModelsDetailed,
   FileWatchTriggerSource,
   getLogger,
+  HttpPollTriggerSource,
   Identity,
   IdleTriggerSource,
   InboxWatcher,
@@ -68,14 +70,17 @@ import {
   loadAdminOverrides,
   loadIdentityDocument,
   loadMarkdownAsset,
+  loadTriggerRuntimeConfig,
   localDateKey,
   MessageTriggerSource,
   type ModelPriceSpec,
   NoReplyTriggerSource,
   parseModelCapabilities,
   parseUsageDateKey,
+  prepareTriggerForCreate,
   promoteBubbleToSprite,
   readBubbleLog,
+  redactTriggerRecordForRead,
   renderQrPng,
   resolveSpriteWorkspace,
   resolveSystemPromptTemplate,
@@ -112,8 +117,11 @@ import {
   TriggerLimitError,
   TriggerValidationError,
   TunnelError,
+  assertTriggerKindEnabled,
   validateRawTriggerEnums,
   validateTriggerSpecForCreate,
+  WebhookTriggerSource,
+  webhookTriggerUrl,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -1528,13 +1536,24 @@ export function createAdminRouter(options: {
   const subjectBlockedWatchPaths = (subject: AdminSubject): string[] =>
     subject.kind === 'sprite' && sprites ? sprites.blockedWatchPaths(subject.spriteId) : []
 
+  /** Guardrails that will execute this subject's trigger sources. */
+  const subjectTriggerConfig = (subject: AdminSubject) =>
+    subject.runtime?.triggerEngine?.config ?? loadTriggerRuntimeConfig()
+
   const subjectWatchOptions = (
     subject: AdminSubject,
-  ): { workspaceRoot: string; blockedPaths: string[]; dataDir: string; logsDirs: string[] } => ({
+  ): {
+    workspaceRoot: string
+    blockedPaths: string[]
+    dataDir: string
+    logsDirs: string[]
+    triggerConfig: ReturnType<typeof subjectTriggerConfig>
+  } => ({
     workspaceRoot: subjectWorkspaceRoot(subject),
     blockedPaths: subjectBlockedWatchPaths(subject),
     dataDir: config.dataDir,
     logsDirs: [...new Set([logsDir, subject.logsDir])],
+    triggerConfig: subjectTriggerConfig(subject),
   })
 
   /**
@@ -1574,6 +1593,29 @@ export function createAdminRouter(options: {
           sink: engine,
         }),
       )
+      // Advertise the M3 sources too when they are enabled, so an injected
+      // admin store can create and immediately route those triggers.
+      const runtimeConfig = engine.config
+      if (runtimeConfig.enableWebhook) {
+        engine.registerSource(
+          new WebhookTriggerSource({ sink: engine, store, config: runtimeConfig }),
+        )
+      }
+      if (runtimeConfig.enableHttpPoll) {
+        engine.registerSource(
+          new HttpPollTriggerSource({ store, sink: engine, config: runtimeConfig }),
+        )
+      }
+      if (runtimeConfig.enableCommandProbe) {
+        engine.registerSource(
+          new CommandProbeTriggerSource({
+            store,
+            sink: engine,
+            config: runtimeConfig,
+            workspaceRoot: subjectWorkspaceRoot(subject),
+          }),
+        )
+      }
       fallbackTriggerEngines.set(store, engine)
     }
     return engine
@@ -3083,7 +3125,7 @@ export function createAdminRouter(options: {
       kind = parsedKind.data
     }
     return c.json({
-      alarms: readSubjectAlarms(resolved.subject, { status, kind }),
+      alarms: readSubjectAlarms(resolved.subject, { status, kind }).map(redactTriggerRecordForRead),
       archived: resolved.subject.archived,
     })
   })
@@ -3118,14 +3160,22 @@ export function createAdminRouter(options: {
         }
         throw err
       }
-      const parsedTrigger = TriggerSpecSchema.safeParse(rawTrigger)
+      const parsedTrigger = TriggerSpecInputSchema.safeParse(rawTrigger)
       if (!parsedTrigger.success) {
         return c.json(
           { detail: 'Invalid trigger payload', issues: parsedTrigger.error.issues },
           422,
         )
       }
-      const trigger = parsedTrigger.data
+      const { trigger, webhookToken } = prepareTriggerForCreate(parsedTrigger.data)
+      try {
+        assertTriggerKindEnabled(trigger.kind, subjectTriggerConfig(subject))
+      } catch (err) {
+        if (err instanceof TriggerValidationError) {
+          return c.json({ detail: err.message }, 422)
+        }
+        throw err
+      }
       const supported = supportedTriggerKinds(subject)
       if (!supported.includes(trigger.kind)) {
         return c.json(
@@ -3170,7 +3220,16 @@ export function createAdminRouter(options: {
           blockedPaths: watchOptions.blockedPaths,
         })
         audit(c, 'alarm.create', record.id)
-        return c.json({ id: record.id, alarm: record })
+        return c.json({
+          id: record.id,
+          alarm: redactTriggerRecordForRead(record),
+          ...(webhookToken
+            ? {
+                webhook_token: webhookToken,
+                webhook_url: webhookTriggerUrl(webhookToken),
+              }
+            : {}),
+        })
       } catch (err) {
         if (err instanceof TriggerValidationError) {
           return c.json({ detail: err.message }, 422)
@@ -3196,6 +3255,7 @@ export function createAdminRouter(options: {
         : null
     const record = subject.alarms.set(fireAt, message, repeatSeconds, requestedId || null)
     audit(c, 'alarm.create', record.id)
+    // The legacy projection has no trigger spec and therefore no headers.
     return c.json({ id: record.id, alarm: record })
   })
 
@@ -3230,7 +3290,7 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Not Found' }, 404)
     }
     audit(c, 'alarm.update', id)
-    return c.json({ id, alarm: updated })
+    return c.json({ id, alarm: redactTriggerRecordForRead(updated) })
   })
 
   app.post('/alarms/:id/test', (c) => {
@@ -3250,7 +3310,7 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Not Found' }, 404)
     }
     audit(c, 'alarm.test', id)
-    return c.json({ id, tested: true, alarm: record })
+    return c.json({ id, tested: true, alarm: redactTriggerRecordForRead(record) })
   })
 
   app.delete('/alarms/:id', (c) => {

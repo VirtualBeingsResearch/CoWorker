@@ -76,17 +76,33 @@ describe('admin trigger API', () => {
     expect(body.alarm.state).toMatchObject({ status: 'active', fire_count: 0 })
   })
 
-  it('rejects an unsupported trigger kind and invalid trigger payloads with 422', async () => {
-    const { post } = await boot()
-    const unsupported = await post('/api/admin/alarms', {
+  it('supports all ten trigger kinds when enabled and validates trigger payloads', async () => {
+    const { post, get } = await boot()
+    const webhook = await post('/api/admin/alarms', {
       message: 'call me back',
-      trigger: { kind: 'webhook', token_hash: 'a'.repeat(64), token_preview: 'whk_abc' },
+      trigger: { kind: 'webhook', label: 'ci' },
     })
-    expect(unsupported.status).toBe(422)
-    expect(await unsupported.json()).toMatchObject({
-      detail: 'Unsupported trigger kind: webhook',
-      supported_kinds: ['time', 'cron', 'message', 'no_reply', 'idle', 'lifecycle', 'file'],
-    })
+    expect(webhook.status).toBe(200)
+    const webhookBody = (await webhook.json()) as {
+      webhook_token?: string
+      webhook_url?: string
+      alarm: { trigger: { kind: string; token_hash?: string; token_preview?: string } }
+    }
+    expect(webhookBody.alarm.trigger.kind).toBe('webhook')
+    expect(webhookBody.webhook_token).toMatch(/^whk_/)
+    expect(webhookBody.webhook_url).toBe(`/api/triggers/webhook/${webhookBody.webhook_token}`)
+    expect(webhookBody.alarm.trigger.token_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(webhookBody.alarm.trigger.token_preview).toBe(
+      `${webhookBody.webhook_token!.slice(0, 12)}...`,
+    )
+
+    const read = (await (await get('/api/admin/alarms')).json()) as {
+      alarms: Array<{ trigger: Record<string, unknown> }>
+    }
+    expect(read.alarms[0]?.trigger).toMatchObject({ kind: 'webhook' })
+    // The plaintext token is returned once and never appears in a read.
+    const serialized = JSON.stringify(read)
+    expect(serialized).not.toContain(webhookBody.webhook_token!)
 
     const invalid = await post('/api/admin/alarms', {
       message: 'bad poll',
@@ -102,6 +118,18 @@ describe('admin trigger API', () => {
     expect(invalid.status).toBe(422)
     const invalidBody = (await invalid.json()) as { detail: string }
     expect(invalidBody.detail).toBe('Invalid trigger payload')
+
+    const tooFrequent = await post('/api/admin/alarms', {
+      message: 'too frequent',
+      trigger: {
+        kind: 'http_poll',
+        url: 'https://example.test/status',
+        interval_seconds: 1,
+        mode: 'diff',
+      },
+    })
+    expect(tooFrequent.status).toBe(422)
+    expect(((await tooFrequent.json()) as { detail: string }).detail).toContain('30')
 
     const expired = await post('/api/admin/alarms', {
       message: 'expired policy',

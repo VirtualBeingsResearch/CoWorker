@@ -22,6 +22,9 @@ import type { TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
+import { CommandProbeTriggerSource } from './triggers/commandProbeSource.js'
+import { HttpPollTriggerSource } from './triggers/httpPollSource.js'
+import { WebhookTriggerSource } from './triggers/webhookSource.js'
 import { TimeTriggerSource } from './triggers/timeSource.js'
 import { CronTriggerSource } from './triggers/cronSource.js'
 import { MessageTriggerSource } from './triggers/messageSource.js'
@@ -29,7 +32,7 @@ import { NoReplyTriggerSource } from './triggers/noReplySource.js'
 import { IdleTriggerSource } from './triggers/idleSource.js'
 import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
 import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
-import type { TriggerDeliveryPayload } from './triggers/types.js'
+import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
 import type { CodeJobRunner } from './tools/codeTools.js'
 import type { UsageStatsStore } from './usageStats.js'
 
@@ -211,6 +214,8 @@ export interface AgentRuntimeOptions {
   dataDir?: string
   /** Runtime log directories, which must never be watched. */
   logsDirs?: readonly string[]
+  /** Overrides for `TRIGGER__*` guardrails (tests and embedded runtimes). */
+  triggerConfig?: Partial<TriggerRuntimeConfig>
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
@@ -246,6 +251,12 @@ export class AgentRuntime {
   readonly lifecycleSource: LifecycleTriggerSource | null
   /** Watches workspace files inside `workspaceRoot`. */
   readonly fileWatchSource: FileWatchTriggerSource | null
+  /** Receives authenticated external webhook callbacks. */
+  readonly webhookTriggerSource: WebhookTriggerSource | null
+  /** Polls HTTP endpoints on their interval schedule. */
+  readonly httpPollSource: HttpPollTriggerSource | null
+  /** Runs command probes on their interval schedule. */
+  readonly commandProbeSource: CommandProbeTriggerSource | null
   /** Root passed to file triggers and to tools that need a workspace. */
   readonly workspaceRoot: string
   /** Code job runner of this runtime, when one was supplied. */
@@ -346,10 +357,14 @@ export class AgentRuntime {
       ? new TriggerEngine({
           store: this.alarms,
           onDeliver: (payload) => this.deliverTriggerPayload(payload),
+          ...(options.triggerConfig ? { config: options.triggerConfig } : {}),
         })
       : null
     this.lifecycleSource = null
     this.fileWatchSource = null
+    this.webhookTriggerSource = null
+    this.httpPollSource = null
+    this.commandProbeSource = null
     if (this.triggerEngine && this.alarms) {
       this.triggerEngine.registerSource(new TimeTriggerSource(this.alarms, this.triggerEngine))
       this.triggerEngine.registerSource(new CronTriggerSource(this.alarms, this.triggerEngine))
@@ -379,6 +394,33 @@ export class AgentRuntime {
         logsDirs: options.logsDirs,
       })
       this.triggerEngine.registerSource(this.fileWatchSource)
+
+      const triggerConfig = this.triggerEngine.config
+      if (triggerConfig.enableWebhook) {
+        this.webhookTriggerSource = new WebhookTriggerSource({
+          sink: this.triggerEngine,
+          store: this.alarms,
+          config: triggerConfig,
+        })
+        this.triggerEngine.registerSource(this.webhookTriggerSource)
+      }
+      if (triggerConfig.enableHttpPoll) {
+        this.httpPollSource = new HttpPollTriggerSource({
+          store: this.alarms,
+          sink: this.triggerEngine,
+          config: triggerConfig,
+        })
+        this.triggerEngine.registerSource(this.httpPollSource)
+      }
+      if (triggerConfig.enableCommandProbe) {
+        this.commandProbeSource = new CommandProbeTriggerSource({
+          store: this.alarms,
+          sink: this.triggerEngine,
+          config: triggerConfig,
+          workspaceRoot: this.workspaceRoot,
+        })
+        this.triggerEngine.registerSource(this.commandProbeSource)
+      }
     }
     this.interactionLog = options.interactionLog ?? null
     const alarmCount = this.liveTriggerCount()
