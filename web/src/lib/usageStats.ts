@@ -25,6 +25,8 @@ export const USAGE_SCOPE_LABELS: Record<string, string> = {
   vision: '视觉',
   bubble: 'Bubble',
   subconscious: '潜意识',
+  memory_extract: '记忆提取',
+  long_term: '长期记忆',
   mem0: 'mem0',
   unknown: '未分类',
 };

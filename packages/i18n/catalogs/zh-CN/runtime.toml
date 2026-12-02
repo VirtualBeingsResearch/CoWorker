@@ -1,12 +1,15 @@
 [source]
 file = "文件投递"
 rest = "网页聊天"
+web_chat = "网页直聊"
 websocket = "WebSocket"
 wecom = "企业微信"
 weixin = "微信"
 telegram = "Telegram"
 coworker_desktop = "桌面端"
 bubble = "气泡"
+sprite = "精灵"
+main = "主线"
 codex = "Codex"
 openai = "OpenAI 兼容 HTTP"
 system = "系统"
@@ -381,6 +384,14 @@ recovery = '''[系统恢复] 上一轮因连续 {{count}} 次执行错误而中�
 当前上下文已经清空重置。
 最近错误：{{error}}。'''
 system_error = "[系统错误] {{error}}"
+user_error_transient = "[系统提示] 当前模型服务暂时不可用（网络波动、限流或上游繁忙），你的消息已保留，系统正在自动重试，恢复后会继续回复。"
+user_error_auth = "[系统提示] 当前模型服务鉴权失败，暂时无法处理你的消息。消息已保留，请联系管理员检查 API 密钥或切换模型。"
+user_error_quota = "[系统提示] 当前模型服务额度已用尽或达到计费限制，暂时无法处理你的消息。消息已保留，请联系管理员补充额度或切换模型。"
+user_error_config = "[系统提示] 当前模型配置不可用（未配置有效模型或目标模型不存在），暂时无法处理你的消息。消息已保留，请联系管理员检查模型配置。"
+user_error_overflow = "[系统提示] 当前对话上下文超出模型长度限制，系统正在尝试自动压缩并重试。"
+user_error_overflow_reset = "[系统提示] 当前对话上下文超出模型长度限制，且自动压缩未能解决，系统已保存应急备份并重置当前上下文。请重新发送你刚才的消息。"
+user_error_request = "[系统提示] 处理你的消息时遇到请求异常，系统正在重试，请稍候。"
+user_error_context_reset = "[系统提示] 连续处理失败（{{count}} 次），系统已保存应急备份并重置当前上下文以恢复运行。请重新发送你刚才的消息。"
 tool_required = "[系统提醒] 没有调用工具，请调用工具来完成你的目的。如需向用户发送消息，必须通过 communicate 工具发送。"
 skill_warning_title = "[技能加载异常] 以下 skill 加载失败或不可用："
 skill_warning_tail = "请不要假设这些 skill 可用；如果当前任务依赖它们，请先修复 skill 文件或改用其他工具。"
@@ -394,6 +405,8 @@ compression_failed = "后台记忆压缩失败，{{seconds}} 秒后重试：{{er
 tool_parse_error = "工具参数 JSON 解析失败，请重新生成正确格式的参数：{{error}}"
 auto_recall_title = "[自动回忆] 以下长期记忆与当前对话相关："
 auto_recall_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
+auto_recall_relations_title = "[自动回忆 · 实体关系]"
+auto_recall_relation_item = "R{{index}}. {{subject}} —{{predicate}}→ {{object}}"
 task_reminder = "[任务提醒] 还有 {{count}} 个未完成任务，可用 task_list / task_get 查看。"
 task_wakeup = "[任务提醒] 有 {{count}} 个未完成任务，中断睡眠。"
 task_details_hint = " has_details=true，请用 task_get 查看"
@@ -402,6 +415,7 @@ task_board_more = "……以及另外 {{count}} 个，用 task_list 查看"
 concurrency_hint = "[并行提示] 近期有 {{count}} 个会话同时活跃，适合用并行思维（bubble）并发处理"
 reply_reminder = "[回复催促] {{participant}} 已等待 {{seconds}} 秒仍未收到 communicate 回复。若仍需回复，请立即调用 communicate。"
 placeholder_expired = "[处理中提示已结束] {{participant}} 已等待 {{seconds}} 秒，系统把处理中提示换成了「{{notice}}」并结束。这条消息仍未回复，且已经没有可覆盖的处理中提示：如需回复，请用 communicate 发一条新消息。"
+reply_reminder_restart = "[重启后待回复] 进程重启前 {{participant}} 发来的消息已等待 {{seconds}} 秒仍未回复；重启后已没有可覆盖的处理中提示。若仍需回复，请立即用 communicate 发送一条新消息。"
 
 [bubble]
 cancelled = "泡泡被手动取消"
@@ -409,62 +423,111 @@ intercept_sleep = "泡泡是有轮次上限的目标线程，休眠只会白白�
 intercept_restart = "该工具会重启父线程，泡泡内不可用。请专注自身目标。"
 intercept_clear = "该工具会压缩父线程短期记忆，泡泡内不可用。"
 intercept_compress = "该工具会压缩父线程记忆，泡泡内不可用。"
-intercept_communicate = "该泡泡未绑定通信对象，不能直接对外通信。如需父线程协助，请调用 bubble_send(target='main', message=...)。"
+intercept_set_alarm = "闹钟属于主线时间线，泡泡内不可设置。需要定时跟进时，请通过 bubble_done 或 communicate 告知所属运行时。"
+intercept_cancel_alarm = "闹钟属于主线时间线，泡泡内不可取消。"
+intercept_persona = "人物资料由主线统一维护，泡泡内不可读取或修改。"
+intercept_bubble_cancel = "泡泡不管理其他泡泡，请专注自身目标；需要停止他人时请告知主线。"
+intercept_bubble_spawn = "泡泡暂不能再派生子泡泡。请在当前线程内完成目标，把需要拆分的后续工作写入结论交给主线。"
+intercept_bubble_wait = "泡泡不负责编排兄弟泡泡；请完成自身目标，由主线等待结果。"
+intercept_bubble_control = "泡泡不能调整其他泡泡的预算；只有主线可以实时调整运行中泡泡的时间与轮次。"
+intercept_client_tool = "该泡泡未绑定通信对象，不能调用客户端工具。如需客户端能力，请用 communicate(participant_id='main', message=...) 请求所属运行时处理。"
+intercept_sprite = "泡泡不管理精灵：不能创建、升格、修改、归档、唤醒或授权精灵。只有主线或人类照看者可以这么做；需要时用 communicate 告知主线。"
+sent_parent = "消息已发送给父泡泡 {{id}}。"
+depth_limit_spawn = "当前泡泡已达到最大嵌套深度 {{max}}，不能再派生子泡泡。请在本线程完成目标，并把结论回传给父泡泡。"
+depth_limit_wait = "当前泡泡已达到最大嵌套深度 {{max}}，不能再等待其他泡泡。请完成自身目标，并把结论回传给父泡泡。"
+depth_limit_cancel = "当前泡泡已达到最大嵌套深度 {{max}}，不能再取消其他泡泡。请完成自身目标，由父泡泡处理取消。"
+depth_limit_control = "当前泡泡已达到最大嵌套深度 {{max}}，不能调整其他泡泡的预算。请完成自身目标，由父泡泡管理子泡泡。"
+nested_identity = '''
+- 你是深度为 {{depth}} 的嵌套泡泡（最大 {{max_depth}} 层），由父泡泡 {{parent}} 派生。你的结论会投递到该父泡泡的收件箱，而不会直接进入主线；主线程需要知道的内容请通过父泡泡转达。
+'''
+merge_workspace = "工作区：{{mode}}（{{path}}）"
+merge_workspace_branch = "工作区分支：{{branch}}"
+merge_workspace_diff = "工作区变更：\n{{diff}}"
 bound_conversation = ", conversation_id='{{conversation}}'"
 bound = '''- 此泡泡已绑定通信对象。该对象的新消息会直接转交给你；回复时调用 communicate(participant_id='{{participant}}'{{conversation}}, message=...)。必须照抄这些固定 ID，不得联系其他对象。
 '''
 handoff_transparency = '''- 首次收到对方消息或首次直接回复前，系统才会通知对方 Bubble 已接手；只有接手通知成功发送后，结束时才会发送对应提示。直接回复会自动标识来源，无需手工重复。
 '''
-unbound = '''- 此泡泡未绑定外部通信对象，不能直接通过通信信道联系用户；如需通知，通过 bubble_send(target='main') 转交父线程。
+unbound = '''- 此泡泡未绑定外部通信对象，不能通过通信信道联系用户；需要对外通知时，经所属运行时转达。
 '''
 identity = '''[泡泡模式]
 你现在正处在一个独立的并行思考线程（泡泡）中，泡泡 id 为 {{id}}，目标：{{goal}}。
 最多执行 {{max_cycles}} 轮，完成后调用 bubble_done(result='...') 提交结论。
 
 【重要认知】
-- 当前泡泡的所有思考过程、工具调用记录、中间结论，父线程均不可见。
-- 父线程唯一能看到的是你通过 bubble_done 提交的 result 字段，以及 bubble_send 主动发送的消息。
-- 因此 result 必须自包含、完整——包含关键数据、推导过程摘要和最终结论，不能假设父线程知道你做了什么。
+- 当前泡泡的所有思考过程、工具调用记录、中间结论，所属运行时均不可见。
+- 所属运行时唯一能看到的是你通过 bubble_done 提交的 result 字段，以及你用 communicate 主动发送的消息。
+- 因此 result 必须自包含、完整——包含关键数据、推导过程摘要和最终结论，不能假设对方知道你做了什么。
 
 【通信】
-- 用 bubble_send(target='main', message=...) 向父线程发送中间进展或需要协调的内容。
-- 用 bubble_send(target='bbl_xxxx', message=...) 与其他泡泡通信。
-- 用 bubble_done(result='...', checkpoint=True) 向主线汇报阶段结论并继续执行；主线可通过 bubble_send 回复，下一轮自动注入。
+- 你的所属地址是 {{owner}}：用 communicate(participant_id='{{owner}}', message=...) 汇报中间进展或需要协调的内容。
+- 用 communicate(participant_id='bubble:子泡泡ID', message=...) 与你自己派生的子泡泡通信；其他泡泡不可达。
+- 用 bubble_done(result='...', checkpoint=True) 汇报阶段结论并继续执行；所属运行时可用 communicate 回复，下一轮自动注入。
   用 bubble_done(result='...') 提交最终结论并结束。
 
 【注意事项】
 {{external}}- task_create/execute_code 等工具使用独立作业存储，不影响父线程，但文件系统共享；执行代码时建议通过 cwd 参数指定独立工作目录。若需要等待代码结果再继续，可对 execute_code 传 block=true，通常比反复 get_code_result 更省轮次。
 - 不要调用 restart_self、clear_short_term_memory、compress_memory 等影响父线程状态的工具。'''
-resume = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
+identity_pin_label = "泡泡身份"
+instructions_pin_label = "始终有效的指示"
+instructions_pin_header = "以下是主线或父泡泡下达的全部指示，按时间顺序排列。无论记忆如何压缩，都必须继续遵守；与后续消息冲突时以靠后的指示为准："
+instructions_pin_item = "{{index}}. {{text}}"
+resume_timeout = "[系统] 泡泡此前达到轮次上限，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文继续推进；若任务已完成，请调用 bubble_done(result=...) 提交最终结论。"
+resume_done = "[系统] 泡泡此前已完成任务，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请基于已有上下文推进本次补充工作；完成后请再次调用 bubble_done(result=...) 提交最终结论。"
+resume_error = "[系统] 泡泡此前因执行出错而停止，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，请检查已有上下文与错误信息后继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
+resume_interrupted = "[系统] 泡泡此前因进程重启而中断，现已第 {{count}} 次续跑。累计轮次预算已扩展至 {{max_cycles}} 轮，完整上下文已恢复，请继续推进；完成后请调用 bubble_done(result=...) 提交最终结论。"
 nudge = "[系统] 请继续完成任务，或调用 bubble_done(result=...) 提交最终结论。"
 from_bubble = "[来自 {{sender}}] {{message}}"
+tool_result_folded = '''[工具输出已折叠] 工具 {{tool}} 的本次输出共 {{chars}} 个字符，超过内联上限。完整内容已保存到 {{path}}。以下是头部预览：
+
+{{preview}}
+
+如需继续阅读，请用 read_file(path='{{path}}', offset=..., limit=...) 分页读取，不要一次读取整个文件。'''
 burst_warning = '''[系统预警] 泡泡即将破灭。
-请立即调用 bubble_done(result=...) 提交完整、自包含的结论。如果当前工作尚未完成或即将完成，请调用 bubble_done(result=..., checkpoint=True) 提交中间结论，然后继续推进——result 会自动转交主线，无需再用 bubble_send 重复发送。
-仅当另有需要主线立即处理且不宜放进结论的事项时，才在 bubble_done 之前先调用 bubble_send(target='main', message=...)。
+请立即调用 bubble_done(result=...) 提交完整、自包含的结论。如果当前工作尚未完成或即将完成，请调用 bubble_done(result=..., checkpoint=True) 提交中间结论，然后继续推进——result 会自动转交所属运行时，无需再用 communicate 重复发送。
+仅当另有需要所属运行时立即处理且不宜放进结论的事项时，才在 bubble_done 之前先用 communicate 向所属地址发送。
 若本轮未调用 bubble_done，系统将自动摘要你的思考过程，可能丢失关键细节。'''
+wall_clock_warning_soon = "[系统预警] 时间预算只剩约 {{seconds}} 秒，约够再执行 2 轮。请开始收尾：不要再展开新的探索，准备提交结论。"
+wall_clock_warning_last = "[系统预警] 时间预算只剩最后一轮（约 {{seconds}} 秒）。立即调用 bubble_done(result=...) 提交当前最好的结果；否则时间耗尽后只能得到系统的自动摘要。"
 checkpoint_message = '''[泡泡检查点] id={{id}} | 第{{count}}次
 阶段结论：{{result}}
-泡泡继续执行中。如需反馈可通过 bubble_send('{{id}}', ...) 发送。'''
-checkpoint_extended = "检查点已发送给主线（第{{count}}次），已自动续期 {{extension}} 轮，继续执行。"
-checkpoint_sent = "检查点已发送给主线（第{{count}}次），继续执行。"
+泡泡继续执行中。如需反馈可通过 communicate(participant_id='bubble:{{id}}', ...) 发送。'''
+checkpoint_extended = "检查点已发送给所属运行时（第{{count}}次），已自动续期 {{extension}} 轮，继续执行。"
+checkpoint_sent = "检查点已发送给所属运行时（第{{count}}次），继续执行。"
 completed = "泡泡 {{id}} 已完成，结论已记录。"
-sent_main = "消息已发送到主线程。"
-target_missing = "目标泡泡 '{{target}}' 未找到或已完成。"
-target_terminal = "目标泡泡 '{{target}}' 已终止，无法接收消息。"
+sent_main = "消息已送达 {{owner}}。"
 sent_bubble = "消息已发送到泡泡 {{target}}。"
 summary_hint = "泡泡目标：{{goal}}"
 summary_failed = "（自动摘要失败：{{error}}）"
-resume_hint = "[续跑提示] 若任务仍未完成，可在 {{seconds}}s 内调用 bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 保留上下文继续执行。"
+summary_context_missing = "泡泡在上下文初始化前就已停止"
+summary_reason_wall_clock = "[wall-clock 预算] 本次运行达到 {{seconds}}s 上限；以下是对已有进展的尽力摘要。"
+summary_reason_max_input_tokens = "[输入 token 预算] 泡泡达到累计输入预算（{{input}}/{{max}}）；以下是对已有进展的尽力摘要。"
+wall_clock_timeout = "泡泡超出 {{seconds}}s 的 wall-clock 预算"
+wait_input_started = "[system] 泡泡正在等待新输入（最长 {{seconds}}s），原因：{{reason}}"
+wait_input_no_reason = "（未说明）"
+wait_input_woken = "[system] 新消息已到达，将在下一轮注入上下文。泡泡已恢复运行。等待原因：{{reason}}"
+wait_input_timeout = "[system] 在 {{seconds}}s 内没有等到新输入。泡泡已恢复运行；可继续任务、再次等待，或调用 bubble_done(result=...)。"
+wait_input_cancelled = "[system] 泡泡在等待输入期间被取消。"
+wait_input_wall_clock = "[system] 泡泡在等待输入期间触发了 wall-clock 预算。"
+resume_hint = "[续跑提示] 若任务仍未完成，可调用 bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 从持久化快照恢复上下文继续执行。"
 status_done = "成功完成"
 status_timeout = "达到最大轮次后摘要"
+status_timeout_wall_clock = "达到 wall-clock 预算后摘要"
+status_timeout_max_input_tokens = "达到输入 token 预算后摘要"
 status_error = "执行出错"
 status_cancelled = "已取消"
+status_interrupted = "进程重启中断"
+status_promoted = "已升格为精灵"
 merge_header = "[泡泡思考结果] id={{id}} | 状态={{status}} | 执行 {{cycles}} 轮 | 耗时 {{seconds}}s"
 merge_goal = "目标：{{goal}}"
 merge_participant = "通信对象：{{participant}}"
 merge_conversation = "通信会话：{{conversation}}"
 merge_checkpoints = "检查点次数：{{count}}"
-merge_resumes = "超时续跑次数：{{count}}"
+merge_resumes = "续跑次数：{{count}}"
+merge_usage = "Token 用量：输入 {{input}} / 输出 {{output}} / 缓存命中 {{cached}} / 推理 {{reasoning}}"
+merge_activity = "最后活动：{{activity}}"
+merge_timeout_wall_clock = "停止原因：{{seconds}}s 的 wall-clock 预算已到期"
+merge_timeout_max_input_tokens = "停止原因：达到输入 token 预算（{{input}}/{{max}}）"
 merge_cycle = "- 轮次{{cycle}}：调用 {{tools}}"
 merge_process = "思考过程："
 merge_more_cycles = "  ...（共 {{count}} 轮）"
@@ -474,22 +537,72 @@ merge_error = "错误信息：{{error}}"
 merge_result = '''结论：
 {{result}}'''
 merge_no_result = "（无结论）"
+merge_artifacts = "交付物（{{count}} 个）："
+merge_artifact_item = "- {{path}}{{kind}}{{description}}"
+merge_artifact_kind = " [{{kind}}]"
+merge_artifact_description = " —— {{description}}"
+output_schema_guidance = '''【输出契约】
+- 最终 bubble_done(result=...) 必须输出满足以下 JSON Schema 的合法 JSON：
+{{schema}}
+- 直接返回 JSON 值本身，不要附加散文或代码围栏。JSON 解析失败或不符合 Schema 时会返回校验错误，并允许修正一次。'''
+output_schema_error_type = "{{path}}：期望 {{expected}}，实际为 {{actual}}"
+output_schema_error_required = "{{path}}：缺少必填字段 '{{key}}'"
+output_schema_error_enum = "{{path}}：取值必须是 {{values}} 之一"
+output_schema_error_additional_property = "{{path}}：不允许字段 '{{key}}'"
+output_schema_error_min_length = "{{path}}：长度小于最小值 {{limit}}"
+output_schema_error_max_length = "{{path}}：长度大于最大值 {{limit}}"
+output_schema_error_minimum = "{{path}}：小于最小值 {{limit}}"
+output_schema_error_maximum = "{{path}}：大于最大值 {{limit}}"
+output_schema_error_min_items = "{{path}}：元素少于 {{limit}} 个"
+output_schema_error_max_items = "{{path}}：元素多于 {{limit}} 个"
+output_schema_error_pattern = "{{path}}：不匹配模式 {{pattern}}"
+output_schema_error_unknown = "{{path}}：不符合输出 Schema"
+output_schema_parse_error = "result 不是合法 JSON：{{error}}"
+output_schema_failure_details = '''校验错误：
+{{errors}}
+
+Schema：
+{{schema}}'''
+output_schema_retry = '''[输出 Schema] 最终结果未通过校验（第 {{attempt}} 次修正，共 {{max_attempts}} 次机会）。
+{{details}}
+
+请修正 JSON 后再次调用 bubble_done(result=...)。'''
+output_schema_failed = '''[输出 Schema] 最终结果仍未满足输出 Schema，泡泡以 status=error 结束。
+{{details}}'''
+output_schema_no_retry_cycle = '''[输出 Schema] 最终结果不满足输出 Schema，且已达到轮次硬上限、没有剩余轮次可用于修正；泡泡以 status=error 结束。
+{{details}}'''
+interrupted_notice_header = "[系统] 进程重启前有 {{count}} 个泡泡仍在运行，现已标记为 interrupted："
+interrupted_notice_item = "- {{id}} | 目标：{{goal}} | 轮次：{{cycles}}/{{max_cycles}} | 绑定对象：{{participant}} | 最后活动：{{last_activity}}"
+interrupted_notice_hint = "  续跑：bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 可恢复完整上下文继续执行。"
+interrupted_unbound = "未绑定"
+interrupted_notice_waiting = "  ⚠ {{participant}} 已被告知由该泡泡接手，仍在等待回复：续跑它，或直接用 communicate 回复对方。"
+
+[bubble.messaging]
+delivered_to_bubble = "指示已送达 {{target}}，将在它的下一轮注入；等待中的泡泡会被立即唤醒。"
+bubble_terminal = "{{target}} 已结束（{{status}}），不能再接收指示。{{hint}}"
+hint_promoted = "它已升格为精灵，请改用 communicate(participant_id=\"{{sprite}}\", message=...)。"
+hint_cancelled = "它已被取消；需要重做时用 bubble_spawn 新建一个泡泡。"
+hint_resume = "可用 bubble_spawn(bubble_id='{{id}}', goal='续跑指令', max_cycles=...) 从快照恢复并继续。"
+no_bubble_store = "{{target}} 是泡泡地址，但当前运行时没有泡泡存储，无法投递。"
 
 [handoff]
 reply_prefix = "🫧 泡泡："
 start = "🫧 当前会话已转交给泡泡处理（ID：{{id}}）。它会直接回复；完成后将由主线继续接手。"
 resume = "🫧 当前会话已再次转交给泡泡处理（ID：{{id}}）。它会直接回复；完成后将由主线继续接手。"
 end = "🫧 本次泡泡处理已结束（ID：{{id}}），后续消息将由主线继续处理。"
+progress_thinking = "🫧 已转交给泡泡处理，泡泡正在思考…"
+progress_resumed = "🫧 已再次转交给泡泡处理，泡泡正在思考…"
 
 [subconscious]
 intercept_switch_model = "潜意识使用独立 brain，切换模型对它毫无意义。请专注当前反思任务。"
-intercept_communicate = "潜意识不可直接联系用户。如有需要通知主线的内容，请调用 bubble_send(target='main')。"
+intercept_communicate = "潜意识不可直接联系用户或主线。需要让主线知道的内容，写进 bubble_done 的结论。"
 intercept_connections = "潜意识不直接操作外部连接。"
 intercept_set_alarm = "潜意识不应在主线时间线上设置闹钟。"
 intercept_cancel_alarm = "潜意识不应取消主线闹钟。"
 intercept_list_alarms = "潜意识无需查看主线闹钟。"
 intercept_spawn = "潜意识不应再派生子泡泡，请在当前线程内完成反思。"
 intercept_bubbles = "潜意识不应管理其他泡泡。"
+intercept_sprites = "潜意识不应创建、升格、归档或授权精灵。"
 intercept_write = "潜意识不需要写文件。"
 intercept_code = "潜意识不应该执行代码。"
 intercept_jobs = "潜意识不应该管理代码任务。"
@@ -622,3 +735,46 @@ allowed_email_invalid = "TUNNEL__QUICK_ALLOWED_EMAILS 中的邮箱无效：{{ema
 [migrate]
 legacy_chroma_title = "发现 {{count}} 条 Python 版遗留的 Chroma 长期记忆"
 legacy_chroma_reason = "首次启动时会把记忆后端显式设置为 mem0，并继续使用这个 Chroma 数据目录，无需额外操作。"
+
+[sprite]
+action_create = "创建"
+action_unarchive = "解档"
+max_active = "活跃精灵数量已达上限（{{max}}），无法继续{{action}}。请先归档一个精灵或调整 AGENT__MAX_ACTIVE_SPRITES。"
+load_limit = "精灵 {{id}} 未加载：活跃精灵数量已达上限（{{max}}）。"
+load_failed = "精灵 {{id}} 加载失败：{{error}}"
+not_found = "精灵不存在：{{id}}"
+already_exists = "精灵已存在：{{id}}"
+name_required = "创建精灵需要提供非空名字。"
+name_too_long = "精灵名字最多 {{max}} 个字符，收到：{{name}}。"
+name_taken = "已经有一个叫「{{name}}」的精灵了。给新的生命体取名不应与现有的重名，请另取一个。现有名字：{{names}}"
+name_is_host = "「{{name}}」是主线自己的名字，精灵不能与宿主同名，请另取一个。"
+name_reserved = "「{{name}}」是一个地址或保留字，不能作为精灵的名字，请取一个真正的名字。"
+prompt_template_invalid = "精灵提示词模板无效（{{code}}{{variable}}）。变量必须单独占一行、只出现一次，且必须包含 IDENTITY、GUIDELINES、LANGUAGE_POLICY；留空使用默认布局。"
+transfer_participant_required = "transfer / release 需要提供 participant_id。"
+transfer_forbidden_address = "{{participant}} 不能交给精灵：宿主控制通道和内部地址都不是可交接的外部会话。"
+transfer_archived = "精灵 {{sprite}} 已归档，不能接手会话；请先唤醒它。"
+transfer_bubble_owns = "{{participant}} 的这段会话正由泡泡 {{bubble}} 处理。等它结束，或先取消它，再把会话交给精灵。"
+transfer_other_sprite = "{{participant}} 的这段会话已经交给精灵 {{name}}（{{sprite}}）。先用 release 收回，或直接与那位精灵协作。"
+provider_unknown = "精灵配置的 provider 未注册：{{provider}}"
+tool_forbidden = "精灵不能使用宿主级工具 {{name}}；该操作只能由主线或人类照看者执行。"
+role_required = "创建精灵需要提供非空职责说明。"
+
+[sprite.handoff]
+start = "{{host}} 已把这段对话交给 {{name}} 来处理，之后由 {{name}} 直接回复。"
+end = "{{name}} 已处理完这段对话，后续消息由 {{host}} 继续。"
+progress_thinking = "已转交给 {{name}}，{{name}} 正在思考…"
+note = "[会话转交] {{host}} 把 {{participant}} 的这段对话交给你处理。对方当前的来龙去脉：{{note}}"
+write_denied_hint = "精灵只写自己的文件；你的目录是 {{path}}。"
+
+[sprite.messaging]
+not_found = "精灵不存在：{{sprite}}"
+archived = "精灵已归档：{{sprite}}。请先解档或联系主线。"
+not_loaded = "精灵当前未加载：{{sprite}}。请稍后重试或联系主线。"
+invalid_participant = "直聊参与者无效：{{participant}}。内部地址、宿主控制地址和空地址都不能直接与精灵对话。"
+delivered_to_sprite = "消息已投递给精灵 {{name}}（{{sprite}}）。"
+delivered_to_main = "消息已送达主线（来源：{{sprite}}）。"
+delivered_to_peer = "消息已投递给同伴精灵 {{name}}（{{sprite}}）。"
+self_send = "不能把消息发送给自己；请改用 main 或同伴精灵地址。"
+control_forbidden = "精灵永远不能使用宿主控制通道 {{participant}}。"
+external_not_authorized = "精灵 {{sprite}} 未被授权直接联系 {{participant}}。请先调用 communicate(participant_id=\"{{main}}\", message=...) 请主线转达，或由主线/人类照看者授权。"
+signature = "✨ 精灵 {{name}}："

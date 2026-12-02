@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { BubbleStore } from './bubble.js'
 
-export type BubbleStatus = 'running' | 'completed' | 'cancelled' | 'failed'
+export type BubbleStatus =
+  'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'promoted'
 
 export interface BubbleSnapshot {
   id: string
@@ -42,7 +43,16 @@ export class BubbleManager {
   private readonly bubbles = new Map<string, InternalBubble>()
   private _maxConcurrent: number
 
-  constructor(options: { maxConcurrent?: number; timeoutResumeSeconds?: number } = {}) {
+  constructor(
+    options: {
+      maxConcurrent?: number
+      timeoutResumeSeconds?: number
+      stateDir?: string | null
+      maxPersistedSnapshots?: number
+      logsDir?: string | null
+      workspaceRoot?: string | null
+    } = {},
+  ) {
     this._maxConcurrent =
       typeof options.maxConcurrent === 'number' && options.maxConcurrent >= 1
         ? Math.trunc(options.maxConcurrent)
@@ -50,6 +60,10 @@ export class BubbleManager {
     this.store = new BubbleStore({
       maxConcurrent: this._maxConcurrent,
       timeoutResumeSeconds: options.timeoutResumeSeconds,
+      stateDir: options.stateDir,
+      maxPersistedSnapshots: options.maxPersistedSnapshots,
+      logsDir: options.logsDir,
+      workspaceRoot: options.workspaceRoot,
     })
   }
 
@@ -161,11 +175,15 @@ export class BubbleManager {
       status:
         sb.status === 'done'
           ? 'completed'
-          : sb.status === 'running'
+          : sb.status === 'running' || sb.status === 'waiting'
             ? 'running'
             : sb.status === 'cancelled'
               ? 'cancelled'
-              : 'failed',
+              : sb.status === 'interrupted'
+                ? 'interrupted'
+                : sb.status === 'promoted'
+                  ? 'promoted'
+                  : 'failed',
       result: sb.result || null,
       error: sb.error || null,
       created_at: sb.created_at.toISOString(),

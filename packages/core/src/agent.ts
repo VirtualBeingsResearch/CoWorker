@@ -1,9 +1,10 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
-import type { ContentBlock } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
+import { classifyCycleError, type ClassifiedCycleError, type CycleErrorCategory } from './errors.js'
 import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
 import { ContextBudgetMonitor } from './contextBudget.js'
 import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
@@ -12,7 +13,8 @@ import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
 import type { PersonStore } from './persona.js'
 import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
 import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
-import { createBubbleMessageRouter } from './bubble.js'
+import { createBubbleMessageRouter, type Bubble } from './bubble.js'
+import type { InboundInterceptor } from './inboxWatcher.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
@@ -25,18 +27,94 @@ const log = getLogger('core.agent')
 /** The memory-tree work this module starts on behalf of `memory/short_term.py`. */
 const memoryLog = log.child('memory')
 
-const MAX_CONSECUTIVE_ERRORS = 5
+const MAX_CONTEXT_ERRORS = 5
+const MAX_OVERFLOW_COMPRESSION_ATTEMPTS = 2
 const MAX_CONSECUTIVE_NO_TOOL_RESPONSES = 5
 /** Wait after the context was reset for consecutive errors, to let the API cool down. */
 const RECOVERY_COOLDOWN_SECONDS = 30
-/** Upper bound of the exponential wait between consecutive failed cycles. */
-const MAX_ERROR_BACKOFF_SECONDS = 60
+/** Upper bound of the exponential wait between transient failed cycles (2, 4, 8, 16, 32, 60s). */
+const MAX_TRANSIENT_BACKOFF_SECONDS = 60
+/** Upper bound of the long-probe backoff for auth/quota/config errors (15, 30, 60, 120, 300s). */
+const MAX_CONFIG_BACKOFF_SECONDS = 300
+/** Upper bound of exponential backoff for invalid_request / unknown errors before reset. */
+const MAX_CONTEXT_ERROR_BACKOFF_SECONDS = 60
+/** Minimum interval between repeated user-facing error notices of the same category per sender. */
+const USER_ERROR_NOTICE_COOLDOWN_MS = 5 * 60_000
 const COMPRESSION_RETRY_COOLDOWN_MS = 60_000
 const TASK_BOARD_PIN_ID = 'task_board'
 const TASK_BOARD_MAX_TASKS = 20
 const DEFAULT_TASK_REMINDER_SECONDS = 300
 /** Pin ID a previous version kept for the desktop registry. */
 export const LEGACY_STARTUP_PIN_ID = 'codex_registry'
+
+const INTERNAL_EVENT_SOURCES = new Set([
+  'system',
+  'alarm',
+  'tick',
+  'task_reminder',
+  'progress_reminder',
+  'progress_expired',
+  'channel_upload',
+  'code_job',
+  'bubble',
+  'sprite',
+  'system_error',
+  'system_recovery',
+  'skill_warning',
+  'model_switch',
+  'auto_recall',
+  'concurrency_hint',
+  'sleep_interrupt',
+])
+
+function isExternalUserParticipant(participantId: string, source?: string): boolean {
+  const pid = participantId.trim()
+  if (!pid) return false
+  if (source && INTERNAL_EVENT_SOURCES.has(source)) return false
+  if (
+    pid === 'system' ||
+    pid === 'alarm' ||
+    pid === 'main' ||
+    pid.startsWith('bubble:') ||
+    pid.startsWith('sprite:')
+  ) {
+    return false
+  }
+  return true
+}
+
+export type ErrorRecoveryAction = 'retrying' | 'long_backoff' | 'compressing' | 'context_reset'
+
+export interface AgentRuntimeErrorState {
+  category: CycleErrorCategory
+  message: string
+  provider: string | null
+  model: string | null
+  status_code: number | null
+  consecutive_count: number
+  first_occurred_at: string
+  last_occurred_at: string
+  next_retry_at: string | null
+  backoff_seconds: number
+  recovery_action: ErrorRecoveryAction
+}
+
+export interface UserErrorNotice {
+  participant_id: string
+  conversation_id: string | null
+  category: CycleErrorCategory
+  message: string
+  context_reset: boolean
+}
+
+interface PendingReplyParticipant {
+  participant_id: string
+  conversation_id: string | null
+  source: string
+  lastNotifiedCategory: CycleErrorCategory | null
+  lastNotifiedReset: boolean
+  lastNotifiedAtMs: number
+}
 
 export interface AgentState {
   is_running: boolean
@@ -50,6 +128,7 @@ export interface AgentState {
   cycle_count: number
   setup_mode: boolean
   restart_requested: boolean
+  error_state?: AgentRuntimeErrorState | null
 }
 
 export interface QueuedInboundMessage {
@@ -64,7 +143,7 @@ export interface QueuedInboundMessage {
 
 export interface AgentRuntimeOptions {
   brain: Brain
-  memory: MemoryEngine
+  memory: MemoryAccess
   tools?: ToolRegistry
   systemPromptBuilder?: SystemPromptBuilder
   shortTermDbPath?: string
@@ -128,11 +207,12 @@ export interface AgentRuntimeOptions {
    */
   startupReason?: 'start' | 'restart' | 'bootstrap'
   onRestartRequested?: () => void
+  onUserErrorNotice?: (notice: UserErrorNotice) => Promise<void> | void
 }
 
 export class AgentRuntime {
   readonly brain: Brain
-  readonly memory: MemoryEngine
+  readonly memory: MemoryAccess
   readonly tools: ToolRegistry
   readonly systemPromptBuilder: SystemPromptBuilder | null
   readonly shortTerm: ShortTermMemory
@@ -145,6 +225,8 @@ export class AgentRuntime {
   readonly usageStats: UsageStatsStore | null
   readonly bubbles: BubbleManager | null
   private _subconscious: SubconsciousScheduler | null
+  /** Claims the messages of conversations handed to sprites; see `setSpriteInboundRouter`. */
+  private spriteInboundRouter: InboundInterceptor | null = null
   readonly interactionLog: InteractionLogger | null
   readonly concurrencyHints: ConcurrencyHintTracker
   readonly contextBudget: ContextBudgetMonitor | null
@@ -159,7 +241,10 @@ export class AgentRuntime {
   private readonly subconsciousIntervalCycles: number
 
   private lastCompressGeneration = 0
-  private consecutiveErrors = 0
+  private transientErrors = 0
+  private configErrors = 0
+  private contextErrors = 0
+  private overflowRecoveryAttempts = 0
   private consecutiveNoToolResponses = 0
   private serializeChain: Promise<unknown> = Promise.resolve()
   private loopAbort: AbortController | null = null
@@ -179,8 +264,13 @@ export class AgentRuntime {
   private readonly startupEnvironmentDiff: string | null
   private readonly startupLocaleDiff: string | null
   private resumeResolvers = new Set<() => void>()
+  private errorBackoffResolvers = new Set<() => void>()
   private unsubscribeBrainUsage: (() => void) | null = null
+  private unsubscribeBrainModelChange: (() => void) | null = null
   private onRestartRequestedCallback: (() => void) | null = null
+  private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
+    null
+  private readonly pendingReplyParticipants = new Map<string, PendingReplyParticipant>()
   private _isThinking = false
   private _activeToolCallId: string | null = null
   private onActivityInterruptedCallback:
@@ -306,6 +396,9 @@ export class AgentRuntime {
       }
     }
     this.restoredSnapshotModel = restoredSnapshotModel
+    // A conversation handed to a sprite is claimed before any bubble sees it,
+    // so the sprite router always runs first.
+    this.inboxWatcher.addInterceptor((event) => this.spriteInboundRouter?.(event) ?? false)
     if (this.bubbles?.store) {
       this.inboxWatcher.addInterceptor(createBubbleMessageRouter(this.bubbles.store))
     }
@@ -338,7 +431,12 @@ export class AgentRuntime {
       // snapshot is one.
       setup_mode: (options.setupMode ?? false) && !restoredSnapshotModel,
       restart_requested: false,
+      error_state: null,
     }
+    this.onUserErrorNoticeCallback = options.onUserErrorNotice ?? null
+    this.unsubscribeBrainModelChange = this.brain.onModelChange(() => {
+      this.wakeErrorBackoff(true)
+    })
     if (this.state.setup_mode) {
       log.warn('No active LLM provider; running in first-run setup mode')
     }
@@ -498,6 +596,41 @@ export class AgentRuntime {
   }
 
   /**
+   * Marks bubbles that a previous process left `running` as `interrupted` and
+   * tells the main thread about them. The notice names each bubble so the main
+   * line can decide whether to resume it with `bubble_spawn(bubble_id=...)` or
+   * ignore it. Nothing is queued in setup mode, and passive mode only queues
+   * the notice without waking the loop.
+   */
+  recoverInterruptedBubbles(now = new Date()): Bubble[] {
+    const recovered = this.bubbles?.store.recoverInterruptedOnStartup(now) ?? []
+    if (recovered.length === 0 || this.state.setup_mode) return recovered
+    const lines = [tr('bubble.interrupted_notice_header', { count: recovered.length })]
+    for (const bubble of recovered) {
+      lines.push(
+        tr('bubble.interrupted_notice_item', {
+          id: bubble.id,
+          goal: bubble.goal,
+          cycles: bubble.cycles_used,
+          max_cycles: bubble.max_cycles,
+          participant: bubble.participant_id || tr('bubble.interrupted_unbound'),
+          last_activity: bubble.last_activity,
+        }),
+      )
+      if (bubble.participant_id && bubble.handoff_notice_active) {
+        // The participant was told the bubble took over; it is still waiting.
+        lines.push(tr('bubble.interrupted_notice_waiting', { participant: bubble.participant_id }))
+      }
+      lines.push(tr('bubble.interrupted_notice_hint', { id: bubble.id }))
+    }
+    this.inboxWatcher.push(
+      { participant_id: 'system', content: lines.join('\n'), source: 'system' },
+      { wake: !this.state.passive_mode },
+    )
+    return recovered
+  }
+
+  /**
    * Writes the hand-over marker for the new and the old process
    * (`application.py:1226-1243`). Safe to call right after start-up.
    */
@@ -532,6 +665,15 @@ export class AgentRuntime {
 
   setSubconscious(scheduler: SubconsciousScheduler | null): void {
     this._subconscious = scheduler
+  }
+
+  /**
+   * Routes inbound messages of conversations handed to sprites to their
+   * sprite. Installed ahead of the bubble router; `null` hands everything
+   * to the main line again.
+   */
+  setSpriteInboundRouter(router: InboundInterceptor | null): void {
+    this.spriteInboundRouter = router
   }
 
   refreshSystemPrompt(): void {
@@ -585,6 +727,17 @@ export class AgentRuntime {
       attachments: msg.attachments,
       raw: msg.raw,
     })
+    if (isExternalUserParticipant(msg.sender_id, msg.source)) {
+      const pending = this.trackPendingReplyParticipant(
+        msg.sender_id,
+        msg.conversation_id,
+        msg.source,
+      )
+      const activeError = this.state.error_state
+      if (activeError && activeError.recovery_action !== 'compressing') {
+        void this.notifyParticipantOfError(pending, activeError.category, false)
+      }
+    }
     return entry
   }
 
@@ -592,9 +745,21 @@ export class AgentRuntime {
     return this.inboxWatcher.push(event, options)
   }
 
+  setOnUserErrorNotice(fn: ((notice: UserErrorNotice) => Promise<void> | void) | null): void {
+    this.onUserErrorNoticeCallback = fn
+  }
+
+  /** Clears a participant's pending-reply tracking once the agent replies to them. */
+  markParticipantReplied(participantId: string): void {
+    const pid = participantId.trim()
+    if (!pid) return
+    this.pendingReplyParticipants.delete(pid)
+  }
+
   pause(): number {
     this.state.paused = true
     this.inboxWatcher.wake()
+    this.wakeErrorBackoff(false)
     // Bubbles are not stopped by suspending the main calls; they park at their next step.
     this.bubbles?.store.setPaused(true)
     const cancelled = this.brain.suspendMainCalls()
@@ -606,6 +771,7 @@ export class AgentRuntime {
     this.state.paused = false
     this.bubbles?.store.setPaused(false)
     this.brain.resumeMainCalls()
+    this.wakeErrorBackoff(true)
     for (const resolve of [...this.resumeResolvers]) {
       this.resumeResolvers.delete(resolve)
       resolve()
@@ -638,6 +804,7 @@ export class AgentRuntime {
   requestRestart(): void {
     this.state.restart_requested = true
     this.inboxWatcher.wake()
+    this.wakeErrorBackoff(false)
     for (const resolve of [...this.resumeResolvers]) {
       this.resumeResolvers.delete(resolve)
       resolve()
@@ -692,7 +859,10 @@ export class AgentRuntime {
         }
         try {
           const outcome = await this.runSerialized(() => this.executeSingleCycle(ac.signal, true))
-          this.consecutiveErrors = 0
+          this.clearErrorState()
+          if (!outcome.hadToolCalls) {
+            this.pendingReplyParticipants.clear()
+          }
           if (outcome.shouldRest && !ac.signal.aborted && !this.state.restart_requested) {
             await this.rest(ac.signal)
           }
@@ -703,7 +873,7 @@ export class AgentRuntime {
           }
           if (ac.signal.aborted || err instanceof ModelCallSuspendedError) {
             if (err instanceof ModelCallSuspendedError) log.info(tr('loop.pause_cycle_stopped'))
-            this.consecutiveErrors = 0
+            this.resetErrorCounters()
             continue
           }
           await this.handleCycleError(err, ac.signal)
@@ -726,6 +896,7 @@ export class AgentRuntime {
       this.loopAbort = null
     }
     this.inboxWatcher.wake()
+    this.wakeErrorBackoff(false)
     for (const resolve of [...this.resumeResolvers]) {
       this.resumeResolvers.delete(resolve)
       resolve()
@@ -948,21 +1119,22 @@ export class AgentRuntime {
 
   /**
    * Relevance cut-off for automatic recall. The configured threshold only
-   * describes vector similarity. A lexically ranked store (the `file` backend,
-   * or any store without an embedder) already returns its best matches in
-   * order, and those scores are shares of query weight rather than
-   * similarities, so applying the threshold would only discard them
-   * (`file.py:query` has no threshold).
+   * describes vector similarity. A store ranked lexically without an embedder
+   * already returns its best matches in order, and those scores are shares of
+   * query weight rather than similarities, so applying the threshold would
+   * only discard them.
    */
   private autoRecallThreshold(): number {
-    const lexical = this.memory.storeName === 'file' || this.memory.embedderName === 'noop'
-    return lexical ? 0 : this.autoRecallRelevanceThreshold
+    return this.memory.embedderName === 'noop' ? 0 : this.autoRecallRelevanceThreshold
   }
 
   private async autoRecall(queryText: string, signal?: AbortSignal): Promise<void> {
-    if (!this.autoRecallEnabled || !queryText.trim()) return
+    // A backend without a search engine (the `file` backend) must be inspected
+    // through its files, so automatic recall is skipped for it.
+    if (!this.autoRecallEnabled || !this.memory.supportsSearch || !queryText.trim()) return
     const excluded = this.getRecalledIds()
     log.debug('Starting long-term auto-recall')
+    let fresh: MemoryRecord[] = []
     try {
       const hits = await this.memory.search(
         {
@@ -972,9 +1144,32 @@ export class AgentRuntime {
         },
         signal,
       )
-      const fresh = hits.filter((m) => !excluded.has(m.id))
-      if (fresh.length === 0) return
-      const lines = [tr('loop.auto_recall_title')]
+      fresh = hits.filter((m) => !excluded.has(m.id))
+    } catch (err) {
+      // Auto-recall failure must never break the main loop
+      log.warn('Long-term auto-recall query failed, skipping:', err)
+    }
+
+    // One active-only hop adds a compact relation block at the tail of the
+    // recalled message, so even a query that ranks no memory can surface a
+    // known relationship without touching the prompt prefix.
+    let relations: GraphEdge[] = []
+    if (typeof this.memory.queryGraph === 'function') {
+      try {
+        const graph = await this.memory.queryGraph(
+          { query: queryText, maxHops: 1, maxEdges: 5 },
+          signal,
+        )
+        relations = graph.edges
+      } catch (err) {
+        log.warn('Long-term auto-recall relation query failed, skipping:', err)
+      }
+    }
+
+    if (fresh.length === 0 && relations.length === 0) return
+    const lines: string[] = []
+    if (fresh.length > 0) {
+      lines.push(tr('loop.auto_recall_title'))
       for (let i = 0; i < fresh.length; i += 1) {
         const m = fresh[i]!
         lines.push(
@@ -986,18 +1181,30 @@ export class AgentRuntime {
           }),
         )
       }
-      this.shortTerm.append({
-        role: 'user',
-        content: lines.join('\n'),
-        recalled_memory_ids: fresh.map((m) => m.id),
-        source: 'auto_recall',
-      })
-      this.interactionLog?.logAutoRecall(queryText, fresh)
-      log.debug(`Auto-recalled ${fresh.length} long-term memories`)
-    } catch (err) {
-      // Auto-recall failure must never break the main loop
-      log.warn('Long-term auto-recall query failed, skipping:', err)
     }
+    if (relations.length > 0) {
+      lines.push(tr('loop.auto_recall_relations_title'))
+      relations.forEach((edge, index) => {
+        lines.push(
+          tr('loop.auto_recall_relation_item', {
+            index: index + 1,
+            subject: edge.subject_name,
+            predicate: edge.predicate,
+            object: edge.object_name,
+          }),
+        )
+      })
+    }
+    this.shortTerm.append({
+      role: 'user',
+      content: lines.join('\n'),
+      recalled_memory_ids: fresh.map((m) => m.id),
+      source: 'auto_recall',
+    })
+    if (fresh.length > 0) this.interactionLog?.logAutoRecall(queryText, fresh)
+    log.debug(
+      `Auto-recalled ${fresh.length} long-term memories and ${relations.length} relation(s)`,
+    )
   }
 
   private async executeSingleCycle(
@@ -1025,6 +1232,13 @@ export class AgentRuntime {
 
     if (batch.length > 0) {
       for (const evt of batch) {
+        if (isExternalUserParticipant(evt.participant_id, evt.source)) {
+          this.trackPendingReplyParticipant(
+            evt.participant_id,
+            evt.conversation_id ?? null,
+            evt.source ?? 'rest',
+          )
+        }
         this.interactionLog?.logMessageIn({
           participant_id: evt.participant_id,
           content: evt.content,
@@ -1390,62 +1604,366 @@ export class AgentRuntime {
     }
   }
 
-  private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
-    this.consecutiveErrors += 1
-    log.error(
-      `Unexpected error in cycle (${this.consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})`,
-      err,
-    )
-    const errText =
-      err instanceof Error ? `${err.name}: ${err.message.slice(0, 200)}` : String(err).slice(0, 200)
-    if (this.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-      let backupStatus = tr('loop.backup_empty')
-      if (this.shortTerm.all().length > 0 && this.backupDir) {
-        const backupPath = path.join(
-          this.backupDir,
-          `emergency_backup_${backupTimestamp(new Date())}.json`,
-        )
-        try {
-          this.shortTerm.saveBackup(backupPath)
-          log.warn(`Emergency backup saved to ${backupPath}`)
-          backupStatus = tr('loop.backup_created', { path: backupPath })
-        } catch (backupErr) {
-          log.error('Failed to save emergency backup:', backupErr)
-          backupStatus = tr('loop.backup_failed', {
-            path: backupPath,
-            error: backupErr instanceof Error ? backupErr.message : String(backupErr),
-          })
-        }
-      } else if (this.shortTerm.all().length > 0) {
-        backupStatus = tr('loop.backup_unconfigured')
+  private trackPendingReplyParticipant(
+    participantId: string,
+    conversationId: string | null,
+    source: string,
+  ): PendingReplyParticipant {
+    const pid = participantId.trim()
+    const existing = this.pendingReplyParticipants.get(pid)
+    if (existing) {
+      if (conversationId) existing.conversation_id = conversationId
+      if (source) existing.source = source
+      return existing
+    }
+    const created: PendingReplyParticipant = {
+      participant_id: pid,
+      conversation_id: conversationId,
+      source,
+      lastNotifiedCategory: null,
+      lastNotifiedReset: false,
+      lastNotifiedAtMs: 0,
+    }
+    this.pendingReplyParticipants.set(pid, created)
+    return created
+  }
+
+  private formatUserErrorNotice(
+    category: CycleErrorCategory,
+    contextReset: boolean,
+    errorCount?: number,
+  ): string {
+    if (contextReset) {
+      if (category === 'context_overflow') {
+        return tr('loop.user_error_overflow_reset')
       }
-      this.shortTerm.resetForRecovery()
-      this.shortTerm.append({
-        role: 'user',
-        source: 'system_recovery',
-        content: tr('loop.recovery', {
-          count: this.consecutiveErrors,
-          backup: backupStatus,
-          error: errText,
-        }),
+      return tr('loop.user_error_context_reset', { count: errorCount ?? MAX_CONTEXT_ERRORS })
+    }
+    switch (category) {
+      case 'transient':
+        return tr('loop.user_error_transient')
+      case 'auth':
+        return tr('loop.user_error_auth')
+      case 'quota':
+        return tr('loop.user_error_quota')
+      case 'config':
+        return tr('loop.user_error_config')
+      case 'context_overflow':
+        return tr('loop.user_error_overflow')
+      case 'invalid_request':
+      case 'unknown':
+        return tr('loop.user_error_request')
+    }
+  }
+
+  private async notifyParticipantOfError(
+    participant: PendingReplyParticipant,
+    category: CycleErrorCategory,
+    contextReset: boolean,
+    errorCount?: number,
+  ): Promise<void> {
+    if (!this.onUserErrorNoticeCallback) return
+    const now = Date.now()
+    const sameEpisode =
+      participant.lastNotifiedCategory === category &&
+      participant.lastNotifiedReset === contextReset &&
+      now - participant.lastNotifiedAtMs < USER_ERROR_NOTICE_COOLDOWN_MS
+    if (sameEpisode) return
+
+    participant.lastNotifiedCategory = category
+    participant.lastNotifiedReset = contextReset
+    participant.lastNotifiedAtMs = now
+
+    const message = this.formatUserErrorNotice(category, contextReset, errorCount)
+    try {
+      await this.onUserErrorNoticeCallback({
+        participant_id: participant.participant_id,
+        conversation_id: participant.conversation_id,
+        category,
+        message,
+        context_reset: contextReset,
       })
-      this.consecutiveErrors = 0
-      // A fixed cool-down: a message arriving now must not start a cycle on an
-      // API that just failed five times in a row.
-      await sleepUnlessAborted(RECOVERY_COOLDOWN_SECONDS * 1000, signal)
+    } catch (err) {
+      log.warn(`Failed to send error notice to participant=${participant.participant_id}:`, err)
+    }
+  }
+
+  private async notifyPendingParticipants(
+    category: CycleErrorCategory,
+    contextReset: boolean,
+    errorCount?: number,
+  ): Promise<void> {
+    if (!this.onUserErrorNoticeCallback || this.pendingReplyParticipants.size === 0) return
+    const targets = [...this.pendingReplyParticipants.values()]
+    await Promise.allSettled(
+      targets.map((participant) =>
+        this.notifyParticipantOfError(participant, category, contextReset, errorCount),
+      ),
+    )
+  }
+
+  private resetErrorCounters(): void {
+    this.transientErrors = 0
+    this.configErrors = 0
+    this.contextErrors = 0
+    this.overflowRecoveryAttempts = 0
+  }
+
+  private clearErrorState(): void {
+    this.resetErrorCounters()
+    this.state.error_state = null
+  }
+
+  private recordErrorState(
+    classified: ClassifiedCycleError,
+    consecutiveCount: number,
+    backoffSeconds: number,
+    recoveryAction: ErrorRecoveryAction,
+  ): void {
+    const nowMs = Date.now()
+    const nowIso = new Date(nowMs).toISOString()
+    const prev = this.state.error_state
+    const firstOccurredAt =
+      prev && prev.category === classified.category ? prev.first_occurred_at : nowIso
+    this.state.error_state = {
+      category: classified.category,
+      message: classified.summary,
+      provider: classified.provider ?? (this.brain.currentProvider || null),
+      model: classified.model ?? (this.brain.currentModel || null),
+      status_code: classified.statusCode,
+      consecutive_count: consecutiveCount,
+      first_occurred_at: firstOccurredAt,
+      last_occurred_at: nowIso,
+      next_retry_at:
+        backoffSeconds > 0 ? new Date(nowMs + backoffSeconds * 1000).toISOString() : null,
+      backoff_seconds: backoffSeconds,
+      recovery_action: recoveryAction,
+    }
+  }
+
+  private wakeErrorBackoff(resetCounters: boolean): void {
+    if (resetCounters) {
+      this.resetErrorCounters()
+      if (this.state.error_state) {
+        this.state.error_state.next_retry_at = null
+      }
+    }
+    for (const resolve of [...this.errorBackoffResolvers]) {
+      this.errorBackoffResolvers.delete(resolve)
+      resolve()
+    }
+  }
+
+  private async waitErrorBackoff(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal.aborted || this.state.paused) return
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer)
+        this.errorBackoffResolvers.delete(finish)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, ms)
+      this.errorBackoffResolvers.add(finish)
+      signal.addEventListener('abort', finish, { once: true })
+    })
+    if (this.state.error_state) {
+      this.state.error_state.next_retry_at = null
+    }
+  }
+
+  private async tryEmergencyCompression(classified: ClassifiedCycleError): Promise<boolean> {
+    if (this.compressPromise) {
+      const genBefore = this.shortTerm.compressGeneration
+      await this.compressPromise.catch(() => {})
+      if (this.shortTerm.compressGeneration > genBefore) {
+        log.info('Background context compression completed during overflow recovery; retrying')
+        return true
+      }
+    }
+    if (this.overflowRecoveryAttempts >= MAX_OVERFLOW_COMPRESSION_ATTEMPTS) {
+      return false
+    }
+    if (this.shortTerm.all().length === 0) {
+      return false
+    }
+    this.overflowRecoveryAttempts += 1
+    this.recordErrorState(classified, this.overflowRecoveryAttempts, 0, 'compressing')
+    const systemPrompt = this.systemPromptBuilder?.build() ?? ''
+    try {
+      let compressed = await this.shortTerm.compressMessages(this.brain, {
+        trigger: 'automatic',
+        proportional: true,
+        agentSystemPrompt: systemPrompt,
+      })
+      if (compressed === 0 && this.shortTerm.all().length > 1) {
+        compressed = await this.shortTerm.compressMessages(this.brain, {
+          trigger: 'automatic',
+          keepTailCount: 1,
+          agentSystemPrompt: systemPrompt,
+        })
+      }
+      if (compressed > 0) {
+        log.info(
+          `Emergency context compression freed ${compressed} message(s) after overflow; retrying`,
+        )
+        return true
+      }
+    } catch (compressErr) {
+      if (compressErr instanceof ModelCallSuspendedError) {
+        throw compressErr
+      }
+      log.warn('Emergency context compression failed:', compressErr)
+    }
+    return false
+  }
+
+  private async performEmergencyContextReset(
+    classified: ClassifiedCycleError,
+    errorCount: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (!this.shortTerm.hasSubstantiveContent()) {
+      // Short-term memory has already been cleared (only recovery/tick notices remain).
+      // Never write empty duplicate backups in a loop; fall back to long probing backoff.
+      this.configErrors += 1
+      this.contextErrors = 0
+      this.overflowRecoveryAttempts = 0
+      const backoffSeconds = Math.min(15 * 2 ** (this.configErrors - 1), MAX_CONFIG_BACKOFF_SECONDS)
+      log.warn(
+        `Skipping duplicate emergency backup because short-term memory has no substantive content; retrying in ${backoffSeconds}s`,
+      )
+      this.recordErrorState(classified, errorCount, backoffSeconds, 'long_backoff')
+      await this.notifyPendingParticipants(classified.category, false, errorCount)
+      await this.waitErrorBackoff(backoffSeconds * 1000, signal)
       return
     }
 
-    const errorMsg = tr('loop.system_error', { error: errText })
-    const last = this.shortTerm.all().at(-1)
-    if (last && last.role === 'user' && last.source === 'system_error') {
-      this.shortTerm.replaceLast({ role: 'user', content: errorMsg, source: 'system_error' })
+    let backupStatus: string
+    if (this.backupDir) {
+      const backupPath = path.join(
+        this.backupDir,
+        `emergency_backup_${backupTimestamp(new Date())}.json`,
+      )
+      try {
+        this.shortTerm.saveBackup(backupPath)
+        log.warn(`Emergency backup saved to ${backupPath}`)
+        backupStatus = tr('loop.backup_created', { path: backupPath })
+      } catch (backupErr) {
+        log.error('Failed to save emergency backup:', backupErr)
+        backupStatus = tr('loop.backup_failed', {
+          path: backupPath,
+          error: backupErr instanceof Error ? backupErr.message : String(backupErr),
+        })
+      }
     } else {
-      this.shortTerm.append({ role: 'user', content: errorMsg, source: 'system_error' })
+      backupStatus = tr('loop.backup_unconfigured')
     }
-    // Exponential wait to avoid a fast error loop: 1s, 2s, 4s, ... capped at 60s.
-    const backoffSeconds = Math.min(2 ** (this.consecutiveErrors - 1), MAX_ERROR_BACKOFF_SECONDS)
-    await sleepUnlessAborted(backoffSeconds * 1000, signal)
+
+    this.shortTerm.resetForRecovery()
+    this.shortTerm.append({
+      role: 'user',
+      source: 'system_recovery',
+      content: tr('loop.recovery', {
+        count: errorCount,
+        backup: backupStatus,
+        error: classified.summary,
+      }),
+    })
+    this.contextErrors = 0
+    this.overflowRecoveryAttempts = 0
+    this.recordErrorState(classified, errorCount, RECOVERY_COOLDOWN_SECONDS, 'context_reset')
+    await this.notifyPendingParticipants(classified.category, true, errorCount)
+    this.pendingReplyParticipants.clear()
+    await this.waitErrorBackoff(RECOVERY_COOLDOWN_SECONDS * 1000, signal)
+  }
+
+  private async handleCycleError(err: unknown, signal: AbortSignal): Promise<void> {
+    const classified = classifyCycleError(err)
+
+    if (classified.category === 'transient') {
+      this.transientErrors += 1
+      this.configErrors = 0
+      this.contextErrors = 0
+      this.overflowRecoveryAttempts = 0
+      const expSeconds = Math.min(2 ** this.transientErrors, MAX_TRANSIENT_BACKOFF_SECONDS)
+      const backoffSeconds =
+        classified.retryAfterMs !== null
+          ? Math.min(
+              Math.max(expSeconds, Math.ceil(classified.retryAfterMs / 1000)),
+              MAX_CONFIG_BACKOFF_SECONDS,
+            )
+          : expSeconds
+      log.warn(
+        `Transient error in cycle (${this.transientErrors}), preserving context and retrying in ${backoffSeconds}s:`,
+        err,
+      )
+      this.recordErrorState(classified, this.transientErrors, backoffSeconds, 'retrying')
+      await this.notifyPendingParticipants('transient', false)
+      await this.waitErrorBackoff(backoffSeconds * 1000, signal)
+      return
+    }
+
+    if (
+      classified.category === 'auth' ||
+      classified.category === 'quota' ||
+      classified.category === 'config'
+    ) {
+      this.configErrors += 1
+      this.transientErrors = 0
+      this.contextErrors = 0
+      this.overflowRecoveryAttempts = 0
+      const backoffSeconds = Math.min(15 * 2 ** (this.configErrors - 1), MAX_CONFIG_BACKOFF_SECONDS)
+      log.error(
+        `Model ${classified.category} error in cycle (${this.configErrors}), preserving context and probing again in ${backoffSeconds}s:`,
+        err,
+      )
+      this.recordErrorState(classified, this.configErrors, backoffSeconds, 'long_backoff')
+      await this.notifyPendingParticipants(classified.category, false)
+      await this.waitErrorBackoff(backoffSeconds * 1000, signal)
+      return
+    }
+
+    if (classified.category === 'context_overflow') {
+      this.transientErrors = 0
+      this.configErrors = 0
+      this.contextErrors = 0
+      log.warn(
+        `Context overflow in cycle (compression attempt ${this.overflowRecoveryAttempts + 1}/${MAX_OVERFLOW_COMPRESSION_ATTEMPTS}):`,
+        err,
+      )
+      const compressed = await this.tryEmergencyCompression(classified)
+      if (compressed) {
+        return
+      }
+      await this.performEmergencyContextReset(
+        classified,
+        Math.max(1, this.overflowRecoveryAttempts),
+        signal,
+      )
+      return
+    }
+
+    // `invalid_request` or `unknown`: isolated counter; only reset context after repeated failures.
+    this.contextErrors += 1
+    this.transientErrors = 0
+    this.configErrors = 0
+    this.overflowRecoveryAttempts = 0
+    log.error(
+      `Unexpected error in cycle [${classified.category}] (${this.contextErrors}/${MAX_CONTEXT_ERRORS})`,
+      err,
+    )
+    if (this.contextErrors >= MAX_CONTEXT_ERRORS) {
+      await this.performEmergencyContextReset(classified, this.contextErrors, signal)
+      return
+    }
+    const backoffSeconds = Math.min(
+      2 ** (this.contextErrors - 1),
+      MAX_CONTEXT_ERROR_BACKOFF_SECONDS,
+    )
+    this.recordErrorState(classified, this.contextErrors, backoffSeconds, 'retrying')
+    await this.notifyPendingParticipants(classified.category, false)
+    await this.waitErrorBackoff(backoffSeconds * 1000, signal)
   }
 
   private async pauseRest(signal: AbortSignal): Promise<void> {
@@ -1497,6 +2015,9 @@ export class AgentRuntime {
   close(): void {
     this.unsubscribeBrainUsage?.()
     this.unsubscribeBrainUsage = null
+    this.unsubscribeBrainModelChange?.()
+    this.unsubscribeBrainModelChange = null
+    this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.stopTaskWatcher()
     if (this.alarmTimer) {
@@ -1536,23 +2057,4 @@ function taskLogRecord(task: TaskRecord): Record<string, unknown> {
     created_at: task.created_at,
     updated_at: task.updated_at,
   }
-}
-
-/** Waits for a fixed time; only the loop's own shutdown cuts it short. */
-function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (signal.aborted) {
-      resolve()
-      return
-    }
-    const onAbort = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
 }

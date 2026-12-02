@@ -52,6 +52,8 @@ export const MessagePayloadSchema = z.object({
   sender_id: z.string(),
   content: z.string().default(''),
   conversation_id: z.string().nullable().optional(),
+  /** Main-line delivery when omitted; `sprite:<id>` addresses a sprite's direct Web Chat. */
+  target: z.string().nullable().optional(),
   attachments: z.array(AttachmentSchema).default([]),
   message_id: z.string().nullable().optional(),
   protocol_version: z.number().int().nullable().optional(),
@@ -66,6 +68,7 @@ export const MessageQueuedResponseSchema = z.object({
   status: z.literal('queued'),
   sender_id: z.string(),
   conversation_id: z.string().nullable(),
+  target: z.string().nullable().optional(),
 })
 
 export const DesktopMessageAckResponseSchema = z.object({
@@ -75,8 +78,11 @@ export const DesktopMessageAckResponseSchema = z.object({
 })
 
 export const SwitchModelPayloadSchema = z.object({
-  provider: z.string().min(1),
+  /** Empty is only meaningful with `sprite_id`: the sprite inherits the main line again. */
+  provider: z.string().default(''),
   model_id: z.string().default(''),
+  /** Switches this sprite's model instead of the main line's. */
+  sprite_id: z.string().nullable().optional(),
 })
 export type SwitchModelPayload = z.infer<typeof SwitchModelPayloadSchema>
 
@@ -111,6 +117,32 @@ export const PublicStatusResponseSchema = z.object({
   authenticated: z.boolean().optional(),
 })
 
+export const RuntimeErrorCategorySchema = z.enum([
+  'transient',
+  'auth',
+  'quota',
+  'config',
+  'context_overflow',
+  'invalid_request',
+  'unknown',
+])
+export type RuntimeErrorCategory = z.infer<typeof RuntimeErrorCategorySchema>
+
+export const RuntimeErrorStateSchema = z.object({
+  category: RuntimeErrorCategorySchema,
+  message: z.string(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  status_code: z.number().int().nullable(),
+  consecutive_count: z.number().int().nonnegative(),
+  first_occurred_at: z.string(),
+  last_occurred_at: z.string(),
+  next_retry_at: z.string().nullable(),
+  backoff_seconds: z.number().int().nonnegative(),
+  recovery_action: z.enum(['retrying', 'long_backoff', 'compressing', 'context_reset']),
+})
+export type RuntimeErrorState = z.infer<typeof RuntimeErrorStateSchema>
+
 export const FullStatusResponseSchema = z.object({
   is_running: z.boolean(),
   is_sleeping: z.boolean(),
@@ -118,6 +150,7 @@ export const FullStatusResponseSchema = z.object({
   model: z.string(),
   cycle_count: z.number().int(),
   setup_mode: z.boolean(),
+  error_state: RuntimeErrorStateSchema.nullable().optional(),
   communication_token_configured: z.boolean().optional(),
   authenticated: z.boolean().optional(),
   providers: z.array(z.unknown()).optional(),
@@ -150,6 +183,9 @@ export const LEGACY_EMBEDDER_ALIASES: Readonly<Record<string, EmbedderKind>> = {
   local_onnx: 'local',
 }
 
+export const MemoryStatusSchema = z.enum(['active', 'superseded', 'archived'])
+export type MemoryStatus = z.infer<typeof MemoryStatusSchema>
+
 export const MemoryRecordSchema = z.object({
   id: z.string(),
   user_id: z.string(),
@@ -161,6 +197,10 @@ export const MemoryRecordSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   metadata: z.record(z.string(), z.unknown()).default({}),
+  /** Absent means `active`, so records written before statuses existed stay visible. */
+  status: MemoryStatusSchema.optional(),
+  /** Id of the active memory that replaced this one, when it was superseded. */
+  superseded_by: z.string().optional(),
 })
 export type MemoryRecord = z.infer<typeof MemoryRecordSchema>
 
@@ -174,6 +214,8 @@ export const MemoryQuerySchema = z.object({
   /** Inclusive bounds on the memory creation time, as ISO timestamps. */
   start: z.string().optional(),
   end: z.string().optional(),
+  /** Searches archived and superseded records too. Defaults to active records only. */
+  include_archived: z.boolean().optional(),
 })
 export type MemoryQuery = z.infer<typeof MemoryQuerySchema>
 

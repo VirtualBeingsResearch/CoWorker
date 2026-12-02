@@ -22,6 +22,7 @@ export interface IncomingEvent {
 const SOURCE_LABEL_KEYS: Record<string, string> = {
   file: 'source.file',
   rest: 'source.rest',
+  web_chat: 'source.web_chat',
   websocket: 'source.websocket',
   wecom: 'source.wecom',
   weixin: 'source.weixin',
@@ -29,6 +30,9 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
   coworker_desktop: 'source.coworker_desktop',
   desktop: 'source.coworker_desktop',
   bubble: 'source.bubble',
+  sprite: 'source.sprite',
+  // The main line talking to a sprite; the sprite reads it as the sender.
+  main: 'source.main',
   codex: 'source.codex',
   openai: 'source.openai',
 }

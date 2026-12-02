@@ -39,11 +39,11 @@ See [First Run](../getting-started/README.en.md) for the complete path.
 
 After initialization, the management pages are organized into five
 responsibility groups: Observability, Operations, Configuration, Relationships,
-and Extensions. On desktop, the left navigation lists all 12 feature
+and Extensions. On desktop, the left navigation lists all 13 feature
 pages under those groups. Group labels aid scanning without adding another
 click, so every page remains directly reachable. Phones use five bottom-bar
 entries to return to the most recently visited page in each group and can
-select any of the 12 pages from the top bar. Existing `?section=` deep links
+select any of the 13 pages from the top bar. Existing `?section=` deep links
 remain valid.
 
 ![Coworker Web management console Life Overview](../assets/screenshots/admin-overview-en.png)
@@ -157,7 +157,7 @@ Memory Center contains:
   turn;
 - **Pinned context**: important information re-injected after compression;
 - **Long-term memory**: searchable, editable, and removable mem0 memories;
-- **Parallel-thinking records**: persisted Bubble and subconscious traces;
+- **Parallel-thinking records**: live and persisted Bubble and subconscious traces streamed over `/api/admin/bubbles/events`, showing live activity, cumulative tokens, workspace mode, parent-child indentation, and a direct promote-to-Sprite action for eligible plain Bubbles;
 - **Memory maintenance**: full compression and background backfill from
   persistent logs.
 
@@ -211,12 +211,15 @@ tokens, secrets, or complete message bodies.
 
 The Message Traffic tab displays the latest 500 channel-traffic metadata
 records and refreshes every five seconds only while that tab is open. Filter by
-inbound or outbound direction, result status, or text from the channel,
-participant, and source fields. Each record contains time, channel, canonical
-participant ID, result, source, and a short reason—never message bodies,
-attachment contents, or credentials. A rejected inbound message normally
-produces both an inbound-denied record and a rejection-notice sent/failed
-record, separating the policy decision from notice delivery.
+inbound or outbound direction, partner actor (main line, a specific sprite, or
+bubbles), result status, or text from the channel, counterpart address, partner,
+and source fields. Each record contains time, direction, partner actor (sender
+for outbound, recipient for inbound), channel, canonical counterpart address,
+result, source, and a short reason—including in-process coordination and foreground
+direct chat, and never message bodies, attachment contents, or credentials. A
+rejected inbound message normally produces both an inbound-denied record and a
+rejection-notice sent/failed record, separating the policy decision from notice
+delivery.
 
 Message Traffic is not a full conversation audit, and participant IDs can
 still be sensitive metadata. See [Observability and Routine Operations](../operations/observability.en.md)
@@ -254,6 +257,14 @@ and remove Providers that are no longer valid. After a fallback, a background pr
 request input with a tiny output budget and switches back automatically once the main model recovers;
 `LLM__FALLBACK_RECOVERY_SECONDS` sets the probe cadence, and `switch_model` still switches back
 immediately.
+
+The **Subject** switcher at the top of **Model settings** is the same one used by Identity, Runtime,
+and Memory Center (URL parameter `subject`). With the main line selected, the page shows the
+orchestration above; with a sprite selected, it edits only that sprite's primary model and thinking
+effort, either explicitly (provider/model) or by choosing **Follow the main line** to inherit again.
+Summaries, vision, the memory LLM, and the fallback chain always follow the main line. The main line
+may also pass `sprite_id` to `switch_model` (bare `spr_...` or `sprite:spr_...`) to switch a sprite
+directly; `provider: ""` restores inheritance.
 
 The first real call may incur cost or expose an incompatible model or gateway.
 The common practice is to confirm the Provider's data boundary, tool-calling
@@ -309,8 +320,21 @@ Identity Profile manages name, current location, and personality. Saving writes
 the identity files and refreshes the System Prompt cache, so later reasoning
 uses the new identity immediately.
 
+The **Subject** switcher at the top moves between the main line and each sprite
+(URL parameter `subject`); the same switcher sits at the top of **Runtime**
+(tasks, alarms, runtime logs) and **Memory Center** (short-term memory,
+long-term memory, parallel thinking records). Selecting a sprite on Identity
+Profile edits its name, responsibility, overlay (`system_prompt_overlay`), and
+full System Prompt template. A custom template must contain `IDENTITY`,
+`GUIDELINES`, and `LANGUAGE_POLICY`; left empty, the default layout applies
+(the overlay first). A sprite's template lives in its manifest, takes effect
+from its next turn after saving, and needs no restart; an archived sprite picks
+it up once it is woken.
+
 The System Prompt template editor on the same page can reorder or omit read-only
-built-in section variables and add arbitrary custom text. Presets restore the
+built-in section variables, add arbitrary custom text, and switch between
+**Edit template** and **Preview final prompt** to inspect the rendered result
+and validation checks for the live draft before saving. Presets restore the
 standard template, append an editable `[CUSTOM]` example section, or fully replace
 the built-in prompt. `[CUSTOM]` is ordinary text and may be renamed, split, or
 removed. Variables must occupy their own line and may appear at most once. A saved
@@ -334,6 +358,28 @@ same line numbers, blank-line markers, and counts. This includes model fallback
 chains, JSON configuration, per-person line notes, bulk channel rules, and
 Skill, Palace, or subconscious-pattern source. Ordinary prose such as
 personality, task details, and release notes keeps the standard text editor.
+
+### Sprites
+
+The Sprites page reuses the address book's directory-and-detail workbench as a
+management, observability, and authorization workbench; conversations live in Web Chat:
+
+- **Directory on the left**: a search box, the list of sprites (status dot, name, responsibility), and the create button. The form asks for a name and a responsibility—the main line and the caretaker name a sprite as seriously as a real living being, with a name that is unique, is not the host's, and is not an address. **More settings** provide structured selectors and comboboxes for the overlay, provider, model, claimed palaces, working directory, and external communication allow-list;
+- **Detail header**: a status pill (active, sleeping, archived), the name, responsibility, and current model, plus **Chat with it** (`/?chat=sprite:<id>`, opening that sprite's one-to-one Web Chat), **Identity and prompt**, and archive/wake for non-archived sprites;
+- **Overview and authorization**: quick-jump cards open the sprite's **Identity and prompt**, **Runtime** (tasks, alarms, logs), **Memory Center** (short-term/long-term memory and bubbles), and **Model settings**. Below sit profile facts, external communication authorization (backed by a combobox over Contacts and recent traffic, with a two-step revoke; host control addresses are always rejected), and **Handed-over conversations** (where handing over also suggests contacts and fills in known conversation IDs, and conversations can be returned to the main line).
+
+Web Chat opens from the floating launcher or the `/?chat=sprite:<id>` deep link. Full-page mode
+lists the main line and every non-archived sprite on the left, with active/sleeping status and
+per-conversation unread counts; each object's history is kept separately in this browser's
+`localStorage`. If a selected sprite is archived or disappears, the thread explains why and lets you
+switch back to the main line. The `GET/POST /api/admin/sprites/:id/messages` endpoints remain for
+API compatibility, but the console no longer embeds a chat panel.
+
+The selected sprite lives in the URL (`sprite`), and switching sprites keeps the detail. Sprite API
+errors are worded in the console's language from their stable `code`, whatever language the server
+runs in.
+
+See [Bubbles and Sprites Runtime Model](../architecture/bubbles-and-sprites.en.md) for full details.
 
 ### People
 

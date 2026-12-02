@@ -18,6 +18,20 @@ export interface FileToolsOptions {
   extraRoots?: string[]
   /** Threshold overrides, mainly so tests can exercise the limits cheaply. */
   limits?: { findMaxScan?: number }
+  /**
+   * Places `write_file` must not touch, however reachable they are: a runtime
+   * that shares the host's workspace keeps out of the host's private state
+   * this way. Reads stay allowed.
+   */
+  writeDenied?: FileWriteDenial[]
+}
+
+/** A file or directory `write_file` refuses, with the reason shown to the model. */
+export interface FileWriteDenial {
+  path: string
+  /** A directory inside `path` that stays writable, e.g. the runtime's own. */
+  except?: string
+  hint: string
 }
 
 function intArg(value: unknown, fallback: number): number {
@@ -84,12 +98,14 @@ function canonicalPath(fullPath: string): { path: string; existed: boolean } {
  * can escape, and a lowercase drive letter on Windows is not mistaken for an
  * escape.
  */
-class RootResolver {
+export class RootResolver {
   private readonly roots: string[]
   private readonly knownRoots = new Map<string, string>()
+  private readonly writeDenied: FileWriteDenial[]
 
-  constructor(roots: string[]) {
+  constructor(roots: string[], writeDenied: FileWriteDenial[] = []) {
     this.roots = roots.map((root) => path.resolve(root))
+    this.writeDenied = writeDenied
   }
 
   private rootKey(root: string): string {
@@ -113,6 +129,18 @@ class RootResolver {
       return canonical
     }
     throw new Error(tr('tool_result.file.path_outside', { path: targetPath }))
+  }
+
+  /** Like `resolve`, for a write: a denied place is refused with its hint. */
+  resolveWrite(targetPath: string): string {
+    const canonical = this.resolve(targetPath)
+    const candidate = comparablePath(canonical)
+    for (const denial of this.writeDenied) {
+      if (!isUnder(candidate, this.rootKey(denial.path))) continue
+      if (denial.except && isUnder(candidate, this.rootKey(denial.except))) continue
+      throw new Error(tr('tool_result.file.write_denied', { path: targetPath, hint: denial.hint }))
+    }
+    return canonical
   }
 }
 
@@ -234,7 +262,10 @@ async function statOrNull(fullPath: string): Promise<Stats | null> {
  */
 export function createFileTools(workspaceRoot: string, options: FileToolsOptions = {}): Tool[] {
   const limits = { findMaxScan: 50_000, ...options.limits }
-  const resolver = new RootResolver([workspaceRoot, ...(options.extraRoots ?? [])])
+  const resolver = new RootResolver(
+    [workspaceRoot, ...(options.extraRoots ?? [])],
+    options.writeDenied ?? [],
+  )
 
   // Serializes writes (in particular patch mode's read-modify-write) so two
   // write_file calls never interleave, like Python's asyncio.Lock.
@@ -249,6 +280,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const readFileTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'read_file',
       description: 'Read UTF-8 text content from a file inside the workspace.',
@@ -298,7 +330,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     },
     async execute(args) {
       const target = strArg(args['path'])
-      const full = resolver.resolve(target)
+      const full = resolver.resolveWrite(target)
       for (const name of ['old_string', 'new_string']) {
         const value = args[name]
         if (value !== undefined && value !== null && typeof value !== 'string') {
@@ -351,6 +383,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const listDirTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'list_directory',
       description: 'List entries in a directory inside the workspace.',
@@ -412,6 +445,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const findFilesTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'find_files',
       description: 'Find files by filename glob pattern inside the workspace.',
@@ -476,6 +510,7 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
   }
 
   const grepFilesTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'grep_files',
       description: 'Search text lines matching a regex pattern across files inside the workspace.',

@@ -8,7 +8,7 @@ import {
 import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator } from './progress.js'
-import { ChannelTrafficStore } from './traffic.js'
+import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'
 import {
   DEFAULT_CAPABILITIES,
   filterOutboundByCapabilities,
@@ -25,6 +25,16 @@ const log = getLogger('channels.registry')
 const progressLog = log.child('progress')
 
 const PARTICIPANT_SUGGESTION_DISTANCE = 4
+
+function resolveOutboundActor(source: {
+  actor?: string
+  actor_name?: string
+}): ChannelTrafficActor | null {
+  const actor = typeof source.actor === 'string' ? source.actor.trim() : ''
+  if (!actor) return null
+  const actorName = typeof source.actor_name === 'string' ? source.actor_name.trim() : ''
+  return { actor, ...(actorName ? { actor_name: actorName } : {}) }
+}
 
 function boundedEditDistance(left: string, right: string, limit: number): number | null {
   if (Math.abs(left.length - right.length) > limit) return null
@@ -215,6 +225,7 @@ export class ChannelRegistry {
    * and capability filtering with omitted-field notices.
    */
   async dispatch(request: CommunicateDispatchRequest): Promise<string> {
+    const actorMeta = resolveOutboundActor(request) ?? {}
     const { canonical, adapter } = this.resolveParticipant(request.participant_id)
     const target = adapter ?? this.fallbackAdapter
     if (!target) {
@@ -225,6 +236,7 @@ export class ChannelRegistry {
         status: 'failed',
         source: 'agent',
         reason: 'no_channel',
+        ...actorMeta,
       })
       throw new Error(
         tr('tool_result.communicate.no_channel', { participant: request.participant_id }),
@@ -252,6 +264,7 @@ export class ChannelRegistry {
           status: 'failed',
           source: 'agent',
           reason: 'participant_validation',
+          ...actorMeta,
         })
         const knownIds = [...knownSet].sort()
         const suggestions = similarParticipantIds(request.participant_id, knownIds)
@@ -284,6 +297,7 @@ export class ChannelRegistry {
         status: 'denied',
         source: 'agent',
         reason: 'policy',
+        ...actorMeta,
       })
       log.info(
         tr('channel.access.outbound_denied', {
@@ -306,6 +320,7 @@ export class ChannelRegistry {
       content: request.message,
       attachments: request.attachments,
       extra: request.extra,
+      ...actorMeta,
     }
     const { filtered, omitted } = filterOutboundByCapabilities(caps, outboundRaw)
     let res: string | void
@@ -321,6 +336,7 @@ export class ChannelRegistry {
         status: 'failed',
         source: 'agent',
         reason: 'delivery',
+        ...actorMeta,
       })
       throw err
     }
@@ -330,6 +346,7 @@ export class ChannelRegistry {
       participant_id: canonical,
       status: 'sent',
       source: 'agent',
+      ...actorMeta,
     })
     const baseText =
       typeof res === 'string' && res ? res : `Message sent to ${canonical} via ${target.name}.`
@@ -438,6 +455,7 @@ export class ChannelRegistry {
       direction: 'inbound',
       channel: msg.channel,
       participant_id: msg.participant_id,
+      conversation_id: msg.conversation_id ?? null,
       status: 'received',
       source: inboundSource,
     })
@@ -447,6 +465,7 @@ export class ChannelRegistry {
   async send(channelName: string, message: OutboundChannelMessage): Promise<string | void> {
     const adapter = this.adapters.get(channelName)
     if (!adapter) throw new Error(`Unknown channel: ${channelName}`)
+    const actorMeta = resolveOutboundActor(message) ?? {}
     try {
       this.access.assertAllowed(channelName, message.participant_id, 'outbound')
     } catch (err) {
@@ -457,6 +476,7 @@ export class ChannelRegistry {
         status: 'denied',
         source: 'agent',
         reason: 'policy',
+        ...actorMeta,
       })
       throw err
     }
@@ -468,6 +488,7 @@ export class ChannelRegistry {
         participant_id: message.participant_id,
         status: 'sent',
         source: 'agent',
+        ...actorMeta,
       })
       return res
     } catch (err) {
@@ -478,6 +499,7 @@ export class ChannelRegistry {
         status: 'failed',
         source: 'agent',
         reason: 'delivery',
+        ...actorMeta,
       })
       throw err
     }

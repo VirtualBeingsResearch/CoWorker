@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '../src/index.js'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '../src/index.js'
 
 describe('lexical recall without an embedder', () => {
-  const stores: SqliteMemoryStore[] = []
+  const stores: InMemoryMemoryStore[] = []
 
   afterEach(async () => {
     while (stores.length > 0) await stores.pop()?.close()
   })
 
   it('keeps every ranked hit up to top_k and never returns unrelated memories', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     stores.push(store)
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await engine.init()

@@ -2,18 +2,19 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
-import type { MemoryEngine } from '@coworker/memory'
+import { findDuplicateClusters, type DuplicateCluster, type MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from './assets.js'
 import type { Brain } from './brain.js'
 import type { Bubble, BubbleStore } from './bubble.js'
-import { BubbleMiniLoop, bubbleBaseIntercepts } from './bubbleLoop.js'
+import { BubbleMiniLoop, bubbleBaseIntercepts, type BubbleShortTermOptions } from './bubbleLoop.js'
 import type { InboxWatcher } from './inboxWatcher.js'
 import type { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskStore } from './taskStore.js'
+import type { BrowserSessionStore } from './tools/browserTools.js'
 import type { ToolRegistry } from './tools/registry.js'
 import type { UsageStatsStore } from './usageStats.js'
 
@@ -31,8 +32,11 @@ export function subconsciousExtraIntercepts(): Record<string, string> {
     list_alarms: tr('subconscious.intercept_list_alarms'),
     bubble_spawn: tr('subconscious.intercept_spawn'),
     bubble_cancel: tr('subconscious.intercept_bubbles'),
-    bubble_list: tr('subconscious.intercept_bubbles'),
     bubble_check: tr('subconscious.intercept_bubbles'),
+    bubble_inspect: tr('subconscious.intercept_bubbles'),
+    bubble_wait: tr('subconscious.intercept_bubbles'),
+    bubble_control: tr('subconscious.intercept_bubbles'),
+    sprite: tr('subconscious.intercept_sprites'),
     write_file: tr('subconscious.intercept_write'),
     execute_code: tr('subconscious.intercept_code'),
     kill_code_job: tr('subconscious.intercept_jobs'),
@@ -94,7 +98,17 @@ export class SubconsciousMiniLoop extends BubbleMiniLoop {
   }
 
   protected override toolIntercepts(): Record<string, string> {
-    const base = { ...bubbleBaseIntercepts(), ...this.modeIntercepts }
+    // A mode's `extra_intercepts` replaces the optional defaults, but sprite
+    // mutation tools stay sealed for every subconscious mode.
+    const spriteIntercepts: Record<string, string> = {
+      bubble_promote: tr('subconscious.intercept_sprites'),
+      sprite_create: tr('subconscious.intercept_sprites'),
+      sprite_list: tr('subconscious.intercept_sprites'),
+      sprite_archive: tr('subconscious.intercept_sprites'),
+      sprite_unarchive: tr('subconscious.intercept_sprites'),
+      sprite_authorize: tr('subconscious.intercept_sprites'),
+    }
+    const base = { ...bubbleBaseIntercepts(), ...spriteIntercepts, ...this.modeIntercepts }
     const reminder = tr('subconscious.identity_reminder', {
       id: this.bubble.id,
       mode: this.modeName,
@@ -133,7 +147,7 @@ export interface SubconsciousSchedulerOptions {
   statePath?: string | null
   taskStore?: TaskStore | null
   palaces?: MarkdownAssetLoader | null
-  memory?: MemoryEngine | null
+  memory?: MemoryAccess | null
   modeLoader?: SubconsciousModeLoader | null
   skillsDir?: string | null
   thinking?: boolean
@@ -141,10 +155,16 @@ export interface SubconsciousSchedulerOptions {
   maxCycles?: number
   workspaceRoot?: string
   usageStats?: UsageStatsStore | null
+  /** Browser sessions a mode bubble closes for itself when it ends. */
+  browserSessions?: BrowserSessionStore | null
   /** Longest image edge for the `visual_analyze` a mode bubble rebuilds on its brain. */
   imageMaxDimension?: number
   /** Hard timeout of the mode bubbles' code jobs, as for the bubbles `bubble_spawn` starts. */
   codeHardTimeoutMs?: number
+  /** Short-term memory budget inherited by this scheduler's mode bubbles. */
+  shortTermOptions?: BubbleShortTermOptions
+  /** Inline character budget for one mode-bubble tool result; `<= 0` disables folding. */
+  toolResultFoldChars?: number
 }
 
 /**
@@ -161,13 +181,16 @@ export class SubconsciousScheduler {
   private readonly statePath: string | null
   private readonly taskStore: TaskStore | null
   private readonly palaces: MarkdownAssetLoader | null
-  private readonly memory: MemoryEngine | null
+  private readonly memory: MemoryAccess | null
   private readonly modeLoader: SubconsciousModeLoader
   private readonly skillsDir: string | null
   private readonly workspaceRoot?: string
   private readonly usageStats: UsageStatsStore | null
+  private readonly browserSessions: BrowserSessionStore | null
   private readonly imageMaxDimension?: number
   private readonly codeHardTimeoutMs: number | undefined
+  private readonly shortTermOptions: BubbleShortTermOptions
+  private readonly toolResultFoldChars: number | undefined
 
   private thinking: boolean
   private summarizeBeforeCompress: boolean
@@ -188,6 +211,8 @@ export class SubconsciousScheduler {
 
   private totalToolCalls = 0
   private gardenIndex = 0
+  /** When the incremental global dedup garden last screened memory. */
+  private lastGlobalGardenTs = 0
   private readonly palaceUseCounts = new Map<string, number>()
   private readonly palaceLastGardenTime = new Map<string, number>()
   private readonly countedBubbleIds = new Set<string>()
@@ -209,8 +234,11 @@ export class SubconsciousScheduler {
     this.skillsDir = options.skillsDir ?? null
     this.workspaceRoot = options.workspaceRoot
     this.usageStats = options.usageStats ?? null
+    this.browserSessions = options.browserSessions ?? null
     this.imageMaxDimension = options.imageMaxDimension
     this.codeHardTimeoutMs = options.codeHardTimeoutMs
+    this.shortTermOptions = options.shortTermOptions ?? {}
+    this.toolResultFoldChars = options.toolResultFoldChars
     this.thinking = options.thinking ?? true
     this.summarizeBeforeCompress = options.summarizeBeforeCompress ?? true
     this.defaultMaxCycles = Math.max(1, options.maxCycles ?? 5)
@@ -278,7 +306,12 @@ export class SubconsciousScheduler {
 
     for (const mode of this.modeLoader.listAll()) {
       if (this.hasActiveMode(mode.name)) continue
-      if (!this.due(mode, cycleCount, nowSec)) continue
+      if (!this.due(mode, cycleCount, nowSec)) {
+        // The garden trigger also covers the global, palace-independent
+        // duplicate screen; it is cheap enough to check every cycle.
+        if (mode.name === 'garden') await this.runIncrementalDedupGarden(nowSec)
+        continue
+      }
       await this.dispatch(mode, cycleCount, nowSec, shortTermSnapshot)
     }
     this.saveState()
@@ -417,7 +450,10 @@ export class SubconsciousScheduler {
     snapshot: WireMessage[],
   ): Promise<void> {
     if (mode.context_builder === 'garden') {
-      await this.spawnGarden(nowSec)
+      // A global duplicate cluster is cheaper and more urgent than a palace
+      // pass; when it finds one, the next due garden cycle tends the palace.
+      const global = await this.runIncrementalDedupGarden(nowSec)
+      if (!global) await this.spawnGarden(nowSec)
       return
     }
     const ctx = this.buildContext(mode, snapshot)
@@ -431,6 +467,7 @@ export class SubconsciousScheduler {
     mode: SubconsciousMode,
     forkedContext: WireMessage[],
     goalOverride?: string,
+    options: { freshStart?: boolean } = {},
   ): Promise<boolean> {
     const goal = goalOverride || mode.goal || this.buildGoal(mode.name)
     const maxCycles = mode.max_cycles || this.defaultMaxCycles
@@ -449,6 +486,11 @@ export class SubconsciousScheduler {
 
     const bubble = result
     bubble.mode = mode.name
+    // A fresh-start mode has no parent prefix to cache, so its bubble can hide
+    // the intercepted tools instead of only refusing them at execution time.
+    const freshStart = options.freshStart ?? mode.fresh_start
+    bubble.fresh_start = freshStart
+    bubble.context_mode = freshStart ? 'fresh' : 'full'
     bubble.brain = this.brain.cloneForBubble({
       provider: this.brain.currentProvider,
       model: this.brain.currentModel,
@@ -470,8 +512,11 @@ export class SubconsciousScheduler {
       memory: this.memory,
       workspaceRoot: this.workspaceRoot,
       usageStats: this.usageStats,
+      browserSessions: this.browserSessions,
       imageMaxDimension: this.imageMaxDimension,
       codeHardTimeoutMs: this.codeHardTimeoutMs,
+      shortTermOptions: this.shortTermOptions,
+      toolResultFoldChars: this.toolResultFoldChars,
     })
 
     this.activeByMode.set(mode.name, bubble.id)
@@ -573,6 +618,71 @@ export class SubconsciousScheduler {
     return null
   }
 
+  /**
+   * A millisecond-scale deterministic screen for near-duplicates across all
+   * long-term memories, independent of palaces. It runs at most once per the
+   * garden mode's minimum interval; only a real candidate cluster spawns a
+   * fresh-start garden bubble with a compact, id-bearing context block.
+   */
+  async runIncrementalDedupGarden(nowSec = Date.now() / 1000): Promise<boolean> {
+    const garden = this.modeLoader.get('garden')
+    if (!garden || !garden.enabled || !this.memory) return false
+    if (this.hasActiveMode('garden')) return false
+    const cooldown = garden.min_interval_seconds > 0 ? garden.min_interval_seconds : 600
+    if (this.lastGlobalGardenTs > 0 && nowSec - this.lastGlobalGardenTs < cooldown) return false
+
+    let clusters: DuplicateCluster[]
+    try {
+      clusters = await findDuplicateClusters(this.memory, {
+        ...(this.lastGlobalGardenTs > 0
+          ? { since: new Date(this.lastGlobalGardenTs * 1000).toISOString() }
+          : {}),
+        threshold: 0.8,
+        maxClusters: 5,
+        maxIncremental: 50,
+      })
+    } catch (err) {
+      log.debug('Incremental memory dedup screen failed:', err)
+      this.lastGlobalGardenTs = nowSec
+      this.saveState()
+      return false
+    }
+    this.lastGlobalGardenTs = nowSec
+    if (clusters.length === 0) {
+      this.saveState()
+      return false
+    }
+
+    const ctx: WireMessage[] = [{ role: 'system', content: this.buildDedupContext(clusters) }]
+    const spawned = await this.spawn(garden, ctx, tr('memory.dedup.goal'), { freshStart: true })
+    this.saveState()
+    return spawned
+  }
+
+  private buildDedupContext(clusters: DuplicateCluster[]): string {
+    const lines = [tr('memory.dedup.title', { count: clusters.length })]
+    clusters.forEach((cluster, index) => {
+      lines.push(
+        tr('memory.dedup.cluster', {
+          index: index + 1,
+          score: cluster.score.toFixed(2),
+        }),
+      )
+      for (const memory of cluster.memories) {
+        lines.push(
+          tr('memory.dedup.item', {
+            id: memory.id,
+            category: memory.category,
+            tags: memory.tags.length > 0 ? memory.tags.join(', ') : tr('memory.dedup.tags_none'),
+            content: memory.content,
+          }),
+        )
+      }
+    })
+    lines.push('', tr('memory.dedup.instruction'))
+    return lines.join('\n')
+  }
+
   private async spawnGarden(nowSec: number): Promise<boolean> {
     const garden = this.modeLoader.get('garden')
     if (!garden) {
@@ -604,11 +714,13 @@ export class SubconsciousScheduler {
     if (palace.memoryTags.length > 0) {
       let mems: MemoryRecord[]
       try {
-        mems = await this.memory.search({
-          query: palace.whenToAttach || palace.name,
-          tags: palace.memoryTags,
-          top_k: 30,
-        })
+        mems = this.memory.supportsSearch
+          ? await this.memory.search({
+              query: palace.whenToAttach || palace.name,
+              tags: palace.memoryTags,
+              top_k: 30,
+            })
+          : await this.memory.list(undefined, 30, { tags: palace.memoryTags })
       } catch {
         mems = []
       }
@@ -842,6 +954,7 @@ export class SubconsciousScheduler {
       total_tool_calls: this.totalToolCalls,
       compression_count: this.compressionCount,
       garden_index: this.gardenIndex,
+      last_global_garden_wall: this.lastGlobalGardenTs,
       palace_use_counts: palaceUseCountsObj,
       palace_last_garden_wall: palaceLastGardenWallObj,
       modes: modesData,
@@ -875,6 +988,9 @@ export class SubconsciousScheduler {
     }
     if (typeof data['garden_index'] === 'number') {
       this.gardenIndex = Math.trunc(data['garden_index'])
+    }
+    if (typeof data['last_global_garden_wall'] === 'number') {
+      this.lastGlobalGardenTs = data['last_global_garden_wall']
     }
     const loadedCounts = data['palace_use_counts']
     if (loadedCounts && typeof loadedCounts === 'object' && !Array.isArray(loadedCounts)) {

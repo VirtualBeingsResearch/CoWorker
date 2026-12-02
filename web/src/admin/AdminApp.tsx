@@ -34,7 +34,15 @@ import { AdminUsageOverview } from './UsageOverview';
 import { AdminUsageAnalytics } from './UsageAnalytics';
 import { LineNumberTextarea } from './LineNumberTextarea';
 import { isTargetBubbleRecord, shouldShowInteractionContextAction } from './interactionNavigation';
-import type { UsageStats } from '../api/types';
+import { bubbleTokenTotal, mergeBubbleEvent, mergeBubbleSnapshot } from './bubbleEvents';
+import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbleEventStream';
+import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
+import { SpritesPage } from './SpriteAdmin';
+import { spriteIsPromotable, sortSprites, type SpriteListItem } from './sprites';
+import { SpriteIdentitySubject } from './SpriteIdentity';
+import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
+import { SubjectBar, useAdminSubject, withSpriteQuery } from './SubjectBar';
+import { ApiError, Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
 import {
   formatDate,
   formatDateTime,
@@ -51,20 +59,11 @@ import { terminalText } from '../lib/terminalText';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'content' | 'relay' | 'releases' | 'audit';
+type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'content' | 'relay' | 'releases' | 'audit';
 type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced';
 type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
-type LifeState = 'live' | 'resting' | 'paused' | 'quiet';
+type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet';
 type AdminIdentity = { name: string; confirmation_name: string };
-type PromptSectionPreview = {
-  name: string;
-  variable: string;
-  content_variable: string;
-  full_text: string;
-  content: string;
-  available: boolean;
-  lines: number;
-};
 
 const NAV: Array<{ id: Section; label: string; description: string; workspace: Workspace; icon: typeof Activity }> = [
   { id: 'overview', label: '生命总览', description: '状态、模型用量和关键运行指标', workspace: 'overview', icon: HeartPulse },
@@ -74,7 +73,8 @@ const NAV: Array<{ id: Section; label: string; description: string; workspace: W
   { id: 'audit', label: '诊断与审计', description: '事件循环健康与管理员操作记录', workspace: 'operations', icon: ShieldCheck },
   { id: 'models', label: '模型编排', description: '主线模型、摘要与失败降级链', workspace: 'configuration', icon: Brain },
   { id: 'settings', label: '运行设置', description: '连接、记忆与循环参数', workspace: 'configuration', icon: Settings2 },
-  { id: 'identity', label: '身份档案', description: '姓名、现居地和人格', workspace: 'relationships', icon: Fingerprint },
+  { id: 'identity', label: '身份档案', description: '主线与精灵的姓名、人格和提示词', workspace: 'relationships', icon: Fingerprint },
+  { id: 'sprites', label: '精灵', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
   { id: 'people', label: '通信录', description: '人物与跨信道身份', workspace: 'relationships', icon: Users },
   { id: 'content', label: '能力内容', description: 'Skill、Palace 与潜意识模式', workspace: 'advanced', icon: FileCog },
   { id: 'relay', label: '远程访问', description: '安全连接自托管 Relay 或 Cloudflare Tunnel', workspace: 'advanced', icon: CloudUpload },
@@ -84,7 +84,7 @@ const WORKSPACES: Array<{ id: Workspace; label: string; mobileLabel: string; des
   { id: 'overview', label: '观测', mobileLabel: '总览', description: '状态、用量和关键指标', icon: HeartPulse, sections: ['overview', 'usage'] },
   { id: 'operations', label: '运维', mobileLabel: '运维', description: '任务、记忆与运行诊断', icon: Activity, sections: ['runtime', 'memory', 'audit'] },
   { id: 'configuration', label: '配置', mobileLabel: '配置', description: '模型连接与运行参数', icon: SlidersHorizontal, sections: ['models', 'settings'] },
-  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份与跨信道人物关系', icon: Users, sections: ['identity', 'people'] },
+  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份与跨信道人物关系', icon: Users, sections: ['identity', 'sprites', 'people'] },
   { id: 'advanced', label: '扩展', mobileLabel: '高级', description: '能力、远程接入与发布维护', icon: Sparkles, sections: ['content', 'relay', 'releases'] },
 ];
 const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -140,6 +140,12 @@ function sectionHref(next: Section) {
     url.searchParams.delete('thought_scope');
     url.searchParams.delete('bubble_id');
   }
+  if (next !== 'usage') {
+    const rawSubject = url.searchParams.get('subject') || '';
+    if (rawSubject === 'all' || rawSubject === 'main') {
+      url.searchParams.delete('subject');
+    }
+  }
   url.hash = '';
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -151,13 +157,6 @@ function modelPricingHref() {
   url.searchParams.delete('source');
   url.hash = 'model-pricing';
   return `${url.pathname}${url.search}${url.hash}`;
-}
-
-function runtimeTabFromLocation(): RuntimeTab {
-  const requested = new URLSearchParams(window.location.search).get('runtime_tab');
-  return requested === 'alarms' || requested === 'logs' || requested === 'maintenance'
-    ? requested
-    : 'tasks';
 }
 
 function logTimeFromLocation(key: 'log_start' | 'log_end'): string {
@@ -184,11 +183,6 @@ function logSeqFromLocation(): number | null {
   const value = safeLocationParam('log_seq', /^\d+$/);
   const seq = value ? Number(value) : NaN;
   return Number.isSafeInteger(seq) ? seq : null;
-}
-
-function memoryTabFromLocation(): 'short' | 'long' | 'thoughts' {
-  const value = new URLSearchParams(window.location.search).get('memory_tab');
-  return value === 'long' || value === 'thoughts' ? value : 'short';
 }
 
 function thoughtScopeFromLocation(): 'bubbles' | 'subconscious' {
@@ -313,30 +307,6 @@ function ExtraCommunicationTokens({
   </div>;
 }
 
-class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
-
-async function api<T = Json>(path: string, init: RequestInit = {}): Promise<T> {
-  const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData;
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...(init.body && !isForm ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${storedToken()}`,
-      ...init.headers,
-    },
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const detail = Array.isArray(body.detail)
-      ? body.detail.map((item: Json) => (typeof item === 'string' ? item : String(item?.msg ?? JSON.stringify(item)))).join('；')
-      : typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || t('请求失败 {{status}}', { status: response.status }));
-    throw new ApiError(detail, response.status);
-  }
-  return response.status === 204 ? ({} as T) : response.json();
-}
-
 async function downloadApiFile(path: string, filename: string) {
   const response = await fetch(path, {
     headers: { Authorization: `Bearer ${storedToken()}` },
@@ -353,31 +323,6 @@ async function downloadApiFile(path: string, filename: string) {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(href), 0);
-}
-
-function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const requestId = useRef(0);
-  const reload = useCallback(async () => {
-    const currentRequest = ++requestId.current;
-    setLoading(true); setError('');
-    try {
-      const result = await loader();
-      if (requestId.current === currentRequest) setData(result);
-    } catch (e) {
-      if (requestId.current === currentRequest) setError(e instanceof Error ? e.message : t('加载失败'));
-    } finally {
-      if (requestId.current === currentRequest) setLoading(false);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  useEffect(() => {
-    void reload();
-    return () => { requestId.current += 1; };
-  }, [reload]);
-  return { data, error, loading, reload, setData };
 }
 
 function Login({ onReady }: { onReady: (identity: AdminIdentity) => void }) {
@@ -847,20 +792,33 @@ function ReleaseNotes({ text }: { text: string }) {
   </>;
 }
 
-function Panel({ title, note, action, children, className = '' }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return <section className={`admin-panel ${className}`}>
-    <header><div><h2>{t(title)}</h2>{typeof note === 'string' ? <p>{t(note)}</p> : note}</div>{action}</header>
-    {children}
-  </section>;
+function runtimeErrorCategoryLabel(category: string) {
+  switch (category) {
+    case 'transient': return t('瞬时网络/上游故障');
+    case 'auth': return t('模型鉴权失败');
+    case 'quota': return t('额度/计费受限');
+    case 'config': return t('模型配置不可用');
+    case 'context_overflow': return t('上下文长度溢出');
+    case 'invalid_request': return t('请求格式异常');
+    default: return t('执行异常');
+  }
 }
 
-function Loading({ error }: { error?: string }) {
-  return <div className={error ? 'state-box error' : 'state-box'} role={error ? 'alert' : 'status'}>{!error && <span className="state-pulse" aria-hidden="true"><i /><i /><i /></span>}<span>{t(error || '正在读取生命迹象…')}</span></div>;
+function runtimeErrorActionLabel(action: string) {
+  switch (action) {
+    case 'long_backoff': return t('上下文已保留，长退避探活中');
+    case 'compressing': return t('正在尝试紧急压缩上下文');
+    case 'context_reset': return t('已应急备份并重置上下文，冷却中');
+    default: return t('上下文已保留，自动退避重试中');
+  }
 }
 
 function runtimePresenceLabel(status: Json) {
   if (!status.is_running) return t('未运行');
   if (status.paused) return t('已暂停');
+  if (status.error_state) {
+    return status.error_state.recovery_action === 'long_backoff' ? t('故障等待中') : t('异常退避中');
+  }
   if (status.is_sleeping) return t(status.passive_mode ? '等待事件' : '休息中');
   return t(status.passive_mode ? '处理事件' : '正在运行');
 }
@@ -906,9 +864,12 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
   const status = data.status; const counts = data.counts;
   const running = status.is_running;
   const paused = running && Boolean(status.paused);
+  const errorState = status.error_state ?? null;
+  const degraded = running && !paused && Boolean(errorState);
   const resting = running && Boolean(status.is_sleeping);
   const firstPassiveStart = running && status.startup_reason === 'bootstrap' && Boolean(status.passive_mode) && Number(status.cycle_count || 0) === 0;
-  const presenceState = running ? (paused ? 'paused' : resting ? 'resting' : 'running') : 'quiet';
+  const presenceState = running ? (paused ? 'paused' : degraded ? 'degraded' : resting ? 'resting' : 'running') : 'quiet';
+  const isConfigLikeError = errorState && ['auth', 'quota', 'config'].includes(String(errorState.category));
   const presenceLabel = runtimePresenceLabel(status);
   const wakePolicy = runtimeWakePolicy(status);
   const sampledAt = formatTime(new Date(), undefined, { hour: '2-digit', minute: '2-digit' });
@@ -939,6 +900,26 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
       </div>
     </section>
     {paused && <div className="notice paused"><Pause size={17} /><span>{t('搭档已暂停：当前模型调用已中断，新消息会保留在收件队列，恢复运行后一起处理。暂停状态在重启后保持。')}</span></div>}
+    {errorState && <div className={`notice runtime-error-notice ${errorState.category === 'transient' ? 'amber' : 'error'}`}>
+      <TriangleAlert size={17} />
+      <div className="runtime-error-body">
+        <div className="runtime-error-head">
+          <strong>{runtimeErrorCategoryLabel(String(errorState.category))}</strong>
+          {errorState.status_code ? <span className="runtime-error-pill">HTTP {errorState.status_code}</span> : null}
+          <span className="runtime-error-pill">{t('连续 {{count}} 次', { count: errorState.consecutive_count || 1 })}</span>
+          <span className="runtime-error-action-note">{runtimeErrorActionLabel(String(errorState.recovery_action))}</span>
+        </div>
+        {errorState.message && <p className="runtime-error-detail">{errorState.message}</p>}
+        <small className="runtime-error-meta">
+          {errorState.provider || status.provider}/{errorState.model || status.model}
+          {errorState.next_retry_at ? ` · ${t('下次预计重试 {{time}}', { time: formatDateTime(errorState.next_retry_at) })}` : ''}
+        </small>
+      </div>
+      <div className="runtime-error-actions">
+        {isConfigLikeError && <a className="ghost mini" href={sectionHref('models')} onClick={event => onNavigate(event, 'models')}>{t('检查模型设置')}</a>}
+        {running && !paused && <button type="button" className="ghost mini" disabled={resuming} onClick={() => void resume()}>{t(resuming ? '正在重试…' : '立即重试')}</button>}
+      </div>
+    </div>}
     {firstPassiveStart && <section className="overview-first-cycle" role="note"><div className="overview-first-cycle-mark"><Orbit size={22} /><i /></div><div><span>{t('Passive 模式 · 第一次运行')}</span><h2>{t('请由你开启她对世界的第一次观察')}</h2><p>{t('被动模式不会自行开始生命循环。点击“开始第一次运行”会在不添加对话消息的情况下主动继续；这次醒来所感知的环境，将参与形成她最初的世界记忆。')}</p></div>{resting ? <button type="button" className="primary" disabled={resuming} onClick={() => void resume()}><Play size={15} />{t(resuming ? '正在开始…' : '开始第一次运行')}</button> : <small>{t('正在准备第一次运行，请稍候刷新。')}</small>}</section>}
     {resumeError && <div className="notice error"><TriangleAlert size={17} /><span>{resumeError}</span></div>}
     {data.pending_restart && <div className="notice amber"><TriangleAlert size={17} /><span>{t('有配置等待重启后生效。')}</span></div>}
@@ -964,11 +945,56 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
   </div>;
 }
 
-function UsageAnalyticsPage({ onOpenLogs, pricingHref }: {
+/** Usage analytics subjects: `all` (default), `main`, or a sprite id. */
+const USAGE_SUBJECT_PATTERN = /^(?:all|main|spr_[A-Za-z0-9_-]{1,80})$/;
+
+function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
+  hostName: string;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
 }) {
-  const usage = useLoad(() => api<UsageStats>('/api/admin/usage'), []);
+  const [urlSubject, setUrlSubject] = useUrlParam('subject', USAGE_SUBJECT_PATTERN);
+  // Default (and absent param) is the combined view of every subject.
+  const subject = urlSubject || 'all';
+  const spritesLoad = useLoad(() => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites').catch(() => ({ sprites: [] })), []);
+  const sprites = useMemo(() => sortSprites(spritesLoad.data?.sprites || []), [spritesLoad.data?.sprites]);
+  const usagePath = (subjectKey: string) => {
+    if (subjectKey === 'main') return '/api/admin/usage?subject=main';
+    if (subjectKey.startsWith('spr_')) return `/api/admin/usage?sprite=${encodeURIComponent(subjectKey)}`;
+    return '/api/admin/usage';
+  };
+  const usage = useLoad(() => api<UsageStats>(usagePath(subject)), [subject]);
+  const subjectOptions = useMemo<SelectEntry[]>(() => {
+    const entries: SelectEntry[] = [
+      { label: t('全部（主线 + 精灵）'), value: 'all' },
+      { label: t('主线 · {{name}}', { name: hostName || t('主线') }), value: 'main' },
+    ];
+    if (sprites.length > 0) {
+      entries.push({
+        label: t('精灵'),
+        options: sprites.map(item => ({
+          value: item.manifest.id,
+          label: item.manifest.status === 'archived'
+            ? t('{{name}}（已归档）', { name: item.manifest.name })
+            : item.manifest.name,
+        })),
+      });
+    }
+    return entries;
+  }, [hostName, sprites]);
+  const subjectMeta = usage.data?.subject;
+  const subjectLabel = !subjectMeta
+    ? t('全部（主线 + 精灵）')
+    : subjectMeta.mode === 'all'
+      ? t('全部（主线 + 精灵）')
+      : subjectMeta.mode === 'sprite'
+        ? subjectMeta.name
+        : t('主线 · {{name}}', { name: subjectMeta.name });
+  const switchSubject = (next: string) => {
+    if (next === subject || !USAGE_SUBJECT_PATTERN.test(next)) return;
+    setUrlSubject(next === 'all' ? '' : next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   return <AdminUsageAnalytics
     stats={usage.data}
     loading={usage.loading}
@@ -976,14 +1002,28 @@ function UsageAnalyticsPage({ onOpenLogs, pricingHref }: {
     onReload={usage.reload}
     onLoadRange={(startDate, endDate) => {
       const query = new URLSearchParams({ start_date: startDate, end_date: endDate });
-      return api<UsageStats>(`/api/admin/usage?${query.toString()}`);
+      const path = usagePath(subject);
+      return api<UsageStats>(`${path}${path.includes('?') ? '&' : '?'}${query.toString()}`);
     }}
     onOpenLogs={onOpenLogs}
     pricingHref={pricingHref}
+    subjectBar={<div className="subject-bar usage-subject-bar">
+      <div className="subject-picker">
+        <span>{t('统计对象')}</span>
+        <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
+      </div>
+      {subject.startsWith('spr_') && <div className="row-actions">
+        <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(subject)}`}><Sparkles size={13} />{t('打开精灵页')}</a>
+      </div>}
+    </div>}
+    subjectLabel={subjectLabel}
+    subjects={subjectMeta?.mode === 'all' ? usage.data?.subjects : undefined}
+    activeSubjectId={subject}
+    onSwitchSubject={switchSubject}
   />;
 }
 
-function Models() {
+function MainModelSettings() {
   const { data, error, loading, reload, setData } = useLoad(() => api<Json>('/api/admin/model'), []);
   const catalog = useLoad(() => api<Json>('/api/admin/model/catalog'), []);
   const [switchTo, setSwitchTo] = useState({ provider: '', model_id: '' });
@@ -1057,7 +1097,7 @@ function Models() {
   const summaryModelOptions = modelOptionsFor(draft.summary.provider || draft.active.provider);
   const visionModelOptions = modelOptionsFor(draft.vision.provider);
   const mem0ModelOptions = modelOptionsFor(draft.mem0.provider || draft.active.provider);
-  return <div className="page-stack">
+  return <>
     <Panel title="主线模型" note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）。">
       <div className="active-model"><Bot size={28} /><div><span>{t('当前生效模型')}</span><strong>{draft.active.provider}/{draft.active.model}</strong></div></div>
       <div className="inline-form"><Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} /><EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchTo({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /><div className="inline-form-actions"><button className="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</button><button type="button" className="ghost mini" disabled={refreshingCatalog} onClick={() => void refreshCatalog()}>{t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}</button></div></div>
@@ -1080,10 +1120,215 @@ function Models() {
       <LineNumberTextarea className="code-area short" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { setActionMessage(''); setFallbackText(e.target.value); setDraft({ ...draft, fallbacks: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) }); }} />
       <div className="panel-actions"><button className="primary" disabled={saving || !modelsDirty} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存并热更新')}</button><button className="ghost" disabled={saving || !modelsDirty} onClick={() => { setActionMessage(''); setFallbackText((data?.fallbacks || []).join('\n')); void reload(); }}>{t('放弃修改')}</button></div>
     </Panel>
+  </>;
+}
+
+function Models({ hostName }: { hostName: string }) {
+  const subject = useAdminSubject(hostName);
+  return <div className="page-stack">
+    <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
+      { href: `?section=runtime&subject=${encodeURIComponent(subject.subjectId)}`, label: '运行中心' },
+      { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
+      { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
+    ] : undefined} />
+    {subject.subjectId
+      ? <SpriteModelSettings key={subject.subjectId} spriteId={subject.subjectId} spriteName={subject.subjectName} />
+      : <MainModelSettings />}
   </div>;
 }
 
-function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <label className="field"><span>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</span>{children}{hint && <small>{t(hint)}</small>}</label>; }
+type SpriteModelView = {
+  subject?: string;
+  sprite?: { id?: string; name?: string; status?: string };
+  active?: { provider?: string; model?: string };
+  configured?: { provider?: string; model?: string; thinking_effort?: string | null };
+  inherits_model?: boolean;
+  inherits_thinking_effort?: boolean;
+  thinking_effort?: string | null;
+  host_active?: { provider?: string; model?: string };
+  host_thinking_effort?: string | null;
+  providers?: string[];
+};
+
+function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; spriteName: string }) {
+  const model = useLoad(() => api<SpriteModelView>(`/api/admin/model?sprite=${encodeURIComponent(spriteId)}`), [spriteId]);
+  const catalog = useLoad(() => api<Json>('/api/admin/model/catalog'), [spriteId]);
+  const [provider, setProvider] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [effort, setEffort] = useState('');
+  const [switching, setSwitching] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const view = model.data;
+  useEffect(() => {
+    if (!view) return;
+    setProvider(view.configured?.provider || '');
+    setModelId(view.configured?.model || '');
+    setEffort(view.configured?.thinking_effort || '');
+  }, [view]);
+
+  const hostProvider = view?.host_active?.provider || '';
+  const hostModel = view?.host_active?.model || '';
+  const providers = useMemo(() => {
+    const names: string[] = [...(view?.providers || [])];
+    for (const item of catalog.data?.providers || []) {
+      names.push(String((item as Json).name || (item as Json).provider || ''));
+    }
+    return [...new Set(names.filter(Boolean))];
+  }, [view?.providers, catalog.data]);
+  const providerNames = useMemo(
+    () => new Set((catalog.data?.providers || []).map((item: Json) => String(item.name || item.provider || '')).filter(Boolean)),
+    [catalog.data],
+  );
+  const modelsFor = (name: string): string[] => {
+    const catalogProvider = (catalog.data?.providers || []).find((item: Json) => String(item.name || item.provider || '') === name);
+    const rawModels: unknown = catalogProvider ? catalogProvider.models : null;
+    const models: string[] = Array.isArray(rawModels) ? rawModels.map(model => String(model)) : [];
+    return [...new Set(models.filter(Boolean))];
+  };
+  const effectiveProvider = provider || hostProvider;
+  const effectiveModels = providerNames.has(effectiveProvider) || providers.includes(effectiveProvider)
+    ? modelsFor(effectiveProvider)
+    : [];
+  const activeProvider = view?.active?.provider || hostProvider;
+  const activeModel = view?.active?.model || hostModel;
+  const inheritedModel = Boolean(view?.inherits_model);
+  const currentSpriteName = view?.sprite?.name || spriteName;
+  const spriteStatus = view?.sprite?.status || '';
+
+  const refreshCatalog = async () => {
+    setError('');
+    setMessage('');
+    setRefreshing(true);
+    try {
+      const next = await api<Json>('/api/admin/model/catalog/refresh', { method: 'POST', body: JSON.stringify({}) });
+      catalog.setData(next);
+      const failed = (next.providers || []).filter((item: Json) => item.error).map((item: Json) => item.name);
+      if (failed.length) {
+        setError(t('模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}', { count: failed.length, providers: failed.join(', ') }));
+      } else {
+        setMessage(t('模型目录已刷新。'));
+      }
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : t('模型目录刷新失败'));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const switchSpriteModel = async () => {
+    setError('');
+    setMessage('');
+    setSwitching(true);
+    try {
+      const next = await api<SpriteModelView & { active_changed?: boolean }>(
+        `/api/admin/model/switch?sprite=${encodeURIComponent(spriteId)}`,
+        { method: 'POST', body: JSON.stringify({ provider, model_id: modelId }) },
+      );
+      model.setData(next);
+      setMessage(provider
+        ? t('已把精灵 {{name}} 切换到 {{provider}}/{{model}}。', { name: currentSpriteName, provider: next.active?.provider || provider, model: next.active?.model || modelId })
+        : t('已让精灵 {{name}} 跟随主线模型（{{provider}}/{{model}}）。', { name: currentSpriteName, provider: next.active?.provider || activeProvider, model: next.active?.model || activeModel }));
+    } catch (switchError) {
+      setError(switchError instanceof Error ? switchError.message : t('切换精灵模型失败'));
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const saveThinkingEffort = async () => {
+    setError('');
+    setMessage('');
+    setSaving(true);
+    try {
+      const next = await api<SpriteModelView>(
+        `/api/admin/model?sprite=${encodeURIComponent(spriteId)}`,
+        { method: 'PATCH', body: JSON.stringify({ thinking_effort: effort || null }) },
+      );
+      model.setData(next);
+      setMessage(effort
+        ? t('已保存精灵 {{name}} 的思考强度。', { name: currentSpriteName })
+        : t('已让精灵 {{name}} 跟随主线的思考强度。', { name: currentSpriteName }));
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : t('保存精灵思考强度失败'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (model.loading || !view) return <Loading error={model.error} />;
+
+  const hostEffort = view.host_thinking_effort || '';
+  return <>
+    <Panel
+      title="精灵模型"
+      note="只覆盖这只精灵的主模型与思考强度；摘录、视觉、记忆 LLM 与失败降级链仍在主线模型设置中统一配置。"
+    >
+      <div className="active-model">
+        <Bot size={28} />
+        <div>
+          <span>{t('当前生效模型')}</span>
+          <strong>{activeProvider}/{activeModel}</strong>
+          <small>{inheritedModel
+            ? t('继承自主线')
+            : t('精灵显式覆盖（{{provider}}/{{model}}）', { provider: view.configured?.provider || '—', model: view.configured?.model || '—' })}</small>
+        </div>
+      </div>
+      {spriteStatus === 'archived' && <div className="notice amber"><TriangleAlert size={15} /><span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span></div>}
+      <div className="inline-form">
+        <Select
+          aria-label={t('选择 Provider')}
+          value={provider}
+          onChange={next => { setMessage(''); setError(''); setProvider(next); setModelId(''); }}
+          options={[
+            { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
+            ...providers.map(name => ({ value: name, label: name })),
+          ]}
+        />
+        <EditableCombobox
+          id="sprite-switch-model-input"
+          value={modelId}
+          options={effectiveModels.map(name => ({ value: name }))}
+          onChange={next => { setMessage(''); setError(''); setModelId(next); }}
+          placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
+          emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
+          toggleLabel={t('展开模型目录')}
+        />
+        <div className="inline-form-actions">
+          <button className="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</button>
+          <button type="button" className="ghost mini" disabled={refreshing} onClick={() => void refreshCatalog()}>{t(refreshing ? '正在刷新目录…' : '刷新模型目录')}</button>
+        </div>
+      </div>
+      <Field label="精灵思考强度" hint="留空跟随主线；none 关闭思考，其余档位按 Provider 原生能力映射" hot>
+        <div className="inline-form">
+          <Select
+            aria-label={t('选择思考强度')}
+            value={effort}
+            onChange={next => { setMessage(''); setError(''); setEffort(next); }}
+            options={[
+              { value: '', label: hostEffort ? t('跟随主线（{{effort}}）', { effort: hostEffort }) : t('跟随主线') },
+              ...thinkingEffortOptions().filter(option => option.value),
+            ]}
+          />
+          <div className="inline-form-actions">
+            <button className="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>{saving ? t('正在保存…') : t('保存思考强度')}</button>
+          </div>
+        </div>
+      </Field>
+      {(error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{error || catalog.error}</span></div>}
+      {message && <div className="notice success" role="status"><Check size={16} /><span>{message}</span></div>}
+    </Panel>
+    <Panel title="继承自主线" note="精灵只覆盖自己的主模型；其他模型编排统一跟随主线，避免同一实例内出现两套摘要或记忆模型。">
+      <div className="sprite-model-inherited-note">
+        <p>{t('摘要与压缩、视觉理解、记忆 LLM（mem0 抽取）和失败降级链都继承主线设置。要调整这些，请回到主线模型设置。')}</p>
+        <a className="ghost mini" href="?section=models">{t('回到主线模型设置')}</a>
+      </div>
+    </Panel>
+  </>;
+}
 
 function ComboboxField({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return <div className="field"><label className="field-label" htmlFor={id}>{t(label)}</label>{children}{hint && <small>{t(hint)}</small>}</div>;
@@ -1780,50 +2025,60 @@ function repeatLabel(seconds?: number | null) {
   return t('每 {{amount}} 秒', { amount: seconds });
 }
 
-function Runtime({ confirmationName }: { confirmationName: string }) {
-  const [tab, setTab] = useState<RuntimeTab>(runtimeTabFromLocation);
-  const selectTab = (next: RuntimeTab) => {
-    const url = new URL(window.location.href);
-    if (next === 'tasks') url.searchParams.delete('runtime_tab');
-    else url.searchParams.set('runtime_tab', next);
-    if (next !== 'logs') {
+const RUNTIME_TABS = ['tasks', 'alarms', 'logs', 'maintenance'] as const;
+
+function Runtime({ hostName, confirmationName }: { hostName: string; confirmationName: string }) {
+  const subject = useAdminSubject(hostName);
+  const [tab, selectTab] = useUrlTab<RuntimeTab>('runtime_tab', RUNTIME_TABS, 'tasks', url => {
+    // Leaving the log view drops its filters with it.
+    if (url.searchParams.get('runtime_tab') !== 'logs') {
       ['log_start', 'log_end', 'log_type', 'log_seq', 'log_q', 'log_seq_start', 'log_seq_end', 'log_cursor'].forEach(key => url.searchParams.delete(key));
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    setTab(next);
-  };
-  return <div className="page-stack"><div className="tabbar">{[
-    ['tasks', '任务'], ['alarms', '闹钟'], ['logs', '运行日志'], ['maintenance', '维护'],
-  ].map(([id, label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => selectTab(id as RuntimeTab)}>{t(label)}</button>)}</div>
-    {tab === 'tasks' && <Tasks />}{tab === 'alarms' && <Alarms />}{tab === 'logs' && <Logs />}{tab === 'maintenance' && <Maintenance confirmationName={confirmationName} />}
+  });
+  const isSprite = Boolean(subject.subjectId);
+  const activeTab: RuntimeTab = isSprite && tab === 'maintenance' ? 'tasks' : tab;
+  const tabItems = isSprite
+    ? [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '闹钟' }, { id: 'logs' as const, label: '运行日志' }]
+    : [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '闹钟' }, { id: 'logs' as const, label: '运行日志' }, { id: 'maintenance' as const, label: '维护' }];
+  return <div className="page-stack">
+    <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
+      { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
+      { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
+    ] : undefined} />
+    <TabBar label="运行中心视图" value={activeTab} onChange={selectTab} items={tabItems} />
+    {activeTab === 'tasks' && <Tasks key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
+    {activeTab === 'alarms' && <Alarms key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
+    {activeTab === 'logs' && <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />}
+    {activeTab === 'maintenance' && !isSprite && <Maintenance confirmationName={confirmationName} />}
   </div>;
 }
 
+const MEMORY_TABS = ['short', 'long', 'thoughts'] as const;
+
 function MemoryCenter({ coworkerName, confirmationName }: { coworkerName: string; confirmationName: string }) {
-  const [tab, setTab] = useState<'short' | 'long' | 'thoughts'>(memoryTabFromLocation);
-  const selectTab = (next: 'short' | 'long' | 'thoughts') => {
-    const url = new URL(window.location.href);
-    if (next === 'short') url.searchParams.delete('memory_tab');
-    else url.searchParams.set('memory_tab', next);
-    if (next !== 'thoughts') {
+  const subject = useAdminSubject(coworkerName);
+  const [tab, selectTab] = useUrlTab<'short' | 'long' | 'thoughts'>('memory_tab', MEMORY_TABS, 'short', url => {
+    if (url.searchParams.get('memory_tab') !== 'thoughts') {
       url.searchParams.delete('thought_scope');
       url.searchParams.delete('bubble_id');
     }
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    setTab(next);
-  };
-  useEffect(() => {
-    const sync = () => setTab(memoryTabFromLocation());
-    window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
-  }, []);
+  });
+  const activeName = subject.subjectName || coworkerName;
   return <div className="page-stack memory-center">
-    <div className="tabbar memory-tabs">
-      <button className={tab === 'short' ? 'active' : ''} onClick={() => selectTab('short')}><MessagesSquare size={14} />{t('短期记忆')}</button>
-      <button className={tab === 'long' ? 'active' : ''} onClick={() => selectTab('long')}><Database size={14} />{t('长期记忆')}</button>
-      <button className={tab === 'thoughts' ? 'active' : ''} onClick={() => selectTab('thoughts')}><Orbit size={14} />{t('并行思考记录')}</button>
-    </div>
-    {tab === 'short' ? <ShortTermMemoryView coworkerName={coworkerName} confirmationName={confirmationName} /> : tab === 'long' ? <Memories /> : <Bubbles coworkerName={coworkerName} />}
+    <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
+      { href: `?section=runtime&subject=${encodeURIComponent(subject.subjectId)}`, label: '运行中心' },
+      { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
+    ] : undefined} />
+    <TabBar className="memory-tabs" label="记忆中心视图" value={tab} onChange={selectTab} items={[
+      { id: 'short', label: '短期记忆', icon: MessagesSquare },
+      { id: 'long', label: '长期记忆', icon: Database },
+      { id: 'thoughts', label: '并行思考记录', icon: Orbit },
+    ]} />
+    {tab === 'short'
+      ? <ShortTermMemoryView key={subject.subjectId || 'main'} coworkerName={activeName} confirmationName={confirmationName} spriteId={subject.subjectId} archived={subject.archived} />
+      : tab === 'long'
+        ? <Memories key={subject.subjectId || 'main'} spriteId={subject.subjectId} subjectName={activeName} />
+        : <Bubbles key={subject.subjectId || 'main'} coworkerName={activeName} spriteId={subject.subjectId} archived={subject.archived} />}
   </div>;
 }
 
@@ -1831,6 +2086,7 @@ const MEMORY_ROLE: Record<string, string> = { user: '消息', assistant: '搭档
 const MEMORY_SOURCE: Record<string, string> = {
   file: '文件投递', rest: 'REST API', websocket: 'WebSocket', wecom: '企业微信', weixin: '微信 Claw', telegram: 'Telegram',
   coworker_desktop: '桌面端', codex: 'Codex', bubble: '气泡', alarm: '闹钟提醒',
+  main: '主线', sprite: '精灵',
   code_job: '代码任务', task_reminder: '任务提醒', system: '系统', '并行思考': '并行思考',
   system_recovery: '系统恢复', system_error: '系统错误', skill_warning: '技能提醒',
   tick: '自主循环', model_switch: '模型切换', auto_recall: '自动回忆',
@@ -1964,8 +2220,8 @@ function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
   </details>;
 }
 
-function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName: string; confirmationName: string }) {
-  const { data, error, loading, reload, setData } = useLoad(() => api<Json>('/api/admin/memory/short-term'), []);
+function ShortTermMemoryView({ coworkerName, confirmationName, spriteId = '', archived = false }: { coworkerName: string; confirmationName: string; spriteId?: string; archived?: boolean }) {
+  const { data, error, loading, reload, setData } = useLoad(() => api<Json>(withSpriteQuery('/api/admin/memory/short-term', spriteId)), [spriteId]);
   const [maxLeaves, setMaxLeaves] = useState(64);
   const [pinDraft, setPinDraft] = useState({ label: '', content: '' });
   const [pinSaving, setPinSaving] = useState(false);
@@ -1975,6 +2231,7 @@ function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName:
   const [actionMessage, setActionMessage] = useState('');
   const tailRef = useRef<HTMLDivElement | null>(null);
   const tailStick = useRef(true);
+  const readOnly = Boolean(archived || data?.archived);
   useEffect(() => {
     const node = tailRef.current;
     if (node && tailStick.current) node.scrollTop = node.scrollHeight;
@@ -1984,14 +2241,15 @@ function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName:
     if (node) tailStick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
   };
   useEffect(() => {
+    if (readOnly) return;
     // 实时观察：挂载期间用轻量端点高频刷新当前消息尾部；完整快照在进入页面/手动刷新时拉取。
     const timer = window.setInterval(() => {
-      void api<Json>('/api/admin/memory/short-term/messages')
+      void api<Json>(withSpriteQuery('/api/admin/memory/short-term/messages', spriteId))
         .then(tail => setData(current => current ? { ...current, messages: tail.messages } : current))
         .catch(() => undefined);
     }, data?.backfill?.running ? 1500 : 2000);
     return () => window.clearInterval(timer);
-  }, [data?.backfill?.running, setData]);
+  }, [data?.backfill?.running, readOnly, setData, spriteId]);
   if (loading || !data) return <Loading error={error} />;
   const water = data.token_watermark;
   const ratio = Math.max(0, Number(water.ratio || 0));
@@ -2000,14 +2258,14 @@ function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName:
   const startBackfill = async () => {
     setActionError(''); setActionMessage('');
     try {
-      await api('/api/admin/memory/backfill?max_leaves=' + Math.max(1, Math.min(512, maxLeaves)), { method: 'POST' });
+      await api(withSpriteQuery('/api/admin/memory/backfill?max_leaves=' + Math.max(1, Math.min(512, maxLeaves)), spriteId), { method: 'POST' });
       setActionMessage(t('记忆树回溯已开始')); await reload();
     } catch (error) { setActionError(error instanceof Error ? error.message : t('回溯启动失败')); }
   };
   const addPin = async (event: FormEvent) => {
     event.preventDefault(); setPinError(''); setPinMessage(''); setPinSaving(true);
     try {
-      await api('/api/admin/memory/pinned', { method: 'POST', body: JSON.stringify(pinDraft) });
+      await api(withSpriteQuery('/api/admin/memory/pinned', spriteId), { method: 'POST', body: JSON.stringify(pinDraft) });
       setPinDraft({ label: '', content: '' }); setPinMessage(t('固定上下文已添加')); await reload();
     } catch (error) { setPinError(error instanceof Error ? error.message : t('固定上下文添加失败')); }
     finally { setPinSaving(false); }
@@ -2015,17 +2273,18 @@ function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName:
   const removePin = async (item: Json) => {
     if (!confirm(t('删除固定上下文“{{label}}”？', { label: item.label }))) return;
     setPinError(''); setPinMessage('');
-    try { await api('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), { method: 'DELETE' }); setPinMessage(t('固定上下文已删除')); await reload(); }
+    try { await api(withSpriteQuery('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), spriteId), { method: 'DELETE' }); setPinMessage(t('固定上下文已删除')); await reload(); }
     catch (error) { setPinError(error instanceof Error ? error.message : t('固定上下文删除失败')); }
   };
   return <div className="page-stack short-memory-page">
+    {readOnly && <div className="notice"><span>{t('该精灵已归档：以下为磁盘快照只读视图，唤醒后可继续编辑与维护。')}</span></div>}
     <section className="short-watermark">
       <div className="watermark-reading">
         <div className="watermark-orbit" style={{ '--water': Math.min(100, percent) + '%' } as React.CSSProperties}><span><b>{percent}%</b><small>{t('上下文水位')}</small></span></div>
         <div><p className="eyebrow">{t('最近一次模型输入')}</p><h2>{Number(water.tokens).toLocaleString()} <small>/ {Number(water.capacity).toLocaleString()} token</small></h2><div className="watermark-track"><i style={{ width: Math.min(100, percent) + '%' }} /></div><p>{water.source === 'provider' ? t('Provider 精确值') : t('本地估算值')}{' · '}{measured}</p></div>
       </div>
       <div className="watermark-facts">
-        <span><small>{t('采样模型')}</small><b>{water.provider}/{water.model}</b></span>
+        <span><small>{t('采样模型')}</small><b>{[water.provider, water.model].filter(Boolean).join('/') || t('跟随主线')}</b></span>
         <span><small>{t('当前短期估算')}</small><b>{Number(water.estimated_short_term_tokens).toLocaleString()} token</b></span>
         <span><small>{t('消息 / 脊柱 / 固定项')}</small><b>{data.stats.message_count} / {data.stats.tree_node_count} / {data.stats.pinned_count}</b></span>
         <p><ShieldCheck size={13} />{t('优先按最近一次精确输入触发压缩；无精确值时回退当前短期估算。')}</p>
@@ -2037,34 +2296,35 @@ function ShortTermMemoryView({ coworkerName, confirmationName }: { coworkerName:
       <Panel title="记忆脊柱" note="越老的记忆层级越高；展开节点可向下查看保留的细节。" className="short-tree-panel">
         <div className="short-tree">{data.tree.nodes.length ? data.tree.nodes.map((node: Json, treeIndex: number) => <MemoryTreeNode node={node} key={node.t_start + '-' + node.level + '-' + treeIndex} />) : <Empty text="记忆树还是空的；上下文压缩后会在这里形成时间脊柱。" />}</div>
       </Panel>
-      <Panel title="当前消息尾部" note="这些消息会按顺序直接进入下一次主线思考。" className="short-tail-panel">
+      <Panel title="当前消息尾部" note={spriteId ? '这些消息会按顺序进入该精灵的下一次思考。' : '这些消息会按顺序直接进入下一次主线思考。'} className="short-tail-panel">
         <div className="short-message-list" ref={tailRef} onScroll={onTailScroll}>{data.messages.length ? data.messages.map((message: Json, messageIndex: number) => <MemoryMessage message={message} index={messageIndex} defaultOpen={messageIndex >= data.messages.length - 3} coworkerName={coworkerName} key={message.timestamp + '-' + message.index} />) : <Empty text="当前没有短期消息；新的输入会从这里开始累积。" />}</div>
       </Panel>
     </div>
 
-    <Panel title="固定上下文" note="固定项会在缺失时重新注入主线，避免关键资料被压缩带走。">
+    <Panel title="固定上下文" note="固定项会在缺失时重新注入上下文，避免关键资料被压缩带走。">
       {(pinError || pinMessage) && <div className={'notice ' + (pinError ? 'error' : 'success')}>{pinError || pinMessage}</div>}
-      <form className="pin-compose" onSubmit={addPin}><input required maxLength={80} value={pinDraft.label} onChange={event => setPinDraft({ ...pinDraft, label: event.target.value })} placeholder={t('标题，例如：项目约定')} /><textarea required value={pinDraft.content} onChange={event => setPinDraft({ ...pinDraft, content: event.target.value })} placeholder={t('需要始终保留在上下文里的内容')} /><button className="primary" disabled={pinSaving}><Plus size={14} />{pinSaving ? t('添加中…') : t('添加固定项')}</button></form>
-      <div className="pinned-context-list">{data.pinned_items.length ? data.pinned_items.map((item: Json) => <details key={item.pin_id}><summary><Fingerprint size={15} /><span><b>{item.label}</b><small>{item.pin_id}{' · '}{formatDateTime(item.created_at)}</small></span><button type="button" className="icon-btn pin-delete" title={t('删除固定上下文')} aria-label={t('删除固定上下文 {{label}}', { label: item.label })} onClick={event => { event.preventDefault(); void removePin(item); }}><Trash2 size={14} /></button></summary><pre>{item.content}</pre>{item.file_path && <p><FileText size={12} />{t('跟随文件：')} {item.file_path}</p>}</details>) : <Empty text="当前没有固定上下文；可以从上方添加。" />}</div>
+      {!readOnly && <form className="pin-compose" onSubmit={addPin}><input required maxLength={80} value={pinDraft.label} onChange={event => setPinDraft({ ...pinDraft, label: event.target.value })} placeholder={t('标题，例如：项目约定')} /><textarea required value={pinDraft.content} onChange={event => setPinDraft({ ...pinDraft, content: event.target.value })} placeholder={t('需要始终保留在上下文里的内容')} /><button className="primary" disabled={pinSaving}><Plus size={14} />{pinSaving ? t('添加中…') : t('添加固定项')}</button></form>}
+      <div className="pinned-context-list">{data.pinned_items.length ? data.pinned_items.map((item: Json) => <details key={item.pin_id}><summary><Fingerprint size={15} /><span><b>{item.label}</b><small>{item.pin_id}{' · '}{formatDateTime(item.created_at)}</small></span>{!readOnly && <button type="button" className="icon-btn pin-delete" title={t('删除固定上下文')} aria-label={t('删除固定上下文 {{label}}', { label: item.label })} onClick={event => { event.preventDefault(); void removePin(item); }}><Trash2 size={14} /></button>}</summary><pre>{item.content}</pre>{item.file_path && <p><FileText size={12} />{t('跟随文件：')} {item.file_path}</p>}</details>) : <Empty text={readOnly ? '该精灵没有保存固定上下文。' : '当前没有固定上下文；可以从上方添加。'} />}</div>
     </Panel>
 
-    <Panel title="记忆维护" note="压缩会调用模型；回溯在后台从持久日志重建时间脊柱。">
+    {!readOnly && <Panel title="记忆维护" note="压缩会调用模型；回溯在后台从持久日志重建时间脊柱。">
       {(actionError || actionMessage) && <div className={'notice ' + (actionError ? 'error' : 'success')}>{actionError || actionMessage}</div>}
       <div className="danger-list memory-maintenance">
-        <DangerAction title="全量压缩短期记忆" description="把当前主线消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。" button="开始压缩" confirmationName={confirmationName} onConfirm={async () => { await api('/api/admin/memory/compress', { method: 'POST', body: JSON.stringify({ confirm_name: confirmationName }) }); await reload(); }} />
+        <DangerAction title="全量压缩短期记忆" description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。" button="开始压缩" confirmationName={confirmationName} onConfirm={async () => { await api(withSpriteQuery('/api/admin/memory/compress', spriteId), { method: 'POST', body: JSON.stringify({ confirm_name: confirmationName }) }); await reload(); }} />
         <article className="danger-card mild"><ArchiveRestore size={20} /><div><b>{t('回溯记忆树')}</b><p>{data.backfill.running ? t('正在重建：{{done}}/{{total}}', { done: data.backfill.done, total: data.backfill.total || '—' }) : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}</p></div><input className="tiny-input" aria-label={t('最多回溯叶子数')} type="number" min="1" max="512" value={maxLeaves} onChange={event => setMaxLeaves(Number(event.target.value))} /><button className="ghost" disabled={data.backfill.running} onClick={() => void startBackfill()}>{data.backfill.running ? t('回溯中…') : t('开始回溯')}</button></article>
       </div>
-    </Panel>
+    </Panel>}
   </div>;
 }
 
-function Tasks() {
-  const { data, error, loading, reload } = useLoad(() => api<Json>('/api/admin/tasks'), []);
+function Tasks({ spriteId = '', archived = false }: { spriteId?: string; archived?: boolean }) {
+  const { data, error, loading, reload } = useLoad(() => api<Json>(withSpriteQuery('/api/admin/tasks', spriteId)), [spriteId]);
   const [draft, setDraft] = useState({ description: '', details: '' });
   const [filter, setFilter] = useState('active');
   const [editing, setEditing] = useState<Json | null>(null);
+  const readOnly = Boolean(archived || data?.archived);
   const create = async () => {
-    await api('/api/admin/tasks', { method: 'POST', body: JSON.stringify(draft) });
+    await api(withSpriteQuery('/api/admin/tasks', spriteId), { method: 'POST', body: JSON.stringify(draft) });
     setDraft({ description: '', details: '' });
     await reload();
   };
@@ -2073,7 +2333,7 @@ function Tasks() {
   const visible = data.tasks.filter((task: Json) => filter === 'all' || (filter === 'active' ? task.status !== 'completed' : task.status === filter));
   const saveEdit = async () => {
     if (!editing) return;
-    await api('/api/admin/tasks/' + editing.id, { method: 'PATCH', body: JSON.stringify(editing) });
+    await api(withSpriteQuery('/api/admin/tasks/' + editing.id, spriteId), { method: 'PATCH', body: JSON.stringify(editing) });
     setEditing(null);
     await reload();
   };
@@ -2082,23 +2342,58 @@ function Tasks() {
     ['completed', t('已完成 {{count}}', { count: counts.completed || 0 })],
     ['all', t('全部 {{count}}', { count: data.tasks.length })],
   ];
-  return <Panel title="任务板" note="任务说明与执行细节会和 Coworker 的 task 工具实时共享。">
-    <div className="task-compose"><input aria-label={t('任务描述')} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.description.trim()) void create(); }} placeholder={t('要完成什么？')} /><textarea aria-label={t('执行细节')} value={draft.details} onChange={event => setDraft({ ...draft, details: event.target.value })} placeholder={t('补充执行细节（可选）')} /><button className="primary" disabled={!draft.description.trim()} onClick={() => void create()}><Plus size={15} />{t('添加任务')}</button></div>
+  return <Panel title="任务板" note={spriteId ? '展示该精灵自己的任务板，与它的 task 工具实时共享。' : '任务说明与执行细节会和 Coworker 的 task 工具实时共享。'}>
+    {readOnly && <div className="notice"><span>{t('该精灵已归档：任务板为只读视图，唤醒后可继续增删改。')}</span></div>}
+    {!readOnly && <div className="task-compose"><input aria-label={t('任务描述')} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.description.trim()) void create(); }} placeholder={t('要完成什么？')} /><textarea aria-label={t('执行细节')} value={draft.details} onChange={event => setDraft({ ...draft, details: event.target.value })} placeholder={t('补充执行细节（可选）')} /><button className="primary" disabled={!draft.description.trim()} onClick={() => void create()}><Plus size={15} />{t('添加任务')}</button></div>}
     <div className="list-toolbar"><div className="task-filters">{filters.map(([id, label]) => <button key={id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><button className="icon-btn" onClick={() => void reload()} title={t('刷新任务')} aria-label={t('刷新任务')}><RefreshCw size={15} /></button></div>
-    <div className="record-list">{visible.length ? visible.map((task: Json) => <article className={'record task-record ' + task.status} key={task.id}><div className="record-main"><span className={'status-pill ' + task.status}>{t(TASK_STATUS[task.status] || task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at) })}{' · '}{task.id}</small></div><div className="row-actions"><Select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async status => { await api('/api/admin/tasks/' + task.id, { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status }) }); await reload(); }} options={taskStatusOptions()} /><button className="icon-btn" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button><button className="danger-icon" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api('/api/admin/tasks/' + task.id, { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button></div></article>) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}</div>
+    <div className="record-list">{visible.length ? visible.map((task: Json) => <article className={'record task-record ' + task.status} key={task.id}><div className="record-main"><span className={'status-pill ' + task.status}>{t(TASK_STATUS[task.status] || task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at) })}{' · '}{task.id}</small></div>{!readOnly && <div className="row-actions"><Select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async status => { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status }) }); await reload(); }} options={taskStatusOptions()} /><button className="icon-btn" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button><button className="danger-icon" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button></div>}</article>) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}</div>
     {editing && <div className="modal-layer"><div className="confirm-modal task-modal"><ListTodo size={24} /><h3>{t('编辑任务')}</h3><Field label="任务描述"><input autoFocus value={editing.description} onChange={event => setEditing({ ...editing, description: event.target.value })} /></Field><Field label="执行细节"><textarea value={editing.details || ''} onChange={event => setEditing({ ...editing, details: event.target.value })} placeholder={t('记录计划、进度或下一步')} /></Field><Field label="状态"><Select value={editing.status} onChange={status => setEditing({ ...editing, status })} options={taskStatusOptions()} /></Field><div className="panel-actions"><button className="ghost" onClick={() => setEditing(null)}>{t('取消')}</button><button className="primary" disabled={!editing.description.trim()} onClick={() => void saveEdit()}><Check size={15} />{t('保存任务')}</button></div></div></div>}
   </Panel>;
 }
 
-function Bubbles({ coworkerName }: { coworkerName: string }) {
+const BUBBLE_WORKSPACE_LABELS: Record<string, string> = {
+  shared: '共享工作区',
+  worktree: '独立工作树',
+  tempdir: '临时工作区',
+};
+
+function bubbleActivityLabel(activity: unknown): string {
+  const value = String(activity || 'idle');
+  if (value === 'idle') return t('待命');
+  if (value === 'thinking') return t('思考中');
+  if (value === 'summarizing') return t('压缩上下文');
+  if (value === 'waiting') return t('等待输入');
+  if (value.startsWith('tool:')) return t('正在使用 {{tool}}', { tool: value.slice('tool:'.length) });
+  return value;
+}
+
+function bubbleStreamLabel(status: BubbleStreamStatus): string {
+  if (status === 'live') return t('实时');
+  if (status === 'reconnecting') return t('重连中…');
+  return t('连接中…');
+}
+
+function Bubbles({ coworkerName, spriteId = '', archived = false }: { coworkerName: string; spriteId?: string; archived?: boolean }) {
   const [scope, setScope] = useState<'bubbles' | 'subconscious'>(thoughtScopeFromLocation);
   const [targetBubbleId, setTargetBubbleId] = useState(bubbleIdFromLocation);
   const basePath = scope === 'bubbles' ? '/api/admin/bubbles' : '/api/admin/subconscious';
   const targetQuery = targetBubbleId ? '&bubble_id=' + encodeURIComponent(targetBubbleId) : '';
-  const { data, error, loading, reload, setData } = useLoad(() => api<Json>(basePath + '?limit=50' + targetQuery), [scope, targetBubbleId]);
+  const { data, error, loading, reload, setData } = useLoad(() => api<Json>(withSpriteQuery(basePath + '?limit=50' + targetQuery, spriteId)), [scope, targetBubbleId, spriteId]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
-  useEffect(() => setMoreError(''), [scope]);
+  useEffect(() => setMoreError(''), [scope, spriteId]);
+  const streamStatus = useBubbleEventStream({
+    scope,
+    bubbleId: targetBubbleId,
+    spriteId,
+    onSnapshot: bubbles => setData(current => current
+      ? { ...current, bubbles: mergeBubbleSnapshot(current.bubbles || [], bubbles, scope) }
+      : current),
+    onEvent: (event: BubbleLifecycleEvent) => setData(current => current
+      ? { ...current, bubbles: mergeBubbleEvent(current.bubbles || [], event, scope) }
+      : current),
+    onReconnect: () => { void reload(); },
+  });
   const selectScope = (next: 'bubbles' | 'subconscious') => {
     const url = new URL(window.location.href);
     if (next === 'bubbles') url.searchParams.delete('thought_scope');
@@ -2120,19 +2415,19 @@ function Bubbles({ coworkerName }: { coworkerName: string }) {
   const loadMore = async () => {
     setLoadingMore(true); setMoreError('');
     try {
-      const next = await api<Json>(basePath + '?limit=50&offset=' + data.bubbles.length);
+      const next = await api<Json>(withSpriteQuery(basePath + '?limit=50&offset=' + data.bubbles.length, spriteId));
       setData({ ...next, bubbles: [...data.bubbles, ...(next.bubbles || [])] });
     } catch (error) { setMoreError(error instanceof Error ? error.message : t('更多历史记录加载失败')); }
     finally { setLoadingMore(false); }
   };
-  return <Panel title="并行思考记录" note="查看主动 Bubble 和潜意识已落盘的完整思考轨迹。"><div className="list-toolbar"><div className="task-filters"><button className={scope === 'bubbles' ? 'active' : ''} onClick={() => selectScope('bubbles')}>{t('主动 Bubble')}</button><button className={scope === 'subconscious' ? 'active' : ''} onClick={() => selectScope('subconscious')}>{t('潜意识')}</button></div><button className="icon-btn" onClick={() => void reload()} title={t('刷新思考记录')} aria-label={t('刷新思考记录')}><RefreshCw size={15} /></button></div>{targetBubbleId && <div className="notice bubble-target-notice"><Orbit size={15} />{t('已定位思考记录 {{id}}', { id: targetBubbleId })}</div>}<div className="bubble-list">{data.bubbles.length ? data.bubbles.map((bubble: Json) => {
+  return <Panel title="并行思考记录" note="查看主动 Bubble 和潜意识已落盘的完整思考轨迹，并实时接收状态、活动与 token 更新。"><div className="list-toolbar"><div className="task-filters"><button className={scope === 'bubbles' ? 'active' : ''} onClick={() => selectScope('bubbles')}>{t('主动 Bubble')}</button><button className={scope === 'subconscious' ? 'active' : ''} onClick={() => selectScope('subconscious')}>{t('潜意识')}</button></div><div className="bubble-toolbar-actions"><span className={'bubble-live ' + streamStatus} title={t('实时事件流')}><i aria-hidden="true" />{bubbleStreamLabel(streamStatus)}</span><button className="icon-btn" onClick={() => void reload()} title={t('刷新思考记录')} aria-label={t('刷新思考记录')}><RefreshCw size={15} /></button></div></div>{targetBubbleId && <div className="notice bubble-target-notice"><Orbit size={15} />{t('已定位思考记录 {{id}}', { id: targetBubbleId })}</div>}<div className="bubble-list">{data.bubbles.length ? data.bubbles.map((bubble: Json) => {
     const targeted = isTargetBubbleRecord(bubble, targetBubbleId);
-    return <BubbleRecord bubble={bubble} reload={reload} scope={scope} coworkerName={coworkerName} defaultOpen={targeted} targeted={targeted} key={bubble.log_id || bubble.id} />;
+    return <BubbleRecord bubble={bubble} reload={reload} scope={scope} coworkerName={coworkerName} spriteId={spriteId} archived={archived} defaultOpen={targeted} targeted={targeted} key={bubble.log_id || bubble.id} />;
   }) : <Empty text={targetBubbleId ? '没有找到对应的思考记录。' : scope === 'bubbles' ? '当前没有 Bubble 记录。' : '当前没有潜意识记录。'} />}</div>{moreError && <div className="notice error">{moreError}</div>}{data.has_more && <button className="bubble-load-more ghost" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t('加载中…') : t('加载更多（已显示 {{shown}}/{{total}}）', { shown: data.bubbles.length, total: data.total })}</button>}</Panel>;
 }
 
 const BUBBLE_STATUS: Record<string, string> = {
-  running: '运行中', done: '完成', error: '失败', cancelled: '已取消', timeout: '超时',
+  running: '运行中', waiting: '等待输入', done: '完成', error: '失败', cancelled: '已取消', timeout: '超时', interrupted: '已中断',
 };
 
 function bubbleHistoryMessages(events: Json[]) {
@@ -2163,18 +2458,50 @@ function bubbleHistoryMessages(events: Json[]) {
   });
 }
 
-function BubbleRecord({ bubble, reload, scope, coworkerName, defaultOpen = false, targeted = false }: { bubble: Json; reload: () => Promise<void>; scope: 'bubbles' | 'subconscious'; coworkerName: string; defaultOpen?: boolean; targeted?: boolean }) {
+function BubbleRecord({ bubble, reload, scope, coworkerName, spriteId = '', archived = false, defaultOpen = false, targeted = false }: { bubble: Json; reload: () => Promise<void>; scope: 'bubbles' | 'subconscious'; coworkerName: string; spriteId?: string; archived?: boolean; defaultOpen?: boolean; targeted?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [events, setEvents] = useState<Json[] | null>(null);
   const [historyError, setHistoryError] = useState('');
+  const [promotionOpen, setPromotionOpen] = useState(false);
+  const [promotionDraft, setPromotionDraft] = useState({ name: '', role: '', system_prompt_overlay: '' });
+  const [promotionBusy, setPromotionBusy] = useState(false);
+  const [promotionError, setPromotionError] = useState('');
+  const [promotionNotice, setPromotionNotice] = useState('');
+  const promotable = !archived && scope === 'bubbles' && spriteIsPromotable(bubble);
+  const promote = async () => {
+    setPromotionError('');
+    if (!promotionDraft.name.trim() || !promotionDraft.role.trim()) {
+      setPromotionError(t('名字和一句话职责不能为空。'));
+      return;
+    }
+    setPromotionBusy(true);
+    try {
+      const result = await api<Json>(withSpriteQuery('/api/admin/bubbles/' + encodeURIComponent(String(bubble.id)) + '/promote', spriteId), {
+        method: 'POST',
+        body: JSON.stringify({
+          name: promotionDraft.name.trim(),
+          role: promotionDraft.role.trim(),
+          ...(promotionDraft.system_prompt_overlay.trim() ? { system_prompt_overlay: promotionDraft.system_prompt_overlay.trim() } : {}),
+        }),
+      });
+      setPromotionNotice(t('已升格为精灵 {{name}}', { name: result.sprite?.manifest?.name || promotionDraft.name.trim() }));
+      setPromotionOpen(false);
+      setPromotionDraft({ name: '', role: '', system_prompt_overlay: '' });
+      await reload();
+    } catch (error) {
+      setPromotionError(error instanceof Error ? error.message : t('升格失败'));
+    } finally {
+      setPromotionBusy(false);
+    }
+  };
   const recordRef = useRef<HTMLElement>(null);
   const messages = useMemo(() => events ? bubbleHistoryMessages(events) : null, [events]);
   const fetchHistory = useCallback(async () => {
     if (events) return;
     setHistoryError('');
-    try { const result = await api<Json>('/api/admin/' + scope + '/' + encodeURIComponent(bubble.log_id || bubble.id) + '/history'); setEvents(result.events || []); }
+    try { const result = await api<Json>(withSpriteQuery('/api/admin/' + scope + '/' + encodeURIComponent(bubble.log_id || bubble.id) + '/history', spriteId)); setEvents(result.events || []); }
     catch (error) { setHistoryError(error instanceof Error ? error.message : t('历史记录加载失败')); }
-  }, [bubble.id, bubble.log_id, events, scope]);
+  }, [bubble.id, bubble.log_id, events, scope, spriteId]);
   const loadHistory = async () => {
     const next = !open; setOpen(next);
     if (next) await fetchHistory();
@@ -2186,32 +2513,53 @@ function BubbleRecord({ bubble, reload, scope, coworkerName, defaultOpen = false
   }, [targeted]);
   const model = [bubble.provider, bubble.model].filter(Boolean).join('/') || t('模型未记录');
   const createdAt = bubble.created_at ? t(' · {{time}}', { time: formatDateTime(bubble.created_at) }) : '';
-  return <article ref={recordRef} className={'bubble-record ' + (open ? 'open ' : '') + (targeted ? 'targeted' : '')}>
+  const depth = Math.max(1, Number(bubble.depth) || 1);
+  const workspaceMode = String(bubble.workspace_mode || '');
+  const activity = String(bubble.activity || 'idle');
+  const tokens = bubbleTokenTotal(bubble);
+  const usage = bubble.token_usage || {};
+  const hasRouting = Boolean(bubble.participant_id || bubble.conversation_id || bubble.resume_count || bubble.parent_id || tokens > 0);
+  return <article ref={recordRef} style={depth > 1 ? { marginLeft: `${Math.min(depth - 1, 2) * 18}px` } : undefined} className={'bubble-record ' + (depth > 1 ? 'child ' : '') + (open ? 'open ' : '') + (targeted ? 'targeted' : '')}>
     <div className="bubble-record-head">
       <div className="record-main">
         <div className="bubble-record-tags">
           <span className={'status-pill ' + bubble.status}>{t(BUBBLE_STATUS[bubble.status] || bubble.status)}</span>
           {bubble.mode && <span className="bubble-mode">{bubble.mode}</span>}
           {bubble.handoff_transparency && <span className="bubble-handoff-tag"><ShieldCheck size={11} />{t('透明转交')}</span>}
+          {workspaceMode && <span className={'bubble-workspace ' + workspaceMode} title={t('工作区模式 {{mode}}', { mode: workspaceMode })}>{t(BUBBLE_WORKSPACE_LABELS[workspaceMode] || workspaceMode)}</span>}
+          {depth > 1 && <span className="bubble-depth" title={t('树层级 {{depth}}', { depth })}>{t('层级 {{depth}}', { depth })}</span>}
+          {activity !== 'idle' && <span className={'bubble-activity ' + (bubble.status || '')}><Activity size={11} />{bubbleActivityLabel(activity)}</span>}
         </div>
         <b className="bubble-record-title" title={bubble.goal}>{bubble.goal}</b>
-        {(bubble.participant_id || bubble.conversation_id || bubble.resume_count) && <div className="bubble-record-routing">
+        {hasRouting && <div className="bubble-record-routing">
+          {bubble.parent_id && <span title={String(bubble.parent_id)}><Orbit size={11} />{t('父级 {{id}}', { id: bubble.parent_id })}</span>}
           {bubble.participant_id && <span title={bubble.participant_id}><MessagesSquare size={11} />{t('对象')}<code>{bubble.participant_id}</code></span>}
           {bubble.conversation_id && <span title={bubble.conversation_id}>{t('会话')}<code>{bubble.conversation_id}</code></span>}
           {bubble.resume_count > 0 && <span><RotateCcw size={11} />{t('续跑 {{count}} 次', { count: bubble.resume_count })}</span>}
+          {tokens > 0 && <span title={t('输入 {{input}} · 输出 {{output}} · 缓存 {{cached}}', { input: Number(usage.input_tokens || 0), output: Number(usage.output_tokens || 0), cached: Number(usage.cached_tokens || 0) })}><CircleGauge size={11} />{t('累计 {{count}} tokens', { count: tokens })}</span>}
         </div>}
         <small className="bubble-record-meta">{t('ID {{id}} · {{model}} · 执行 {{cycles}} 轮 · {{seconds}} 秒', { id: bubble.id, model, cycles: bubble.cycles_used, seconds: Math.round(bubble.elapsed_seconds || 0) })}{createdAt}</small>
       </div>
       <div className="row-actions">
         <button className="ghost mini" aria-expanded={open} onClick={() => void loadHistory()}>{open ? t('收起记录') : t('查看记录')}</button>
-        {scope === 'bubbles' && bubble.status === 'running' && <button className="danger-outline" onClick={async () => { if (confirm(t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }))) { await api('/api/admin/bubbles/' + bubble.id + '/cancel', { method: 'POST' }); await reload(); } }}>{t('取消')}</button>}
+        {promotable && <button className="ghost mini" aria-expanded={promotionOpen} onClick={() => setPromotionOpen(value => !value)}>{t('升格为精灵')}</button>}
+        {!archived && scope === 'bubbles' && bubble.status === 'running' && <button className="danger-outline" onClick={async () => { if (confirm(t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }))) { await api(withSpriteQuery('/api/admin/bubbles/' + bubble.id + '/cancel', spriteId), { method: 'POST' }); await reload(); } }}>{t('取消')}</button>}
       </div>
     </div>
+    {promotionNotice && <div className="notice success bubble-promote-notice" role="status">{promotionNotice}</div>}
+    {promotionOpen && <form className="bubble-promote-form" onSubmit={event => { event.preventDefault(); void promote(); }}>
+      <div className="bubble-promote-copy"><b>{t('把这次泡泡的经验沉淀为持久搭档')}</b><small>{t('精灵会继承泡泡的上下文、宫殿与独立工作区，并拥有自己的记忆和任务板。')}</small></div>
+      <label className="field"><span>{t('精灵名字')}</span><input required maxLength={80} value={promotionDraft.name} onChange={event => setPromotionDraft({ ...promotionDraft, name: event.target.value })} placeholder={t('例如：Reef Diver')} /></label>
+      <label className="field"><span>{t('一句话职责')}</span><input required maxLength={200} value={promotionDraft.role} onChange={event => setPromotionDraft({ ...promotionDraft, role: event.target.value })} placeholder={t('例如：长期跟踪珊瑚礁数据')} /></label>
+      <label className="field"><span>{t('专属定位与边界')}</span><textarea value={promotionDraft.system_prompt_overlay} onChange={event => setPromotionDraft({ ...promotionDraft, system_prompt_overlay: event.target.value })} placeholder={t('可选：工作风格、汇报方式与行为边界')} /></label>
+      {promotionError && <div className="notice error" role="alert">{promotionError}</div>}
+      <div className="panel-actions"><button type="button" className="ghost" onClick={() => setPromotionOpen(false)}>{t('取消')}</button><button type="submit" className="primary" disabled={promotionBusy}>{promotionBusy ? t('升格中…') : t('确认升格')}</button></div>
+    </form>}
     {open && <div className="bubble-history">{historyError ? <div className="notice error">{historyError}</div> : messages ? <div className="short-message-list">{messages.map((message, index) => <MemoryMessage message={message} index={index} defaultOpen={index >= messages.length - 3} coworkerName={coworkerName} key={message.timestamp + '-' + message.index} />)}</div> : <div className="bubble-history-loading">{t('正在读取历史记录…')}</div>}</div>}
   </article>;
 }
 
-function Memories() {
+function Memories({ spriteId = '', subjectName = '' }: { spriteId?: string; subjectName?: string }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<Json[]>([]);
   const [error, setError] = useState('');
@@ -2226,7 +2574,7 @@ function Memories() {
     const query = q.trim(); if (!query || loading) return;
     setLoading(true); setError(''); setEditing('');
     try {
-      const result = await api<Json>('/api/admin/memories?q=' + encodeURIComponent(query));
+      const result = await api<Json>(withSpriteQuery('/api/admin/memories?q=' + encodeURIComponent(query), spriteId));
       setItems(result.memories || []);
       setLastQuery(query);
       setSearched(true);
@@ -2238,17 +2586,17 @@ function Memories() {
     const tags = [...new Set(editTags.split(/[,，\n]/).map(tag => tag.trim()).filter(Boolean))];
     setSaving(true); setError('');
     try {
-      await api('/api/admin/memories/' + item.id, { method: 'PATCH', body: JSON.stringify({ content, tags }) });
+      await api(withSpriteQuery('/api/admin/memories/' + item.id, spriteId), { method: 'PATCH', body: JSON.stringify({ content, tags }) });
       setItems(current => current.map(entry => entry.id === item.id ? { ...entry, content, tags } : entry));
       setEditing(''); setEditText(''); setEditTags('');
     } catch (error) { setError(error instanceof Error ? error.message : t('保存失败')); }
     finally { setSaving(false); }
   };
   const examples = [t('最近的重要决定'), t('对我的工作偏好'), t('尚未完成的约定')];
-  return <Panel title="长期记忆" note="用一段自然语言，找出 Coworker 可能在未来主动想起的内容。" className="memory-panel">
+  return <Panel title="长期记忆" note={spriteId ? '按自然语言检索该精灵自己专属的长期记忆。' : '用一段自然语言，找出 Coworker 可能在未来主动想起的内容。'} className="memory-panel">
     <div className="memory-search-stage">
       <div className="memory-search-mark" aria-hidden="true"><Brain size={22} /><i /><i /></div>
-      <div className="memory-search-copy"><span>{t('语义召回')}</span><h3>{t('她记得什么？')}</h3><p>{t('不必输入精确关键词，可以描述一件事、一个人或某次决定。')}</p></div>
+      <div className="memory-search-copy"><span>{t('语义召回')}</span><h3>{spriteId && subjectName ? t('{{name}} 记得什么？', { name: subjectName }) : t('她记得什么？')}</h3><p>{t('不必输入精确关键词，可以描述一件事、一个人或某次决定。')}</p></div>
       <div className="memory-query">
         <Search size={18} aria-hidden="true" />
         <input aria-label={t('搜索长期记忆')} value={q} onChange={event => setQ(event.target.value)} onKeyDown={event => event.key === 'Enter' && void search()} placeholder={t('例如：我们对发布节奏做过什么决定？')} />
@@ -2267,7 +2615,7 @@ function Memories() {
         <div className="memory-card-body">
           <header><span>{t(item.category || '未分类')}</span>{score != null ? <div className="memory-score" title={t('语义相关度 {{score}}%', { score })}><i><b style={{ width: score + '%' }} /></i><small>{t('{{score}}% 相关', { score })}</small></div> : <small className="memory-id">{item.id}</small>}</header>
           {isEditing ? <div className="memory-editor"><label><span>{t('记忆内容')}</span><textarea autoFocus className="memory-edit" value={editText} onChange={event => setEditText(event.target.value)} /></label><label><span>{t('标签')}</span><input className="memory-tag-edit" value={editTags} onChange={event => setEditTags(event.target.value)} placeholder={t('多个标签用逗号分隔')} /></label></div> : <p>{item.content}</p>}
-          <footer><div className="memory-tags">{(item.tags || []).map((tag: string) => <i key={tag}>{tag}</i>)}{!(item.tags || []).length && <span>{t('无标签')}</span>}</div><div className="memory-actions">{isEditing ? <><button className="ghost mini" onClick={() => { setEditing(''); setEditText(''); setEditTags(''); }}>{t('取消')}</button><button className="primary mini" disabled={!editText.trim() || saving} onClick={() => void saveMemory(item)}>{saving ? t('保存中…') : t('保存修改')}</button></> : <button className="ghost mini" onClick={() => { setEditing(item.id); setEditText(item.content); setEditTags((item.tags || []).join(', ')); }}><Pencil size={13} />{t('编辑')}</button>}<button className="danger-icon" title={t('删除这条记忆')} aria-label={t('删除记忆：{{content}}', { content: item.content.slice(0, 40) })} onClick={async () => { if (confirm(t('删除这条记忆？\n\n{{content}}', { content: item.content.slice(0, 100) }))) { try { await api('/api/admin/memories/' + item.id, { method: 'DELETE' }); setItems(current => current.filter(entry => entry.id !== item.id)); } catch (error) { setError(error instanceof Error ? error.message : t('删除失败')); } } }}><Trash2 size={14} /></button></div></footer>
+          <footer><div className="memory-tags">{(item.tags || []).map((tag: string) => <i key={tag}>{tag}</i>)}{!(item.tags || []).length && <span>{t('无标签')}</span>}</div><div className="memory-actions">{isEditing ? <><button className="ghost mini" onClick={() => { setEditing(''); setEditText(''); setEditTags(''); }}>{t('取消')}</button><button className="primary mini" disabled={!editText.trim() || saving} onClick={() => void saveMemory(item)}>{saving ? t('保存中…') : t('保存修改')}</button></> : <button className="ghost mini" onClick={() => { setEditing(item.id); setEditText(item.content); setEditTags((item.tags || []).join(', ')); }}><Pencil size={13} />{t('编辑')}</button>}<button className="danger-icon" title={t('删除这条记忆')} aria-label={t('删除记忆：{{content}}', { content: item.content.slice(0, 40) })} onClick={async () => { if (confirm(t('删除这条记忆？\n\n{{content}}', { content: item.content.slice(0, 100) }))) { try { await api(withSpriteQuery('/api/admin/memories/' + item.id, spriteId), { method: 'DELETE' }); setItems(current => current.filter(entry => entry.id !== item.id)); } catch (error) { setError(error instanceof Error ? error.message : t('删除失败')); } } }}><Trash2 size={14} /></button></div></footer>
         </div>
       </article>;
     })}</div>}
@@ -2277,12 +2625,13 @@ function Memories() {
   </Panel>;
 }
 
-function Alarms() {
-  const { data, error, loading, reload } = useLoad(() => api<Json>('/api/admin/alarms'), []);
+function Alarms({ spriteId = '', archived = false }: { spriteId?: string; archived?: boolean }) {
+  const { data, error, loading, reload } = useLoad(() => api<Json>(withSpriteQuery('/api/admin/alarms', spriteId)), [spriteId]);
   const [draft, setDraft] = useState({ trigger_at: '', message: '', repeat_seconds: '' });
+  const readOnly = Boolean(archived || data?.archived);
   if (loading || !data) return <Loading error={error} />;
   const create = async () => {
-    await api('/api/admin/alarms', { method: 'POST', body: JSON.stringify({ message: draft.message, trigger_at: localDateTimeInputToIso(draft.trigger_at), repeat_seconds: draft.repeat_seconds ? Number(draft.repeat_seconds) : null }) });
+    await api(withSpriteQuery('/api/admin/alarms', spriteId), { method: 'POST', body: JSON.stringify({ message: draft.message, trigger_at: localDateTimeInputToIso(draft.trigger_at), repeat_seconds: draft.repeat_seconds ? Number(draft.repeat_seconds) : null }) });
     setDraft({ trigger_at: '', message: '', repeat_seconds: '' });
     await reload();
   };
@@ -2290,14 +2639,15 @@ function Alarms() {
   const summary = alarms.length
     ? t('正在守候 {{count}} 个提醒，最近一个 {{time}}', { count: alarms.length, time: timeFromNow(alarms[0].trigger_at) })
     : t('当前没有待触发提醒');
-  return <Panel title="闹钟与守候" note="时间按本地时区输入；到点后提醒会进入 Coworker 的 inbox。">
-    <div className="alarm-compose"><Field label="提醒时间"><input type="datetime-local" value={draft.trigger_at} min={toLocalDateTimeInput(new Date(), 'minute')} onChange={event => setDraft({ ...draft, trigger_at: event.target.value })} /></Field><Field label="重复"><Select value={draft.repeat_seconds} onChange={repeat => setDraft({ ...draft, repeat_seconds: repeat })} options={[{ value: '', label: t('仅一次') }, { value: '3600', label: t('每小时') }, { value: '86400', label: t('每天') }, { value: '604800', label: t('每周') }]} /></Field><Field label="提醒内容"><input value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.trigger_at && draft.message.trim()) void create(); }} placeholder={t('到点要提醒什么？')} /></Field><button className="primary" disabled={!draft.trigger_at || !draft.message.trim()} onClick={() => void create()}><AlarmClock size={15} />{t('设定闹钟')}</button></div>
+  return <Panel title="闹钟与守候" note={spriteId ? '时间按本地时区输入；到点后会唤醒该精灵并进入它的 inbox。' : '时间按本地时区输入；到点后提醒会进入 Coworker 的 inbox。'}>
+    {readOnly && <div className="notice"><span>{t('该精灵已归档：闹钟为只读视图，唤醒后可继续设定或取消。')}</span></div>}
+    {!readOnly && <div className="alarm-compose"><Field label="提醒时间"><input type="datetime-local" value={draft.trigger_at} min={toLocalDateTimeInput(new Date(), 'minute')} onChange={event => setDraft({ ...draft, trigger_at: event.target.value })} /></Field><Field label="重复"><Select value={draft.repeat_seconds} onChange={repeat => setDraft({ ...draft, repeat_seconds: repeat })} options={[{ value: '', label: t('仅一次') }, { value: '3600', label: t('每小时') }, { value: '86400', label: t('每天') }, { value: '604800', label: t('每周') }]} /></Field><Field label="提醒内容"><input value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.trigger_at && draft.message.trim()) void create(); }} placeholder={t('到点要提醒什么？')} /></Field><button className="primary" disabled={!draft.trigger_at || !draft.message.trim()} onClick={() => void create()}><AlarmClock size={15} />{t('设定闹钟')}</button></div>}
     <div className="alarm-summary"><Clock3 size={16} /><span>{summary}</span><button className="icon-btn" onClick={() => void reload()} title={t('刷新闹钟')} aria-label={t('刷新闹钟')}><RefreshCw size={14} /></button></div>
-    <div className="record-list alarm-list">{alarms.length ? alarms.map((alarm: Json) => <article className="record alarm-record" key={alarm.id}><div className="alarm-time"><strong>{formatDate(alarm.trigger_at, [], { month: 'short', day: 'numeric' })}</strong><b>{formatTime(alarm.trigger_at, [], { hour: '2-digit', minute: '2-digit' })}</b></div><div className="record-main"><span className="alarm-due">{timeFromNow(alarm.trigger_at)}</span><b>{alarm.message}</b><small>{repeatLabel(alarm.repeat_seconds)}{' · '}{alarm.id}</small></div><button className="danger-icon" title={t('取消闹钟')} aria-label={t('取消闹钟“{{message}}”', { message: alarm.message })} onClick={async () => { if (confirm(t('取消闹钟“{{message}}”？', { message: alarm.message }))) { await api('/api/admin/alarms/' + alarm.id, { method: 'DELETE' }); await reload(); } }}><X size={15} /></button></article>) : <Empty text="还没有闹钟，设定一个需要按时记起的提醒。" />}</div>
+    <div className="record-list alarm-list">{alarms.length ? alarms.map((alarm: Json) => <article className="record alarm-record" key={alarm.id}><div className="alarm-time"><strong>{formatDate(alarm.trigger_at, [], { month: 'short', day: 'numeric' })}</strong><b>{formatTime(alarm.trigger_at, [], { hour: '2-digit', minute: '2-digit' })}</b></div><div className="record-main"><span className="alarm-due">{timeFromNow(alarm.trigger_at)}</span><b>{alarm.message}</b><small>{repeatLabel(alarm.repeat_seconds)}{' · '}{alarm.id}</small></div>{!readOnly && <button className="danger-icon" title={t('取消闹钟')} aria-label={t('取消闹钟“{{message}}”', { message: alarm.message })} onClick={async () => { if (confirm(t('取消闹钟“{{message}}”？', { message: alarm.message }))) { await api(withSpriteQuery('/api/admin/alarms/' + alarm.id, spriteId), { method: 'DELETE' }); await reload(); } }}><X size={15} /></button>}</article>) : <Empty text="还没有闹钟，设定一个需要按时记起的提醒。" />}</div>
   </Panel>;
 }
 
-function Logs() {
+function Logs({ spriteId = '' }: { spriteId?: string }) {
   const { language } = useAdminI18n();
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US';
   const initialQuery = boundedLocationParam('log_q', 500);
@@ -2364,14 +2714,14 @@ function Logs() {
     }
     const version = ++contextVersion.current;
     setDetailError(''); setContextDetail(null);
-    void api<Json>('/api/admin/interactions/' + contextSeq).then(detail => {
+    void api<Json>(withSpriteQuery('/api/admin/interactions/' + contextSeq, spriteId)).then(detail => {
       if (version !== contextVersion.current) return;
       setContextDetail(detail);
     }).catch(reason => {
       if (version !== contextVersion.current) return;
       setDetailError(reason instanceof Error ? reason.message : t('日志详情加载失败'));
     });
-  }, [contextSeq]);
+  }, [contextSeq, spriteId]);
 
   useEffect(() => {
     if (contextSeq == null || !page || !anchorRef.current) return;
@@ -2489,6 +2839,7 @@ function Logs() {
           if (timeEnd) params.set('end_time', timeEnd);
         }
         if (pageCursor) params.set('cursor', pageCursor);
+        if (spriteId) params.set('sprite', spriteId);
         return api<Json>('/api/admin/interactions?' + params.toString(), { signal: controller.signal });
       },
     })
@@ -2506,7 +2857,7 @@ function Logs() {
         if (version === requestVersion.current) setLoading(false);
       });
     return () => controller.abort();
-  }, [contextCursor, contextSeq, cursor, debouncedQuery, refreshKey, seqEnd, seqStart, timeEnd, timeStart, type]);
+  }, [contextCursor, contextSeq, cursor, debouncedQuery, refreshKey, seqEnd, seqStart, spriteId, timeEnd, timeStart, type]);
 
   const showOlder = () => {
     const next = typeof page?.next_cursor === 'string' ? page.next_cursor : null;
@@ -2555,7 +2906,7 @@ function Logs() {
     if (details[seq]) return;
     const version = ++detailVersion.current;
     try {
-      const detail = await api<Json>('/api/admin/interactions/' + seq);
+      const detail = await api<Json>(withSpriteQuery('/api/admin/interactions/' + seq, spriteId));
       if (version !== detailVersion.current) return;
       setDetails(current => ({ ...current, [seq]: detail }));
       setRowDetailErrors(current => ({ ...current, [seq]: '' }));
@@ -2599,6 +2950,8 @@ function Logs() {
     const url = new URL(window.location.href);
     url.searchParams.set('section', 'memory');
     url.searchParams.set('memory_tab', 'thoughts');
+    if (spriteId) url.searchParams.set('subject', spriteId);
+    else url.searchParams.delete('subject');
     if (bubble.scope === 'subconscious') url.searchParams.set('thought_scope', 'subconscious');
     else url.searchParams.delete('thought_scope');
     url.searchParams.set('bubble_id', String(bubble.id));
@@ -2833,24 +3186,44 @@ function BackupDelete({ filename, confirmationName, onDeleted }: { filename: str
   </>;
 }
 
-function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => void }) {
+/**
+ * Identity and prompt of the main line or of one sprite, picked at the top:
+ * both use the same editor, only where the files live differs. The subject is
+ * a URL parameter, so a sprite's page can be linked to from its sprite page.
+ */
+function Identity({ onIdentity, hostName }: { onIdentity: (identity: AdminIdentity) => void; hostName: string }) {
+  const subject = useAdminSubject(hostName);
+  const [subjectDirty, setSubjectDirty] = useState(false);
+  const pick = (next: string) => {
+    // Another subject is another page as far as unsaved edits are concerned.
+    if (subjectDirty && !window.confirm(t('当前页面有未保存修改，确定离开？'))) return;
+    setSubjectDirty(false);
+    subject.setSubjectId(next);
+  };
+  return <div className="page-stack">
+    <SubjectBar subject={subject} onChange={pick} extraLinks={subject.subjectId ? [
+      { href: `?section=runtime&subject=${encodeURIComponent(subject.subjectId)}`, label: '运行中心' },
+      { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
+    ] : undefined} />
+    {subject.subjectId
+      ? <SpriteIdentitySubject key={subject.subjectId} id={subject.subjectId} archived={subject.archived} onDirtyChange={setSubjectDirty} />
+      : <MainIdentity onIdentity={onIdentity} onDirtyChange={setSubjectDirty} />}
+  </div>;
+}
+
+function MainIdentity({ onIdentity, onDirtyChange }: { onIdentity: (identity: AdminIdentity) => void; onDirtyChange: (dirty: boolean) => void }) {
   const identity = useLoad(() => api<Json>('/api/admin/identity'), []);
-  const systemPrompt = useLoad(() => api<Json>('/api/admin/system-prompt'), []);
+  const systemPrompt = useLoad(() => api<PromptTemplateData>('/api/admin/system-prompt'), []);
   const [draft, setDraft] = useState<Json | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [promptDraft, setPromptDraft] = useState<string | null>(null);
-  const [promptSaving, setPromptSaving] = useState(false);
-  const [promptMessage, setPromptMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const promptEditor = useRef<HTMLTextAreaElement | null>(null);
+  const [promptDirty, setPromptDirty] = useState(false);
   useEffect(() => { if (identity.data) setDraft({ ...identity.data }); }, [identity.data]);
-  useEffect(() => {
-    if (systemPrompt.data) setPromptDraft(String(systemPrompt.data.desired_template || systemPrompt.data.default_template || ''));
-  }, [systemPrompt.data]);
   const identityDirty = Boolean(identity.data && draft && ['name', 'current_location', 'personality'].some(key => (draft[key] || '') !== (identity.data?.[key] || '')));
-  const promptDirty = Boolean(systemPrompt.data && promptDraft !== null && promptDraft !== String(systemPrompt.data.desired_template || ''));
-  useNavigationGuard('identity', identityDirty || promptDirty);
+  const dirtyCallback = useRef(onDirtyChange);
+  dirtyCallback.current = onDirtyChange;
+  useEffect(() => { dirtyCallback.current(identityDirty || promptDirty); }, [identityDirty, promptDirty]);
   if (identity.loading || !draft) return <Loading error={identity.error} />;
   const updateIdentityDraft = (patch: Json) => {
     setSaved(false);
@@ -2874,72 +3247,8 @@ function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => voi
       setSaving(false);
     }
   };
-  const savePrompt = async () => {
-    if (!systemPrompt.data || promptDraft === null || !promptDraft.trim()) {
-      setPromptMessage({ kind: 'error', text: t('完整替换模式需要填写非空 System Prompt。') });
-      return;
-    }
-    setPromptSaving(true);
-    setPromptMessage(null);
-    try {
-      const storedTemplate = promptDraft === systemPrompt.data.default_template ? '' : promptDraft;
-      await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ changes: { agent: { system_prompt_template: storedTemplate } } }) });
-      setPromptMessage({ kind: 'success', text: t('模板已保存，将在安全重启后用于所有新推理。') });
-      await systemPrompt.reload();
-    } catch (error) {
-      setPromptMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') });
-    } finally {
-      setPromptSaving(false);
-    }
-  };
-  const restoreInheritedPrompt = async () => {
-    setPromptSaving(true);
-    setPromptMessage(null);
-    try {
-      await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ clear_overrides: ['agent.system_prompt_template'] }) });
-      setPromptMessage({ kind: 'success', text: t('管理端模板覆盖已清除，将在安全重启后恢复启动配置。') });
-      await systemPrompt.reload();
-    } catch (error) {
-      setPromptMessage({ kind: 'error', text: error instanceof Error ? error.message : t('保存失败') });
-    } finally {
-      setPromptSaving(false);
-    }
-  };
-  const insertPromptVariable = (name: string) => {
-    const token = `{{${name}}}`;
-    const editor = promptEditor.current;
-    const current = promptDraft || '';
-    const start = editor?.selectionStart ?? current.length;
-    const end = editor?.selectionEnd ?? start;
-    const prefix = start > 0 && current[start - 1] !== '\n' ? '\n' : '';
-    const suffix = end < current.length && current[end] !== '\n' ? '\n' : '';
-    const inserted = `${prefix}${token}${suffix}`;
-    setPromptDraft(current.slice(0, start) + inserted + current.slice(end));
-    requestAnimationFrame(() => {
-      const cursor = start + inserted.length;
-      promptEditor.current?.focus();
-      promptEditor.current?.setSelectionRange(cursor, cursor);
-    });
-  };
-  const promptVariables = (systemPrompt.data?.variables || []) as string[];
   const promptData = systemPrompt.data;
-  const sectionPreviews = (promptData?.section_previews || promptVariables.map(name => ({
-    name,
-    variable: name,
-    content_variable: `${name}_CONTENT`,
-    full_text: '',
-    content: '',
-    available: false,
-    lines: 0,
-  }))) as PromptSectionPreview[];
-  const usedPromptSections = new Set(sectionPreviews.filter(section => (
-    promptDraft?.includes(`{{${section.variable}}}`)
-    || promptDraft?.includes(`{{${section.content_variable}}}`)
-  )).map(section => section.name));
-  const usesBuiltInSections = usedPromptSections.size > 0;
-  const promptLines = (promptDraft || '').split('\n');
-  const blankPromptLines = promptLines.filter(line => !line.trim()).length;
-  return <div className="page-stack">
+  return <>
     <Panel title="身份信息" note="保存会直接写入身份文件，并立即刷新 System Prompt 缓存以保持一致；后续推理将使用新身份。">
       <div className="identity-form">
         <Field label="姓名" hint="留空时，她可以自己决定称呼。"><input value={draft.name || ''} placeholder={t('尚未命名')} onChange={event => updateIdentityDraft({ name: event.target.value })} /></Field>
@@ -2951,43 +3260,14 @@ function Identity({ onIdentity }: { onIdentity: (identity: AdminIdentity) => voi
       <div className="panel-actions"><span className={'save-state ' + (identityDirty ? 'dirty' : '')}>{t(identityDirty ? '有未保存修改' : '身份档案已同步')}</span><button className="primary" disabled={saving || !identityDirty} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存档案')}</button></div>
     </Panel>
     <Panel title="System Prompt 模板" note="通过只读分段变量组合 Prompt；自定义正文和方括号标题会原样保留。保存后需要安全重启。">
-      {systemPrompt.loading || promptDraft === null || !promptData ? <Loading error={systemPrompt.error} /> : <div className="system-prompt-template-workbench">
-        <div className="system-prompt-template-status"><span><b>{t(promptData.overridden ? '管理端覆盖' : '继承启动配置')}</b><small>{t(promptData.overridden ? '当前期望模板保存在 admin_config.json。' : '当前没有管理端模板覆盖。')}</small></span><em className={promptData.prompt_pending_restart ? 'pending' : 'active'}>{t(promptData.prompt_pending_restart ? '等待安全重启' : '当前已生效')}</em></div>
-        {promptData.prompt_pending_restart && <div className="notice amber"><TriangleAlert size={16} /><span>{t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}</span><a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">{t('前往安全重启')}</a></div>}
-        {!usesBuiltInSections && promptDraft.trim() && <div className="notice amber"><TriangleAlert size={16} /><span>{t('此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。')}</span></div>}
-        <div className="system-prompt-presets"><span>{t('快捷预设')}</span><button type="button" className="ghost mini" onClick={() => setPromptDraft(String(promptData.default_template || ''))}>{t('恢复标准模板')}</button><button type="button" className="ghost mini" onClick={() => setPromptDraft(`${promptData.default_template}\n\n[CUSTOM]\n`)}>{t('在标准模板后追加')}</button><button type="button" className="ghost mini" onClick={() => setPromptDraft('')}>{t('完全替换')}</button></div>
-        <div className="system-prompt-template-grid">
-          <div className="system-prompt-variable-list">
-            <b>{t('可用分段变量')}</b>
-            <small>{t('展开区段可预览当前运行内容，并选择插入完整区段或仅正文；同一区段只能选择一种。')}</small>
-            {sectionPreviews.map(section => <details className="system-prompt-variable-card" key={section.name}>
-              <summary><span><code>{`{{${section.variable}}}`}</code><small>{t(SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS[section.name] || '')}</small></span><em>{section.available ? t('{{count}} 行', { count: section.lines }) : t('当前为空')}</em></summary>
-              <div className="system-prompt-variable-card-body">
-                <div className="system-prompt-variable-actions">
-                  <button type="button" disabled={usedPromptSections.has(section.name)} onClick={() => insertPromptVariable(section.variable)}><Plus size={12} /><span>{t('完整区段')}<code>{`{{${section.variable}}}`}</code></span></button>
-                  <button type="button" disabled={usedPromptSections.has(section.name)} onClick={() => insertPromptVariable(section.content_variable)}><Plus size={12} /><span>{t('仅正文')}<code>{`{{${section.content_variable}}}`}</code></span></button>
-                </div>
-                {!section.available ? <p>{t('当前运行实例中此可选区段为空；渲染时会自动省略。')}</p> : <div className="system-prompt-section-previews">
-                  <span>{t('完整区段')}</span><pre>{section.full_text}</pre>
-                  <span>{t('仅正文')}</span><pre>{section.content}</pre>
-                </div>}
-              </div>
-            </details>)}
-          </div>
-          <label className="system-prompt-template-editor">
-            <span>{t('期望模板')}<small>{t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', { lines: promptLines.length, blank: blankPromptLines, count: promptDraft.length })}</small></span>
-            <LineNumberTextarea ref={promptEditor} wrapperClassName="system-prompt-line-number-field" showSummary={false} maxLength={100000} spellCheck={false} value={promptDraft} aria-label={t('System Prompt 期望模板')} onChange={event => { setPromptDraft(event.target.value); setPromptMessage(null); }} placeholder={t('填写完整 System Prompt，或插入左侧分段变量。')} />
-          </label>
-        </div>
-        <div className="system-prompt-template-help"><code>{'\\{{NAME}}'}</code><span>{t('用于输出字面量 {{NAME}}；未知、重复、未独占一行，或同一区段同时使用完整与正文变量都会被拒绝。')}</span></div>
-        {promptMessage && <div className={`notice ${promptMessage.kind}`} role={promptMessage.kind === 'error' ? 'alert' : 'status'}>{promptMessage.text}</div>}
-        <div className="panel-actions"><span className={'save-state ' + (promptDirty ? 'dirty' : '')}>{t(promptDirty ? '有未保存修改' : '当前模板草稿已同步')}</span><button type="button" className="primary" disabled={promptSaving || !promptDirty || !promptDraft.trim()} onClick={() => void savePrompt()}><Save size={15} />{t(promptSaving ? '正在保存…' : '保存模板')}</button><button type="button" className="ghost" disabled={promptSaving || !promptData.overridden} onClick={() => void restoreInheritedPrompt()}><RotateCcw size={15} />{t('恢复继承')}</button><button type="button" className="ghost" disabled={promptSaving || !promptDirty} onClick={() => setPromptDraft(String(promptData.desired_template || ''))}>{t('放弃修改')}</button></div>
-      </div>}
+      {systemPrompt.loading || !promptData ? <Loading error={systemPrompt.error} /> : <PromptTemplateEditor data={promptData} variant="main" descriptions={SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS} onDirtyChange={setPromptDirty}
+        onSave={async template => { await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ changes: { agent: { system_prompt_template: template } } }) }); await systemPrompt.reload(); }}
+        onRestoreInherited={async () => { await api('/api/admin/config', { method: 'PATCH', body: JSON.stringify({ clear_overrides: ['agent.system_prompt_template'] }) }); await systemPrompt.reload(); }} />}
     </Panel>
     <Panel title="当前 System Prompt" note="只读展示 Agent 当前实际使用的缓存版本；不包含工具 Schema、短期上下文或本轮消息。" action={<button className="ghost mini" disabled={systemPrompt.loading} onClick={() => void systemPrompt.reload()}><RefreshCw size={14} />{t('重新读取')}</button>}>
       {systemPrompt.loading || !promptData ? <Loading error={systemPrompt.error} /> : <><div className="system-prompt-facts"><span><b>{promptData.characters ?? 0}</b>{t('字符')}</span><span><b>{promptData.lines ?? 0}</b>{t('行')}</span><em>{t('只读')}</em></div><details className="system-prompt-preview"><summary><FileText size={16} /><span>{t('展开完整 System Prompt')}</span><small>{t('内容可选择复制，但不能在这里编辑')}</small></summary><pre tabIndex={0}><code>{promptData.content || ''}</code></pre></details></>}
     </Panel>
-  </div>;
+  </>;
 }
 
 type PersonAliasView = {
@@ -3874,11 +4154,16 @@ const TRAFFIC_SOURCES: Record<string, string> = {
   access_policy: '访问策略',
   agent: 'Agent',
   desktop: 'Desktop',
+  coworker_desktop: '桌面端',
   rest: 'REST',
   websocket: 'WebSocket',
   wecom: 'WeCom',
   weixin: '微信 Claw',
   telegram: 'Telegram',
+  main: '主线',
+  sprite: '精灵',
+  bubble: '泡泡',
+  internal: '内部协同',
 };
 const TRAFFIC_REASONS: Record<string, string> = {
   policy: '策略拒绝',
@@ -3887,21 +4172,80 @@ const TRAFFIC_REASONS: Record<string, string> = {
   no_channel: '无匹配信道',
   participant_validation: '通信地址校验',
   delivery: '投递失败',
+  empty: '空消息',
 };
+
+function trafficActorLabel(entry: Json): { role: string; kind: 'main' | 'sprite' | 'bubble' | 'none'; name: string; detail: string } {
+  const actor = String(entry.actor || '').trim();
+  const actorName = String(entry.actor_name || '').trim();
+  const role = entry.direction === 'outbound' ? t('发') : t('收');
+  if (!actor) return { role, kind: 'none', name: '—', detail: '' };
+  if (actor === 'main') {
+    return { role, kind: 'main', name: actorName ? t('主线 · {{name}}', { name: actorName }) : t('主线'), detail: 'main' };
+  }
+  if (actor.startsWith('sprite:')) {
+    const id = actor.slice('sprite:'.length);
+    return { role, kind: 'sprite', name: actorName ? t('精灵 · {{name}}', { name: actorName }) : t('精灵 · {{name}}', { name: id }), detail: actor };
+  }
+  if (actor.startsWith('bubble:')) {
+    const id = actor.slice('bubble:'.length);
+    return { role, kind: 'bubble', name: t('泡泡 · {{id}}', { id }), detail: actor };
+  }
+  return { role, kind: 'none', name: actorName || actor, detail: actor };
+}
 
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
   const [query, setQuery] = useState('');
   const [direction, setDirection] = useState('');
   const [status, setStatus] = useState('');
+  const [actorFilter, setActorFilter] = useState('');
   const entries = data?.entries || [];
+  const actorOptions = useMemo<SelectEntry[]>(() => {
+    const spriteActors = new Map<string, string>();
+    let hasBubble = false;
+    for (const entry of entries) {
+      const actor = String(entry.actor || '').trim();
+      if (actor.startsWith('sprite:')) {
+        if (!spriteActors.has(actor)) {
+          spriteActors.set(actor, String(entry.actor_name || actor.slice('sprite:'.length)));
+        }
+      } else if (actor.startsWith('bubble:')) {
+        hasBubble = true;
+      }
+    }
+    const base: SelectEntry[] = [
+      { value: '', label: t('全部搭档端') },
+      { value: 'main', label: t('主线') },
+    ];
+    if (spriteActors.size > 0) {
+      base.push({
+        label: t('精灵'),
+        options: [
+          { value: 'sprite', label: t('全部精灵') },
+          ...[...spriteActors.entries()].map(([value, label]) => ({ value, label })),
+        ],
+      });
+    }
+    if (hasBubble) base.push({ value: 'bubble', label: t('泡泡') });
+    return base;
+  }, [entries]);
   const filtered = entries.filter((entry: Json) => {
     if (direction && entry.direction !== direction) return false;
     if (status && entry.status !== status) return false;
-    return !query || `${entry.channel} ${entry.participant_id} ${entry.source} ${entry.reason}`.toLowerCase().includes(query.toLowerCase());
+    if (actorFilter) {
+      const actor = String(entry.actor || '');
+      if (actorFilter === 'sprite') { if (!actor.startsWith('sprite:')) return false; }
+      else if (actorFilter === 'bubble') { if (!actor.startsWith('bubble:')) return false; }
+      else if (actor !== actorFilter) return false;
+    }
+    return !query || `${entry.channel} ${entry.participant_id} ${entry.actor || ''} ${entry.actor_name || ''} ${entry.source} ${entry.reason}`.toLowerCase().includes(query.toLowerCase());
   });
-  return <Panel title="消息流量" note="记录所有信道的收发结果与策略拒绝；只保存元数据，不保存消息正文、附件内容或凭据。" className="channel-traffic-panel">
-    <div className="traffic-filters"><label><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、participant 或来源')} /></label><Select aria-label={t('方向')} value={direction} onChange={setDirection} options={[{ value: '', label: t('全部方向') }, { value: 'inbound', label: t('入站') }, { value: 'outbound', label: t('出站') }]} /><Select aria-label={t('状态')} value={status} onChange={setStatus} options={[{ value: '', label: t('全部状态') }, ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({ value, label: t(label) }))]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
-    {!data ? <Loading error={error} /> : filtered.length ? <div className="traffic-table"><div className="traffic-row traffic-head"><span>{t('时间')}</span><span>{t('方向')}</span><span>{t('信道')}</span><span>participant_id</span><span>{t('结果')}</span><span>{t('来源 / 原因')}</span></div>{filtered.map((entry: Json, index: number) => <article className={`traffic-row ${entry.status || 'unknown'}`} key={`${entry.ts}-${index}`}><time title={formatDateTime(entry.ts)}><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b><small>{formatDate(entry.ts)}</small></time><span className={`traffic-direction ${entry.direction || ''}`}>{t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || '未知')}</span><code>{entry.channel || '—'}</code><code title={entry.participant_id}>{entry.participant_id || '—'}</code><b className="traffic-result">{t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}</b><small className="traffic-source">{t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}{entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}</small></article>)}</div> : <Empty text="没有符合当前筛选条件的消息流量记录。" />}
+  return <Panel title="消息流量" note="记录所有信道的收发结果、搭档端归属与策略拒绝；只保存元数据，不保存消息正文、附件内容或凭据。" className="channel-traffic-panel">
+    <div className="traffic-filters"><label><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、对象、搭档端或来源')} /></label><Select aria-label={t('方向')} value={direction} onChange={setDirection} options={[{ value: '', label: t('全部方向') }, { value: 'inbound', label: t('入站') }, { value: 'outbound', label: t('出站') }]} /><Select aria-label={t('搭档端')} value={actorFilter} onChange={setActorFilter} options={actorOptions} /><Select aria-label={t('状态')} value={status} onChange={setStatus} options={[{ value: '', label: t('全部状态') }, ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({ value, label: t(label) }))]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
+    {!data ? <Loading error={error} /> : filtered.length ? <div className="traffic-table"><div className="traffic-row traffic-head"><span>{t('时间')}</span><span>{t('方向')}</span><span>{t('搭档端（发 / 收）')}</span><span>{t('信道')}</span><span>{t('对端地址')}</span><span>{t('结果')}</span><span>{t('来源 / 原因')}</span></div>{filtered.map((entry: Json, index: number) => {
+      const actorInfo = trafficActorLabel(entry);
+      return <article className={`traffic-row ${entry.status || 'unknown'}`} key={`${entry.ts}-${index}`}><time title={formatDateTime(entry.ts)}><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b><small>{formatDate(entry.ts)}</small></time><span className={`traffic-direction ${entry.direction || ''}`}>{t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || '未知')}</span><span className={`traffic-actor ${actorInfo.kind}`} title={actorInfo.detail}>{actorInfo.kind !== 'none' && <em className="traffic-actor-role">{actorInfo.role}</em>}<span>{actorInfo.name}</span></span><code>{entry.channel || '—'}</code><code title={entry.participant_id}>{entry.participant_id || '—'}</code><b className="traffic-result">{t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}</b><small className="traffic-source">{t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}{entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}</small></article>;
+    })}</div> : <Empty text="没有符合当前筛选条件的消息流量记录。" />}
   </Panel>;
 }
 
@@ -3948,8 +4292,6 @@ function Audit() {
     </Panel> : <ChannelTrafficPanel data={traffic.data} error={traffic.error} />}
   </div>;
 }
-
-function Empty({ text }: { text: string }) { return <div className="empty"><Wrench size={23} /><p>{t(text)}</p></div>; }
 
 function RelayPanels() {
   const relay = useLoad<Json>(() => api('/api/admin/relay'), []);
@@ -4377,7 +4719,7 @@ export default function AdminApp() {
         const result = await api<Json>('/api/admin/overview');
         if (!active) return;
         const running = Boolean(result.status?.is_running);
-        setLifeState(!running ? 'quiet' : result.status?.paused ? 'paused' : result.status?.is_sleeping ? 'resting' : 'live');
+        setLifeState(!running ? 'quiet' : result.status?.paused ? 'paused' : result.status?.error_state ? 'degraded' : result.status?.is_sleeping ? 'resting' : 'live');
       } catch {
         if (active) setLifeState('quiet');
       }
@@ -4416,6 +4758,10 @@ export default function AdminApp() {
     if (eventType) url.searchParams.set('log_type', eventType);
     else url.searchParams.delete('log_type');
     ['log_seq', 'log_q', 'log_seq_start', 'log_seq_end', 'log_cursor'].forEach(key => url.searchParams.delete(key));
+    const currentSubject = url.searchParams.get('subject') || '';
+    if (currentSubject === 'all' || currentSubject === 'main') {
+      url.searchParams.delete('subject');
+    }
     url.searchParams.delete('group');
     url.searchParams.delete('source');
     const href = `${url.pathname}${url.search}${url.hash}`;
@@ -4433,7 +4779,7 @@ export default function AdminApp() {
   }, [navigate]);
   const name = identity.name || '';
   const confirmationName = identity.confirmation_name || '';
-  const lifeLabel = t(lifeState === 'live' ? '生命信号在线' : lifeState === 'resting' ? '安静休息中' : lifeState === 'paused' ? '已暂停响应' : '等待生命信号');
+  const lifeLabel = t(lifeState === 'live' ? '生命信号在线' : lifeState === 'resting' ? '安静休息中' : lifeState === 'paused' ? '已暂停响应' : lifeState === 'degraded' ? '请求异常退避中' : '等待生命信号');
   if (!sessionChecked) return <><AdminLanguageSwitch className="admin-language-toggle-floating" /><main className="admin-login"><div className="state-box"><span className="state-pulse"><i /><i /><i /></span><span>{t('正在确认本地值守状态…')}</span></div></main></>;
   if (!ready) return <Login onReady={result => { setIdentity(result); setReady(true); }} />;
   if (!bootstrap) return <><AdminLanguageSwitch className="admin-language-toggle-floating" /><main className="admin-login"><div className="state-box"><span className="state-pulse"><i /><i /><i /></span><span>{t('正在读取初始化状态…')}</span></div></main></>;
@@ -4494,12 +4840,13 @@ export default function AdminApp() {
       </header>
       <div className="admin-content">
         {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
-        {section === 'usage' && <UsageAnalyticsPage onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
-        {section === 'models' && <Models />}
+        {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
+        {section === 'models' && <Models hostName={name} />}
         {section === 'settings' && <Settings />}
         {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
-        {section === 'runtime' && <Runtime confirmationName={confirmationName} />}
-        {section === 'identity' && <Identity onIdentity={setIdentity} />}
+        {section === 'runtime' && <Runtime hostName={name} confirmationName={confirmationName} />}
+        {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
+        {section === 'sprites' && <SpritesPage />}
         {section === 'people' && <PeopleView />}
         {section === 'content' && <ContentManager />}
         {section === 'relay' && <RelayAccess />}

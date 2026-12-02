@@ -9,8 +9,9 @@ import {
   ManagedChromaProcess,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   lexicalFallbackVector,
+  normalizeVector,
   resolveChromaCommand,
   type ChromaStoreWarning,
   type Embedder,
@@ -65,6 +66,7 @@ function fakeChroma(
   const collectionIds: Record<string, string> = {
     memories: 'col-primary',
     memories_lexical: 'col-fallback',
+    graph_edges: 'col-graph',
   }
   const items: Record<string, Record<string, Stored>> = structuredClone(initial)
   const indexed: Record<string, Set<string>> = {}
@@ -133,7 +135,7 @@ function fakeChroma(
       })
     }
     const count = url.match(/\/collections\/([^/]+)\/count$/)
-    const match = url.match(/\/collections\/([^/]+)\/(get|query|upsert|delete)$/)
+    const match = url.match(/\/collections\/([^/]+)\/(get|query|upsert|update|delete)$/)
     const entry = Object.entries(collectionIds).find(
       ([, id]) => id === count?.[1] || id === match?.[1],
     )
@@ -169,6 +171,18 @@ function fakeChroma(
         if (state.ignoreWrites) return
         if (state.settleAfterChecks === null) resolved().add(id)
         else settling.push(id)
+      })
+      return json({})
+    }
+    if (action === 'update') {
+      const ids = body['ids'] as string[]
+      const metadatas = body['metadatas'] as Array<Record<string, unknown>> | undefined
+      const embeddings = body['embeddings'] as number[][] | undefined
+      ids.forEach((id, idx) => {
+        const target = records()[id]
+        if (!target) return
+        if (metadatas?.[idx]) target.metadata = metadatas[idx]!
+        if (embeddings?.[idx]) target.embedding = embeddings[idx]!
       })
       return json({})
     }
@@ -233,7 +247,16 @@ function fakeChroma(
           500,
         )
       }
-      return json({ ids: page, embeddings: page.map((id) => records()[id]!.embedding) })
+      return json({
+        ids: page,
+        embeddings: page.map((id) => records()[id]!.embedding),
+        ...(bare
+          ? {}
+          : {
+              documents: page.map((id) => records()[id]!.document),
+              metadatas: page.map((id) => records()[id]!.metadata),
+            }),
+      })
     }
     return json({
       ids: page,
@@ -262,16 +285,31 @@ function fakeChroma(
             (kind === 'search'
               ? c.action === 'query'
               : c.action === 'get' &&
+                Array.isArray(c.body['ids']) &&
                 (c.body['include'] as string[] | undefined)?.includes('embeddings')),
         )
         .map((c) => c.body),
   }
 }
 
+const completeMetadata = (text: string, extra: Record<string, unknown> = {}) => ({
+  data: text,
+  user_id: 'agent',
+  category: 'general',
+  tags: '[]',
+  created_at: NOW,
+  updated_at: NOW,
+  created_at_ms: Date.parse(NOW),
+  updated_at_ms: Date.parse(NOW),
+  status: 'active',
+  ...extra,
+})
+
 const stored = (text: string, extra: Record<string, unknown> = {}): Stored => ({
   document: text,
-  metadata: { data: text, user_id: 'agent', category: 'general', ...extra },
-  embedding: [0.1, 0.2, 0.3, 0.4],
+  metadata: completeMetadata(text, extra),
+  // Unit length, so a repair has no reason to rewrite it.
+  embedding: [0.5, 0.5, 0.5, 0.5],
 })
 
 const fresh = (text: string): number[] => [1, text.length / 100, 0, 0]
@@ -343,13 +381,19 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     const [written] = chroma.upserts('memories')
     expect(written!.body).toEqual({
       ids: ['lost-1'],
-      embeddings: [fresh('Lost memory')],
+      embeddings: [normalizeVector(fresh('Lost memory'))],
       documents: ['Lost memory'],
       metadatas: [
         {
           data: 'Lost memory',
           user_id: 'agent',
           category: 'general',
+          tags: '[]',
+          created_at: NOW,
+          updated_at: NOW,
+          created_at_ms: Date.parse(NOW),
+          updated_at_ms: Date.parse(NOW),
+          status: 'active',
           agent_id: 'a1',
           rank: 3,
           pinned: true,
@@ -366,7 +410,8 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
       queryVector: QUERY_VECTOR,
     })
     expect(hits.map((hit) => hit.id).sort()).toEqual(['kept-1', 'lost-1'])
-    expect(hits[0]!.score).toBeCloseTo(1 / 1.2)
+    // Squared L2 on unit vectors: cos = 1 - d/2.
+    expect(hits[0]!.score).toBeCloseTo(0.9)
     expect(warnings).toHaveLength(1)
     // The check asked for the stored vectors, which is what showed the record as lost.
     expect(chroma.checks('vectors').length).toBeGreaterThan(0)
@@ -437,12 +482,12 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
         memories_lexical: {
           'lex-kept': {
             document: 'Kept',
-            metadata: { data: 'Kept', user_id: 'agent' },
+            metadata: completeMetadata('Kept'),
             embedding: lexicalFallbackVector('Kept'),
           },
           'lex-lost': {
             document: 'Lexical memory',
-            metadata: { data: 'Lexical memory', user_id: 'agent' },
+            metadata: completeMetadata('Lexical memory'),
             embedding: lexicalFallbackVector('Lexical memory'),
           },
         },
@@ -630,7 +675,7 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     const outcome = await store.repairIndex(
       repairOptions(async (texts) => {
         // Deleted while the embedding is in flight, the way a tool call would.
-        expect(await store.delete('lost-b')).toBe(true)
+        expect(await store.delete('lost-b', { hard: true })).toBe(true)
         return texts.map(fresh)
       }),
     )
@@ -685,28 +730,34 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     await store.close()
   })
 
-  it('lists a collection of any size in pages and checks each page in blocks', async () => {
-    const many: Record<string, Stored> = {}
-    for (let i = 0; i < 150_000; i += 1) many[`m${i}`] = stored(`memory ${i}`)
-    const lostIds = ['m10', 'm149999']
-    const chroma = fakeChroma({ memories: many }, { memories: lostIds })
-    const store = openStore(chroma)
-    await store.init()
+  it(
+    'lists a collection of any size in pages and checks each page in blocks',
+    async () => {
+      const many: Record<string, Stored> = {}
+      for (let i = 0; i < 150_000; i += 1) many[`m${i}`] = stored(`memory ${i}`)
+      const lostIds = ['m10', 'm149999']
+      const chroma = fakeChroma({ memories: many }, { memories: lostIds })
+      const store = openStore(chroma)
+      await store.init()
 
-    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
-    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 2, repaired: 2 })
-    const listings = chroma.calls.filter(
-      (call) => call.action === 'get' && call.body['ids'] === undefined,
-    )
-    expect(listings.map((call) => [call.body['offset'] ?? 0, call.body['limit']])).toEqual([
-      [0, 250_000],
-    ])
-    // Whatever a block holds, healthy or not, it is first asked about as a whole.
-    expect(
-      chroma.checks('search').filter((body) => (body['ids'] as string[]).length === 50_000),
-    ).toHaveLength(3)
-    await store.close()
-  })
+      const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+      expect(outcome[1]).toEqual({ collection: 'memories', orphans: 2, repaired: 2 })
+      const listings = chroma.calls.filter(
+        (call) =>
+          call.action === 'get' && call.body['ids'] === undefined && call.body['limit'] === 250_000,
+      )
+      expect(listings.map((call) => [call.body['offset'] ?? 0, call.body['limit']])).toEqual([
+        [0, 250_000],
+      ])
+      // Whatever a block holds, healthy or not, it is first asked about as a whole.
+      expect(
+        chroma.checks('search').filter((body) => (body['ids'] as string[]).length === 50_000),
+      ).toHaveLength(3)
+      await store.close()
+    },
+    // The metadata backfill reads 150k records 200 at a time after the lost-id check.
+    120_000,
+  )
 
   it('does not take a record deleted by someone else during the check for a lost one', async () => {
     const chroma = fakeChroma({
@@ -808,13 +859,13 @@ describe('MemoryEngine.repairIndex', () => {
   })
 
   it('has nothing to do for stores that keep no vector index', async () => {
-    const sqlite = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+    const memory = new MemoryEngine({
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
-    await sqlite.init()
-    expect(await sqlite.repairIndex()).toBeNull()
-    await sqlite.close()
+    await memory.init()
+    expect(await memory.repairIndex()).toBeNull()
+    await memory.close()
 
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-repair-'))
     dirs.push(dir)
@@ -850,7 +901,9 @@ describe('MemoryEngine.repairIndex', () => {
       { collection: 'memories', orphans: 1, repaired: 1 },
     ])
     expect(batches).toEqual([['One']])
-    expect(chroma.upserts('memories')[0]!.body['embeddings']).toEqual([fresh('One')])
+    expect(chroma.upserts('memories')[0]!.body['embeddings']).toEqual([
+      normalizeVector(fresh('One')),
+    ])
     await engine.close()
   })
 })

@@ -17,7 +17,7 @@ import {
   SystemPromptBuilder,
   ToolRegistry,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -30,7 +30,7 @@ afterEach(async () => {
 async function bootOpenAIE2E(options: { setupMode?: boolean; primaryToken?: string } = {}) {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-e2e-oai-'))
   const cfg = loadConfig({ COWORKER_DATA_DIR: tmp, COWORKER_PROFILE: 'desktop' })
-  const store = new SqliteMemoryStore(':memory:')
+  const store = new InMemoryMemoryStore()
   const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
   await memory.init()
 

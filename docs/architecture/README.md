@@ -11,3 +11,4 @@
 - [运行时架构与消息流](runtime-flow.md)：Channel、Agent、模型、工具、记忆和持久化的端到端关系。
 - [数据与信任边界](data-boundaries.md)：本地持久化、外部服务、敏感数据、权限与清理范围。
 - [Persona：可选的人物子机制](persona.md)：跨渠道人物归并、搭档维护的画像与软边界。
+- [泡泡（Bubble）与精灵（Sprite）运行机制](bubbles-and-sprites.md)：主线、泡泡与精灵三层认知模型，以及泡泡压缩、持久化续跑、工作区隔离、嵌套树、实时事件流与精灵记忆/通信边界。

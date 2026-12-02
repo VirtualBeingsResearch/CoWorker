@@ -3,7 +3,17 @@ import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'nod
 import path from 'node:path'
 import type { MemoryRecord } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { MemoryEngine } from '@coworker/memory'
+import {
+  isSameMemoryUser,
+  isSpriteMemoryOwner,
+  MAIN_MEMORY_OWNER,
+  normalizeRelations,
+  SHARED_MEMORY_OWNER,
+  SPRITE_ID_PATTERN,
+  type GraphEdge,
+  type MemoryAccess,
+  type ResolvedMemoryRelation,
+} from '@coworker/memory'
 import type { Brain } from '../brain.js'
 import type { MemoryTreeNode } from '../memoryTree.js'
 import type { ShortTermMemory } from '../shortTerm.js'
@@ -58,6 +68,38 @@ function intArg(value: unknown, fallback: number): number {
 function compactText(text: string, limit = COMPACT_TEXT_LIMIT): string {
   const flat = text.split(/\s+/).join(' ').trim()
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`
+}
+
+/**
+ * Canonical namespace named by `owner` (or by a `scope` shorthand). An absent
+ * namespace means the main line's default behavior was requested.
+ */
+function resolveMemoryOwner(args: Record<string, unknown>): { owner?: string } | { error: string } {
+  const ownerRaw = strArg(args['owner'])
+  const scopeRaw = strArg(args['scope']).toLowerCase()
+  if (ownerRaw) {
+    const owner = canonicalMemoryOwner(ownerRaw)
+    if (!owner) return { error: tr('memory.owner.invalid', { owner: ownerRaw }) }
+    return { owner }
+  }
+  if (!scopeRaw) return {}
+  if (scopeRaw === 'main') return { owner: MAIN_MEMORY_OWNER }
+  if (scopeRaw === 'shared') return { owner: SHARED_MEMORY_OWNER }
+  if (scopeRaw === 'sprite') return { error: tr('memory.owner.sprite_required') }
+  return { error: tr('memory.owner.invalid_scope', { scope: scopeRaw }) }
+}
+
+function canonicalMemoryOwner(raw: string): string | null {
+  const text = raw.trim()
+  if (!text) return null
+  if (text === 'main' || text === MAIN_MEMORY_OWNER || text === 'coworker') {
+    return MAIN_MEMORY_OWNER
+  }
+  if (text === SHARED_MEMORY_OWNER) return SHARED_MEMORY_OWNER
+  if (isSpriteMemoryOwner(text) && SPRITE_ID_PATTERN.test(text.slice('sprite:'.length))) {
+    return text
+  }
+  return null
 }
 
 /**
@@ -227,7 +269,7 @@ function reportManageMemoryFailures(tool: Tool): Tool {
  * compactly; the complete text is frozen into a snapshot file that `read_file`
  * can page through.
  */
-export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOptions = {}): Tool[] {
+export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOptions = {}): Tool[] {
   const shortTerm = options.shortTerm ?? null
   const brain = options.brain ?? null
   const snapshots = new SnapshotWriter(
@@ -320,6 +362,48 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
     }
   }
 
+  /**
+   * How a model reads long-term memory on a backend without a search engine:
+   * the Markdown memory directories and Obsidian entity-card directories this
+   * scope may read, plus the file layout to expect.
+   */
+  const fileBackendGuidance = (owner?: string): string => {
+    const dirs = memory.readableStorageDirs?.(owner) ?? []
+    const entityDirs = memory.readableEntityDirs?.(owner) ?? []
+    const listing =
+      dirs.length > 0
+        ? dirs.map((dir) => `- ${dir}`).join('\n')
+        : tr('memory.query.file_backend_no_dirs')
+    const entityListing =
+      entityDirs.length > 0
+        ? entityDirs.map((dir) => `- ${dir}`).join('\n')
+        : tr('memory.query.file_backend_no_entity_dirs')
+    return tr('memory.query.file_backend_guidance', {
+      directories: listing,
+      entity_directories: entityListing,
+    })
+  }
+
+  /** One localized relation line, shared by inline output and the snapshot. */
+  const graphEdgeLine = (edge: GraphEdge, index: number): string => {
+    const from = edge.valid_from.slice(0, 10)
+    const to = edge.valid_to ? edge.valid_to.slice(0, 10) : ''
+    const window = to
+      ? tr('memory.query.graph_window_historical', { from, to })
+      : tr('memory.query.graph_window_active', { from })
+    const memory = edge.source_memory_id
+      ? tr('memory.query.graph_memory', { id: edge.source_memory_id })
+      : ''
+    return tr('memory.query.graph_item', {
+      index,
+      subject: edge.subject_name,
+      predicate: edge.predicate,
+      object: edge.object_name,
+      window,
+      memory,
+    })
+  }
+
   /** Returns a long result as a snapshot pointer plus a short preview. */
   const foldLargeResult = (content: string): string => {
     if (content.length <= PAGE_CHAR_LIMIT) return content
@@ -334,26 +418,34 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       tags?: string[]
       limit: number
       bounds?: { t0: Date; t1: Date }
+      owner?: string
     },
     signal?: AbortSignal,
   ): Promise<string> => {
     const warnings: string[] = []
+    const searchable = memory.supportsSearch
+    // A backend without search keeps its memories in files the model reads
+    // itself; the tool returns the readable directories and the file layout.
+    const guidance = searchable ? '' : fileBackendGuidance(fields.owner)
     let longTerm: MemoryRecord[] = []
-    try {
-      longTerm = await memory.search(
-        {
-          query,
-          top_k: fields.limit,
-          ...(fields.category ? { category: fields.category } : {}),
-          ...(fields.tags && fields.tags.length > 0 ? { tags: fields.tags } : {}),
-          ...(fields.bounds
-            ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
-            : {}),
-        },
-        signal,
-      )
-    } catch (err) {
-      warnings.push(tr('memory.query.query_failed', { source: 'long', error: errorText(err) }))
+    if (searchable) {
+      try {
+        longTerm = await memory.search(
+          {
+            query,
+            top_k: fields.limit,
+            ...(fields.category ? { category: fields.category } : {}),
+            ...(fields.tags && fields.tags.length > 0 ? { tags: fields.tags } : {}),
+            ...(fields.bounds
+              ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
+              : {}),
+            ...(fields.owner ? { user_id: fields.owner } : {}),
+          },
+          signal,
+        )
+      } catch (err) {
+        warnings.push(tr('memory.query.query_failed', { source: 'long', error: errorText(err) }))
+      }
     }
 
     let focus = ''
@@ -365,14 +457,73 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       }
     }
 
-    if (longTerm.length === 0 && !focus) {
+    // Relations augment the ranked hits; they may also surface on their own
+    // when the query names entities but no memory text ranks high enough.
+    let graphEdges: GraphEdge[] = []
+    let graphMemoryIds: string[] = []
+    if (searchable && typeof memory.queryGraph === 'function') {
+      try {
+        const graph = await memory.queryGraph(
+          {
+            query,
+            seedMemoryIds: longTerm.slice(0, 3).map((record) => record.id),
+            ...(fields.bounds
+              ? {
+                  start: fields.bounds.t0.toISOString(),
+                  end: fields.bounds.t1.toISOString(),
+                }
+              : {}),
+            maxHops: 2,
+            maxEdges: 10,
+            ...(fields.owner ? { owners: [fields.owner] } : {}),
+          },
+          signal,
+        )
+        graphEdges = graph.edges
+        graphMemoryIds = graph.memoryIds
+      } catch (err) {
+        warnings.push(tr('memory.query.query_failed', { source: 'graph', error: errorText(err) }))
+      }
+    }
+
+    // Evidence referenced by the relations that the ranked search did not
+    // surface itself, capped so a dense graph cannot flood the result.
+    const hydrated: MemoryRecord[] = []
+    const seenIds = new Set(longTerm.map((record) => record.id))
+    for (const id of graphMemoryIds) {
+      if (hydrated.length >= 3) break
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      try {
+        const record = await memory.get(id)
+        if (!record) continue
+        const status = record.status ?? 'active'
+        if (status === 'archived' || status === 'superseded') continue
+        hydrated.push(record)
+      } catch (err) {
+        warnings.push(
+          tr('memory.query.query_failed', { source: `memory ${id}`, error: errorText(err) }),
+        )
+      }
+    }
+
+    if (searchable && longTerm.length === 0 && !focus && graphEdges.length === 0) {
       const content = tr('memory.query.combined_none')
       return warnings.length > 0
         ? capInline(`${content}\n${warnings.map(hintLine).join('\n')}`, null)
         : content
     }
 
+    // On a file backend without a matching window summary, the guidance is the
+    // whole answer: the model turns to the files from here.
+    if (!searchable && !focus) {
+      return warnings.length > 0
+        ? capInline(`${guidance}\n${warnings.map(hintLine).join('\n')}`, null)
+        : guidance
+    }
+
     longTerm = longTerm.slice(0, fields.limit)
+    longTerm.push(...hydrated)
     const compactLines: string[] = []
     const sections: Section[] = []
     const label = fields.bounds ? rangeLabel(fields.bounds.t0, fields.bounds.t1) : ''
@@ -397,6 +548,16 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
           `${tr('memory.query.long_snapshot_title', { id: `L${index + 1}` })}\nid=${record.id} [${record.category}]${tagStr}\n${record.content}`,
         ])
       })
+    }
+    if (graphEdges.length > 0) {
+      const title = tr('memory.query.graph_title')
+      const lines = graphEdges.map((edge, index) => graphEdgeLine(edge, index + 1))
+      compactLines.push(title, ...lines)
+      sections.push(['graph', `${title}\n${lines.join('\n')}`])
+    }
+    if (guidance) {
+      compactLines.push(guidance)
+      sections.push(['long-term', guidance])
     }
     if (warnings.length > 0) {
       compactLines.push(...warnings.map(hintLine))
@@ -424,6 +585,7 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
   const failure = (content: string): ToolExecuteOutput => ({ content, is_error: true })
 
   const queryMemoryTool: Tool = {
+    concurrencySafe: true,
     definition: {
       name: 'query_memory',
       description: 'Search long-term memories by query text, optional category, and optional tags.',
@@ -442,6 +604,8 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
           limit: { type: 'integer', default: 5, minimum: 1, maximum: QUERY_MEMORY_MAX_RESULTS },
           start: { type: 'string' },
           end: { type: 'string' },
+          owner: { type: 'string' },
+          scope: { type: 'string', enum: ['main', 'shared', 'sprite'] },
         },
         required: [],
       },
@@ -453,6 +617,9 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       if (legacy.length > 0) {
         return failure(tr('memory.query.legacy_args', { arguments: legacy.join(', ') }))
       }
+      const resolvedOwner = resolveMemoryOwner(args)
+      if ('error' in resolvedOwner) return failure(resolvedOwner.error)
+      const owner = resolvedOwner.owner
       const query = strArg(args['query'])
       const hasQuery = query.length > 0
       const start = strArg(args['start'])
@@ -472,12 +639,21 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
         const bounds = parseTimeBounds(start, end)
         if ('error' in bounds) return failure(bounds.error)
         if (hasQuery) {
-          return queryCombined(query, { category, tags, limit, bounds }, ctx.signal)
+          return queryCombined(
+            query,
+            { category, tags, limit, bounds, ...(owner ? { owner } : {}) },
+            ctx.signal,
+          )
         }
+        if (owner) return failure(tr('memory.owner.needs_query'))
         return recallTimeRange(bounds.t0, bounds.t1)
       }
       if (hasQuery) {
-        return queryCombined(query, { category, tags, limit }, ctx.signal)
+        return queryCombined(
+          query,
+          { category, tags, limit, ...(owner ? { owner } : {}) },
+          ctx.signal,
+        )
       }
       if (category || (tags && tags.length > 0)) {
         return failure(tr('memory.query.filter_needs_query'))
@@ -490,11 +666,11 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
     definition: {
       name: 'manage_memory',
       description:
-        'Manage long-term memory: write new memory, update existing content, associate tags, or delete.',
+        'Manage long-term memory: write new memory, update existing content, associate tags, soft-archive (delete), or manage entity relations.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete'] },
+          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete', 'relate'] },
           content: { type: 'string' },
           memory_id: { type: 'string' },
           category: {
@@ -505,27 +681,76 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
             type: 'array',
             items: { type: 'string' },
           },
+          /** Older memories this write replaces; they become `superseded`. */
+          supersedes: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          /** Temporal entity relations between two entities. */
+          relations: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                subject: { type: 'string' },
+                predicate: { type: 'string' },
+                object: { type: 'string' },
+                op: { type: 'string', enum: ['add', 'invalidate'] },
+              },
+              required: ['subject', 'predicate', 'object'],
+            },
+          },
           infer: { type: 'boolean' },
+          owner: { type: 'string' },
+          scope: { type: 'string', enum: ['main', 'shared', 'sprite'] },
         },
         required: ['action'],
       },
     },
     async execute(args, ctx): Promise<ToolExecuteOutput> {
       const action = String(args['action'] ?? '')
+      const resolvedOwner = resolveMemoryOwner(args)
+      if ('error' in resolvedOwner) return failure(resolvedOwner.error)
+      const owner = resolvedOwner.owner
       const tags = Array.isArray(args['tags'])
         ? args['tags'].map((tag) => String(tag).trim()).filter(Boolean)
         : []
+      // Standard `{ subject, predicate, object, op }` objects; legacy
+      // `"Subject | Predicate | Object"` strings still parse for callers that
+      // pass them programmatically.
+      const relations: ResolvedMemoryRelation[] = normalizeRelations(args['relations'])
       const memoryId = strArg(args['memory_id'])
+
+      /** An explicit owner only reaches records that belong to that namespace. */
+      const ownedByRequestedOwner = async (targetId = memoryId): Promise<boolean> => {
+        if (!owner) return true
+        const record = await memory.get(targetId)
+        return Boolean(record && isSameMemoryUser(record.user_id, owner))
+      }
 
       if (action === 'write') {
         const content = typeof args['content'] === 'string' ? args['content'] : ''
         if (!content.trim()) {
           return failure(tr('memory.query.write_needs_content'))
         }
+        const supersedes = Array.isArray(args['supersedes'])
+          ? [...new Set(args['supersedes'].map((id) => String(id).trim()).filter(Boolean))]
+          : []
+        // Check the replacement targets before writing, so an explicit owner
+        // can never archive a memory outside its namespace.
+        for (const id of supersedes) {
+          if (!(await ownedByRequestedOwner(id))) {
+            return failure(tr('memory.manage.missing', { id }))
+          }
+        }
         const res = await memory.write(content, {
           category: strArg(args['category']) || 'general',
           ...(tags.length > 0 ? { tags } : {}),
+          ...(relations.length > 0 ? { relations } : {}),
+          ...(supersedes.length > 0 ? { supersedes } : {}),
           ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
+          ...(owner ? { userId: owner } : {}),
+          ...(owner === SHARED_MEMORY_OWNER ? { shared: true } : {}),
           signal: ctx.signal,
         })
         if (res.status === 'empty') {
@@ -534,8 +759,12 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
         // Report every memory the write touched so auto-recall does not repeat it.
         const touched = [...new Set([...res.ids, ...(res.updatedIds ?? [])])]
         if (touched.length === 0) return tr('memory.manage.not_stored')
+        const lines = touched.map((id) => tr('memory.query.remembered', { id }))
+        if (res.supersededIds && res.supersededIds.length > 0) {
+          lines.push(tr('memory.query.superseded', { ids: res.supersededIds.join(', ') }))
+        }
         return {
-          content: touched.map((id) => tr('memory.query.remembered', { id })).join('\n'),
+          content: lines.join('\n'),
           recalled_memory_ids: touched,
         }
       }
@@ -543,9 +772,13 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
         if (!memoryId) return failure(tr('memory.query.update_needs_id'))
         const content = strArg(args['content'])
         if (!content) return failure(tr('memory.query.update_needs_content'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
         const updated = await memory.update(memoryId, content, {
           ...(tags.length > 0 ? { tags } : {}),
           ...(strArg(args['category']) ? { category: strArg(args['category']) } : {}),
+          ...(relations.length > 0 ? { relations } : {}),
           signal: ctx.signal,
         })
         if (!updated) return failure(tr('memory.manage.missing', { id: memoryId }))
@@ -554,15 +787,47 @@ export function createMemoryTools(memory: MemoryEngine, options: MemoryToolsOpti
       if (action === 'associate') {
         if (!memoryId) return failure(tr('memory.query.associate_needs_id'))
         if (tags.length === 0) return failure(tr('memory.query.associate_needs_tags'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
         const merged = await memory.associateTags(memoryId, tags, ctx.signal)
         if (!merged) return failure(tr('memory.manage.missing', { id: memoryId }))
         return tr('memory.query.associated', { tags: merged.join(', '), id: memoryId })
       }
+      if (action === 'relate') {
+        if (relations.length === 0) {
+          return failure(tr('memory.query.relate_needs_relations'))
+        }
+        if (memoryId) {
+          // A relation recorded from a memory must point at a memory this
+          // caller can write against; otherwise the explicit owner could be
+          // used to annotate another namespace's record.
+          const source = await memory.get(memoryId)
+          if (!source || !(await ownedByRequestedOwner())) {
+            return failure(tr('memory.manage.missing', { id: memoryId }))
+          }
+        }
+        const applied = await memory.applyRelations(relations, {
+          ...(owner ? { userId: owner } : {}),
+          ...(owner === SHARED_MEMORY_OWNER ? { shared: true } : {}),
+          ...(memoryId ? { sourceMemoryId: memoryId } : {}),
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        })
+        return tr('memory.query.related', {
+          added: applied.added,
+          invalidated: applied.invalidated,
+        })
+      }
       if (action === 'delete') {
         if (!memoryId) return failure(tr('memory.query.delete_needs_id'))
+        if (!(await ownedByRequestedOwner())) {
+          return failure(tr('memory.manage.missing', { id: memoryId }))
+        }
+        // Delete is a soft archive: the record can still be restored, and
+        // writing the same fact again is no longer treated as a duplicate.
         const ok = await memory.delete(memoryId)
         return ok
-          ? tr('memory.query.deleted', { id: memoryId })
+          ? tr('memory.query.archived', { id: memoryId })
           : failure(tr('memory.manage.missing', { id: memoryId }))
       }
       return failure(tr('tool_result.common.unknown_action', { action }))

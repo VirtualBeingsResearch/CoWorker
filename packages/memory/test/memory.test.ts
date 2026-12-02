@@ -7,7 +7,7 @@ import {
   FileMemoryStore,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   type Embedder,
   type MemoryLogger,
 } from '../src/index.js'
@@ -54,7 +54,7 @@ class DeterministicEmbedder implements Embedder {
 }
 
 describe('@coworker/memory', () => {
-  const storesToClose: SqliteMemoryStore[] = []
+  const storesToClose: InMemoryMemoryStore[] = []
   const dirsToRemove: string[] = []
 
   afterEach(async () => {
@@ -67,7 +67,7 @@ describe('@coworker/memory', () => {
   })
 
   it('reports each memory written, updated, tagged and deleted at debug', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const logger = new RecordingLogger()
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder(), logger })
@@ -90,7 +90,7 @@ describe('@coworker/memory', () => {
       ['debug', `Memory already exists [preference]: ${preview}`],
       ['debug', `Memory updated [${id}]: User prefers tea...`],
       ['debug', `Memory tags associated [${id}]: +1 → 2`],
-      ['debug', `Memory deleted [${id}]`],
+      ['debug', `Memory archived [${id}]`],
     ])
     expect(logger.lines[0]?.context).toEqual({ memory_id: id })
     expect(logger.lines[3]?.context).toEqual({ added: ['tea'], tags: ['coffee', 'tea'] })
@@ -119,8 +119,8 @@ describe('@coworker/memory', () => {
     expect(await store.get('good')).toMatchObject({ content: 'Readable memory' })
   })
 
-  it('Desktop profile: SQLite + NoopEmbedder falls back cleanly to lexical search & dedups', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+  it('Desktop profile: in-memory store + NoopEmbedder falls back cleanly to lexical search & dedups', async () => {
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await engine.init()
@@ -141,8 +141,8 @@ describe('@coworker/memory', () => {
     expect(hits[0]?.content).toContain('coffee')
   })
 
-  it('Desktop profile: SQLite + Embedder performs hybrid vector+lexical search and Brain-backed extraction', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+  it('Desktop profile: in-memory store + Embedder performs hybrid vector+lexical search and Brain-backed extraction', async () => {
+    const store = new InMemoryMemoryStore()
     storesToClose.push(store)
     const engine = new MemoryEngine({
       store,
@@ -211,7 +211,8 @@ describe('@coworker/memory', () => {
     })
     expect(hits).toHaveLength(1)
     expect(hits[0]?.content).toBe('Server memory')
-    expect(hits[0]?.score).toBeCloseTo(0.8, 3)
+    // Squared L2 on unit vectors: cos = 1 - d/2 = 0.875.
+    expect(hits[0]?.score).toBeCloseTo(0.875, 3)
     expect(calls.some((u) => u.endsWith('/heartbeat'))).toBe(true)
   })
 
@@ -273,8 +274,8 @@ describe('@coworker/memory', () => {
     const hits = await engine.search({ query: 'Offline chroma', top_k: 3, threshold: 0.5 })
     expect(hits).toHaveLength(1)
     expect(hits[0]?.content).toBe('Offline chroma memory')
-    expect(postedEmbeddings).toHaveLength(2)
-    expect(postedEmbeddings[0]!.length).toBe(128)
-    expect(postedEmbeddings[1]!.length).toBe(128)
+    // One upsert and at least one query; a legacy-safe broad retry may add another.
+    expect(postedEmbeddings.length).toBeGreaterThanOrEqual(2)
+    expect(postedEmbeddings.every((embedding) => embedding.length === 128)).toBe(true)
   })
 })

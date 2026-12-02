@@ -11,3 +11,4 @@ This domain explains Coworker's runtime model and the boundaries between identit
 - [Runtime Architecture and Message Flow](runtime-flow.en.md): end-to-end relationships among Channels, Agent, models, tools, memory, and persistence.
 - [Data and trust boundaries](data-boundaries.en.md): local persistence, external services, sensitive data, permissions, and cleanup scope.
 - [Persona: the optional people sub-mechanism](persona.en.md): cross-channel person merging, agent-maintained cards, and the soft boundary.
+- [Bubbles and Sprites Runtime Model](bubbles-and-sprites.en.md): the Main Line / Bubble / Sprite cognitive model, Bubble compression, persistent resume, workspace isolation, bounded nesting, live SSE events, and Sprite memory and trust boundaries.

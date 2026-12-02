@@ -10,7 +10,7 @@ import {
   LocalSentenceTransformerEmbedder,
   MemoryEngine,
   NoopEmbedder,
-  SqliteMemoryStore,
+  InMemoryMemoryStore,
   lexicalFallbackVector,
   type ChromaStoreWarning,
 } from '../src/index.js'
@@ -35,7 +35,7 @@ function record(id: string, content: string, extra: Partial<MemoryRecord> = {}):
 
 describe('memory owner aliases', () => {
   const dirs: string[] = []
-  const stores: Array<SqliteMemoryStore | FileMemoryStore> = []
+  const stores: Array<InMemoryMemoryStore | FileMemoryStore> = []
 
   afterEach(async () => {
     while (stores.length > 0) await stores.pop()?.close()
@@ -46,7 +46,7 @@ describe('memory owner aliases', () => {
   })
 
   it('writes new memories as the canonical owner Python used', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     stores.push(store)
     const engine = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await engine.init()
@@ -56,10 +56,10 @@ describe('memory owner aliases', () => {
   })
 
   it('finds memories written by Python (agent) and early TypeScript (coworker) under either name', async () => {
-    for (const Store of [SqliteMemoryStore, FileMemoryStore]) {
+    for (const Store of [InMemoryMemoryStore, FileMemoryStore]) {
       const store =
-        Store === SqliteMemoryStore
-          ? new SqliteMemoryStore(':memory:')
+        Store === InMemoryMemoryStore
+          ? new InMemoryMemoryStore()
           : (() => {
               const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-owners-'))
               dirs.push(dir)
@@ -78,8 +78,14 @@ describe('memory owner aliases', () => {
         expect(ids).toEqual(['py-1', 'ts-1'])
         expect(await store.findByHash(owner, 'hash-py-1')).toMatchObject({ id: 'py-1' })
         expect(await store.findByHash(owner, 'hash-ts-1')).toMatchObject({ id: 'ts-1' })
-        const hits = await store.search({ query: 'written', user_id: owner, top_k: 10 })
-        expect(hits.map((h) => h.id).sort()).toEqual(['py-1', 'ts-1'])
+        if (store.supportsSearch) {
+          const hits = await store.search({ query: 'written', user_id: owner, top_k: 10 })
+          expect(hits.map((h) => h.id).sort()).toEqual(['py-1', 'ts-1'])
+        } else {
+          // The file backend has no lexical index; its records are inspected as files.
+          expect(store.supportsSearch).toBe(false)
+          expect(await store.search({ query: 'written', user_id: owner, top_k: 10 })).toEqual([])
+        }
       }
       expect(await store.list('visitor')).toHaveLength(1)
       await store.close()
@@ -102,6 +108,7 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
     const collectionIds: Record<string, string> = {
       memories: 'col-primary',
       memories_lexical: 'col-fallback',
+      graph_edges: 'col-graph',
     }
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input)
@@ -116,10 +123,24 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
         if (!id) return new Response('{}', { status: 404 })
         return new Response(JSON.stringify({ id, name }), { status: 200 })
       }
-      const colId = url.match(/\/collections\/([^/]+)\/(get|query|upsert|delete)$/)?.slice(1)
+      const colId = url.match(/\/collections\/([^/]+)\/(get|query|upsert|update|delete)$/)?.slice(1)
       const entry = Object.entries(collectionIds).find(([, id]) => id === colId?.[0])
       const collection = entry?.[0] ?? ''
       const action = colId?.[1]
+      if (action === 'update') {
+        const ids = body['ids'] as string[]
+        const metadatas = body['metadatas'] as Array<Record<string, unknown>> | undefined
+        const embeddings = body['embeddings'] as number[][] | undefined
+        ids.forEach((id, idx) => {
+          const item = items.find(
+            (candidate) => candidate.collection === collection && candidate.id === id,
+          )
+          if (!item) return
+          if (metadatas?.[idx]) item.meta = metadatas[idx]!
+          if (embeddings?.[idx]) item.embedding = embeddings[idx]!
+        })
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
       if (action === 'upsert') {
         const ids = body['ids'] as string[]
         const embeddings = body['embeddings'] as number[][]
@@ -314,7 +335,12 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
     ).toEqual(['legacy-1'])
     expect(await store.delete('missing')).toBe(false)
     expect(await store.delete('legacy-1')).toBe(true)
-    expect(await store.delete('legacy-1')).toBe(false)
+    expect(await store.get('legacy-1')).toMatchObject({ status: 'archived' })
+    expect(await store.list('agent')).toEqual([])
+    expect(await store.list('agent', 10, { includeArchived: true })).toHaveLength(1)
+    expect(await store.findByHash('agent', 'legacy-hash')).toBeNull()
+    expect(await store.delete('legacy-1', { hard: true })).toBe(true)
+    expect(await store.delete('legacy-1', { hard: true })).toBe(false)
   })
 
   it('falls back to lexical vectors for records it wrote itself', () => {
@@ -419,7 +445,7 @@ describe('LocalSentenceTransformerEmbedder', () => {
     expect(embedder.lastUnavailableReason).toBe('中'.repeat(100_000))
   })
 
-  it('keeps lexical ranking for stores that never use vectors', async () => {
+  it('never starts an embedder for stores that never use vectors', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-lexical-'))
     dirs.push(dir)
     let started = 0
@@ -432,8 +458,13 @@ describe('LocalSentenceTransformerEmbedder', () => {
     const store = new FileMemoryStore(dir)
     const engine = new MemoryEngine({ store, embedder })
     await engine.init()
+    expect(engine.supportsSearch).toBe(false)
     await engine.write('File stores ignore vectors')
-    expect((await engine.search({ query: 'vectors', threshold: 0.1 })).length).toBe(1)
+    // The file backend exposes no search and never needs vectors to be written.
+    expect(await engine.search({ query: 'vectors', threshold: 0.1 })).toEqual([])
+    expect((await engine.list()).map((memory) => memory.content)).toContain(
+      'File stores ignore vectors',
+    )
     expect(started).toBe(0)
   })
 

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { catalogKeys, tr, withLocale } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AlarmStore,
@@ -79,7 +79,7 @@ describe('tool schema localization from the tool_schema catalog (I1)', () => {
     restart_requested: false,
   }
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
 

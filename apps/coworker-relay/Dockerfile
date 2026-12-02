@@ -12,11 +12,12 @@ RUN ldflags="-s -w \
       -X github.com/VirtualBeingsResearch/CoWorker/apps/coworker-relay/internal/buildinfo.Date=${RELAY_BUILD_DATE}" \
     && CGO_ENABLED=0 go build -trimpath -ldflags="$ldflags" -o /out/coworker-relay ./cmd/coworker-relay
 
-FROM alpine:3.24
-# The floating `alpine:3.24` tag can lag the package index, shipping an older
-# (vulnerable) OpenSSL. Upgrade to the branch's current packages at build time so
-# the scan sees the fixed libcrypto3/libssl3 (e.g. CVE-2026-14456).
-RUN apk upgrade --no-cache \
+# Pin the runtime to the current Alpine 3.24 patch; packages still upgrade at
+# build time because the image can ship an older (vulnerable) OpenSSL than the
+# branch's package index, and the scan must see the fixed libcrypto3/libssl3
+# (e.g. CVE-2026-14456).
+FROM alpine:3.24.4
+RUN apk upgrade --no-cache --available \
     && apk add --no-cache ca-certificates \
     && addgroup -S relay \
     && adduser -S -G relay relay

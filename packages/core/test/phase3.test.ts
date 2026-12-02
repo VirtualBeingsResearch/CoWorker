@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import * as tls from 'node:tls'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   Brain,
   BrowserSessionStore,
@@ -211,7 +211,7 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
   })
 
   it('reconciles ADD, UPDATE, DELETE, and NONE facts during mem0 infer write and supports manage/query tools', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     let phase = 0
     const brain = new Brain('mock', 'm1')
     brain.registerProvider(
@@ -283,7 +283,10 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     const updatedCoffee = await memory.get(coffee.ids[0]!)
     expect(updatedCoffee?.content).toBe('User drinks espresso daily')
     expect(updatedCoffee?.tags).toContain('coffee')
-    expect(await memory.get(city.ids[0]!)).toBeNull()
+    // Reconciliation removes a contradicted memory with the default soft
+    // archive, so it stays recoverable but is no longer an active record.
+    expect(await memory.get(city.ids[0]!)).toMatchObject({ status: 'archived' })
+    expect((await memory.list()).map((record) => record.id)).not.toContain(city.ids[0])
 
     const tools = new ToolRegistry()
     for (const t of createMemoryTools(memory)) tools.register(t)

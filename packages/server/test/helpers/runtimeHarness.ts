@@ -17,8 +17,9 @@ import {
   MockLLMProvider,
   SystemPromptBuilder,
   ToolRegistry,
+  type UsageStatsStore,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
 import { StreamChannelAdapter, StreamHub } from '../../src/streamHub.js'
 
@@ -33,6 +34,8 @@ export interface HarnessOptions {
   openaiTimeoutMs?: number
   /** Extra environment for `loadConfig` (for example an alternate admin config file). */
   env?: Record<string, string>
+  /** Optional UsageStatsStore attached to the main runtime. */
+  usageStats?: UsageStatsStore
 }
 
 /**
@@ -46,7 +49,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     COWORKER_PROFILE: 'desktop',
     ...options.env,
   })
-  const store = new SqliteMemoryStore(':memory:')
+  const store = new InMemoryMemoryStore()
   const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
   await memory.init()
   const brain = new Brain('mock', 'm1')
@@ -63,6 +66,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     identityName: identity.name,
     idleSleepSeconds: 0,
     setupMode,
+    ...(options.usageStats ? { usageStats: options.usageStats } : {}),
   })
   const traffic = new ChannelTrafficStore()
   const channels = new ChannelRegistry(new ChannelAccessPolicy(options.access ?? {}), traffic)
@@ -99,6 +103,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     config,
     runtime,
     brain,
+    memory,
     identity,
     traffic,
     channels,

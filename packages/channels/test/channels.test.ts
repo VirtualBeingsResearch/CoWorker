@@ -28,6 +28,7 @@ import {
   WeComChannelManager,
   WeixinChannel,
   WeixinChannelManager,
+  type ChannelAdapter,
   type TelegramBotLike,
   type WeComWebSocketLike,
 } from '../src/index.js'
@@ -507,6 +508,196 @@ describe('@coworker/channels', () => {
     expect(coordinator.livePlaceholders()).toHaveLength(0)
 
     await registry.stopAll()
+  })
+
+  it('rewords a placeholder in place on a handoff and keeps unanswered placeholders across a restart', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-chan-progress-state-'))
+    try {
+      const tgSent: Array<{ chatId: number | string; text: string }> = []
+      const tgEdited: Array<{ chatId: number | string; messageId: number; text: string }> = []
+      let nextMsgId = 200
+      let tgInboundHandler:
+        | ((ctx: {
+            chat: { id: number; type?: string }
+            from?: { id: number }
+            message: { text: string }
+          }) => Promise<void> | void)
+        | null = null
+      const tgBot: TelegramBotLike = {
+        on(_filter, h) {
+          tgInboundHandler = h
+        },
+        api: {
+          async sendMessage(chatId, text) {
+            tgSent.push({ chatId, text })
+            nextMsgId += 1
+            return { message_id: nextMsgId }
+          },
+          async editMessageText(chatId, messageId, text) {
+            tgEdited.push({ chatId, messageId, text })
+            return true
+          },
+          async deleteMessage() {
+            return true
+          },
+        },
+        start() {},
+        stop() {},
+      }
+      let fakeNowMs = 5_000_000
+      const notices: Array<{ channel: string; participant_id: string; content: string }> = []
+      const statePath = path.join(tmp, 'data', 'channel_progress.json')
+      const notice = (evt: { channel: string; participant_id: string; content: string }) => {
+        notices.push({
+          channel: evt.channel,
+          participant_id: evt.participant_id,
+          content: evt.content,
+        })
+      }
+      const config = { enabled: true, replyReminderSeconds: 60, timeoutSeconds: 600 }
+      const pendingOnDisk = () =>
+        (JSON.parse(readFileSync(statePath, 'utf8')) as { pending: unknown[] }).pending
+      const tgManager = () =>
+        new TelegramChannelManager({
+          bots: {
+            default: {
+              enabled: true,
+              bot_token: 'tg-tok',
+              api_base_url: 'https://tg-proxy.local',
+              poll_timeout_seconds: 45,
+              display_name: 'ProxyBot',
+            },
+          },
+          createBot: () => tgBot,
+        })
+
+      const registry = new ChannelRegistry()
+      const coordinator = new ChannelProgressCoordinator({
+        registry,
+        config,
+        clock: () => fakeNowMs,
+        statePath,
+        onNotice: notice,
+      })
+      registry.setProgressCoordinator(coordinator)
+      registry.register(tgManager())
+      await registry.startAll(async () => {})
+      const participant = 'tg:default:9'
+      // Through the channel's own inbound path, which also makes the participant known.
+      const open = (text: string) =>
+        tgInboundHandler!({
+          chat: { id: 9, type: 'private' },
+          from: { id: 9 },
+          message: { text },
+        })
+      const thinking = tr('channel.progress.thinking')
+
+      await open('question')
+      await coordinator.flush(participant)
+      expect(tgSent.at(-1)?.text).toBe(thinking)
+
+      // The handoff rewords the open placeholder: no second message, still open.
+      const handlerText = 'handed to the bubble; the bubble is thinking…'
+      expect(await coordinator.setHandler(participant, handlerText)).toBe(true)
+      expect(tgEdited.at(-1)).toMatchObject({ chatId: '9', messageId: 201, text: handlerText })
+      expect(tgSent).toHaveLength(1)
+      expect(coordinator.livePlaceholders()).toHaveLength(1)
+
+      // A follow-up from the same participant opens on the handoff text too.
+      await open('follow-up')
+      await coordinator.flush(participant)
+      expect(tgSent.at(-1)?.text).toBe(handlerText)
+
+      // The reply overwrites the placeholder; nothing stays pending.
+      await registry.dispatch({ participant_id: participant, message: 'the answer' })
+      expect(tgEdited.at(-1)?.text).toBe('the answer')
+      expect(pendingOnDisk()).toEqual([])
+
+      // A crash leaves the file as last written when the placeholder opened:
+      // the record and the Telegram message that can still be overwritten.
+      await open('unanswered question')
+      await coordinator.flush(participant)
+      expect(pendingOnDisk()).toEqual([
+        expect.objectContaining({
+          participant_id: participant,
+          transport: expect.objectContaining({ telegram_message_id: 203 }),
+        }),
+      ])
+      const afterCrash = readFileSync(statePath, 'utf8')
+
+      // A graceful shutdown closes the placeholder on its channel and drops
+      // the transport, but keeps the record nobody answered.
+      await registry.stopAll()
+      expect(tgEdited.at(-1)?.text).toBe(tr('channel.progress.expired'))
+      expect(pendingOnDisk()).toEqual([
+        expect.objectContaining({ participant_id: participant, transport: null }),
+      ])
+      // Exercise the harder case: the process crashed instead.
+      writeFileSync(statePath, afterCrash, 'utf8')
+
+      // ...so the next process reminds at once, with the real waiting time, and
+      // can still put its reply into the Telegram message.
+      fakeNowMs += 7_000_000
+      const lateEdits: Array<{ messageId: number; text: string }> = []
+      const lateSends: string[] = []
+      const lateChannel: ChannelAdapter = {
+        name: 'telegram-after-restart',
+        participantPrefix: 'tg:',
+        async start() {},
+        async stop() {},
+        async send(message) {
+          lateSends.push(message.content)
+        },
+        status: () => ({ name: 'telegram-after-restart', running: true }),
+        capabilitiesFor: () => ({
+          conversation_id: true,
+          attachments: true,
+          extra: false,
+          progress: true,
+        }),
+        async openProgress() {
+          return null
+        },
+        async overwriteProgress(transport, message) {
+          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text: message.content })
+          return { ok: true }
+        },
+        async closeProgress(transport, text) {
+          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text })
+        },
+        async updateProgress(transport, text) {
+          lateEdits.push({ messageId: transport.telegram_message_id ?? 0, text })
+        },
+      }
+      const restarted = new ChannelRegistry()
+      const coordinatorAfterRestart = new ChannelProgressCoordinator({
+        registry: restarted,
+        config,
+        clock: () => fakeNowMs,
+        statePath,
+        onNotice: notice,
+      })
+      restarted.setProgressCoordinator(coordinatorAfterRestart)
+      restarted.register(lateChannel)
+      coordinatorAfterRestart.start()
+      await coordinatorAfterRestart.flush()
+      expect(notices).toEqual([
+        {
+          channel: 'progress_reminder',
+          participant_id: participant,
+          content: tr('loop.reply_reminder_restart', { participant, seconds: 7000 }),
+        },
+      ])
+      expect(coordinatorAfterRestart.livePlaceholders()).toHaveLength(1)
+      await restarted.dispatch({ participant_id: participant, message: 'late answer' })
+      expect(lateEdits).toEqual([{ messageId: 203, text: 'late answer' }])
+      expect(lateSends).toEqual([])
+      expect(pendingOnDisk()).toEqual([])
+      coordinatorAfterRestart.stop()
+      await restarted.stopAll()
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   it('supports WeCom progress stream, Weixin reconfigure limits, and OpenAI tool_result_fold_chars', async () => {

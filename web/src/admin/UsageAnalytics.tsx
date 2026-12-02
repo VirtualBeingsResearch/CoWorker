@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -27,6 +27,7 @@ import type {
   UsageModelStats,
   UsageProviderModelStats,
   UsageStats,
+  UsageSubjectReport,
   UsageWindowStats,
 } from '../api/types';
 import { t, useAdminI18n } from '../i18n/admin';
@@ -59,6 +60,15 @@ type AdminUsageAnalyticsProps = {
   onLoadRange: (startDate: string, endDate: string) => Promise<UsageStats>;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
+  /** Subject switcher rendered above the analytics (main line, sprites, all). */
+  subjectBar?: ReactNode;
+  /** Display label of the active subject for the toolbar context. */
+  subjectLabel?: string;
+  /** Per-subject summaries shown alongside the combined report. */
+  subjects?: UsageSubjectReport[];
+  /** Id of the subject highlighted in the breakdown ('all', 'main', or a sprite id). */
+  activeSubjectId?: string;
+  onSwitchSubject?: (subjectId: string) => void;
 };
 
 type AttentionItem = {
@@ -522,6 +532,11 @@ export function AdminUsageAnalytics({
   onLoadRange,
   onOpenLogs,
   pricingHref,
+  subjectBar,
+  subjectLabel,
+  subjects,
+  activeSubjectId,
+  onSwitchSubject,
 }: AdminUsageAnalyticsProps) {
   const { language } = useAdminI18n();
   const [windowKey, setWindowKey] = useState<AnalyticsWindowKey>('last_7_days');
@@ -538,6 +553,14 @@ export function AdminUsageAnalytics({
   const [customStats, setCustomStats] = useState<UsageStats | null>(null);
   const [selectedIntradayStart, setSelectedIntradayStart] = useState('');
   const [trendMetric, setTrendMetric] = useState<UsageTrendMetric>('tokens');
+  // Switching subject invalidates any previously loaded custom date range.
+  useEffect(() => {
+    setCustomStats(null);
+    setRangeError('');
+    setSelectedIntradayStart('');
+    if (windowKey === 'custom') setWindowKey('last_7_days');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubjectId]);
   const selectedRange = customStats?.selected_range;
   const baseWindowStats = windowKey === 'custom'
     ? selectedRange?.stats
@@ -624,6 +647,25 @@ export function AdminUsageAnalytics({
       - finite(left.explicit_attempts) - finite(left.automatic_loads)
     )), [windowStats]);
   const modelEntries = expandedModels ? allModelEntries : allModelEntries.slice(0, DETAIL_LIMIT);
+  const activeSubjects = useMemo(() => {
+    const raw = (windowKey === 'custom' ? customStats?.subjects : stats?.subjects) ?? subjects ?? [];
+    if (raw.length <= 1) return [];
+    return raw.map(item => {
+      const baseWin = windowKey === 'custom' ? item.selected_range : item[windowKey];
+      const metrics = scopeKey === 'all' ? baseWin : baseWin?.by_scope?.[scopeKey];
+      return { item, metrics: metrics || {} };
+    }).filter(({ metrics }) => (
+      finite(metrics.total_tokens) > 0
+      || finite(metrics.llm_calls) > 0
+      || finite(metrics.tool_calls) > 0
+      || finite(metrics.bubble_runs) > 0
+      || finite(metrics.memory_compressions) > 0
+    )).sort((left, right) => (
+      finite(right.metrics.total_tokens) - finite(left.metrics.total_tokens)
+      || finite(right.metrics.llm_calls) - finite(left.metrics.llm_calls)
+      || (left.item.kind === 'main' ? -1 : right.item.kind === 'main' ? 1 : left.item.name.localeCompare(right.item.name))
+    ));
+  }, [windowKey, customStats?.subjects, stats?.subjects, subjects, scopeKey]);
   const toolEntries = expandedTools ? allToolEntries : allToolEntries.slice(0, DETAIL_LIMIT);
   const skillEntries = expandedSkills ? allSkillEntries : allSkillEntries.slice(0, DETAIL_LIMIT);
 
@@ -763,6 +805,7 @@ export function AdminUsageAnalytics({
     : allBubbleScopes.filter(([name]) => name === scopeKey);
 
   return <div className="page-stack usage-analytics-page">
+    {subjectBar}
     <section className="admin-panel usage-analytics-hero">
       <header>
         <div>
@@ -799,6 +842,7 @@ export function AdminUsageAnalytics({
         </div>
         <div className="usage-window-context">
           {windowKey === 'custom' && rangeLabel && <span>{t('所选范围')} <b>{rangeLabel}</b></span>}
+          {subjectLabel && <span>{t('统计对象')} <b>{subjectLabel}</b></span>}
           <span>{t('职责')} <b>{scopeLabel}</b></span>
           <span title={comparisonDetail}>{t('较上一周期')} <b>{comparison.label}</b></span>
           <span>{t('缓存 Token 占比')} <b>{formatCacheRate(windowStats.cache_rate)}</b></span>
@@ -950,6 +994,35 @@ export function AdminUsageAnalytics({
         </article>)}</div>}
       </div>
     </section>
+
+    {activeSubjects.length > 0 && <section className="admin-panel usage-subjects-panel">
+      <header><div><h2>{t('主体分布')}</h2><p>{t('主线与精灵的分账户统计，点击切换到对应视角')}</p></div><b>{activeSubjects.length}</b></header>
+      <div className="usage-subject-cards">{activeSubjects.map(({ item, metrics: win }) => {
+        const share = totalTokens > 0 ? finite(win.total_tokens) / totalTokens : 0;
+        const active = activeSubjectId === (item.kind === 'main' ? 'main' : item.sprite_id || item.id);
+        return <button
+          type="button"
+          className={active ? 'active' : ''}
+          aria-pressed={active}
+          onClick={() => onSwitchSubject?.(item.kind === 'main' ? 'main' : item.sprite_id || item.id)}
+          key={item.id}
+        >
+          {item.kind === 'main' ? <Activity size={14} /> : <Bot size={14} />}
+          <span className="usage-subject-title">
+            <span>{item.name}</span>
+            {item.status !== 'active' && <em className="usage-subject-status">{t(item.status === 'archived' ? '已归档' : '休眠')}</em>}
+          </span>
+          <strong>{formatTokenUnits(win.total_tokens)}</strong>
+          <small>{t('{{cost}} 本地估算 · {{calls}} 次调用 · {{tools}} 次工具 · {{bubbles}} 次自主执行', {
+            cost: formatCostSummary(win.estimated_costs, language),
+            calls: formatCount(win.llm_calls),
+            tools: formatCount(win.tool_calls),
+            bubbles: formatCount(win.bubble_runs),
+          })}</small>
+          <div className="usage-source-track" aria-hidden="true"><span style={{ '--w': clampPercent(share * 100) } as CSSProperties} /></div>
+        </button>;
+      })}</div>
+    </section>}
 
     <div className={`usage-resource-dashboard${intraday.length > 0 ? ' intraday' : ''}`}>
       {intraday.length > 0 && selectedIntraday ? <IntradayTrend

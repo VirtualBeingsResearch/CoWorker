@@ -14,13 +14,15 @@ The following paths are relative to Coworker's working directory unless configur
 |---|---|
 | `.env`, `providers.json` | External configuration such as provider endpoints, models, and API keys |
 | `data/admin_config.json` | Administrator token and settings saved through the administration page, which may include API keys and a custom system prompt template |
-| `data/` | Identity, memory stores, tasks, inboxes and outboxes, attachments, screenshots, runtime state, and logs |
+| `data/` | Identity, memory stores (`data/memory/long_term/` and temporal relation entity cards under `data/memory/entities/`), tasks, inboxes and outboxes, attachments, screenshots, runtime state, Bubble snapshots/isolated workspaces (`data/logs/bubbles/`), per-Sprite runtime directories (`data/sprites/`), and logs |
 | `.coworker/` | Skills, memory palaces, subconscious modes, and user changes to them |
 | Desktop application data directory | Desktop settings, credentials, bridge state, and logs; the operating system determines the exact location |
 | `relay` fields in Coworker administration configuration | Self-hosted Relay URL, instance ID, instance private key, and pinned Relay public key |
 | Relay's separate data volume | Instance public keys, authentication epochs, pairing state, source-IP bans/failures, audit events, and aggregate traffic statistics |
 
 These files may contain conversations, prompts, tool arguments and results, webpage content, file content, and personal information. `.env`, `providers.json`, and the administration configuration are ordinary local files; Coworker core does not encrypt them for you, and their protection comes from operating-system permissions, disk encryption, and a least-privileged account. Configuration export bundles include runtime data and secrets and are credential-equivalent files.
+
+The long-term memory **temporal entity-relation graph** is local data as well. The `file` backend writes it as Obsidian Markdown entity cards under `data/memory/entities/<owner>/`, complete with `[[...]]` bidirectional links and a relative path to the source memory file; the Chroma backend writes it to the `graph_edges` collection in the same database, with metadata carrying entity ids, validity intervals, and `source_memory_id`. Relation content may likewise include personal names, project names, and business facts, and it enters model context during recall just like memory bodies. A Sprite view of the `file` backend can read only its own `entities/sprite_<id>/` and `entities/shared/`, and Chroma graph queries are filtered by owner.
 
 The default configuration does not automatically synchronize the entire `data/` or `.coworker/`
 directory to a project-operated server, and explicitly disables anonymous telemetry from mem0 and

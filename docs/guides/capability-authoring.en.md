@@ -75,8 +75,9 @@ Start from the closest existing `.coworker/subconscious/*/MODE.md`. Define at le
 - `protected: true` only for a core safety or integrity mode.
 
 When a background Bubble finishes, its `bubble_done` result is delivered back to the main line
-as part of the merge message. Use `bubble_send(target="main", ...)` for mid-run delivery, or
-write to an allowed persistent store for durable retention.
+as part of the merge message. For mid-run delivery the Bubble reports with
+`communicate(participant_id="main", ...)` and the main line instructs it with
+`communicate(participant_id="bubble:<id>", ...)`; write to an allowed persistent store for durable retention.
 
 ## Localization
 

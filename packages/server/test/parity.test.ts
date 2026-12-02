@@ -24,10 +24,8 @@ import {
   loadConfig,
   MarkdownAssetLoader,
   MockLLMProvider,
-  OpenAICompatProvider,
   parseToolArguments,
   PersonStore,
-  sanitizeMessagesForOpenAI,
   ShortTermMemory,
   splitProviderModel,
   SystemPromptBuilder,
@@ -36,7 +34,7 @@ import {
   tr,
   UsageStatsStore,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../src/app.js'
 import { StreamHub } from '../src/streamHub.js'
 
@@ -54,7 +52,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
     }
   })
 
-  it('P0 #6: Brain strips internal fields, preserves reasoning_content & cached/reasoning tokens, flags __parse_error__, and splits multi-slash fallbacks', async () => {
+  it('P0 #6: Brain parses malformed tool JSON with __parse_error__ and splits multi-slash fallbacks', async () => {
     expect(splitProviderModel('openrouter/anthropic/claude-3.5-sonnet')).toEqual({
       provider: 'openrouter',
       model: 'anthropic/claude-3.5-sonnet',
@@ -63,95 +61,10 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
       __parse_error__: expect.any(String),
       __raw_arguments__: '{broken json',
     })
-
-    const sanitized = sanitizeMessagesForOpenAI(
-      [
-        {
-          role: 'user',
-          content: 'hi',
-          timestamp: '2026-11-25T10:00:00Z',
-          source: 'telegram',
-          recalled_memory_ids: ['m1'],
-        },
-        {
-          role: 'assistant',
-          content: '',
-          reasoning_content: 'deep thought',
-          usage: { input_tokens: 10 },
-          stop_reason: 'tool_use',
-          duration_ms: 120,
-          tool_calls: [
-            { id: 'tc1', type: 'function', function: { name: 'breathe', arguments: '{}' } },
-          ],
-        },
-      ],
-      'SYS',
-    )
-    expect(sanitized[0]).toEqual({ role: 'system', content: 'SYS' })
-    expect(sanitized[1]).toEqual({ role: 'user', content: 'hi' })
-    expect(sanitized[2]).toEqual({
-      role: 'assistant',
-      content: '',
-      reasoning_content: 'deep thought',
-      tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'breathe', arguments: '{}' } }],
-    })
-
-    let sentBody: Record<string, unknown> = {}
-    const provider = new OpenAICompatProvider({
-      name: 'deepseek',
-      apiKey: 'sk-test',
-      baseUrl: 'https://api.example.test/v1',
-      defaultModel: 'deepseek-reasoner',
-      fetchImpl: async (_url, init) => {
-        sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-        return new Response(
-          JSON.stringify({
-            model: 'deepseek-reasoner',
-            choices: [
-              {
-                finish_reason: 'tool_calls',
-                message: {
-                  content: '',
-                  reasoning_content: 'chain of thought',
-                  tool_calls: [{ id: 'c1', function: { name: 'foo', arguments: '{bad' } }],
-                },
-              },
-            ],
-            usage: {
-              prompt_tokens: 100,
-              completion_tokens: 50,
-              prompt_tokens_details: { cached_tokens: 60 },
-              completion_tokens_details: { reasoning_tokens: 30 },
-            },
-          }),
-          { status: 200 },
-        )
-      },
-    })
-
-    const res = await provider.complete({
-      messages: [
-        { role: 'user', content: 'hello', source: 'rest', timestamp: '2026-11-25T00:00:00Z' },
-      ],
-      thinkingEffort: 'high',
-    })
-    expect(sentBody['reasoning_effort']).toBe('high')
-    expect((sentBody['messages'] as Array<Record<string, unknown>>)[0]).toEqual({
-      role: 'user',
-      content: 'hello',
-    })
-    expect(res.reasoningContent).toBe('chain of thought')
-    expect(res.usage).toEqual({
-      input_tokens: 100,
-      output_tokens: 50,
-      cached_tokens: 60,
-      reasoning_tokens: 30,
-    })
-    expect(res.toolCalls[0]?.arguments).toHaveProperty('__parse_error__')
   })
 
   it('P0 #1 + #2 + #4: Continuous AgentLoop handles /v1/chat/completions via communicate (multi-chunk SSE, 409 busy, client tool) without leaking monologue', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -385,7 +298,7 @@ describe('Python-TS Full Core Loop Parity (P0 + P1 + P2)', () => {
 
     // Setup full runtime with Identity, SystemPromptBuilder, UsageStatsStore, AlarmStore, TaskStore, PersonStore
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: tmp })
-    const memStore = new SqliteMemoryStore(':memory:')
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
 

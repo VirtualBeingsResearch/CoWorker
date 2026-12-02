@@ -187,6 +187,107 @@ describe('admin response shapes and status codes', () => {
       // A second call now reports the conflict instead of a silent success.
       expect((await post(`/api/admin/bubbles/${running.id}/cancel`)).status).toBe(409)
     })
+
+    it('ranks waiting bubbles with running ones and cancels them like active bubbles', async () => {
+      const { app, post, bubbles, running } = await withBubbles()
+      const waiting = bubbles.store.create({
+        goal: 'waiting for input',
+        forkedContext: [],
+        maxCycles: 2,
+      })
+      if (typeof waiting === 'string') throw new Error(waiting)
+      waiting.status = 'waiting'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const ids = body.bubbles.map((bubble) => String(bubble['id']))
+      expect(ids.slice(0, 2)).toEqual(expect.arrayContaining([running.id, waiting.id]))
+      expect(body.bubbles.find((bubble) => bubble['id'] === waiting.id)?.['status']).toBe('waiting')
+
+      const cancelled = await post(`/api/admin/bubbles/${waiting.id}/cancel`)
+      expect(cancelled.status).toBe(200)
+      expect(((await cancelled.json()) as { status: string }).status).toBe('cancelled')
+    })
+
+    it('exposes per-bubble token usage and live activity on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.token_usage = {
+        input_tokens: 12,
+        output_tokens: 6,
+        cached_tokens: 4,
+        reasoning_tokens: 2,
+      }
+      running.activity = 'thinking'
+      running.last_activity = 'tool:read_file'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item['token_usage']).toEqual({
+        input_tokens: 12,
+        output_tokens: 6,
+        cached_tokens: 4,
+        reasoning_tokens: 2,
+      })
+      expect(item['activity']).toBe('thinking')
+      expect(item['last_activity']).toBe('tool:read_file')
+      expect(item['fresh_start']).toBe(false)
+    })
+
+    it('exposes context assembly and structured artifacts on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.context_mode = 'participant'
+      running.context_files = ['notes.md']
+      running.output_schema = { type: 'object' }
+      running.artifacts = [
+        { path: 'reports/final.md', kind: 'report', description: 'final report' },
+      ]
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item['context_mode']).toBe('participant')
+      expect(item['context_files']).toEqual(['notes.md'])
+      expect(item['output_schema']).toEqual({ type: 'object' })
+      expect(item['artifacts']).toEqual([
+        { path: 'reports/final.md', kind: 'report', description: 'final report' },
+      ])
+    })
+    it('exposes bubble tree and isolated workspace fields on the bubbles API', async () => {
+      const { app, running } = await withBubbles()
+      running.parent_id = 'bbl_parent'
+      running.root_id = 'bbl_root'
+      running.depth = 2
+      running.workspace_mode = 'worktree'
+      running.workspace_path = '/tmp/bubbles/bbl_work'
+      running.workspace_branch = 'bubble/bbl_work'
+      running.workspace_diff_stat = ' M notes.md'
+
+      const res = await app.request('/api/admin/bubbles', { headers: ADMIN })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        bubbles: Array<Record<string, unknown>>
+      }
+      const item = body.bubbles.find((bubble) => bubble['id'] === running.id)!
+      expect(item).toMatchObject({
+        parent_id: 'bbl_parent',
+        root_id: 'bbl_root',
+        depth: 2,
+        workspace_mode: 'worktree',
+        workspace_path: '/tmp/bubbles/bbl_work',
+        workspace_branch: 'bubble/bbl_work',
+        workspace_diff_stat: ' M notes.md',
+      })
+    })
   })
 
   describe('relay and tunnel', () => {

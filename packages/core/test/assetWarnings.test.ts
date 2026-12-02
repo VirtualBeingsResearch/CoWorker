@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -187,7 +187,7 @@ describe('Markdown asset load warnings', () => {
 describe('skill warnings in the main loop', () => {
   async function runtimeWithSkills(skillsDir: string) {
     const memory = new MemoryEngine({
-      store: new SqliteMemoryStore(':memory:'),
+      store: new InMemoryMemoryStore(),
       embedder: new NoopEmbedder(),
     })
     await memory.init()

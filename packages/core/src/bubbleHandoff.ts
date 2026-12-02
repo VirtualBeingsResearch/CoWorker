@@ -1,6 +1,11 @@
 import { tr } from '@coworker/i18n'
 import type { Bubble } from './bubble.js'
 import { getLogger } from './logger.js'
+import {
+  bubbleParticipantId,
+  parseBubbleParticipantId,
+  parseInternalAddress,
+} from './spriteMessaging.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import type { Tool } from './tools/registry.js'
 
@@ -40,6 +45,14 @@ export function formatHandoffEndMessage(bubbleId: string): string {
   return tr('handoff.end', { id: bubbleId })
 }
 
+/**
+ * The placeholder text while a bubble handles the conversation. The user is
+ * already looking at "thinking"; this says who is thinking, in the same message.
+ */
+export function formatHandoffProgressMessage(bubbleId: string, resumed = false): string {
+  return tr(resumed ? 'handoff.progress_resumed' : 'handoff.progress_thinking', { id: bubbleId })
+}
+
 export function bubbleHandoffMessageExtra(
   bubbleId: string,
   phase: 'start' | 'end',
@@ -67,6 +80,12 @@ export function bubbleReplyMessageExtra(bubbleId: string): Record<string, unknow
 export interface HandoffCommunicateAdapter {
   send(request: CommunicateDispatchRequest): Promise<string>
   supportsMessageExtra?(participantId: string, extra?: Record<string, unknown>): boolean
+  /**
+   * Names who handles the participant on a live "thinking" placeholder,
+   * rewording it in place, or returns to the ordinary placeholder with `null`.
+   * Resolves to `true` when a live placeholder was reworded.
+   */
+  setProgressHandler?(participantId: string, text: string | null): Promise<boolean>
 }
 
 /**
@@ -109,6 +128,19 @@ export class BubbleHandoffNotifier {
 
   async announceStarted(bubble: Bubble, resumed = false): Promise<boolean> {
     if (bubble.handoff_notice_active) return true
+    if (bubble.handoff_transparency && bubble.participant_id && this.adapter) {
+      // While the user is looking at a "thinking" placeholder, the takeover is
+      // said in that same message: nothing extra is sent, and the placeholder
+      // stays open until the bubble's reply overwrites it.
+      const reworded = await this.setProgressHandler(
+        bubble.participant_id,
+        formatHandoffProgressMessage(bubble.id, resumed),
+      )
+      if (reworded) {
+        bubble.handoff_notice_active = true
+        return true
+      }
+    }
     const announced = await this.announce(
       bubble,
       formatHandoffStartMessage(bubble.id, resumed),
@@ -120,6 +152,8 @@ export class BubbleHandoffNotifier {
   }
 
   async announceFinished(bubble: Bubble): Promise<boolean> {
+    // Whoever handles the conversation next gets the ordinary placeholder again.
+    if (bubble.participant_id) await this.setProgressHandler(bubble.participant_id, null)
     if (!bubble.handoff_notice_active) return false
     const announced = await this.announce(
       bubble,
@@ -129,6 +163,16 @@ export class BubbleHandoffNotifier {
     )
     if (announced) bubble.handoff_notice_active = false
     return announced
+  }
+
+  private async setProgressHandler(participantId: string, text: string | null): Promise<boolean> {
+    if (!this.adapter?.setProgressHandler) return false
+    try {
+      return await this.adapter.setProgressHandler(participantId, text)
+    } catch (err) {
+      log.warn(`placeholder reword failed participant=${participantId}:`, err)
+      return false
+    }
   }
 
   private async announce(
@@ -148,6 +192,7 @@ export class BubbleHandoffNotifier {
         conversation_id: bubble.conversation_id || null,
         message,
         ...(supportsExtra ? { extra } : {}),
+        actor: bubbleParticipantId(bubble.id),
       })
       return true
     } catch (err) {
@@ -157,53 +202,108 @@ export class BubbleHandoffNotifier {
   }
 }
 
+/** Internal destinations a bubble may reach through `communicate`. */
+export interface BubbleCommunicateRouting {
+  /** Address of the runtime that owns the bubble: `main`, `sprite:<id>`, or `bubble:<parent>`. */
+  ownerAddress: string
+  /** Delivers a report to the owning runtime; returns the tool text. */
+  sendToOwner: (message: string, conversationId: string | null) => string
+  /** Delivers an instruction to one of the bubble's descendants; returns the tool text. */
+  sendToDescendant: (bubbleId: string, message: string) => string
+  /** Whether `bubbleId` names a bubble of this bubble's own subtree. */
+  isOwnDescendant: (bubbleId: string) => boolean
+}
+
 /**
- * Bubble-scoped `communicate` replacement enforcing fixed `participant_id` / `conversation_id`
- * binding and transparent handoff lifecycle announcements.
+ * Bubble-scoped `communicate`. The tool keeps the inherited definition byte
+ * for byte, so a forked bubble still reuses the parent's prompt prefix cache;
+ * only the execution is scoped. A bubble may report to the runtime that owns
+ * it, instruct its own descendants, and, when it is bound to a participant,
+ * reply to that participant and to nobody else. The bound reply keeps the
+ * handoff transparency announcements and the reply provenance.
  */
 export function createBubbleCommunicateTool(
-  adapter: HandoffCommunicateAdapter,
+  base: Tool,
   bubble: Bubble,
+  routing: BubbleCommunicateRouting,
+  adapter: HandoffCommunicateAdapter | null,
   notifier: BubbleHandoffNotifier,
 ): Tool {
+  const allowedTargets = (): string =>
+    tr('tool_result.communicate.bubble_allowed', {
+      owner: routing.ownerAddress,
+      participant: bubble.participant_id
+        ? tr('tool_result.communicate.bubble_allowed_participant', {
+            participant: bubble.participant_id,
+          })
+        : '',
+    })
+
   return {
-    definition: {
-      name: 'communicate',
-      description:
-        '向指定通信对象发送消息。participant_id 表示对象；conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。',
-      parameters: {
-        type: 'object',
-        properties: {
-          participant_id: { type: 'string', description: '接收方的 ID' },
-          message: { type: 'string', description: '要发送的消息内容' },
-          conversation_id: { type: 'string', description: '同一 participant_id 下的会话 ID。' },
-          attachments: { type: 'array', description: '可选附件' },
-          extra: { type: 'object', description: '低频信道扩展' },
-        },
-        required: ['participant_id'],
-      },
+    get definition(): Tool['definition'] {
+      return base.definition
+    },
+    prepareBatch(calls) {
+      base.prepareBatch?.(calls)
     },
     async execute(args) {
-      const participantId = args['participant_id']
-      const conversationId = args['conversation_id']
+      const participantId =
+        typeof args['participant_id'] === 'string' ? args['participant_id'].trim() : ''
+      const message = typeof args['message'] === 'string' ? args['message'] : ''
+      const conversationId =
+        typeof args['conversation_id'] === 'string' && args['conversation_id'].trim()
+          ? args['conversation_id'].trim()
+          : null
+      if (!participantId) throw new Error(tr('tool_result.communicate.participant_required'))
+
+      // A nested bubble reports to its parent while the parent is active.
+      const parentAddress = bubble.parent_id ? bubbleParticipantId(bubble.parent_id) : null
+      if (participantId === routing.ownerAddress || participantId === parentAddress) {
+        return routing.sendToOwner(message, conversationId)
+      }
+      const descendantId = parseBubbleParticipantId(participantId)
+      if (descendantId) {
+        if (!routing.isOwnDescendant(descendantId)) {
+          throw new Error(
+            tr('tool_result.communicate.bubble_not_descendant', {
+              participant: participantId,
+              allowed: allowedTargets(),
+            }),
+          )
+        }
+        return routing.sendToDescendant(descendantId, message)
+      }
+      if (parseInternalAddress(participantId)) {
+        throw new Error(
+          tr('tool_result.communicate.internal_forbidden', {
+            participant: participantId,
+            allowed: allowedTargets(),
+          }),
+        )
+      }
+      if (!bubble.participant_id || participantId !== bubble.participant_id) {
+        throw new Error(
+          tr('tool_result.communicate.bubble_external_forbidden', {
+            participant: participantId,
+            allowed: allowedTargets(),
+          }),
+        )
+      }
+      if (!adapter) {
+        throw new Error(
+          tr('tool_result.communicate.no_adapter', { participant: bubble.participant_id }),
+        )
+      }
+
       const extra = args['extra']
       const attachments = Array.isArray(args['attachments'])
         ? (args['attachments'] as Array<Record<string, unknown>>)
         : undefined
       const issues: string[] = []
       if (
-        typeof participantId !== 'string' ||
-        (participantId.trim() && participantId.trim() !== bubble.participant_id)
-      ) {
-        issues.push(tr('tool_result.communicate.bound_participant'))
-      }
-      if (
-        conversationId !== undefined &&
         conversationId !== null &&
-        (typeof conversationId !== 'string' ||
-          (bubble.conversation_id &&
-            conversationId.trim() &&
-            conversationId.trim() !== bubble.conversation_id))
+        bubble.conversation_id &&
+        conversationId !== bubble.conversation_id
       ) {
         issues.push(tr('tool_result.communicate.bound_conversation'))
       }
@@ -214,28 +314,24 @@ export function createBubbleCommunicateTool(
         issues.push(tr('tool_result.communicate.extra_object'))
       }
       if (issues.length > 0) {
-        const conversation = bubble.conversation_id
-          ? tr('tool_result.communicate.bound_target_conversation', {
-              conversation: bubble.conversation_id,
-            })
-          : ''
         throw new Error(
           tr('tool_result.communicate.bound_invalid', {
             issues: issues.map((i) => `- ${i}`).join('\n'),
             participant: bubble.participant_id,
-            conversation,
+            conversation: bubble.conversation_id
+              ? tr('tool_result.communicate.bound_target_conversation', {
+                  conversation: bubble.conversation_id,
+                })
+              : '',
           }),
         )
       }
 
-      const requestedConversation =
-        typeof conversationId === 'string' && conversationId.trim() ? conversationId.trim() : null
-      let outgoingMessage = typeof args['message'] === 'string' ? args['message'] : ''
+      let outgoingMessage = message
       const outgoingExtra: Record<string, unknown> =
         extra && typeof extra === 'object' && !Array.isArray(extra)
           ? { ...(extra as Record<string, unknown>) }
           : {}
-
       if (bubble.handoff_transparency) {
         const prefix = bubbleReplyFallbackPrefix(bubble.participant_id)
         if (prefix) {
@@ -254,11 +350,100 @@ export function createBubbleCommunicateTool(
 
       return adapter.send({
         participant_id: bubble.participant_id,
-        conversation_id: bubble.conversation_id || requestedConversation || null,
+        conversation_id: bubble.conversation_id || conversationId,
         message: outgoingMessage,
         attachments,
         ...(Object.keys(outgoingExtra).length > 0 ? { extra: outgoingExtra } : {}),
+        actor: bubbleParticipantId(bubble.id),
       })
+    },
+  }
+}
+
+/** Fixed client-tool target a bubble is bound to. */
+export interface BubbleClientToolBinding {
+  participant_id: string
+  conversation_id: string
+}
+
+/**
+ * Bubble-scoped `call_client_tool`. The tool itself stays the inherited one so
+ * its schema and batching are unchanged; only its target is pinned: a bubble
+ * bound to a participant may dispatch client functions for that
+ * participant/conversation and for nothing else.
+ */
+export function createBubbleClientTool(base: Tool, bubble: Bubble): Tool {
+  const binding: BubbleClientToolBinding = {
+    participant_id: bubble.participant_id,
+    conversation_id: bubble.conversation_id,
+  }
+
+  const bindingIssues = (args: Record<string, unknown>): string[] => {
+    const issues: string[] = []
+    const participantId = args['participant_id']
+    if (typeof participantId !== 'string' || participantId.trim() !== binding.participant_id) {
+      issues.push(
+        tr('tool_result.client_tool.bound_participant', { participant: binding.participant_id }),
+      )
+    }
+    const conversationId = args['conversation_id']
+    if (
+      binding.conversation_id &&
+      conversationId !== undefined &&
+      conversationId !== null &&
+      (typeof conversationId !== 'string' ||
+        (conversationId.trim() && conversationId.trim() !== binding.conversation_id))
+    ) {
+      issues.push(
+        tr('tool_result.client_tool.bound_conversation', {
+          conversation: binding.conversation_id,
+        }),
+      )
+    }
+    return issues
+  }
+
+  return {
+    get definition(): Tool['definition'] {
+      return base.definition
+    },
+    /**
+     * Only announce the calls this wrapper will dispatch: an announced call
+     * that is refused here would leave the client's HTTP turn waiting.
+     */
+    prepareBatch(calls) {
+      base.prepareBatch?.(
+        calls.filter(
+          (call) =>
+            call.name !== 'call_client_tool' || bindingIssues(call.arguments ?? {}).length === 0,
+        ),
+      )
+    },
+    async execute(args, ctx) {
+      const issues = bindingIssues(args)
+      if (issues.length > 0) {
+        const conversation = binding.conversation_id
+          ? tr('tool_result.client_tool.bound_target_conversation', {
+              conversation: binding.conversation_id,
+            })
+          : ''
+        throw new Error(
+          tr('tool_result.client_tool.bound_invalid', {
+            issues: issues.map((issue) => `- ${issue}`).join('\n'),
+            participant: binding.participant_id,
+            conversation,
+          }),
+        )
+      }
+      const dispatched: Record<string, unknown> = { ...args }
+      const requestedConversation =
+        typeof args['conversation_id'] === 'string' ? args['conversation_id'].trim() : ''
+      // A bubble bound to a conversation always dispatches on that one, so the
+      // inherited tool never has to guess between in-flight windows.
+      if (binding.conversation_id && !requestedConversation) {
+        dispatched['conversation_id'] = binding.conversation_id
+      }
+      return base.execute(dispatched, ctx)
     },
   }
 }

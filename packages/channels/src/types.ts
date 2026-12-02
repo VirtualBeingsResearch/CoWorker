@@ -44,6 +44,9 @@ export interface OutboundChannelMessage {
   attachments?: Array<Record<string, unknown>>
   extra?: Record<string, unknown>
   metadata?: Record<string, unknown>
+  /** Internal provenance for traffic logs; never sent to the channel adapter payload. */
+  actor?: string
+  actor_name?: string
 }
 
 export interface ProgressTransport {
@@ -111,6 +114,11 @@ export interface ChannelAdapter {
     message: OutboundChannelMessage,
   ): Promise<{ ok: boolean; result?: string }>
   closeProgress?(transport: ProgressTransport, text: string): Promise<void>
+  /**
+   * Changes the text of an open placeholder without ending it, for a handoff
+   * that keeps the user waiting ("handed to X; X is thinking").
+   */
+  updateProgress?(transport: ProgressTransport, text: string): Promise<void>
 }
 
 export function filterOutboundByCapabilities(
@@ -144,6 +152,10 @@ export function filterOutboundByCapabilities(
       conversation_id,
       attachments,
       extra,
+      // Attribution is transport metadata, not a channel capability: keep it
+      // even after a channel-specific feature is stripped.
+      ...(message.actor ? { actor: message.actor } : {}),
+      ...(message.actor_name ? { actor_name: message.actor_name } : {}),
     },
     omitted,
   }

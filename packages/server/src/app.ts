@@ -31,9 +31,14 @@ import {
   Identity,
   type IncomingAttachment,
   InteractionLogStore,
+  isHostControlParticipant,
+  isValidSpriteId,
+  parseInternalAddress,
   type RelayClient,
   RuntimeEventCollector,
   type RuntimeConfig,
+  type SpriteManager,
+  spriteParticipantId,
   type SubconsciousScheduler,
   type TunnelManager,
   type WebSearchProviderConfig,
@@ -152,6 +157,7 @@ export interface ServerAppOptions {
   alarms?: AlarmStore
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
+  sprites?: SpriteManager
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -351,6 +357,7 @@ export function createApp(options: ServerAppOptions): Hono {
         model: s.current_model,
         cycle_count: s.cycle_count,
         setup_mode: s.setup_mode,
+        error_state: s.error_state ?? null,
         communication_token_configured: true,
         authenticated: true,
         ...(displayName ? { identity: { name: displayName } } : {}),
@@ -367,6 +374,7 @@ export function createApp(options: ServerAppOptions): Hono {
       model: s.current_model,
       cycle_count: s.cycle_count,
       setup_mode: s.setup_mode,
+      error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
@@ -425,6 +433,42 @@ export function createApp(options: ServerAppOptions): Hono {
   })
 
   /**
+   * First-party foreground directory for Web Chat: every non-archived sprite
+   * the local browser may talk to. This is deliberately independent of the
+   * external IM allow-lists; it uses the same communication-token rules as
+   * `/profile`, `/messages`, and `/sse/:participant_id`.
+   */
+  app.get('/api/chat/sprites', (c) => {
+    if (tokens.isExplicit || isRelayRequest(c)) {
+      const auth = requireCommunicationAuth(c.req.header('authorization'))
+      if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    }
+    if (!options.sprites) return c.json({ sprites: [] })
+    const sprites = options.sprites
+      .list()
+      .filter((manifest) => manifest.status !== 'archived')
+      .map((manifest) => {
+        const handle = options.sprites!.get(manifest.id)
+        const sleeping = !handle || handle.runtime.state.is_sleeping
+        return {
+          id: manifest.id,
+          name: manifest.name,
+          role: manifest.role,
+          status: sleeping ? 'sleeping' : 'active',
+          thinking: handle?.runtime.isThinking ?? false,
+          updated_at: manifest.updated_at,
+        }
+      })
+      .sort(
+        (a, b) =>
+          (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1) ||
+          b.updated_at.localeCompare(a.updated_at),
+      )
+      .map(({ updated_at: _updatedAt, ...item }) => item)
+    return c.json({ sprites })
+  })
+
+  /**
    * Policy namespace governing a non-Desktop REST inbound message.
    *
    * Python routes `/messages` through the channel that owns `sender_id` and checks
@@ -471,6 +515,108 @@ export function createApp(options: ServerAppOptions): Hono {
     if (isDesktop || tokens.isExplicit || isRelayRequest(c)) {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    }
+
+    // Web Chat may address one sprite directly. This is a first-party
+    // foreground channel: the same communication-token rules apply, and the
+    // external IM allow-list is not consulted.
+    const requestedTarget = (message.target ?? '').trim()
+    if (requestedTarget && requestedTarget !== 'main') {
+      if (!requestedTarget.startsWith('sprite:')) {
+        return c.json(
+          { detail: tr('api.message.invalid_target', { target: requestedTarget }) },
+          400,
+        )
+      }
+      if (isDesktop) {
+        return c.json({ detail: tr('api.message.sprite_target_desktop') }, 422)
+      }
+      if (!options.sprites) {
+        return c.json({ detail: tr('api.message.sprite_manager_unavailable') }, 503)
+      }
+      const spriteId = requestedTarget.slice('sprite:'.length).trim()
+      const senderId = message.sender_id.trim()
+      if (!spriteId || !isValidSpriteId(spriteId)) {
+        return c.json(
+          { detail: tr('api.message.invalid_target', { target: requestedTarget }) },
+          400,
+        )
+      }
+      if (!senderId || isHostControlParticipant(senderId) || parseInternalAddress(senderId)) {
+        return c.json(
+          {
+            detail: tr('api.message.invalid_participant', { participant: message.sender_id }),
+          },
+          400,
+        )
+      }
+      const accessChannel = restInboundAccessChannel(senderId)
+      if (options.channels && !options.channels.access.allows(accessChannel, 'inbound', senderId)) {
+        trafficStore?.record({
+          direction: 'inbound',
+          channel: accessChannel,
+          participant_id: senderId,
+          status: 'denied',
+          source: 'rest',
+          reason: 'policy',
+        })
+        return c.json(
+          {
+            detail: tr('api.message.channel_access_denied', {
+              channel: accessChannel,
+              participant: senderId,
+            }),
+          },
+          403,
+        )
+      }
+      const target = spriteParticipantId(spriteId)
+      const manifest = options.sprites.getManifest(spriteId)
+      if (!manifest) {
+        return c.json({ detail: tr('sprite.messaging.not_found', { sprite: target }) }, 404)
+      }
+      if (manifest.status === 'archived') {
+        return c.json({ detail: tr('sprite.messaging.archived', { sprite: target }) }, 409)
+      }
+      if (!options.sprites.get(spriteId)) {
+        return c.json({ detail: tr('sprite.messaging.not_loaded', { sprite: target }) }, 503)
+      }
+
+      const savedAttachments: IncomingAttachment[] = []
+      for (let i = 0; i < message.attachments.length; i += 1) {
+        const rawAtt = message.attachments[i]!
+        let buf: Buffer
+        try {
+          buf = Buffer.from(rawAtt.data, 'base64')
+        } catch {
+          continue
+        }
+        const { filename, mediaType } = resolveAttachmentMeta({
+          buffer: buf,
+          preferredFilename: rawAtt.filename || null,
+          fallbackBasename: `upload-${i + 1}`,
+          fallbackMime: rawAtt.media_type || 'application/octet-stream',
+        })
+        savedAttachments.push(
+          saveInboundAttachment({ dataDir: config.dataDir, buffer: buf, filename, mediaType }),
+        )
+      }
+      const conversationId = message.conversation_id?.trim() || target
+      if (hasInboundContent(message.content, savedAttachments)) {
+        options.sprites.deliverWebChatMessage(spriteId, {
+          senderId,
+          content: message.content,
+          conversationId,
+          ...(savedAttachments.length > 0 ? { attachments: savedAttachments } : {}),
+          raw: rawBody as Record<string, unknown>,
+        })
+      }
+      return c.json({
+        status: 'queued',
+        sender_id: senderId,
+        conversation_id: conversationId,
+        target,
+      })
     }
 
     if (isDesktop) {
@@ -633,6 +779,7 @@ export function createApp(options: ServerAppOptions): Hono {
       direction: 'inbound',
       channel: isDesktop ? 'coworker_desktop' : restInboundAccessChannel(message.sender_id),
       participant_id: message.sender_id,
+      conversation_id: message.conversation_id ?? null,
       status: 'received',
       source: inboundChannel,
       ...(deliverable ? {} : { reason: 'empty' }),
@@ -696,6 +843,33 @@ export function createApp(options: ServerAppOptions): Hono {
     const parsed = SwitchModelPayloadSchema.safeParse(rawBody)
     if (!parsed.success) {
       return c.json({ detail: parsed.error.issues }, 422)
+    }
+    const requestedSprite = (parsed.data.sprite_id ?? '').trim()
+    if (requestedSprite) {
+      if (!options.sprites) {
+        return c.json({ detail: tr('api.message.sprite_manager_unavailable') }, 503)
+      }
+      const spriteId = requestedSprite.startsWith('sprite:')
+        ? requestedSprite.slice('sprite:'.length).trim()
+        : requestedSprite
+      try {
+        const updated = options.sprites.updateModel(spriteId, {
+          provider: parsed.data.provider,
+          model: parsed.data.model_id,
+        })
+        return c.json({
+          status: 'switched',
+          sprite_id: updated.manifest.id,
+          provider: updated.provider,
+          model_id: updated.model,
+          active_changed: updated.activeChanged,
+        })
+      } catch (err) {
+        return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      }
+    }
+    if (!parsed.data.provider.trim()) {
+      return c.json({ detail: 'provider is required' }, 422)
     }
     try {
       runtime.brain.switchModel(parsed.data.provider, parsed.data.model_id)
@@ -1474,6 +1648,7 @@ export function createApp(options: ServerAppOptions): Hono {
       alarms: options.alarms,
       bubbles: options.bubbles,
       subconscious: options.subconscious,
+      sprites: options.sprites,
       auditStore: options.auditStore,
       backupDirs,
       trafficStore,

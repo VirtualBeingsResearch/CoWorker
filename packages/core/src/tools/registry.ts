@@ -69,6 +69,12 @@ export interface Tool {
   readonly definition: ToolDefinition
   readonly visionModelOnly?: boolean
   readonly textModelOnly?: boolean
+  /**
+   * Marks a purely read-only tool with no shared write side effects. A bubble
+   * may run contiguous safe calls from one batch concurrently; results are
+   * still logged and appended in the original call order.
+   */
+  readonly concurrencySafe?: boolean
   execute(args: Record<string, unknown>, context: ToolContext): Promise<ToolExecuteOutput>
   /**
    * Told which calls the agent loop will execute in the current batch, before
@@ -113,6 +119,13 @@ function isToolLike(value: unknown): value is Tool {
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>()
   private readonly intercepts = new Map<string, string>()
+  /**
+   * Whether `definitions()` leaves intercepted tools out. Off by default:
+   * intercepted tools normally stay visible so a scoped view can stay
+   * byte-identical to the registry it was derived from and a fork keeps the
+   * parent's prompt prefix cache.
+   */
+  private hideIntercepted = false
 
   constructor(intercepts?: Record<string, string>) {
     if (intercepts) {
@@ -135,15 +148,23 @@ export class ToolRegistry {
     return this.tools.get(name)
   }
 
+  /** Whether this view refuses to execute `name` at runtime. */
+  isIntercepted(name: string): boolean {
+    return this.intercepts.has(name)
+  }
+
   /**
    * Offers the batch to every tool in it that defines `prepareBatch`, once per
-   * tool and before any call runs (Python `ToolRegistry.prepare_batch`).
+   * tool and before any call runs (Python `ToolRegistry.prepare_batch`). An
+   * intercepted tool never executes, so it is not told about a batch it cannot
+   * run: a client tool would otherwise announce calls that are refused later.
    */
   prepareBatch(calls: ReadonlyArray<BatchToolCall>): void {
     const visited = new Set<string>()
     for (const call of calls) {
       if (visited.has(call.name)) continue
       visited.add(call.name)
+      if (this.intercepts.has(call.name)) continue
       this.tools.get(call.name)?.prepareBatch?.(calls)
     }
   }
@@ -152,9 +173,11 @@ export class ToolRegistry {
    * Schemas offered to the model, with descriptions localized from the
    * `tool_schema` catalog of the active locale.
    *
-   * Intercepts do not hide tools: like Python's `registry.get_schemas`, an
-   * intercepted tool stays visible and only its execution is blocked (with the
-   * intercept reason returned to the model).
+   * Intercepts do not hide tools by default: like Python's
+   * `registry.get_schemas`, an intercepted tool stays visible and only its
+   * execution is blocked (with the intercept reason returned to the model).
+   * A view built with `scoped({ hideIntercepted: true })` leaves them out
+   * instead, which is only safe when the view has no prompt prefix to reuse.
    */
   definitions(options?: { modelHasVision?: boolean }): ToolDefinition[] {
     const modelHasVision = options?.modelHasVision ?? true
@@ -162,6 +185,7 @@ export class ToolRegistry {
       .filter((t) => {
         if (t.textModelOnly && modelHasVision) return false
         if (t.visionModelOnly && !modelHasVision) return false
+        if (this.hideIntercepted && this.intercepts.has(t.definition.name)) return false
         return true
       })
       .map((t) => localizeToolDefinition(t.definition))
@@ -171,12 +195,18 @@ export class ToolRegistry {
    * Returns a scoped view sharing this registry's tool instances. Same-named
    * `replacements` take the place of the inherited tools (extra replacements are
    * added). The view inherits this registry's intercepts; `options.intercepts` are
-   * merged on top.
+   * merged on top. `hideIntercepted` removes intercepted tools from the view's
+   * `definitions()`; it is meant for a context with no prompt cache to reuse.
    */
   scoped(
-    options: { replacements?: Tool[]; intercepts?: Record<string, string> } = {},
+    options: {
+      replacements?: Tool[]
+      intercepts?: Record<string, string>
+      hideIntercepted?: boolean
+    } = {},
   ): ToolRegistry {
     const view = new ToolRegistry(Object.fromEntries(this.intercepts))
+    view.hideIntercepted = options.hideIntercepted ?? this.hideIntercepted
     for (const tool of this.tools.values()) {
       view.tools.set(tool.definition.name, tool)
     }

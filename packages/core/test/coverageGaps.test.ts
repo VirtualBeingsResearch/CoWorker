@@ -107,33 +107,34 @@ describe('bubble tools without a spawned bubble', () => {
     )
   }
 
-  it('bubble_list reports an empty board and bubble_check explains an unknown id', async () => {
+  it('bubble_check lists an empty board without an id and explains an unknown id', async () => {
     const tools = build()
     expect(Object.keys(tools)).toEqual(
-      expect.arrayContaining([
-        'bubble_spawn',
-        'bubble_list',
-        'bubble_check',
-        'bubble_cancel',
-        'bubble_send',
-      ]),
+      expect.arrayContaining(['bubble_spawn', 'bubble_check', 'bubble_cancel', 'bubble_control']),
     )
+    // The main line talks to a bubble through `communicate`, so there is no
+    // dedicated send or list tool any more.
+    expect(Object.keys(tools)).not.toContain('bubble_send')
+    expect(Object.keys(tools)).not.toContain('bubble_list')
 
-    expect(await text(await tools['bubble_list']!.execute({}, {}))).toBe(
+    expect(await text(await tools['bubble_check']!.execute({}, {}))).toBe(
       tr('tool_result.bubble.none_active'),
     )
     await expect(tools['bubble_check']!.execute({ bubble_id: 'bbl_missing' }, {})).rejects.toThrow(
       'bbl_missing',
     )
+    await expect(
+      tools['bubble_check']!.execute({ bubble_id: 'bubble:bbl_missing' }, {}),
+    ).rejects.toThrow('bubble:bbl_missing')
   })
 
-  it('bubble_cancel and bubble_send refuse a bubble that does not exist', async () => {
+  it('bubble_cancel and bubble_control refuse a bubble that does not exist', async () => {
     const tools = build()
     await expect(tools['bubble_cancel']!.execute({ bubble_id: 'bbl_missing' }, {})).rejects.toThrow(
       'bbl_missing',
     )
     await expect(
-      tools['bubble_send']!.execute({ target: 'bbl_missing', message: 'hello' }, {}),
+      tools['bubble_control']!.execute({ bubble_id: 'bbl_missing', max_cycles: 5 }, {}),
     ).rejects.toThrow('bbl_missing')
   })
 })

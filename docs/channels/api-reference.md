@@ -96,6 +96,35 @@ Authorization: Bearer <API__COMMUNICATION_TOKEN>
 `content` 为空（或只有空白）且没有附件时不构成消息：接口仍返回上面同样的成功响应，但不会入队，
 也不会开始一个模型回合。有效载荷只要包含正文或任一附件就会正常入队。
 
+#### Web Chat 直聊精灵
+
+`POST /messages` 可带可选 `target`：
+
+- 省略、空串或 `"main"`：沿用上面的主线流程；
+- `"sprite:<id>"`：把这条消息直接交给该精灵，而不是主线。响应中的 `conversation_id` 在省略时规范化为
+  `"sprite:<id>"`，并额外返回 `target`：
+
+```json
+{
+  "status": "queued",
+  "sender_id": "w:alice",
+  "conversation_id": "sprite:spr_atlas",
+  "target": "sprite:spr_atlas"
+}
+```
+
+直聊是本地第一方前台通道：鉴权规则与 `/profile`、`/messages`、`/sse/:participant_id` 相同，不检查外部 IM
+白名单。目标格式无效返回 `400`，内部/`*:control`/空的 `sender_id` 返回 `400`，精灵不存在返回 `404`，
+已归档返回 `409`，运行态未加载返回 `503`；Desktop 信封不能指定精灵目标（`422`）。`GET /api/chat/sprites`
+列出全部非归档精灵（活跃在前、休眠在后），供网页端构建会话列表。
+
+#### 出站归属与 `extra`
+
+- 顶层 `actor` / `actor_name` 标识说话者（`main`、`sprite:<id>`、`bubble:<id>` 及显示名）；
+- 顶层 `conversation_id` 标识会话（主线为 `null`；精灵直聊为 `sprite:<id>`）；
+- `extra` 只承载信道级事件或元数据（`extra.bubble` / `extra.sprite` 的 `handoff` 事件、
+  `connection_status`、桌面 `request_id`），不再用于出站精灵 provenance。
+
 ### 状态与模型
 
 ```bash
@@ -106,15 +135,22 @@ curl http://127.0.0.1:8000/status \
 curl -X POST http://127.0.0.1:8000/switch_model \
   -H "Content-Type: application/json" \
   -d '{"provider":"deepseek","model_id":"deepseek-chat"}'
+
+# 切换某个精灵；provider 传空串表示恢复继承主线
+curl -X POST http://127.0.0.1:8000/switch_model \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"anthropic","model_id":"claude-sonnet-4-6","sprite_id":"spr_atlas"}'
 ```
 
 `/switch_model` 立即写入新的主线 Provider/模型，并中断正在执行的主线调用：被打断的回合会用新模型重试，
 跟随主线的摘要调用也会改在新模型上重试；独立配置的摘要与视觉调用不受影响。因此旧 Provider 卡住的请求
-不会继续拖住 Agent。重复提交同一个目标也算一次显式切换，可作为解卡手段。
+不会继续拖住 Agent。重复提交同一个目标也算一次显式切换，可作为解卡手段。带 `sprite_id` 时只切换该精灵，
+支持裸 `spr_...` 或 `sprite:spr_...`，`provider: ""` 让它重新继承主线。
 
 管理员配置了通信令牌时，未认证的 `/status` 返回 `status`、`is_running`、`is_sleeping`、
 `setup_mode`、`communication_token_configured` 和 `authenticated`；不包含 Provider、模型
-配置与用量。未配置通信令牌或携带有效 Bearer 时返回完整快照。字段会随可用模块增加，容忍未知字段的
+配置、用量与内部故障状态 `error_state`。未配置通信令牌或携带有效 Bearer 时返回完整快照（包含
+当前脱敏故障恢复状态 `error_state`，无故障时为 `null`）。字段会随可用模块增加，容忍未知字段的
 客户端在不同版本间保持兼容。需要稳定审计的集成通常保存原始响应和 Coworker 版本。
 
 ## SSE 与 WebSocket
@@ -131,7 +167,9 @@ curl -X POST http://127.0.0.1:8000/switch_model \
   Authorization 的 fetch 流消费该接口。
 
 出站事件包含正文，并可能包含结构化 `extra`，例如 Bubble 接管状态。接管状态由
-`extra.bubble` 承载，本地化提示文字不是稳定接口。
+`extra.bubble` 承载，本地化提示文字不是稳定接口。精灵接手通知仍由 `extra.sprite`
+（`{ id, name, role, kind: "handoff", phase }`）承载；精灵直聊回复不带署名前缀，其
+`conversation_id` 为 `sprite:<id>`，说话者身份由顶层 `actor` / `actor_name` 给出。
 
 ## 错误与重试
 
@@ -157,5 +195,133 @@ FastAPI 错误通常为：
 `/api/admin/*` 和 `/api/desktop-updates/*` 会修改配置、恢复状态或发布制品，并按同版本官方
 管理端的契约设计。常规操作的入口是 Web 界面；相关背景见
 [Web 管理后台](../guides/README.md) 和[数据与信任边界](../architecture/data-boundaries.md)。
+
+管理端「思维 / Bubbles」面板通过 `GET /api/admin/bubbles/events` 消费实时泡泡事件流。该
+SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__TOKEN>`，可选
+`scope=bubbles|subconscious|all`（默认 `all`）与 `bubble_id=<id>` 过滤。连接建立后先收到
+`event: snapshot` 和当前活跃（`running`/`waiting`）泡泡数组，随后每次生命周期变化以
+`event: bubble` 推送 `spawned`、`activity`、`checkpoint`、`waiting`、`resumed` 及终态
+`done`/`timeout`/`error`/`cancelled`/`interrupted`；`bubble` 字段是完整快照，包含状态、
+活动、累计 `token_usage`、`parent_id`/`root_id`/`depth` 与 `workspace_mode` 等。空闲期间
+服务端每 15 秒发送 `: keepalive` 注释，客户端断开或请求中止时立即退订。
+
+### 精灵（Sprite）管理接口
+
+以下接口与其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__TOKEN>`。`:sprite_id`
+必须匹配 `[a-z0-9][a-z0-9_-]{0,47}`，`:bubble_id` 必须是管理端泡泡 ID；格式非法返回 `400`，
+未知资源返回 `404`，归档态发消息、重复归档、重复唤醒等状态冲突返回 `409`。创建、升格、
+归档、唤醒、授权与直聊发送都会写入管理员审计日志。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/admin/sprites` | 列出全部精灵的 `manifest` 与运行态摘要 |
+| `POST /api/admin/sprites` | 直接创建精灵 |
+| `POST /api/admin/bubbles/:bubble_id/promote` | 从管理端把指定泡泡升格为精灵 |
+| `GET /api/admin/sprites/:sprite_id` | 单个精灵的完整详情 |
+| `PATCH /api/admin/sprites/:sprite_id` | 修改名字、名字寓意、职责、`system_prompt_overlay`、`prompt_template`（传空串回到默认布局），以及 `provider` / `model` / `thinking_effort`（空串或 `null` 表示继承主线） |
+| `GET /api/admin/sprites/:sprite_id/system-prompt` | 精灵的提示词模板、渲染结果与分段预览（含 `variables`、`mandatory_variables`、`custom`；归档态同样返回 `section_previews` 与 `rendered`） |
+| `PUT /api/admin/sprites/:sprite_id/system-prompt` | 以 `{ "template": "..." }` 替换提示词模板，空串为默认布局 |
+| `GET /api/admin/sprites/:sprite_id/identity` | 名字、职责、`system_prompt_overlay` 及兼容身份字段 |
+| `PUT /api/admin/sprites/:sprite_id/identity` | 修改名字、职责、`system_prompt_overlay` 等身份字段并立即刷新提示词 |
+| `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
+| `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
+| `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
+| `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
+| `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |
+| `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
+
+列表项和创建、修改、归档、唤醒、授权响应使用同一 `sprite` 结构：
+
+被拒绝的创建或修改（名字与现有精灵或主线重名、名字是地址或保留字、提示词模板缺少必含变量等）返回 `detail` 之外还带稳定的 `code`（如 `sprite.name_taken`、`sprite.name_is_host`、`sprite.name_reserved`、`sprite.prompt_template_invalid`、`sprite.transfer_bubble_owns`、`sprite.transfer_other_sprite`、`sprite.transfer_forbidden_address`）与 `params`，便于客户端按界面语言自行本地化；重名、同名主线与会话归属冲突返回 `409`，其余 `400`。
+
+```json
+{
+  "sprite": {
+    "manifest": {
+      "id": "spr_atlas",
+      "name": "Atlas",
+      "role": "维护项目长期资料",
+      "status": "active",
+      "provider": "",
+      "model": "",
+      "palaces": ["records"],
+      "workspace_path": "/workspace/demo-project",
+      "authorized_participants": ["wecom:group:demo"],
+      "promoted_from_bubble_id": null
+    },
+    "runtime": {
+      "status": "active",
+      "loaded": true,
+      "sleeping": false,
+      "active_bubbles": 0,
+      "task_count": 1,
+      "alarm_count": 0,
+      "short_term_messages": 2,
+      "memory_tree_nodes": 0,
+      "cycle_count": 0,
+      "current_provider": "deepseek",
+      "current_model": "deepseek-chat"
+    }
+  }
+}
+```
+
+`runtime.status` 为 `active`、`sleeping` 或 `archived`；`current_provider`/`current_model`
+在精灵未覆盖模型时显示运行中继承的值。为便于调用方直接读取，运行态摘要字段也会镜像到
+`sprite` 顶层（例如 `sprite.active_bubbles` 与 `sprite.runtime.active_bubbles` 相同）。
+`POST /sprites` 接受 `name`、`role`、
+`system_prompt_overlay`、`sprite_id`、`provider`、`model`、`thinking_effort`、`palaces`、
+`workspace_path` 与 `authorized_participants`，成功返回 `201`。`POST /bubbles/:bubble_id/promote`
+接受 `name`、`role`、`system_prompt_overlay`、`sprite_id`、`provider`、`model`、
+`thinking_effort`、`palaces`、`workspace_path`、`transfer_participant` 与
+`transfer_workspace`，返回 `{ "sprite": { ... }, "bubble": { ... } }`，其中泡泡状态已变为
+`promoted` 并带上 `promoted_sprite_id`。
+
+`GET /sprites/:sprite_id` 返回：
+
+```json
+{
+  "sprite": {
+    "manifest": {},
+    "runtime": {},
+    "short_term": {
+      "message_count": 2,
+      "token_estimate": 128,
+      "tree_nodes": 0,
+      "recent_messages": []
+    },
+    "tasks": [],
+    "alarms": [],
+    "bubbles": []
+  }
+}
+```
+
+`GET /sprites/:sprite_id/logs?limit=100` 返回
+`{ "entries": [...] }`，结构与管理端交互日志预览一致。`/api/admin/overview` 的 `counts`
+在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。精灵接口的错误响应带稳定的
+`code` 与 `params`（如 `sprite.name_taken`），`detail` 跟随服务进程语言，管理端按 `code` 自行本地化。
+
+运行中心与记忆中心的主线管理端点（`/api/admin/tasks*`、`/api/admin/alarms*`、
+`/api/admin/interactions*`、`/api/admin/memory/*`、`/api/admin/memories*`、`/api/admin/bubbles*`、
+`/api/admin/subconscious*`）均支持可选查询参数 `?sprite=<sprite_id>`：传入后直接读写该精灵自己的
+任务板、闹钟、交互日志、短期/长期记忆与泡泡（含 SSE）；已归档精灵保留只读查询，写操作返回 `409`
+与错误码 `api.admin.sprite_archived`。
+
+`GET /api/admin/channel-traffic` 新增可选筛选参数 `?actor=`（支持 `main`、`sprite`、`sprite:<id>`、
+`bubble`、`bubble:<id>`），每条记录增加可选字段 `actor` 与 `actor_name`，标明出站发送方或入站接收方。
+
+#### 精灵模型接口
+
+管理端「模型设置」页在 `?sprite=<id>` 下读取和修改精灵模型；不传 `sprite` 时行为与主线模型接口完全一致。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/admin/model?sprite=<id>` | 返回 `subject: "sprite:<id>"`、`sprite: { id, name, status }`、`active: { provider, model }`、`configured: { provider, model, thinking_effort }`、`inherits_model`、`inherits_thinking_effort`、`thinking_effort`、`host_active`、`host_thinking_effort` 与 `providers` |
+| `POST /api/admin/model/switch?sprite=<id>` | body 为 `{ provider, model_id }`；`provider: ""` 恢复继承主线，返回更新后的视图与 `active_changed` |
+| `PATCH /api/admin/model?sprite=<id>` | body 为 `{ thinking_effort }`；空串或 `null` 表示继承主线，返回更新后的视图 |
+
+这两类精灵模型变更分别写入管理员审计 `sprite.model.switch` 与 `sprite.model.update`；未知精灵返回
+`404`，未注册 Provider 返回 `400`。相同字段也可通过 `PATCH /api/admin/sprites/:sprite_id` 提交。
 
 [← 返回项目首页](../../README.md)

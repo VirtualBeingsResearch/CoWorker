@@ -31,6 +31,7 @@ import {
   BrowserSessionStore,
   BubbleHandoffMatcher,
   BubbleManager,
+  bubbleParticipantId,
   CodeJobRunner,
   CommunicationTokenRegistry,
   createAlarmTools,
@@ -43,8 +44,11 @@ import {
   createCommunicateTools,
   createFileTools,
   createLLMProvider,
+  createMainCommunicateAdapter,
   createMemoryTools,
   createPersonaTools,
+  createSpriteInboundRouter,
+  createSpriteTools,
   createSystemTools,
   createTaskTools,
   createVisionTools,
@@ -79,6 +83,8 @@ import {
   type RunningBuildInfo,
   type RuntimeConfig,
   RuntimeEventCollector,
+  SpriteManager,
+  spriteParticipantId,
   SubconsciousModeLoader,
   SubconsciousScheduler,
   SystemPromptBuilder,
@@ -454,6 +460,7 @@ export async function createRuntimeFromConfig(
   bubbles: BubbleManager
   subconscious: SubconsciousScheduler
   browserSessions: BrowserSessionStore
+  spriteManager: SpriteManager
   relayClient: RelayClient
   tunnelManager: TunnelManager
   desktopReleaseStore: DesktopReleaseStore
@@ -674,6 +681,11 @@ export async function createRuntimeFromConfig(
   const bubbles = new BubbleManager({
     maxConcurrent: bubbleMaxConcurrent,
     timeoutResumeSeconds: bubbleTimeoutResumeSeconds,
+    // Versioned snapshots live beside the bubble logs, not in the workspace.
+    stateDir: path.join(logsDir, 'bubbles', 'state'),
+    // Isolated workspaces live under the logs directory and are swept there.
+    logsDir,
+    workspaceRoot,
   })
   const streamHub = new StreamHub({
     registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
@@ -868,6 +880,46 @@ export async function createRuntimeFromConfig(
     channelProgressEnabled,
   })
 
+  const shortTermMaxTokens =
+    typeof effMemory['short_term_max_tokens'] === 'number'
+      ? effMemory['short_term_max_tokens']
+      : config.memory.shortTermMaxTokens
+  const shortTermCompressRatio =
+    typeof effMemory['compress_ratio'] === 'number'
+      ? effMemory['compress_ratio']
+      : config.memory.compressRatio
+  const shortTermTreeEnabled =
+    typeof effMemory['tree_enabled'] === 'boolean'
+      ? effMemory['tree_enabled']
+      : config.memory.treeEnabled
+  const shortTermTreeSpineCapFraction =
+    typeof effMemory['tree_spine_cap_fraction'] === 'number'
+      ? effMemory['tree_spine_cap_fraction']
+      : config.memory.treeSpineCapFraction
+  const shortTermTreeMergeReachDepth =
+    typeof effMemory['tree_merge_reach_depth'] === 'number'
+      ? effMemory['tree_merge_reach_depth']
+      : config.memory.treeMergeReachDepth
+  const shortTermSummaryBudgetRetries =
+    typeof effMemory['summary_budget_retries'] === 'number'
+      ? effMemory['summary_budget_retries']
+      : config.memory.summaryBudgetRetries
+  const shortTermSummaryBudgetTolerance =
+    typeof effMemory['summary_budget_tolerance'] === 'number'
+      ? effMemory['summary_budget_tolerance']
+      : config.memory.summaryBudgetTolerance
+  // Bubbles get an isolated ShortTermMemory but inherit the main thread's
+  // budget, ratio, and memory-tree tuning so they compress the same way.
+  const bubbleShortTermOptions = {
+    maxTokens: shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
+  }
+
   const runtime = new AgentRuntime({
     brain,
     memory,
@@ -875,34 +927,13 @@ export async function createRuntimeFromConfig(
     systemPromptBuilder,
     identityName: identity.name,
     shortTermDbPath: path.join(memoryDbPath, 'short_term_snapshot.json'),
-    shortTermMaxTokens:
-      typeof effMemory['short_term_max_tokens'] === 'number'
-        ? effMemory['short_term_max_tokens']
-        : config.memory.shortTermMaxTokens,
-    compressRatio:
-      typeof effMemory['compress_ratio'] === 'number'
-        ? effMemory['compress_ratio']
-        : config.memory.compressRatio,
-    treeEnabled:
-      typeof effMemory['tree_enabled'] === 'boolean'
-        ? effMemory['tree_enabled']
-        : config.memory.treeEnabled,
-    treeSpineCapFraction:
-      typeof effMemory['tree_spine_cap_fraction'] === 'number'
-        ? effMemory['tree_spine_cap_fraction']
-        : config.memory.treeSpineCapFraction,
-    treeMergeReachDepth:
-      typeof effMemory['tree_merge_reach_depth'] === 'number'
-        ? effMemory['tree_merge_reach_depth']
-        : config.memory.treeMergeReachDepth,
-    summaryBudgetRetries:
-      typeof effMemory['summary_budget_retries'] === 'number'
-        ? effMemory['summary_budget_retries']
-        : config.memory.summaryBudgetRetries,
-    summaryBudgetTolerance:
-      typeof effMemory['summary_budget_tolerance'] === 'number'
-        ? effMemory['summary_budget_tolerance']
-        : config.memory.summaryBudgetTolerance,
+    shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
     // Lets a restored memory tree repair nodes written by older versions.
     logStore: interactionLogStore,
     autoRecallEnabled:
@@ -991,6 +1022,9 @@ export async function createRuntimeFromConfig(
   // Tell the agent that it restarted or that its environment changed, write the
   // hand-over marker, and reshape a restored memory tree for the current budget.
   runtime.emitStartupNotice()
+  // Turn bubbles left running by the previous process into `interrupted` and
+  // tell the main line, so it can decide whether to resume them.
+  runtime.recoverInterruptedBubbles()
   runtime.writeInstanceStatus(path.join(memoryDbPath, 'instance_status.json'), {
     startupReason: startupIntent ? 'bootstrap' : undefined,
   })
@@ -1019,6 +1053,8 @@ export async function createRuntimeFromConfig(
     },
     isPaused: () => runtime.state.paused,
     isSetup: () => runtime.state.setup_mode,
+    // Unanswered placeholders survive a restart, which still has to remind.
+    statePath: path.join(config.dataDir, 'channel_progress.json'),
     onNotice: (notice) => {
       runtime.enqueue({
         sender_id: notice.participant_id,
@@ -1045,20 +1081,60 @@ export async function createRuntimeFromConfig(
     participantMatches: handoffMatches,
     streamTransports: handoffTransports,
   })
+  // The sprite host is created after the runtime; the adapter resolves it on
+  // every send, so `sprite:<id>` routing becomes live as soon as it exists.
+  let spriteManager: SpriteManager | null = null
   const communicateAdapter = {
-    send: (req: {
+    send: async (req: {
       participant_id: string
       message: string
       conversation_id?: string | null
       attachments?: Array<Record<string, unknown>>
       extra?: Record<string, unknown>
-    }) => channels.dispatch(req),
+      actor?: string
+      actor_name?: string
+    }) => {
+      const result = await channels.dispatch(req)
+      const { canonical } = channels.resolveParticipant(req.participant_id)
+      runtime.markParticipantReplied(req.participant_id)
+      if (canonical !== req.participant_id) {
+        runtime.markParticipantReplied(canonical)
+      }
+      return result
+    },
     supportsMessageExtra: (participantId: string) => {
       const { canonical, adapter } = channels.resolveParticipant(participantId)
       const target = adapter ?? channels.fallbackChannel
       return Boolean(target?.capabilitiesFor?.(canonical)?.extra)
     },
+    listConnections: () => channels.listConnections(),
+    // A handoff rewords a live "thinking" placeholder instead of sending a
+    // separate takeover notice next to it.
+    setProgressHandler: async (participantId: string, text: string | null) =>
+      (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
+  runtime.setOnUserErrorNotice(async (notice) => {
+    await channels.dispatch({
+      participant_id: notice.participant_id,
+      conversation_id: notice.conversation_id,
+      message: notice.message,
+      actor: 'system',
+    })
+  })
+  const mainCommunicateAdapter = createMainCommunicateAdapter({
+    fallback: communicateAdapter,
+    getRegistry: () => spriteManager?.messagingRegistry() ?? null,
+    // Resolved per send: the bubble store is created further down and the
+    // adapter only needs it once a message names a `bubble:<id>` address.
+    getBubbles: () => bubbles.store,
+    recordTraffic: (entry) =>
+      trafficStore.record({
+        ...entry,
+        ...(entry.actor === 'main' && !entry.actor_name && identity.name
+          ? { actor_name: identity.name }
+          : {}),
+      }),
+  })
 
   const browserSessions = new BrowserSessionStore({
     screenshotsDir: path.join(config.dataDir, 'browser_screenshots'),
@@ -1071,10 +1147,7 @@ export async function createRuntimeFromConfig(
     960
 
   for (const t of [
-    ...createCommunicateTools({
-      send: (req) => channels.dispatch(req),
-      listConnections: () => channels.listConnections(),
-    }),
+    ...createCommunicateTools(mainCommunicateAdapter),
     createClientTool(openaiChannel, () => new Set(runtime.tools.definitions().map((d) => d.name))),
     // Screenshots, attachments, and memory snapshots live in the data
     // directory, so the file tools may read and write there as well.
@@ -1096,6 +1169,22 @@ export async function createRuntimeFromConfig(
       validateBeforeRestart: cliOverrides.validateBeforeRestart,
       onRestartRequested: cliOverrides.onRestartRequested ?? (() => runtime.requestRestart()),
       onModelSwitched: () => runtime.syncModelState(),
+      // Main line only: a sprite's own tools receive no such callback, so a
+      // sprite that passes sprite_id to switch_model is refused.
+      onSwitchSpriteModel: (spriteId, provider, modelId) => {
+        if (!spriteManager) {
+          throw new Error(
+            tr('sprite.messaging.not_loaded', { sprite: spriteParticipantId(spriteId) }),
+          )
+        }
+        const updated = spriteManager.updateModel(spriteId, { provider, model: modelId })
+        return {
+          spriteId: updated.manifest.id,
+          name: updated.manifest.name,
+          provider: updated.provider,
+          model: updated.model,
+        }
+      },
       onPreCompress: (compressing, fullSnapshot) =>
         runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
     }),
@@ -1111,7 +1200,7 @@ export async function createRuntimeFromConfig(
       imageMaxDimension,
     }),
     ...createBrowserTools(browserSessions, { imageMaxDimension }),
-    // The six bubble_* tools exist only while bubble thinking is on, as in
+    // The bubble_* tools exist only while bubble thinking is on, as in
     // Python; the flag is read when the tools are registered, so turning it on
     // or off in the admin UI takes effect on tools after a restart.
     ...(bubbleToolsEnabled
@@ -1128,6 +1217,12 @@ export async function createRuntimeFromConfig(
           memory,
           communicateAdapter,
           resolveParticipantId: (rawId) => channels.resolveParticipant(rawId).canonical,
+          // A conversation handed to a sprite belongs to it; a bubble cannot
+          // be bound to it. The sprite host is created further down.
+          findParticipantOwner: (participantId, conversationId) => {
+            const owner = spriteManager?.findConversationOwner(participantId, conversationId)
+            return owner ? spriteParticipantId(owner.id) : null
+          },
           liveStreamTransport: (participantId) =>
             streamHub.connectedParticipants().includes(participantId) ? 'websocket' : null,
           handoffMatcher,
@@ -1135,9 +1230,13 @@ export async function createRuntimeFromConfig(
           workspaceRoot,
           defaultThinking: () => liveBubbleThinking,
           usageStats,
+          // A bubble closes the browser sessions it opened when it ends; the
+          // main thread's and other bubbles' sessions stay open.
+          browserSessions,
           imageMaxDimension,
           // A bubble runs code jobs in a runner of its own, bound like the main thread's.
           codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+          shortTermOptions: bubbleShortTermOptions,
         })
       : []),
   ]) {
@@ -1173,10 +1272,119 @@ export async function createRuntimeFromConfig(
         : 5,
     workspaceRoot,
     usageStats,
+    browserSessions,
     imageMaxDimension,
     codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    shortTermOptions: bubbleShortTermOptions,
   })
   runtime.setSubconscious(subconscious)
+
+  // In-process sprite host. With no `data/sprites/` directory this is a single
+  // existence check; restored sprites start passively and make no model calls.
+  const spriteHost = new SpriteManager({
+    dataDir: config.dataDir,
+    brain,
+    memory,
+    workspaceRoot,
+    messaging: {
+      mainInbox: runtime.inboxWatcher,
+      external: {
+        send: (request) => channels.dispatch(request),
+        supportsMessageExtra: communicateAdapter.supportsMessageExtra,
+        listConnections: () => channels.listConnections(),
+      },
+      setProgressHandler: async (participantId: string, text: string | null) =>
+        (await channels.progress?.setHandler(participantId, text)) ?? false,
+      recordTraffic: (entry) => trafficStore.record(entry),
+    },
+    // A conversation an active bubble owns cannot be handed to a sprite.
+    bubbleStore: bubbles.store,
+    handoffMatcher,
+    // The host's own mind and state stay out of every sprite's reach.
+    hostPrivatePaths: [
+      path.join(config.dataDir, 'thinking.md'),
+      identityDir,
+      path.join(memoryDbPath, 'short_term_snapshot.json'),
+      path.join(memoryDbPath, 'alarms.json'),
+      path.join(config.dataDir, 'tasks.json'),
+    ],
+    // The same channel rules the main line's prompt carries.
+    channelInstructions: () => channels.agentInstructions(),
+    maxActiveSprites:
+      typeof effAgent['max_active_sprites'] === 'number'
+        ? effAgent['max_active_sprites']
+        : config.agent.maxActiveSprites,
+    hostName: identity.name,
+    locale: effectiveLocale,
+    browserSessions,
+    skills: skillsLoader,
+    palaces: palacesLoader,
+    skillsDir: resolvedSkillsDir,
+    subconsciousModes: subconsciousModeLoader,
+    gitCommit: envSnapshot.current.git_commit ?? null,
+    build: envSnapshot.runningBuild,
+    shortTermMaxTokens,
+    compressRatio: shortTermCompressRatio,
+    treeEnabled: shortTermTreeEnabled,
+    treeSpineCapFraction: shortTermTreeSpineCapFraction,
+    treeMergeReachDepth: shortTermTreeMergeReachDepth,
+    summaryBudgetRetries: shortTermSummaryBudgetRetries,
+    summaryBudgetTolerance: shortTermSummaryBudgetTolerance,
+    autoRecallEnabled:
+      typeof effMemory['auto_recall_enabled'] === 'boolean'
+        ? effMemory['auto_recall_enabled']
+        : config.memory.autoRecallEnabled,
+    autoRecallLimit:
+      typeof effMemory['auto_recall_limit'] === 'number'
+        ? effMemory['auto_recall_limit']
+        : config.memory.autoRecallLimit,
+    autoRecallRelevanceThreshold:
+      typeof effMemory['auto_recall_relevance_threshold'] === 'number'
+        ? effMemory['auto_recall_relevance_threshold']
+        : config.memory.autoRecallRelevanceThreshold,
+    contextBudgetWarnThreshold:
+      typeof effMemory['context_budget_warn_threshold'] === 'number'
+        ? effMemory['context_budget_warn_threshold']
+        : config.memory.contextBudgetWarnThreshold,
+    bubbleMaxConcurrent,
+    codeHardTimeoutMs: codeRunner.hardTimeoutMs,
+    imageMaxDimension,
+    interactionLogRotationBytes: rotationBytes,
+  })
+  spriteManager = spriteHost
+  trafficStore.setDefaultOutboundActor(() => ({
+    actor: 'main',
+    ...(identity.name ? { actor_name: identity.name } : {}),
+  }))
+  trafficStore.setInboundActorResolver(({ participant_id, conversation_id }) => {
+    const spriteOwner = spriteHost.findConversationOwner(participant_id, conversation_id)
+    if (spriteOwner) {
+      return {
+        actor: spriteParticipantId(spriteOwner.id),
+        actor_name: spriteOwner.name,
+      }
+    }
+    const bubbleOwner = bubbles.store.findActiveForMessage(participant_id, conversation_id)
+    if (bubbleOwner) {
+      return { actor: bubbleParticipantId(bubbleOwner.id) }
+    }
+    return {
+      actor: 'main',
+      ...(identity.name ? { actor_name: identity.name } : {}),
+    }
+  })
+  const restoredSprites = spriteHost.loadAll()
+  if (restoredSprites.length > 0) {
+    log.info(`Sprites restored: ${restoredSprites.map((sprite) => sprite.id).join(', ')}`)
+  }
+  // Messages of conversations handed to sprites reach their sprite. The
+  // router sits ahead of the bubble router in the main line's inbox.
+  runtime.setSpriteInboundRouter(createSpriteInboundRouter(() => spriteHost))
+  // Sprite orchestration exists only on the main line. Bubble and sprite
+  // registries intercept these names, and a sprite runtime filters them out.
+  for (const tool of createSpriteTools({ manager: spriteHost, bubbles: bubbles.store })) {
+    runtime.tools.register(tool)
+  }
 
   let adminToken = effectiveAdminToken(
     String(effAdmin['token'] ?? ''),
@@ -1304,6 +1512,7 @@ export async function createRuntimeFromConfig(
     startupIntent,
     auditStore,
     browserSessions,
+    spriteManager: spriteHost,
     trafficStore,
     interactionLogStore,
     eventCollector,
@@ -1350,6 +1559,7 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
       await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
+      await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
       await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
       runtime.syncModelState()
@@ -1735,6 +1945,7 @@ async function main(): Promise<void> {
     alarms,
     bubbles,
     subconscious,
+    spriteManager,
     relayClient,
     tunnelManager,
     desktopReleaseStore,
@@ -1782,6 +1993,7 @@ async function main(): Promise<void> {
     alarms,
     bubbles,
     subconscious,
+    sprites: spriteManager,
     relayClient,
     tunnelManager,
     desktopReleaseStore,

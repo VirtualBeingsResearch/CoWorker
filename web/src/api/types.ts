@@ -1,9 +1,40 @@
+export type ChatSpriteSummary = {
+  id: string;
+  name: string;
+  role: string;
+  status: 'active' | 'sleeping';
+  thinking: boolean;
+};
+
 export type ProfileInfo = {
   name?: string | null;
   is_initialized?: boolean;
   earliest_log_ts?: string | null;
   readme?: string | null;
   current_location?: string | null;
+};
+
+export type RuntimeErrorCategory =
+  | 'transient'
+  | 'auth'
+  | 'quota'
+  | 'config'
+  | 'context_overflow'
+  | 'invalid_request'
+  | 'unknown';
+
+export type RuntimeErrorState = {
+  category: RuntimeErrorCategory;
+  message: string;
+  provider: string | null;
+  model: string | null;
+  status_code: number | null;
+  consecutive_count: number;
+  first_occurred_at: string;
+  last_occurred_at: string;
+  next_retry_at: string | null;
+  backoff_seconds: number;
+  recovery_action: 'retrying' | 'long_backoff' | 'compressing' | 'context_reset';
 };
 
 export type BasicStatus = {
@@ -13,6 +44,7 @@ export type BasicStatus = {
   provider?: string;
   model?: string;
   cycle_count?: number;
+  error_state?: RuntimeErrorState | null;
   communication_token_configured?: boolean;
   authenticated?: boolean;
 };
@@ -74,11 +106,40 @@ export type BubbleItem = {
   cycles?: number;
 };
 
+export type BubbleScope = 'bubbles' | 'subconscious';
+
+export type BubbleLifecycleEventKind =
+  | 'spawned'
+  | 'activity'
+  | 'checkpoint'
+  | 'waiting'
+  | 'resumed'
+  | 'done'
+  | 'timeout'
+  | 'error'
+  | 'cancelled'
+  | 'interrupted';
+
+/** One `bubble` SSE frame from `/api/admin/bubbles/events`. */
+export type BubbleLifecycleEvent = {
+  kind: BubbleLifecycleEventKind;
+  ts: string;
+  scope: BubbleScope;
+  bubble: Record<string, unknown>;
+  detail?: Record<string, unknown>;
+};
+
+/** The first `snapshot` SSE frame, carrying active bubbles only. */
+export type BubbleEventSnapshot = {
+  bubbles: Array<Record<string, unknown>>;
+};
+
 export type FullStatus = {
   status?: 'not_started' | string;
   identity?: IdentityInfo;
   vitals?: VitalsInfo;
   usage_stats?: UsageStats;
+  error_state?: RuntimeErrorState | null;
   communication_token_configured?: boolean;
   authenticated?: boolean;
   short_term_memory?: ShortTermMemoryInfo;
@@ -211,6 +272,47 @@ export type UsageIntradayStats = UsageWindowStats & {
   end_time: string;
 };
 
+export type UsageSubjectMetrics = {
+  llm_calls?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cached_tokens?: number;
+  reasoning_tokens?: number;
+  total_tokens?: number;
+  cache_rate?: number | null;
+  estimated_costs?: Record<string, number>;
+  tool_calls?: number;
+  tool_errors?: number;
+  bubble_runs?: number;
+  memory_compressions?: number;
+};
+
+export type UsageSubjectWindowMetrics = UsageSubjectMetrics & {
+  by_scope?: Record<string, UsageSubjectMetrics>;
+};
+
+export type UsageSubjectReport = {
+  id: string;
+  kind: 'main' | 'sprite';
+  sprite_id: string | null;
+  name: string;
+  status: 'active' | 'sleeping' | 'archived';
+  today: UsageSubjectWindowMetrics;
+  last_7_days: UsageSubjectWindowMetrics;
+  last_30_days: UsageSubjectWindowMetrics;
+  lifetime: UsageSubjectWindowMetrics;
+  selected_range?: UsageSubjectWindowMetrics;
+};
+
+export type UsageReportSubjectMeta = {
+  mode: 'all' | 'main' | 'sprite';
+  sprite_id: string | null;
+  name: string;
+  archived?: boolean;
+  sprite_count?: number;
+  active_sprite_count?: number;
+};
+
 export type UsageStats = {
   today?: UsageWindowStats;
   last_7_days?: UsageWindowStats;
@@ -227,6 +329,8 @@ export type UsageStats = {
   generated_at?: string;
   tracking_since?: string | null;
   compression_tracking_since?: string | null;
+  subject?: UsageReportSubjectMeta;
+  subjects?: UsageSubjectReport[];
 };
 
 export type ShortTermMemoryInfo = {

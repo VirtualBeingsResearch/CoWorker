@@ -13,6 +13,7 @@
 | Channel | Independent inbound/outbound transport such as WeCom, Weixin, or Stream |
 | Stream | Shared runtime for WebSocket, SSE, and Desktop profile registration, connection, and outbox |
 | Bubble | Parallel task with independent context and tool scope; may communicate with main or bind a participant |
+| Sprite | Persistent partner created or promoted by the main line or a human caretaker, with independent identity, model, memory domain, tasks, alarms, and bubbles; event-driven and idle by default |
 | Subconscious | MODE-scheduled background Bubble for summary, audit, exploration, gardening, or meta-reflection |
 | Skill | Reusable procedural knowledge defined in `SKILL.md` |
 | Palace | Domain composition layer in `PALACE.md`, assembling a thin card, Skills, and tagged memory in a Bubble |

@@ -1,12 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore, FileMemoryStore } from '@coworker/memory'
+import {
+  FileMemoryStore,
+  LEGACY_JSON_BACKUP_DIR,
+  MemoryEngine,
+  NoopEmbedder,
+  InMemoryMemoryStore,
+} from '@coworker/memory'
 import {
   AgentRuntime,
-  AnthropicProvider,
   Brain,
   BubbleManager,
   CommunicationTokenRegistry,
@@ -101,7 +106,7 @@ describe('@coworker/core', () => {
   })
 
   it('runs a full AgentRuntime step with SQLite memory recall (as user message, preserving system prompt cache) and MockLLMProvider', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const brain = new Brain()
     let capturedSystemPrompt = ''
     brain.registerProvider(
@@ -133,7 +138,7 @@ describe('@coworker/core', () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-core-s2-'))
     try {
       const stDb = path.join(tmp, 'short_term_snapshot.json')
-      const memStore = new SqliteMemoryStore(':memory:')
+      const memStore = new InMemoryMemoryStore()
       const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
       await memory.init()
 
@@ -197,7 +202,7 @@ describe('@coworker/core', () => {
   })
 
   it('enforces the communicate paradigm: plain text stays internal monologue and only communicate() sends externally', async () => {
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -439,7 +444,7 @@ describe('@coworker/core', () => {
     }
   })
 
-  it('reconciles WeCom legacy layers, sparsifies admin overrides, and calls native AnthropicProvider', async () => {
+  it('reconciles WeCom legacy layers, sparsifies admin overrides, and loads runtime model config', async () => {
     const baseWecom = foldLegacyWeComConfig({
       enabled: true,
       bot_id: 'bot-1',
@@ -490,54 +495,7 @@ describe('@coworker/core', () => {
       },
     })
 
-    let capturedUrl = ''
-    let capturedBody: Record<string, unknown> = {}
-    const provider = new AnthropicProvider({
-      name: 'claude',
-      apiKey: 'sk-ant-test',
-      defaultModel: 'claude-sonnet-4-6',
-      fetchImpl: async (url, init) => {
-        capturedUrl = String(url)
-        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-        return new Response(
-          JSON.stringify({
-            model: 'claude-sonnet-4-6',
-            stop_reason: 'tool_use',
-            content: [
-              { type: 'thinking', thinking: 'hmm' },
-              { type: 'text', text: 'calling tool' },
-              { type: 'tool_use', id: 'tu_1', name: 'breathe', input: {} },
-            ],
-            usage: { input_tokens: 15, output_tokens: 7, cache_read_input_tokens: 10 },
-          }),
-          { status: 200 },
-        )
-      },
-    })
-    const res = await provider.complete({
-      systemPrompt: 'SYS',
-      messages: [
-        { role: 'user', content: 'hi' },
-        {
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            { id: 'tc0', type: 'function', function: { name: 'get_context', arguments: '{}' } },
-          ],
-        },
-        { role: 'tool', content: 'ok', tool_call_id: 'tc0' },
-      ],
-      tools: [
-        { name: 'breathe', description: 'rest', parameters: { type: 'object', properties: {} } },
-      ],
-      thinkingEffort: 'high',
-    })
-    expect(capturedUrl).toBe('https://api.anthropic.com/v1/messages')
-    expect(capturedBody['thinking']).toEqual({ type: 'adaptive' })
-    expect(capturedBody['output_config']).toEqual({ effort: 'high' })
-    expect(res.reasoningContent).toBe('hmm')
-    expect(res.toolCalls[0]).toEqual({ id: 'tu_1', name: 'breathe', arguments: {} })
-    expect(res.usage).toEqual({ input_tokens: 15, output_tokens: 7, cached_tokens: 10 })
+    const provider = new MockLLMProvider('claude', 'claude-sonnet-4-6')
 
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-brain-cfg-'))
     try {
@@ -650,8 +608,34 @@ describe('@coworker/core', () => {
     usage.close()
   })
 
+  it('reports the lifetime average thinking seconds of a scope, most specific first', () => {
+    const usage = new UsageStatsStore(':memory:')
+    expect(usage.averageThinkingSeconds('bubble', 'mock', 'm1')).toBeNull()
+    const call = (scope: string, provider: string, model: string, durationMs: number) =>
+      usage.recordLlmCall({
+        scope,
+        provider,
+        model,
+        usage: { input_tokens: 10, output_tokens: 1 },
+        durationMs,
+      })
+    call('bubble', 'mock', 'm1', 4_000)
+    call('bubble', 'mock', 'm1', 8_000)
+    call('bubble', 'other', 'm1', 20_000)
+    call('main', 'mock', 'm1', 60_000)
+
+    // mock/m1 in the bubble scope: (4 + 8) / 2.
+    expect(usage.averageThinkingSeconds('bubble', 'mock', 'm1')).toBe(6)
+    // No timed sample for the provider: the model, then the whole scope.
+    expect(usage.averageThinkingSeconds('bubble', 'other', 'm1')).toBe(20)
+    expect(usage.averageThinkingSeconds('bubble', 'other', 'm9')).toBeCloseTo(32 / 3, 9)
+    // Another scope is never consulted.
+    expect(usage.averageThinkingSeconds('subconscious:x', 'mock', 'm1')).toBeNull()
+    usage.close()
+  })
+
   it('triggers automatic short-term compression, concurrency hints, and live passive_mode sleep updates', async () => {
-    const memStore = new SqliteMemoryStore(':memory:')
+    const memStore = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
     await memory.init()
 
@@ -743,6 +727,24 @@ describe('@coworker/core', () => {
       const engine = new MemoryEngine({ store: fileStore, embedder: new NoopEmbedder() })
       await engine.init()
       expect(engine.storeName).toBe('file')
+      expect(engine.supportsSearch).toBe(false)
+
+      // The legacy JSON became an Obsidian Markdown file under the main owner
+      // and its source was kept in the backup folder.
+      const mainFiles = readdirSync(path.join(fileDir, 'main'))
+      expect(mainFiles).toHaveLength(1)
+      expect(mainFiles[0]).toMatch(/^2026-11-26_health_py123\.md$/)
+      const markdown = readFileSync(path.join(fileDir, 'main', mainFiles[0]!), 'utf8')
+      expect(markdown).toContain('id: "py123"')
+      expect(markdown).toContain('tags: ["allergy"]')
+      expect(markdown.endsWith('用户对花生过敏，请勿推荐含花生食品')).toBe(true)
+      expect(readdirSync(path.join(fileDir, LEGACY_JSON_BACKUP_DIR))).toEqual(['py123.json'])
+      expect(await engine.get('py123')).toMatchObject({
+        content: '用户对花生过敏，请勿推荐含花生食品',
+        category: 'health',
+        tags: ['allergy'],
+        created_at: '2026-11-26T00:00:00.000Z',
+      })
 
       const writeRes = await engine.write('Prefers dark roast coffee every morning', {
         category: 'preference',
@@ -750,16 +752,21 @@ describe('@coworker/core', () => {
       })
       expect(writeRes.status).toBe('stored')
 
-      // CJK bigram match against Python legacy record
-      const cjkHits = await engine.search({ query: '过敏', top_k: 5, threshold: 0.1 })
-      expect(cjkHits[0]?.id).toBe('py123')
-
-      // Latin stemming match ("peanuts" -> not needed; "coffees" / "prefers" -> "prefer")
-      const latinHits = await engine.search({ query: 'roasting prefer', top_k: 5, threshold: 0.1 })
-      expect(latinHits.some((r) => r.content.includes('dark roast coffee'))).toBe(true)
+      // The file backend has no search engine: query_memory points the model at
+      // the Markdown files instead, and `list` still reads every record.
+      expect(await engine.search({ query: '过敏', top_k: 5, threshold: 0.1 })).toEqual([])
+      expect(await engine.search({ query: 'roasting prefer', top_k: 5, threshold: 0.1 })).toEqual(
+        [],
+      )
+      expect((await engine.list()).map((memory) => memory.id)).toContain(writeRes.ids[0] as string)
 
       expect(await engine.delete('py123')).toBe(true)
       expect(await engine.list('coworker', 10)).toHaveLength(1)
+      // The archived record moved into main/archive/ and left the live folder.
+      expect(
+        readdirSync(path.join(fileDir, 'main')).filter((name) => name.endsWith('.md')),
+      ).toHaveLength(1)
+      expect(readdirSync(path.join(fileDir, 'main', 'archive'))).toEqual([mainFiles[0]!])
       await engine.close()
 
       // InteractionLogger + InteractionLogStore + RuntimeEventCollector

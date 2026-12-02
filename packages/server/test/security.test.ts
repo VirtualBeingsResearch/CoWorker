@@ -12,7 +12,7 @@ import {
   loadConfig,
   MockLLMProvider,
 } from '@coworker/core'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp, StreamHub } from '../src/index.js'
 
 describe('@coworker/server adversarial security & boundary torture tests', () => {
@@ -36,7 +36,7 @@ describe('@coworker/server adversarial security & boundary torture tests', () =>
       COWORKER_PROFILE: 'server',
       COWORKER_DATA_DIR: path.join(tmp, 'data'),
     })
-    const store = new SqliteMemoryStore(':memory:')
+    const store = new InMemoryMemoryStore()
     const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
     await memory.init()
 

@@ -1,4 +1,6 @@
-import type { FullStatus, ProfileInfo } from './types';
+import type { ChatSpriteSummary, FullStatus, ProfileInfo } from './types';
+import { readAdminToken } from '../lib/adminToken';
+import { t } from '../i18n/admin';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -18,6 +20,32 @@ function describeError(detail: unknown): string {
   return detail ? JSON.stringify(detail) : '';
 }
 
+/**
+ * A refused administration request. `code` and `params` are stable across
+ * languages when the server names the refusal, so a page can word the error in
+ * the console's own language instead of the server's.
+ */
+export class AdminApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string = '',
+    readonly params: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'AdminApiError';
+  }
+}
+
+function readErrorCode(body: Record<string, unknown>): string {
+  return typeof body.code === 'string' ? body.code : '';
+}
+
+function readErrorParams(body: Record<string, unknown>): Record<string, unknown> {
+  if (!body.params || typeof body.params !== 'object' || Array.isArray(body.params)) return {};
+  return body.params as Record<string, unknown>;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init);
   if (!response.ok) {
@@ -31,21 +59,58 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Authenticated JSON request for the same-origin administration console. */
+export async function adminApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isForm = init.body instanceof FormData;
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...(init.body && !isForm ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${readAdminToken()}`,
+      ...init.headers,
+    },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const detail = describeError(body.detail || body.message) || t('请求失败 {{status}}', { status: response.status });
+    throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body));
+  }
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 export function postMessage(
   payload: {
     sender_id: string;
     content: string;
     conversation_id?: string;
+    /** `'sprite:<id>'` opens that sprite's direct Web Chat; main line when omitted. */
+    target?: string;
   },
   communicationToken = '',
 ) {
-  return requestJson<{ status: string; sender_id: string; conversation_id?: string }>('/messages', {
+  return requestJson<{
+    status: string;
+    sender_id: string;
+    conversation_id?: string;
+    target?: string;
+  }>('/messages', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(communicationToken ? { Authorization: `Bearer ${communicationToken}` } : {}),
     },
     body: JSON.stringify(payload),
+  });
+}
+
+/** Non-archived sprites the local Web Chat may talk to directly. */
+export function getChatSprites(communicationToken = '') {
+  return requestJson<{ sprites: ChatSpriteSummary[] }>('/api/chat/sprites', {
+    headers: communicationToken
+      ? { Authorization: `Bearer ${communicationToken}` }
+      : undefined,
   });
 }
 

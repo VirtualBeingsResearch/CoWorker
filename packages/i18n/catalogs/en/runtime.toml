@@ -1,12 +1,15 @@
 [source]
 file = "file drop"
 rest = "web chat"
+web_chat = "web direct chat"
 websocket = "WebSocket"
 wecom = "WeCom"
 weixin = "Weixin"
 telegram = "Telegram"
 coworker_desktop = "desktop"
 bubble = "bubble"
+sprite = "Sprite"
+main = "the main line"
 codex = "Codex"
 openai = "OpenAI-compatible HTTP"
 system = "system"
@@ -381,6 +384,14 @@ recovery = '''[system recovery] The previous cycle stopped after {{count}} conse
 The current context has been cleared and reset.
 Most recent error: {{error}}.'''
 system_error = "[system error] {{error}}"
+user_error_transient = "[System Notice] The model service is temporarily unavailable (network issue, rate limit, or upstream congestion). Your message is saved and the system is retrying automatically; I will reply once it recovers."
+user_error_auth = "[System Notice] Model authentication failed, so I cannot process your message right now. Your message is saved — please ask an administrator to check the API credentials or switch models."
+user_error_quota = "[System Notice] The model service quota or billing limit has been reached, so I cannot process your message right now. Your message is saved — please ask an administrator to top up or switch models."
+user_error_config = "[System Notice] The current model configuration is unavailable (no active model or target model not found). Your message is saved — please ask an administrator to check the model settings."
+user_error_overflow = "[System Notice] The conversation exceeded the model's context length limit; attempting automatic compression before retrying."
+user_error_overflow_reset = "[System Notice] The conversation exceeded the model's context length limit and automatic compression could not resolve it. An emergency backup was saved and the context was reset — please resend your message."
+user_error_request = "[System Notice] Encountered a request error while processing your message. Retrying shortly, please wait."
+user_error_context_reset = "[System Notice] Processing failed {{count}} times in a row. An emergency backup was saved and the current context was reset to recover — please resend your message."
 tool_required = "[System reminder] No tool was called. Please call a tool to accomplish your goal. Messages to the user must be sent through the communicate tool."
 skill_warning_title = "[skill loading warning] The following skills failed to load or are unavailable:"
 skill_warning_tail = "Do not assume these skills are available. If the current task depends on them, repair the skill files first or use other tools."
@@ -394,6 +405,8 @@ compression_failed = "Background memory compression failed; retrying in {{second
 tool_parse_error = "Tool argument JSON could not be parsed. Generate valid arguments and try again: {{error}}"
 auto_recall_title = "[automatic recall] The following long-term memories are relevant to the current conversation:"
 auto_recall_item = "{{index}}. id={{id}} [{{category}}] {{content}}"
+auto_recall_relations_title = "[automatic recall · entity relations]"
+auto_recall_relation_item = "R{{index}}. {{subject}} —{{predicate}}→ {{object}}"
 task_reminder = "[task reminder] {{count}} unfinished task(s) remain; view them with task_list / task_get."
 task_wakeup = "[task reminder] {{count}} unfinished task(s) interrupted sleep."
 task_details_hint = " has_details=true; use task_get to view details"
@@ -402,6 +415,7 @@ task_board_more = "... and {{count}} more; use task_list"
 concurrency_hint = "[parallel hint] {{count}} conversations have been active at the same time recently; a good moment to handle them in parallel with bubbles."
 reply_reminder = "[reply reminder] {{participant}} has been waiting {{seconds}} seconds without a communicate reply. Reply with communicate now if a response is still needed."
 placeholder_expired = "[placeholder ended] {{participant}} waited {{seconds}} seconds, so the system replaced the processing placeholder with \"{{notice}}\" and ended it. That message is still unanswered and there is no placeholder left to overwrite: send a new message with communicate if a reply is still needed."
+reply_reminder_restart = "[unanswered across a restart] The message {{participant}} sent before the process restarted has been waiting {{seconds}} seconds; after the restart there is no placeholder left to overwrite. If a reply is still needed, send a new message with communicate now."
 
 [bubble]
 cancelled = "The bubble was cancelled manually"
@@ -409,62 +423,111 @@ intercept_sleep = "A bubble is a goal-directed thread with a limited cycle budge
 intercept_restart = "This tool restarts the parent thread and is unavailable inside a bubble. Focus on the bubble goal."
 intercept_clear = "This tool compresses the parent thread's short-term memory and is unavailable inside a bubble."
 intercept_compress = "This tool compresses the parent thread's memory and is unavailable inside a bubble."
-intercept_communicate = "This bubble is not bound to a participant and cannot communicate externally. Ask the parent thread for help with bubble_send(target='main', message=...)."
+intercept_set_alarm = "Alarms belong to the main thread's timeline and cannot be set inside a bubble. Report anything that needs scheduled follow-up through bubble_done or communicate."
+intercept_cancel_alarm = "Alarms belong to the main thread's timeline and cannot be cancelled inside a bubble."
+intercept_persona = "Person records are maintained by the main thread and cannot be read or changed inside a bubble."
+intercept_bubble_cancel = "A bubble does not manage other bubbles; focus on its own goal and tell the main thread if another one must stop."
+intercept_bubble_spawn = "A bubble cannot spawn another bubble yet. Finish the goal in this thread and describe any further split-up work in the conclusion for the main thread."
+intercept_bubble_wait = "A bubble does not orchestrate sibling bubbles; complete its own goal and let the parent wait for the results."
+intercept_bubble_control = "A bubble cannot change another bubble's budget; only the main line adjusts the time and cycles of a running bubble."
+intercept_client_tool = "This bubble is not bound to a participant and cannot call client tools. Ask the owning runtime to handle client capabilities with communicate(participant_id='main', message=...)."
+intercept_sprite = "A bubble does not manage sprites: it cannot create, promote, change, archive, wake, or authorize one. Only the main line or a human caretaker may; tell the main line through communicate when it is needed."
+sent_parent = "Message sent to parent bubble {{id}}."
+depth_limit_spawn = "This bubble is already at the maximum nesting depth of {{max}} and cannot spawn another bubble. Finish the goal in this thread and report the result to the parent."
+depth_limit_wait = "This bubble is already at the maximum nesting depth of {{max}} and cannot wait on other bubbles. Complete its own goal and report the result to the parent."
+depth_limit_cancel = "This bubble is already at the maximum nesting depth of {{max}} and cannot cancel other bubbles. Finish its own goal and let the parent handle cancellation."
+depth_limit_control = "This bubble is already at the maximum nesting depth of {{max}} and cannot change another bubble's budget. Finish its own goal and let the parent manage its children."
+nested_identity = '''
+- You are a nested bubble at depth {{depth}} of at most {{max_depth}}, spawned by parent {{parent}}. Your conclusion is delivered to that parent's inbox, not directly to the main thread; report anything the main line must see through the parent.
+'''
+merge_workspace = "Workspace: {{mode}} ({{path}})"
+merge_workspace_branch = "Workspace branch: {{branch}}"
+merge_workspace_diff = "Workspace diff:\n{{diff}}"
 bound_conversation = ", conversation_id='{{conversation}}'"
 bound = '''- This bubble is bound to an external participant. New messages from that participant are routed directly to you. Reply with communicate(participant_id='{{participant}}'{{conversation}}, message=...). Copy these fixed IDs exactly and do not contact anyone else.
 '''
 handoff_transparency = '''- The system announces takeover only before the first inbound message or direct reply. It sends the matching completion notice only after a takeover notice was delivered. Direct replies are labeled automatically; do not repeat these notices.
 '''
-unbound = '''- This bubble is not bound to an external participant and cannot contact users through a communication channel. Send anything that must be surfaced through bubble_send(target='main').
+unbound = '''- This bubble is not bound to an external participant and cannot contact users through a communication channel. Anything that must reach a user goes through the runtime that owns the bubble.
 '''
 identity = '''[BUBBLE MODE]
 You are in an independent parallel thought thread (a bubble), with id {{id}} and goal: {{goal}}.
 You may execute at most {{max_cycles}} cycles. When finished, call bubble_done(result='...') to submit your conclusion.
 
 IMPORTANT MODEL
-- The parent thread cannot see this bubble's reasoning, tool calls, or intermediate conclusions.
-- The parent can see only the result submitted through bubble_done and messages sent explicitly through bubble_send.
-- Therefore result must be complete and self-contained, including critical data, a concise derivation, and the final conclusion. Never assume the parent knows what you did.
+- The runtime that owns this bubble cannot see its reasoning, tool calls, or intermediate conclusions.
+- It can see only the result submitted through bubble_done and messages sent explicitly through communicate.
+- Therefore result must be complete and self-contained, including critical data, a concise derivation, and the final conclusion. Never assume the other side knows what you did.
 
 COMMUNICATION
-- Use bubble_send(target='main', message=...) for progress or coordination with the parent.
-- Use bubble_send(target='bbl_xxxx', message=...) to communicate with another bubble.
-- Use bubble_done(result='...', checkpoint=True) to send an intermediate conclusion and continue. The parent may reply through bubble_send, which is injected next cycle.
+- Your owner address is {{owner}}: report progress or anything that needs coordination with communicate(participant_id='{{owner}}', message=...).
+- Talk to a bubble you spawned yourself with communicate(participant_id='bubble:<child id>', message=...). No other bubble is reachable.
+- Use bubble_done(result='...', checkpoint=True) to send an intermediate conclusion and continue. The owner may reply through communicate, which is injected next cycle.
   Use bubble_done(result='...') to submit the final conclusion and stop.
 
 CAUTIONS
 {{external}}- Tools such as task_create and execute_code use independent job storage and do not affect the parent, but the filesystem is shared. Prefer a separate cwd for execute_code. When waiting for code output, block=true usually uses fewer cycles than repeatedly calling get_code_result.
 - Do not call restart_self, clear_short_term_memory, compress_memory, or other tools that alter parent-thread state.'''
-resume = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
+identity_pin_label = "Bubble identity"
+instructions_pin_label = "Standing instructions"
+instructions_pin_header = "These are every instruction the main line or the parent bubble has given you, oldest first. Keep following them no matter how your memory is compressed; when two conflict, the later one wins:"
+instructions_pin_item = "{{index}}. {{text}}"
+resume_timeout = "[system] This bubble previously reached its cycle limit and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue from the existing context; if the task is complete, call bubble_done(result=...)."
+resume_done = "[system] This bubble previously finished its task and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Continue the follow-up work from the existing context; when it is complete, call bubble_done(result=...) again."
+resume_error = "[system] This bubble previously stopped on an execution error and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Review the existing context and error, then continue; when the task is complete, call bubble_done(result=...)."
+resume_interrupted = "[system] This bubble was interrupted by a process restart and is now resuming for the {{count}} time. Its cumulative budget is now {{max_cycles}} cycles. Its full context has been restored; continue the task and call bubble_done(result=...) when it is complete."
 nudge = "[system] Continue the task, or call bubble_done(result=...) to submit the final conclusion."
 from_bubble = "[from {{sender}}] {{message}}"
+tool_result_folded = '''[tool output folded] The {{tool}} call returned {{chars}} characters, above the inline limit. The complete output was saved to {{path}}. Head preview:
+
+{{preview}}
+
+To read more, call read_file(path='{{path}}', offset=..., limit=...) in pages instead of reading the whole file at once.'''
 burst_warning = '''[system warning] This bubble is about to end.
-Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the parent automatically; do not duplicate it with bubble_send.
-Only call bubble_send(target='main', message=...) first for a separate matter that the parent must handle immediately and that does not belong in the conclusion.
+Call bubble_done(result=...) now with a complete, self-contained conclusion. If the work is unfinished or nearly finished, call bubble_done(result=..., checkpoint=True) with an intermediate conclusion and then continue. The result is forwarded to the owner automatically; do not duplicate it with communicate.
+Only use communicate to the owner address first for a separate matter that must be handled immediately and that does not belong in the conclusion.
 If bubble_done is not called this cycle, the system will summarize the thought process automatically and may lose critical details.'''
+wall_clock_warning_soon = "[system warning] About {{seconds}} seconds of the time budget are left, roughly two more cycles. Start wrapping up: open no new exploration and prepare your conclusion."
+wall_clock_warning_last = "[system warning] Only the last cycle of the time budget is left (about {{seconds}} seconds). Call bubble_done(result=...) now with your best result; once the time is gone, only an automatic summary remains."
 checkpoint_message = '''[bubble checkpoint] id={{id}} | checkpoint {{count}}
 Interim conclusion: {{result}}
-The bubble is still running. Send feedback with bubble_send('{{id}}', ...).'''
-checkpoint_extended = "Checkpoint {{count}} was sent to the parent; the budget was extended by {{extension}} cycles. Continue."
-checkpoint_sent = "Checkpoint {{count}} was sent to the parent. Continue."
+The bubble is still running. Send feedback with communicate(participant_id='bubble:{{id}}', ...).'''
+checkpoint_extended = "Checkpoint {{count}} was sent to the owner; the budget was extended by {{extension}} cycles. Continue."
+checkpoint_sent = "Checkpoint {{count}} was sent to the owner. Continue."
 completed = "Bubble {{id}} is complete and its conclusion was recorded."
-sent_main = "Message sent to the main thread."
-target_missing = "Target bubble '{{target}}' was not found or has completed."
-target_terminal = "Target bubble '{{target}}' has terminated and cannot receive messages."
+sent_main = "Message delivered to {{owner}}."
 sent_bubble = "Message sent to bubble {{target}}."
 summary_hint = "Bubble goal: {{goal}}"
 summary_failed = "(automatic summary failed: {{error}})"
-resume_hint = "[resume hint] If the task is unfinished, within {{seconds}}s call bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) to continue with the existing context."
+summary_context_missing = "the bubble stopped before its context was initialized"
+summary_reason_wall_clock = "[wall-clock budget] This run reached its {{seconds}}s limit; the following is a best-effort summary of the progress so far."
+summary_reason_max_input_tokens = "[input-token budget] This bubble reached its cumulative input budget ({{input}}/{{max}}); the following is a best-effort summary of the progress so far."
+wall_clock_timeout = "The bubble exceeded its wall-clock budget of {{seconds}}s"
+wait_input_started = "[system] The bubble is waiting for new input (up to {{seconds}}s). Reason: {{reason}}"
+wait_input_no_reason = "(not specified)"
+wait_input_woken = "[system] New input arrived and will be injected in the next cycle. The bubble is running again. Wait reason: {{reason}}"
+wait_input_timeout = "[system] No new input arrived within {{seconds}}s. The bubble is running again; continue the task, wait again, or call bubble_done(result=...)."
+wait_input_cancelled = "[system] The bubble was cancelled while waiting for input."
+wait_input_wall_clock = "[system] The bubble's wall-clock budget expired while waiting for input."
+resume_hint = "[resume hint] If the task is unfinished, call bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) to restore its context from the persisted snapshot and continue."
 status_done = "completed successfully"
 status_timeout = "summarized after reaching the cycle limit"
+status_timeout_wall_clock = "timed out on its wall-clock budget"
+status_timeout_max_input_tokens = "summarized after reaching its input-token budget"
 status_error = "execution error"
 status_cancelled = "cancelled"
+status_interrupted = "interrupted by a process restart"
+status_promoted = "promoted to a sprite"
 merge_header = "[bubble result] id={{id}} | status={{status}} | {{cycles}} cycles | {{seconds}}s elapsed"
 merge_goal = "Goal: {{goal}}"
 merge_participant = "Participant: {{participant}}"
 merge_conversation = "Conversation: {{conversation}}"
 merge_checkpoints = "Checkpoints: {{count}}"
-merge_resumes = "Timeout resumes: {{count}}"
+merge_resumes = "Resumes: {{count}}"
+merge_usage = "Token usage: input {{input}} / output {{output}} / cached {{cached}} / reasoning {{reasoning}}"
+merge_activity = "Last activity: {{activity}}"
+merge_timeout_wall_clock = "Stop reason: wall-clock budget of {{seconds}}s expired"
+merge_timeout_max_input_tokens = "Stop reason: input-token budget reached ({{input}}/{{max}})"
 merge_cycle = "- Cycle {{cycle}}: called {{tools}}"
 merge_process = "Thought process:"
 merge_more_cycles = "  ... ({{count}} cycles total)"
@@ -474,22 +537,72 @@ merge_error = "Error: {{error}}"
 merge_result = '''Conclusion:
 {{result}}'''
 merge_no_result = "(no conclusion)"
+merge_artifacts = "Artifacts ({{count}}):"
+merge_artifact_item = "- {{path}}{{kind}}{{description}}"
+merge_artifact_kind = " [{{kind}}]"
+merge_artifact_description = " — {{description}}"
+output_schema_guidance = '''OUTPUT CONTRACT
+- The final bubble_done(result=...) must contain valid JSON matching this JSON Schema:
+{{schema}}
+- Return the JSON value itself, without prose or a fenced code block. Invalid JSON or a schema mismatch returns a validation error and allows one correction.'''
+output_schema_error_type = "{{path}}: expected {{expected}}, got {{actual}}"
+output_schema_error_required = "{{path}}: required field '{{key}}' is missing"
+output_schema_error_enum = "{{path}}: value must be one of {{values}}"
+output_schema_error_additional_property = "{{path}}: property '{{key}}' is not allowed"
+output_schema_error_min_length = "{{path}}: shorter than the minimum length {{limit}}"
+output_schema_error_max_length = "{{path}}: longer than the maximum length {{limit}}"
+output_schema_error_minimum = "{{path}}: less than the minimum {{limit}}"
+output_schema_error_maximum = "{{path}}: greater than the maximum {{limit}}"
+output_schema_error_min_items = "{{path}}: fewer than {{limit}} items"
+output_schema_error_max_items = "{{path}}: more than {{limit}} items"
+output_schema_error_pattern = "{{path}}: does not match pattern {{pattern}}"
+output_schema_error_unknown = "{{path}}: violates the output schema"
+output_schema_parse_error = "The result is not valid JSON: {{error}}"
+output_schema_failure_details = '''Validation errors:
+{{errors}}
+
+Schema:
+{{schema}}'''
+output_schema_retry = '''[output schema] The final result was rejected (correction attempt {{attempt}} of {{max_attempts}}).
+{{details}}
+
+Call bubble_done(result=...) again with corrected JSON.'''
+output_schema_failed = '''[output schema] The final result still does not satisfy the output schema; the bubble ends with status=error.
+{{details}}'''
+output_schema_no_retry_cycle = '''[output schema] The final result does not satisfy the output schema and no cycle is left for correction (the hard cycle cap was reached); the bubble ends with status=error.
+{{details}}'''
+interrupted_notice_header = "[system] {{count}} bubble(s) were still running when the process restarted and are now marked interrupted:"
+interrupted_notice_item = "- {{id}} | goal: {{goal}} | cycles: {{cycles}}/{{max_cycles}} | bound to: {{participant}} | last activity: {{last_activity}}"
+interrupted_notice_hint = "  resume: bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores the full context and continues."
+interrupted_unbound = "unbound"
+interrupted_notice_waiting = "  ⚠ {{participant}} was told this bubble took over and is still waiting for a reply: resume the bubble, or answer with communicate directly."
+
+[bubble.messaging]
+delivered_to_bubble = "Instruction delivered to {{target}}; it is injected on the bubble's next cycle, and a waiting bubble wakes up at once."
+bubble_terminal = "{{target}} has already ended ({{status}}) and cannot take instructions. {{hint}}"
+hint_promoted = "It was promoted to a sprite; use communicate(participant_id=\"{{sprite}}\", message=...) instead."
+hint_cancelled = "It was cancelled; start a new bubble with bubble_spawn to redo the work."
+hint_resume = "bubble_spawn(bubble_id='{{id}}', goal='resume instructions', max_cycles=...) restores its snapshot and continues."
+no_bubble_store = "{{target}} is a bubble address, but this runtime has no bubble store to deliver to."
 
 [handoff]
 reply_prefix = "🫧 Bubble: "
 start = "🫧 This conversation has been handed to a bubble (ID: {{id}}). It will reply directly; the main thread will resume control when it finishes."
 resume = "🫧 This conversation has been handed back to the bubble (ID: {{id}}). It will reply directly; the main thread will resume control when it finishes."
 end = "🫧 Bubble handling has ended (ID: {{id}}). The main thread will handle subsequent messages."
+progress_thinking = "🫧 Handed to the bubble; the bubble is thinking…"
+progress_resumed = "🫧 Handed back to the bubble; the bubble is thinking…"
 
 [subconscious]
 intercept_switch_model = "The subconscious uses an independent brain, so switching the model here has no effect. Focus on the current reflection task."
-intercept_communicate = "The subconscious cannot contact users directly. Send anything the main thread should know with bubble_send(target='main')."
+intercept_communicate = "The subconscious cannot contact users or the main line directly. Put anything the main line should know into the bubble_done conclusion."
 intercept_connections = "The subconscious does not operate external connections directly."
 intercept_set_alarm = "The subconscious must not set alarms on the main thread's timeline."
 intercept_cancel_alarm = "The subconscious must not cancel main-thread alarms."
 intercept_list_alarms = "The subconscious does not need to inspect main-thread alarms."
 intercept_spawn = "The subconscious must not derive another bubble. Complete the reflection in this thread."
 intercept_bubbles = "The subconscious must not manage other bubbles."
+intercept_sprites = "The subconscious must not create, promote, archive, or authorize sprites."
 intercept_write = "The subconscious does not need to write files."
 intercept_code = "The subconscious must not execute code."
 intercept_jobs = "The subconscious must not manage code jobs."
@@ -622,3 +735,46 @@ allowed_email_invalid = "Invalid email in TUNNEL__QUICK_ALLOWED_EMAILS: {{email}
 [migrate]
 legacy_chroma_title = "Found {{count}} long-term memories left in Chroma by a Python installation"
 legacy_chroma_reason = "On first start the memory backend is explicitly set to mem0 and this Chroma directory keeps being used; nothing else is required."
+
+[sprite]
+action_create = "create"
+action_unarchive = "unarchive"
+max_active = "The active sprite limit ({{max}}) has been reached; cannot {{action}} another sprite. Archive a sprite or raise AGENT__MAX_ACTIVE_SPRITES."
+load_limit = "Sprite {{id}} was not loaded: the active sprite limit ({{max}}) has been reached."
+load_failed = "Failed to load sprite {{id}}: {{error}}"
+not_found = "Sprite not found: {{id}}"
+already_exists = "Sprite already exists: {{id}}"
+name_required = "Creating a sprite requires a non-empty name."
+provider_unknown = "The provider configured for the sprite is not registered: {{provider}}"
+tool_forbidden = "A sprite may not use the host-level tool {{name}}; only the main line or a human caretaker may perform that operation."
+role_required = "Creating a sprite requires a non-empty responsibility description."
+name_too_long = "A sprite name is at most {{max}} characters; received: {{name}}."
+name_taken = "There is already a sprite named \"{{name}}\". A new living being should not be given a sibling's name; choose another. Existing names: {{names}}"
+name_is_host = "\"{{name}}\" is the main line's own name; a sprite cannot share its host's name. Choose another."
+name_reserved = "\"{{name}}\" is an address or a reserved word and cannot be a sprite's name; choose a real name."
+prompt_template_invalid = "The sprite prompt template is invalid ({{code}}{{variable}}). Each variable must stand alone on its own line and appear once, and IDENTITY, GUIDELINES, and LANGUAGE_POLICY are required; leave it empty for the default layout."
+transfer_participant_required = "transfer and release need a participant_id."
+transfer_forbidden_address = "{{participant}} cannot be handed to a sprite: host control channels and internal addresses are not external conversations."
+transfer_archived = "Sprite {{sprite}} is archived and cannot take over a conversation; wake it first."
+transfer_bubble_owns = "The conversation with {{participant}} is being handled by bubble {{bubble}}. Let it finish, or cancel it, before handing the conversation to a sprite."
+transfer_other_sprite = "The conversation with {{participant}} already belongs to sprite {{name}} ({{sprite}}). Release it first, or work with that sprite directly."
+
+[sprite.handoff]
+start = "{{host}} has handed this conversation to {{name}}, who answers directly from now on."
+end = "{{name}} is done with this conversation; {{host}} handles it again."
+progress_thinking = "Handed to {{name}}; {{name}} is thinking…"
+note = "[conversation handed over] {{host}} handed you the conversation with {{participant}}. What the participant is asking: {{note}}"
+write_denied_hint = "A sprite writes only its own files; yours is {{path}}."
+
+[sprite.messaging]
+not_found = "Sprite not found: {{sprite}}"
+archived = "Sprite is archived: {{sprite}}. Unarchive it or ask the main line first."
+not_loaded = "Sprite is not currently loaded: {{sprite}}. Try again shortly or ask the main line."
+invalid_participant = "Invalid direct-chat participant: {{participant}}. Internal, host control, and empty addresses cannot talk to a sprite."
+delivered_to_sprite = "Message delivered to sprite {{name}} ({{sprite}})."
+delivered_to_main = "Message delivered to the main line (from {{sprite}})."
+delivered_to_peer = "Message delivered to peer sprite {{name}} ({{sprite}})."
+self_send = "A sprite cannot message itself; use main or a peer sprite address instead."
+control_forbidden = "A sprite may never use the host control channel {{participant}}."
+external_not_authorized = "Sprite {{sprite}} is not authorized to contact {{participant}} directly. Ask the main line through communicate(participant_id=\"{{main}}\", message=...), or have the main line or a human caretaker grant access."
+signature = "✨ Sprite {{name}}: "

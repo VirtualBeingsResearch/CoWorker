@@ -25,6 +25,7 @@
 | 了解数据保存在哪里、什么可能外发 | [数据与信任边界](architecture/data-boundaries.md) |
 | 理解项目为何以虚拟生命为目标 | [虚拟生命理念与生命架构](architecture/lifeform-philosophy.md) |
 | 理解身份、记忆、工具与生命循环 | [核心概念与能力](architecture/concepts.md) |
+| 了解泡泡（Bubble）与精灵（Sprite）机制 | [泡泡与精灵运行机制](architecture/bubbles-and-sprites.md) |
 | 查找 Bubble、Palace、Participant 等术语 | [术语表](glossary.md) |
 
 ## 功能域
@@ -50,6 +51,7 @@
 - [核心概念与能力](architecture/concepts.md)
 - [运行时架构与消息流](architecture/runtime-flow.md)
 - [数据与信任边界](architecture/data-boundaries.md)
+- [泡泡（Bubble）与精灵（Sprite）运行机制](architecture/bubbles-and-sprites.md)
 
 ### [通信与客户端](channels/README.md)
 

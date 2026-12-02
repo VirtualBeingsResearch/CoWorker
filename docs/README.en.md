@@ -25,6 +25,7 @@ This documentation covers operation, configuration, communication surfaces, prod
 | Understand local storage and outbound data | [Data and trust boundaries](architecture/data-boundaries.en.md) |
 | Understand why the project pursues virtual life | [Virtual-Life Philosophy and Life Architecture](architecture/lifeform-philosophy.en.md) |
 | Learn how identity, memory, tools, and the runtime fit together | [Core concepts and capabilities](architecture/concepts.en.md) |
+| Understand Bubbles and persistent Sprite partners | [Bubbles and Sprites Runtime Model](architecture/bubbles-and-sprites.en.md) |
 | Look up terms such as Bubble, Palace, and Participant | [Glossary](glossary.en.md) |
 
 ## Functional domains
@@ -50,6 +51,7 @@ Runtime model, memory mechanisms, storage locations, and trust boundaries.
 - [Core concepts and capabilities](architecture/concepts.en.md)
 - [Runtime Architecture and Message Flow](architecture/runtime-flow.en.md)
 - [Data and trust boundaries](architecture/data-boundaries.en.md)
+- [Bubbles and Sprites Runtime Model](architecture/bubbles-and-sprites.en.md)
 
 ### [Channels and clients](channels/README.en.md)
 

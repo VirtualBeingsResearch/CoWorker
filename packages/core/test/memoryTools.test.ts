@@ -9,8 +9,16 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, SqliteMemoryStore } from '@coworker/memory'
+import { tr, withLocale } from '@coworker/i18n'
+import {
+  FileMemoryStore,
+  MAIN_MEMORY_OWNER,
+  MemoryEngine,
+  NoopEmbedder,
+  SHARED_MEMORY_OWNER,
+  InMemoryMemoryStore,
+  spriteMemoryOwner,
+} from '@coworker/memory'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
@@ -51,7 +59,7 @@ function newestSnapshot(dir: string): string {
 
 async function newMemory(): Promise<MemoryEngine> {
   const memory = new MemoryEngine({
-    store: new SqliteMemoryStore(':memory:'),
+    store: new InMemoryMemoryStore(),
     embedder: new NoopEmbedder(),
   })
   await memory.init()
@@ -119,6 +127,8 @@ describe('query_memory takes a query, a time window or both (T6)', () => {
       'limit',
       'start',
       'end',
+      'owner',
+      'scope',
     ])
     expect(parameters['required']).toEqual([])
     const limit = (parameters['properties'] as Record<string, Record<string, unknown>>)['limit']
@@ -281,7 +291,15 @@ describe('query_memory recalls a time window (T6)', () => {
 
   it('combines the window-filtered long-term hits with an LLM summary focused on the query', async () => {
     const memory = await newMemory()
-    await memory.write('提到了方案 A', { category: 'task' })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-06-01T09:30:00'))
+      await memory.write('提到了方案 A', { category: 'task' })
+      vi.setSystemTime(new Date('2026-06-02T09:30:00'))
+      await memory.write('窗口外的方案 B', { category: 'task' })
+    } finally {
+      vi.useRealTimers()
+    }
     const search = vi.spyOn(memory, 'search')
     const brain = brainAnswering('{"summary":"时间窗聚焦摘要"}')
     const summarize = vi.spyOn(brain, 'summarize')
@@ -438,6 +456,120 @@ describe('query_memory keeps its output short (T6)', () => {
     expect(remaining).toHaveLength(1)
     expect(remaining[0]).not.toBe(path.basename(first))
     expect(statSync(path.join(snapshotDir, remaining[0]!)).mtimeMs).toBeGreaterThan(stale.getTime())
+  })
+})
+
+describe('query_memory on the file backend', () => {
+  async function fileMemory(): Promise<{ memory: MemoryEngine; dir: string }> {
+    const dir = path.join(tempDir(), 'long_term')
+    const memory = new MemoryEngine({
+      store: new FileMemoryStore(dir),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    return { memory, dir }
+  }
+
+  function directoryListing(dirs: string[]): string {
+    return dirs.map((dir) => `- ${dir}`).join('\n')
+  }
+
+  async function guidanceFor(
+    dir: string,
+    locale: 'zh-CN' | 'en',
+    owners: string[] = ['main', 'shared'],
+  ): Promise<string> {
+    const memoryDirs = owners.map((owner) => path.resolve(dir, owner))
+    const entityDirs = owners.map((owner) => path.resolve(dir, '..', 'entities', owner))
+    return withLocale(locale, () =>
+      tr('memory.query.file_backend_guidance', {
+        directories: directoryListing(memoryDirs),
+        entity_directories: directoryListing(entityDirs),
+      }),
+    )
+  }
+
+  it('points the model at the readable Markdown directories in both locales', async () => {
+    const { memory, dir } = await fileMemory()
+    await memory.write('main archive note')
+    const snapshotDir = path.join(tempDir(), 'qmem')
+    const [query] = createMemoryTools(memory, { snapshotDir })
+    const tool = query as Tool
+
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const expected = await guidanceFor(dir, locale)
+      const out = text(await withLocale(locale, () => tool.execute({ query: 'archive' }, {})))
+      expect(out, locale).toBe(expected)
+    }
+
+    // The backend has no search engine, so the tool never calls it, and the
+    // guidance alone needs no result snapshot.
+    const search = vi.spyOn(memory, 'search')
+    await tool.execute({ query: 'archive' }, {})
+    expect(search).not.toHaveBeenCalled()
+    expect(existsSync(snapshotDir)).toBe(false)
+  })
+
+  it('never reveals the main or another sprite directory to a sprite view', async () => {
+    const { memory, dir } = await fileMemory()
+    const owner = spriteMemoryOwner('scout')
+    await memory.write('main archive secret', { userId: MAIN_MEMORY_OWNER })
+    await memory.write('sprite archive secret', { userId: owner })
+    await memory.write('shared archive glossary', { userId: SHARED_MEMORY_OWNER })
+    const view = memory.createScopedView({ owner })
+    const [query] = createMemoryTools(view, { snapshotDir: path.join(tempDir(), 'qmem') })
+    const tool = query as Tool
+
+    const out = text(await tool.execute({ query: 'archive' }, {}))
+    expect(out).toContain(path.resolve(dir, 'sprite_scout'))
+    expect(out).toContain(path.resolve(dir, 'shared'))
+    expect(out).toContain(path.resolve(dir, '..', 'entities', 'sprite_scout'))
+    expect(out).toContain(path.resolve(dir, '..', 'entities', 'shared'))
+    expect(out).not.toContain(path.resolve(dir, 'main'))
+    expect(out).not.toContain(path.resolve(dir, '..', 'entities', 'main'))
+
+    // An explicitly requested owner is honored only when the scope may read it.
+    const deniedMain = text(await tool.execute({ query: 'archive', owner: MAIN_MEMORY_OWNER }, {}))
+    expect(deniedMain).toContain(tr('memory.query.file_backend_no_dirs'))
+    expect(deniedMain).toContain(tr('memory.query.file_backend_no_entity_dirs'))
+    expect(deniedMain).not.toContain(path.resolve(dir, 'main'))
+
+    const deniedSprite = text(
+      await tool.execute({ query: 'archive', owner: spriteMemoryOwner('other') }, {}),
+    )
+    expect(deniedSprite).toContain(tr('memory.query.file_backend_no_dirs'))
+    expect(deniedSprite).not.toContain(path.resolve(dir, 'sprite_other'))
+  })
+
+  it('keeps the T1 time-window focus and appends the file guidance when both are given', async () => {
+    const { memory, dir } = await fileMemory()
+    await memory.write('stored but not searchable', { category: 'knowledge' })
+    const snapshotDir = path.join(tempDir(), 'qmem')
+    const [query] = createMemoryTools(memory, {
+      shortTerm: shortTermWithTree(),
+      snapshotDir,
+    })
+    const tool = query as Tool
+    const englishGuidance = await guidanceFor(dir, 'en')
+    const search = vi.spyOn(memory, 'search')
+
+    const out = text(await withLocale('en', () => tool.execute({ query: '方案', ...WINDOW }, {})))
+    expect(out).toContain(withLocale('en', () => tr('memory.query.focus_title')))
+    expect(out).toContain('T1.')
+    expect(out).toContain('父摘要')
+    expect(out).toContain(englishGuidance)
+    expect(search).not.toHaveBeenCalled()
+
+    // The snapshot keeps both the focused window and the file guidance.
+    const snapshot = readFileSync(newestSnapshot(snapshotDir), 'utf8')
+    expect(snapshot).toContain('T1')
+    expect(snapshot).toContain('父摘要')
+    expect(snapshot).toContain(englishGuidance)
+
+    // A time-window-only recall is unchanged and never mentions long-term files.
+    const recall = text(await tool.execute({ start: WINDOW.start, end: WINDOW.end }, {}))
+    expect(recall).toContain('父摘要')
+    expect(recall).not.toContain('supportsSearch')
   })
 })
 

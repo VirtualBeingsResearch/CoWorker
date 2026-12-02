@@ -54,6 +54,8 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '已保存，{{count}} 项修改已立即生效。': 'Saved. {{count}} change applies now.',
   '已保存，{{count}} 项修改将在安全重启后生效。': 'Saved. {{count}} change applies after a safe restart.',
   '{{count}} 个联系地址': '{{count}} contact address',
+  '{{count}} 个活跃泡泡': '{{count}} active bubble',
+  '活跃泡泡 {{count}}': '{{count}} active bubble',
   '{{count}} 轮推理': '{{count}} reasoning round',
   '收到了 {{count}} 个附件。': 'Received {{count}} attachment.',
   '收到 {{count}} 张图片。': 'Received {{count}} image.',

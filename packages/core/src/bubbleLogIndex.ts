@@ -14,12 +14,31 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import type { Bubble } from './bubble.js'
+import {
+  type Bubble,
+  type BubbleArtifact,
+  type BubbleContextMode,
+  type BubbleTokenUsage,
+  emptyBubbleTokenUsage,
+  normalizeBubbleArtifacts,
+  normalizeBubbleContextFiles,
+  normalizeBubbleOutputSchema,
+} from './bubble.js'
+import { normalizeBubbleWorkspaceMode, type BubbleWorkspaceMode } from './bubbleWorkspace.js'
 
 export const BUBBLE_INDEX_FILENAME = 'bubble_index.json'
-export const BUBBLE_INDEX_VERSION = 2
+export const BUBBLE_INDEX_VERSION = 3
+/** Version 2 indexes predate the token-usage and activity fields. */
+const LEGACY_BUBBLE_INDEX_VERSION = 2
 
-const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled', 'timeout'])
+const TERMINAL_STATUSES = new Set([
+  'done',
+  'error',
+  'cancelled',
+  'timeout',
+  'interrupted',
+  'promoted',
+])
 const TAIL_READ_BYTES = 16 * 1024
 
 export interface CompletedBubbleSummary {
@@ -28,6 +47,8 @@ export interface CompletedBubbleSummary {
   mode: string
   goal: string
   status: string
+  /** Sprite this bubble was promoted into; empty for ordinary bubbles. */
+  promoted_sprite_id: string
   provider: string
   model: string
   cycles_used: number
@@ -37,32 +58,94 @@ export interface CompletedBubbleSummary {
   handoff_transparency: boolean
   resume_count: number
   palaces: string[]
+  context_mode: BubbleContextMode
+  context_files: string[]
+  output_schema: Record<string, unknown> | null
+  artifacts: BubbleArtifact[]
+  parent_id: string | null
+  root_id: string
+  depth: number
+  workspace_mode: BubbleWorkspaceMode
+  workspace_path: string
+  workspace_branch: string
+  workspace_diff_stat: string
   created_at: string
   finished_at: string
   elapsed_seconds: number
   result: string
   error: string
+  token_usage: BubbleTokenUsage
+  activity: string
+  last_activity: string
 }
 
-export function bubbleToDict(bubble: Bubble): Record<string, unknown> {
+function normalizeActivity(raw: unknown, fallback = 'idle'): string {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || fallback
+}
+
+function normalizeParentId(raw: unknown): string | null {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || null
+}
+
+function normalizeRootId(raw: unknown, id: string): string {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  return value || id
+}
+
+function normalizeDepth(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 1 ? n : 1
+}
+
+function normalizeWorkspaceText(raw: unknown): string {
+  return typeof raw === 'string' ? raw : ''
+}
+
+function normalizeTokenUsage(raw: unknown): BubbleTokenUsage {
+  const usage = emptyBubbleTokenUsage()
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return usage
+  const rec = raw as Record<string, unknown>
+  const count = (value: unknown): number => {
+    const n = Number(value)
+    return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0
+  }
+  usage.input_tokens = count(rec['input_tokens'])
+  usage.output_tokens = count(rec['output_tokens'])
+  usage.cached_tokens = count(rec['cached_tokens'])
+  usage.reasoning_tokens = Math.min(usage.output_tokens, count(rec['reasoning_tokens']))
+  return usage
+}
+
+function normalizeCompletedBubbleSummary(record: Record<string, unknown>): CompletedBubbleSummary {
+  const activity = normalizeActivity(record['activity'])
+  const freshStart = record['fresh_start'] === true
+  const rawMode = typeof record['context_mode'] === 'string' ? record['context_mode'] : ''
+  const contextMode: BubbleContextMode =
+    rawMode === 'full' || rawMode === 'participant' || rawMode === 'fresh'
+      ? rawMode
+      : freshStart
+        ? 'fresh'
+        : 'full'
   return {
-    id: bubble.id,
-    goal: bubble.goal,
-    status: bubble.status,
-    provider: bubble.provider,
-    model: bubble.model,
-    cycles_used: bubble.cycles_used,
-    max_cycles: bubble.max_cycles,
-    participant_id: bubble.participant_id,
-    conversation_id: bubble.conversation_id,
-    handoff_transparency: bubble.handoff_transparency,
-    resume_count: bubble.resume_count,
-    palaces: bubble.palaces,
-    created_at: bubble.created_at.toISOString(),
-    finished_at: bubble.finished_at ? bubble.finished_at.toISOString() : null,
-    elapsed_seconds: bubble.elapsedSeconds(),
-    result: bubble.result,
-    error: bubble.error,
+    ...(record as unknown as CompletedBubbleSummary),
+    promoted_sprite_id: normalizeWorkspaceText(record['promoted_sprite_id']),
+    palaces: Array.isArray(record['palaces']) ? record['palaces'].map((v) => String(v)) : [],
+    context_mode: contextMode,
+    context_files: normalizeBubbleContextFiles(record['context_files']),
+    output_schema: normalizeBubbleOutputSchema(record['output_schema']),
+    artifacts: normalizeBubbleArtifacts(record['artifacts']),
+    parent_id: normalizeParentId(record['parent_id']),
+    root_id: normalizeRootId(record['root_id'], String(record['id'] ?? '')),
+    depth: normalizeDepth(record['depth']),
+    workspace_mode: normalizeBubbleWorkspaceMode(record['workspace_mode']),
+    workspace_path: normalizeWorkspaceText(record['workspace_path']),
+    workspace_branch: normalizeWorkspaceText(record['workspace_branch']),
+    workspace_diff_stat: normalizeWorkspaceText(record['workspace_diff_stat']),
+    token_usage: normalizeTokenUsage(record['token_usage']),
+    activity,
+    last_activity: normalizeActivity(record['last_activity'], activity),
   }
 }
 
@@ -71,14 +154,31 @@ export function bubbleToSnapshotEvent(bubble: Bubble): Record<string, unknown> {
     type: 'bubble_snapshot',
     status: bubble.status,
     goal: bubble.goal,
+    mode: bubble.mode,
     result: bubble.result,
     error: bubble.error,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     participant_id: bubble.participant_id,
     conversation_id: bubble.conversation_id,
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
+    last_activity: bubble.last_activity,
+    stop_reason: bubble.stop_reason,
     content:
-      bubble.status === 'running'
+      bubble.status === 'running' || bubble.status === 'waiting'
         ? tr('api.admin.detail_log_pending')
         : tr('api.admin.detail_log_unavailable'),
     ts: bubble.created_at.toISOString(),
@@ -98,6 +198,7 @@ export function buildCompletedBubbleSummary(
     mode,
     goal: bubble.goal,
     status: bubble.status,
+    promoted_sprite_id: bubble.promoted_sprite_id,
     provider: bubble.provider,
     model: bubble.model,
     cycles_used: bubble.cycles_used,
@@ -107,11 +208,25 @@ export function buildCompletedBubbleSummary(
     handoff_transparency: bubble.handoff_transparency,
     resume_count: bubble.resume_count,
     palaces: [...bubble.palaces],
+    context_mode: bubble.context_mode,
+    context_files: [...bubble.context_files],
+    output_schema: bubble.output_schema ? { ...bubble.output_schema } : null,
+    artifacts: normalizeBubbleArtifacts(bubble.artifacts),
+    parent_id: bubble.parent_id,
+    root_id: bubble.root_id,
+    depth: bubble.depth,
+    workspace_mode: bubble.workspace_mode,
+    workspace_path: bubble.workspace_path,
+    workspace_branch: bubble.workspace_branch,
+    workspace_diff_stat: bubble.workspace_diff_stat,
     created_at: bubble.created_at.toISOString(),
     finished_at: finishedAt.toISOString(),
     elapsed_seconds: Math.max(0, (finishedAt.getTime() - bubble.created_at.getTime()) / 1000),
     result: bubble.result,
     error: bubble.error,
+    token_usage: { ...bubble.token_usage },
+    activity: bubble.activity,
+    last_activity: bubble.last_activity,
   }
 }
 
@@ -122,13 +237,29 @@ export function loadCompletedBubbleIndex(logsRoot: string): CompletedBubbleSumma
     const payload = JSON.parse(readFileSync(indexPath, 'utf8')) as unknown
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
     const rec = payload as Record<string, unknown>
-    if (rec['version'] !== BUBBLE_INDEX_VERSION) return null
+    const version = rec['version']
+    if (version !== BUBBLE_INDEX_VERSION && version !== LEGACY_BUBBLE_INDEX_VERSION) {
+      return null
+    }
     const records = rec['records']
     if (!records || typeof records !== 'object' || Array.isArray(records)) return null
-    return Object.values(records as Record<string, unknown>).filter(
-      (item): item is CompletedBubbleSummary =>
+    const loaded = Object.values(records as Record<string, unknown>)
+      .filter((item): item is Record<string, unknown> =>
         Boolean(item && typeof item === 'object' && !Array.isArray(item)),
-    )
+      )
+      .map(normalizeCompletedBubbleSummary)
+    if (version === LEGACY_BUBBLE_INDEX_VERSION) {
+      try {
+        const migrated: Record<string, CompletedBubbleSummary> = {}
+        for (const item of loaded) {
+          if (item.log_id) migrated[item.log_id] = item
+        }
+        writeCompletedIndex(logsRoot, migrated)
+      } catch {
+        // The cache can be rebuilt on a later read; a read must not fail here.
+      }
+    }
+    return loaded
   } catch {
     return null
   }
@@ -295,12 +426,21 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
   const stem = path.basename(filePath, path.extname(filePath))
   const bubbleId = String(meta['id'] ?? stem)
   const mode = stem.startsWith(`${bubbleId}_`) ? stem.slice(bubbleId.length + 1) : ''
+  const activity = normalizeActivity(meta['activity'])
+  const rawMode = typeof meta['context_mode'] === 'string' ? meta['context_mode'] : ''
+  const contextMode: BubbleContextMode =
+    rawMode === 'full' || rawMode === 'participant' || rawMode === 'fresh'
+      ? rawMode
+      : meta['fresh_start'] === true
+        ? 'fresh'
+        : 'full'
   return {
     id: bubbleId,
     log_id: stem,
     mode,
     goal: String(meta['goal'] ?? tr('api.admin.goal_unrecorded')),
     status: String(meta['status'] ?? 'done'),
+    promoted_sprite_id: normalizeWorkspaceText(meta['promoted_sprite_id']),
     provider: String(meta['provider'] ?? llmProvider),
     model: String(meta['model'] ?? llmModel),
     cycles_used: Number(meta['cycles_used'] ?? 0) || 0,
@@ -310,11 +450,25 @@ export function readBubbleLogSummary(filePath: string): CompletedBubbleSummary |
     handoff_transparency: Boolean(meta['handoff_transparency']),
     resume_count: Number(meta['resume_count'] ?? 0) || 0,
     palaces: Array.isArray(meta['palaces']) ? meta['palaces'].map((v) => String(v)) : [],
+    context_mode: contextMode,
+    context_files: normalizeBubbleContextFiles(meta['context_files']),
+    output_schema: normalizeBubbleOutputSchema(meta['output_schema']),
+    artifacts: normalizeBubbleArtifacts(meta['artifacts']),
+    parent_id: normalizeParentId(meta['parent_id']),
+    root_id: normalizeRootId(meta['root_id'], bubbleId),
+    depth: normalizeDepth(meta['depth']),
+    workspace_mode: normalizeBubbleWorkspaceMode(meta['workspace_mode']),
+    workspace_path: normalizeWorkspaceText(meta['workspace_path']),
+    workspace_branch: normalizeWorkspaceText(meta['workspace_branch']),
+    workspace_diff_stat: normalizeWorkspaceText(meta['workspace_diff_stat']),
     created_at: String((first ?? meta)['ts'] ?? ''),
     finished_at: String(meta['ts'] ?? ''),
     elapsed_seconds: Number(meta['elapsed_seconds'] ?? 0) || 0,
     result: String(meta['result'] ?? result),
     error: String(meta['error'] ?? ''),
+    token_usage: normalizeTokenUsage(meta['token_usage']),
+    activity,
+    last_activity: normalizeActivity(meta['last_activity'], activity),
   }
 }
 

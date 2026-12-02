@@ -12,11 +12,12 @@
 - **内置交互入口**：文件 inbox/outbox、REST API、SSE/WebSocket 实时通信；外部 Channel 再接入 WeCom、微信 Claw、Telegram 与 Desktop。
 - **工具系统**：文件读写、代码执行、网页搜索、浏览器自动化、记忆读写、技能读取、任务板、模型切换等。
 - **视觉分析**：配置 `LLM__VISION_PROVIDER/MODEL` 后，纯文本模型（如 DeepSeek）可调用 `visual_analyze`，委托视觉模型理解图片或视频；视频以 Base64 原生输入发送，仅支持声明了视频能力的视觉模型，编码后达到 10 MiB 时会先尝试用 FFmpeg 压缩。
-- **泡泡思考**（可选）：设置 `AGENT__BUBBLE_THINKING=true` 后，模型可主动从当前上下文分叉出独立子任务并发执行，完成后自动合并结论；支持主线与泡泡之间双向通信。创建时绑定 `participant_id`（可同时绑定 `conversation_id`）后，匹配且无歧义的后续通信会直接交给该活跃泡泡处理；泡泡只能直接回复其绑定对象。可用 `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES` 通过整串 glob 为指定通信 ID 启用外显提示；在线 WebSocket/SSE 会话默认也会按传输层启用，可通过 `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS` 调整或关闭。默认 participant glob 匹配企微、微信 Claw、Telegram 与 Desktop `local` actor，不匹配 Claude 或 Codex actor。接管提示延迟到首次真实收发，直接回复会标明来自泡泡，且只有已公告接管的会话才发送结束提示。当滑动窗口内未被泡泡接管的活跃会话数上穿阈值时，系统还会向模型注入一条并行提示，提示用泡泡并发处理这些会话；窗口时长、阈值与两次提示的冷却间隔分别由 `AGENT__CONCURRENCY_HINT_WINDOW_SECONDS`、`AGENT__CONCURRENCY_HINT_THRESHOLD`、`AGENT__CONCURRENCY_HINT_COOLDOWN_SECONDS` 控制（默认 180 秒 / 2 / 600 秒），已被活跃泡泡接管的会话不计入，因此会话被分派后提示会自行停止。达到轮次上限后，可在配置的宽限期内通过 `bubble_spawn(bubble_id=...)` 保留原上下文继续执行。
+- **泡泡思考**（可选）：设置 `AGENT__BUBBLE_THINKING=true` 后，模型可从当前上下文分叉出独立的并行子任务并发执行并自动合并结论，支持双向通信、记忆宫殿挂载、`participant_id`/`conversation_id` 透明接管与多会话并发提示。泡泡具备缓存感知的工具可见性与边界隔离（`full` 模式复用前缀缓存、`fresh`/`participant` 模式隐藏被禁工具、退出时自动关闭所属浏览器会话）、内部短期记忆自动压缩与超长工具输出折叠、版本化快照持久化与跨重启通用 `resume`、`bubble_wait`/`bubble_wait_input` 编排与多维预算（`timeout_seconds`/`thinking_effort`/`max_input_tokens`）、`artifacts`/`output_schema` 结构化交付、`bubble_inspect` 分页下钻、`concurrencySafe` 同轮只读并发、`worktree`/`tempdir` 工作区隔离、有界嵌套树（`depth <= 2` 与级联取消）以及管理端 `/api/admin/bubbles/events` 实时 SSE 事件流。详见[泡泡与精灵运行机制](bubbles-and-sprites.md)。
 - **潜意识思考**（可选）：设置 `AGENT__SUBCONSCIOUS_THINKING=true` 后，系统自动在后台触发多类反省——**自我审计**、**经验总结**（仅在短期记忆压缩前提炼经验写入长期记忆）、自由发散、技能库审视、宫殿园丁等。各模式的周期触发和压缩前触发节奏都写在 `.coworker/subconscious/*/MODE.md`；内置模式让 `summarize` 在每次压缩前处理即将离开的切片，让 `audit` 在每次压缩前审视完整主线，让 `introspect` 每 3 次压缩运行一次；`explore` 每 6 小时最多向主线发送一份三点摘要。`meta` 和 `garden` 的时机不变。环境变量只保留总开关、压缩前总结开关和通用 `max_cycles` 上限。整个过程默认静默运行。
 - **技能系统**：从 `.coworker/skills` 加载 `SKILL.md` 风格的自然语言操作指南。
 - **记忆宫殿（Memory Block Tree）**：从 `.coworker/palaces` 加载 `PALACE.md` 领域包。每个宫殿是一个领域的「组合层」——一张薄薄的领域速记卡，加上指向 skill（程序）和长期记忆（事实）的指针。系统提示中只常驻薄注册表（名字 + 何时挂载），完整宫殿在执行任务的「泡泡」里按需注入：关键 skill 强加载、相关 skill 列名待按需加载、按 `memory_tags` 召回相关长期记忆。泡泡成功收尾时，其结论会按宫殿标签自动写回长期记忆，使宫殿随任务执行持续「生长」。
 - **身份系统**：从 `data/identity` 加载名字和人格；首次启动时可以处于未命名的新生状态。
+- **精灵（Sprite）持久化搭档**：主线或人类照看者可通过 `sprite(action='promote')` 把泡泡升格为精灵，或通过 `sprite(action='create')` 直接创建。每个精灵拥有独立目录、身份、模型、短期与长期记忆域、任务板、闹钟、日志和泡泡，默认事件驱动休眠，空闲时不产生模型调用；管理端提供列表、直聊、归档/唤醒、外部通信授权、记忆/任务/泡泡/日志查看与泡泡升格入口。
 
 ## 运行时 i18n 与 Prompt 国际化
 
@@ -54,12 +55,14 @@ prompt 不复制、不 monkey-patch。
 - Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
 - 浏览器工具：`browser_open`、`browser_screenshot`、`browser_action`、`browser_get_content`、`browser_close`、`browser_list_sessions`（会话属于打开它的线程：泡泡不能操作主线或其他泡泡的会话，`browser_list_sessions` 只列出自己的）
 - 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
-- 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
+- 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用；`file` 后端无搜索接口时返回可读目录与 Markdown 格式说明）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
 - 系统工具：`sleep`、`breathe`、`switch_model`、`get_context`、`restart_self`
 - 闹钟工具：`set_alarm`、`list_alarms`、`cancel_alarm`
 - 通信工具：`communicate`、`list_connections`
 - 人物工具（可选子机制，`MEMORY__PERSONA_ENABLED=false` 关闭）：`persona`（`bind` 把通信地址绑定到已知或新建人物并记地址备注、`note` 记录人物级个性化备注、`card` 读渲染的画像框架、`merge` 合并重复人物）
 - 技能与任务：`get_skill`、`task_create`、`task_get`、`task_list`、`task_update`
+- 泡泡工具（`AGENT__BUBBLE_THINKING=true` 时注册）：`bubble_spawn`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_check`、`bubble_cancel`、`bubble_control`、`bubble_done`；主线与泡泡之间的消息统一走 `communicate`（地址 `bubble:<id>`）
+- 精灵工具（仅主线可用）：一个 `sprite` 工具，`action` 取 `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize`
 
 `visual_analyze` 默认注册，仅对无视觉能力的主模型可见；有视觉能力的主模型改用 `view_image` 直接查看。配置 `LLM__VISION_PROVIDER` + `LLM__VISION_MODEL` 后可用：
 
@@ -92,11 +95,80 @@ coworker/
 └── data/                      # 运行时数据，启动后自动创建或写入
     ├── inbox/                 # 文件消息输入
     ├── outbox/                # 文件消息输出
-    ├── memory/                # long_term JSON / ChromaDB 持久化 + short_term_snapshot.json + persons.json
+    ├── memory/                # long_term Markdown / entities 实体卡片 / ChromaDB 持久化 + short_term_snapshot.json + persons.json
     ├── identity/              # name.txt、personality.md 等
     ├── logs/                  # 日志和 interactions*.jsonl 分片
+    ├── sprites/               # 精灵独立目录：manifest、身份、记忆、任务、闹钟、直聊与泡泡日志
     └── tasks.json               # 任务工具使用的文件
 ```
+
+## 精灵（Sprite）持久化搭档
+
+精灵不是新的模型供应商，也不是主线的副本，而是主线在长期协作中培养出的持久化搭档。它和
+Bubble 的区别在于：Bubble 通常服务于一次并行任务，结束后成为历史；精灵拥有独立目录、身份
+和跨任务的记忆，可以在多次唤醒之间持续成长。
+
+### 诞生路径与能力边界
+
+- **从泡泡升格**（`sprite(action='promote')`，或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：
+  继承泡泡的上下文与成果作为初始短期记忆，可合并泡泡已挂载的宫殿，并接管其独立工作区。
+  原泡泡标记为 `promoted` 并关联 `sprite_id`。
+- **直接创建**（`sprite(action='create')`，或管理端 `POST /api/admin/sprites`）：跳过试用期，直接指定
+  名字、职责、专属提示词层、模型、宫殿、工作区和外部通信白名单。
+- 只有主线与人类照看者可以创建、升格、归档、唤醒或授权精灵。精灵禁止创建二级精灵，也
+  禁止使用 `restart_self`、宿主控制通道（如 `openai:control`、`weixin:control`）和全局
+  管理员配置；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES` 约束。
+
+### 独立目录与记忆分域
+
+```text
+data/sprites/<sprite_id>/
+├── manifest.json              # 身份、状态、模型、授权、工作区与升格来源
+├── identity/                  # 精灵专属名字与人格片段
+├── thinking.md                # 精灵自己维护的思维框架
+├── short_term_snapshot.json   # 独立短期记忆、固定项与记忆树
+├── tasks.json                 # 独立任务板
+├── alarms.json                # 独立闹钟
+├── web_chat_participants.json # 记住的前台直聊参与者，重启后仍可回复
+└── logs/                      # 交互日志与精灵派生的泡泡
+```
+
+短期记忆、记忆树、任务、闹钟、日志与 `thinking.md` 完全独立，重启后从各自目录恢复，不与
+主线互相覆盖。长期记忆共享底层 `MemoryEngine`，但每条记忆带 `owner` 命名空间：主线为
+`main`，精灵为 `sprite:<sprite_id>`，跨搭档事实可写入 `shared`。精灵自动回忆默认读取自己
+的域，以及认领宫殿对应的共享标签；主线仍可按需检索精灵的记忆域，以保持透明协同。`file`
+后端把这些命名空间映射为 `long_term/main/`、`long_term/shared/`、`long_term/sprite_<id>/`
+等独立目录，并禁用搜索型自动回忆，精灵视图只会拿到自己的目录与 `shared`。Skills 与
+Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
+
+### 默认事件驱动与零空转
+
+精灵默认不接收主线的 `<tick>`，也不启用周期性的 `explore`、`meta` 等自由发散潜意识模式。
+它只在以下事件发生时被唤醒：收到主线、同伴精灵、已授权外部对象或人类照看者的消息，或者
+自己的闹钟到期。事务处理完毕后精灵调用 `sleep` 回到休眠，空闲期间不产生模型调用。默认保留
+的潜意识能力只有压缩前的 `summarize`，用于在短期记忆压缩前沉淀经验；需要周期反思的单个
+精灵可以在管理端显式开启 `enable_periodic_subconscious`。
+
+### 通信、直聊与外部署名
+
+- **内部协作**复用 `communicate`：主线地址为 `main`，每个精灵的规范地址为 `sprite:<id>`。
+  主线↔精灵、精灵↔精灵的消息复用现有收发件箱、附件与交互日志，不新增重复通信工具。
+- **前台直聊**：Web/Desktop 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
+  任意精灵对话。照看者消息会唤醒休眠精灵并投递到它的 inbox；直聊参与者记录在
+  `web_chat_participants.json`，重启后仍可回复。这是第一方前台通道，不受外部 IM 白名单限制。
+- **外部 IM**：默认处于幕后模式，精灵不能直接对外发声，需经主线转达；只有主线或人类照看者
+  显式授予指定 `participant_id` / 会话 / 群聊白名单后，精灵才可直接回复该对象。出站消息强制
+  添加精灵身份署名，并在信道支持时附带结构化 `sprite` 元数据，绝不冒充主线本人。
+- **永久拒绝**：任何以 `:control` 结尾的宿主控制地址，即使出现在白名单或 manifest 中，也会
+  在发送前被拒绝。
+
+### 管理接口与搭档界面
+
+`/api/admin/sprites` 提供精灵列表、创建、详情、归档/唤醒、外部通信授权与近期日志查询；`POST /api/admin/bubbles/:bubble_id/promote` 提供管理端升格入口。所有接口沿用
+管理员令牌，非法格式返回 `400`，未知精灵或泡泡返回 `404`，归档态发消息、重复归档等状态冲突
+返回 `409`。Web 管理端的「精灵」页面沿用通信录的“目录 + 详情”工作台：左栏是搜索、精灵列表和新建入口，
+右侧在概览（授权与接手的会话）、记忆、任务与闹钟、泡泡和日志之间切换，身份与提示词在「身份档案」
+页按对象切换编辑；Bubbles 面板也为可升格的普通泡泡提供升格表单。
 
 ## 记忆系统
 
@@ -108,7 +180,7 @@ coworker/
 
 借鉴游戏 LOD/mipmap（近处全细节、越远越粗）的思路映射到时间轴：短期记忆压缩不再把最老一段塌缩成**单条**摘要，而是把它提升为一片**树叶**，按时间尺度做**二进制级联合并**（两个同级节点合并成更粗的上一层），形成一座多分辨率脊柱——近期是原始消息（全细节），越久的历史用越来越粗的摘要表示。喂给模型的上下文 = `每个时间尺度各一条带时间标签的摘要 + 原始尾部`，规模 O(log N)，让 Agent 对「上周在做什么 / 这一整天的主线」这类**更大时间尺度**保持把握。合并时优先**从原始日志按时间区间重新摘要**（而非摘要叠摘要），避免逐层退化。
 
-- **时间窗回忆 / 综合搜索**：`query_memory(start=..., end=...)` 优先使用短期记忆树摘要回忆某段历史；没有摘要时回退原始日志并生成摘要。`query_memory(query=...)` 检索 mem0 长期记忆，默认返回 5 条；`query_memory(query=..., start=..., end=...)` 会在指定时间窗内做语义聚焦搜索。查询内联结果硬限制为 3000 字符，完整冻结结果会写入临时 Markdown，并提供 `read_file` 路径和章节行号供稳定分页、展开。无参数调用会报错，需提供 `query` 或同时提供 `start/end`。
+- **时间窗回忆 / 综合搜索**：`query_memory(start=..., end=...)` 优先使用短期记忆树摘要回忆某段历史；没有摘要时回退原始日志并生成摘要。`query_memory(query=...)` 检索长期记忆，默认返回 5 条；`query_memory(query=..., start=..., end=...)` 会在指定时间窗内做语义聚焦搜索。`file` 后端没有搜索接口，此时不返回长期记忆命中，而是返回当前 owner 可读的目录和 Markdown 格式说明（同时提供 start/end 时仍保留时间窗聚焦摘要）。查询内联结果硬限制为 3000 字符，完整冻结结果会写入临时 Markdown，并提供 `read_file` 路径和章节行号供稳定分页、展开。无参数调用会报错，需提供 `query` 或同时提供 `start/end`。
 - **手动全量压缩**：`clear_short_term_memory` 会把当前 `primary` 中尚未压缩的实时消息整体压进记忆树，释放上下文空间但不删除记忆；压缩前同样会触发 MODE 中到期的潜意识任务，其中 `summarize` 提炼长期记忆；正在执行工具时会保留末尾 `tool_use` 以维持消息结构。压缩在独立后台任务中执行，工具立即返回，压缩后的上下文从下一轮生效；已有压缩任务在跑时不会重复触发，而是返回稍后再试。压缩成功后系统会向 inbox 推送一条完成通知（压缩条数与耗时），模型在下一轮得知新上下文已生效。
 - **历史回溯**（升级迁移）：升级后默认不回溯，记忆树从新压缩开始往后长。要把**已有历史**也建成多尺度树，读取全部 `interactions*.jsonl` 分片、按时间分块逐块摘要成叶子、级联重建脊柱（生成叶子数受 `MEMORY__TREE_BACKFILL_MAX_LEAVES` 封顶）。两种方式：
   - **离线**（进程未运行时）：`node packages/server/dist/cli.js --backfill-tree`（或 `pnpm start -- --backfill-tree`），重建后写回快照退出。
@@ -116,13 +188,21 @@ coworker/
 
 - **回退**：设 `MEMORY__TREE_ENABLED=false` 即回退到旧的「单条压缩摘要锚点」行为。
 
+**软归档、取代与恢复**：长期记忆记录带有 `status`（`active` / `superseded` / `archived`，缺省视为 `active`）。`delete` 默认是**软归档**：`file` 后端把 Markdown 移入 `<owner>/archive/` 并在 frontmatter 写入状态，Chroma 只更新元数据、不动向量，内存后端直接改状态；`hard: true` 才物理删除。默认的 `search`/`list`/`findByHash` 只看 active 记录，显式传 `include_archived: true`（管理端 `?include_archived=true`）才展示归档记录。`restore` 把归档/被取代记录恢复为 active 并清除 `superseded_by`；写入时的 `supersedes: [旧id]` 会把旧记录标记为被新记录取代。精灵作用域仍受可写命名空间限制，不能归档或取代主线记忆。
+
+**Chroma 过滤下推与精确余弦评分**：Chroma 后端在每条记录上写入 `created_at_ms`、`updated_at_ms`、`status` 以及最多 20 个确定性的 `tag__*` 布尔键（同时保留 `tags` JSON 以便无损回读），并把 `status`、时间窗和标签条件下推为 `where` 子句，只在客户端复核无法下推的字段。集合的 `hnsw:space` 从 `ensureCollection` 响应读取（默认 `l2`）；所有写入和查询向量都归一化为单位向量，距离按真实空间还原为余弦相似度：`cosine` 用 `1-d`，`ip` 用 `1-d`，平方 L2 用 `1-d/2`，并裁剪到 `[0,1]`。修复索引时还会做一次不调用 embedding 模型的无损回填：补齐缺失的标量元数据并原地归一化旧向量，未迁移的旧记录在回填完成前由客户端过滤的兜底查询保证仍可召回。
+
+**时序实体关系图**：`manage_memory` 的 `relations` 字段是标准对象数组，每项为 `{ subject, predicate, object, op }`：`op` 省略时默认为 `add`（新增或确认有效关系），`invalidate` 使匹配的旧关系失效并移入历史。它可在写入或更新记忆时随记忆一并记录；需要单独维护关系时调用 `manage_memory(action='relate', relations=[...])`，可选 `memory_id` 关联来源记忆。字段本身是静态 schema，主线与 `full` 泡泡完全一致，不破坏前缀缓存。`file` 后端把它写成 Obsidian 双向链接：`entities/<owner>/<entity>.md`（默认与 `long_term/` 同级，可用 `FileMemoryStoreOptions.entitiesDirectory` 覆盖），frontmatter 保存 `id`、`name`、`owner`、`aliases`、`updated_at`，正文分 `## Current Relations` 与 `## Historical Relations`，当前关系使用 `[[<objectSlug>|<objectName>]]` 并附 `source:` 指向来源记忆文件的相对路径；写入只触碰本次 subject 卡片，使用 `.tmp` + `renameSync` 原子替换，Node 进程不保留边图。关系有效区间由 `valid_from` / `valid_to` 表示，默认查询只看 active 关系，提供时间窗时按区间重叠匹配。Chroma 后端使用独立的 `graph_edges` 集合（新集合请求 `cosine` 空间），元数据保存 `subject_id` / `object_id`、`valid_from_ms` / `valid_to_ms` 和 `source_memory_id`；查询时先用轻量实体别名字典匹配查询中的实体名（长名优先），再用向量引导的两跳 beam search 扩展（每跳 5 个候选、第二跳最多 3 个新实体），距离按集合空间还原为余弦相似度并去重排序。内存只保留每个 owner 的实体别名字典，不保留边文档或向量。`query_memory` 在有搜索能力的后端会把 `[实体关系]` 证据与最多 3 条由 `source_memory_id` 水合且仍为 active 的记忆一并返回，`[自动回忆]` 则把单跳 active 关系追加到消息尾部，避免推翻前缀缓存。精灵作用域视图只能查询自己与 `shared` 的实体目录和关系图。
+
+**增量去重预筛**：背景园丁在进入模型之前先用 `findDuplicateClusters` 做毫秒级确定性预筛：可搜索后端（Chroma/内存）对最近更新记录做相似度检索并按连通分量聚类，`file` 后端用 CJK/Latin token Jaccard 与共享标签找候选。预筛时钟 `last_global_garden_wall` 随潜意识调度状态持久化；只有确实发现候选簇时才派生一个 `fresh_start` 园丁泡泡，上下文直接列出簇内记录的 id、分类、标签和正文，并要求它合并改写后用软归档或 `supersedes` 停用冗余/矛盾条目，拿不准时保留。没有候选时不会产生任何模型调用。
+
 **Pin 消息**：通过 `manage_pinned_context` 工具，模型可以将重要文本或文件内容"pin"住。Pin 的消息以真实消息形式存在于对话流中；当短期记忆压缩将其压掉后，下一个 cycle 会自动检测到缺失，把它重新 append 到 primary 末尾作为最新输入，起到保留缓存命中和定期强调的作用。文件 pin 在每次重注入时重新读取文件，始终保持最新内容。Pin 状态随快照持久化，重启后自动恢复。
 
 **上下文预算提醒**：记忆脊柱有结构性上限（`MEMORY__TREE_SPINE_CAP_FRACTION`），pin 有 5k/15k 写入闸门，但模型自己维护的 `data/thinking.md` 没有任何上限，也没有反馈告诉它"你正在占用多少窗口"。Coworker 在**每次上下文重建后**（启动首轮、以及每次压缩后的首轮）把**模型自己能改的那部分**——模型 pin + `thinking.md`——算成占 `MEMORY__SHORT_TERM_MAX_TOKENS` 的比例，与 `MEMORY__CONTEXT_BUDGET_WARN_THRESHOLD`（默认 `0.19`，120k 窗口下约 22.8k）比较。这个上限给 pin 留 15k、给 `thinking.md` 留约 7.8k，pin 单靠自己越不过去。脊柱、系统 pin、工具定义不是模型能改的，完全不参与计量。越过上限时，它通过 inbound 系统消息把自写部分的具体数字、可执行动作（优化 pin、精简 thinking.md）以及内部 token 估算函数的位置发给模型；同一段上下文只提示一次。它**只提醒不拦截**：硬约束仍是脊柱的 K 进位和 pin 的 5k/15k 上限。最近一次采样可从 `get_context` 和管理端 `/memory/short-term` 的 `context_budget` 字段读出。
 
-长期记忆后端可通过 `MEMORY__BACKEND` 选择：本机源码默认使用轻量的 **`file`** 后端（每个记忆一个可读 JSON 文件，位于 `data/memory/long_term/`，查询使用词项倒排索引）；标准容器镜像（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 **`mem0`**（持久化到 `MEMORY__DB_PATH`，或指向 `COWORKER_CHROMA_URL`）。本机若需使用离线向量语义检索，需自行安装 Chroma（如 `uv sync --extra chroma` 或独立 Chroma 服务）。`manage_memory(write)` 等显式写入接收的是模型已经提炼好的最终记忆，因此跳过第二次 LLM 抽取，直接保存；显式写入会先检索并跳过正文完全相同的已有记忆。语义近似但正文不同的内容会保留为独立记忆，直到后续记忆整理显式合并。
+长期记忆后端可通过 `MEMORY__BACKEND` 选择：本机源码默认使用轻量的 **`file`** 后端，位于 `data/memory/long_term/`，按 owner 命名空间分目录（`main/`、`shared/`、`sprite_<id>/`；其他自定义 owner 落入安全的 `user_<safe>/`）。每个记忆是一个 Obsidian 风格的 Markdown 文件，文件名为 `<YYYY-MM-DD>_<category>_<shortId>.md`：以 `---` 包围的 YAML frontmatter 保存 `id`、`user_id`、`category`、`tags`、`hash`、`created_at`、`updated_at` 与 `metadata`，随后是一个空行和未转义的 Markdown 正文；写入使用临时文件加原子重命名。该后端不建立倒排索引，`supportsSearch=false`，`query_memory(query=...)` 会引导模型用 `grep_files`、`find_files`、`read_file` 直接检查可读目录。启动时会把根目录遗留的 Python/TypeScript JSON 记忆（支持 `timestamp`、`created_at`/`updated_at` 与 `coworker` 别名）无损迁移为上述 Markdown：先写新文件并解析校验，再把原 JSON 移入 `_legacy_json_backup/`，因此可重复执行且不会静默丢弃备份。标准容器镜像（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 **`mem0`**（持久化到 `MEMORY__DB_PATH`，或指向 `COWORKER_CHROMA_URL`）。本机若需使用离线向量语义检索，需自行安装 Chroma（如 `uv sync --extra chroma` 或独立 Chroma 服务）。`manage_memory(write)` 等显式写入接收的是模型已经提炼好的最终记忆，因此跳过第二次 LLM 抽取，直接保存；显式写入会先检索并跳过正文完全相同的已有记忆。语义近似但正文不同的内容会保留为独立记忆，直到后续记忆整理显式合并。
 
-**自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
+**自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文；对于可搜索后端，还会额外做一次 1 跳的 active-only 关系查询，把紧凑的实体关系块追加在同一条 `[自动回忆]` 的尾部（因此不会改变上下文前缀，前缀缓存保持不变）。`file` 后端没有搜索接口（`supportsSearch=false`），因此跳过自动回忆，改由模型在需要时调用 `query_memory(query=...)` 获取可读长期记忆与实体卡片目录及文件格式说明，再用文件工具检查。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
 
 **数据迁移**：首次升级到 mem0 版本前，旧 ChromaDB 数据格式与 mem0 不兼容，需清空旧数据：
 ```bash

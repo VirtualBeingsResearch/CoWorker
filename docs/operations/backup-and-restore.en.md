@@ -68,7 +68,17 @@ preserving the current state and validating the restore in an isolated directory
 
 ## Recover short-term context
 
-Emergency backups in Runtime Center are short-term-memory snapshots created after repeated Agent errors:
+Emergency backups in Runtime Center are created only when the short-term context genuinely cannot
+continue (such as a context overflow that emergency compression could not resolve, or repeated
+invalid-request/unknown execution failures on substantive context):
+
+- Transient network issues, HTTP 429 rate limits, upstream 5xx outages, and auth/quota/config
+  errors preserve the short-term context and retry with backoff without creating an emergency backup
+  or clearing history.
+- If no substantive messages were added after a reset, Coworker does not keep writing duplicate
+  empty emergency backups.
+
+For each emergency backup, Runtime Center offers three actions:
 
 - **Summary restore** calls the summary model and injects the result as new input without replacing current context.
 - **Full restore** replaces the main short-term context and trims incomplete tool-call chains.

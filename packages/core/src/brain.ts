@@ -3,6 +3,7 @@ import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworke
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
 import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
+import { classifyCycleError, shouldFailFastCandidate } from './errors.js'
 import { getLogger } from './logger.js'
 import { PiAIProvider, resolveProviderBaseUrl } from './piProvider.js'
 
@@ -149,129 +150,6 @@ export function parseToolArguments(raw: string, toolName = ''): Record<string, u
   }
 }
 
-function adaptNonVisionBlock(block: ContentBlock): Record<string, unknown> | null {
-  const btype = block['type']
-  if (btype === 'image') {
-    const filename = String(block['_filename'] ?? tr('attachment_fallback.image_name'))
-    const savedPath = String(block['_saved_path'] ?? '')
-    const saved = savedPath ? tr('attachment_fallback.image_saved', { path: savedPath }) : ''
-    return { type: 'text', text: tr('attachment_fallback.image', { filename, saved }) }
-  }
-  if (btype === 'document') {
-    const filename = String(block['_filename'] ?? tr('attachment_fallback.document_name'))
-    const savedPath = String(block['_saved_path'] ?? '')
-    const saved = savedPath ? tr('attachment_fallback.document_saved', { path: savedPath }) : ''
-    return { type: 'text', text: tr('attachment_fallback.document', { filename, saved }) }
-  }
-  if (btype === 'video') {
-    return { type: 'text', text: tr('attachment_fallback.unsupported_video') }
-  }
-  return null
-}
-
-function adaptOpenAIContent(
-  content: string | ContentBlock[],
-  canUseVision = true,
-  canUseVideo = false,
-): string | Array<Record<string, unknown>> {
-  if (typeof content === 'string') return content
-  const result: Array<Record<string, unknown>> = []
-  for (const block of content) {
-    const blockType = block['type']
-    if (
-      !canUseVision &&
-      (blockType === 'image' || blockType === 'document' || blockType === 'video')
-    ) {
-      const fallback = adaptNonVisionBlock(block)
-      if (fallback) result.push(fallback)
-      continue
-    }
-    if (blockType === 'image') {
-      const source =
-        block['source'] && typeof block['source'] === 'object'
-          ? (block['source'] as Record<string, unknown>)
-          : null
-      if (source?.['type'] === 'base64' && source['media_type'] && source['data']) {
-        result.push({
-          type: 'image_url',
-          image_url: {
-            url: `data:${String(source['media_type'])};base64,${String(source['data'])}`,
-          },
-        })
-      } else {
-        result.push({ type: 'text', text: tr('attachment_fallback.unsupported_image') })
-      }
-    } else if (blockType === 'video') {
-      const source =
-        block['source'] && typeof block['source'] === 'object'
-          ? (block['source'] as Record<string, unknown>)
-          : null
-      if (canUseVideo && source?.['type'] === 'base64' && source['media_type'] && source['data']) {
-        result.push({
-          type: 'video_url',
-          video_url: {
-            url: `data:${String(source['media_type'])};base64,${String(source['data'])}`,
-          },
-        })
-      } else {
-        result.push({ type: 'text', text: tr('attachment_fallback.unsupported_video') })
-      }
-    } else if (blockType === 'document') {
-      const filename = String(block['_filename'] ?? tr('attachment_fallback.document_name'))
-      const savedPath = String(block['_saved_path'] ?? '')
-      const saved = savedPath ? tr('attachment_fallback.document_saved', { path: savedPath }) : ''
-      result.push({
-        type: 'text',
-        text: tr('attachment_fallback.pdf', {
-          filename,
-          note: tr('attachment_fallback.openai_pdf_note'),
-          saved,
-        }),
-      })
-    } else {
-      const cleaned: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(block)) {
-        if (!k.startsWith('_')) cleaned[k] = v
-      }
-      result.push(cleaned)
-    }
-  }
-  return result
-}
-
-export function sanitizeMessagesForOpenAI(
-  messages: WireMessage[],
-  systemPrompt?: string,
-  options: { canUseVision?: boolean; canUseVideo?: boolean } = {},
-): Array<Record<string, unknown>> {
-  const canUseVision = options.canUseVision ?? true
-  const canUseVideo = options.canUseVideo ?? false
-  const out: Array<Record<string, unknown>> = []
-  if (systemPrompt) {
-    out.push({ role: 'system', content: systemPrompt })
-  }
-  for (const msg of messages) {
-    const apiMsg: Record<string, unknown> = {
-      role: msg.role === 'system' ? 'user' : msg.role,
-      content:
-        msg.role === 'user' || msg.role === 'system' || msg.role === 'tool'
-          ? adaptOpenAIContent(msg.content, canUseVision, canUseVideo)
-          : msg.content,
-    }
-    if (msg.tool_calls && msg.tool_calls.length > 0) {
-      apiMsg['tool_calls'] = msg.tool_calls
-    }
-    if (msg.tool_call_id) {
-      apiMsg['tool_call_id'] = msg.tool_call_id
-    }
-    if (msg.reasoning_content) {
-      apiMsg['reasoning_content'] = msg.reasoning_content
-    }
-    out.push(apiMsg)
-  }
-  return out
-}
-
 export function splitProviderModel(entry: string): { provider: string; model: string } {
   const trimmed = entry.trim()
   const slashIdx = trimmed.indexOf('/')
@@ -381,498 +259,8 @@ export class MockLLMProvider implements LLMProvider {
   }
 }
 
-export interface OpenAICompatProviderOptions {
-  name: string
-  apiKey: string
-  baseUrl: string
-  defaultModel: string
-  defaultHeaders?: Record<string, string>
-  fetchImpl?: typeof fetch
-  supportsVision?: boolean | ((modelId: string) => boolean)
-  supportsVideo?: boolean | ((modelId: string) => boolean)
-  modelCapabilities?: ModelCapabilityDeclaration[]
-}
-
-export class OpenAICompatProvider implements LLMProvider {
-  readonly name: string
-  readonly defaultModel: string
-  readonly apiKey: string
-  readonly baseUrl: string
-  private readonly defaultHeaders: Record<string, string>
-  private readonly fetchImpl: typeof fetch
-  private readonly supportsVisionFn: (modelId: string) => boolean
-  private readonly supportsVideoFn: (modelId: string) => boolean
-  private readonly declaredCapabilities = new Map<
-    string,
-    { tools?: boolean; vision?: boolean; video?: boolean }
-  >()
-
-  constructor(options: OpenAICompatProviderOptions) {
-    this.name = options.name
-    this.defaultModel = options.defaultModel
-    this.apiKey = options.apiKey
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '')
-    this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
-    this.supportsVisionFn =
-      typeof options.supportsVision === 'function'
-        ? options.supportsVision
-        : () => (typeof options.supportsVision === 'boolean' ? options.supportsVision : false)
-    this.supportsVideoFn =
-      typeof options.supportsVideo === 'function'
-        ? options.supportsVideo
-        : () => (typeof options.supportsVideo === 'boolean' ? options.supportsVideo : false)
-    for (const decl of options.modelCapabilities ?? []) {
-      this.declareModelCapabilities(decl.model, decl)
-    }
-  }
-
-  declareModelCapabilities(
-    modelId: string,
-    caps: { tools?: boolean; vision?: boolean; video?: boolean },
-  ): void {
-    const key = modelId.trim()
-    if (!key) return
-    const prev = this.declaredCapabilities.get(key) ?? {}
-    this.declaredCapabilities.set(key, { ...prev, ...caps })
-  }
-
-  canUseVision(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.vision
-    return declared !== undefined ? declared : this.supportsVisionFn(modelId)
-  }
-
-  canUseVideo(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.video
-    return declared !== undefined ? declared : this.supportsVideoFn(modelId)
-  }
-
-  canUseTools(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.tools
-    return declared !== undefined ? declared : true
-  }
-
-  listModels(): string[] {
-    return [...new Set([this.defaultModel, ...this.declaredCapabilities.keys()])].filter(Boolean)
-  }
-
-  async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
-    const model = request.model || this.defaultModel
-    const messages = sanitizeMessagesForOpenAI(request.messages, request.systemPrompt, {
-      canUseVision: this.canUseVision(model),
-      canUseVideo: this.canUseVideo(model),
-    })
-    const tools =
-      request.tools && request.tools.length > 0
-        ? request.tools.map((t) => ({
-            type: 'function',
-            function: {
-              name: t.name,
-              description: t.description,
-              parameters: t.parameters,
-            },
-          }))
-        : undefined
-    const body: Record<string, unknown> = {
-      model,
-      messages,
-      ...(tools ? { tools } : {}),
-      ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
-    }
-    if (
-      request.thinkingEffort &&
-      request.thinkingEffort !== 'none' &&
-      request.thinkingEffort !== 'auto'
-    ) {
-      body['reasoning_effort'] = request.thinkingEffort
-    }
-    const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...this.defaultHeaders,
-        ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
-      },
-      body: JSON.stringify(body),
-      signal: request.signal,
-    })
-    if (!res.ok) {
-      const detail = await res.text().catch(() => res.statusText)
-      throw new Error(`Provider ${this.name} HTTP ${res.status}: ${detail}`)
-    }
-    const data = (await res.json()) as {
-      model?: string
-      choices?: Array<{
-        finish_reason?: string
-        message?: {
-          content?: string | null
-          reasoning_content?: string | null
-          reasoning?: string | null
-          tool_calls?: Array<{
-            id?: string
-            function?: { name?: string; arguments?: string }
-          }>
-        }
-      }>
-      usage?: {
-        prompt_tokens?: number
-        completion_tokens?: number
-        prompt_tokens_details?: { cached_tokens?: number }
-        completion_tokens_details?: { reasoning_tokens?: number }
-      }
-    }
-    const choice = data.choices?.[0]
-    const msg = choice?.message
-    const toolCalls: ToolCall[] = (msg?.tool_calls ?? []).map((tc) => ({
-      id: tc.id ?? '',
-      name: tc.function?.name ?? '',
-      arguments: parseToolArguments(tc.function?.arguments ?? '{}', tc.function?.name),
-    }))
-    const usage: Record<string, number> = {
-      input_tokens: data.usage?.prompt_tokens ?? 0,
-      output_tokens: data.usage?.completion_tokens ?? 0,
-      cached_tokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
-    }
-    const reasoningTokens = data.usage?.completion_tokens_details?.reasoning_tokens
-    if (typeof reasoningTokens === 'number') {
-      usage['reasoning_tokens'] = reasoningTokens
-    }
-    const reasoningContent =
-      (typeof msg?.reasoning_content === 'string' && msg.reasoning_content) ||
-      (typeof msg?.reasoning === 'string' && msg.reasoning) ||
-      null
-    return {
-      content: msg?.content ?? '',
-      toolCalls,
-      stopReason:
-        toolCalls.length > 0
-          ? 'tool_use'
-          : choice?.finish_reason === 'length'
-            ? 'max_tokens'
-            : 'end_turn',
-      model: data.model ?? model,
-      provider: this.name,
-      usage,
-      reasoningContent,
-    }
-  }
-}
-
 /** Most pages of a remote model listing that are followed. */
 const REMOTE_MODEL_LIST_MAX_PAGES = 20
-
-const ANTHROPIC_ALWAYS_THINKING_MODELS = new Set([
-  'claude-fable-5-1',
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
-  'claude-fable-5',
-  'claude-mythos-preview',
-])
-
-const ANTHROPIC_EFFORT_MODELS = new Set([
-  'claude-fable-5-1',
-  'claude-opus-5-5',
-  'claude-sonnet-5-5',
-  'claude-haiku-5-5',
-  'claude-opus-5',
-  'claude-sonnet-5',
-  'claude-fable-5',
-  'claude-mythos-preview',
-  'claude-opus-4-8',
-  'claude-opus-4-7',
-  'claude-sonnet-4-6',
-  'claude-opus-4-5',
-])
-
-function adaptAnthropicContent(
-  content: string | ContentBlock[],
-  canUseVision = true,
-): string | Array<Record<string, unknown>> {
-  if (typeof content === 'string') return content
-  const result: Array<Record<string, unknown>> = []
-  for (const block of content) {
-    const btype = block['type']
-    if (!canUseVision && (btype === 'image' || btype === 'document' || btype === 'video')) {
-      const fallback = adaptNonVisionBlock(block)
-      if (fallback) result.push(fallback)
-      continue
-    }
-    const cleaned: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(block)) {
-      if (!k.startsWith('_')) cleaned[k] = v
-    }
-    result.push(cleaned)
-  }
-  return result
-}
-
-export function sanitizeMessagesForAnthropic(
-  messages: WireMessage[],
-  options: { canUseVision?: boolean } = {},
-): Array<Record<string, unknown>> {
-  const canUseVision = options.canUseVision ?? true
-  const apiMessages: Array<Record<string, unknown>> = []
-  let i = 0
-  while (i < messages.length) {
-    const m = messages[i]!
-    if (m.role === 'system') {
-      apiMessages.push({
-        role: 'user',
-        content: adaptAnthropicContent(m.content, canUseVision),
-      })
-      i += 1
-      continue
-    }
-
-    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
-      const content: Array<Record<string, unknown>> = []
-      if (typeof m.content === 'string' && m.content) {
-        content.push({ type: 'text', text: m.content })
-      } else if (Array.isArray(m.content) && m.content.length > 0) {
-        const adapted = adaptAnthropicContent(m.content, canUseVision)
-        if (Array.isArray(adapted)) content.push(...adapted)
-      }
-      for (const tc of m.tool_calls) {
-        const fn =
-          tc['function'] && typeof tc['function'] === 'object'
-            ? (tc['function'] as Record<string, unknown>)
-            : {}
-        const rawArgs = String(fn['arguments'] ?? '{}')
-        let input: Record<string, unknown> = {}
-        try {
-          const parsed = JSON.parse(rawArgs) as unknown
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            input = parsed as Record<string, unknown>
-          }
-        } catch {
-          input = { __raw_arguments__: rawArgs }
-        }
-        content.push({
-          type: 'tool_use',
-          id: String(tc['id'] ?? ''),
-          name: String(fn['name'] ?? ''),
-          input,
-        })
-      }
-      apiMessages.push({ role: 'assistant', content })
-      i += 1
-      continue
-    }
-
-    if (m.role === 'tool') {
-      const toolResults: Array<Record<string, unknown>> = []
-      while (i < messages.length && messages[i]?.role === 'tool') {
-        const tm = messages[i]!
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tm.tool_call_id ?? '',
-          content: Array.isArray(tm.content)
-            ? adaptAnthropicContent(tm.content, canUseVision)
-            : [{ type: 'text', text: String(tm.content ?? '') }],
-        })
-        i += 1
-      }
-      apiMessages.push({ role: 'user', content: toolResults })
-      continue
-    }
-
-    apiMessages.push({
-      role: m.role,
-      content: m.role === 'user' ? adaptAnthropicContent(m.content, canUseVision) : m.content,
-    })
-    i += 1
-  }
-  return apiMessages
-}
-
-export interface AnthropicProviderOptions {
-  name: string
-  apiKey: string
-  baseUrl?: string
-  defaultModel: string
-  defaultHeaders?: Record<string, string>
-  fetchImpl?: typeof fetch
-  modelCapabilities?: ModelCapabilityDeclaration[]
-}
-
-/**
- * Native Anthropic Messages API provider (`POST /v1/messages`), aligned with
- * Python's `src/coworker/brain/anthropic_provider.py`.
- */
-export class AnthropicProvider implements LLMProvider {
-  readonly name: string
-  readonly type = 'anthropic'
-  readonly defaultModel: string
-  readonly apiKey: string
-  readonly baseUrl: string
-  private readonly defaultHeaders: Record<string, string>
-  private readonly fetchImpl: typeof fetch
-  private readonly declaredCapabilities = new Map<
-    string,
-    { tools?: boolean; vision?: boolean; video?: boolean }
-  >()
-
-  constructor(options: AnthropicProviderOptions) {
-    this.name = options.name
-    this.defaultModel = options.defaultModel
-    this.apiKey = options.apiKey
-    this.baseUrl = (options.baseUrl?.trim() || 'https://api.anthropic.com').replace(/\/+$/, '')
-    this.defaultHeaders = { ...(options.defaultHeaders ?? {}) }
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
-    for (const decl of options.modelCapabilities ?? []) {
-      this.declareModelCapabilities(decl.model, decl)
-    }
-  }
-
-  declareModelCapabilities(
-    modelId: string,
-    caps: { tools?: boolean; vision?: boolean; video?: boolean },
-  ): void {
-    const key = modelId.trim()
-    if (!key) return
-    const prev = this.declaredCapabilities.get(key) ?? {}
-    this.declaredCapabilities.set(key, { ...prev, ...caps })
-  }
-
-  canUseVision(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.vision
-    return declared !== undefined ? declared : true
-  }
-
-  canUseVideo(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.video
-    return declared !== undefined ? declared : false
-  }
-
-  canUseTools(modelId: string): boolean {
-    const declared = this.declaredCapabilities.get(modelId)?.tools
-    return declared !== undefined ? declared : true
-  }
-
-  listModels(): string[] {
-    return [...new Set([this.defaultModel, ...this.declaredCapabilities.keys()])].filter(Boolean)
-  }
-
-  async complete(request: LLMCompleteRequest): Promise<LLMResponse> {
-    const model = request.model || this.defaultModel
-    const messages = sanitizeMessagesForAnthropic(request.messages, {
-      canUseVision: this.canUseVision(model),
-    })
-    const body: Record<string, unknown> = {
-      model,
-      max_tokens: request.maxTokens ?? 8192,
-      messages,
-      ...(request.systemPrompt ? { system: request.systemPrompt } : {}),
-      ...(request.tools && request.tools.length > 0
-        ? {
-            tools: request.tools.map((t) => ({
-              name: t.name,
-              description: t.description,
-              input_schema: t.parameters,
-            })),
-          }
-        : {}),
-    }
-
-    const effort = request.thinkingEffort?.trim().toLowerCase() || ''
-    if (effort === 'none') {
-      if (!ANTHROPIC_ALWAYS_THINKING_MODELS.has(model)) {
-        body['thinking'] = { type: 'disabled' }
-      }
-    } else if (effort) {
-      body['thinking'] = { type: 'adaptive' }
-      if (ANTHROPIC_EFFORT_MODELS.has(model)) {
-        let mapped = effort === 'minimal' ? 'low' : effort
-        if (model === 'claude-opus-4-5' && (mapped === 'xhigh' || mapped === 'max')) {
-          mapped = 'high'
-        } else if (
-          (model === 'claude-sonnet-4-6' || model === 'claude-mythos-preview') &&
-          mapped === 'xhigh'
-        ) {
-          mapped = 'max'
-        }
-        body['output_config'] = { effort: mapped }
-      }
-    }
-
-    const endpoint = this.baseUrl.endsWith('/v1')
-      ? `${this.baseUrl}/messages`
-      : `${this.baseUrl}/v1/messages`
-    const res = await this.fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': this.apiKey,
-        'anthropic-version': '2023-06-01',
-        ...this.defaultHeaders,
-      },
-      body: JSON.stringify(body),
-      signal: request.signal,
-    })
-    if (!res.ok) {
-      const detail = await res.text().catch(() => res.statusText)
-      throw new Error(`Provider ${this.name} HTTP ${res.status}: ${detail}`)
-    }
-    const data = (await res.json()) as {
-      model?: string
-      stop_reason?: string
-      content?: Array<{
-        type?: string
-        text?: string
-        thinking?: string
-        id?: string
-        name?: string
-        input?: Record<string, unknown>
-      }>
-      usage?: {
-        input_tokens?: number
-        output_tokens?: number
-        cache_read_input_tokens?: number
-      }
-    }
-
-    const textParts: string[] = []
-    const thinkingParts: string[] = []
-    const toolCalls: ToolCall[] = []
-    for (const block of data.content ?? []) {
-      if (block.type === 'text' && typeof block.text === 'string') {
-        textParts.push(block.text)
-      } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
-        thinkingParts.push(block.thinking)
-      } else if (block.type === 'tool_use') {
-        toolCalls.push({
-          id: block.id ?? '',
-          name: block.name ?? '',
-          arguments:
-            block.input && typeof block.input === 'object' && !Array.isArray(block.input)
-              ? block.input
-              : {},
-        })
-      }
-    }
-
-    const usage: Record<string, number> = {
-      input_tokens: data.usage?.input_tokens ?? 0,
-      output_tokens: data.usage?.output_tokens ?? 0,
-      cached_tokens: data.usage?.cache_read_input_tokens ?? 0,
-    }
-
-    return {
-      content: textParts.join(''),
-      toolCalls,
-      stopReason:
-        toolCalls.length > 0
-          ? 'tool_use'
-          : data.stop_reason === 'max_tokens'
-            ? 'max_tokens'
-            : 'end_turn',
-      model: data.model ?? model,
-      provider: this.name,
-      usage,
-      reasoningContent: thinkingParts.length > 0 ? thinkingParts.join('') : null,
-    }
-  }
-}
 
 export async function fetchProviderRemoteModels(options: {
   providerType: string
@@ -1005,6 +393,33 @@ export function createLLMProvider(spec: {
     modelCapabilities: spec.modelCapabilities,
     fetchImpl: spec.fetchImpl,
   })
+}
+
+/**
+ * Thinking-effort levels the runtime understands. Providers map them to their
+ * native controls (and may ignore unsupported levels); `none` turns thinking
+ * off and `auto` leaves the provider's default in place.
+ */
+export const THINKING_EFFORT_LEVELS = [
+  'none',
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+export type ThinkingEffortLevel = (typeof THINKING_EFFORT_LEVELS)[number]
+
+/** Normalizes a user-supplied effort level, or returns `null` when invalid. */
+export function normalizeThinkingEffort(value: unknown): ThinkingEffortLevel | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return (THINKING_EFFORT_LEVELS as readonly string[]).includes(normalized)
+    ? (normalized as ThinkingEffortLevel)
+    : null
 }
 
 export interface ModelConfigSnapshot {
@@ -1208,6 +623,8 @@ const MAX_MODEL_SWITCH_INTERRUPTS = 8
 const ACTIVE_CANDIDATE_TRIES = 3
 const FALLBACK_CANDIDATE_TRIES = 2
 const DEDICATED_SUMMARY_TRIES = 3
+/** Cap provider Retry-After inside one candidate attempt so think() stays responsive. */
+const MAX_CANDIDATE_RETRY_AFTER_MS = 15_000
 export const DEFAULT_FALLBACK_RECOVERY_SECONDS = 300
 /** Failed recovery probes back off from at least this interval (`brain.py`). */
 export const FALLBACK_RECOVERY_MIN_DELAY_SECONDS = 60
@@ -1308,6 +725,7 @@ export class Brain implements MemoryFactExtractor {
   private readonly autoActivateProvider: boolean
   private readonly retryBackoffMs: number
   private readonly usageListeners = new Set<UsageListener>()
+  private readonly modelChangeListeners = new Set<() => void>()
   messageTimePrefix: boolean
 
   constructor(defaultProvider = '', defaultModel = '', options: BrainOptions = {}) {
@@ -1355,6 +773,27 @@ export class Brain implements MemoryFactExtractor {
     this.usageListeners.add(listener)
     return () => {
       this.usageListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Notified whenever active model, fallback config, or registered providers
+   * change so an `AgentRuntime` waiting in an error backoff can retry immediately.
+   */
+  onModelChange(listener: () => void): () => void {
+    this.modelChangeListeners.add(listener)
+    return () => {
+      this.modelChangeListeners.delete(listener)
+    }
+  }
+
+  private notifyModelChange(): void {
+    for (const listener of this.modelChangeListeners) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn('Brain model-change listener failed:', err)
+      }
     }
   }
 
@@ -1463,6 +902,7 @@ export class Brain implements MemoryFactExtractor {
       this.activeProvider = provider.name
       this.activeModel = provider.defaultModel
     }
+    this.notifyModelChange()
   }
 
   upsertProvider(provider: LLMProvider): void {
@@ -1475,6 +915,7 @@ export class Brain implements MemoryFactExtractor {
     } else if (isActive && !this.activeModel) {
       this.activeModel = provider.defaultModel
     }
+    this.notifyModelChange()
   }
 
   removeProvider(name: string): boolean {
@@ -1556,7 +997,14 @@ export class Brain implements MemoryFactExtractor {
     return [...this.providers.values()]
   }
 
-  cloneForBubble(options: { provider?: string; model?: string; thinking?: boolean } = {}): Brain {
+  cloneForBubble(
+    options: {
+      provider?: string
+      model?: string
+      thinking?: boolean
+      thinkingEffort?: string | null
+    } = {},
+  ): Brain {
     const chosenProvider = options.provider?.trim() || this.activeProvider
     const providerObj = this.providers.get(chosenProvider)
     const chosenModel =
@@ -1573,8 +1021,16 @@ export class Brain implements MemoryFactExtractor {
       clone.registerProvider(p)
     }
     clone.setMaxTokens(this.maxTokens)
+    // `thinking: false` stays the coarse override. Otherwise an explicit,
+    // valid effort (including a snapshot-restored one) wins; omitting it, or
+    // passing null, keeps the parent's configured effort as before.
+    const explicitEffort =
+      options.thinkingEffort !== undefined && options.thinkingEffort !== null
+        ? normalizeThinkingEffort(options.thinkingEffort)
+        : null
+    const effort = options.thinking === false ? 'none' : (explicitEffort ?? this.thinkingEffort)
     clone.updateModelConfig({
-      thinking_effort: options.thinking === false ? 'none' : this.thinkingEffort,
+      thinking_effort: effort,
       summary: { ...this.summaryConfig },
       vision: { ...this.visionConfig },
     })
@@ -1768,6 +1224,7 @@ export class Brain implements MemoryFactExtractor {
         }),
       )
     }
+    this.notifyModelChange()
   }
 
   getRecoveryTarget(): { provider: string; model: string } | null {
@@ -1870,6 +1327,7 @@ export class Brain implements MemoryFactExtractor {
   updateModelConfig(patch: ModelConfigPatch): ModelConfigSnapshot {
     const next = this.computeModelConfig(patch)
     this.applyModelConfig(next)
+    this.notifyModelChange()
     return this.modelConfigSnapshot()
   }
 
@@ -2119,12 +1577,24 @@ export class Brain implements MemoryFactExtractor {
         }
         if (ctx.signal?.aborted) throw err
         lastError = err
+        const classified = classifyCycleError(err)
+        if (shouldFailFastCandidate(classified.category)) {
+          throw err
+        }
         if (attempt < candidate.tries - 1) {
+          const expDelayMs = this.retryBackoffMs * 2 ** attempt
+          const delayMs =
+            classified.retryAfterMs !== null
+              ? Math.min(
+                  Math.max(expDelayMs, classified.retryAfterMs),
+                  MAX_CANDIDATE_RETRY_AFTER_MS,
+                )
+              : expDelayMs
           log.warn(
-            `LLM call ${candidate.provider}/${model} failed (attempt ${attempt + 1}/${candidate.tries}), retrying in ${(this.retryBackoffMs * 2 ** attempt) / 1000}s:`,
+            `LLM call ${candidate.provider}/${model} failed (attempt ${attempt + 1}/${candidate.tries}), retrying in ${delayMs / 1000}s:`,
             err,
           )
-          await this.waitRetryBackoff(attempt, ctx.signal)
+          await this.waitRetryDelay(delayMs, ctx.signal)
         }
       } finally {
         this.inflight.delete(call)
@@ -2133,9 +1603,8 @@ export class Brain implements MemoryFactExtractor {
     throw lastError
   }
 
-  /** Exponential backoff before the next attempt of a failing candidate. */
-  private waitRetryBackoff(attempt: number, signal?: AbortSignal): Promise<void> {
-    const delayMs = this.retryBackoffMs * 2 ** attempt
+  /** Wait before the next attempt of a failing candidate. */
+  private waitRetryDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
     if (delayMs <= 0) return Promise.resolve()
     return new Promise<void>((resolve, reject) => {
       const onAbort = () => {
@@ -2244,10 +1713,18 @@ export class Brain implements MemoryFactExtractor {
               log.warn(`Recovery probe ${candidate.provider}/${resolvedModel} failed:`, err)
             }
           } else if (!cancelled) {
-            log.warn(
-              `Provider ${candidate.provider}/${resolvedModel} exhausted (${candidate.tries} tries):`,
-              err,
-            )
+            const classified = classifyCycleError(err)
+            if (shouldFailFastCandidate(classified.category)) {
+              log.warn(
+                `Provider ${candidate.provider}/${resolvedModel} failed (${classified.category}, fail-fast):`,
+                err,
+              )
+            } else {
+              log.warn(
+                `Provider ${candidate.provider}/${resolvedModel} exhausted (${candidate.tries} tries):`,
+                err,
+              )
+            }
           }
           lastError = err
         }
