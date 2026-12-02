@@ -215,7 +215,7 @@ inbound or outbound direction, partner actor (main line, a specific sprite, or
 bubbles), result status, or text from the channel, counterpart address, partner,
 and source fields. Each record contains time, direction, partner actor (sender
 for outbound, recipient for inbound), channel, canonical counterpart address,
-result, source, and a short reason—including in-process coordination and local
+result, source, and a short reason—including in-process coordination and foreground
 direct chat, and never message bodies, attachment contents, or credentials. A
 rejected inbound message normally produces both an inbound-denied record and a
 rejection-notice sent/failed record, separating the policy decision from notice

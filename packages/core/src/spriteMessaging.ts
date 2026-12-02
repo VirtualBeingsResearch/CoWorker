@@ -4,13 +4,7 @@ import type { AgentRuntime } from './agent.js'
 import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
-import {
-  appendSpriteDirectChat,
-  findSpriteBinding,
-  isValidSpriteId,
-  type SpriteDirectChatAttachment,
-  type SpriteManifest,
-} from './sprite.js'
+import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
   CommunicateDispatcher,
   CommunicateDispatchRequest,
@@ -20,11 +14,6 @@ import type {
 /** Canonical participant id of the main line inside internal messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'
 export const SPRITE_PARTICIPANT_PREFIX = 'sprite:'
-/**
- * Local Web/Desktop caretaker's direct-chat address. This is a foreground,
- * same-machine channel and never an external IM allow-list entry.
- */
-export const ADMIN_DIRECT_PARTICIPANT_ID = 'admin:direct'
 /**
  * Canonical internal address of one bubble inside the runtime that owns it:
  * `bubble:<id>`. A bare bubble id (`bbl_...`) is accepted as the same address.
@@ -64,16 +53,12 @@ export function parseBubbleParticipantId(raw: string): string | null {
 
 /** An address that stays inside this process and never reaches a channel. */
 export type InternalAddress =
-  | { kind: 'main' }
-  | { kind: 'admin' }
-  | { kind: 'sprite'; id: string }
-  | { kind: 'bubble'; id: string }
+  { kind: 'main' } | { kind: 'sprite'; id: string } | { kind: 'bubble'; id: string }
 
-/** Parses `main`, `admin:direct`, `sprite:<id>`, or `bubble:<id>`; `null` for anything else. */
+/** Parses `main`, `sprite:<id>`, or `bubble:<id>`; `null` for anything else. */
 export function parseInternalAddress(raw: string): InternalAddress | null {
   const text = typeof raw === 'string' ? raw.trim() : ''
   if (text === MAIN_PARTICIPANT_ID) return { kind: 'main' }
-  if (text === ADMIN_DIRECT_PARTICIPANT_ID) return { kind: 'admin' }
   const spriteId = parseSpriteParticipantId(text)
   if (spriteId) return { kind: 'sprite', id: spriteId }
   const bubbleId = parseBubbleParticipantId(text)
@@ -332,42 +317,6 @@ export function deliverSpriteToMain(
     raw: request.extra ? { extra: request.extra } : undefined,
   })
   return tr('sprite.messaging.delivered_to_main', { sprite: participant })
-}
-
-function directChatAttachments(
-  attachments: Array<Record<string, unknown>> | undefined,
-): SpriteDirectChatAttachment[] {
-  return (incomingAttachments(attachments) ?? []).map((item) => ({
-    filename: item.filename,
-    media_type: item.media_type,
-    saved_path: item.saved_path,
-  }))
-}
-
-/**
- * Sprite -> local caretaker. This path deliberately bypasses the external IM
- * allow-list because it stays inside the Web/Desktop foreground, but it still
- * rejects host control addresses before reaching here. The reply is persisted
- * so the caretaker can read the conversation after a restart.
- */
-export function deliverSpriteToAdminDirect(
-  spriteId: string,
-  dataDir: string,
-  request: Pick<CommunicateDispatchRequest, 'message' | 'conversation_id' | 'attachments'>,
-): string {
-  const participant = spriteParticipantId(spriteId)
-  const attachments = directChatAttachments(request.attachments)
-  if (!request.message.trim() && attachments.length === 0) {
-    throw new Error(tr('sprite.messaging.direct_message_required'))
-  }
-  appendSpriteDirectChat(dataDir, spriteId, {
-    role: 'sprite',
-    participant_id: participant,
-    content: request.message,
-    conversation_id: request.conversation_id ?? null,
-    attachments,
-  })
-  return tr('sprite.messaging.delivered_to_admin', { sprite: participant })
 }
 
 /** Sprite -> peer sprite: reject self-targeting and archived or missing peers. */
@@ -638,19 +587,6 @@ export function createSpriteCommunicateAdapter(options: {
       if (isHostControlParticipant(participant)) {
         throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
       }
-      if (participant === ADMIN_DIRECT_PARTICIPANT_ID) {
-        const reply = deliverSpriteToAdminDirect(options.spriteId, options.dataDir, request)
-        options.host.recordTraffic?.({
-          direction: 'outbound',
-          channel: 'admin_direct',
-          participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
-          status: 'sent',
-          source: 'sprite',
-          actor: spriteParticipantId(manifest.id),
-          actor_name: manifest.name,
-        })
-        return reply
-      }
       if (participant === MAIN_PARTICIPANT_ID) {
         const reply = deliverSpriteToMain(options.spriteId, options.host, request)
         options.host.recordTraffic?.({
@@ -702,19 +638,7 @@ export function createSpriteCommunicateAdapter(options: {
         last_sent_at: null,
         last_received_at: null,
       }
-      const adminDirect: ConnectionSummary = {
-        participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
-        channel: 'sprite',
-        kind: 'admin',
-        display_name: ADMIN_DIRECT_PARTICIPANT_ID,
-        active: true,
-        last_sent_at: null,
-        last_received_at: null,
-      }
-      return mergeConnections(
-        [main, adminDirect, ...peers],
-        options.host.external.listConnections?.() ?? [],
-      )
+      return mergeConnections([main, ...peers], options.host.external.listConnections?.() ?? [])
     },
   }
 }

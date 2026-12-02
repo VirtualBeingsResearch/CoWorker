@@ -39,7 +39,6 @@ import {
   buildSystemPrompt,
   type CommunicationTokenRegistry,
   completedBubbleSummaries,
-  countSpriteDirectChat,
   createLLMProvider,
   DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
@@ -1229,14 +1228,13 @@ export function createAdminRouter(options: {
       current_provider: runtime?.brain.currentProvider || manifest.provider,
       current_model: runtime?.brain.currentModel || manifest.model,
       thinking: Boolean(runtime?.isThinking),
-      direct_message_count: countSpriteDirectChat(config.dataDir, manifest.id),
     }
   }
 
   const spriteListItem = (manifest: SpriteManifest): Record<string, unknown> => {
     const runtime = spriteRuntimeView(manifest)
     // The summary is mirrored at the top level as well, so a caller can read
-    // `active_bubbles` or `direct_message_count` without knowing about `runtime`.
+    // `active_bubbles` or `thinking` without knowing about `runtime`.
     return { manifest, runtime, ...runtime }
   }
 
@@ -3607,66 +3605,6 @@ export function createAdminRouter(options: {
     const updated = sprites.updateAuthorizedParticipants(id, next)
     audit(c, `sprite.authorize.${action}`, id, 'ok', participant)
     return c.json({ sprite: spriteListItem(updated) })
-  })
-
-  app.get('/sprites/:sprite_id/messages', (c) => {
-    if (!sprites) {
-      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
-    }
-    const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
-    if (!sprites.getManifest(id)) {
-      return c.json(spriteFail('api.admin.sprite_missing'), 404)
-    }
-    const rawLimit = Number(c.req.query('limit') ?? '200')
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.trunc(rawLimit))) : 200
-    // `after` is the id of the last message the console holds, so a poll only
-    // carries what is new; a cursor the file no longer has returns the newest page.
-    const after = adminText(c.req.query('after') ?? '') || null
-    const page = sprites.directChatPage(id, limit, after)
-    return c.json({
-      messages: page.messages,
-      total: page.total,
-      cursor: page.cursor,
-      // Whether the sprite is in a turn right now, so the console can show it thinking.
-      thinking: sprites.get(id)?.runtime.isThinking ?? false,
-    })
-  })
-
-  app.post('/sprites/:sprite_id/messages', async (c) => {
-    if (!sprites) {
-      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
-    }
-    const id = spriteIdParam(c.req.param('sprite_id'))
-    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
-    const manifest = sprites.getManifest(id)
-    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
-    if (manifest.status === 'archived') {
-      return c.json(spriteFail('api.admin.sprite_archived'), 409)
-    }
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return c.json({ detail: tr('api.admin.expected_json_object') }, 400)
-    }
-    const content = adminText(body['content'])
-    if (!content) {
-      return c.json(spriteFail('api.admin.sprite_message_required'), 400)
-    }
-    const conversationId = adminText(body['conversation_id']) || null
-    try {
-      const message = sprites.sendDirectMessage(id, content, { conversationId })
-      audit(c, 'sprite.message', id)
-      return c.json(
-        {
-          message,
-          messages: sprites.directChat(id, 200),
-          total: countSpriteDirectChat(config.dataDir, id),
-        },
-        201,
-      )
-    } catch (err) {
-      return c.json(spriteErrorBody(err), spriteErrorStatus(err))
-    }
   })
 
   app.get('/sprites/:sprite_id/logs', (c) => {

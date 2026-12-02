@@ -228,8 +228,6 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
 | `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |
-| `GET /api/admin/sprites/:sprite_id/messages` | 查询本机 `admin:direct` 直聊历史（为兼容旧调用保留） |
-| `POST /api/admin/sprites/:sprite_id/messages` | 发送本机 `admin:direct` 直聊消息（为兼容旧调用保留） |
 | `GET /api/admin/sprites/:sprite_id/logs` | 查询该精灵近期交互日志 |
 
 列表项和创建、修改、归档、唤醒、授权响应使用同一 `sprite` 结构：
@@ -262,8 +260,7 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
       "memory_tree_nodes": 0,
       "cycle_count": 0,
       "current_provider": "deepseek",
-      "current_model": "deepseek-chat",
-      "direct_message_count": 3
+      "current_model": "deepseek-chat"
     }
   }
 }
@@ -300,14 +297,7 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 }
 ```
 
-`GET /sprites/:sprite_id/messages?limit=200` 返回
-`{ "messages": [...], "total": 3, "cursor": "dmsg_…", "thinking": false }`，每条消息包含 `id`、
-`role`（`caretaker` 或 `sprite`）、`participant_id`、`content`、`timestamp` 与 `conversation_id`。
-带上 `after=<消息 id>` 时只返回该消息之后的记录，`cursor` 是本次最后一条的 id，供管理端轮询
-增量拉取；`cursor` 在文件里已不存在时退回最新一页。`thinking` 表示精灵当前是否正在一轮推理中。
-`POST` 请求体为
-`{ "content": "…", "conversation_id": "可选" }`，会把消息追加到 `<spriteDir>/direct_chat.jsonl`
-并唤醒休眠精灵；已归档精灵返回 `409`。`GET /sprites/:sprite_id/logs?limit=100` 返回
+`GET /sprites/:sprite_id/logs?limit=100` 返回
 `{ "entries": [...] }`，结构与管理端交互日志预览一致。`/api/admin/overview` 的 `counts`
 在不改变既有字段的前提下新增 `active_sprites`，表示未归档的精灵数量。精灵接口的错误响应带稳定的
 `code` 与 `params`（如 `sprite.name_taken`），`detail` 跟随服务进程语言，管理端按 `code` 自行本地化。

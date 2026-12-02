@@ -138,7 +138,10 @@ describe('a sprite that answers in text alone', () => {
       role: 'Answers reef questions',
     }).manifest
     const runtime = manager.get(manifest.id)!.runtime
-    manager.sendDirectMessage(manifest.id, 'How is the reef?')
+    manager.deliverWebChatMessage(manifest.id, {
+      senderId: 'w:caretaker',
+      content: 'How is the reef?',
+    })
     // Text reaches nobody, so the turn does not end there: the sprite is told
     // to use a tool, as the main line is, and asked again.
     await waitFor(() => requests.length >= 2)

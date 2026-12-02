@@ -21,11 +21,9 @@ import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
-  appendSpriteDirectChat,
   assertValidSpriteId,
   bindingCovers,
   bindingsOverlap,
-  countSpriteDirectChat,
   describeSpriteConversation,
   ensureSpriteDirectoryLayout,
   generateSpriteId,
@@ -34,7 +32,6 @@ import {
   makeSpriteManifest,
   normalizeSpriteManifest,
   normalizeSpriteName,
-  readSpriteDirectChatPage,
   readSpriteManifest,
   readSpriteWebChatParticipants,
   rememberSpriteWebChatParticipant,
@@ -53,8 +50,6 @@ import {
   spriteThinkingPath,
   writeSpriteManifest,
   type SpriteConversationRef,
-  type SpriteDirectChatPage,
-  type SpriteDirectChatMessage,
   type SpriteManifest,
   type SpriteParticipantBinding,
   type SpriteStatus,
@@ -67,7 +62,6 @@ import {
   validateSpritePromptTemplate,
 } from './spritePrompt.js'
 import {
-  ADMIN_DIRECT_PARTICIPANT_ID,
   createSpriteCommunicateAdapter,
   MAIN_PARTICIPANT_ID,
   parseInternalAddress,
@@ -1255,74 +1249,6 @@ export class SpriteManager {
 
   getRuntime(spriteId: string): AgentRuntime | null {
     return this.get(spriteId)?.runtime ?? null
-  }
-
-  /** Persisted local caretaker chat, oldest first; with `after`, only newer turns. */
-  directChat(
-    spriteId: string,
-    limit = 200,
-    after: string | null = null,
-  ): SpriteDirectChatMessage[] {
-    return this.directChatPage(spriteId, limit, after).messages
-  }
-
-  /** One page of the local caretaker chat for a polling console. */
-  directChatPage(spriteId: string, limit = 200, after: string | null = null): SpriteDirectChatPage {
-    const id = assertValidSpriteId(spriteId)
-    if (!this.getManifest(id)) throw new SpriteError('sprite.not_found', { id })
-    return readSpriteDirectChatPage(this.dataDir, id, limit, after)
-  }
-
-  /** Number of persisted direct-chat turns, available even after archival. */
-  directMessageCount(spriteId: string): number {
-    if (!isValidSpriteId(spriteId)) return 0
-    return countSpriteDirectChat(this.dataDir, spriteId.trim())
-  }
-
-  /**
-   * Human caretaker -> sprite on the local foreground channel. The message is
-   * persisted first, then enqueued so a sleeping sprite wakes for it; an
-   * archived sprite must be unarchived before it can receive new messages.
-   */
-  sendDirectMessage(
-    spriteId: string,
-    content: string,
-    options: { conversationId?: string | null } = {},
-  ): SpriteDirectChatMessage {
-    const id = assertValidSpriteId(spriteId)
-    const entry = this.entries.get(id)
-    const stored = entry?.manifest ?? readSpriteManifest(this.dataDir, id)
-    if (!stored) throw new SpriteError('sprite.not_found', { id })
-    if (stored.status === 'archived') {
-      throw new SpriteError('sprite.messaging.archived', { sprite: spriteParticipantId(id) })
-    }
-    if (!entry) {
-      throw new SpriteError('sprite.messaging.not_loaded', { sprite: spriteParticipantId(id) })
-    }
-    const text = String(content ?? '').trim()
-    if (!text) throw new SpriteError('sprite.messaging.direct_message_required')
-    const message = appendSpriteDirectChat(this.dataDir, id, {
-      role: 'caretaker',
-      participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
-      content: text,
-      conversation_id: options.conversationId ?? null,
-    })
-    entry.runtime.enqueue({
-      sender_id: ADMIN_DIRECT_PARTICIPANT_ID,
-      content: text,
-      conversation_id: options.conversationId ?? null,
-      source: 'admin_direct',
-    })
-    this.options.messaging?.recordTraffic?.({
-      direction: 'inbound',
-      channel: 'admin_direct',
-      participant_id: ADMIN_DIRECT_PARTICIPANT_ID,
-      status: 'received',
-      source: 'admin_direct',
-      actor: spriteParticipantId(id),
-      actor_name: stored.name,
-    })
-    return message
   }
 
   /** Every sprite manifest on disk, with loaded state taking precedence. */

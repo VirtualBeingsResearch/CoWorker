@@ -129,7 +129,7 @@ data/sprites/<sprite_id>/
 ├── short_term_snapshot.json   # 独立短期记忆、固定项与记忆树
 ├── tasks.json                 # 独立任务板
 ├── alarms.json                # 独立闹钟
-├── direct_chat.jsonl          # 本机照看者直聊历史（重启后可读）
+├── web_chat_participants.json # 记住的前台直聊参与者，重启后仍可回复
 └── logs/                      # 交互日志与精灵派生的泡泡
 ```
 
@@ -153,9 +153,9 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 - **内部协作**复用 `communicate`：主线地址为 `main`，每个精灵的规范地址为 `sprite:<id>`。
   主线↔精灵、精灵↔精灵的消息复用现有收发件箱、附件与交互日志，不新增重复通信工具。
-- **本机前台直聊**：Web/Desktop 照看者使用 `admin:direct` 直接与任意精灵对话。照看者消息会
-  唤醒休眠精灵并投递到它的 inbox，双方的对话追加到 `direct_chat.jsonl`，因此重启后历史仍可
-  读取。该通道只存在于本机管理端，不受外部 IM 白名单限制。
+- **前台直聊**：Web/Desktop 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
+  任意精灵对话。照看者消息会唤醒休眠精灵并投递到它的 inbox；直聊参与者记录在
+  `web_chat_participants.json`，重启后仍可回复。这是第一方前台通道，不受外部 IM 白名单限制。
 - **外部 IM**：默认处于幕后模式，精灵不能直接对外发声，需经主线转达；只有主线或人类照看者
   显式授予指定 `participant_id` / 会话 / 群聊白名单后，精灵才可直接回复该对象。出站消息强制
   添加精灵身份署名，并在信道支持时附带结构化 `sprite` 元数据，绝不冒充主线本人。
@@ -164,11 +164,10 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 ### 管理接口与搭档界面
 
-`/api/admin/sprites` 提供精灵列表、创建、详情、归档/唤醒、外部通信授权、直聊历史与发送、
-近期日志查询；`POST /api/admin/bubbles/:bubble_id/promote` 提供管理端升格入口。所有接口沿用
+`/api/admin/sprites` 提供精灵列表、创建、详情、归档/唤醒、外部通信授权与近期日志查询；`POST /api/admin/bubbles/:bubble_id/promote` 提供管理端升格入口。所有接口沿用
 管理员令牌，非法格式返回 `400`，未知精灵或泡泡返回 `404`，归档态发消息、重复归档等状态冲突
 返回 `409`。Web 管理端的「精灵」页面沿用通信录的“目录 + 详情”工作台：左栏是搜索、精灵列表和新建入口，
-右侧在直聊、概览（授权与接手的会话）、记忆、任务与闹钟、泡泡和日志之间切换，身份与提示词在「身份档案」
+右侧在概览（授权与接手的会话）、记忆、任务与闹钟、泡泡和日志之间切换，身份与提示词在「身份档案」
 页按对象切换编辑；Bubbles 面板也为可升格的普通泡泡提供升格表单。
 
 ## 记忆系统

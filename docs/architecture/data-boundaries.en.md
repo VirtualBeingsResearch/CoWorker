@@ -14,7 +14,7 @@ The following paths are relative to Coworker's working directory unless configur
 |---|---|
 | `.env`, `providers.json` | External configuration such as provider endpoints, models, and API keys |
 | `data/admin_config.json` | Administrator token and settings saved through the administration page, which may include API keys and a custom system prompt template |
-| `data/` | Identity, memory stores (`data/memory/long_term/` and temporal relation entity cards under `data/memory/entities/`), tasks, inboxes and outboxes, attachments, screenshots, runtime state, Bubble snapshots/isolated workspaces (`data/logs/bubbles/`), per-Sprite runtime directories (`data/sprites/`, including `direct_chat.jsonl`), and logs |
+| `data/` | Identity, memory stores (`data/memory/long_term/` and temporal relation entity cards under `data/memory/entities/`), tasks, inboxes and outboxes, attachments, screenshots, runtime state, Bubble snapshots/isolated workspaces (`data/logs/bubbles/`), per-Sprite runtime directories (`data/sprites/`), and logs |
 | `.coworker/` | Skills, memory palaces, subconscious modes, and user changes to them |
 | Desktop application data directory | Desktop settings, credentials, bridge state, and logs; the operating system determines the exact location |
 | `relay` fields in Coworker administration configuration | Self-hosted Relay URL, instance ID, instance private key, and pinned Relay public key |

@@ -127,7 +127,7 @@ stateDiagram-v2
 - **Direct creation** (`sprite(action='create')` or `POST /api/admin/sprites`): creates a Sprite directly without a trial Bubble.
 - **Authority boundary**: Only the main line and human caretakers may create, promote, change, archive, unarchive, or authorize Sprites. Sprite tool tables strip `restart_self` and the `sprite` tool so they cannot self-replicate; active Sprites are capped by `AGENT__MAX_ACTIVE_SPRITES` (default `5`).
 - **One `sprite` tool**: `list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` are actions of the same tool, whose description says when each applies. Bubble and Sprite tool tables keep it only so their prompt prefix matches the main line's; the call is intercepted.
-- **Naming rules**: A display name is treated the way a name for a living being deserves. It never repeats an existing Sprite's name (ignoring case and whitespace), never equals the main line's own name, and is never an address or reserved word (`main`, `*:control`, `sprite:*`, `bubble:*`, `admin:direct`); it is at most 32 characters. An optional `name_meaning` records what the name means and is told to the Sprite as part of its identity. The main line talks to a Sprite only through `communicate` at `sprite:<id>`.
+- **Naming rules**: A display name is treated the way a name for a living being deserves. It never repeats an existing Sprite's name (ignoring case and whitespace), never equals the main line's own name, and is never an address or reserved word (`main`, `*:control`, `sprite:*`, `bubble:*`); it is at most 32 characters. An optional `name_meaning` records what the name means and is told to the Sprite as part of its identity. The main line talks to a Sprite only through `communicate` at `sprite:<id>`.
 
 ### 3.2 Lifecycle, Event-Driven Anti-Idle Design, and Layered Prompts
 
@@ -146,7 +146,7 @@ data/sprites/<sprite_id>/
 ├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
 ├── tasks.json                 # Independent task board
 ├── alarms.json                # Independent alarms
-├── direct_chat.jsonl          # Persisted caretaker direct chat (admin:direct)
+├── web_chat_participants.json # Remembered foreground direct-chat participants
 └── logs/                      # Sprite interaction logs and its own Bubble logs/state
 ```
 
@@ -158,7 +158,7 @@ data/sprites/<sprite_id>/
 ### 3.4 Communication and External Trust Boundaries
 
 - **Internal collaboration via `communicate`**: The main line uses address `main` and each Sprite uses `sprite:<id>`. Main↔Sprite and Sprite↔Sprite messaging routes in-process through `spriteMessaging.ts`, wakes sleeping targets immediately, marks main-line inbound events with `source='sprite'`, and exposes active/sleeping Sprites in `list_connections`.
-- **Web Chat foreground direct chat**: The browser lists every non-archived Sprite through `GET /api/chat/sprites` and talks to it through the shared `POST /messages` (`target: "sprite:<id>"`) and `GET /sse/:participant_id` transport. It is a first-party foreground channel governed by the same communication-token rules as `/profile`, `/messages`, and `/sse` (open on an unconfigured local instance), and it neither uses nor pollutes `authorized_participants` / `bound_participants`. Direct-chat participants are recorded in the Sprite directory's `web_chat_participants.json` (up to the 200 most recent ids) so replies keep working after a restart; `admin:direct` and the `POST /api/admin/sprites/:id/messages` API remain for backward compatibility.
+- **Web Chat foreground direct chat**: The browser lists every non-archived Sprite through `GET /api/chat/sprites` and talks to it through the shared `POST /messages` (`target: "sprite:<id>"`) and `GET /sse/:participant_id` transport. It is a first-party foreground channel governed by the same communication-token rules as `/profile`, `/messages`, and `/sse` (open on an unconfigured local instance), and it neither uses nor pollutes `authorized_participants` / `bound_participants`. Direct-chat participants are recorded in the Sprite directory's `web_chat_participants.json` (up to the 200 most recent ids) so replies keep working after a restart.
 - **Outbound attribution protocol**: Top-level `actor` / `actor_name` name who spoke (`main`, `sprite:<id>`, `bubble:<id>`, plus a display name), and top-level `conversation_id` names which conversation a message belongs to (`null` for the main line, `sprite:<id>` for a Sprite's direct Web Chat). `extra` carries only channel-level events or metadata (`handoff`, `connection_status`, Desktop `request_id`); `extra.sprite` is no longer injected. The Web Chat frontend routes only by top-level `conversation_id` and reads top-level `actor` / `actor_name` for speaker identity.
 - **External IM backstage default + signed authorization**:
   - Host control addresses (`*:control`, such as `openai:control` and `weixin:control`) are permanently rejected for Sprites.

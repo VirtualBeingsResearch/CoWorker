@@ -139,7 +139,7 @@ data/sprites/<sprite_id>/
 ├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
 ├── tasks.json                 # Independent task board
 ├── alarms.json                # Independent alarms
-├── direct_chat.jsonl          # Local caretaker direct-chat history, readable after restart
+├── web_chat_participants.json # Remembered foreground direct-chat participants
 └── logs/                      # Interaction logs and bubbles spawned by the sprite
 ```
 
@@ -169,10 +169,11 @@ distills experience before short-term memory is compressed. An individual sprite
 - **Internal collaboration** reuses `communicate`: the main-line address is `main`, and each sprite's
   canonical address is `sprite:<id>`. Main↔sprite and sprite↔sprite messages reuse the existing
   inboxes, attachments, and interaction logs instead of adding duplicate communication tools.
-- **Local foreground direct chat**: a Web/Desktop caretaker talks to any sprite through
-  `admin:direct`. A caretaker message wakes a sleeping sprite and is delivered to its inbox, and both
-  sides are appended to `direct_chat.jsonl`, so the history survives a restart. This channel exists
-  only in the local administration console and is not limited by the external IM allow-list.
+- **Foreground direct chat**: the Web/Desktop console talks to any sprite through
+  `POST /messages` with `target: "sprite:<id>"`. A caretaker message wakes a sleeping sprite and is
+  delivered to its inbox; participants are recorded in `web_chat_participants.json`, so replies keep
+  working after a restart. This is a first-party foreground channel and is not limited by the
+  external IM allow-list.
 - **External IM**: the default is backstage mode, where a sprite cannot speak externally and must ask
   the main line to relay. Only after the main line or a human caretaker explicitly grants a
   `participant_id` / conversation / group allow-list entry may the sprite reply directly. Outbound
@@ -184,13 +185,13 @@ distills experience before short-term memory is compressed. An individual sprite
 ### Management API and partner interface
 
 `/api/admin/sprites` provides sprite listing, creation, details, archive/wake, external
-authorization, direct-chat history and sending, and recent-log queries.
+authorization, and recent-log queries.
 `POST /api/admin/bubbles/:bubble_id/promote` provides the console promotion entry point. Every
 endpoint uses the administrator token. Malformed ids return `400`, unknown sprites or bubbles return
 `404`, and state conflicts such as messaging an archived sprite or archiving twice return `409`. The
 Web console's Sprites page reuses the address book's directory-and-detail workbench: the left column
-holds the search, the sprite list, and the create button, while the right switches between direct
-chat, overview (authorization and handed-over conversations), memory, tasks and alarms, bubbles, and
+holds the search, the sprite list, and the create button, while the right switches between
+overview (authorization and handed-over conversations), memory, tasks and alarms, bubbles, and
 logs; identity and prompt are edited per subject on the Identity page. The Bubbles
 panel also offers a promotion form for ordinary bubbles that can become sprites.
 

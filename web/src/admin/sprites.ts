@@ -57,7 +57,6 @@ export type SpriteRuntimeSummary = {
   current_model: string;
   /** In a model turn right now. */
   thinking?: boolean;
-  direct_message_count: number;
 };
 
 export type SpriteListItem = {
@@ -250,7 +249,6 @@ export const SPRITE_ERROR_TEXT: Record<string, string> = {
   'sprite.messaging.not_found': '精灵不存在：{{sprite}}',
   'sprite.messaging.archived': '精灵已归档：{{sprite}}。请先唤醒它。',
   'sprite.messaging.not_loaded': '精灵当前未加载：{{sprite}}。请稍后重试。',
-  'sprite.messaging.direct_message_required': '直聊消息不能为空',
   'api.admin.sprite_manager_unavailable': '精灵运行时尚未就绪',
   'api.admin.sprite_invalid_id': '精灵 ID 格式无效',
   'api.admin.sprite_invalid_payload': '精灵请求字段无效',
@@ -259,7 +257,6 @@ export const SPRITE_ERROR_TEXT: Record<string, string> = {
   'api.admin.sprite_archived': '精灵已归档，请先唤醒它',
   'api.admin.sprite_not_archived': '精灵尚未归档',
   'api.admin.sprite_capacity': '活跃精灵数量已达上限',
-  'api.admin.sprite_message_required': '直聊消息不能为空',
   'api.admin.sprite_authorize_control': '不能向宿主控制通道 {{participant}} 授权',
 };
 

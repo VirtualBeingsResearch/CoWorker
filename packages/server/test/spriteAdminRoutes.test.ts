@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChannelAccessPolicy, ChannelRegistry, ChannelTrafficStore } from '@coworker/channels'
@@ -7,9 +7,7 @@ import {
   deliverSpriteToExternal,
   makeSpriteManifest,
   SpriteManager,
-  spriteDirectChatPath,
 } from '@coworker/core'
-import { tr } from '@coworker/i18n'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
 const ADMIN = { authorization: 'Bearer adm-tok', 'content-type': 'application/json' }
@@ -155,12 +153,10 @@ describe('admin sprite API', () => {
       cycle_count: 0,
       current_provider: 'mock',
       current_model: 'm1',
-      direct_message_count: 0,
     })
     // The summary is mirrored at the top level for direct callers.
     expect(body.sprite).toMatchObject({
       active_bubbles: 0,
-      direct_message_count: 0,
       current_provider: 'mock',
     })
 
@@ -241,74 +237,20 @@ describe('admin sprite API', () => {
     expect(malformed.status).toBe(400)
   })
 
-  it('persists local direct chat, authorizes external participants, and archives safely', async () => {
-    const { harness, sprites, get, post } = await boot()
+  it('authorizes external participants and archives safely', async () => {
+    const { harness, get, post } = await boot()
     const created = await post('/api/admin/sprites', {
       name: 'Courier',
       role: 'Carries messages',
       sprite_id: 'spr_courier',
     })
     expect(created.status).toBe(201)
-    const handle = sprites.get('spr_courier')!
-    expect(handle).not.toBeNull()
-
-    const empty = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
-      messages: unknown[]
-      total: number
-      cursor: string | null
-    }
-    expect(empty).toEqual({ messages: [], total: 0, cursor: null, thinking: false })
-
-    const sent = await post('/api/admin/sprites/spr_courier/messages', {
-      content: 'hello from the caretaker',
-    })
-    expect(sent.status).toBe(201)
-    expect(handle.runtime.inboxWatcher.size).toBe(1)
-    const firstId = String(((await sent.json()) as { message: { id: string } }).message.id)
-
-    // A poll after the message the console already has carries only newer turns.
-    const nothingNew = (await (
-      await get(`/api/admin/sprites/spr_courier/messages?after=${encodeURIComponent(firstId)}`)
-    ).json()) as { messages: unknown[]; total: number; cursor: string | null }
-    expect(nothingNew).toEqual({ messages: [], total: 1, cursor: firstId, thinking: false })
-
-    const communicate = handle.runtime.tools.get('communicate')
-    expect(communicate).toBeDefined()
-    const reply = await communicate!.execute(
-      { participant_id: 'admin:direct', message: 'hello from the sprite' },
-      {},
+    // The retired local direct-chat routes are gone; Web Chat is the only
+    // foreground path a caretaker uses to talk to a sprite.
+    expect((await get('/api/admin/sprites/spr_courier/messages')).status).toBe(404)
+    expect((await post('/api/admin/sprites/spr_courier/messages', { content: 'hi' })).status).toBe(
+      404,
     )
-    expect(typeof reply === 'string' ? reply : reply.content).toContain('spr_courier')
-
-    const chat = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
-      messages: Array<Record<string, unknown>>
-      total: number
-      cursor: string | null
-    }
-    expect(chat.total).toBe(2)
-    expect(chat.messages.map((message) => message['role'])).toEqual(['caretaker', 'sprite'])
-    expect(chat.messages.map((message) => message['content'])).toEqual([
-      'hello from the caretaker',
-      'hello from the sprite',
-    ])
-    expect(chat.cursor).toBe(chat.messages[1]!['id'])
-    const incremental = (await (
-      await get(`/api/admin/sprites/spr_courier/messages?after=${encodeURIComponent(firstId)}`)
-    ).json()) as { messages: Array<Record<string, unknown>>; total: number; cursor: string }
-    expect(incremental.messages.map((message) => message['content'])).toEqual([
-      'hello from the sprite',
-    ])
-    expect(incremental.total).toBe(2)
-    expect(incremental.cursor).toBe(chat.cursor)
-    // A cursor the file no longer holds falls back to the newest page.
-    const stale = (await (
-      await get('/api/admin/sprites/spr_courier/messages?after=dmsg_gone')
-    ).json()) as { messages: unknown[]; cursor: string }
-    expect(stale.messages).toHaveLength(2)
-    expect(stale.cursor).toBe(chat.cursor)
-    const file = spriteDirectChatPath(harness.config.dataDir, 'spr_courier')
-    expect(existsSync(file)).toBe(true)
-    expect(readFileSync(file, 'utf8').trim().split(/\r?\n/)).toHaveLength(2)
 
     const grant = await post('/api/admin/sprites/spr_courier/authorize', {
       action: 'grant',
@@ -353,9 +295,9 @@ describe('admin sprite API', () => {
         seq: 0,
         ts: new Date().toISOString(),
         type: 'message_in',
-        participant_id: 'admin:direct',
-        source: 'admin_direct',
-        content: 'logged direct message',
+        participant_id: 'wecom:group:courier',
+        source: 'wecom',
+        content: 'logged inbound message',
       })}\n`,
       'utf8',
     )
@@ -363,7 +305,7 @@ describe('admin sprite API', () => {
       entries: Array<Record<string, unknown>>
     }
     expect(logs.entries).toHaveLength(1)
-    expect(logs.entries[0]!['preview']).toContain('logged direct message')
+    expect(logs.entries[0]!['preview']).toContain('logged inbound message')
 
     const archived = await post('/api/admin/sprites/spr_courier/archive')
     expect(archived.status).toBe(200)
@@ -374,15 +316,6 @@ describe('admin sprite API', () => {
     const duplicateArchive = await post('/api/admin/sprites/spr_courier/archive')
     expect(duplicateArchive.status).toBe(409)
 
-    const archivedSend = await post('/api/admin/sprites/spr_courier/messages', {
-      content: 'are you there?',
-    })
-    expect(archivedSend.status).toBe(409)
-    expect(((await archivedSend.json()) as { code: string }).code).toBe('api.admin.sprite_archived')
-    const archivedChat = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
-      total: number
-    }
-    expect(archivedChat.total).toBe(2)
     const archivedLogs = await get('/api/admin/sprites/spr_courier/logs')
     expect(archivedLogs.status).toBe(200)
 
@@ -390,38 +323,6 @@ describe('admin sprite API', () => {
     expect(unarchived.status).toBe(200)
     const unarchiveAgain = await post('/api/admin/sprites/spr_courier/unarchive')
     expect(unarchiveAgain.status).toBe(409)
-    const afterWake = await post('/api/admin/sprites/spr_courier/messages', {
-      content: 'welcome back',
-    })
-    expect(afterWake.status).toBe(201)
-    const finalChat = (await (await get('/api/admin/sprites/spr_courier/messages')).json()) as {
-      total: number
-    }
-    expect(finalChat.total).toBe(3)
-  })
-
-  it('validates message content and unknown sprites on direct-chat routes', async () => {
-    const { get, post } = await boot()
-    await post('/api/admin/sprites', {
-      name: 'Quiet',
-      role: 'Tests validation',
-      sprite_id: 'spr_quiet',
-    })
-
-    const empty = await post('/api/admin/sprites/spr_quiet/messages', { content: '   ' })
-    expect(empty.status).toBe(400)
-    expect(String(((await empty.json()) as { detail: string }).detail)).toBe(
-      tr('api.admin.sprite_message_required'),
-    )
-
-    const missing = await post('/api/admin/sprites/spr_missing/messages', { content: 'hi' })
-    expect(missing.status).toBe(404)
-    const missingChat = await get('/api/admin/sprites/spr_missing/messages')
-    expect(missingChat.status).toBe(404)
-    const invalid = await get('/api/admin/sprites/UPPER/messages')
-    expect(invalid.status).toBe(400)
-    const missingArchive = await post('/api/admin/sprites/spr_missing/archive')
-    expect(missingArchive.status).toBe(404)
   })
 
   it('refuses a name that collides with a sibling or with the main line, with a stable code', async () => {

@@ -125,9 +125,10 @@ async function runBubble(
 const executionError = (error: string): string => tr('tools.framework.execution_error', { error })
 
 describe('internal addresses', () => {
-  it('parses main, admin, sprite, and bubble addresses, and a bare bubble id', () => {
+  it('parses main, sprite, and bubble addresses, and a bare bubble id', () => {
     expect(parseInternalAddress('main')).toEqual({ kind: 'main' })
-    expect(parseInternalAddress(' admin:direct ')).toEqual({ kind: 'admin' })
+    // The retired local direct-chat address is no longer internal.
+    expect(parseInternalAddress(' admin:direct ')).toBeNull()
     expect(parseInternalAddress('sprite:spr_atlas')).toEqual({ kind: 'sprite', id: 'spr_atlas' })
     expect(parseInternalAddress('bubble:bbl_261201010900_2')).toEqual({
       kind: 'bubble',

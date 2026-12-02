@@ -2021,7 +2021,7 @@ const MEMORY_ROLE: Record<string, string> = { user: '消息', assistant: '搭档
 const MEMORY_SOURCE: Record<string, string> = {
   file: '文件投递', rest: 'REST API', websocket: 'WebSocket', wecom: '企业微信', weixin: '微信 Claw', telegram: 'Telegram',
   coworker_desktop: '桌面端', codex: 'Codex', bubble: '气泡', alarm: '闹钟提醒',
-  main: '主线', sprite: '精灵', admin_direct: '本机直聊',
+  main: '主线', sprite: '精灵',
   code_job: '代码任务', task_reminder: '任务提醒', system: '系统', '并行思考': '并行思考',
   system_recovery: '系统恢复', system_error: '系统错误', skill_warning: '技能提醒',
   tick: '自主循环', model_switch: '模型切换', auto_recall: '自动回忆',
@@ -4099,7 +4099,6 @@ const TRAFFIC_SOURCES: Record<string, string> = {
   sprite: '精灵',
   bubble: '泡泡',
   internal: '内部协同',
-  admin_direct: '本机直聊',
 };
 const TRAFFIC_REASONS: Record<string, string> = {
   policy: '策略拒绝',

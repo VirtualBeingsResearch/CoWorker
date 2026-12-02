@@ -127,7 +127,7 @@ stateDiagram-v2
 - **直接创建**（`sprite(action='create')` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
 - **权力边界**：仅主线与人类照看者有权创建、升格、修改、归档、唤醒或授权精灵；精灵的工具表过滤 `restart_self` 与 `sprite` 工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
 - **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` 都是同一个工具的 `action`，描述里讲清各自适用场景；泡泡与精灵的工具表里保留它只是为了与主线的提示词前缀一致，调用会被拦截。
-- **命名规则**：显示名像给真实生命取名一样对待——不与现有精灵重名（忽略大小写与空白），不与主线自己的名字相同，不能是地址或保留字（`main`、`*:control`、`sprite:*`、`bubble:*`、`admin:direct`），最长 32 个字符；可附 `name_meaning` 记下名字的寓意，写进精灵的身份认知。主线与精灵的沟通一律走 `communicate`，地址为 `sprite:<id>`。
+- **命名规则**：显示名像给真实生命取名一样对待——不与现有精灵重名（忽略大小写与空白），不与主线自己的名字相同，不能是地址或保留字（`main`、`*:control`、`sprite:*`、`bubble:*`），最长 32 个字符；可附 `name_meaning` 记下名字的寓意，写进精灵的身份认知。主线与精灵的沟通一律走 `communicate`，地址为 `sprite:<id>`。
 
 ### 3.2 状态机、事件驱动与分层提示词
 
@@ -146,7 +146,7 @@ data/sprites/<sprite_id>/
 ├── short_term_snapshot.json   # 独立短期记忆、pinned items 与多分辨率记忆树
 ├── tasks.json                 # 精灵独立任务板
 ├── alarms.json                # 精灵独立闹钟
-├── direct_chat.jsonl          # 照看者本机直聊（admin:direct）持久化记录
+├── web_chat_participants.json # 记住的前台直聊参与者，重启后仍可回复
 └── logs/                      # 精灵交互日志与其派生泡泡的日志/状态
 ```
 
@@ -158,7 +158,7 @@ data/sprites/<sprite_id>/
 ### 3.4 通信与对外信任边界
 
 - **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，`list_connections` 同步展示活跃/休眠精灵。
-- **Web Chat 前台直聊**：网页端通过 `GET /api/chat/sprites` 列出全部非归档精灵，并用统一的 `POST /messages`（`target: "sprite:<id>"`）与 `GET /sse/:participant_id` 直接对话。这是与 `/profile`、`/messages`、`/sse` 相同的第一方前台通道，按通信令牌鉴权（本地未配置实例保持开放），不占用、也不污染 `authorized_participants` / `bound_participants`。直聊参与者记录在精灵目录的 `web_chat_participants.json`（最多 200 个最近的 ID），重启后仍可回复；`admin:direct` 与管理端 `/api/admin/sprites/:id/messages` 接口保留以兼容旧调用。
+- **Web Chat 前台直聊**：网页端通过 `GET /api/chat/sprites` 列出全部非归档精灵，并用统一的 `POST /messages`（`target: "sprite:<id>"`）与 `GET /sse/:participant_id` 直接对话。这是与 `/profile`、`/messages`、`/sse` 相同的第一方前台通道，按通信令牌鉴权（本地未配置实例保持开放），不占用、也不污染 `authorized_participants` / `bound_participants`。直聊参与者记录在精灵目录的 `web_chat_participants.json`（最多 200 个最近的 ID），重启后仍可回复。
 - **出站归属协议**：顶层 `actor` / `actor_name` 说明“谁在说话”（`main`、`sprite:<id>`、`bubble:<id>` 及显示名），顶层 `conversation_id` 说明“属于哪个会话”（主线为 `null`，精灵直聊为 `sprite:<id>`）。`extra` 只承载信道级事件或元数据（`handoff`、`connection_status`、桌面 `request_id`），不再注入 `extra.sprite`；Web Chat 前端只按顶层 `conversation_id` 分流，并从顶层 `actor` / `actor_name` 读取说话者。
 - **外部 IM 默认幕后 + 授权署名**：
   - 宿主控制地址（`*:control`，如 `openai:control`、`weixin:control`）对精灵永久拒绝；

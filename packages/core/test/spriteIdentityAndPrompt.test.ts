@@ -87,7 +87,7 @@ describe('sprite naming', () => {
     expect(() => manager.create({ name: 'ASTER' })).toThrow(
       tr('sprite.name_is_host', { name: 'ASTER' }),
     )
-    for (const reserved of ['main', '主线', 'admin:direct', 'sprite:spr_x', 'openai:control']) {
+    for (const reserved of ['main', '主线', 'sprite:spr_x', 'openai:control']) {
       expect(() => manager.create({ name: reserved })).toThrow(
         tr('sprite.name_reserved', { name: reserved }),
       )

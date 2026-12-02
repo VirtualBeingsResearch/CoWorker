@@ -258,8 +258,6 @@ recorded in the administrator audit log.
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
 | `POST /api/admin/sprites/:sprite_id/transfer` | Hand a participant conversation to a sprite; body `{ participant_id, conversation_id?, handover_note? }`. `409` while a bubble handles it or another sprite holds it |
 | `POST /api/admin/sprites/:sprite_id/release` | Take the conversation back for the main line; body `{ participant_id, conversation_id? }` |
-| `GET /api/admin/sprites/:sprite_id/messages` | Read local `admin:direct` chat history (kept for API compatibility) |
-| `POST /api/admin/sprites/:sprite_id/messages` | Send a local `admin:direct` chat message (kept for API compatibility) |
 | `GET /api/admin/sprites/:sprite_id/logs` | Read the sprite's recent interaction logs |
 
 List entries and create, update, archive, wake, and authorize responses share one `sprite` shape:
@@ -292,8 +290,7 @@ A refused create or update (a name that repeats an existing sprite or the main l
       "memory_tree_nodes": 0,
       "cycle_count": 0,
       "current_provider": "deepseek",
-      "current_model": "deepseek-chat",
-      "direct_message_count": 3
+      "current_model": "deepseek-chat"
     }
   }
 }
@@ -330,15 +327,6 @@ mirrored at the top level of `sprite` for convenience (for example, `sprite.acti
 }
 ```
 
-`GET /sprites/:sprite_id/messages?limit=200` returns
-`{ "messages": [...], "total": 3, "cursor": "dmsg_…", "thinking": false }`. Each message contains
-`id`, `role` (`caretaker` or `sprite`), `participant_id`, `content`, `timestamp`, and
-`conversation_id`. With `after=<message id>` only the turns that follow it are returned, and
-`cursor` is the id of the last one returned, so the console can poll for new turns only; a cursor
-the file no longer holds falls back to the newest page. `thinking` reports whether the sprite is in
-a turn right now. `POST` accepts
-`{ "content": "…", "conversation_id": "optional" }`, appends the message to
-`<spriteDir>/direct_chat.jsonl`, and wakes a sleeping sprite; an archived sprite returns `409`.
 `GET /sprites/:sprite_id/logs?limit=100` returns `{ "entries": [...] }` with the same preview shape
 as the console interaction log. The `counts` object of `/api/admin/overview` gains
 `active_sprites` without changing existing fields, reporting the number of non-archived sprites.

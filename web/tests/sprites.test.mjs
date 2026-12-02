@@ -58,7 +58,6 @@ function runtime(overrides = {}) {
     cycle_count: 0,
     current_provider: 'mock',
     current_model: 'm1',
-    direct_message_count: 0,
     ...overrides,
   };
 }
@@ -111,8 +110,8 @@ test('offers promotion only for ordinary non-terminal bubbles', () => {
 test('encodes sprite ids for the admin API', () => {
   assert.equal(spriteApiPath('spr_atlas'), '/api/admin/sprites/spr_atlas');
   assert.equal(
-    spriteApiPath('spr_atlas', '/messages?limit=5'),
-    '/api/admin/sprites/spr_atlas/messages?limit=5',
+    spriteApiPath('spr_atlas', '/logs?limit=5'),
+    '/api/admin/sprites/spr_atlas/logs?limit=5',
   );
   assert.match(spriteApiPath('spr a/b'), /spr%20a%2Fb/);
 });

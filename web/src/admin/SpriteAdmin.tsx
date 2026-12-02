@@ -122,7 +122,7 @@ function isExternalParticipantCandidate(id: string): boolean {
   const value = id.trim();
   if (!value) return false;
   const lower = value.toLowerCase();
-  if (lower === 'main' || lower === 'admin:direct') return false;
+  if (lower === 'main') return false;
   if (lower.startsWith('sprite:') || lower.startsWith('bubble:')) return false;
   if (lower.endsWith(':control')) return false;
   return true;
@@ -921,7 +921,7 @@ function SpriteOverview({
             {t('外部通信授权')}
             {manifest.authorized_participants.length > 0 && <span className="sprite-section-count">{manifest.authorized_participants.length}</span>}
           </h4>
-          <small>{t(archived ? '已归档：授权会保存，唤醒后才生效。' : '本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+          <small>{t(archived ? '已归档：授权会保存，唤醒后才生效。' : '前端直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
         </div>
       </header>
       <form className="sprite-authorize-form" onSubmit={event => { event.preventDefault(); void grant(); }}>

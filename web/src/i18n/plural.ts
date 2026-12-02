@@ -56,7 +56,6 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 个联系地址': '{{count}} contact address',
   '{{count}} 个活跃泡泡': '{{count}} active bubble',
   '活跃泡泡 {{count}}': '{{count}} active bubble',
-  '直聊 {{count}} 条': '{{count}} direct message',
   '{{count}} 轮推理': '{{count}} reasoning round',
   '收到了 {{count}} 个附件。': 'Received {{count}} attachment.',
   '收到 {{count}} 张图片。': 'Received {{count}} image.',

@@ -236,13 +236,7 @@ describe('handing a conversation to a sprite', () => {
   it('refuses what is not a conversation to hand over, and what someone else already owns', async () => {
     const h = await harness()
     const sprite = h.manager.create({ name: 'Reef Watcher' }).manifest
-    for (const address of [
-      'openai:control',
-      'main',
-      'admin:direct',
-      'sprite:spr_x',
-      'bubble:bbl_x',
-    ]) {
+    for (const address of ['openai:control', 'main', 'sprite:spr_x', 'bubble:bbl_x']) {
       await refusal(
         h.manager.transferParticipant(sprite.id, { participant_id: address }, { announce: false }),
         'sprite.transfer_forbidden_address',
