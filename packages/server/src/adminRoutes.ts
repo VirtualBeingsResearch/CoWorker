@@ -80,6 +80,8 @@ import {
   prepareTriggerForCreate,
   promoteBubbleToSprite,
   readBubbleLog,
+  readIdentityField,
+  readIdentitySnapshot,
   redactTriggerRecordForRead,
   renderQrPng,
   resolveSpriteWorkspace,
@@ -962,9 +964,8 @@ export function createAdminRouter(options: {
       : { status: fallback, detail: err instanceof Error ? err.message : String(err) }
 
   const expectedConfirmationName = (): string => {
-    const ident = new Identity(identityDir)
-    ident.load()
-    return (ident.name || runtime.identity.name || 'Coworker').trim() || 'Coworker'
+    const diskName = readIdentityField(identityDir, 'name')
+    return (diskName || runtime.identity.name || 'Coworker').trim() || 'Coworker'
   }
 
   /** Python `_require_name_confirmation`: the trimmed name must match exactly. */
@@ -1885,9 +1886,7 @@ export function createAdminRouter(options: {
     // `runtime.identity` mirrors the on-disk name of the identity the loop was built with.
     const syncRuntimeIdentity = (): void => {
       if (path.resolve(desiredIdentityDir) !== path.resolve(identityDir)) return
-      const ident = new Identity(identityDir)
-      ident.load()
-      runtime.identity.name = ident.name
+      runtime.identity.name = readIdentitySnapshot(identityDir).name
     }
     let previousName: Buffer | null = null
     let nameCaptured = false
@@ -3844,18 +3843,19 @@ export function createAdminRouter(options: {
   })
 
   const spriteIdentityView = (manifest: SpriteManifest): Record<string, unknown> => {
-    const identity = new Identity(spriteIdentityDir(config.dataDir, manifest.id))
-    identity.load()
+    const spriteDir = spriteIdentityDir(config.dataDir, manifest.id)
+    const currentLocation = readIdentityField(spriteDir, 'current_location')
+    const personality = readIdentityField(spriteDir, 'personality')
     return {
       name: manifest.name,
       name_meaning: manifest.name_meaning,
       role: manifest.role,
       system_prompt_overlay: manifest.system_prompt_overlay,
-      location: identity.currentLocation,
-      current_location: identity.currentLocation,
-      personality: identity.personality,
-      content: identity.personality,
-      persona: identity.personality,
+      location: currentLocation,
+      current_location: currentLocation,
+      personality,
+      content: personality,
+      persona: personality,
     }
   }
 
@@ -4650,8 +4650,7 @@ export function createAdminRouter(options: {
   })
 
   app.get('/identity', (c) => {
-    const identity = new Identity(identityDir)
-    identity.load()
+    const identity = readIdentitySnapshot(identityDir)
     return c.json({
       name: identity.name || runtime.identity.name,
       location: identity.currentLocation,
@@ -4674,7 +4673,6 @@ export function createAdminRouter(options: {
         ? (body as Record<string, unknown>)
         : {}
     const identity = new Identity(identityDir)
-    identity.load()
     const patch: { name?: string; personality?: string; current_location?: string } = {}
     if (typeof payload['name'] === 'string') patch.name = payload['name']
     if (typeof payload['personality'] === 'string') patch.personality = payload['personality']

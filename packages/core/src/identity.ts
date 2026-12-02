@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
@@ -17,6 +17,127 @@ const IP_LOCATION_URL = 'http://ip-api.com/json/'
 const IP_LOCATION_TIMEOUT_MS = 5_000
 
 export type IdentityField = keyof typeof IDENTITY_FILES
+
+export interface IdentitySnapshot {
+  name: string
+  personality: string
+  currentLocation: string
+  isInitialized: boolean
+}
+
+export interface IdentityLoadOptions {
+  /** Skip the startup INFO log when reloading for read-only views or prompt refreshes. */
+  silent?: boolean
+  /** Create the identity directory if missing (default true, matching startup/update paths). */
+  ensureDir?: boolean
+}
+
+interface CachedIdentityFile {
+  mtimeNs: bigint
+  ctimeNs: bigint
+  size: bigint
+  ino: bigint
+  value: string
+}
+
+const MAX_PERSONALITY_CACHE_ENTRIES = 64
+const personalityCache = new Map<string, CachedIdentityFile>()
+
+function rememberPersonalityCache(fullPath: string, entry: CachedIdentityFile): void {
+  if (personalityCache.has(fullPath)) {
+    personalityCache.delete(fullPath)
+  } else if (personalityCache.size >= MAX_PERSONALITY_CACHE_ENTRIES) {
+    const oldest = personalityCache.keys().next().value
+    if (oldest !== undefined) personalityCache.delete(oldest)
+  }
+  personalityCache.set(fullPath, entry)
+}
+
+function readOptionalIdentityFile(fullPath: string): { exists: boolean; value: string } {
+  try {
+    return { exists: true, value: fs.readFileSync(fullPath, 'utf8').trim() }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, value: '' }
+    }
+    throw err
+  }
+}
+
+function readCachedPersonalityFile(fullPath: string): { exists: boolean; value: string } {
+  let stats: fs.BigIntStats
+  try {
+    stats = statSync(fullPath, { bigint: true })
+  } catch (err) {
+    personalityCache.delete(fullPath)
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, value: '' }
+    }
+    throw err
+  }
+  if (!stats.isFile()) {
+    // Directories or special files fall through to `readFileSync` so callers
+    // still observe the exact OS error (e.g. `EISDIR` / `EPERM`).
+    personalityCache.delete(fullPath)
+    return readOptionalIdentityFile(fullPath)
+  }
+  const cached = personalityCache.get(fullPath)
+  if (
+    cached &&
+    cached.mtimeNs === stats.mtimeNs &&
+    cached.ctimeNs === stats.ctimeNs &&
+    cached.size === stats.size &&
+    cached.ino === stats.ino
+  ) {
+    rememberPersonalityCache(fullPath, cached)
+    return { exists: true, value: cached.value }
+  }
+  const result = readOptionalIdentityFile(fullPath)
+  if (!result.exists) {
+    personalityCache.delete(fullPath)
+    return result
+  }
+  rememberPersonalityCache(fullPath, {
+    mtimeNs: stats.mtimeNs,
+    ctimeNs: stats.ctimeNs,
+    size: stats.size,
+    ino: stats.ino,
+    value: result.value,
+  })
+  return result
+}
+
+/**
+ * Reads a single identity field directly from disk without creating the
+ * directory or emitting a startup log line. `personality.md` is cached by its
+ * stat fingerprint (`mtimeNs`/`ctimeNs`/`size`/`ino`) so unchanged prose is not
+ * re-read on every request.
+ */
+export function readIdentityField(identityDir: string, field: IdentityField): string {
+  const full = path.join(path.resolve(identityDir), IDENTITY_FILES[field])
+  return (
+    field === 'personality' ? readCachedPersonalityFile(full) : readOptionalIdentityFile(full)
+  ).value
+}
+
+/**
+ * Reads all identity fields on demand without mutating the filesystem or
+ * logging. Intended for read-only API endpoints such as `/profile` and
+ * `/api/admin/identity`.
+ */
+export function readIdentitySnapshot(identityDir: string): IdentitySnapshot {
+  const dir = path.resolve(identityDir)
+  const name = readOptionalIdentityFile(path.join(dir, IDENTITY_FILES.name))
+  return {
+    name: name.value,
+    personality: readCachedPersonalityFile(path.join(dir, IDENTITY_FILES.personality)).value,
+    currentLocation: readOptionalIdentityFile(path.join(dir, IDENTITY_FILES.current_location))
+      .value,
+    isInitialized: name.exists,
+  }
+}
 
 /** Language the IP geolocation service answers in, following the runtime locale. */
 function locationLookupLanguage(locale?: SupportedLocale): 'zh-CN' | 'en-US' {
@@ -41,23 +162,26 @@ export class Identity {
     return existsSync(path.join(this.dir, IDENTITY_FILES.name))
   }
 
-  load(): void {
-    mkdirSync(this.dir, { recursive: true })
-    const read = (file: string): string => {
-      const full = path.join(this.dir, file)
-      return existsSync(full) ? readFileSync(full, 'utf8').trim() : ''
+  load(options: IdentityLoadOptions = {}): void {
+    if (options.ensureDir ?? true) {
+      mkdirSync(this.dir, { recursive: true })
     }
-    this.name = read(IDENTITY_FILES.name)
-    this.personality = read(IDENTITY_FILES.personality)
-    this.currentLocation = read(IDENTITY_FILES.current_location)
-    log.info(`Identity loaded: name='${this.name}'`)
+    const snap = readIdentitySnapshot(this.dir)
+    this.name = snap.name
+    this.personality = snap.personality
+    this.currentLocation = snap.currentLocation
+    if (!options.silent) {
+      log.info(`Identity loaded: name='${this.name}'`)
+    }
   }
 
   update(values: Partial<Record<IdentityField, string>>): void {
     mkdirSync(this.dir, { recursive: true })
     for (const [key, val] of Object.entries(values) as Array<[IdentityField, string | undefined]>) {
       if (val === undefined) continue
-      writeFileSync(path.join(this.dir, IDENTITY_FILES[key]), val.trim(), 'utf8')
+      const full = path.join(this.dir, IDENTITY_FILES[key])
+      writeFileSync(full, val.trim(), 'utf8')
+      if (key === 'personality') personalityCache.delete(full)
     }
     this.load()
   }

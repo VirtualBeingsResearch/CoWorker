@@ -3315,4 +3315,83 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       vi.unstubAllEnvs()
     }
   })
+
+  it('reads identity files on demand for /status, /profile, and /api/admin/identity without log spam', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    cleanups.push(() => harness.close())
+    const app = mountApp(harness)
+    const adminHeaders = { authorization: 'Bearer adm-tok' }
+    const identityDir = path.join(harness.tmp, 'identity')
+    const consoleLines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => consoleLines.push(line),
+    })
+    const identityLogs = () => consoleLines.filter((line) => line.includes('[core.identity]'))
+    try {
+      expect((await app.request('/status')).status).toBe(200)
+      expect((await app.request('/status')).status).toBe(200)
+      const emptyProfile = await app.request('/profile')
+      expect(emptyProfile.status).toBe(200)
+      expect(await emptyProfile.json()).toMatchObject({
+        name: null,
+        is_initialized: false,
+        personality: null,
+        current_location: null,
+      })
+      const emptyAdminIdentity = await app.request('/api/admin/identity', {
+        headers: adminHeaders,
+      })
+      expect(emptyAdminIdentity.status).toBe(200)
+      expect(await emptyAdminIdentity.json()).toMatchObject({
+        name: '',
+        location: '',
+        personality: '',
+      })
+      expect(existsSync(identityDir)).toBe(false)
+      expect(identityLogs()).toEqual([])
+
+      mkdirSync(identityDir, { recursive: true })
+      writeFileSync(path.join(identityDir, 'name.txt'), 'Lumen\n', 'utf8')
+      writeFileSync(path.join(identityDir, 'personality.md'), 'Curious\n', 'utf8')
+
+      const liveStatus = await app.request('/status')
+      expect(liveStatus.status).toBe(200)
+      expect(await liveStatus.json()).toMatchObject({ identity: { name: 'Lumen' } })
+      const liveProfile = await app.request('/profile')
+      expect(liveProfile.status).toBe(200)
+      expect(await liveProfile.json()).toMatchObject({
+        name: 'Lumen',
+        is_initialized: true,
+        personality: 'Curious',
+      })
+      const liveAdminIdentity = await app.request('/api/admin/identity', {
+        headers: adminHeaders,
+      })
+      expect(liveAdminIdentity.status).toBe(200)
+      expect(await liveAdminIdentity.json()).toMatchObject({
+        name: 'Lumen',
+        personality: 'Curious',
+      })
+      expect(identityLogs()).toEqual([])
+
+      const updateRes = await app.request('/api/admin/identity', {
+        method: 'PUT',
+        headers: { ...adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Nova', current_location: 'Kyoto' }),
+      })
+      expect(updateRes.status).toBe(200)
+      expect(await updateRes.json()).toMatchObject({
+        name: 'Nova',
+        location: 'Kyoto',
+        personality: 'Curious',
+      })
+      expect(identityLogs()).toEqual([
+        expect.stringMatching(/\| INFO\s+\| \[core\.identity\] Identity loaded: name='Nova'$/),
+      ])
+    } finally {
+      resetLogging()
+    }
+  })
 })

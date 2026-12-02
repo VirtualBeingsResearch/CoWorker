@@ -28,13 +28,14 @@ import {
   type BubbleManager,
   getLogger,
   hasInboundContent,
-  Identity,
   type IncomingAttachment,
   InteractionLogStore,
   isHostControlParticipant,
   isValidSpriteId,
   loadTriggerRuntimeConfig,
   parseInternalAddress,
+  readIdentityField,
+  readIdentitySnapshot,
   type RelayClient,
   RuntimeEventCollector,
   type RuntimeConfig,
@@ -392,10 +393,6 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
-    const ident = new Identity(identityDir)
-    ident.load()
-    const displayName = (ident.name || runtime.identity.name || '').trim() || undefined
-    const usageSnap = runtime.usageStats ? runtime.usageStats.snapshot() : undefined
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
@@ -409,6 +406,9 @@ export function createApp(options: ServerAppOptions): Hono {
           authenticated: false,
         })
       }
+      const displayName =
+        (readIdentityField(identityDir, 'name') || runtime.identity.name || '').trim() || undefined
+      const usageSnap = runtime.usageStats ? runtime.usageStats.snapshot() : undefined
       return c.json({
         is_running: s.is_running,
         is_sleeping: s.is_sleeping,
@@ -426,6 +426,9 @@ export function createApp(options: ServerAppOptions): Hono {
       })
     }
 
+    const displayName =
+      (readIdentityField(identityDir, 'name') || runtime.identity.name || '').trim() || undefined
+    const usageSnap = runtime.usageStats ? runtime.usageStats.snapshot() : undefined
     return c.json({
       is_running: s.is_running,
       is_sleeping: s.is_sleeping,
@@ -446,8 +449,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const auth = requireCommunicationAuth(c.req.header('authorization'))
       if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     }
-    const ident = new Identity(identityDir)
-    ident.load()
+    const ident = readIdentitySnapshot(identityDir)
     const readmePath = path.join(identityDir, 'profile.md')
     const { readme, needsUpdate: readmeNeedsUpdate } = readProfileReadme(readmePath)
 
