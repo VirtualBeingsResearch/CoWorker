@@ -14,6 +14,8 @@ import {
   spriteMatchesQuery,
   spriteMessageText,
   spriteModelLabel,
+  spriteParticipantAddress,
+  spriteParticipantChannel,
   spriteParticipantGrant,
   spriteStatus,
   spriteStatusLabel,
@@ -120,6 +122,19 @@ test('validates external participants without accepting host control addresses',
   assert.equal(spriteParticipantGrant('openai:control'), null);
   assert.equal(spriteParticipantGrant('Weixin:Control'), null);
   assert.equal(spriteParticipantGrant('   '), null);
+});
+
+test('splits a participant into a channel badge and the address after it', () => {
+  const wecom = 'wecom:t42n:group:wrZ9BGRgAAPKN1VKVXUVfyjvwUEnyUZw';
+  assert.equal(spriteParticipantChannel(wecom), 'wecom');
+  assert.equal(spriteParticipantAddress(wecom), 't42n:group:wrZ9BGRgAAPKN1VKVXUVfyjvwUEnyUZw');
+  assert.equal(spriteParticipantChannel('  tg:default:8905877830  '), 'tg');
+  assert.equal(spriteParticipantAddress('tg:default:8905877830'), 'default:8905877830');
+  // An address without a channel prefix stays whole and has no badge.
+  assert.equal(spriteParticipantChannel('user@example.com'), '');
+  assert.equal(spriteParticipantAddress('user@example.com'), 'user@example.com');
+  assert.equal(spriteParticipantChannel(':hidden'), '');
+  assert.equal(spriteParticipantAddress(':hidden'), ':hidden');
 });
 
 test('counts non-archived sprites and flattens message content', () => {

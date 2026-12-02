@@ -150,6 +150,20 @@ export function spriteParticipantGrant(raw: string): string | null {
   return participant;
 }
 
+/** The channel prefix of a participant address, or empty when it has none. */
+export function spriteParticipantChannel(participantId: string): string {
+  const trimmed = participantId.trim();
+  const separator = trimmed.indexOf(':');
+  return separator > 0 ? trimmed.slice(0, separator) : '';
+}
+
+/** The part after the channel prefix; the whole address when there is no prefix. */
+export function spriteParticipantAddress(participantId: string): string {
+  const trimmed = participantId.trim();
+  const separator = trimmed.indexOf(':');
+  return separator > 0 ? trimmed.slice(separator + 1) : trimmed;
+}
+
 /** Number of sprites that are loaded and not archived. */
 export function spriteActiveCount(items: readonly SpriteListItem[]): number {
   return items.filter(item => spriteStatus(item) !== 'archived').length;

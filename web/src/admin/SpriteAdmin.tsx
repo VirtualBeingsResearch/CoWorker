@@ -4,7 +4,8 @@
  * Runtime, MemoryCenter, Identity, and Model Settings pages. Direct chat lives
  * in the Web Chat dock (`/?chat=sprite:<id>`), not in the console.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   Activity,
   Archive,
@@ -12,15 +13,19 @@ import {
   ArrowUpRight,
   Bot,
   Brain,
+  Check,
+  Copy,
   Fingerprint,
   MessageSquare,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Settings2,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-react';
 import { EditableCombobox } from './EditableCombobox';
@@ -34,6 +39,8 @@ import {
   spriteApiPath,
   spriteMatchesQuery,
   spriteModelLabel,
+  spriteParticipantAddress,
+  spriteParticipantChannel,
   spriteParticipantGrant,
   spriteStatus,
   spriteStatusLabel,
@@ -334,6 +341,55 @@ export function SpritesPage() {
   </div>;
 }
 
+/**
+ * One external participant as a compact token: channel prefix, the address
+ * itself (truncated in place, complete in the title), an optional second line,
+ * and the actions that belong to it.
+ */
+function ParticipantToken({
+  participantId,
+  tooltip,
+  meta,
+  pending = false,
+  actions,
+}: {
+  participantId: string;
+  tooltip?: string;
+  meta?: ReactNode;
+  pending?: boolean;
+  actions: ReactNode;
+}) {
+  const channel = spriteParticipantChannel(participantId);
+  const address = spriteParticipantAddress(participantId);
+  return <div className={`sprite-token${pending ? ' pending' : ''}`}>
+    {channel && <span className="sprite-token-channel">{channel}</span>}
+    <span className="sprite-token-body">
+      <code className="sprite-token-address" title={tooltip || participantId}>{address}</code>
+      {meta}
+    </span>
+    <span className="sprite-token-actions">{actions}</span>
+  </div>;
+}
+
+/** Copy the complete address even though the token only shows a truncated form. */
+function CopyParticipantButton({
+  copied,
+  onCopy,
+}: {
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return <button
+    type="button"
+    className={'sprite-token-icon' + (copied ? ' copied' : '')}
+    title={t(copied ? '已复制' : '复制到剪贴板')}
+    aria-label={t('复制通信地址')}
+    onClick={onCopy}
+  >
+    {copied ? <Check size={13} /> : <Copy size={13} />}
+  </button>;
+}
+
 function SpriteCreateForm({
   draft,
   sources,
@@ -500,14 +556,21 @@ function SpriteCreateForm({
             </div>
             {participantWarning && <small className="sprite-field-error">{participantWarning}</small>}
             {draft.authorized_participants.length > 0 && (
-              <div className="sprite-chips">
+              <div className="sprite-token-grid">
                 {draft.authorized_participants.map(pid => (
-                  <span className="sprite-chip" key={pid}>
-                    <code>{pid}</code>
-                    <button type="button" className="icon-btn" aria-label={t('移除授权对象 {{id}}', { id: pid })} onClick={() => set({ authorized_participants: draft.authorized_participants.filter(item => item !== pid) })}>
-                      <X size={12} />
-                    </button>
-                  </span>
+                  <ParticipantToken
+                    key={pid}
+                    participantId={pid}
+                    actions={<button
+                      type="button"
+                      className="sprite-token-icon danger"
+                      title={t('移除授权对象 {{id}}', { id: pid })}
+                      aria-label={t('移除授权对象 {{id}}', { id: pid })}
+                      onClick={() => set({ authorized_participants: draft.authorized_participants.filter(item => item !== pid) })}
+                    >
+                      <X size={13} />
+                    </button>}
+                  />
                 ))}
               </div>
             )}
@@ -624,8 +687,26 @@ function SpriteOverview({
   const [transferNote, setTransferNote] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
   const [releaseBusy, setReleaseBusy] = useState('');
+  const [copiedAddress, setCopiedAddress] = useState('');
+  const copiedTimer = useRef<number | null>(null);
 
-  useEffect(() => { setRevokePending(''); }, [manifest.id]);
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
+
+  useEffect(() => { setRevokePending(''); setCopiedAddress(''); }, [manifest.id]);
+
+  const copyAddress = async (key: string, participantId: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(participantId);
+      setCopiedAddress(key);
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopiedAddress(''), 1600);
+    } catch {
+      onFeedback({ kind: 'error', text: t('无法访问剪贴板，请手动复制。') });
+    }
+  };
 
   const grantOptions = useMemo(
     () => sources.participants.filter(item => !manifest.authorized_participants.includes(item.value)),
@@ -788,9 +869,15 @@ function SpriteOverview({
     </dl>
 
     <section className="sprite-section">
-      <header>
-        <h4><ShieldCheck size={15} />{t('外部通信授权')}</h4>
-        <small>{t('本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+      <header className="sprite-section-head">
+        <span className="sprite-section-mark"><ShieldCheck size={15} /></span>
+        <div>
+          <h4>
+            {t('外部通信授权')}
+            {manifest.authorized_participants.length > 0 && <span className="sprite-section-count">{manifest.authorized_participants.length}</span>}
+          </h4>
+          <small>{t('本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+        </div>
       </header>
       <form className="sprite-authorize-form" onSubmit={event => { event.preventDefault(); void grant(); }}>
         <div className="field">
@@ -805,44 +892,89 @@ function SpriteOverview({
           />
         </div>
         <button type="submit" className="primary" disabled={authorizeBusy || !grantInput.trim()}>
-          {t(authorizeBusy ? '处理中…' : '授予')}
+          <Plus size={14} />{t(authorizeBusy ? '处理中…' : '授予')}
         </button>
       </form>
-      <div className="sprite-chips">
-        {manifest.authorized_participants.length ? manifest.authorized_participants.map(participantId => {
-          const confirming = revokePending === participantId;
-          return <span className={'sprite-chip' + (confirming ? ' pending' : '')} key={participantId}>
-            <code>{participantId}</code>
-            {confirming ? <>
-              <button type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participantId)}>{t('确认撤销')}</button>
-              <button type="button" className="ghost mini" disabled={authorizeBusy} onClick={() => setRevokePending('')}>{t('取消')}</button>
-            </> : (
-              <button type="button" className="icon-btn" disabled={authorizeBusy} title={t('撤销授权')} aria-label={t('撤销 {{participant}} 的授权', { participant: participantId })} onClick={() => setRevokePending(participantId)}><X size={13} /></button>
-            )}
-          </span>;
-        }) : <p className="sprite-muted">{t('仅允许主线转达；没有直接外发对象。')}</p>}
-      </div>
+      {manifest.authorized_participants.length ? (
+        <div className="sprite-token-grid">
+          {manifest.authorized_participants.map(participantId => {
+            const confirming = revokePending === participantId;
+            return <ParticipantToken
+              key={participantId}
+              participantId={participantId}
+              pending={confirming}
+              meta={confirming ? <small className="sprite-token-warning">{t('撤销后它不再直接回复这个对象。')}</small> : undefined}
+              actions={confirming ? <>
+                <button type="button" className="ghost mini" disabled={authorizeBusy} onClick={() => setRevokePending('')}>{t('取消')}</button>
+                <button type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participantId)}>{t('确认撤销')}</button>
+              </> : <>
+                <CopyParticipantButton
+                  copied={copiedAddress === `auth:${participantId}`}
+                  onCopy={() => void copyAddress(`auth:${participantId}`, participantId)}
+                />
+                <button
+                  type="button"
+                  className="sprite-token-icon danger"
+                  disabled={authorizeBusy}
+                  title={t('撤销授权')}
+                  aria-label={t('撤销 {{participant}} 的授权', { participant: participantId })}
+                  onClick={() => setRevokePending(participantId)}
+                >
+                  <X size={13} />
+                </button>
+              </>}
+            />;
+          })}
+        </div>
+      ) : <p className="sprite-empty">{t('仅允许主线转达；没有直接外发对象。')}</p>}
     </section>
 
     <section className="sprite-section">
-      <header>
-        <h4><MessageSquare size={15} />{t('接手的会话')}</h4>
-        <small>{t('这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small>
+      <header className="sprite-section-head">
+        <span className="sprite-section-mark"><MessageSquare size={15} /></span>
+        <div>
+          <h4>
+            {t('接手的会话')}
+            {manifest.bound_participants.length > 0 && <span className="sprite-section-count">{manifest.bound_participants.length}</span>}
+          </h4>
+          <small>{t('这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small>
+        </div>
       </header>
-      <div className="sprite-chips">
-        {manifest.bound_participants.length ? manifest.bound_participants.map(binding => {
-          const key = `${binding.participant_id}|${binding.conversation_id || ''}`;
-          const label = binding.conversation_id ? `${binding.participant_id} (${binding.conversation_id})` : binding.participant_id;
-          return <span className="sprite-chip" key={key}>
-            <code>{label}</code>
-            <button type="button" className="ghost mini" disabled={releaseBusy === key} onClick={() => void release(binding)}>
-              {t(releaseBusy === key ? '交还中…' : '交还主线')}
-            </button>
-          </span>;
-        }) : <p className="sprite-muted">{t('还没有接手任何会话。')}</p>}
-      </div>
+      {manifest.bound_participants.length ? (
+        <div className="sprite-token-grid">
+          {manifest.bound_participants.map(binding => {
+            const key = `${binding.participant_id}|${binding.conversation_id || ''}`;
+            const tooltip = binding.bound_at
+              ? `${binding.participant_id}\n${t('接手于 {{time}}', { time: formatDateTime(binding.bound_at) })}`
+              : binding.participant_id;
+            return <ParticipantToken
+              key={key}
+              participantId={binding.participant_id}
+              tooltip={tooltip}
+              meta={binding.conversation_id ? (
+                <small className="sprite-token-meta">
+                  <span>{t('会话')}</span>
+                  <code title={binding.conversation_id}>{binding.conversation_id}</code>
+                </small>
+              ) : <small className="sprite-token-meta">{t('全部会话')}</small>}
+              actions={<>
+                <CopyParticipantButton
+                  copied={copiedAddress === `bound:${key}`}
+                  onCopy={() => void copyAddress(`bound:${key}`, binding.participant_id)}
+                />
+                <button type="button" className="ghost mini sprite-token-release" disabled={releaseBusy === key} onClick={() => void release(binding)}>
+                  <Undo2 size={12} />{t(releaseBusy === key ? '交还中…' : '交还主线')}
+                </button>
+              </>}
+            />;
+          })}
+        </div>
+      ) : <p className="sprite-empty">{t('还没有接手任何会话。')}</p>}
       {!archived && (
         <form className="sprite-transfer-form" onSubmit={event => { event.preventDefault(); void transfer(); }}>
+          <div className="sprite-transfer-head">
+            <b>{t('转交新会话')}</b>
+          </div>
           <div className="field">
             <label className="field-label" htmlFor={`sprite-transfer-pid-${manifest.id}`}>{t('通信对象')}</label>
             <EditableCombobox
@@ -857,7 +989,7 @@ function SpriteOverview({
           </div>
           <label className="field">
             <span>{t('会话 ID（可选）')}</span>
-            <input value={transferConversation} onChange={event => setTransferConversation(event.target.value)} placeholder={t('留空表示接手该对象的全部会话')} />
+            <input value={transferConversation} onChange={event => setTransferConversation(event.target.value)} placeholder={t('留空表示接手全部会话')} />
           </label>
           <label className="field sprite-transfer-note">
             <span>{t('转交说明（可选）')}</span>
@@ -865,7 +997,7 @@ function SpriteOverview({
           </label>
           <div className="sprite-transfer-actions">
             <button type="submit" className="primary" disabled={transferBusy || !transferParticipant.trim()}>
-              {t(transferBusy ? '转交中…' : '转交给它')}
+              <Send size={14} />{t(transferBusy ? '转交中…' : '转交给它')}
             </button>
           </div>
         </form>
