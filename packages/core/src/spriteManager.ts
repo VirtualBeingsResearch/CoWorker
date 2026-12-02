@@ -1000,7 +1000,7 @@ export class SpriteManager {
     if (!manifest) return null
     const workspacePath = resolveSpriteWorkspace(manifest.workspace_path, this.workspaceRoot)
     const identity = new Identity(spriteIdentityDir(this.dataDir, id))
-    identity.load()
+    identity.load({ silent: true, ensureDir: false })
     const builder = this.createPromptBuilder(manifest, identity, workspacePath)
     return {
       content: builder.build(),

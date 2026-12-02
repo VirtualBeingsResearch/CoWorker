@@ -1,8 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Identity, configureLogging, flushLogging, resetLogging } from '../src/index.js'
+import {
+  Identity,
+  configureLogging,
+  flushLogging,
+  readIdentityField,
+  readIdentitySnapshot,
+  resetLogging,
+} from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 
@@ -168,5 +175,49 @@ describe('Identity.detectLocation', () => {
     const file = readFileSync(logPath, 'utf8')
     expect(file).toContain('DEBUG    | core.identity | IP location detection failed:')
     expect(file).toContain('TypeError: fetch failed')
+  })
+})
+
+describe('on-demand identity reads', () => {
+  it('reads identity files without creating the directory or emitting info logs', () => {
+    const dir = makeTempDir('ondemand')
+    const identityDir = path.join(dir, 'identity')
+    const lines: string[] = []
+    configureLogging({
+      consoleLevel: 'info',
+      colorize: false,
+      writeConsole: (line) => lines.push(line),
+    })
+    cleanups.push(() => resetLogging())
+
+    expect(readIdentityField(identityDir, 'name')).toBe('')
+    expect(readIdentitySnapshot(identityDir)).toEqual({
+      name: '',
+      personality: '',
+      currentLocation: '',
+      isInitialized: false,
+    })
+
+    const silentIdentity = new Identity(identityDir)
+    silentIdentity.load({ silent: true, ensureDir: false })
+    expect(silentIdentity.name).toBe('')
+    expect(existsSync(identityDir)).toBe(false)
+    expect(lines).toEqual([])
+
+    mkdirSync(identityDir, { recursive: true })
+    writeFileSync(path.join(identityDir, 'name.txt'), '  Sora \n', 'utf8')
+    writeFileSync(path.join(identityDir, 'personality.md'), '  Calm and direct.\n', 'utf8')
+    writeFileSync(path.join(identityDir, 'current_location.txt'), ' Kyoto ', 'utf8')
+
+    expect(readIdentityField(identityDir, 'name')).toBe('Sora')
+    expect(readIdentityField(identityDir, 'personality')).toBe('Calm and direct.')
+    expect(readIdentityField(identityDir, 'current_location')).toBe('Kyoto')
+    expect(readIdentitySnapshot(identityDir)).toEqual({
+      name: 'Sora',
+      personality: 'Calm and direct.',
+      currentLocation: 'Kyoto',
+      isInitialized: true,
+    })
+    expect(lines).toEqual([])
   })
 })

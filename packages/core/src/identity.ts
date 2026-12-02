@@ -18,6 +18,58 @@ const IP_LOCATION_TIMEOUT_MS = 5_000
 
 export type IdentityField = keyof typeof IDENTITY_FILES
 
+export interface IdentitySnapshot {
+  name: string
+  personality: string
+  currentLocation: string
+  isInitialized: boolean
+}
+
+export interface IdentityLoadOptions {
+  /** Skip the startup INFO log when reloading for read-only views or prompt refreshes. */
+  silent?: boolean
+  /** Create the identity directory if missing (default true, matching startup/update paths). */
+  ensureDir?: boolean
+}
+
+function readOptionalIdentityFile(fullPath: string): { exists: boolean; value: string } {
+  try {
+    return { exists: true, value: readFileSync(fullPath, 'utf8').trim() }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { exists: false, value: '' }
+    }
+    throw err
+  }
+}
+
+/**
+ * Reads a single identity field directly from disk without creating the
+ * directory or emitting a startup log line.
+ */
+export function readIdentityField(identityDir: string, field: IdentityField): string {
+  const full = path.join(path.resolve(identityDir), IDENTITY_FILES[field])
+  return readOptionalIdentityFile(full).value
+}
+
+/**
+ * Reads all identity fields on demand without mutating the filesystem or
+ * logging. Intended for read-only API endpoints such as `/profile` and
+ * `/api/admin/identity`.
+ */
+export function readIdentitySnapshot(identityDir: string): IdentitySnapshot {
+  const dir = path.resolve(identityDir)
+  const name = readOptionalIdentityFile(path.join(dir, IDENTITY_FILES.name))
+  return {
+    name: name.value,
+    personality: readOptionalIdentityFile(path.join(dir, IDENTITY_FILES.personality)).value,
+    currentLocation: readOptionalIdentityFile(path.join(dir, IDENTITY_FILES.current_location))
+      .value,
+    isInitialized: name.exists,
+  }
+}
+
 /** Language the IP geolocation service answers in, following the runtime locale. */
 function locationLookupLanguage(locale?: SupportedLocale): 'zh-CN' | 'en-US' {
   return (locale ?? currentLocale()) === 'en' ? 'en-US' : 'zh-CN'
@@ -41,16 +93,17 @@ export class Identity {
     return existsSync(path.join(this.dir, IDENTITY_FILES.name))
   }
 
-  load(): void {
-    mkdirSync(this.dir, { recursive: true })
-    const read = (file: string): string => {
-      const full = path.join(this.dir, file)
-      return existsSync(full) ? readFileSync(full, 'utf8').trim() : ''
+  load(options: IdentityLoadOptions = {}): void {
+    if (options.ensureDir ?? true) {
+      mkdirSync(this.dir, { recursive: true })
     }
-    this.name = read(IDENTITY_FILES.name)
-    this.personality = read(IDENTITY_FILES.personality)
-    this.currentLocation = read(IDENTITY_FILES.current_location)
-    log.info(`Identity loaded: name='${this.name}'`)
+    const snap = readIdentitySnapshot(this.dir)
+    this.name = snap.name
+    this.personality = snap.personality
+    this.currentLocation = snap.currentLocation
+    if (!options.silent) {
+      log.info(`Identity loaded: name='${this.name}'`)
+    }
   }
 
   update(values: Partial<Record<IdentityField, string>>): void {

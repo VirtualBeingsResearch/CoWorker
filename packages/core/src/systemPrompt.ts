@@ -233,7 +233,7 @@ export class SystemPromptBuilder {
   }
 
   refresh(): void {
-    this.identity.load()
+    this.identity.load({ silent: true, ensureDir: false })
     this.cachedPrompt = null
     this.cachedSections = null
   }
