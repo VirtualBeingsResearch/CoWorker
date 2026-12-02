@@ -48,6 +48,7 @@ import {
   type CommunicationTokenRegistry,
   completedBubbleSummaries,
   createLLMProvider,
+  CronTriggerSource,
   DEFAULT_SPRITE_SYSTEM_PROMPT_TEMPLATE,
   DEFAULT_SYSTEM_PROMPT_TEMPLATE,
   effectiveCommunicationToken,
@@ -55,6 +56,8 @@ import {
   fetchProviderRemoteModelsDetailed,
   getLogger,
   Identity,
+  IdleTriggerSource,
+  InboxWatcher,
   type InteractionLogEntry,
   InteractionLogStore,
   isHostControlParticipant,
@@ -64,7 +67,9 @@ import {
   loadIdentityDocument,
   loadMarkdownAsset,
   localDateKey,
+  MessageTriggerSource,
   type ModelPriceSpec,
+  NoReplyTriggerSource,
   parseModelCapabilities,
   parseUsageDateKey,
   promoteBubbleToSprite,
@@ -98,10 +103,13 @@ import {
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
   TaskStore,
+  TimeTriggerSource,
   tr,
   TriggerEngine,
   TriggerLimitError,
+  TriggerValidationError,
   TunnelError,
+  validateTriggerSpecForCreate,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -1517,8 +1525,18 @@ export function createAdminRouter(options: {
     if (!subject.alarms) return null
     let engine = fallbackTriggerEngines.get(subject.alarms)
     if (!engine) {
-      engine = new TriggerEngine({ store: subject.alarms, onDeliver: () => {} })
-      fallbackTriggerEngines.set(subject.alarms, engine)
+      const store = subject.alarms
+      engine = new TriggerEngine({ store, onDeliver: () => {} })
+      // Advertise and validate the M1 kinds even without a runtime engine so
+      // the admin API can create them. Event sources observe the runtime
+      // inbox when one exists.
+      const inbox = subject.runtime?.inboxWatcher ?? new InboxWatcher()
+      engine.registerSource(new TimeTriggerSource(store, engine))
+      engine.registerSource(new CronTriggerSource(store, engine))
+      engine.registerSource(new MessageTriggerSource(inbox, store, engine))
+      engine.registerSource(new NoReplyTriggerSource(inbox, store, engine))
+      engine.registerSource(new IdleTriggerSource(inbox, engine))
+      fallbackTriggerEngines.set(store, engine)
     }
     return engine
   }
@@ -3094,6 +3112,7 @@ export function createAdminRouter(options: {
         policy = parsedPolicy.data
       }
       try {
+        validateTriggerSpecForCreate(trigger)
         const record = subject.alarms.upsert({
           id: requestedId || null,
           message,
@@ -3104,6 +3123,9 @@ export function createAdminRouter(options: {
         audit(c, 'alarm.create', record.id)
         return c.json({ id: record.id, alarm: record })
       } catch (err) {
+        if (err instanceof TriggerValidationError) {
+          return c.json({ detail: err.message }, 422)
+        }
         if (err instanceof TriggerLimitError) {
           return c.json({ detail: `Too many active triggers (limit ${err.max})` }, 422)
         }

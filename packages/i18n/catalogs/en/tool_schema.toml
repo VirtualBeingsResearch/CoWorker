@@ -3,7 +3,7 @@ tool = "Use the {{name}} tool."
 parameter = "The {{parameter}} parameter for {{tool}}."
 
 [tool_schema.description]
-set_alarm = "Set a reminder at a specific time, optionally repeating, or create another supported trigger."
+set_alarm = "Set a reminder at a specific time, optionally repeating, or create a cron, message, no_reply, or idle trigger."
 list_alarms = "List pending alarms and triggers, optionally filtered by status or kind."
 cancel_alarm = "Cancel, pause, or resume an alarm or trigger by ID."
 breathe = "End the current turn and wait for new input without scheduling a wake-up."
@@ -58,7 +58,7 @@ trigger_at = "First trigger time in YYYY-MM-DD HH:MM:SS format."
 message = "Reminder content."
 alarm_id = "Optional alarm ID for later cancellation; generated automatically when omitted."
 repeat_seconds = "Repeat interval in seconds; omit or use 0 for a one-time alarm, or use a positive integer to repeat until cancelled."
-trigger = "Unified trigger condition, for example {kind:'time', at:'2026-01-01T09:00:00Z'}; when omitted, trigger_at and repeat_seconds are used."
+trigger = "Unified trigger condition. Examples: {kind:'time', at:'2026-01-01T09:00:00Z'}, {kind:'cron', expression:'0 9 * * 1-5', timezone:'Asia/Shanghai'}, {kind:'message', participant_id:'wecom:alice', pattern:'deploy', match_mode:'contains'}, {kind:'no_reply', participant_id:'wecom:alice', deadline_at:'2026-01-01T09:00:00Z'}, or {kind:'idle', idle_seconds:3600, scope:'global'}. When omitted, trigger_at and repeat_seconds are used."
 policy = "Optional governance policy: max_fires, expires_at, on_expire, cooldown_seconds, debounce_ms, active_window."
 tags = "Optional labels for grouping and filtering triggers."
 

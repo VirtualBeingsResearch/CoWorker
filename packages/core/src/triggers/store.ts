@@ -12,6 +12,7 @@ import { atomicWriteJsonSync } from '../jsonPersistence.js'
 import { getLogger } from '../logger.js'
 import { normalizePolicy, projectLegacyAlarmFields } from './policy.js'
 import type { AlarmRecord } from './types.js'
+import { validateTriggerSpecForCreate } from './validation.js'
 
 // Keep this name: existing log-format tests match "[core.tools.alarm]".
 const log = getLogger('core.tools.alarm')
@@ -78,9 +79,10 @@ function normalizeTriggerSpec(spec: TriggerSpec): TriggerSpec {
   return spec
 }
 
-function initialNextFireAt(spec: TriggerSpec): string | null {
+function initialNextFireAt(spec: TriggerSpec, validatedNextFireAt: string | null): string | null {
   if (spec.kind === 'time') return spec.at
-  if (spec.kind === 'no_reply') return spec.deadline_at
+  if (spec.kind === 'no_reply') return validatedNextFireAt ?? spec.deadline_at
+  if (spec.kind === 'cron') return validatedNextFireAt
   return null
 }
 
@@ -384,8 +386,12 @@ export class TriggerStore {
     const id = requestedId || generateId()
     const existing = this.records.get(id)
     if (!existing) this.assertCapacity(input.maxActive)
-    const now = new Date().toISOString()
+    const now = new Date()
+    const nowIso = now.toISOString()
     const trigger = normalizeTriggerSpec(input.trigger)
+    // Every entry point (tools, admin API, direct callers) gets the same
+    // localized validation and the same initial schedule.
+    const validation = validateTriggerSpecForCreate(trigger, now)
     const tags = input.tags
       ? [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))]
       : null
@@ -399,12 +405,12 @@ export class TriggerStore {
         status: 'active',
         fire_count: 0,
         last_fired_at: null,
-        next_fire_at: initialNextFireAt(trigger),
+        next_fire_at: initialNextFireAt(trigger, validation.nextFireAt),
         cooldown_until: null,
         deferred_context: null,
       },
-      created_at: existing?.created_at ?? now,
-      updated_at: now,
+      created_at: existing?.created_at ?? nowIso,
+      updated_at: nowIso,
     }
     this.restoredLate.delete(id)
     this.records.set(id, record)

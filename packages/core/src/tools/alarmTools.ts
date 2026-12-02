@@ -5,6 +5,7 @@ import type { TriggerEngine } from '../triggers/engine.js'
 import { describeTriggerSpec } from '../triggers/policy.js'
 import { TriggerLimitError } from '../triggers/store.js'
 import type { TriggerStore } from '../triggers/store.js'
+import { validateTriggerSpecForCreate } from '../triggers/validation.js'
 import type { Tool } from './registry.js'
 
 export { TriggerStore as AlarmStore } from '../triggers/store.js'
@@ -154,6 +155,7 @@ export function createAlarmTools(
           )
         }
         const policy = parsePolicy(args['policy'])
+        validateTriggerSpecForCreate(trigger)
         try {
           const record = store.upsert({
             id: requestedId || null,

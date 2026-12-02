@@ -79,13 +79,13 @@ describe('admin trigger API', () => {
   it('rejects an unsupported trigger kind and invalid trigger payloads with 422', async () => {
     const { post } = await boot()
     const unsupported = await post('/api/admin/alarms', {
-      message: 'watch messages',
-      trigger: { kind: 'message', participant_id: 'u1' },
+      message: 'watch files',
+      trigger: { kind: 'file', paths: ['notes.txt'] },
     })
     expect(unsupported.status).toBe(422)
     expect(await unsupported.json()).toMatchObject({
-      detail: 'Unsupported trigger kind: message',
-      supported_kinds: ['time'],
+      detail: 'Unsupported trigger kind: file',
+      supported_kinds: ['time', 'cron', 'message', 'no_reply', 'idle'],
     })
 
     const invalid = await post('/api/admin/alarms', {

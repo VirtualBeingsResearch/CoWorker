@@ -23,6 +23,20 @@ trigger_line = "- [{{id}}] {{kind}} | {{status}} | {{condition}} | {{message}}"
 limit = "Too many active triggers (limit {{max}})"
 invalid_filter = "Invalid trigger filter: {{error}}"
 
+[tool_result.trigger_validation]
+cron_invalid = "Invalid cron expression '{{expression}}': {{error}}"
+cron_timezone_invalid = "Invalid IANA timezone '{{timezone}}': {{error}}"
+cron_no_next_run = "The cron expression '{{expression}}' has no future occurrence"
+regex_too_long = "The pattern is too long ({{length}} characters; maximum {{max}})"
+regex_unsafe = "The pattern is unsafe: nested repetition could cause excessive backtracking (ReDoS)"
+regex_invalid = "Invalid regular expression: {{error}}"
+message_filter_required = "A message trigger needs at least one of participant_id, conversation_id, source, or pattern"
+no_reply_participant_required = "A no_reply trigger needs a non-empty participant_id"
+no_reply_deadline_invalid = "The no_reply deadline '{{deadline}}' is not a valid timestamp"
+no_reply_deadline_past = "The no_reply deadline '{{deadline}}' must be in the future"
+idle_seconds_invalid = "idle_seconds must be a positive integer"
+idle_participant_required = "An idle trigger with scope 'participant' needs a participant_id"
+
 [tool_result.trigger]
 reminder = "[trigger reminder] {{id}} ({{kind}}): {{message}}"
 context = "\n[trigger context] {{context}}"

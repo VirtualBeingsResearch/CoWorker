@@ -23,6 +23,10 @@ import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
 import { TimeTriggerSource } from './triggers/timeSource.js'
+import { CronTriggerSource } from './triggers/cronSource.js'
+import { MessageTriggerSource } from './triggers/messageSource.js'
+import { NoReplyTriggerSource } from './triggers/noReplySource.js'
+import { IdleTriggerSource } from './triggers/idleSource.js'
 import type { TriggerDeliveryPayload } from './triggers/types.js'
 import type { UsageStatsStore } from './usageStats.js'
 
@@ -323,6 +327,16 @@ export class AgentRuntime {
       : null
     if (this.triggerEngine && this.alarms) {
       this.triggerEngine.registerSource(new TimeTriggerSource(this.alarms, this.triggerEngine))
+      this.triggerEngine.registerSource(new CronTriggerSource(this.alarms, this.triggerEngine))
+      this.triggerEngine.registerSource(
+        new MessageTriggerSource(this.inboxWatcher, this.alarms, this.triggerEngine),
+      )
+      this.triggerEngine.registerSource(
+        new NoReplyTriggerSource(this.inboxWatcher, this.alarms, this.triggerEngine),
+      )
+      this.triggerEngine.registerSource(
+        new IdleTriggerSource(this.inboxWatcher, this.triggerEngine),
+      )
     }
     this.interactionLog = options.interactionLog ?? null
     const alarmCount = this.liveTriggerCount()
