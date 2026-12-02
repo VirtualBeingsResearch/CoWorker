@@ -18,6 +18,7 @@
 | 配置模型与 Provider | [配置与模型](operations/configuration.md) |
 | 通过 HTTP、WebSocket 或文件接入 | [API 与通信入口](channels/api-and-channels.md) |
 | 查询接口字段、认证和错误处理 | [API 参考](channels/api-reference.md) |
+| 在 DeepSeek Harness 中使用搭档、精灵群聊与本地智能体 | [DeepSeek Harness (DSH) 插件](channels/dsh-plugin.md) |
 | 连接本机用户、Codex 与 Claude Code | [Coworker Desktop](channels/desktop.md) |
 | 连接一个或多个 Telegram Bot | [Telegram](channels/telegram.md) |
 | 长期部署、升级或恢复实例 | [部署](operations/deployment.md) · [升级](operations/upgrading.md) · [备份](operations/backup-and-restore.md) |
@@ -59,6 +60,7 @@ REST、SSE、WebSocket、文件、企业微信、Telegram 和 Coworker Desktop �
 
 - [API 与通信入口](channels/api-and-channels.md)
 - [API 参考](channels/api-reference.md)
+- [DeepSeek Harness (DSH) 插件](channels/dsh-plugin.md)
 - [Coworker Desktop](channels/desktop.md)
 - [Telegram](channels/telegram.md)
 - [微信 Claw](channels/weixin-claw.md)

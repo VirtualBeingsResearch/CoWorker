@@ -1,0 +1,136 @@
+name: Publish DSH Plugin (@virtualbeings/dsh-plugin-coworker)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: 'Publish @virtualbeings/dsh-plugin-coworker to npm (requires NPM_TOKEN secret)'
+        type: boolean
+        default: true
+      push_prebuilt_branch:
+        description: 'Update the prebuilt dsh-plugin branch for direct GitHub installation'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: dsh-plugin-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_and_publish:
+    name: Build, Verify, and Publish DSH Plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify product version
+        run: pnpm run version:check
+
+      - name: Build workspace and standalone DSH plugin distribution
+        run: |
+          pnpm run build
+          pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
+
+      - name: Verify standalone dist-pkg has no workspace protocol references
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e "
+            const fs = require('node:fs');
+            const pkg = JSON.parse(fs.readFileSync('packages/dsh-plugin/dist-pkg/package.json', 'utf8'));
+            const text = JSON.stringify(pkg);
+            if (text.includes('workspace:')) {
+              console.error('dist-pkg/package.json still contains workspace: protocol');
+              process.exit(1);
+            }
+            console.log('Verified standalone package:', pkg.name, pkg.version);
+          "
+
+      - name: Run DSH plugin tests
+        run: pnpm test packages/dsh-plugin/test/
+
+      - name: Pack tarball artifact
+        id: pack
+        shell: bash
+        working-directory: packages/dsh-plugin/dist-pkg
+        run: |
+          set -euo pipefail
+          tgz="$(npm pack --quiet | tail -n 1)"
+          echo "tarball=packages/dsh-plugin/dist-pkg/$tgz" >> "$GITHUB_OUTPUT"
+          ls -lh "$tgz"
+
+      - name: Upload DSH plugin tarball artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsh-plugin-coworker-${{ github.ref_name }}
+          path: ${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+
+      - name: Publish to npm
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_npm)
+        shell: bash
+        working-directory: packages/dsh-plugin/dist-pkg
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::notice::NPM_TOKEN secret is not configured; skipping npm publish."
+            exit 0
+          fi
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$version" == *-* ]]; then
+            npm publish --access public --tag next
+          else
+            npm publish --access public
+          fi
+
+      - name: Push prebuilt dsh-plugin branch
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.push_prebuilt_branch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/dsh-plugin/dist-pkg/package.json').version")"
+          src_sha="${GITHUB_SHA}"
+          stage_dir="$RUNNER_TEMP/dsh-plugin-branch"
+          rm -rf "$stage_dir"
+          mkdir -p "$stage_dir"
+          cp -R packages/dsh-plugin/dist-pkg/. "$stage_dir/"
+          rm -f "$stage_dir"/*.tgz
+
+          cd "$stage_dir"
+          git init -b dsh-plugin
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m "chore(dsh-plugin): publish prebuilt @virtualbeings/dsh-plugin-coworker@${version} (${src_sha:0:8})"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push --force origin dsh-plugin:refs/heads/dsh-plugin

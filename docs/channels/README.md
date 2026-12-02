@@ -10,6 +10,7 @@
 
 - [API 与通信入口](api-and-channels.md)：REST、SSE、WebSocket、文件消息和 Bubble 直接转交。
 - [API 参考](api-reference.md)：OpenAPI、认证范围、请求/响应、实时连接和错误重试。
+- [DeepSeek Harness (DSH) 插件](dsh-plugin.md)：在 DSH Desktop/Web 中连接远程 E2EE 或本地子进程搭档、主动对话、精灵群聊、多智能体协同与自进化注意力。
 - [Coworker Desktop](desktop.md)：安装、首次连接、会话、权限、托盘、更新与排障入口。
 - [Telegram](telegram.md)：多 Bot、`tg:` participant、机器人 API 地址、附件与访问控制。
 - [微信 Claw](weixin-claw.md)：个人微信扫码接入、多账号隔离、管理员配置与搭档定向邀请。

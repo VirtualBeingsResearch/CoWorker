@@ -1,0 +1,65 @@
+# DeepSeek Harness (DSH) Plugin
+
+[中文](dsh-plugin.md) · English
+
+[← Back to Channels and Clients](README.en.md)
+
+`@virtualbeings/dsh-plugin-coworker` is the official dual-side (Host + Client UI) plugin for **DeepSeek Harness (DSH Desktop and DSH Web)**. It brings Coworker (main line, Sprites, and Bubbles), proactive messaging and notifications, group Rooms, the self-evolving attention panel, and local multi-agent orchestration into one DSH workbench.
+
+## Core capabilities
+
+- **Remote Coworker connections (Direct HTTPS and E2EE Relay)**: Supports direct HTTPS connections and `coworker-relay` end-to-end encrypted tunnels (`http(s)://<relay>/i/{instance_id}` with pinned-key TLS 1.3 and Ed25519 client proof; verification failures never downgrade to plaintext).
+- **Local Coworker subprocess + DSH LLM bridge**: Optionally launches an isolated local `@coworker/server` child process (`$DSH_HOME/coworker/<id>`) and bridges DSH's `ctx.llm` providers and accounts over a loopback-only (`127.0.0.1`) ephemeral-token OpenAI-compatible proxy so local Coworkers work without re-entering API keys while still allowing independent provider overrides.
+- **Proactive dialogue and non-blocking chat**: The Host maintains persistent SSE connections to every enabled Coworker. When a Coworker or Sprite initiates a message (alarms, completed background work, subconscious updates, or Bubble handoffs/replies), the plugin updates the sidebar unread badge and raises a `shell.overlay` toast (plus optional browser/desktop notifications) that jumps directly to the conversation. The composer remains non-blocking while Coworker is thinking or handed off to a Bubble.
+- **Local multi-agent and subagent orchestration**: Discovers DSH Agent Presets (`standard`, `ptc`, `minimal`, `cordis`, etc.) and installed Subagent Providers (such as Codex or Claude Code plugins), publishes dynamic `coworker-dsh:` actor snapshots, injects `list_coworkers` / `send_to_coworker` tools for local agents, and bridges `approval/request` and `user-questions/request` with `permissions_mode` × `approvals_reviewer` (fail-closed on timeout).
+- **Sprite group Rooms and self-evolving attention**: Create Rooms containing the user, main Coworker, multiple Sprites, and on-demand local agents with `@mention` autocomplete, multi-speaker badges, read-cursor indicators, and `max_auto_hops` loop prevention. Backed by a unified monotonic `Mailbox`, 4-level attention routing (`immediate` / `digest` / `badge` / `mention_or_badge`), the `[Unread Tray]` pinned context, compression-aware `attention:control` feedback, and a visual Attention panel.
+
+## Installation
+
+### Option A: Install from npm (recommended for automatic DSH update detection)
+
+```bash
+dsh plugin --profile web add @virtualbeings/dsh-plugin-coworker
+```
+
+Packages published to npm include semantic versions and `engines.dsh` compatibility constraints so DSH plugin managers and updaters can check for updates automatically.
+
+### Option B: Install directly from the prebuilt GitHub branch
+
+Release automation builds a standalone bundle with no `workspace:*` dependencies and publishes it to the repository's `dsh-plugin` branch:
+
+```bash
+dsh plugin --profile web add github:VirtualBeingsResearch/CoWorker#dsh-plugin
+```
+
+### Option C: Local development linking
+
+Build the workspace and standalone distribution tree, then link the absolute path into your target DSH profile:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
+dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin/dist-pkg
+```
+
+> [!NOTE]
+> DSH Desktop's `desktop` profile is managed directly by the Electron application (CLI mutations to `desktop` are rejected). Install the same npm package or prebuilt bundle from DSH Desktop's **Settings → Plugins** view.
+
+## Group Rooms and self-evolving attention
+
+- **Unified Mailbox and cursors**: Room and channel messages are persisted in built-in `node:sqlite` with strictly monotonic `seq` numbers, while the main line and each Sprite maintain independent `last_read_seq` cursors and attention modes.
+- **4-level attention delivery**:
+  - `immediate`: pushes message content into context and wakes the runtime immediately;
+  - `digest`: batches messages over a time/count window into a compact summary;
+  - `badge`: stores messages without interrupting active work, silently refreshing the system-managed `unread_notifications` pin;
+  - `mention_or_badge` (default for Sprites in Rooms): stays quietly on `badge` while sleeping at zero token cost, escalating to `immediate` when `@mentioned`.
+- **`attention:control` negative feedback loop**: Without adding extra tool schemas, the main line and Sprites use `communicate(participant_id="attention:control", ...)` for `list_unread`, `read_unread`, `set_attention`, `feedback`, `inspect`, and `rollback`. Follow-up checks are bound to short-term `compressGeneration` so items whose context has already been compressed are discarded automatically; human-locked L0 rules can never be overridden by self-evolution.
+
+## Security and credential boundaries
+
+- Coworker bearer tokens are stored in DSH `ctx.credentials` (`coworker/dsh-tokens`) and are never written in plaintext to `cordis.patch.yml`.
+- `packages/core/src/relay/policy.ts` only permits communication-token-authenticated routes through the E2EE Relay (`/status`, `/profile`, `/messages`, `/sse/*`, `/api/communicate/register*`, `/api/chat/sprites`, `/api/rooms*`, `/api/mailbox/unread`, `/api/attention/snapshot`, etc.); `/api/admin/*` remains inaccessible over Relay.
+- The local LLM bridge binds strictly to `127.0.0.1` on an ephemeral port with a per-launch random 32-byte token. Heavy optional dependencies (`playwright`, `sharp`) in `packages/core` are declared under `optionalDependencies` and degrade gracefully when omitted.
+
+For build, packaging, and verification details, see [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) and [Desktop development and release](../development/desktop.en.md).
