@@ -81,6 +81,7 @@ import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
 import { createSystemTools } from './tools/systemTools.js'
+import { createToolScriptTool } from './tools/toolScriptTools.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { UsageStatsStore } from './usageStats.js'
 import type { WebhookTriggerSource } from './triggers/webhookSource.js'
@@ -116,6 +117,9 @@ export interface SpriteToolContext {
   skills: MarkdownAssetLoader | null
   palaces: MarkdownAssetLoader | null
   workspaceRoot: string
+  /** The sprite's own log and statistics stores, for nested `tool_script` calls. */
+  interactionLog: InteractionLogger | null
+  usageStats: UsageStatsStore | null
 }
 
 /** Builds additional tools bound to one sprite. Forbidden host tools are filtered. */
@@ -1425,6 +1429,16 @@ export class SpriteManager {
         extraRoots: [context.directory],
         writeDenied: this.spriteWriteDenials(context.manifest.id),
       }),
+      createToolScriptTool({
+        getRegistry: () => runtime.tools,
+        cwd: context.workspaceRoot,
+        pythonCwd: this.workspaceRoot,
+        scope: 'main',
+        interactionLog: context.interactionLog,
+        usageStats: context.usageStats,
+        defaultTimeoutSeconds: 30,
+        maxTimeoutSeconds: 60,
+      }),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1579,6 +1593,8 @@ export class SpriteManager {
       skills: this.options.skills ?? null,
       palaces: this.options.palaces ?? null,
       workspaceRoot: workspacePath,
+      interactionLog,
+      usageStats,
     }
     const tools = new Map<string, Tool>()
     for (const tool of this.defaultTools(context)) {

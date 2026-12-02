@@ -516,6 +516,29 @@ running_no_notify = '''[running] job_id={{id}} timeout={{timeout}}s  cwd={{cwd}}
 Use get_code_result('{{id}}') to poll for the result'''
 missing_cwd = "Working directory does not exist: {{path}}"
 
+[tool_result.tool_script]
+code_required = "code must not be empty."
+unsupported_language = "Unsupported script language {{language}}; only js or python is supported."
+invalid_name = "The tool name must be a non-empty string."
+invalid_args = "Tool arguments must be a JSON object; received {{type}}."
+tool_forbidden = "Tool {{name}} cannot be called from a tool_script."
+call_limit = "This script reached its tool-call limit ({{max}})."
+write_limit = "This script reached its write-tool call limit ({{max}})."
+timed_out = "Script execution timed out after {{seconds}} seconds and was terminated."
+aborted = "Script execution was cancelled."
+python_unavailable = "Could not start the Python interpreter {{python}} (try language='js' instead): {{error}}"
+start_failed = "Could not start the script process: {{error}}"
+exited = "The script process exited unexpectedly (exit code {{code}})."
+failed = "Script execution failed."
+no_output = "(no output)"
+truncated = "[output truncated: showing {{shown}} of {{total}} characters]"
+output_truncated = "...[output truncated]"
+circular_reference = "[Circular]"
+args_not_object = "Tool arguments must be a JSON object."
+invalid_parallel = "tools.parallel expects a list of (name, args) pairs or {name, args} objects."
+no_init = "The script process did not receive its init message."
+serialization_failed = "The script return value could not be serialized."
+
 [tool_result.persona]
 bind_needs_participant = "The bind action requires participant_id"
 person_missing = "Person {{person_id}} does not exist"

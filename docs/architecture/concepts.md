@@ -55,6 +55,7 @@ prompt 不复制、不 monkey-patch。
 - Web 工具：`search_web`（DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG、Keenable，可在管理端切换）、`fetch_url`（单次调用最多占用主线 1 秒；未返回时转入后台继续，完成后以异步消息回到主线，不重复发起同一请求；泡泡没有可投递的收件箱，两个工具在泡泡里都会等到结果再返回）
 - 浏览器工具：`browser_open`、`browser_screenshot`、`browser_action`、`browser_get_content`、`browser_close`、`browser_list_sessions`（会话属于打开它的线程：泡泡不能操作主线或其他泡泡的会话，`browser_list_sessions` 只列出自己的）
 - 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
+- 程序化编排工具：`tool_script`（在 JS 或 Python 子进程里批量调用其他工具，支持循环、依赖编排、`Promise.all`/`tools.parallel` 并发扇出，以及先过滤、聚合中间大结果再返回结论；不能调用 `tool_script` 自身、生命周期/状态控制、外部通信、嵌套代码作业、泡泡控制与图片块工具。单次脚本最多 50 次调用（写操作最多 20 次）、并发最多 6；主线/精灵默认 30 秒、上限 60 秒，泡泡默认 60 秒、上限 300 秒。主线上的超长批处理建议派泡泡执行）
 - 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用；`file` 后端无搜索接口时返回可读目录与 Markdown 格式说明）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
 - 系统工具：`sleep`、`breathe`、`switch_model`、`get_context`、`restart_self`
 - 触发器工具：`set_alarm`、`list_alarms`、`cancel_alarm`（统一触发器；`list_alarms` 可按 `status` 与 `kind` 过滤，`cancel_alarm` 的 `action` 支持 `cancel`、`pause` 与 `resume`）

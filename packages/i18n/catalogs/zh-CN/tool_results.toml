@@ -516,6 +516,29 @@ running_no_notify = '''[运行中] job_id={{id}} timeout={{timeout}}s  cwd={{cwd
 使用 get_code_result('{{id}}') 轮询结果'''
 missing_cwd = "执行目录不存在: {{path}}"
 
+[tool_result.tool_script]
+code_required = "code 不能为空。"
+unsupported_language = "不支持的脚本语言 {{language}}，仅支持 js 或 python。"
+invalid_name = "工具名必须是非空字符串。"
+invalid_args = "工具参数必须是 JSON 对象，收到 {{type}}。"
+tool_forbidden = "工具 {{name}} 不能在 tool_script 脚本内调用。"
+call_limit = "本次脚本已达到工具调用上限（{{max}} 次）。"
+write_limit = "本次脚本已达到写入类工具调用上限（{{max}} 次）。"
+timed_out = "脚本执行超时（{{seconds}} 秒），已终止。"
+aborted = "脚本执行已取消。"
+python_unavailable = "无法启动 Python 解释器 {{python}}（可改用 language='js'）：{{error}}"
+start_failed = "无法启动脚本进程：{{error}}"
+exited = "脚本进程异常退出（退出码 {{code}}）。"
+failed = "脚本执行失败。"
+no_output = "（无输出）"
+truncated = "[输出已截断：显示 {{shown}} / {{total}} 字符]"
+output_truncated = "...[输出截断]"
+circular_reference = "[循环引用]"
+args_not_object = "工具参数必须是 JSON 对象。"
+invalid_parallel = "tools.parallel 需要 [(name, args), ...] 或 [{name, args}, ...] 形式的列表。"
+no_init = "脚本进程没有收到初始化消息。"
+serialization_failed = "脚本返回值无法序列化。"
+
 [tool_result.persona]
 bind_needs_participant = "bind 操作需要提供 participant_id"
 person_missing = "人物 {{person_id}} 不存在"

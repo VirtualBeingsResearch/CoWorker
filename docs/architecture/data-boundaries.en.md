@@ -61,6 +61,7 @@ changes only the model boundary; it does not automatically restrict search, brow
 ## Execution and network boundaries
 
 - Coworker is not a security sandbox. Command, file, and browser tools run with the permissions of the operating-system user that started the process; the reach of those tools is determined by that account's permissions and the mounted directories.
+- The JS and Python subprocesses of `tool_script`, like `execute_code`, run with the permissions of the operating-system user running Coworker and are not constrained by tool-level path allowlists. In sprite scope, writes made through `tools.write_file` remain subject to `writeDenied`, but a script that calls the language's native file APIs directly (for example Node.js `fs` or Python `open`) is not intercepted by the tool-layer `writeDenied`.
 - Webpages, messages, attachments, skills, memory, and model output are untrusted input. Any of them may contain prompt injection or malicious content.
 - The API binds to `127.0.0.1` by default. The administrator token protects the administration API, but the current v0.x releases do not provide a complete multitenant authorization boundary for every route; exposing port 8000 directly bypasses the loopback-binding protection. Remote deployments require TLS, trusted CORS origins, a strong communication token, and additional network access controls. See the [security policy](../../SECURITY.en.md).
 - Desktop's public access path is [self-hosted Relay](../operations/relay.en.md) rather than a
