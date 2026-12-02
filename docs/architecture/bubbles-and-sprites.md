@@ -35,8 +35,8 @@ flowchart TB
 |---|---|---|---|
 | **定位** | 唯一核心生命体（“我”） | 同一自我的任务级并行思维分支 | 主线或照看者升格/创建的持久化搭档 |
 | **身份与提示词** | 唯一核心身份，含主动生存本能与 `<tick>` | 继承父级身份与提示词（`full` 模式保前缀缓存） | 共享协议底座 + 精灵独立名字、职责、专属提示词层与 `thinking.md` |
-| **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、闹钟、直聊参与者与日志 |
-| **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/闹钟驱动，无事 `sleep` 零调用，不接收 `<tick>` |
+| **持久化** | 永久持久化（`data/`） | 快照持久化（`bubbles/state/`），跨重启可续跑，以完成任务为终点 | 完全持久化（`data/sprites/<id>/`），含独立记忆树、任务、统一触发器、直聊参与者与日志 |
+| **自主性** | 主动生存型（接收 `<tick>` 与全套潜意识） | 有轮次/时间/Token 预算的目标驱动型 | 默认事件/触发器驱动，无事 `sleep` 零调用，不接收 `<tick>` |
 | **对外通信** | 默认承接全部外部渠道 | 仅可回复显式绑定的 `participant_id/conversation_id`；对内用 `communicate` 向所属运行时汇报 | Web Chat 可直聊（`target: "sprite:<id>"`）；外部 IM 默认幕后，显式授权后强制署名发言；可接手主线交来的会话并直接回复 |
 | **派生子分支** | 可派生泡泡、可升格/创建精灵 | 有界嵌套子泡泡（`depth <= 2`），不可创建精灵 | 可派生属于自己的泡泡，禁止创建二级精灵 |
 
@@ -132,7 +132,7 @@ stateDiagram-v2
 ### 3.2 状态机、事件驱动与分层提示词
 
 - **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。归档时它接手的会话全部交还主线，唤醒后不会自动收回。
-- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已接手会话的外部消息或精灵自己的闹钟唤醒；潜意识默认仅启用压缩前 `summarize`。
+- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已接手会话的外部消息或精灵自己的触发器命中唤醒；潜意识默认仅启用压缩前 `summarize`。
 - **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、信道说明 `[CHANNELS]`、Skills/Palaces 注册表）与精灵专属层（名字与寓意、「由宿主所取」、职责、性格、`system_prompt_overlay`、搭档关系说明、授权范围、自有文件路径、独立 `thinking.md`），默认不注入主动 `<tick>` 生存本能。身份段末尾有一行不可删的锚定（自己的地址 `sprite:<id>` 与宿主地址），无论模板如何调整都成立；准则沿用主线里同样适用的纪律（思考完直接行动、回复前核对焦点、按人建立认知、任务工具）。精灵与主线共用同一套工具协议，只输出正文同样会收到「必须调用工具」的纠正（连续 5 次后休息），而不是让回复无声丢失。
 - **提示词模板**：每个精灵可以有自己的模板（清单字段 `prompt_template`，空串为默认布局）。模板每行一个 `{{变量}}`，变量取 `OVERLAY`、`IDENTITY`、`PARTNERSHIP`、`GUIDELINES`、`AUTHORIZATION`、`THINKING`、`ENVIRONMENT`、`LANGUAGE_POLICY`、`SKILLS`、`PALACES`（也可用 `{{变量_CONTENT}}` 只取正文），规则与主线模板相同：变量单独占一行、只出现一次；此外必须包含 `IDENTITY`、`GUIDELINES`、`LANGUAGE_POLICY`。默认布局把 `OVERLAY`（主线为它写的专属定位）放在最前面；自定义模板若没有给 `OVERLAY` 留位置，这段文字并入身份段而不是丢失。模板可经 `sprite(action='update', prompt_template=...)`、`PATCH /api/admin/sprites/:id` 或 `PUT /api/admin/sprites/:id/system-prompt` 修改，从精灵的下一轮开始生效。
 
@@ -145,12 +145,12 @@ data/sprites/<sprite_id>/
 ├── thinking.md                # 精灵独立维护的思维框架
 ├── short_term_snapshot.json   # 独立短期记忆、pinned items 与多分辨率记忆树
 ├── tasks.json                 # 精灵独立任务板
-├── alarms.json                # 精灵独立闹钟
+├── alarms.json                # 精灵独立统一触发器（v2，兼容旧版数组）
 ├── web_chat_participants.json # 记住的前台直聊参与者，重启后仍可回复
 └── logs/                      # 精灵交互日志与其派生泡泡的日志/状态
 ```
 
-- **短期记忆、记忆树、`thinking.md`、任务、闹钟与泡泡**：100% 独立持久化，互不污染。精灵与主线共享工作区，所以 `write_file` 带误写保护：主线的 `thinking.md`、身份、短期记忆快照、闹钟与任务文件，以及其他精灵的目录都拒绝写入并在报错里指回精灵自己的目录；自己的 `thinking.md` 与身份目录照常可写。这是防止误写，不是安全边界（`execute_code` 仍可写任意路径）。
+- **短期记忆、记忆树、`thinking.md`、任务、触发器与泡泡**：100% 独立持久化，互不污染。精灵与主线共享工作区，所以 `write_file` 带误写保护：主线的 `thinking.md`、身份、短期记忆快照、触发器与任务文件，以及其他精灵的目录都拒绝写入并在报错里指回精灵自己的目录；自己的 `thinking.md` 与身份目录照常可写。这是防止误写，不是安全边界（`execute_code` 仍可写任意路径）。
 - **长期记忆同库分域**：共享底层 `MemoryEngine`（file / sqlite / chroma），通过 `owner` 命名空间隔离（主线沿用 `AGENT_USER_ID`，共享域为 `shared`，精灵为 `sprite:<id>`）：
   - 精灵通过 `createScopedView` 默认读写自身域，可显式写入 `shared` 域，自动回忆覆盖自身域与认领宫殿对应的共享域；
   - 主线可通过 `query_memory` / `manage_memory` 的可选 `owner` / `scope` 参数按需检索精灵域或读写共享域。
@@ -183,5 +183,13 @@ data/sprites/<sprite_id>/
 
 - `SpriteManager` 在现有单进程内托管多个轻量 `AgentRuntime`，共享宿主 Provider 池、Channel 总线、Server、`MemoryEngine`、`BrowserSessionStore` 与 Skills/Palaces 加载器；随主进程统一启动恢复、暂停/恢复与优雅停机。
 - 管理端提供 `/api/admin/sprites` 系列接口与 `POST /api/admin/bubbles/:bubble_id/promote`（详见 [API 参考](../channels/api-reference.md)），以及 Web 后台「关系 → 搭档（Sprites）」独立页面（详见 [Web 管理后台](../guides/README.md)）。精灵页只负责管理、观测与授权；对话统一入口是 Web Chat 的 `/?chat=sprite:<id>`，不再嵌入控制台聊天面板。
+
+### 3.7 独立统一触发器
+
+- **独立存储与引擎**：每个精灵在 `data/sprites/<id>/alarms.json` 维护自己的统一触发器（v2 格式，启动时兼容旧版顶层数组）。加载精灵时创建独立的 `TriggerStore` 与 `TriggerEngine`；主线与各精灵的 `set_alarm`、`list_alarms`、`cancel_alarm` 以及 `/api/admin/alarms?sprite=<id>` 只作用于该对象，互不覆盖。
+- **转交会话的消息观察隔离**：消息、未回复与静默触发器通过所属运行时的 `InboxWatcher` 只读观察入站事件。已转交给精灵的会话由精灵接收，因此只会唤醒精灵自己的触发器；主线和其他精灵看不到这条消息，也不会误撤防自己的 `no_reply`。
+- **工作区与路径边界**：`file` 触发器相对该精灵的工作区解析路径，拒绝越出工作区、黑名单中的自身状态/日志路径，以及宿主或同伴精灵目录；归档后不保留任何监听。
+- **Webhook 与归档拆除**：Webhook 回调由接收路由按摘要匹配到所属运行时的引擎，只有活跃精灵参与路由。归档精灵会停止循环、取消其泡泡、关闭 watcher/Webhook 源并释放运行态，原回调地址随即返回 `404`；唤醒后从 `alarms.json` 重新挂载。
+- **策略与唤醒**：精灵触发器与主线共用同一策略门控（`max_fires`、`expires_at`/`on_expire`、`cooldown_seconds`、`debounce_ms`、`active_window`）和本地化唤醒格式。命中后消息进入精灵 inbox 并唤醒休眠精灵，沿用该精灵自己的上下文、记忆域与模型。
 
 [← 返回项目首页](../../README.md)

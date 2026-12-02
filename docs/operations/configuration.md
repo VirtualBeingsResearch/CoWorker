@@ -36,7 +36,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 翻译用户内容、历史数据、第三方原文或已有 Identity/Skill/Palace/任务/记忆，因此新旧语言
 混合属于兼容行为；重启检测到变化后会注入一条语言切换系统通知。
 
-系统时区控制 system prompt 和 `get_context` 中的当前时间、消息时间前缀、闹钟对无偏移
+系统时区控制 system prompt 和 `get_context` 中的当前时间、消息时间前缀、触发器对无偏移
 时间的解释，以及任务等界面的日期边界。Coworker 没有独立的时区覆盖配置，管理员界面也
 不会修改时区；`TZ` 来自操作系统、容器或服务启动环境，修改后重启进程生效。首次初始化界面
 只读显示进程当前时区作为对照，并通过 `Intl.DateTimeFormat` 检测浏览器的 IANA
@@ -176,6 +176,28 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 方括号标题（包括 `[CUSTOM]`）只是普通正文，可自由改名、拆分或删除。工具 Schema 不属于模板，
 仍由模型调用层提供。多行模板在管理页面“关系 → 身份档案”中编辑；保存后通过安全重启生效。
 编辑器提供同步行号和空白行计数；每个变量卡片还可预览当前运行实例渲染出的完整区段与正文。
+
+### 触发器
+
+统一触发器的运行时护栏在启动时从 `TRIGGER__*` 读取，修改后需要重启进程。布尔值接受
+`1`/`true`/`yes`/`on` 与 `0`/`false`/`no`/`off`；正整数配置非法或为空时回退默认值。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `TRIGGER__ENABLE_WEBHOOK` | `true` | 是否注册 Webhook 来源。设为 `false` 后，创建 `webhook` 触发器返回 `422`，`POST /api/triggers/webhook*` 与不存在的路由一样返回 `404` |
+| `TRIGGER__ENABLE_HTTP_POLL` | `true` | 是否注册 HTTP 轮询来源；关闭后创建 `http_poll` 返回 `422` |
+| `TRIGGER__ENABLE_COMMAND_PROBE` | `true` | 是否注册命令探针来源；关闭后创建 `command_probe` 返回 `422` |
+| `TRIGGER__MAX_ACTIVE_PER_RUNTIME` | `50` | 主线或每个精灵各自允许的活跃、暂停或异常态触发器上限；超出时创建返回 `422` |
+| `TRIGGER__MIN_POLL_INTERVAL_SECONDS` | `30` | `http_poll` 与 `command_probe` 允许的最小轮询间隔（秒）；更短的创建请求返回 `422` |
+| `TRIGGER__PROBE_TIMEOUT_SECONDS` | `10` | 单次 HTTP 探测或命令探针的超时秒数；超时按一次失败记录 |
+| `TRIGGER__PROBE_MAX_CONSECUTIVE_ERRORS` | `10` | 探针连续失败达到该次数后停止轮询、把触发器置为 `error`，并投递一条诊断提醒；暂停/恢复或手动测试后可重新开始 |
+| `TRIGGER__CONTEXT_MAX_CHARS` | `2000` | 合并进唤醒消息的触发上下文（Webhook/文件/消息摘要等）最大字符数，超出部分截断 |
+| `TRIGGER__WEBHOOK_MAX_BODY_BYTES` | `65536` | Webhook 回调请求体上限；超出返回 `413` |
+| `TRIGGER__HTTP_POLL_MAX_BODY_BYTES` | `65536` | `http_poll` 的 `POST` 请求体上限；超出时创建返回 `422` |
+
+高权限来源默认开启，但仍受工作区边界、`${ENV_VAR}` 请求头解析与敏感头脱敏、Webhook 单
+Token 限流、探针熔断及不可信上下文截断保护。完整字段与状态码见
+[API 参考](../channels/api-reference.md#统一触发器接口)。
 
 ### 联网搜索
 

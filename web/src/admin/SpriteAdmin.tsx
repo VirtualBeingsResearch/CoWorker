@@ -870,7 +870,7 @@ function SpriteOverview({
         <span className="sprite-jump-icon"><Activity size={17} /></span>
         <div>
           <b>{t('运行中心')}</b>
-          <small>{t('任务 {{tasks}} · 闹钟 {{alarms}} · 运行日志', { tasks: runtime.task_count, alarms: runtime.alarm_count })}</small>
+          <small>{t('任务 {{tasks}} · 触发器 {{alarms}} · 运行日志', { tasks: runtime.task_count, alarms: runtime.alarm_count })}</small>
         </div>
         <ArrowUpRight size={15} />
       </a>

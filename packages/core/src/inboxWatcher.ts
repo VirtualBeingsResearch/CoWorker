@@ -15,6 +15,13 @@ import { getLogger } from './logger.js'
 
 export type InboundInterceptor = (event: IncomingEvent) => boolean
 
+/**
+ * Read-only listener for events that were actually queued into this watcher.
+ * Observers never see an event an interceptor claimed (for example a message
+ * routed to a sprite), and their failures never disturb inbound delivery.
+ */
+export type InboundObserver = (event: IncomingEvent) => void
+
 export interface InboxWatcherOptions {
   /**
    * Directory polled for dropped files: `.md` files become inbound messages,
@@ -88,6 +95,7 @@ export function extractInboxSender(stem: string): string {
 export class InboxWatcher {
   private readonly queue: IncomingEvent[] = []
   private interceptors: InboundInterceptor[] = []
+  private observers: InboundObserver[] = []
   private messageSignaled = false
   private readonly waiters = new Set<() => void>()
 
@@ -124,6 +132,31 @@ export class InboxWatcher {
     this.interceptors.push(interceptor)
   }
 
+  /**
+   * Subscribes to every event queued by this watcher and returns an
+   * unsubscribe callback. Observers are notified only after all interceptors
+   * let the event through, so a message handed to a sprite is observed by that
+   * sprite's watcher only.
+   */
+  addObserver(observer: InboundObserver): () => void {
+    this.observers.push(observer)
+    return () => {
+      const index = this.observers.indexOf(observer)
+      if (index >= 0) this.observers.splice(index, 1)
+    }
+  }
+
+  private notifyObservers(event: IncomingEvent): void {
+    for (const observer of [...this.observers]) {
+      try {
+        observer(event)
+      } catch (err) {
+        // An observer must never break inbound delivery.
+        log.warn('Inbound observer failed:', err)
+      }
+    }
+  }
+
   private enqueue(event: IncomingEvent): string {
     const normalized: IncomingEvent = {
       ...event,
@@ -131,6 +164,7 @@ export class InboxWatcher {
       timestamp: event.timestamp ?? new Date().toISOString(),
     }
     this.queue.push(normalized)
+    this.notifyObservers(normalized)
     return normalized.event_id as string
   }
 
@@ -147,6 +181,7 @@ export class InboxWatcher {
       }
     }
     this.queue.push(normalized)
+    this.notifyObservers(normalized)
     if (options.wake !== false) {
       this.wake()
     }

@@ -251,7 +251,14 @@ describe('sprite runtime host', () => {
     expect(
       readJson<{ tasks: unknown[] }>(path.join(dataDir, 'sprites', id, 'tasks.json')).tasks,
     ).toHaveLength(1)
-    expect(readJson<unknown[]>(path.join(dataDir, 'sprites', id, 'alarms.json'))).toHaveLength(1)
+    const savedAlarms = readJson<{
+      schema_version: number
+      triggers: Array<{ message: string; trigger: { kind: string } }>
+    }>(path.join(dataDir, 'sprites', id, 'alarms.json'))
+    expect(savedAlarms.schema_version).toBe(2)
+    expect(savedAlarms.triggers).toHaveLength(1)
+    expect(savedAlarms.triggers[0]?.message).toBe('follow up on reef')
+    expect(savedAlarms.triggers[0]?.trigger.kind).toBe('time')
     expect((await memory.list(owner)).map((hit) => hit.content)).toContain(
       'reef coordinates 12.3N 45.6E',
     )

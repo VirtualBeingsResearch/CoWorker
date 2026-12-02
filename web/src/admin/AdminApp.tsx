@@ -39,6 +39,7 @@ import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbl
 import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import { SpritesPage } from './SpriteAdmin';
 import { spriteIsPromotable, sortSprites, type SpriteListItem } from './sprites';
+import { TriggerPanel } from './TriggerPanel';
 import { SpriteIdentitySubject } from './SpriteIdentity';
 import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
 import { SubjectBar, useAdminSubject, withSpriteQuery } from './SubjectBar';
@@ -68,7 +69,7 @@ type AdminIdentity = { name: string; confirmation_name: string };
 const NAV: Array<{ id: Section; label: string; description: string; workspace: Workspace; icon: typeof Activity }> = [
   { id: 'overview', label: '生命总览', description: '状态、模型用量和关键运行指标', workspace: 'overview', icon: HeartPulse },
   { id: 'usage', label: '运行分析', description: 'Token、工具、技能与自主执行结果', workspace: 'overview', icon: BarChart3 },
-  { id: 'runtime', label: '运行中心', description: '任务、闹钟、运行账本与维护', workspace: 'operations', icon: Activity },
+  { id: 'runtime', label: '运行中心', description: '任务、触发器、运行账本与维护', workspace: 'operations', icon: Activity },
   { id: 'memory', label: '记忆中心', description: '短期上下文、长期召回与并行思考记录', workspace: 'operations', icon: Database },
   { id: 'audit', label: '诊断与审计', description: '事件循环健康与管理员操作记录', workspace: 'operations', icon: ShieldCheck },
   { id: 'models', label: '模型编排', description: '主线模型、摘要与失败降级链', workspace: 'configuration', icon: Brain },
@@ -878,7 +879,7 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
     { label: t('运行 Bubble'), value: counts.active_bubbles, note: t('并行思考分支'), icon: Orbit, section: 'memory' },
     { label: t('短期上下文'), value: counts.short_term_messages, note: t('{{count}} 个树节点', { count: data.memory.tree_nodes }), icon: MessagesSquare, section: 'memory' },
     { label: t('长期记忆'), value: counts.long_term_memories, note: t('可语义检索'), icon: Database, section: 'memory' },
-    { label: t('待触发闹钟'), value: counts.alarms, note: t('后台守候中'), icon: AlarmClock, section: 'runtime' },
+    { label: t('待触发触发器'), value: counts.alarms, note: t('后台守候中'), icon: AlarmClock, section: 'runtime' },
     { label: t('上下文容量'), value: data.memory.max_tokens, note: 'Token', icon: CircleGauge, section: 'memory' },
   ];
   return <div className="page-stack overview-dashboard">
@@ -2005,26 +2006,6 @@ const HISTORY_LOG_EVENT_TYPES = [
   'subconscious_spawned', 'subconscious_done',
 ];
 
-function timeFromNow(value: string) {
-  const parsed = timestampMillis(value);
-  if (parsed == null) return t('时间未知');
-  const delta = parsed - Date.now();
-  const abs = Math.abs(delta);
-  const units: Array<[number, string]> = [[86_400_000, '天'], [3_600_000, '小时'], [60_000, '分钟']];
-  const [size, label] = units.find(([unitSize]) => abs >= unitSize) || [1000, '秒'];
-  const amount = Math.max(1, Math.round(abs / size));
-  const values = { amount, unit: t(label) };
-  return delta >= 0 ? t('{{amount}} {{unit}}后', values) : t('已过 {{amount}} {{unit}}', values);
-}
-
-function repeatLabel(seconds?: number | null) {
-  if (!seconds) return t('仅一次');
-  if (seconds % 86400 === 0) return t('每 {{amount}} 天', { amount: seconds / 86400 });
-  if (seconds % 3600 === 0) return t('每 {{amount}} 小时', { amount: seconds / 3600 });
-  if (seconds % 60 === 0) return t('每 {{amount}} 分钟', { amount: seconds / 60 });
-  return t('每 {{amount}} 秒', { amount: seconds });
-}
-
 const RUNTIME_TABS = ['tasks', 'alarms', 'logs', 'maintenance'] as const;
 
 function Runtime({ hostName, confirmationName }: { hostName: string; confirmationName: string }) {
@@ -2038,8 +2019,8 @@ function Runtime({ hostName, confirmationName }: { hostName: string; confirmatio
   const isSprite = Boolean(subject.subjectId);
   const activeTab: RuntimeTab = isSprite && tab === 'maintenance' ? 'tasks' : tab;
   const tabItems = isSprite
-    ? [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '闹钟' }, { id: 'logs' as const, label: '运行日志' }]
-    : [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '闹钟' }, { id: 'logs' as const, label: '运行日志' }, { id: 'maintenance' as const, label: '维护' }];
+    ? [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: '运行日志' }]
+    : [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: '运行日志' }, { id: 'maintenance' as const, label: '维护' }];
   return <div className="page-stack">
     <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
       { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
@@ -2047,7 +2028,7 @@ function Runtime({ hostName, confirmationName }: { hostName: string; confirmatio
     ] : undefined} />
     <TabBar label="运行中心视图" value={activeTab} onChange={selectTab} items={tabItems} />
     {activeTab === 'tasks' && <Tasks key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
-    {activeTab === 'alarms' && <Alarms key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
+    {activeTab === 'alarms' && <TriggerPanel key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
     {activeTab === 'logs' && <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />}
     {activeTab === 'maintenance' && !isSprite && <Maintenance confirmationName={confirmationName} />}
   </div>;
@@ -2085,7 +2066,7 @@ function MemoryCenter({ coworkerName, confirmationName }: { coworkerName: string
 const MEMORY_ROLE: Record<string, string> = { user: '消息', assistant: '搭档', system: '系统', tool: '工具结果' };
 const MEMORY_SOURCE: Record<string, string> = {
   file: '文件投递', rest: 'REST API', websocket: 'WebSocket', wecom: '企业微信', weixin: '微信 Claw', telegram: 'Telegram',
-  coworker_desktop: '桌面端', codex: 'Codex', bubble: '气泡', alarm: '闹钟提醒',
+  coworker_desktop: '桌面端', codex: 'Codex', bubble: '气泡', alarm: '触发器提醒',
   main: '主线', sprite: '精灵',
   code_job: '代码任务', task_reminder: '任务提醒', system: '系统', '并行思考': '并行思考',
   system_recovery: '系统恢复', system_error: '系统错误', skill_warning: '技能提醒',
@@ -2622,28 +2603,6 @@ function Memories({ spriteId = '', subjectName = '' }: { spriteId?: string; subj
     {!loading && !searched && <div className="memory-empty"><Orbit size={24} /><b>{t('从一个模糊线索开始')}</b><p>{t('长期记忆按含义检索。描述得越具体，排在前面的内容通常越接近你想找的那件事。')}</p></div>}
     {!loading && searched && !items.length && <div className="memory-empty searched"><Search size={24} /><b>{t('没有找到相近的记忆')}</b><p>{t('换一种说法，或加入人物、项目和时间等线索后再试一次。')}</p></div>}
     <p className="memory-footnote"><ShieldCheck size={13} />{t('编辑会修正未来的回忆内容；删除后无法从这里恢复。')}</p>
-  </Panel>;
-}
-
-function Alarms({ spriteId = '', archived = false }: { spriteId?: string; archived?: boolean }) {
-  const { data, error, loading, reload } = useLoad(() => api<Json>(withSpriteQuery('/api/admin/alarms', spriteId)), [spriteId]);
-  const [draft, setDraft] = useState({ trigger_at: '', message: '', repeat_seconds: '' });
-  const readOnly = Boolean(archived || data?.archived);
-  if (loading || !data) return <Loading error={error} />;
-  const create = async () => {
-    await api(withSpriteQuery('/api/admin/alarms', spriteId), { method: 'POST', body: JSON.stringify({ message: draft.message, trigger_at: localDateTimeInputToIso(draft.trigger_at), repeat_seconds: draft.repeat_seconds ? Number(draft.repeat_seconds) : null }) });
-    setDraft({ trigger_at: '', message: '', repeat_seconds: '' });
-    await reload();
-  };
-  const alarms = [...data.alarms].sort((a: Json, b: Json) => (timestampMillis(a.trigger_at) ?? 0) - (timestampMillis(b.trigger_at) ?? 0));
-  const summary = alarms.length
-    ? t('正在守候 {{count}} 个提醒，最近一个 {{time}}', { count: alarms.length, time: timeFromNow(alarms[0].trigger_at) })
-    : t('当前没有待触发提醒');
-  return <Panel title="闹钟与守候" note={spriteId ? '时间按本地时区输入；到点后会唤醒该精灵并进入它的 inbox。' : '时间按本地时区输入；到点后提醒会进入 Coworker 的 inbox。'}>
-    {readOnly && <div className="notice"><span>{t('该精灵已归档：闹钟为只读视图，唤醒后可继续设定或取消。')}</span></div>}
-    {!readOnly && <div className="alarm-compose"><Field label="提醒时间"><input type="datetime-local" value={draft.trigger_at} min={toLocalDateTimeInput(new Date(), 'minute')} onChange={event => setDraft({ ...draft, trigger_at: event.target.value })} /></Field><Field label="重复"><Select value={draft.repeat_seconds} onChange={repeat => setDraft({ ...draft, repeat_seconds: repeat })} options={[{ value: '', label: t('仅一次') }, { value: '3600', label: t('每小时') }, { value: '86400', label: t('每天') }, { value: '604800', label: t('每周') }]} /></Field><Field label="提醒内容"><input value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && draft.trigger_at && draft.message.trim()) void create(); }} placeholder={t('到点要提醒什么？')} /></Field><button className="primary" disabled={!draft.trigger_at || !draft.message.trim()} onClick={() => void create()}><AlarmClock size={15} />{t('设定闹钟')}</button></div>}
-    <div className="alarm-summary"><Clock3 size={16} /><span>{summary}</span><button className="icon-btn" onClick={() => void reload()} title={t('刷新闹钟')} aria-label={t('刷新闹钟')}><RefreshCw size={14} /></button></div>
-    <div className="record-list alarm-list">{alarms.length ? alarms.map((alarm: Json) => <article className="record alarm-record" key={alarm.id}><div className="alarm-time"><strong>{formatDate(alarm.trigger_at, [], { month: 'short', day: 'numeric' })}</strong><b>{formatTime(alarm.trigger_at, [], { hour: '2-digit', minute: '2-digit' })}</b></div><div className="record-main"><span className="alarm-due">{timeFromNow(alarm.trigger_at)}</span><b>{alarm.message}</b><small>{repeatLabel(alarm.repeat_seconds)}{' · '}{alarm.id}</small></div>{!readOnly && <button className="danger-icon" title={t('取消闹钟')} aria-label={t('取消闹钟“{{message}}”', { message: alarm.message })} onClick={async () => { if (confirm(t('取消闹钟“{{message}}”？', { message: alarm.message }))) { await api(withSpriteQuery('/api/admin/alarms/' + alarm.id, spriteId), { method: 'DELETE' }); await reload(); } }}><X size={15} /></button>}</article>) : <Empty text="还没有闹钟，设定一个需要按时记起的提醒。" />}</div>
   </Panel>;
 }
 

@@ -48,7 +48,7 @@ task, or memory data, so mixed-language history is expected for compatibility. R
 language-transition system notice when it detects a locale change.
 
 The system timezone controls current time in the system prompt and `get_context`, message-time
-prefixes, how alarms interpret timestamps without an explicit offset, and date boundaries in task
+prefixes, how triggers interpret timestamps without an explicit offset, and date boundaries in task
 views. Coworker has no separate timezone override and the administration page never changes it; `TZ`
 comes from the operating system, container, or service startup environment, and a change takes
 effect after a process restart.
@@ -198,6 +198,31 @@ supplied by the model-call layer. Multiline templates are edited under **Relatio
 Profile** in the administration page; a saved change applies through a safe restart.
 The editor has synchronized line numbers and a blank-line count. Each variable card also
 previews the full section and body rendered by the currently running instance.
+
+### Triggers
+
+Unified-trigger runtime guardrails are read from `TRIGGER__*` at startup, so changes require a
+process restart. Boolean values accept `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; an invalid
+or empty positive integer falls back to its default.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRIGGER__ENABLE_WEBHOOK` | `true` | Whether the webhook source is registered. With `false`, creating a `webhook` trigger returns `422`, and `POST /api/triggers/webhook*` behaves like a missing route and returns `404` |
+| `TRIGGER__ENABLE_HTTP_POLL` | `true` | Whether the HTTP poll source is registered; when off, creating an `http_poll` trigger returns `422` |
+| `TRIGGER__ENABLE_COMMAND_PROBE` | `true` | Whether the command probe source is registered; when off, creating a `command_probe` trigger returns `422` |
+| `TRIGGER__MAX_ACTIVE_PER_RUNTIME` | `50` | Maximum live triggers (active, paused, or error) allowed for the main line or for each sprite; exceeding it returns `422` on creation |
+| `TRIGGER__MIN_POLL_INTERVAL_SECONDS` | `30` | Minimum poll interval in seconds for `http_poll` and `command_probe`; a shorter creation request returns `422` |
+| `TRIGGER__PROBE_TIMEOUT_SECONDS` | `10` | Timeout in seconds for one HTTP poll or command probe; a timeout counts as a failure |
+| `TRIGGER__PROBE_MAX_CONSECUTIVE_ERRORS` | `10` | After this many consecutive probe failures, polling stops, the trigger moves to `error`, and a diagnostic reminder is delivered; pause/resume or a manual test restarts it |
+| `TRIGGER__CONTEXT_MAX_CHARS` | `2000` | Maximum characters of trigger context (webhook/file/message excerpt) embedded in the wake-up message; the remainder is truncated |
+| `TRIGGER__WEBHOOK_MAX_BODY_BYTES` | `65536` | Maximum webhook callback body; larger bodies return `413` |
+| `TRIGGER__HTTP_POLL_MAX_BODY_BYTES` | `65536` | Maximum `POST` body for `http_poll`; a larger body returns `422` at creation |
+
+High-privilege sources are enabled by default but still protected by workspace boundaries,
+`${ENV_VAR}` header resolution and sensitive-header redaction, per-token webhook rate limiting,
+probe circuit breaking, and untrusted-context truncation. See the
+[API Reference](../channels/api-reference.en.md#unified-trigger-endpoints) for the full fields and
+status codes.
 
 ### Web search
 

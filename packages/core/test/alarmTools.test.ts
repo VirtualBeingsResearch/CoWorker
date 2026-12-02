@@ -259,7 +259,7 @@ describe('an alarm that was overdue when its file was loaded (T14)', () => {
 })
 
 describe('alarm tool schemas match Python (T14)', () => {
-  it('exposes trigger_at, message, alarm_id and repeat_seconds', () => {
+  it('exposes the legacy alarm parameters and the unified trigger controls', () => {
     const [setAlarm, listAlarms, cancelAlarm] = createAlarmTools(new AlarmStore(':memory:'))
     const propertiesOf = (tool: typeof setAlarm): Record<string, unknown> =>
       tool!.definition.parameters['properties'] as Record<string, unknown>
@@ -268,9 +268,206 @@ describe('alarm tool schemas match Python (T14)', () => {
       'message',
       'alarm_id',
       'repeat_seconds',
+      'trigger',
+      'policy',
+      'tags',
     ])
-    expect(setAlarm!.definition.parameters['required']).toEqual(['trigger_at', 'message'])
-    expect(Object.keys(propertiesOf(listAlarms))).toEqual([])
+    expect(setAlarm!.definition.parameters['required']).toEqual(['message'])
+    expect(Object.keys(propertiesOf(listAlarms))).toEqual(['status', 'kind'])
+    expect(listAlarms!.definition.parameters['required']).toEqual([])
+    expect(Object.keys(propertiesOf(cancelAlarm))).toEqual(['alarm_id', 'action'])
     expect(cancelAlarm!.definition.parameters['required']).toEqual(['alarm_id'])
+    expect((propertiesOf(cancelAlarm)['action'] as { enum?: string[] }).enum).toEqual([
+      'cancel',
+      'pause',
+      'resume',
+    ])
+  })
+})
+
+describe('trigger tools: pause, resume, policy and unsupported kinds (M0)', () => {
+  it('pauses and resumes a trigger through cancel_alarm actions', async () => {
+    const store = new AlarmStore(':memory:')
+    const [setAlarm, listAlarms, cancelAlarm] = createAlarmTools(store)
+    const target = inOneHour()
+
+    await setAlarm!.execute({ message: 'pause me', trigger_at: target.local, alarm_id: 'p1' }, {})
+    expect(text(await cancelAlarm!.execute({ alarm_id: 'p1', action: 'pause' }, {}))).toBe(
+      tr('tool_result.alarm.paused', { id: 'p1' }),
+    )
+    expect(store.get('p1')?.state.status).toBe('paused')
+    expect(text(await listAlarms!.execute({ status: 'paused' }, {}))).toContain(
+      `- [p1] time | paused | at=${target.date.toISOString()} | pause me`,
+    )
+    expect(text(await listAlarms!.execute({ status: 'active' }, {}))).toBe(
+      tr('tool_result.alarm.none'),
+    )
+
+    expect(text(await cancelAlarm!.execute({ alarm_id: 'p1', action: 'resume' }, {}))).toBe(
+      tr('tool_result.alarm.resumed', { id: 'p1' }),
+    )
+    expect(store.get('p1')?.state.status).toBe('active')
+    // A resumed active time trigger without advanced policy keeps the legacy line.
+    expect(text(await listAlarms!.execute({}, {}))).toContain(
+      `- [p1] ${target.local} | ${tr('tool_result.alarm.once')} | pause me`,
+    )
+  })
+
+  it('stores policy fields supplied with a legacy trigger_at alarm', async () => {
+    const store = new AlarmStore(':memory:')
+    const [setAlarm] = createAlarmTools(store)
+    const target = inOneHour()
+
+    const confirmation = text(
+      await setAlarm!.execute(
+        {
+          message: 'windowed',
+          trigger_at: target.local,
+          alarm_id: 'policy-1',
+          policy: { max_fires: 2, cooldown_seconds: 45 },
+          tags: ['ops', 'ops', 'critical'],
+        },
+        {},
+      ),
+    )
+    expect(confirmation).toMatch(
+      confirmationPattern({
+        id: 'policy-1',
+        time: target.local,
+        mode: tr('tool_result.alarm.once'),
+      }),
+    )
+    const record = store.get('policy-1')!
+    expect(record.policy.max_fires).toBe(2)
+    expect(record.policy.cooldown_seconds).toBe(45)
+    expect(record.tags).toEqual(['ops', 'critical'])
+    expect(record.trigger).toMatchObject({ kind: 'time', at: target.date.toISOString() })
+  })
+
+  it('creates a unified trigger from its trigger condition and lists it', async () => {
+    const store = new AlarmStore(':memory:')
+    const [setAlarm, listAlarms] = createAlarmTools(store, {
+      supportedKinds: ['time', 'message'],
+    })
+    const target = inOneHour()
+
+    const confirmation = text(
+      await setAlarm!.execute(
+        {
+          message: 'watch the channel',
+          trigger: { kind: 'message', participant_id: 'u1', pattern: 'deploy' },
+          alarm_id: 'm1',
+        },
+        {},
+      ),
+    )
+    expect(confirmation).toBe(
+      tr('tool_result.alarm.set_trigger', {
+        id: 'm1',
+        kind: 'message',
+        condition: 'participant=u1 pattern=deploy',
+      }),
+    )
+    expect(store.get('m1')?.trigger.kind).toBe('message')
+    const lines = text(await listAlarms!.execute({ kind: 'message' }, {})).split('\n')
+    expect(lines[1]).toBe(
+      tr('tool_result.alarm.trigger_line', {
+        id: 'm1',
+        kind: 'message',
+        status: 'active',
+        condition: 'participant=u1 pattern=deploy',
+        message: 'watch the channel',
+      }),
+    )
+    // A time trigger still renders exactly as before.
+    await setAlarm!.execute(
+      {
+        message: 'classic',
+        trigger: { kind: 'time', at: target.date.toISOString() },
+        alarm_id: 't1',
+      },
+      {},
+    )
+    expect(text(await listAlarms!.execute({ kind: 'time' }, {}))).toContain(
+      `- [t1] ${target.local} | ${tr('tool_result.alarm.once')} | classic`,
+    )
+  })
+
+  it('rejects trigger kinds the runtime has not enabled', async () => {
+    const store = new AlarmStore(':memory:')
+    const [setAlarm] = createAlarmTools(store)
+
+    await expect(
+      setAlarm!.execute(
+        { message: 'nope', trigger: { kind: 'message', participant_id: 'u1' } },
+        {},
+      ),
+    ).rejects.toThrow(
+      tr('tool_result.alarm.unsupported_kind', { kind: 'message', supported: 'time' }),
+    )
+    expect(store.listRecords({ status: 'all' })).toEqual([])
+  })
+
+  it('rejects an invalid trigger condition, policy or past expiry', async () => {
+    const store = new AlarmStore(':memory:')
+    const [setAlarm] = createAlarmTools(store, { supportedKinds: ['time'] })
+    const target = inOneHour()
+
+    await expect(
+      setAlarm!.execute(
+        {
+          message: 'bad',
+          trigger: {
+            kind: 'http_poll',
+            url: 'https://example.test',
+            method: 'GET',
+            body: '{}',
+            interval_seconds: 30,
+            mode: 'diff',
+          },
+        },
+        {},
+      ),
+    ).rejects.toThrow(/body is only allowed when method is 'POST'/)
+    await expect(
+      setAlarm!.execute(
+        {
+          message: 'bad',
+          trigger: {
+            kind: 'http_poll',
+            url: 'https://example.test',
+            method: 'GET',
+            body: '{}',
+            interval_seconds: 30,
+            mode: 'diff',
+          },
+        },
+        {},
+      ),
+    ).rejects.toThrow(tr('tool_result.alarm.invalid_trigger', { error: '' }))
+
+    await expect(
+      setAlarm!.execute(
+        {
+          message: 'bad policy',
+          trigger: { kind: 'time', at: target.date.toISOString() },
+          policy: { max_fires: -1 },
+        },
+        {},
+      ),
+    ).rejects.toThrow(tr('tool_result.alarm.invalid_policy', { error: '' }))
+
+    const past = new Date(Date.now() - 60_000).toISOString()
+    await expect(
+      setAlarm!.execute(
+        {
+          message: 'expired',
+          trigger: { kind: 'time', at: target.date.toISOString() },
+          policy: { expires_at: past },
+        },
+        {},
+      ),
+    ).rejects.toThrow(tr('tool_result.alarm.expires_in_past', { time: past }))
+    expect(store.listRecords({ status: 'all' })).toEqual([])
   })
 })

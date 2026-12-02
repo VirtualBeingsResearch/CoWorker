@@ -33,6 +33,7 @@ import {
   InteractionLogStore,
   isHostControlParticipant,
   isValidSpriteId,
+  loadTriggerRuntimeConfig,
   parseInternalAddress,
   type RelayClient,
   RuntimeEventCollector,
@@ -40,7 +41,9 @@ import {
   type SpriteManager,
   spriteParticipantId,
   type SubconsciousScheduler,
+  type TriggerRuntimeConfig,
   type TunnelManager,
+  type WebhookTriggerSource,
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
@@ -166,6 +169,8 @@ export interface ServerAppOptions {
   adminToken?: string
   webDistDir?: string
   corsOrigins?: string[]
+  /** Guardrails for webhook routing; defaults to the runtime engine's config. */
+  triggerConfig?: TriggerRuntimeConfig
   resolvedDirs?: {
     identityDir?: string
     skillsDir?: string
@@ -182,6 +187,54 @@ export interface ServerAppOptions {
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
+}
+
+/**
+ * Reads a webhook body while enforcing a byte cap. `null` means the request
+ * exceeded the cap; callers answer 413. `Content-Length` is checked up front
+ * and the streamed byte count is checked again, since the header can lie.
+ */
+async function readWebhookBody(
+  c: Context,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const declared = c.req.header('content-length')
+  if (declared && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
+    return { ok: false }
+  }
+  const body = c.req.raw.body
+  if (!body) return { ok: true, text: '' }
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        try {
+          await reader.cancel()
+        } catch {
+          // The stream may already be closed.
+        }
+        return { ok: false }
+      }
+      chunks.push(value)
+    }
+  } finally {
+    try {
+      await reader.cancel()
+    } catch {
+      // The stream may already be closed.
+    }
+  }
+  if (chunks.length === 0) return { ok: true, text: '' }
+  return {
+    ok: true,
+    text: Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8'),
+  }
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
@@ -284,7 +337,13 @@ export function createApp(options: ServerAppOptions): Hono {
       cors({
         origin: corsOrigins,
         allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-        allowHeaders: ['Accept', 'Authorization', 'Content-Type', 'X-Coworker-Conversation-Id'],
+        allowHeaders: [
+          'Accept',
+          'Authorization',
+          'Content-Type',
+          'X-Coworker-Conversation-Id',
+          'X-Coworker-Trigger-Token',
+        ],
       }),
     )
   }
@@ -1622,6 +1681,65 @@ export function createApp(options: ServerAppOptions): Hono {
       notes: latest.notes ?? '',
     })
   })
+
+  // External webhook callbacks. These routes are deliberately independent of
+  // `API__COMMUNICATION_TOKEN` and the admin token: possession of the
+  // 256-bit trigger token is the authorization. `TRIGGER__ENABLE_WEBHOOK=false`
+  // makes the routes indistinguishable from a missing one.
+  const webhookRuntimeConfig =
+    options.triggerConfig ?? runtime.triggerEngine?.config ?? loadTriggerRuntimeConfig()
+
+  const activeWebhookSources = (): WebhookTriggerSource[] => {
+    const sources: WebhookTriggerSource[] = []
+    if (runtime.webhookTriggerSource) sources.push(runtime.webhookTriggerSource)
+    if (options.sprites) {
+      for (const manifest of options.sprites.listActive()) {
+        const handle = options.sprites.get(manifest.id)
+        if (handle?.webhookTriggerSource) sources.push(handle.webhookTriggerSource)
+      }
+    }
+    return sources
+  }
+
+  const handleWebhook = async (c: Context) => {
+    if (!webhookRuntimeConfig.enableWebhook) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    const headerToken = c.req.header('x-coworker-trigger-token')
+    const token = (c.req.param('token') ?? headerToken ?? '').trim()
+    if (!token) return c.json({ detail: 'Not Found' }, 404)
+
+    const body = await readWebhookBody(c, webhookRuntimeConfig.webhookMaxBodyBytes)
+    if (!body.ok) return c.json({ detail: 'Payload Too Large' }, 413)
+
+    const contentType = c.req.header('content-type')
+    const remoteHint = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? undefined
+    for (const source of activeWebhookSources()) {
+      if (!source.hasToken(token)) continue
+      const result = source.receive(token, {
+        bodyText: body.text,
+        ...(contentType ? { contentType } : {}),
+        method: c.req.method,
+        ...(remoteHint ? { remoteHint } : {}),
+      })
+      switch (result.status) {
+        case 'accepted':
+          return c.json({ accepted: true, trigger_id: result.triggerId }, 202)
+        case 'filtered':
+          return c.json({ accepted: false, filtered: true }, 200)
+        case 'rate_limited':
+          return c.json({ detail: 'Rate limit exceeded' }, 429)
+        case 'disabled':
+        case 'not_found':
+          // The token may belong to a later runtime in the list.
+          continue
+      }
+    }
+    return c.json({ detail: 'Not Found' }, 404)
+  }
+
+  app.post('/api/triggers/webhook/:token', handleWebhook)
+  app.post('/api/triggers/webhook', handleWebhook)
 
   app.route(
     '/v1',

@@ -233,6 +233,44 @@ snapshot with status, activity, cumulative `token_usage`, `parent_id`/`root_id`/
 `workspace_mode`. An idle stream receives a `: keepalive` comment every 15 seconds, and the server
 unsubscribes immediately when the client disconnects or aborts the request.
 
+### Unified trigger endpoints
+
+Unified triggers reuse the existing `/api/admin/alarms` paths. All of the following require
+`Authorization: Bearer <ADMIN__TOKEN>` and accept `?sprite=<sprite_id>` to target either the main
+line or a sprite; a write against an archived sprite returns `409` with `api.admin.sprite_archived`.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/admin/alarms?status=&kind=` | Returns `{ alarms: TriggerRecord[], archived }`. `status` is `active`, `paused`, or `all` (omitted means active only), and `kind` is one of the ten trigger kinds; an invalid value returns `422`. Each record carries the v2 `trigger`/`policy`/`state` segments plus the legacy `trigger_at`/`fire_at`/`repeat_seconds`/`fired` projections. Sensitive `http_poll` headers are redacted in responses. |
+| `POST /api/admin/alarms` | Accepts the legacy body `{ message, trigger_at, repeat_seconds }` and the v2 body `{ message, trigger, policy?, tags?, alarm_id? }`. Creating a `webhook` trigger additionally returns a one-time `webhook_token` and a relative `webhook_url` (`/api/triggers/webhook/{token}`); the record itself keeps only the digest and preview. Invalid fields, or a source disabled by `TRIGGER__ENABLE_*`, return `422`. |
+| `PATCH /api/admin/alarms/:id` | Pauses or resumes with `{ status: "paused" \| "active" }`, or updates `message`, `policy`, and `tags`. An unknown id returns `404`; an invalid body returns `422`. |
+| `POST /api/admin/alarms/:id/test` | Delivers one manual test wake-up and returns `{ id, tested: true, alarm }`; an unknown id returns `404`. |
+| `DELETE /api/admin/alarms/:id` | Cancels and deletes the record, returning `{ deleted: true, cancelled: true }`; an unknown id returns `404`. |
+
+`POST /api/triggers/webhook/:token` and `POST /api/triggers/webhook` (with an
+`X-Coworker-Trigger-Token` header) receive external callbacks. They validate **only** the 256-bit
+trigger token, independently of `API__COMMUNICATION_TOKEN` and the administrator token; with
+`TRIGGER__ENABLE_WEBHOOK=false`, they behave like a missing route and return `404`.
+
+- `202` `{ "accepted": true, "trigger_id": "alarm_..." }`: the callback passed and one trigger was delivered;
+- `200` `{ "accepted": false, "filtered": true }`: the token is valid but the body did not match `payload_pattern`;
+- `404`: the token is unknown, the trigger is paused or cancelled, or its sprite is archived;
+- `413`: the body exceeds `TRIGGER__WEBHOOK_MAX_BODY_BYTES`;
+- `429`: that token's rate-limit bucket is exhausted.
+
+Example:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/triggers/webhook \
+  -H "X-Coworker-Trigger-Token: whk_..." \
+  -H "Content-Type: application/json" \
+  -d '{"event":"push"}'
+```
+
+The returned `webhook_url` is a relative path; the caller joins it with the reachable
+`API__PUBLIC_URL` or reverse-proxy origin. The token appears only in the creation response; later
+listings show only `token_preview`.
+
 ### Sprite management endpoints
 
 Like every other `/api/admin/*` endpoint, the following require
@@ -336,7 +374,7 @@ follows the server's language, and the console words the `code` in its own.
 The main-line Runtime and Memory Center admin endpoints (`/api/admin/tasks*`, `/api/admin/alarms*`,
 `/api/admin/interactions*`, `/api/admin/memory/*`, `/api/admin/memories*`, `/api/admin/bubbles*`,
 `/api/admin/subconscious*`) accept an optional `?sprite=<sprite_id>` query parameter to inspect or
-manage a sprite's own tasks, alarms, interaction logs, short-term/long-term memory, and bubbles
+manage a sprite's own tasks, triggers, interaction logs, short-term/long-term memory, and bubbles
 (including SSE). Archived sprites remain readable and return `409` with `api.admin.sprite_archived`
 on runtime write operations.
 

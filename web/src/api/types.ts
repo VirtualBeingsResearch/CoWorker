@@ -377,6 +377,255 @@ export type NextAlarm = {
   repeat_seconds?: number;
 } | null;
 
+/*
+ * Unified trigger contracts. These mirror `packages/contracts/src/triggers.ts`
+ * without pulling Zod into the browser bundle. Persisted records still carry
+ * the legacy alarm projection (`trigger_at`, `fire_at`, `repeat_seconds`,
+ * `fired`), and older records may omit the v2 segments entirely, so every v2
+ * field stays optional enough for the console to render both shapes.
+ */
+export type TriggerKind =
+  | 'time'
+  | 'cron'
+  | 'message'
+  | 'no_reply'
+  | 'idle'
+  | 'lifecycle'
+  | 'file'
+  | 'webhook'
+  | 'http_poll'
+  | 'command_probe';
+
+export type TriggerStatus =
+  | 'active'
+  | 'paused'
+  | 'fired'
+  | 'disarmed'
+  | 'expired'
+  | 'cancelled'
+  | 'error';
+
+export type TriggerStatusFilter = 'active' | 'paused' | 'all';
+
+export type MatchMode = 'contains' | 'regex';
+export type LifecycleTriggerEvent =
+  | 'startup'
+  | 'task_status'
+  | 'bubble_terminal'
+  | 'code_job_done';
+export type FileTriggerEvent = 'create' | 'modify' | 'delete';
+export type HttpPollMethod = 'GET' | 'HEAD' | 'POST';
+export type HttpPollMode = 'diff' | 'match';
+export type CommandProbeLanguage = 'shell' | 'python' | 'node';
+export type CommandProbeMode = 'exit_code' | 'stdout_diff' | 'stdout_match';
+
+export type TimeTriggerSpec = {
+  kind: 'time';
+  /** ISO 8601 timestamp. */
+  at: string;
+  repeat_seconds?: number | null;
+};
+
+export type CronTriggerSpec = {
+  kind: 'cron';
+  expression: string;
+  timezone?: string;
+};
+
+export type MessageTriggerSpec = {
+  kind: 'message';
+  participant_id?: string;
+  conversation_id?: string;
+  source?: string;
+  pattern?: string;
+  match_mode?: MatchMode;
+  case_insensitive?: boolean;
+};
+
+export type NoReplyTriggerSpec = {
+  kind: 'no_reply';
+  participant_id: string;
+  conversation_id?: string;
+  /** ISO 8601 timestamp. */
+  deadline_at: string;
+};
+
+export type IdleTriggerSpec = {
+  kind: 'idle';
+  idle_seconds: number;
+  scope: 'global' | 'participant';
+  participant_id?: string;
+};
+
+export type LifecycleTriggerSpec = {
+  kind: 'lifecycle';
+  event: LifecycleTriggerEvent;
+  target_id?: string;
+  target_statuses?: string[];
+};
+
+export type FileTriggerSpec = {
+  kind: 'file';
+  paths: string[];
+  events?: FileTriggerEvent[];
+  content_pattern?: string;
+  match_mode?: MatchMode;
+};
+
+export type WebhookTriggerSpec = {
+  kind: 'webhook';
+  /** Only the SHA-256 digest is persisted; the plaintext token never comes back. */
+  token_hash: string;
+  token_preview: string;
+  label?: string;
+  payload_pattern?: string;
+};
+
+/** Creation-time webhook condition; the server generates the token digest. */
+export type WebhookTriggerInput = {
+  kind: 'webhook';
+  token_hash?: string;
+  token_preview?: string;
+  label?: string;
+  payload_pattern?: string;
+};
+
+export type HttpPollExtract = {
+  status_code?: boolean;
+  json_path?: string;
+};
+
+export type HttpPollTriggerSpec = {
+  kind: 'http_poll';
+  url: string;
+  method?: HttpPollMethod;
+  /** Values may reference `${ENV_VAR}`; sensitive values come back masked. */
+  headers?: Record<string, string>;
+  body?: string;
+  interval_seconds: number;
+  mode: HttpPollMode;
+  expect?: string;
+  extract?: HttpPollExtract;
+  edge_triggered?: boolean;
+};
+
+export type CommandProbeTriggerSpec = {
+  kind: 'command_probe';
+  language: CommandProbeLanguage;
+  command: string;
+  interval_seconds: number;
+  mode: CommandProbeMode;
+  expect_exit_code?: number;
+  expect_pattern?: string;
+  edge_triggered?: boolean;
+};
+
+/** A persisted trigger condition (a webhook record always has its token digest). */
+export type TriggerSpec =
+  | TimeTriggerSpec
+  | CronTriggerSpec
+  | MessageTriggerSpec
+  | NoReplyTriggerSpec
+  | IdleTriggerSpec
+  | LifecycleTriggerSpec
+  | FileTriggerSpec
+  | WebhookTriggerSpec
+  | HttpPollTriggerSpec
+  | CommandProbeTriggerSpec;
+
+/** A caller-supplied condition: a new webhook omits its server-generated token. */
+export type TriggerSpecInput =
+  | Exclude<TriggerSpec, WebhookTriggerSpec>
+  | WebhookTriggerInput;
+
+export type ActiveWindow = {
+  timezone?: string;
+  /** 0 = Sunday .. 6 = Saturday; omitted means every day. */
+  days?: number[];
+  /** `HH:MM`. */
+  start: string;
+  /** `HH:MM`; `start > end` describes an overnight window. */
+  end: string;
+  outside_policy: 'defer' | 'drop';
+};
+
+export type TriggerPolicy = {
+  /** 1 = one-shot, N = at most N fires, null = unlimited. */
+  max_fires: number | null;
+  expires_at?: string | null;
+  on_expire?: 'silent' | 'fire';
+  cooldown_seconds?: number | null;
+  debounce_ms?: number | null;
+  active_window?: ActiveWindow | null;
+};
+
+/** Caller-supplied policy; omitted fields get source defaults on the server. */
+export type TriggerPolicyInput = Partial<TriggerPolicy>;
+
+export type TriggerProbeState = {
+  last_checked_at?: string;
+  last_matched?: boolean;
+  last_hash?: string;
+  last_excerpt?: string;
+  consecutive_errors?: number;
+  last_error?: string;
+};
+
+export type TriggerRuntimeState = {
+  status: TriggerStatus;
+  fire_count: number;
+  last_fired_at: string | null;
+  next_fire_at: string | null;
+  cooldown_until: string | null;
+  deferred_context?: Record<string, unknown> | null;
+  probe?: TriggerProbeState;
+};
+
+export type TriggerRecord = {
+  id: string;
+  message: string;
+  tags?: string[];
+  /** Older records may only carry the legacy projection. */
+  trigger?: TriggerSpec;
+  policy?: TriggerPolicy;
+  state?: TriggerRuntimeState;
+  created_at?: string;
+  updated_at?: string;
+  // Legacy read-only projection kept in sync by the server.
+  trigger_at?: string | null;
+  fire_at?: string | null;
+  repeat_seconds?: number | null;
+  fired?: boolean;
+};
+
+/** Legacy time alarm or a v2 trigger creation request. */
+export type CreateAlarmRequest = {
+  message: string;
+  alarm_id?: string;
+  tags?: string[];
+  trigger?: TriggerSpecInput;
+  policy?: TriggerPolicyInput;
+  /** Legacy shortcut fields, normalized to `trigger.kind = 'time'` server-side. */
+  trigger_at?: string;
+  fire_at?: string;
+  repeat_seconds?: number | null;
+};
+
+export type CreateAlarmResponse = {
+  id: string;
+  alarm?: TriggerRecord;
+  /** Returned only once, when a `webhook` trigger is created. */
+  webhook_token?: string;
+  webhook_url?: string;
+};
+
+export type PatchAlarmRequest = {
+  status?: 'paused' | 'active';
+  message?: string;
+  policy?: TriggerPolicyInput;
+  tags?: string[];
+};
+
 // 运行日志事件 —— 契约跟随后端 interactions.jsonl 的结构（经 RuntimeEventCollector 初级处理：
 // 脱敏、截断、丢弃噪声类型）。字段名直接对齐后端日志条目，不再做前端侧的重命名。
 export type RuntimeLogEvent = {

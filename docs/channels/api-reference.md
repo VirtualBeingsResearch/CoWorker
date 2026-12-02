@@ -205,6 +205,37 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 活动、累计 `token_usage`、`parent_id`/`root_id`/`depth` 与 `workspace_mode` 等。空闲期间
 服务端每 15 秒发送 `: keepalive` 注释，客户端断开或请求中止时立即退订。
 
+### 统一触发器接口
+
+统一触发器复用原有 `/api/admin/alarms` 路径。以下接口都要求 `Authorization: Bearer <ADMIN__TOKEN>`，并接受 `?sprite=<sprite_id>` 切换主线或精灵；给归档精灵执行写操作返回 `409` 与 `api.admin.sprite_archived`。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/admin/alarms?status=&kind=` | 返回 `{ alarms: TriggerRecord[], archived }`。`status` 为 `active`、`paused` 或 `all`（省略时只返回活跃状态），`kind` 为十种触发器之一；非法值返回 `422`。每条记录包含 v2 的 `trigger`/`policy`/`state` 以及兼容投影 `trigger_at`/`fire_at`/`repeat_seconds`/`fired`。`http_poll` 的敏感请求头在响应中脱敏。 |
+| `POST /api/admin/alarms` | 兼容旧 body `{ message, trigger_at, repeat_seconds }` 与 v2 body `{ message, trigger, policy?, tags?, alarm_id? }`。创建 `webhook` 时额外一次性返回 `webhook_token` 与相对路径 `webhook_url`（`/api/triggers/webhook/{token}`）；记录本身只保留摘要和前缀。字段错误或来源被 `TRIGGER__ENABLE_*` 关闭时返回 `422`。 |
+| `PATCH /api/admin/alarms/:id` | 支持 `{ status: "paused" \| "active" }` 暂停/恢复，或修改 `message`、`policy`、`tags`。未知 id 返回 `404`，非法 body 返回 `422`。 |
+| `POST /api/admin/alarms/:id/test` | 手动演练一次投递；成功返回 `{ id, tested: true, alarm }`，未知 id 返回 `404`。 |
+| `DELETE /api/admin/alarms/:id` | 取消并删除记录，返回 `{ deleted: true, cancelled: true }`；未知 id 返回 `404`。 |
+
+`POST /api/triggers/webhook/:token` 与 `POST /api/triggers/webhook`（使用 `X-Coworker-Trigger-Token` 头）接收外部回调。它们**只**校验 256-bit 触发器 Token，独立于 `API__COMMUNICATION_TOKEN` 与管理员令牌；`TRIGGER__ENABLE_WEBHOOK=false` 时与不存在路由一样返回 `404`。
+
+- `202` `{ "accepted": true, "trigger_id": "alarm_..." }`：回调通过并已投递一次触发；
+- `200` `{ "accepted": false, "filtered": true }`：Token 有效，但请求体未命中 `payload_pattern`；
+- `404`：Token 未知、触发器已暂停/取消，或所属精灵已归档；
+- `413`：请求体超过 `TRIGGER__WEBHOOK_MAX_BODY_BYTES`；
+- `429`：该 Token 的令牌桶限流已耗尽。
+
+示例：
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/triggers/webhook \
+  -H "X-Coworker-Trigger-Token: whk_..." \
+  -H "Content-Type: application/json" \
+  -d '{"event":"push"}'
+```
+
+返回的 `webhook_url` 是相对路径；调用方需要加上实际可达的 `API__PUBLIC_URL` 或反向代理 origin。Token 只在创建响应中出现一次，之后列表只显示 `token_preview`。
+
 ### 精灵（Sprite）管理接口
 
 以下接口与其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__TOKEN>`。`:sprite_id`
@@ -305,7 +336,7 @@ SSE 接口和其余 `/api/admin/*` 一样要求 `Authorization: Bearer <ADMIN__T
 运行中心与记忆中心的主线管理端点（`/api/admin/tasks*`、`/api/admin/alarms*`、
 `/api/admin/interactions*`、`/api/admin/memory/*`、`/api/admin/memories*`、`/api/admin/bubbles*`、
 `/api/admin/subconscious*`）均支持可选查询参数 `?sprite=<sprite_id>`：传入后直接读写该精灵自己的
-任务板、闹钟、交互日志、短期/长期记忆与泡泡（含 SSE）；已归档精灵保留只读查询，写操作返回 `409`
+任务板、触发器、交互日志、短期/长期记忆与泡泡（含 SSE）；已归档精灵保留只读查询，写操作返回 `409`
 与错误码 `api.admin.sprite_archived`。
 
 `GET /api/admin/channel-traffic` 新增可选筛选参数 `?actor=`（支持 `main`、`sprite`、`sprite:<id>`、

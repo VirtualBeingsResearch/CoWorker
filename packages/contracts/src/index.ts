@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export * from './triggers.js'
+
 /**
  * Deployment profile governing default storage, embedding, and network posture.
  * - `desktop`: single-user local all-in-one (file-backed memory, zero external services)

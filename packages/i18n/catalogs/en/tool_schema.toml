@@ -3,9 +3,9 @@ tool = "Use the {{name}} tool."
 parameter = "The {{parameter}} parameter for {{tool}}."
 
 [tool_schema.description]
-set_alarm = "Set an alarm for a specific time, optionally repeating."
-list_alarms = "List alarms that have not fired yet or will repeat."
-cancel_alarm = "Cancel an alarm by ID."
+set_alarm = "Set a reminder at a specific time, optionally repeating, or create a cron, message, no_reply, idle, lifecycle, workspace file, webhook, HTTP poll, or command probe trigger."
+list_alarms = "List pending alarms and triggers, optionally filtered by status or kind."
+cancel_alarm = "Cancel, pause, or resume an alarm or trigger by ID."
 breathe = "End the current turn and wait for new input without scheduling a wake-up."
 browser_open = "Launch a browser, navigate to a URL, and return a session_id."
 browser_screenshot = "Capture the current browser page and return the PNG file path."
@@ -58,9 +58,17 @@ trigger_at = "First trigger time in YYYY-MM-DD HH:MM:SS format."
 message = "Reminder content."
 alarm_id = "Optional alarm ID for later cancellation; generated automatically when omitted."
 repeat_seconds = "Repeat interval in seconds; omit or use 0 for a one-time alarm, or use a positive integer to repeat until cancelled."
+trigger = "Unified trigger condition. Examples: {kind:'time', at:'2026-01-01T09:00:00Z'}, {kind:'cron', expression:'0 9 * * 1-5', timezone:'Asia/Shanghai'}, {kind:'message', participant_id:'wecom:alice', pattern:'deploy', match_mode:'contains'}, {kind:'no_reply', participant_id:'wecom:alice', deadline_at:'2026-01-01T09:00:00Z'}, {kind:'idle', idle_seconds:3600, scope:'global'}, {kind:'lifecycle', event:'task_status', target_statuses:['completed']}, {kind:'file', paths:['dist/out.txt'], events:['create'], content_pattern:'success'}, {kind:'webhook', label:'ci', payload_pattern:'deploy'}, {kind:'http_poll', url:'https://example.test/status', interval_seconds:300, mode:'diff', extract:{json_path:'deploy.status'}}, or {kind:'command_probe', language:'node', command:'console.log(1)', interval_seconds:300, mode:'stdout_match', expect_pattern:'1'}. File paths must stay inside the workspace and cannot watch Coworker's own runtime state. Webhook token fields are generated server-side and returned once. HTTP poll headers support ${ENV_VAR} references, and sensitive header values are redacted on reads. When omitted, trigger_at and repeat_seconds are used."
+policy = "Optional governance policy: max_fires, expires_at, on_expire, cooldown_seconds, debounce_ms, active_window."
+tags = "Optional labels for grouping and filtering triggers."
+
+[tool_schema.parameter.list_alarms]
+status = "Filter by status: active, paused, or all."
+kind = "Filter by trigger kind."
 
 [tool_schema.parameter.cancel_alarm]
-alarm_id = "ID of the alarm to cancel."
+alarm_id = "ID of the alarm or trigger to change."
+action = "cancel (default), pause, or resume."
 
 [tool_schema.parameter.browser_open]
 url = "Webpage URL to open."

@@ -19,6 +19,7 @@
     "@coworker/memory": "workspace:*",
     "@earendil-works/pi-ai": "^1.6.1",
     "@mozilla/readability": "^0.6.0",
+    "croner": "^11.0.1",
     "linkedom": "^0.18.9",
     "playwright": "^1.52.0",
     "qrcode": "^1.5.4",

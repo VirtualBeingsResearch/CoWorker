@@ -76,12 +76,14 @@ import { createBubbleTools } from './tools/bubbleTools.js'
 import { createFileTools, type FileWriteDenial } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
+import { CodeJobRunner } from './tools/codeTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
 import { createSystemTools } from './tools/systemTools.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { UsageStatsStore } from './usageStats.js'
+import type { WebhookTriggerSource } from './triggers/webhookSource.js'
 
 const log = getLogger('core.spriteManager')
 
@@ -214,12 +216,16 @@ export interface SpriteCreateOptions {
 export interface SpriteHandle {
   readonly manifest: SpriteManifest
   readonly directory: string
+  /** The sprite's resolved working directory, which its file triggers watch. */
+  readonly workspacePath: string
   readonly runtime: AgentRuntime
   readonly memory: ScopedMemoryEngine
   readonly bubbles: BubbleManager
   readonly tasks: TaskStore
   readonly alarms: AlarmStore
   readonly usageStats: UsageStatsStore | null
+  /** The sprite's own webhook receiver, so its tokens route to this runtime. */
+  readonly webhookTriggerSource: WebhookTriggerSource | null
   readonly subconscious: SubconsciousScheduler | null
 }
 
@@ -336,12 +342,14 @@ function handleFor(entry: SpriteEntry): SpriteHandle {
   return {
     manifest: entry.manifest,
     directory: entry.directory,
+    workspacePath: entry.workspacePath,
     runtime: entry.runtime,
     memory: entry.memory,
     bubbles: entry.bubbles,
     tasks: entry.tasks,
     alarms: entry.alarms,
     usageStats: entry.usageStats,
+    webhookTriggerSource: entry.runtime.webhookTriggerSource,
     subconscious: entry.subconscious,
   }
 }
@@ -1407,7 +1415,11 @@ export class SpriteManager {
         brain: context.brain,
         snapshotDir: path.join(context.directory, 'logs', 'memory', 'query-memory'),
       }),
-      ...createAlarmTools(context.alarms),
+      ...createAlarmTools(context.alarms, {
+        engine: runtime.triggerEngine ?? undefined,
+        workspaceRoot: context.workspaceRoot,
+        blockedPaths: this.blockedWatchPaths(context.manifest.id),
+      }),
       ...createTaskTools(context.tasks),
       ...createFileTools(context.workspaceRoot, {
         extraRoots: [context.directory],
@@ -1449,6 +1461,22 @@ export class SpriteManager {
     return denials
   }
 
+  /**
+   * Paths a sprite's file watcher must not observe: the host's private state
+   * and every other sprite's directory, mirroring the write guard. Works for
+   * archived sprites too, because it resolves their manifests from disk.
+   */
+  blockedWatchPaths(spriteId: string): string[] {
+    const id = spriteId.trim()
+    const paths: string[] = []
+    for (const manifest of this.list()) {
+      if (manifest.id === id) continue
+      paths.push(spriteDirectory(this.dataDir, manifest.id))
+    }
+    paths.push(...(this.options.hostPrivatePaths ?? []))
+    return paths
+  }
+
   private instantiate(
     manifest: SpriteManifest,
     seed: { seedContext?: WireMessage[] } = {},
@@ -1457,13 +1485,25 @@ export class SpriteManager {
     const directory = spriteDirectory(this.dataDir, id)
     ensureSpriteDirectoryLayout(directory)
     const workspacePath = resolveSpriteWorkspace(manifest.workspace_path, this.workspaceRoot)
-    const alarms = new AlarmStore(spriteAlarmsPath(this.dataDir, id))
+    const spriteLogs = spriteLogsDir(this.dataDir, id)
+    const alarms = new AlarmStore(spriteAlarmsPath(this.dataDir, id), {
+      workspaceRoot: workspacePath,
+      blockedPaths: this.blockedWatchPaths(id),
+      dataDir: this.dataDir,
+      logsDirs: [spriteLogs],
+    })
     const tasks = new TaskStore(spriteTasksPath(this.dataDir, id))
     const bubbles = new BubbleManager({
       maxConcurrent: this.options.bubbleMaxConcurrent ?? 10,
       stateDir: spriteBubbleStateDir(this.dataDir, id),
-      logsDir: spriteLogsDir(this.dataDir, id),
+      logsDir: spriteLogs,
       workspaceRoot: workspacePath,
+    })
+    // A sprite's lifecycle triggers observe jobs started by this runner. Its
+    // bubbles create their own scoped runners, as they do on the main line.
+    const codeRunner = new CodeJobRunner({
+      hardTimeoutMs: this.options.codeHardTimeoutMs,
+      pythonCwd: workspacePath,
     })
     const interactionLog = new InteractionLogger(
       path.join(spriteLogsDir(this.dataDir, id), 'interactions.jsonl'),
@@ -1516,6 +1556,11 @@ export class SpriteManager {
       bubbles,
       usageStats,
       interactionLog,
+      workspaceRoot: workspacePath,
+      codeRunner,
+      blockedPaths: this.blockedWatchPaths(id),
+      dataDir: this.dataDir,
+      logsDirs: [spriteLogs],
       // Pure event/alarm-driven: no idle tick unless the manifest opts in.
       tick: manifest.allow_tick,
       passiveMode: true,

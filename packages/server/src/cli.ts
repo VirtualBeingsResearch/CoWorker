@@ -27,6 +27,7 @@ import {
 import {
   AgentRuntime,
   AlarmStore,
+  type AlarmFileMigrationResult,
   Brain,
   BrowserSessionStore,
   BubbleHandoffMatcher,
@@ -70,6 +71,7 @@ import {
   loadExternalProviders,
   defaultModelForType,
   MarkdownAssetLoader,
+  migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
   migrateModelId,
   MockLLMProvider,
@@ -426,6 +428,26 @@ export function runConfigCheck(config: RuntimeConfig): {
   }
 }
 
+/**
+ * Migrates legacy v1 alarm files and quarantines corrupt ones during a real
+ * startup. Read-only preflight runs (`--check` and `--migrate-check`) must
+ * never mutate disk, so they skip the phase entirely.
+ */
+export function runStartupAlarmMigration(options: {
+  dataDir: string
+  memoryDbPath: string
+  args?: readonly string[]
+  now?: Date
+}): AlarmFileMigrationResult[] {
+  const args = options.args ?? process.argv.slice(2)
+  if (args.includes('--check') || args.includes('--migrate-check')) return []
+  return migrateAllAlarmsV1ToV2({
+    dataDir: options.dataDir,
+    memoryDbPath: options.memoryDbPath,
+    now: options.now,
+  })
+}
+
 export async function createRuntimeFromConfig(
   config: RuntimeConfig,
   cliOverrides: {
@@ -585,6 +607,31 @@ export async function createRuntimeFromConfig(
   // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
 
+  // Legacy alarm files are upgraded before any store opens them: the main
+  // line and every sprite (archived ones included). Files that cannot be read
+  // are moved aside, so an unreadable file never gets silently overwritten.
+  for (const result of runStartupAlarmMigration({
+    dataDir: config.dataDir,
+    memoryDbPath,
+  })) {
+    if (result.status === 'migrated') {
+      log.info(
+        tr('startup.alarms_migrated_v2', {
+          count: result.migratedCount,
+          path: result.filePath,
+        }),
+      )
+    } else if (result.status === 'quarantined') {
+      log.warn(
+        tr('startup.alarms_quarantined', {
+          path: result.filePath,
+          backup: result.backupPath,
+          error: result.error,
+        }),
+      )
+    }
+  }
+
   // A bootstrap startup intent marks the first start after first-run setup: the
   // reconnect proof is served once and the pre-setup short-term snapshot is
   // discarded so the new identity starts clean (Python `load_bootstrap_startup_intent`).
@@ -648,7 +695,11 @@ export async function createRuntimeFromConfig(
     enabled: config.memory.chromaAutofix,
   })
 
-  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
+  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'), {
+    workspaceRoot,
+    dataDir: config.dataDir,
+    logsDirs: [logsDir],
+  })
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
   const personaEnabled =
     typeof effMemory['persona_enabled'] === 'boolean'
@@ -992,6 +1043,11 @@ export async function createRuntimeFromConfig(
     usageStats,
     bubbles,
     interactionLog,
+    // File triggers stay inside the main workspace and observe its code jobs.
+    workspaceRoot,
+    codeRunner,
+    dataDir: config.dataDir,
+    logsDirs: [logsDir],
     startupEnvironment: envSnapshot.environmentFragment,
     startupEnvironmentDiff: envSnapshot.envDiff,
     startupLocaleDiff: envSnapshot.localeDiff,
@@ -1157,7 +1213,10 @@ export async function createRuntimeFromConfig(
       brain,
       snapshotDir: path.join(config.dataDir, 'memory', 'query-memory'),
     }),
-    ...createAlarmTools(alarms),
+    ...createAlarmTools(alarms, {
+      engine: runtime.triggerEngine ?? undefined,
+      workspaceRoot,
+    }),
     ...createTaskTools(tasks),
     ...(persons ? createPersonaTools(persons) : []),
     ...createSystemTools({
@@ -2005,6 +2064,8 @@ async function main(): Promise<void> {
     workspaceRoot,
     adminToken,
     corsOrigins: effectiveApi.corsOrigins,
+    // The webhook route uses the same guardrails as the runtime's trigger engine.
+    triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
     getTunnelUrl: () => tunnelManager.url,
     onWebSearchChange: updateWebSearchConfig,

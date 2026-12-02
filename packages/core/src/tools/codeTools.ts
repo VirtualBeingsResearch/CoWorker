@@ -6,8 +6,11 @@ import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import { getLogger } from '../logger.js'
 import { PAGE_CHAR_LIMIT, PAGE_CHAR_MAX, paginateText } from './paginate.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.tools.code')
 
 export type CodeJobStatus = 'running' | 'done' | 'killed' | 'timed_out'
 
@@ -19,6 +22,9 @@ export interface CodeJobSnapshot {
   stdout: string
   stderr: string
 }
+
+/** Called once when a background job reaches `done`, `killed`, or `timed_out`. */
+export type CodeJobFinishedListener = (snapshot: CodeJobSnapshot) => void
 
 type CodeLanguage = CodeJobSnapshot['language']
 
@@ -36,6 +42,8 @@ interface InternalJob {
   timer: NodeJS.Timeout | null
   startedAt: number
   endedAt: number | null
+  /** The terminal notification has been delivered to `onJobFinished` listeners. */
+  notifiedFinished: boolean
 }
 
 export interface CodeJobRunnerOptions {
@@ -58,7 +66,7 @@ const QUICK_WAIT_MS = 2_000
  * Makes Python write UTF-8 on its pipes. Left alone it uses the system
  * encoding there, which is not UTF-8 on a Chinese Windows.
  */
-const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
+export const UTF8_ENV = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
 
 // The PowerShell parts below follow the `powershell` tool of the pi coding
 // agent (MIT), https://github.com/earendil-works/pi.
@@ -77,7 +85,7 @@ const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'B
 const WINDOWS_POWERSHELL_EXIT_SUFFIX =
   '\n;\nif ($?) { exit 0 }\nif (($LASTEXITCODE -eq 0) -and ("$($Error[0].FullyQualifiedErrorId)" -like "NativeCommandError*")) { exit 0 }\nexit 1'
 
-function killProcessTree(pid: number | undefined): void {
+export function killProcessTree(pid: number | undefined): void {
   if (!pid) return
   if (process.platform === 'win32') {
     try {
@@ -160,9 +168,10 @@ function findPowerShell(): string {
 
 /**
  * Starts a shell command as `shell: true` would, with Python writing UTF-8.
- * On Windows the shell is PowerShell.
+ * On Windows the shell is PowerShell. Shared with `CommandProbeTriggerSource`
+ * so probes and `execute_code` agree on encoding and process behavior.
  */
-function spawnShell(command: string, options: SpawnOptions): ChildProcess {
+export function spawnShell(command: string, options: SpawnOptions): ChildProcess {
   const env = { ...process.env, ...UTF8_ENV }
   if (process.platform !== 'win32') {
     return spawn(command, { ...options, shell: true, env })
@@ -181,6 +190,7 @@ function spawnShell(command: string, options: SpawnOptions): ChildProcess {
 
 export class CodeJobRunner {
   private readonly jobs = new Map<string, InternalJob>()
+  private readonly finishedListeners = new Set<CodeJobFinishedListener>()
   private sweepTimer: NodeJS.Timeout | null = null
   private _hardTimeoutMs: number
   private readonly jobTtlMs: number
@@ -265,12 +275,14 @@ export class CodeJobRunner {
       timer: null,
       startedAt: Date.now(),
       endedAt: null,
+      notifiedFinished: false,
     }
 
     const finish = (): void => {
       if (job.timer) clearTimeout(job.timer)
       job.timer = null
       job.endedAt = Date.now()
+      this.notifyJobFinished(job)
       resolveDone()
       this.ensureSweep()
     }
@@ -301,6 +313,7 @@ export class CodeJobRunner {
     job.timer = setTimeout(() => {
       if (job.status === 'running') {
         job.status = 'timed_out'
+        this.notifyJobFinished(job)
         killProcessTree(proc.pid)
       }
     }, timeoutMs)
@@ -374,6 +387,10 @@ export class CodeJobRunner {
   snapshot(id: string): CodeJobSnapshot | null {
     const job = this.jobs.get(id)
     if (!job) return null
+    return this.snapshotOf(job)
+  }
+
+  private snapshotOf(job: InternalJob): CodeJobSnapshot {
     return {
       job_id: job.id,
       language: job.language,
@@ -381,6 +398,30 @@ export class CodeJobRunner {
       exit_code: job.exitCode,
       stdout: job.stdout,
       stderr: job.stderr,
+    }
+  }
+
+  /**
+   * Follows jobs reaching `done`, `killed`, or `timed_out`. The listener is
+   * called exactly once per job and a listener fault never affects the job.
+   */
+  onJobFinished(listener: CodeJobFinishedListener): () => void {
+    this.finishedListeners.add(listener)
+    return () => {
+      this.finishedListeners.delete(listener)
+    }
+  }
+
+  private notifyJobFinished(job: InternalJob): void {
+    if (job.notifiedFinished || job.status === 'running') return
+    job.notifiedFinished = true
+    const snapshot = this.snapshotOf(job)
+    for (const listener of [...this.finishedListeners]) {
+      try {
+        listener(snapshot)
+      } catch (err) {
+        log.warn(`Code job finished listener failed for ${job.id}:`, err)
+      }
     }
   }
 
@@ -424,6 +465,7 @@ export class CodeJobRunner {
     if (!job) return false
     if (job.status === 'running') {
       job.status = 'killed'
+      this.notifyJobFinished(job)
       if (job.timer) clearTimeout(job.timer)
       job.timer = null
       killProcessTree(job.proc.pid)

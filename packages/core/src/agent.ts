@@ -21,6 +21,19 @@ import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
+import { TriggerEngine } from './triggers/engine.js'
+import { CommandProbeTriggerSource } from './triggers/commandProbeSource.js'
+import { HttpPollTriggerSource } from './triggers/httpPollSource.js'
+import { WebhookTriggerSource } from './triggers/webhookSource.js'
+import { TimeTriggerSource } from './triggers/timeSource.js'
+import { CronTriggerSource } from './triggers/cronSource.js'
+import { MessageTriggerSource } from './triggers/messageSource.js'
+import { NoReplyTriggerSource } from './triggers/noReplySource.js'
+import { IdleTriggerSource } from './triggers/idleSource.js'
+import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
+import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
+import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
+import type { CodeJobRunner } from './tools/codeTools.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const log = getLogger('core.agent')
@@ -191,6 +204,18 @@ export interface AgentRuntimeOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
+  /** Root of the workspace `file` triggers may watch; defaults to the process cwd. */
+  workspaceRoot?: string
+  /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
+  codeRunner?: CodeJobRunner | null
+  /** Paths this runtime's file watcher must not observe (sprite state and peers). */
+  blockedPaths?: readonly string[]
+  /** Runtime data directory, used to recognize self-triggering files. */
+  dataDir?: string
+  /** Runtime log directories, which must never be watched. */
+  logsDirs?: readonly string[]
+  /** Overrides for `TRIGGER__*` guardrails (tests and embedded runtimes). */
+  triggerConfig?: Partial<TriggerRuntimeConfig>
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
@@ -220,6 +245,22 @@ export class AgentRuntime {
   readonly identity: { name: string }
   readonly state: AgentState
   readonly alarms: AlarmStore | null
+  /** Unified trigger engine around `alarms`; null when the runtime has no alarm store. */
+  readonly triggerEngine: TriggerEngine | null
+  /** Observes startup, tasks, bubble terminals, and code jobs. */
+  readonly lifecycleSource: LifecycleTriggerSource | null
+  /** Watches workspace files inside `workspaceRoot`. */
+  readonly fileWatchSource: FileWatchTriggerSource | null
+  /** Receives authenticated external webhook callbacks. */
+  readonly webhookTriggerSource: WebhookTriggerSource | null
+  /** Polls HTTP endpoints on their interval schedule. */
+  readonly httpPollSource: HttpPollTriggerSource | null
+  /** Runs command probes on their interval schedule. */
+  readonly commandProbeSource: CommandProbeTriggerSource | null
+  /** Root passed to file triggers and to tools that need a workspace. */
+  readonly workspaceRoot: string
+  /** Code job runner of this runtime, when one was supplied. */
+  readonly codeRunner: CodeJobRunner | null
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
@@ -251,7 +292,6 @@ export class AgentRuntime {
   private loopPromise: Promise<void> | null = null
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
-  private alarmTimer: NodeJS.Timeout | null = null
   private taskWatcherTimer: NodeJS.Timeout | null = null
   private readonly taskReminderIntervalCycles: number
   private readonly taskReminderSeconds: number
@@ -310,9 +350,80 @@ export class AgentRuntime {
         : undefined,
     )
     this.identity = { name: options.identityName ?? '' }
+    this.workspaceRoot = path.resolve(options.workspaceRoot?.trim() || process.cwd())
+    this.codeRunner = options.codeRunner ?? null
     this.alarms = options.alarms ?? null
+    this.triggerEngine = this.alarms
+      ? new TriggerEngine({
+          store: this.alarms,
+          onDeliver: (payload) => this.deliverTriggerPayload(payload),
+          ...(options.triggerConfig ? { config: options.triggerConfig } : {}),
+        })
+      : null
+    this.lifecycleSource = null
+    this.fileWatchSource = null
+    this.webhookTriggerSource = null
+    this.httpPollSource = null
+    this.commandProbeSource = null
+    if (this.triggerEngine && this.alarms) {
+      this.triggerEngine.registerSource(new TimeTriggerSource(this.alarms, this.triggerEngine))
+      this.triggerEngine.registerSource(new CronTriggerSource(this.alarms, this.triggerEngine))
+      this.triggerEngine.registerSource(
+        new MessageTriggerSource(this.inboxWatcher, this.alarms, this.triggerEngine),
+      )
+      this.triggerEngine.registerSource(
+        new NoReplyTriggerSource(this.inboxWatcher, this.alarms, this.triggerEngine),
+      )
+      this.triggerEngine.registerSource(
+        new IdleTriggerSource(this.inboxWatcher, this.triggerEngine),
+      )
+      this.lifecycleSource = new LifecycleTriggerSource(
+        {
+          tasks: options.tasks,
+          bubbles: options.bubbles?.store,
+          codeJobs: options.codeRunner ?? undefined,
+        },
+        this.triggerEngine,
+      )
+      this.triggerEngine.registerSource(this.lifecycleSource)
+      this.fileWatchSource = new FileWatchTriggerSource({
+        workspaceRoot: this.workspaceRoot,
+        sink: this.triggerEngine,
+        blockedPaths: options.blockedPaths,
+        dataDir: options.dataDir,
+        logsDirs: options.logsDirs,
+      })
+      this.triggerEngine.registerSource(this.fileWatchSource)
+
+      const triggerConfig = this.triggerEngine.config
+      if (triggerConfig.enableWebhook) {
+        this.webhookTriggerSource = new WebhookTriggerSource({
+          sink: this.triggerEngine,
+          store: this.alarms,
+          config: triggerConfig,
+        })
+        this.triggerEngine.registerSource(this.webhookTriggerSource)
+      }
+      if (triggerConfig.enableHttpPoll) {
+        this.httpPollSource = new HttpPollTriggerSource({
+          store: this.alarms,
+          sink: this.triggerEngine,
+          config: triggerConfig,
+        })
+        this.triggerEngine.registerSource(this.httpPollSource)
+      }
+      if (triggerConfig.enableCommandProbe) {
+        this.commandProbeSource = new CommandProbeTriggerSource({
+          store: this.alarms,
+          sink: this.triggerEngine,
+          config: triggerConfig,
+          workspaceRoot: this.workspaceRoot,
+        })
+        this.triggerEngine.registerSource(this.commandProbeSource)
+      }
+    }
     this.interactionLog = options.interactionLog ?? null
-    const alarmCount = this.alarms ? this.alarms.list(false).length : 0
+    const alarmCount = this.liveTriggerCount()
     this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({
       alarmCount,
       environment: options.startupEnvironment ?? '',
@@ -570,8 +681,7 @@ export class AgentRuntime {
     // the restart; a restart without a snapshot is a fresh start.
     if (this.snapshotRestored) {
       content = tr('startup.system_restarted', { time })
-      const restoredAlarms =
-        options.restoredAlarms ?? (this.alarms ? this.alarms.list(false).length : 0)
+      const restoredAlarms = options.restoredAlarms ?? this.liveTriggerCount()
       if (restoredAlarms > 0) {
         content += tr('startup.alarms_restored', { count: restoredAlarms })
       }
@@ -647,7 +757,7 @@ export class AgentRuntime {
       setup_mode: this.state.setup_mode,
       agent_loop_started: !this.state.setup_mode,
       messages_restored: this.shortTerm.all().length,
-      alarms_restored: this.alarms ? this.alarms.list(false).length : 0,
+      alarms_restored: this.liveTriggerCount(),
     })
   }
 
@@ -837,12 +947,16 @@ export class AgentRuntime {
       this.taskWatcherTimer.unref?.()
     }
 
-    if (this.alarms) {
-      this.alarmTimer = setInterval(() => {
-        this.checkDueAlarms()
-      }, 1000)
-      this.alarmTimer.unref?.()
+    if (this.triggerEngine) {
+      this.triggerEngine.start()
     }
+    // Startup recovery (interrupted bubbles, restored state) has already run
+    // by the time the loop starts; lifecycle `startup` triggers observe it once.
+    this.lifecycleSource?.notifyStartup({
+      startup_reason: this.startupReason,
+      restored_messages: this.shortTerm.all().length,
+      live_triggers: this.liveTriggerCount(),
+    })
 
     this.loopPromise = (async () => {
       if (this.state.passive_mode && !this.recoveredFromRestartTool && !ac.signal.aborted) {
@@ -887,10 +1001,7 @@ export class AgentRuntime {
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
     this.stopTaskWatcher()
-    if (this.alarmTimer) {
-      clearInterval(this.alarmTimer)
-      this.alarmTimer = null
-    }
+    this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentLoop stopping'))
       this.loopAbort = null
@@ -911,30 +1022,32 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * Runs one deterministic trigger evaluation pass. Kept as the direct entry
+   * point for tests that used to claim due alarms here.
+   */
   checkDueAlarms(now = new Date()): number {
+    return this.triggerEngine ? this.triggerEngine.evaluateTick(now) : 0
+  }
+
+  /** Number of loaded triggers that are still alive (active or paused). */
+  private liveTriggerCount(): number {
     if (!this.alarms) return 0
-    const due = this.alarms.claimDue(now)
-    for (const alarm of due) {
-      const late = alarm.restored_late_seconds
-      const message =
-        late === undefined
-          ? alarm.message
-          : tr('tool_result.alarm.display', {
-              message: alarm.message,
-              note: tr('tool_result.alarm.overdue', { seconds: late }),
-            })
-      const content = tr('tool_result.alarm.reminder', {
-        id: alarm.id,
-        message,
-      })
-      this.inboxWatcher.push({
-        participant_id: 'alarm',
-        content,
-        conversation_id: null,
-        source: 'alarm',
-      })
-    }
-    return due.length
+    return this.alarms
+      .listRecords({ status: 'all' })
+      .filter((record) => record.state.status === 'active' || record.state.status === 'paused')
+      .length
+  }
+
+  /** Turns a gated trigger delivery into an inbox event that wakes the loop. */
+  private deliverTriggerPayload(payload: TriggerDeliveryPayload): void {
+    const content = this.triggerEngine?.formatTriggerDelivery(payload) ?? payload.record.message
+    this.inboxWatcher.push({
+      participant_id: 'alarm',
+      content,
+      conversation_id: null,
+      source: 'alarm',
+    })
   }
 
   /**
@@ -2020,10 +2133,7 @@ export class AgentRuntime {
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.stopTaskWatcher()
-    if (this.alarmTimer) {
-      clearInterval(this.alarmTimer)
-      this.alarmTimer = null
-    }
+    this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
       this.loopAbort = null
