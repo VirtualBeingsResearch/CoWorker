@@ -109,7 +109,7 @@ export function createPinnedContextTool(shortTerm: ShortTermMemory): Tool {
         const lines = [tr('tool_result.pin.list_title', { count: items.length })]
         let totalTokens = 0
         for (const item of items) {
-          const tokens = Math.max(1, Math.ceil(item.content.length / 4))
+          const tokens = estimateTextTokens(item.content)
           totalTokens += tokens
           const source = item.file_path
             ? tr('tool_result.pin.source', { path: item.file_path })

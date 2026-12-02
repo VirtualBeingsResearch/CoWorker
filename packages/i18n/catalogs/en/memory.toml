@@ -137,7 +137,7 @@ instruction = "Act only on records that are genuinely duplicated or conflicting:
 notice = '''[context budget] Your own written context is about {{authored}} tokens, {{percent}}% of the {{window}}-token window (limit {{threshold}}%).
 Breakdown: model pins {{model_pins}}; thinking.md {{thinking}} (they share one budget: more pins leave less room for thinking).
 What you can do: trim pins; merge and trim thinking.md (changes apply after the next prompt refresh).
-All numbers are Coworker internal estimates; to estimate a value after your edits, use coworker.core.token_utils.estimate_text_tokens (src/coworker/core/token_utils.py).'''
+All numbers are Coworker internal estimates; to estimate a value after your edits, use estimateTextTokens from @coworker/core (packages/core/src/tokenUtils.ts).'''
 
 [persona]
 card_header = "[Persona: {{name}} ({{person_id}})]"
