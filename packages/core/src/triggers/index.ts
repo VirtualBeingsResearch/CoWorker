@@ -1,6 +1,7 @@
 export * from './types.js'
 export * from './policy.js'
 export * from './store.js'
+export * from './migration.js'
 export * from './engine.js'
 export * from './timeSource.js'
 export * from './cronSource.js'

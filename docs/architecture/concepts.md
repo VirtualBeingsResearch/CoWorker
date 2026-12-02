@@ -103,7 +103,9 @@ prompt 不复制、不 monkey-patch。
 
 主线记录持久化在 `data/memory/alarms.json`，精灵记录在 `data/sprites/<id>/alarms.json`。文件
 格式为 v2 `{ "schema_version": 2, "triggers": [...] }`；启动时会无损水合旧版顶层数组，并把每条
-旧记录视为 `trigger.kind = "time"`。旧字段 `trigger_at`、`fire_at`、`repeat_seconds` 与 `fired`
+旧记录视为 `trigger.kind = "time"`。每次实际启动时，主线和所有精灵（包括已归档精灵）的文件都会在
+任何存储打开前自动迁移为 v2；无法解析的文件会隔离为 `alarms.json.corrupt.<timestamp>` 而不是被
+覆盖，原始数据不会静默丢失。旧字段 `trigger_at`、`fire_at`、`repeat_seconds` 与 `fired`
 仍作为只读投影保留，因此旧客户端和旧测试不需要同时升级。重启时，过期的时间触发器会补发并标注
 迟到时长；Cron 跳过停机期间错过的 tick；`no_reply` 继续等到截止时间；消息、空闲、文件与
 Webhook 监听自动重挂；探针恢复持久化的基线，避免重启造成误报。
@@ -259,7 +261,7 @@ Agent 可通过 `restart_self` 工具主动触发安全重启（例如在更新�
 
 环境变化里区分“当前运行代码版本”（构建印章记录的提交）和“工作区代码版本”（`git HEAD`），只有前者变化才表示新代码已生效；两者不一致时，系统提示词的环境段会给出构建状态说明。
 
-触发器状态按所属运行时持久化到 `data/memory/alarms.json` 与 `data/sprites/<id>/alarms.json`（v2 格式，启动时兼容旧版顶层数组），重启后自动恢复调度。过期的时间触发器会立即补发，消息中标注迟到时长；循环时间触发器仅补发一次，之后按原间隔继续。Cron 跳过停机期间错过的历史 tick；`no_reply` 在截止时间前未收到回复时补发；消息、空闲、文件与 Webhook 监听自动重新挂载；探针恢复上一次持久化基线，只有真实状态翻转才再次触发。
+触发器状态按所属运行时持久化到 `data/memory/alarms.json` 与 `data/sprites/<id>/alarms.json`（v2 格式，旧版顶层数组会在启动时自动迁移），重启后自动恢复调度。过期的时间触发器会立即补发，消息中标注迟到时长；循环时间触发器仅补发一次，之后按原间隔继续。Cron 跳过停机期间错过的历史 tick；`no_reply` 在截止时间前未收到回复时补发；消息、空闲、文件与 Webhook 监听自动重新挂载；探针恢复上一次持久化基线，只有真实状态翻转才再次触发。
 
 如需全新启动，删除快照文件即可：
 

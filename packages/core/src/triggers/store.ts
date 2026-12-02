@@ -99,11 +99,11 @@ function initialNextFireAt(spec: TriggerSpec, validatedNextFireAt: string | null
   return null
 }
 
-function isLiveStatus(status: TriggerStatus): boolean {
+export function isLiveStatus(status: TriggerStatus): boolean {
   return status === 'active' || status === 'paused' || status === 'error'
 }
 
-function nextFireKey(record: TriggerRecord): string {
+export function nextFireKey(record: TriggerRecord): string {
   if (record.state.next_fire_at) return record.state.next_fire_at
   return record.trigger.kind === 'time' ? record.trigger.at : ''
 }
@@ -122,7 +122,7 @@ function legacyProjection(record: TriggerRecord): AlarmRecord {
 }
 
 /** Reads one record of the v1 Python-compatible bare array. */
-function parseLegacyAlarm(raw: unknown): TriggerRecord | null {
+export function parseLegacyAlarm(raw: unknown): TriggerRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   const id = String(rec['alarm_id'] ?? rec['id'] ?? '').trim()
@@ -168,7 +168,7 @@ function parseLegacyAlarm(raw: unknown): TriggerRecord | null {
   }
 }
 
-function isV2File(value: unknown): value is { schema_version: 2; triggers: unknown[] } {
+export function isV2File(value: unknown): value is { schema_version: 2; triggers: unknown[] } {
   return (
     typeof value === 'object' &&
     value !== null &&

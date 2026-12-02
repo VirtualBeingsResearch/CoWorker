@@ -113,7 +113,10 @@ such as `alarms.json` and runtime logs.
 Main-line records persist in `data/memory/alarms.json`, and sprite records persist in
 `data/sprites/<id>/alarms.json`. The file format is v2
 `{ "schema_version": 2, "triggers": [...] }`; startup losslessly hydrates an older top-level array and
-treats each old record as `trigger.kind = "time"`. The legacy `trigger_at`, `fire_at`,
+treats each old record as `trigger.kind = "time"`. At every real startup the main file and every sprite
+file (archived sprites included) is migrated to v2 before any store opens it; a file that cannot be
+parsed is quarantined to `alarms.json.corrupt.<timestamp>` instead of being overwritten, so the original
+bytes are never lost. The legacy `trigger_at`, `fire_at`,
 `repeat_seconds`, and `fired` fields remain as read-only projections, so older clients and tests do
 not have to upgrade at the same time. After a restart, overdue time triggers fire immediately with
 their lateness recorded; cron skips the ticks missed while stopped; `no_reply` keeps waiting until its
@@ -292,7 +295,7 @@ The agent can trigger a safe restart through `restart_self`, for example after u
 The environment change names the running code version (the commit recorded in the build stamp) and the workspace code version (`git HEAD`) separately: new code is in effect only when the running code version changed, and the environment section of the system prompt carries a build status line whenever the two differ.
 
 Trigger state persists per runtime in `data/memory/alarms.json` and
-`data/sprites/<id>/alarms.json` (v2 format; an older top-level array is accepted at startup), and
+`data/sprites/<id>/alarms.json` (v2 format; an older top-level array is migrated at startup), and
 scheduling resumes after a restart. An overdue time trigger fires immediately with its lateness in the
 message; a repeating time trigger catches up only once and then continues on its original interval.
 Cron skips the historical ticks missed while the process was stopped; `no_reply` fires when its

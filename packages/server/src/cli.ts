@@ -27,6 +27,7 @@ import {
 import {
   AgentRuntime,
   AlarmStore,
+  type AlarmFileMigrationResult,
   Brain,
   BrowserSessionStore,
   BubbleHandoffMatcher,
@@ -70,6 +71,7 @@ import {
   loadExternalProviders,
   defaultModelForType,
   MarkdownAssetLoader,
+  migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
   migrateModelId,
   MockLLMProvider,
@@ -426,6 +428,26 @@ export function runConfigCheck(config: RuntimeConfig): {
   }
 }
 
+/**
+ * Migrates legacy v1 alarm files and quarantines corrupt ones during a real
+ * startup. Read-only preflight runs (`--check` and `--migrate-check`) must
+ * never mutate disk, so they skip the phase entirely.
+ */
+export function runStartupAlarmMigration(options: {
+  dataDir: string
+  memoryDbPath: string
+  args?: readonly string[]
+  now?: Date
+}): AlarmFileMigrationResult[] {
+  const args = options.args ?? process.argv.slice(2)
+  if (args.includes('--check') || args.includes('--migrate-check')) return []
+  return migrateAllAlarmsV1ToV2({
+    dataDir: options.dataDir,
+    memoryDbPath: options.memoryDbPath,
+    now: options.now,
+  })
+}
+
 export async function createRuntimeFromConfig(
   config: RuntimeConfig,
   cliOverrides: {
@@ -584,6 +606,31 @@ export async function createRuntimeFromConfig(
 
   // Short-term state, alarms, and subconscious state live beside long-term memory.
   const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
+
+  // Legacy alarm files are upgraded before any store opens them: the main
+  // line and every sprite (archived ones included). Files that cannot be read
+  // are moved aside, so an unreadable file never gets silently overwritten.
+  for (const result of runStartupAlarmMigration({
+    dataDir: config.dataDir,
+    memoryDbPath,
+  })) {
+    if (result.status === 'migrated') {
+      log.info(
+        tr('startup.alarms_migrated_v2', {
+          count: result.migratedCount,
+          path: result.filePath,
+        }),
+      )
+    } else if (result.status === 'quarantined') {
+      log.warn(
+        tr('startup.alarms_quarantined', {
+          path: result.filePath,
+          backup: result.backupPath,
+          error: result.error,
+        }),
+      )
+    }
+  }
 
   // A bootstrap startup intent marks the first start after first-run setup: the
   // reconnect proof is served once and the pre-setup short-term snapshot is

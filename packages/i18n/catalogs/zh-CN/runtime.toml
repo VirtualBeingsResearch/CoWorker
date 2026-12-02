@@ -705,6 +705,8 @@ system_started = "系统启动。当前时间：{{time}}。{{environment}}。"
 env_runtime_version = "运行时版本"
 env_runtime_executable = "运行时可执行文件"
 model_migrated = "已迁移旧模型引用 {{provider}}/{{old}} -> {{new}}（{{scope}}）。"
+alarms_migrated_v2 = "已将 {{path}} 的 {{count}} 个旧版闹钟迁移为 v2 格式。"
+alarms_quarantined = "无法读取闹钟文件 {{path}}，已隔离到 {{backup}}：{{error}}"
 
 [system]
 memory_backend_missing_deps = "无法启动：配置的长期记忆后端 \"{{backend}}\" 缺少必要依赖（{{missing}}）。请执行 `uv sync --extra mem0` 安装。"
