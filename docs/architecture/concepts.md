@@ -17,7 +17,7 @@
 - **技能系统**：从 `.coworker/skills` 加载 `SKILL.md` 风格的自然语言操作指南。
 - **记忆宫殿（Memory Block Tree）**：从 `.coworker/palaces` 加载 `PALACE.md` 领域包。每个宫殿是一个领域的「组合层」——一张薄薄的领域速记卡，加上指向 skill（程序）和长期记忆（事实）的指针。系统提示中只常驻薄注册表（名字 + 何时挂载），完整宫殿在执行任务的「泡泡」里按需注入：关键 skill 强加载、相关 skill 列名待按需加载、按 `memory_tags` 召回相关长期记忆。泡泡成功收尾时，其结论会按宫殿标签自动写回长期记忆，使宫殿随任务执行持续「生长」。
 - **身份系统**：从 `data/identity` 加载名字和人格；首次启动时可以处于未命名的新生状态。
-- **精灵（Sprite）持久化搭档**：主线或人类照看者可通过 `sprite(action='promote')` 把泡泡升格为精灵，或通过 `sprite(action='create')` 直接创建。每个精灵拥有独立目录、身份、模型、短期与长期记忆域、任务板、闹钟、日志和泡泡，默认事件驱动休眠，空闲时不产生模型调用；管理端提供列表、直聊、归档/唤醒、外部通信授权、记忆/任务/泡泡/日志查看与泡泡升格入口。
+- **精灵（Sprite）持久化搭档**：主线或人类照看者可通过 `sprite(action='promote')` 把泡泡升格为精灵，或通过 `sprite(action='create')` 直接创建。每个精灵拥有独立目录、身份、模型、短期与长期记忆域、任务板、统一触发器、日志和泡泡，默认事件驱动休眠，空闲时不产生模型调用；管理端提供列表、直聊、归档/唤醒、外部通信授权、记忆/任务/触发器/日志查看与泡泡升格入口。
 
 ## 运行时 i18n 与 Prompt 国际化
 
@@ -42,7 +42,7 @@ Coworker 使用实例级 locale 渲染模型可见的自有框架文案。首发
 
 姓名、稳定 ID、标签、调度参数和其他运行配置始终来自原文件。companion 缺失时静默回退；
 格式或占位符不匹配时记录加载警告并回退，原资产仍然可用。系统不会迁移或翻译已有快照、
-记忆、任务、闹钟、日志或用户资产。重启检测到 locale 变化时会注入一条语言切换系统通知；
+记忆、任务、触发器、日志或用户资产。重启检测到 locale 变化时会注入一条语言切换系统通知；
 新的 Coworker 自有 API 错误、响应说明，以及纳入 catalog 的运维警告与通知使用新 locale。mem0 只接收本地化的
 Coworker 包装和要求保留源语言的 custom instructions；mem0、模型 Provider 等第三方库内部
 prompt 不复制、不 monkey-patch。
@@ -57,7 +57,7 @@ prompt 不复制、不 monkey-patch。
 - 代码工具：`execute_code`、`get_code_result`、`kill_code_job`（`execute_code` 默认最多等 2 秒；`block=true` 仅泡泡上下文生效，主线传入会被忽略。`get_code_result` 只返回当前状态，不负责等待；需要等待时先调用 `sleep` 再重试。Windows 上 shell 任务在 PowerShell 中执行，装有 PowerShell 7 时优先使用，否则使用 Windows PowerShell 5.1（不支持 `&&` 和 `||`）；PowerShell 以 UTF-8 输出，需要 `cmd` 语法时可以用 `cmd /c`。Python 任务以 UTF-8 模式启动，中文输出不会乱码；按系统代码页（如 GBK）保存的批处理文件会因此被读错，需要转存为 UTF-8）
 - 记忆工具：`query_memory`（综合搜索：query 检索长期记忆；start/end 回忆或过滤时间窗；query 可与 start/end 同用；`file` 后端无搜索接口时返回可读目录与 Markdown 格式说明）、`manage_memory`、`clear_short_term_memory`（手动全量压缩 primary，不删除记忆）、`manage_pinned_context`
 - 系统工具：`sleep`、`breathe`、`switch_model`、`get_context`、`restart_self`
-- 闹钟工具：`set_alarm`、`list_alarms`、`cancel_alarm`
+- 触发器工具：`set_alarm`、`list_alarms`、`cancel_alarm`（统一触发器；`list_alarms` 可按 `status` 与 `kind` 过滤，`cancel_alarm` 的 `action` 支持 `cancel`、`pause` 与 `resume`）
 - 通信工具：`communicate`、`list_connections`
 - 人物工具（可选子机制，`MEMORY__PERSONA_ENABLED=false` 关闭）：`persona`（`bind` 把通信地址绑定到已知或新建人物并记地址备注、`note` 记录人物级个性化备注、`card` 读渲染的画像框架、`merge` 合并重复人物）
 - 技能与任务：`get_skill`、`task_create`、`task_get`、`task_list`、`task_update`
@@ -72,6 +72,47 @@ prompt 不复制、不 monkey-patch。
 
 - `view_image`：主动加载本地路径或 URL 图片直接查看，支持 `full_resolution` 参数
 - `browser_view`：对浏览器当前页面截图并直接查看，支持 `full_resolution` 参数
+
+## 统一触发器（Unified Triggers）
+
+原来的“闹钟”已经升级为统一触发器系统。主线与每个精灵各自拥有独立的 `TriggerStore` 与
+`TriggerEngine`；一条记录由固化的触发条件（`trigger`）、治理策略（`policy`）和运行态
+（`state`）组成，通过同一套策略门控与唤醒链路投递到对应运行时的 inbox。
+
+| `trigger.kind` | 触发条件 |
+|---|---|
+| `time` | 绝对时间；可选 `repeat_seconds` 固定间隔 |
+| `cron` | Cron 表达式 + 可选 IANA 时区 |
+| `message` | 入站消息的参与者、会话、来源或文本/正则匹配 |
+| `no_reply` | 截止时间前未收到指定参与者回复；期间收到回复自动撤防 |
+| `idle` | 全局或指定参与者的静默时长 |
+| `lifecycle` | `startup`、任务状态、泡泡终态或代码作业完成 |
+| `file` | 工作区路径的创建、修改、删除；可选内容匹配 |
+| `webhook` | 带一次性 Token 的外部 HTTP 回调 |
+| `http_poll` | 定时 HTTP 探测，支持 `GET`/`HEAD`/`POST`、请求头、响应提取与 `diff`/`match` 判定 |
+| `command_probe` | 受控子进程命令探针，按退出码或标准输出判定 |
+
+所有来源共用同一组策略字段：`max_fires`、`expires_at` 与 `on_expire`、`cooldown_seconds`、
+`debounce_ms`，以及可选的 `active_window`（`start`/`end`/`timezone`/`days`/`outside_policy`）。
+高权限来源默认开启，可用 `TRIGGER__ENABLE_WEBHOOK`、`TRIGGER__ENABLE_HTTP_POLL` 与
+`TRIGGER__ENABLE_COMMAND_PROBE` 关闭；`TRIGGER__*` 还限制单运行时活跃触发器数量、最小轮询
+间隔、探针超时与连续失败熔断、上下文截断长度和请求体上限。Webhook Token 只在创建时返回一次，
+磁盘仅保存 `sha256` 摘要；`http_poll` 的 `${ENV_VAR}` 请求头在读取和日志中保持占位符原样，
+静态敏感值显示为 `***`；`file` 触发器只能观察所属工作区，并拒绝 `alarms.json`、运行日志等
+自身高频写入路径。
+
+主线记录持久化在 `data/memory/alarms.json`，精灵记录在 `data/sprites/<id>/alarms.json`。文件
+格式为 v2 `{ "schema_version": 2, "triggers": [...] }`；启动时会无损水合旧版顶层数组，并把每条
+旧记录视为 `trigger.kind = "time"`。旧字段 `trigger_at`、`fire_at`、`repeat_seconds` 与 `fired`
+仍作为只读投影保留，因此旧客户端和旧测试不需要同时升级。重启时，过期的时间触发器会补发并标注
+迟到时长；Cron 跳过停机期间错过的 tick；`no_reply` 继续等到截止时间；消息、空闲、文件与
+Webhook 监听自动重挂；探针恢复持久化的基线，避免重启造成误报。
+
+模型仍使用既有的三个工具名：`set_alarm` 接受旧的 `trigger_at`/`repeat_seconds` 快捷参数，也
+接受 `trigger`、`policy` 与 `tags`；`list_alarms` 支持 `status`（`active`/`paused`/`all`）与
+`kind` 过滤；`cancel_alarm` 新增 `action: "cancel" | "pause" | "resume"`，默认仍为取消。管理端
+`/api/admin/alarms` 提供同样的列表、创建、暂停/恢复、手动测试与删除能力，并支持 `?sprite=<id>`
+切换主线或精灵。
 
 ## 目录结构
 
@@ -98,7 +139,7 @@ coworker/
     ├── memory/                # long_term Markdown / entities 实体卡片 / ChromaDB 持久化 + short_term_snapshot.json + persons.json
     ├── identity/              # name.txt、personality.md 等
     ├── logs/                  # 日志和 interactions*.jsonl 分片
-    ├── sprites/               # 精灵独立目录：manifest、身份、记忆、任务、闹钟、直聊与泡泡日志
+    ├── sprites/               # 精灵独立目录：manifest、身份、记忆、任务、触发器、直聊与泡泡日志
     └── tasks.json               # 任务工具使用的文件
 ```
 
@@ -128,12 +169,12 @@ data/sprites/<sprite_id>/
 ├── thinking.md                # 精灵自己维护的思维框架
 ├── short_term_snapshot.json   # 独立短期记忆、固定项与记忆树
 ├── tasks.json                 # 独立任务板
-├── alarms.json                # 独立闹钟
+├── alarms.json                # 独立统一触发器（v2，兼容旧数组）
 ├── web_chat_participants.json # 记住的前台直聊参与者，重启后仍可回复
 └── logs/                      # 交互日志与精灵派生的泡泡
 ```
 
-短期记忆、记忆树、任务、闹钟、日志与 `thinking.md` 完全独立，重启后从各自目录恢复，不与
+短期记忆、记忆树、任务、触发器、日志与 `thinking.md` 完全独立，重启后从各自目录恢复，不与
 主线互相覆盖。长期记忆共享底层 `MemoryEngine`，但每条记忆带 `owner` 命名空间：主线为
 `main`，精灵为 `sprite:<sprite_id>`，跨搭档事实可写入 `shared`。精灵自动回忆默认读取自己
 的域，以及认领宫殿对应的共享标签；主线仍可按需检索精灵的记忆域，以保持透明协同。`file`
@@ -145,7 +186,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 精灵默认不接收主线的 `<tick>`，也不启用周期性的 `explore`、`meta` 等自由发散潜意识模式。
 它只在以下事件发生时被唤醒：收到主线、同伴精灵、已授权外部对象或人类照看者的消息，或者
-自己的闹钟到期。事务处理完毕后精灵调用 `sleep` 回到休眠，空闲期间不产生模型调用。默认保留
+自己的触发器命中。事务处理完毕后精灵调用 `sleep` 回到休眠，空闲期间不产生模型调用。默认保留
 的潜意识能力只有压缩前的 `summarize`，用于在短期记忆压缩前沉淀经验；需要周期反思的单个
 精灵可以在管理端显式开启 `enable_periodic_subconscious`。
 
@@ -167,7 +208,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 `/api/admin/sprites` 提供精灵列表、创建、详情、归档/唤醒、外部通信授权与近期日志查询；`POST /api/admin/bubbles/:bubble_id/promote` 提供管理端升格入口。所有接口沿用
 管理员令牌，非法格式返回 `400`，未知精灵或泡泡返回 `404`，归档态发消息、重复归档等状态冲突
 返回 `409`。Web 管理端的「精灵」页面沿用通信录的“目录 + 详情”工作台：左栏是搜索、精灵列表和新建入口，
-右侧在概览（授权与接手的会话）、记忆、任务与闹钟、泡泡和日志之间切换，身份与提示词在「身份档案」
+右侧在概览（授权与接手的会话）、记忆、任务与触发器、泡泡和日志之间切换，身份与提示词在「身份档案」
 页按对象切换编辑；Bubbles 面板也为可升格的普通泡泡提供升格表单。
 
 ## 记忆系统
@@ -212,19 +253,19 @@ rm -rf data/memory/
 
 ### 重启状态继承
 
-短期记忆每个 cycle 结束后自动快照到 `data/memory/short_term_snapshot.json`，关闭时再做一次补充保存。下次启动时若快照存在，会自动恢复对话历史，并清理末尾未完成的工具调用残缺链。同时向 Agent 注入一条系统重启通知，告知当前时间及恢复的闹钟数量。
+短期记忆每个 cycle 结束后自动快照到 `data/memory/short_term_snapshot.json`，关闭时再做一次补充保存。下次启动时若快照存在，会自动恢复对话历史，并清理末尾未完成的工具调用残缺链。同时向 Agent 注入一条系统重启通知，告知当前时间及恢复的触发器数量。
 
-Agent 可通过 `restart_self` 工具主动触发安全重启（例如在更新自身代码后）。重启流程：先用 `--check` 模式校验代码环境，通过后保存快照并原地重启进程，新进程启动后短期记忆完整恢复，`restart_self` 的工具调用结果会被替换为真实的重启成功消息（含恢复消息数和闹钟数）。
+Agent 可通过 `restart_self` 工具主动触发安全重启（例如在更新自身代码后）。重启流程：先用 `--check` 模式校验代码环境，通过后保存快照并原地重启进程，新进程启动后短期记忆完整恢复，`restart_self` 的工具调用结果会被替换为真实的重启成功消息（含恢复消息数和触发器数）。
 
 环境变化里区分“当前运行代码版本”（构建印章记录的提交）和“工作区代码版本”（`git HEAD`），只有前者变化才表示新代码已生效；两者不一致时，系统提示词的环境段会给出构建状态说明。
 
-闹钟状态持久化到 `data/memory/alarms.json`，重启后自动恢复调度。错过触发时间的闹钟会立即补发，消息中标注迟到时长；循环闹钟仅补发一次，之后按原间隔继续运行。
+触发器状态按所属运行时持久化到 `data/memory/alarms.json` 与 `data/sprites/<id>/alarms.json`（v2 格式，启动时兼容旧版顶层数组），重启后自动恢复调度。过期的时间触发器会立即补发，消息中标注迟到时长；循环时间触发器仅补发一次，之后按原间隔继续。Cron 跳过停机期间错过的历史 tick；`no_reply` 在截止时间前未收到回复时补发；消息、空闲、文件与 Webhook 监听自动重新挂载；探针恢复上一次持久化基线，只有真实状态翻转才再次触发。
 
 如需全新启动，删除快照文件即可：
 
 ```bash
 rm data/memory/short_term_snapshot.json
-rm data/memory/alarms.json  # 同时清除闹钟状态（可选）
+rm data/memory/alarms.json  # 同时清除触发器状态（可选）
 ```
 
 ## 记忆宫殿（Memory Block Tree）

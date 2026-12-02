@@ -17,7 +17,7 @@
 - **Skill system**: Loads `SKILL.md`-style natural-language operating guides from `.coworker/skills`.
 - **Memory palaces (Memory Block Tree)**: Loads domain packages from `.coworker/palaces` through `PALACE.md`. Each palace is a domain composition layer: a thin orientation card plus pointers to skills (procedures) and long-term memories (facts). Only a compact registry—name plus attachment condition—stays in the system prompt. The full palace is injected on demand into the task's bubble: critical skills are loaded in full, related skill names are listed for optional loading, and long-term memories are recalled by `memory_tags`. When a bubble finishes successfully, its conclusions are written back to long-term memory under the palace tags, allowing the palace to keep growing through use.
 - **Identity system**: Loads a name and personality from `data/identity`. On first startup, Coworker may begin in an unnamed newborn state.
-- **Persistent sprite partners**: The main line or a human caretaker can promote a bubble with `sprite(action='promote')` or create a sprite directly with `sprite(action='create')`. Each sprite has its own directory, identity, model, short- and long-term memory domains, task board, alarms, logs, and bubbles. It is event-driven and sleeps by default, costing no model calls while idle. The admin console offers a list, direct chat, archive/wake, external authorization, memory/task/bubble/log views, and a bubble-promotion entry point.
+- **Persistent sprite partners**: The main line or a human caretaker can promote a bubble with `sprite(action='promote')` or create a sprite directly with `sprite(action='create')`. Each sprite has its own directory, identity, model, short- and long-term memory domains, task board, unified triggers, logs, and bubbles. It is event-driven and sleeps by default, costing no model calls while idle. The admin console offers a list, direct chat, archive/wake, external authorization, memory/task/trigger/log views, and a bubble-promotion entry point.
 
 ## Runtime i18n and prompt localization
 
@@ -46,7 +46,7 @@ base language, then the original file:
 Names, stable IDs, tags, scheduling fields, and other operational metadata always come from the
 original file. A missing companion falls back silently; malformed content or mismatched placeholders
 emit a load warning and fall back without invalidating the original asset. Existing snapshots,
-memories, tasks, alarms, logs, and user assets are neither migrated nor translated. When restart
+memories, tasks, triggers, logs, and user assets are neither migrated nor translated. When restart
 detects a locale change, it injects a language-transition system notice; new Coworker-owned API
 errors, response notes, and cataloged operational warnings and notices use the new locale. For
 mem0, Coworker localizes only
@@ -63,7 +63,7 @@ The following tools are registered by default at startup:
 - Code tools: `execute_code`, `get_code_result`, `kill_code_job` (`execute_code` waits at most two seconds by default; `block=true` applies only in bubble context and is ignored on the main line. `get_code_result` returns only the current state and does not wait; a wait is done by calling `sleep` and retrying. On Windows, shell jobs run in PowerShell (PowerShell 7 when it is installed, otherwise Windows PowerShell 5.1, which does not support `&&` or `||`), and PowerShell writes UTF-8; use `cmd /c` when cmd syntax is needed. Python jobs start in UTF-8 mode, so their output is not garbled; batch files saved in the system code page (such as GBK) are then misread and need to be saved as UTF-8.)
 - Memory tools: `query_memory` (unified search: `query` searches long-term memory; `start`/`end` recall or filter a time window; `query` can be combined with `start`/`end`; on the `file` backend, which has no search engine, it returns the readable directories and the Markdown layout instead), `manage_memory`, `clear_short_term_memory` (manually compress all primary memory without deleting it), `manage_pinned_context`
 - System tools: `sleep`, `breathe`, `switch_model`, `get_context`, `restart_self`
-- Alarm tools: `set_alarm`, `list_alarms`, `cancel_alarm`
+- Trigger tools: `set_alarm`, `list_alarms`, `cancel_alarm` (unified triggers; `list_alarms` filters by `status` and `kind`, and `cancel_alarm` accepts `action` `cancel`, `pause`, or `resume`)
 - Communication tools: `communicate`, `list_connections`
 - Person tools (optional sub-mechanism, disabled with `MEMORY__PERSONA_ENABLED=false`): `persona` (`bind` attaches a communication address to a known or new person and records address notes, `note` records person-level personalized notes, `card` reads the rendered card framework, `merge` merges duplicate people)
 - Skills and tasks: `get_skill`, `task_create`, `task_get`, `task_list`, `task_update`
@@ -78,6 +78,54 @@ The following tools are visible only to models with vision capability:
 
 - `view_image`: Loads an image from a local path or URL for direct inspection and supports `full_resolution`.
 - `browser_view`: Captures and inspects the current browser page and supports `full_resolution`.
+
+## Unified triggers
+
+What used to be an alarm is now a unified trigger system. The main line and every sprite own an
+independent `TriggerStore` and `TriggerEngine`; each record combines a fixed trigger condition
+(`trigger`), governance policy (`policy`), and runtime state (`state`), and passes the same policy
+gate and wake-up path into that runtime's inbox.
+
+| `trigger.kind` | Condition |
+|---|---|
+| `time` | An absolute time, with an optional fixed `repeat_seconds` interval |
+| `cron` | A cron expression plus an optional IANA timezone |
+| `message` | Participant, conversation, source, or text/regex matching on inbound messages |
+| `no_reply` | No reply from the named participant by a deadline; a reply disarms it |
+| `idle` | A silence period globally or for one participant |
+| `lifecycle` | `startup`, task status, bubble terminal state, or code-job completion |
+| `file` | File creation, modification, or deletion under workspace paths, with optional content matching |
+| `webhook` | An external HTTP callback authenticated by a one-time token |
+| `http_poll` | A scheduled HTTP probe with `GET`/`HEAD`/`POST`, headers, response extraction, and `diff`/`match` decisions |
+| `command_probe` | A controlled subprocess command probe judged by exit code or stdout |
+
+Every source shares the same policy fields: `max_fires`, `expires_at` with `on_expire`,
+`cooldown_seconds`, `debounce_ms`, and an optional `active_window`
+(`start`/`end`/`timezone`/`days`/`outside_policy`). High-privilege sources are enabled by default and
+can be turned off with `TRIGGER__ENABLE_WEBHOOK`, `TRIGGER__ENABLE_HTTP_POLL`, and
+`TRIGGER__ENABLE_COMMAND_PROBE`. `TRIGGER__*` also caps active triggers per runtime, the minimum poll
+interval, probe timeout and consecutive-error circuit breaking, context truncation, and request-body
+limits. A webhook token is returned only once at creation and only its `sha256` digest is stored;
+`http_poll` headers keep `${ENV_VAR}` placeholders visible while static sensitive values read back as
+`***`; `file` triggers may watch only their own workspace and refuse self-written high-churn paths
+such as `alarms.json` and runtime logs.
+
+Main-line records persist in `data/memory/alarms.json`, and sprite records persist in
+`data/sprites/<id>/alarms.json`. The file format is v2
+`{ "schema_version": 2, "triggers": [...] }`; startup losslessly hydrates an older top-level array and
+treats each old record as `trigger.kind = "time"`. The legacy `trigger_at`, `fire_at`,
+`repeat_seconds`, and `fired` fields remain as read-only projections, so older clients and tests do
+not have to upgrade at the same time. After a restart, overdue time triggers fire immediately with
+their lateness recorded; cron skips the ticks missed while stopped; `no_reply` keeps waiting until its
+deadline; message, idle, file, and webhook listeners reattach; and probes restore their persisted
+baseline so a restart does not create a false edge.
+
+Models keep the same three tool names. `set_alarm` accepts the legacy `trigger_at`/`repeat_seconds`
+shortcuts as well as `trigger`, `policy`, and `tags`; `list_alarms` filters by `status`
+(`active`/`paused`/`all`) and `kind`; `cancel_alarm` gains
+`action: "cancel" | "pause" | "resume"` and still defaults to cancel. The
+`/api/admin/alarms` endpoints offer the same listing, creation, pause/resume, manual test, and delete
+operations and accept `?sprite=<id>` to target either the main line or a sprite.
 
 ## Directory structure
 
@@ -104,7 +152,7 @@ coworker/
     ├── memory/              # long_term Markdown / entities Obsidian cards / ChromaDB persistence + short_term_snapshot.json + persons.json
     ├── identity/            # name.txt, personality.md, and related files
     ├── logs/                # Logs and interactions*.jsonl shards
-    ├── sprites/             # Per-sprite directory: manifest, identity, memory, tasks, alarms, direct chat, and bubble logs
+    ├── sprites/             # Per-sprite directory: manifest, identity, memory, tasks, triggers, direct chat, and bubble logs
     └── tasks.json           # File used by the task tools
 ```
 
@@ -138,12 +186,12 @@ data/sprites/<sprite_id>/
 ├── thinking.md                # The sprite's own living reasoning framework
 ├── short_term_snapshot.json   # Independent short-term memory, pinned items, and memory tree
 ├── tasks.json                 # Independent task board
-├── alarms.json                # Independent alarms
+├── alarms.json                # Independent unified triggers (v2, legacy arrays accepted)
 ├── web_chat_participants.json # Remembered foreground direct-chat participants
 └── logs/                      # Interaction logs and bubbles spawned by the sprite
 ```
 
-Short-term memory, the memory tree, tasks, alarms, logs, and `thinking.md` are fully independent and
+Short-term memory, the memory tree, tasks, triggers, logs, and `thinking.md` are fully independent and
 restore from their own directory after a restart, without overwriting the main line. Long-term memory
 shares one underlying `MemoryEngine`, but every memory carries an `owner` namespace: `main` for the
 main line, `sprite:<sprite_id>` for a sprite, and `shared` for cross-partner facts. A sprite's
@@ -159,7 +207,7 @@ and `.coworker/palaces` bases.
 A sprite does not receive the main line's `<tick>` by default and does not enable periodic
 `explore`, `meta`, or other free-form subconscious modes. It wakes only for a message from the main
 line, a peer sprite, an authorized external participant, or a human caretaker, or when one of its own
-alarms fires. After the transaction it calls `sleep` and returns to dormancy, making no model calls
+triggers fires. After the transaction it calls `sleep` and returns to dormancy, making no model calls
 while idle. The only subconscious capability kept by default is pre-compression `summarize`, which
 distills experience before short-term memory is compressed. An individual sprite can enable
 `enable_periodic_subconscious` explicitly from the console when periodic reflection is wanted.
@@ -191,7 +239,7 @@ endpoint uses the administrator token. Malformed ids return `400`, unknown sprit
 `404`, and state conflicts such as messaging an archived sprite or archiving twice return `409`. The
 Web console's Sprites page reuses the address book's directory-and-detail workbench: the left column
 holds the search, the sprite list, and the create button, while the right switches between
-overview (authorization and handed-over conversations), memory, tasks and alarms, bubbles, and
+overview (authorization and handed-over conversations), memory, tasks and triggers, bubbles, and
 logs; identity and prompt are edited per subject on the Identity page. The Bubbles
 panel also offers a promotion form for ordinary bubbles that can become sprites.
 
@@ -237,19 +285,25 @@ rm -rf data/memory/
 
 ### Restart state inheritance
 
-At the end of each cycle, short-term memory is snapshotted automatically to `data/memory/short_term_snapshot.json`; shutdown performs one final defensive save. If the snapshot exists at the next startup, Coworker restores conversation history and removes incomplete trailing tool-call chains. It then injects a system restart notice containing the current time and the number of restored alarms.
+At the end of each cycle, short-term memory is snapshotted automatically to `data/memory/short_term_snapshot.json`; shutdown performs one final defensive save. If the snapshot exists at the next startup, Coworker restores conversation history and removes incomplete trailing tool-call chains. It then injects a system restart notice containing the current time and the number of restored triggers.
 
-The agent can trigger a safe restart through `restart_self`, for example after updating its own code. The restart flow first validates the code environment with `--check`, then saves a snapshot and replaces the process in place. The new process restores short-term memory, and the `restart_self` tool result is replaced with a real success message containing the number of restored messages and alarms.
+The agent can trigger a safe restart through `restart_self`, for example after updating its own code. The restart flow first validates the code environment with `--check`, then saves a snapshot and replaces the process in place. The new process restores short-term memory, and the `restart_self` tool result is replaced with a real success message containing the number of restored messages and triggers.
 
 The environment change names the running code version (the commit recorded in the build stamp) and the workspace code version (`git HEAD`) separately: new code is in effect only when the running code version changed, and the environment section of the system prompt carries a build status line whenever the two differ.
 
-Alarm state is persisted to `data/memory/alarms.json` and rescheduled after restart. Missed alarms fire immediately with their lateness included in the message. Repeating alarms fire only once to catch up, then continue on their original interval.
+Trigger state persists per runtime in `data/memory/alarms.json` and
+`data/sprites/<id>/alarms.json` (v2 format; an older top-level array is accepted at startup), and
+scheduling resumes after a restart. An overdue time trigger fires immediately with its lateness in the
+message; a repeating time trigger catches up only once and then continues on its original interval.
+Cron skips the historical ticks missed while the process was stopped; `no_reply` fires when its
+deadline passed without a reply; message, idle, file, and webhook listeners reattach; and probes
+restore their last persisted baseline, so only a real state change fires them again.
 
 For a clean start, delete the snapshot files:
 
 ```bash
 rm data/memory/short_term_snapshot.json
-rm data/memory/alarms.json  # Also clear alarm state (optional)
+rm data/memory/alarms.json  # Also clear trigger state (optional)
 ```
 
 ## Memory palaces (Memory Block Tree)
