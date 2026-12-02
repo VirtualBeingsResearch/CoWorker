@@ -26,6 +26,7 @@ The desktop application does not bundle the Coworker service, Codex CLI, or Clau
 ## On this page
 
 - [Running the CLI](#running-the-cli): configure and start the bridge.
+- [DSH dynamic actors and local hosting](#dsh-dynamic-actors-and-local-hosting): dynamic actor IDs, `coworker-dsh`, and child-process launch.
 - [Running and packaging the desktop application](#running-and-packaging-the-desktop-application): development and installer builds.
 - [Product version management](#product-version-management): synchronize versions and generate changelog entries.
 - [Desktop automatic-update releases](#desktop-automatic-update-releases): signing, manifests, and releases.
@@ -94,6 +95,12 @@ Example with multiple Coworker instances:
 ```
 
 When the Coworker server has no dedicated `API__COMMUNICATION_TOKEN`, this field can use the administrator token. Configure separate tokens when Desktop and administrator permissions must be isolated.
+
+### DSH dynamic actors and local hosting
+
+External workbenches (for example a DSH plugin) can reuse the Desktop v1 protocol. Registering with `kind=coworker-dsh` produces a `participant_id` of the form `coworker-dsh:d:<actor>:<rand>`, which is protected by the communication token and the `desktop` channel access policy just like `coworker-desktop:`. `actor_id` is no longer limited to `local` / `codex` / `claude`: it must match `^[a-z0-9][a-z0-9._:-]{0,63}$` and must not contain `..`, `/`, or `\`. Snapshots may carry `client_kind`, `display_label`, and `capabilities`; an approval reply declares its request field through `request_id_field`, which accepts only `request_id`, `server_request_id`, or `approval_id`.
+
+A Node.js host can call the exported `launchLocalCoworker()` to start an isolated child process. It uses a separate `COWORKER_DATA_DIR`, binds `127.0.0.1:0`, generates a communication token, and uses the `coworker:ready` / `coworker:restart` IPC messages for readiness and graceful restarts. A host that wants to reuse its own OpenAI-compatible model endpoint can set `COWORKER_UPSTREAM_LLM_URL` and `COWORKER_UPSTREAM_LLM_TOKEN` (optionally `..._MODEL` and `..._PROVIDER`). Only `127.0.0.1`, `localhost`, and `[::1]` are accepted by default; a remote address requires `COWORKER_UPSTREAM_LLM_ALLOW_REMOTE=1`. When no primary model is explicitly configured, the server activates this `dsh-bridge` automatically; an existing `default_provider` configuration is never overridden.
 
 For local HTTP debugging, first confirm that the service listens only on a loopback address. Then set `"security": {"development_mode": true}` in the Desktop configuration to allow `http://` addresses. The Coworker API no longer offers a development-mode bypass, so the communication token (or its administrator-token fallback) is still required. Never use this configuration on a shared network.
 

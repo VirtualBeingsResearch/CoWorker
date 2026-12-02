@@ -26,6 +26,7 @@ Coworker Desktop 有两种分发/运行方式：
 ## 本页导航
 
 - [CLI 运行](#cli-运行)：配置并启动 bridge。
+- [DSH 动态 Actor 与本地托管](#dsh-动态-actor-与本地托管)：动态 actor ID、`coworker-dsh` 与子进程启动。
 - [桌面版运行和打包](#桌面版运行和打包)：开发运行与安装包构建。
 - [产品版本管理](#产品版本管理)：同步版本号并生成变更记录。
 - [桌面自动更新发布](#桌面自动更新发布)：签名、清单与发布流程。
@@ -92,6 +93,24 @@ cargo run --bin coworker-desktop -- --config coworker_desktop.json
 ```
 
 若 Coworker 服务端未单独配置 `API__COMMUNICATION_TOKEN`，这里可以直接使用管理员令牌；需要隔离 Desktop 与管理权限时，再为两者设置不同令牌。
+
+### DSH 动态 Actor 与本地托管
+
+外部工作台（例如 DSH 插件）可以复用 Desktop v1 协议。注册 `kind=coworker-dsh` 时会生成
+`coworker-dsh:d:<actor>:<rand>` 形式的 `participant_id`，与 `coworker-desktop:` 一样受通信
+令牌和 `desktop` 信道访问策略保护。`actor_id` 不再限定 `local` / `codex` / `claude`：它必须
+匹配 `^[a-z0-9][a-z0-9._:-]{0,63}$` 且不能包含 `..`、`/` 或 `\`。快照可以携带
+`client_kind`、`display_label`、`capabilities`；审批回复通过 `request_id_field` 声明请求
+字段，只接受 `request_id`、`server_request_id`、`approval_id`。
+
+Node.js 宿主可以调用导出的 `launchLocalCoworker()` 启动隔离子进程：默认使用独立的
+`COWORKER_DATA_DIR`，绑定 `127.0.0.1:0`，自动生成通信令牌，并通过 IPC 的
+`coworker:ready` / `coworker:restart` 完成就绪与平滑重启。宿主若想复用自身的
+OpenAI 兼容模型端点，可设置 `COWORKER_UPSTREAM_LLM_URL` 与
+`COWORKER_UPSTREAM_LLM_TOKEN`（可选 `..._MODEL`、`..._PROVIDER`）；默认只接受
+`127.0.0.1`、`localhost`、`[::1]`，远程地址必须显式设置
+`COWORKER_UPSTREAM_LLM_ALLOW_REMOTE=1`。未显式配置主模型时服务会自动启用该
+`dsh-bridge`，已有的 `default_provider` 配置不会被覆盖。
 
 本机 HTTP 调试时，在确认服务仅监听回环地址后，可将 Desktop 配置手动改为
 `"security": {"development_mode": true}` 以允许 `http://` 地址。Coworker API 侧不再提供

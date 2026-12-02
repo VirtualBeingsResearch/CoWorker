@@ -11,6 +11,7 @@ import {
 import {
   DesktopDispatcher,
   DesktopRegistry,
+  isDesktopProtocolParticipant,
   renderDesktopInbound,
   resolveAttachmentMeta,
   saveInboundAttachment,
@@ -82,6 +83,7 @@ import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { mountStaticSpa } from './staticSpa.js'
 import {
   formatSseData,
+  isDesktopRegistrationKind,
   RegistrationActiveError,
   RegistrationNotFoundError,
   streamConnectionRejectedMessage,
@@ -548,7 +550,7 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     return owner && owner !== 'stream'
       ? owner
-      : senderId.startsWith('coworker-desktop:')
+      : isDesktopProtocolParticipant(senderId)
         ? 'desktop'
         : 'stream'
   }
@@ -566,7 +568,7 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     const message = parsed.data
     const isDesktop =
-      message.sender_id.startsWith('coworker-desktop:') ||
+      isDesktopProtocolParticipant(message.sender_id) ||
       (message.message_id !== undefined && message.message_id !== null) ||
       (message.type !== undefined && message.type !== null)
 
@@ -1076,7 +1078,7 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!participantId) {
       return c.json({ detail: 'participant_id is required' }, 400)
     }
-    if (tokens.isExplicit || participantId.startsWith('coworker-desktop:') || isRelayRequest(c)) {
+    if (tokens.isExplicit || isDesktopProtocolParticipant(participantId) || isRelayRequest(c)) {
       const headerAuth = c.req.header('authorization')
       const queryToken = c.req.query('token')?.trim()
       const effectiveAuth = headerAuth || (queryToken ? `Bearer ${queryToken}` : undefined)
@@ -1374,7 +1376,7 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!kind || !clientId) {
       return c.json({ detail: 'kind and client_id are required' }, 422)
     }
-    if (kind !== 'coworker-desktop') {
+    if (!isDesktopRegistrationKind(kind)) {
       return c.json({ detail: tr('api.desktop.registration_kind_unsupported') }, 422)
     }
     const auth = requireCommunicationAuth(c.req.header('authorization'))

@@ -8,7 +8,12 @@ import type { ChannelAccessRule } from '@coworker/channels'
 import { CommunicationTokenRegistry } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { createApp } from '../src/app.js'
-import { parseGenericStreamFrame, type StreamInboundMessage } from '../src/streamHub.js'
+import {
+  parseGenericStreamFrame,
+  streamInboundAccessChannels,
+  StreamHub,
+  type StreamInboundMessage,
+} from '../src/streamHub.js'
 import { createHarness, waitFor } from './helpers/runtimeHarness.js'
 
 const PNG_B64 =
@@ -310,6 +315,43 @@ describe('WS / SSE inbound security parity', () => {
     )
     await client.opened()
     client.send('raw desktop text')
+    expect(await waitFor(() => Boolean(streamHub.activityFor(participantId).received))).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(inbound).toEqual([])
+    expect(traffic.recent(5)).toEqual([])
+    client.socket.close()
+  })
+
+  it('generates Desktop-style participant IDs for coworker-dsh registrations', () => {
+    const hub = new StreamHub()
+    const registration = hub.registerParticipant({
+      kind: 'coworker-dsh',
+      client_id: 'desk-dsh:dsh:standard',
+    })
+    expect(registration.participant_id).toMatch(/^coworker-dsh:d:dsh:[A-Za-z0-9_-]+$/)
+    expect(streamInboundAccessChannels(registration.participant_id)).toEqual([
+      'desktop',
+      'coworker_desktop',
+    ])
+  })
+
+  it('guards coworker-dsh streams with the communication token and desktop policy', async () => {
+    const tokens = new CommunicationTokenRegistry({
+      primaryToken: 'admin-fallback',
+      explicit: false,
+    })
+    const { port, inbound, streamHub, traffic } = await bootTestServer({ tokens })
+    const participantId = 'coworker-dsh:d:dsh:x1'
+    const url = `ws://127.0.0.1:${port}/ws/${encodeURIComponent(participantId)}`
+
+    expect(await handshakeStatus(url)).toBe(401)
+    expect(await handshakeStatus(url, { authorization: 'Bearer wrong' })).toBe(401)
+    expect(streamHub.hasWebsocket(participantId)).toBe(false)
+
+    const client = new TestClient(url, { authorization: 'Bearer admin-fallback' })
+    await client.opened()
+    expect(streamHub.hasWebsocket(participantId)).toBe(true)
+    client.send('raw dsh text')
     expect(await waitFor(() => Boolean(streamHub.activityFor(participantId).received))).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(inbound).toEqual([])

@@ -174,6 +174,64 @@ function explicitDefaultModel(
   }
 }
 
+/** Hosts the upstream LLM bridge may target without an explicit opt-in. */
+const UPSTREAM_BRIDGE_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+
+export interface UpstreamLlmBridge {
+  providerName: string
+  model: string
+  url: string
+  token: string
+}
+
+export type UpstreamLlmBridgeResolution =
+  | { status: 'disabled' }
+  | { status: 'rejected'; reason: 'invalid_url' | 'non_loopback'; url: string }
+  | { status: 'configured'; bridge: UpstreamLlmBridge }
+
+/**
+ * Read the DSH upstream LLM bridge from the environment.
+ *
+ * A host that launches CoWorker as a child process can expose its own
+ * OpenAI-compatible endpoint to the child. Nothing is registered unless both
+ * the URL and the token are present. The URL is loopback-only unless
+ * `COWORKER_UPSTREAM_LLM_ALLOW_REMOTE=1`, so a stray environment value cannot
+ * turn the child into a request forwarder to an arbitrary host (SSRF).
+ */
+export function resolveUpstreamLlmBridge(
+  env: NodeJS.ProcessEnv = process.env,
+): UpstreamLlmBridgeResolution {
+  const rawUrl = env['COWORKER_UPSTREAM_LLM_URL']?.trim() ?? ''
+  const token = env['COWORKER_UPSTREAM_LLM_TOKEN']?.trim() ?? ''
+  if (!rawUrl || !token) return { status: 'disabled' }
+
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return { status: 'rejected', reason: 'invalid_url', url: rawUrl }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { status: 'rejected', reason: 'invalid_url', url: rawUrl }
+  }
+  if (
+    env['COWORKER_UPSTREAM_LLM_ALLOW_REMOTE'] !== '1' &&
+    !UPSTREAM_BRIDGE_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  ) {
+    return { status: 'rejected', reason: 'non_loopback', url: rawUrl }
+  }
+
+  return {
+    status: 'configured',
+    bridge: {
+      providerName: env['COWORKER_UPSTREAM_LLM_PROVIDER']?.trim() || 'dsh-bridge',
+      model: env['COWORKER_UPSTREAM_LLM_MODEL']?.trim() || 'dsh-default',
+      url: parsed.toString().replace(/\/+$/, ''),
+      token,
+    },
+  }
+}
+
 const llmLog = log.child('llm')
 
 /**
@@ -264,6 +322,41 @@ function createConfiguredBrain(
     )
   }
 
+  // An upstream host (typically the DSH plugin) can lend its own
+  // OpenAI-compatible endpoint to this child process. It is registered before
+  // managed providers so an explicitly configured provider of the same name
+  // still wins; an existing external provider with that name is never replaced.
+  let bridgeProviderName: string | null = null
+  let bridgeProviderModel = ''
+  const upstreamBridge = resolveUpstreamLlmBridge(process.env)
+  if (upstreamBridge.status === 'rejected') {
+    llmLog.warn(
+      `Ignoring upstream LLM bridge at ${upstreamBridge.url}: ${upstreamBridge.reason} ` +
+        '(set COWORKER_UPSTREAM_LLM_ALLOW_REMOTE=1 to allow a non-loopback host)',
+    )
+  } else if (upstreamBridge.status === 'configured') {
+    const bridge = upstreamBridge.bridge
+    if (brain.listProviders().includes(bridge.providerName)) {
+      llmLog.debug(
+        `Upstream LLM bridge name '${bridge.providerName}' is already configured; keeping it`,
+      )
+    } else {
+      registerProviderReported(bridge.providerName, () =>
+        brain.registerProvider(
+          createLLMProvider({
+            name: bridge.providerName,
+            type: 'openai-completions',
+            apiKey: bridge.token,
+            baseUrl: bridge.url,
+            defaultModel: bridge.model,
+          }),
+        ),
+      )
+      bridgeProviderName = bridge.providerName
+      bridgeProviderModel = bridge.model
+    }
+  }
+
   const flatAdminProviders = [
     { name: 'openai', keyField: 'openai_api_key', urlField: 'openai_base_url' },
     { name: 'anthropic', keyField: 'anthropic_api_key', urlField: 'anthropic_base_url' },
@@ -344,6 +437,15 @@ function createConfiguredBrain(
   // in setup mode instead of silently running on another provider.
   if (explicitDefault.provider && brain.listProviders().includes(explicitDefault.provider)) {
     brain.switchModel(explicitDefault.provider, explicitDefault.model)
+  } else if (
+    !explicitDefault.provider &&
+    bridgeProviderName !== null &&
+    brain.listProviders().includes(bridgeProviderName)
+  ) {
+    // Nobody chose a primary model: a host-provided bridge is meant to make
+    // this child usable without the first-run setup wizard. An explicit user
+    // choice (environment or admin config) is never overridden.
+    brain.switchModel(bridgeProviderName, bridgeProviderModel)
   }
 
   // 3) Apply model_runtime_config.json (highest priority for runtime model switch/thinking)
@@ -2102,12 +2204,22 @@ async function main(): Promise<void> {
           parentPort?: { postMessage(message: unknown): void }
         }
       ).parentPort
-      parentPort?.postMessage({
+      const ready = {
         type: 'coworker:ready',
         url,
         port: info.port,
         profile: config.profile,
-      })
+      }
+      parentPort?.postMessage(ready)
+      // A `node:child_process.fork` host uses the standard IPC channel
+      // (`launchLocalCoworker`), while Electron uses `parentPort`.
+      if (typeof process.send === 'function') {
+        try {
+          process.send(ready)
+        } catch {
+          // The host may already have closed the channel during teardown.
+        }
+      }
     },
   )
 

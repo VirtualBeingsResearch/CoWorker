@@ -467,6 +467,25 @@ describe('Desktop updates, upstream sync, and hot-reload parity', () => {
     })
     const bodyB = (await regB.json()) as { registration_id: string; participant_id: string }
 
+    // DSH/Workbench actors register through the same protocol with their own
+    // kind and keep the Desktop-style participant ID shape.
+    const regDsh = await app.request('/api/communicate/register', {
+      method: 'POST',
+      headers: commHeaders,
+      body: JSON.stringify({
+        kind: 'coworker-dsh',
+        client_id: 'desk-dsh:dsh:standard',
+        display_name: 'DSH Standard',
+        metadata: { protocol_versions: [1], desktop_id: 'desk-dsh' },
+      }),
+    })
+    expect(regDsh.status).toBe(200)
+    const bodyDsh = (await regDsh.json()) as {
+      registration_id: string
+      participant_id: string
+    }
+    expect(bodyDsh.participant_id).toMatch(/^coworker-dsh:d:dsh:/)
+
     // Connect bodyA1 and bodyB via SSE to simulate live desktops
     const pushedA1: Array<Record<string, unknown>> = []
     const pushedB: Array<Record<string, unknown>> = []

@@ -6,6 +6,7 @@ import {
   type ConnectionSummary,
 } from '@coworker/core'
 import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
+import { isDesktopProtocolParticipant } from './desktopRegistry.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator, ClosePlaceholdersOptions } from './progress.js'
 import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'
@@ -286,9 +287,7 @@ export class ChannelRegistry {
     }
 
     const outboundAccessChannel =
-      target.name === 'stream' && canonical.startsWith('coworker-desktop:')
-        ? 'desktop'
-        : target.name
+      target.name === 'stream' && isDesktopProtocolParticipant(canonical) ? 'desktop' : target.name
     if (!this.access.allows(outboundAccessChannel, 'outbound', canonical)) {
       this.traffic.record({
         direction: 'outbound',

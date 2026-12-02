@@ -6,6 +6,8 @@ import { ShortTermMemory, configureLocale, withLocale } from '@coworker/core'
 import {
   DesktopDispatcher,
   DesktopRegistry,
+  isDesktopProtocolParticipant,
+  isValidDesktopActorId,
   parseDesktopEnvelope,
   renderDesktopInbound,
   type DesktopEnvelope,
@@ -361,5 +363,143 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
     regCount.pruneDetails()
     const surviving = paths.filter((p) => existsSync(p)).map((p) => path.basename(p))
     expect(surviving).toEqual(['k2.txt', 'k3.txt'])
+  })
+})
+
+describe('dynamic Desktop/DSH actor protocol', () => {
+  it('accepts dynamic actor IDs and keeps client metadata from the snapshot', () => {
+    const dir = makeTmpDir()
+    const stm = new ShortTermMemory()
+    const registry = new DesktopRegistry(stm, dir)
+    const dispatcher = new DesktopDispatcher(registry)
+    const participant = 'coworker-dsh:d:dsh:abc123'
+
+    const snapshot = {
+      ...makeSnapshot('dsh:standard'),
+      desktop_id: 'desk-dsh',
+      display_name: 'DSH Workbench',
+      client_kind: 'dsh',
+      display_label: 'Standard Agent',
+      capabilities: { approvals: true, workbench: true },
+    }
+    expect(dispatcher.route(envelope('desktop.actor.snapshot', snapshot), participant)).toBeNull()
+
+    const state = registry.actors['desk-dsh:dsh:standard']
+    expect(state).toBeDefined()
+    expect(state?.actor_id).toBe('dsh:standard')
+    expect(state?.client_kind).toBe('dsh')
+    expect(state?.display_label).toBe('Standard Agent')
+    expect(state?.capabilities).toEqual({ approvals: true, workbench: true })
+    expect(state?.participant_id).toBe(participant)
+
+    // `:` is not a filename character on Windows; the path segment is sanitized.
+    expect(existsSync(path.join(dir, 'desk-dsh', 'dsh-standard', 'latest.json'))).toBe(true)
+
+    const pin = stm.listPinned().find((item) => item.pin_id === 'coworker_desktop_registry')
+    expect(pin?.content).toContain('dsh:standard（Standard Agent）')
+    expect(pin?.content).toContain(`participant_id=${participant}`)
+    // Without a label the legacy rendering is unchanged.
+    expect(pin?.content).not.toContain('claude →')
+  })
+
+  it('falls back to the plain actor line when the label matches the actor ID', () => {
+    const dir = makeTmpDir()
+    const stm = new ShortTermMemory()
+    const registry = new DesktopRegistry(stm, dir)
+
+    const snapshot = makeSnapshot('dsh:custom-agent')
+    snapshot['desktop_id'] = 'desk-dsh'
+    snapshot['display_label'] = 'dsh:custom-agent'
+    registry.ingestSnapshot(snapshot, 'coworker-dsh:d:dsh:def456')
+
+    const pin = stm.listPinned().find((item) => item.pin_id === 'coworker_desktop_registry')
+    expect(pin?.content).toContain('dsh:custom-agent → participant_id=')
+    expect(pin?.content).not.toContain('dsh:custom-agent（dsh:custom-agent）')
+  })
+
+  it('rejects traversal, separators, malformed, and over-long actor IDs', () => {
+    for (const invalid of [
+      '../escape',
+      'dsh/escape',
+      'dsh\\escape',
+      'dsh..escape',
+      '',
+      'Upper-Case',
+      '.hidden',
+      '-leading-dash',
+      'a'.repeat(65),
+    ]) {
+      expect(isValidDesktopActorId(invalid)).toBe(false)
+      const dir = makeTmpDir()
+      const stm = new ShortTermMemory()
+      const registry = new DesktopRegistry(stm, dir)
+      registry.ingestSnapshot(makeSnapshot(invalid), 'coworker-dsh:d:dsh:bad')
+      expect(registry.listActors()).toEqual([])
+      expect(stm.listPinned()).toEqual([])
+    }
+
+    for (const valid of ['a', 'local', 'codex', 'claude', 'dsh:standard', 'dsh:custom-agent']) {
+      expect(isValidDesktopActorId(valid)).toBe(true)
+    }
+    expect(isValidDesktopActorId('a'.repeat(64))).toBe(true)
+    expect(isDesktopProtocolParticipant('coworker-dsh:d:dsh:x')).toBe(true)
+    expect(isDesktopProtocolParticipant('coworker-desktop:d:local:x')).toBe(true)
+    expect(isDesktopProtocolParticipant('ws-client-1')).toBe(false)
+  })
+
+  it('routes dynamic actor approvals and user input through the declared reply field', () => {
+    const dir = makeTmpDir()
+    const dispatcher = new DesktopDispatcher(new DesktopRegistry(new ShortTermMemory(), dir))
+    const participant = 'coworker-dsh:d:dsh:abc123'
+
+    const approval = dispatcher.route(
+      envelope(
+        'desktop.approval.requested',
+        {
+          actor_id: 'dsh:standard',
+          actor_label: 'Standard Agent',
+          request_id: 'req-dsh',
+          request_id_field: 'approval_id',
+          approval_id: 'appr-1',
+          tool_name: 'Bash',
+          input: { command: 'git status' },
+        },
+        { conversationId: 'dsh-thread-1' },
+      ),
+      participant,
+    )
+    expect(approval).toContain('Standard Agent')
+    expect(approval).toContain('"approval_id":"appr-1"')
+    expect(approval).toContain('"decision":"accept"')
+
+    const dynamicUserInput = dispatcher.route(
+      envelope(
+        'desktop.user_input.requested',
+        {
+          actor_id: 'dsh:custom-agent',
+          request_id_field: 'server_request_id',
+          server_request_id: 'srv-dsh',
+          tool_name: 'SomeTool',
+          input: { command: 'choose' },
+        },
+        { conversationId: 'dsh-thread-2' },
+      ),
+      participant,
+    )
+    expect(dynamicUserInput).toContain('dsh:custom-agent')
+    expect(dynamicUserInput).toContain('"server_request_id":"srv-dsh"')
+
+    // An unknown field name is ignored instead of becoming an arbitrary JSON key.
+    const unsafeField = dispatcher.route(
+      envelope('desktop.approval.requested', {
+        actor_id: 'dsh:standard',
+        request_id: 'req-safe',
+        request_id_field: '__proto__',
+        tool_name: 'Read',
+      }),
+      participant,
+    )
+    expect(unsafeField).toContain('"request_id":"req-safe"')
+    expect(unsafeField).not.toContain('__proto__')
   })
 })

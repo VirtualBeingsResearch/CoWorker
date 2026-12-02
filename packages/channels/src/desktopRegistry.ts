@@ -7,7 +7,42 @@ const log = getLogger('channels.desktopRegistry')
 const PIN_ID = 'coworker_desktop_registry'
 const RECENT_CONVERSATIONS_PER_ACTOR = 4
 const CONVERSATION_TITLE_LIMIT = 24
-const VALID_ACTORS = new Set(['local', 'codex', 'claude'])
+const MAX_ACTOR_ID_LENGTH = 64
+/** Lower-case identifier made of the characters an actor ID may carry. */
+const ACTOR_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]*$/
+
+/**
+ * Participant prefixes that speak the Desktop/Workbench protocol.
+ *
+ * `coworker-desktop` is the Electron client; `coworker-dsh` is a dynamically
+ * configured DSH agent preset or provider. Both channels share the same
+ * snapshot, approval, user-input, and pinned-context handling.
+ */
+export const DESKTOP_PARTICIPANT_PREFIXES = ['coworker-desktop:', 'coworker-dsh:'] as const
+
+export function isDesktopProtocolParticipant(participantId: string): boolean {
+  return DESKTOP_PARTICIPANT_PREFIXES.some((prefix) => participantId.startsWith(prefix))
+}
+
+/**
+ * Whether a client-supplied actor ID is a safe identifier.
+ *
+ * The protocol used to accept only `local`, `codex`, and `claude`. Dynamic
+ * Desktop/DSH agent presets need their own IDs (`dsh:standard`, ...), so the
+ * format is validated instead of the value being enumerated. The ID is also
+ * part of a persisted path, so traversal and separators are rejected outright.
+ */
+export function isValidDesktopActorId(value: string): boolean {
+  if (!value || value.length > MAX_ACTOR_ID_LENGTH) return false
+  if (value.includes('/') || value.includes('\\') || value.includes('..')) return false
+  return ACTOR_ID_PATTERN.test(value)
+}
+
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
 
 export interface PinnedContextSink {
   pin(
@@ -25,6 +60,12 @@ export interface DesktopActorState {
   actor_id: string
   participant_id: string
   protocol_version: number
+  /** Which client produced the actor: `desktop`, `dsh`, or a future kind. */
+  client_kind?: string
+  /** Human-facing preset name when it differs from the actor ID. */
+  display_label?: string
+  /** Advertised capabilities of the client/preset, kept verbatim. */
+  capabilities?: Record<string, unknown>
   snapshot: Record<string, unknown>
 }
 
@@ -250,16 +291,27 @@ export class DesktopRegistry {
     const rec = payload as Record<string, unknown>
     const desktopId = String(rec['desktop_id'] ?? '').trim()
     const actorId = String(rec['actor_id'] ?? '').trim()
-    if (!desktopId || !VALID_ACTORS.has(actorId)) {
+    if (!desktopId || !isValidDesktopActorId(actorId)) {
       log.warn('Ignored invalid CoWorker Desktop actor snapshot')
       return true
     }
+    const clientKind = optionalText(rec['client_kind'])
+    const displayLabel = optionalText(rec['display_label'])
+    const capabilities =
+      rec['capabilities'] &&
+      typeof rec['capabilities'] === 'object' &&
+      !Array.isArray(rec['capabilities'])
+        ? (rec['capabilities'] as Record<string, unknown>)
+        : undefined
     const state: DesktopActorState = {
       desktop_id: desktopId,
       display_name: String(rec['display_name'] || desktopId),
       actor_id: actorId,
       participant_id: participantId,
       protocol_version: 1,
+      ...(clientKind ? { client_kind: clientKind } : {}),
+      ...(displayLabel ? { display_label: displayLabel } : {}),
+      ...(capabilities ? { capabilities } : {}),
       snapshot: rec,
     }
     this.actorsMap.set(`${desktopId}:${actorId}`, state)
@@ -277,12 +329,23 @@ export class DesktopRegistry {
         }),
       )
       for (const state of desktopStates) {
-        lines.push(
-          tr('channel.desktop.actor', {
-            actor: state.actor_id,
-            participant: state.participant_id,
-          }),
-        )
+        const label = state.display_label?.trim()
+        if (label && label !== state.actor_id) {
+          lines.push(
+            tr('channel.desktop.actor_labeled', {
+              actor: state.actor_id,
+              label,
+              participant: state.participant_id,
+            }),
+          )
+        } else {
+          lines.push(
+            tr('channel.desktop.actor', {
+              actor: state.actor_id,
+              participant: state.participant_id,
+            }),
+          )
+        }
         appendActorProjects(lines, state.snapshot)
       }
     }
@@ -302,7 +365,14 @@ export class DesktopRegistry {
   }
 
   private persistState(state: DesktopActorState): void {
-    const dest = path.join(this.dir, safeDetailKey(state.desktop_id), state.actor_id, 'latest.json')
+    // Dynamic actor IDs may contain `:` (a Windows path separator in alternate
+    // data streams), so the on-disk segment is sanitized like detail keys.
+    const dest = path.join(
+      this.dir,
+      safeDetailKey(state.desktop_id),
+      safeDetailKey(state.actor_id),
+      'latest.json',
+    )
     atomicWriteJsonSync(dest, state.snapshot)
   }
 

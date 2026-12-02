@@ -92,15 +92,9 @@ importers:
       linkedom:
         specifier: ^0.18.9
         version: 0.18.15
-      playwright:
-        specifier: ^1.52.0
-        version: 1.65.1
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
-      sharp:
-        specifier: ^0.35.5
-        version: 0.35.5(@types/node@24.19.4)
       turndown:
         specifier: ^7.2.0
         version: 7.2.5
@@ -114,6 +108,13 @@ importers:
       '@types/turndown':
         specifier: ^5.0.5
         version: 5.0.6
+    optionalDependencies:
+      playwright:
+        specifier: ^1.52.0
+        version: 1.65.1
+      sharp:
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@24.19.4)
 
   packages/i18n:
     dependencies:
@@ -2344,7 +2345,8 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@img/colour@1.1.0': {}
+  '@img/colour@1.1.0':
+    optional: true
 
   '@img/sharp-darwin-arm64@0.35.5':
     optionalDependencies:
@@ -2886,7 +2888,8 @@ snapshots:
 
   deep-is@0.1.4: {}
 
-  detect-libc@2.1.2: {}
+  detect-libc@2.1.2:
+    optional: true
 
   dijkstrajs@1.0.3: {}
 
@@ -3342,11 +3345,13 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.65.1:
+    optional: true
 
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
+    optional: true
 
   pngjs@5.0.0: {}
 
@@ -3464,6 +3469,7 @@ snapshots:
       '@img/sharp-win32-ia32': 0.35.5
       '@img/sharp-win32-x64': 0.35.5
       '@types/node': 24.19.4
+    optional: true
 
   shebang-command@2.0.0:
     dependencies:

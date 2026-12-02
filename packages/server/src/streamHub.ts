@@ -12,7 +12,7 @@ import {
 import type { IncomingMessage, Server } from 'node:http'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { DesktopRegistry } from '@coworker/channels'
+import { isDesktopProtocolParticipant, type DesktopRegistry } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
@@ -37,7 +37,12 @@ const DUPLICATE_CLOSE_CODE = 1008
 const ACCESS_DENIED_CLOSE_CODE = 1008
 const MAX_STREAM_ATTACHMENT_COUNT = 5
 const MAX_STREAM_ATTACHMENT_BYTES = 20 * 1024 * 1024
-const DESKTOP_PARTICIPANT_PREFIX = 'coworker-desktop:'
+/** Registration kinds that generate Desktop-style participant IDs. */
+const DESKTOP_REGISTRATION_KINDS = new Set(['coworker-desktop', 'coworker-dsh'])
+
+export function isDesktopRegistrationKind(kind: string): boolean {
+  return DESKTOP_REGISTRATION_KINDS.has(kind.trim())
+}
 /** Matches uvicorn `ws_ping_interval=60` on the Python runtime. */
 const DEFAULT_WS_HEARTBEAT_MS = 60_000
 /** RFC 6455 limits a close reason to 123 bytes. */
@@ -137,9 +142,7 @@ export function parseGenericStreamFrame(text: string): GenericStreamFrame {
 
 /** Policy namespaces that govern inbound traffic for a stream participant. */
 export function streamInboundAccessChannels(participantId: string): string[] {
-  return participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)
-    ? ['desktop', 'coworker_desktop']
-    : ['stream']
+  return isDesktopProtocolParticipant(participantId) ? ['desktop', 'coworker_desktop'] : ['stream']
 }
 
 export function streamConnectionRejectedMessage(participantId: string): string {
@@ -298,7 +301,7 @@ export class StreamHub {
     const prefix = sanitizeParticipantSegment(kind)
     const clientSegment = sanitizeParticipantSegment(clientId)
     let base = prefix
-    if (prefix === 'coworker-desktop') {
+    if (DESKTOP_REGISTRATION_KINDS.has(prefix)) {
       const parts = clientSegment.split(':')
       const actorSegment = parts[1] || 'unknown'
       base = `${prefix}:d:${actorSegment}`
@@ -378,7 +381,7 @@ export class StreamHub {
 
       // Desktop identities always present a token, even when no dedicated
       // communication token was configured explicitly.
-      if (options.tokens.isExplicit || participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) {
+      if (options.tokens.isExplicit || isDesktopProtocolParticipant(participantId)) {
         const headerAuth = req.headers['authorization']
         const queryToken = url.searchParams.get('token')
         const effectiveAuth =
@@ -516,7 +519,7 @@ export class StreamHub {
     this.recordReceived(participantId)
     // Desktop identities deliver inbound traffic through POST /messages; a frame
     // sent on the raw stream carries no Desktop envelope and is consumed.
-    if (participantId.startsWith(DESKTOP_PARTICIPANT_PREFIX)) return
+    if (isDesktopProtocolParticipant(participantId)) return
 
     const frame = parseGenericStreamFrame(text)
     const attachments = options.dataDir
@@ -846,7 +849,7 @@ export class StreamChannelAdapter implements ChannelAdapter {
     }
     const connections: ConnectionSummary[] = []
     for (const pid of orderedIds) {
-      if (this.desktopRegistry && pid.startsWith('coworker-desktop:')) {
+      if (this.desktopRegistry && isDesktopProtocolParticipant(pid)) {
         continue
       }
       const reg = regByPid.get(pid)
@@ -886,7 +889,7 @@ export class StreamChannelAdapter implements ChannelAdapter {
       message.attachments && message.attachments.length > 0
         ? encodeStreamAttachments(message.attachments, this.workspaceRoot)
         : undefined
-    const isDesktopTarget = message.participant_id.startsWith('coworker-desktop:')
+    const isDesktopTarget = isDesktopProtocolParticipant(message.participant_id)
     const extra: Record<string, unknown> = { ...(message.extra ?? {}) }
     let requestId = ''
     if (isDesktopTarget) {

@@ -21,6 +21,16 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value ? value : null
 }
 
+/** Fields an approval/user-input reply may use to identify the request. */
+const APPROVAL_ID_FIELDS = new Set(['request_id', 'server_request_id', 'approval_id'])
+
+function firstNonEmptyText(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
 function truncateText(value: string): string {
   if (value.length <= DETAIL_LIMIT) return value
   return `${value.slice(0, DETAIL_LIMIT - 1)}…`
@@ -300,11 +310,35 @@ export class DesktopDispatcher {
     ]
   }
 
+  /**
+   * Display name and reply field of an approval/user-input request.
+   *
+   * Claude and Codex keep their historical fields. A dynamic actor (a DSH
+   * preset such as `dsh:standard`) names itself through `actor_label` and may
+   * declare which request field a reply must echo. Only the known fields are
+   * accepted so an untrusted payload cannot inject an arbitrary JSON key.
+   */
   private approvalIdentity(payload: Record<string, unknown>): [string, string, string] {
-    if (payload['actor_id'] === 'claude') {
-      return ['Claude', 'request_id', String(payload['request_id'] ?? '')]
+    const actorId = typeof payload['actor_id'] === 'string' ? payload['actor_id'].trim() : ''
+    if (actorId === 'claude') {
+      return ['Claude', 'request_id', firstNonEmptyText(payload['request_id'])]
     }
-    return ['Codex', 'server_request_id', String(payload['server_request_id'] ?? '')]
+    // Absent actor_id is a legacy Codex envelope; `local` used the same fields.
+    if (!actorId || actorId === 'codex' || actorId === 'local') {
+      return ['Codex', 'server_request_id', firstNonEmptyText(payload['server_request_id'])]
+    }
+    const actorLabel = firstNonEmptyText(payload['actor_label']) || actorId
+    const declaredField = payload['request_id_field']
+    const idField =
+      typeof declaredField === 'string' && APPROVAL_ID_FIELDS.has(declaredField)
+        ? declaredField
+        : 'request_id'
+    const idValue = firstNonEmptyText(
+      payload[idField],
+      payload['request_id'],
+      payload['server_request_id'],
+    )
+    return [actorLabel, idField, idValue]
   }
 
   private resolveConversationId(

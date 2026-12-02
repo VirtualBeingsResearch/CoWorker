@@ -105,9 +105,36 @@ describe('@coworker/core edge cases', () => {
     expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(true)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(true)
 
+    // Desktop/Workbench read and room routes.
+    expect(relayRouteAllowed('GET', '/profile')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/chat/sprites')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/rooms')).toBe(true)
+    expect(relayRouteAllowed('POST', '/api/rooms')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1')).toBe(true)
+    expect(relayRouteAllowed('PATCH', '/api/rooms/room-1')).toBe(true)
+    expect(relayRouteAllowed('DELETE', '/api/rooms/room-1')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1/messages')).toBe(true)
+    expect(relayRouteAllowed('POST', '/api/rooms/room-1/messages')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/mailbox/unread')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/attention/snapshot')).toBe(true)
+
     expect(relayRouteAllowed('GET', '/api/admin/config')).toBe(false)
+    expect(relayRouteAllowed('POST', '/api/admin/restart')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/../0.4.9/app.dmg')).toBe(false)
     expect(relayRouteAllowed('GET', '/sse/a%2Fb')).toBe(false)
+    // Attention policy is a configuration write and stays local.
+    expect(relayRouteAllowed('POST', '/api/attention/policy')).toBe(false)
+    expect(relayRouteAllowed('PUT', '/api/attention/policy')).toBe(false)
+    // Room methods are constrained per route.
+    expect(relayRouteAllowed('POST', '/api/rooms/room-1')).toBe(false)
+    expect(relayRouteAllowed('PUT', '/api/rooms/room-1')).toBe(false)
+    expect(relayRouteAllowed('DELETE', '/api/rooms/room-1/messages')).toBe(false)
+    // Path traversal is rejected on every room route.
+    expect(relayRouteAllowed('GET', '/api/rooms/..')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/../messages')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1/../../messages')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/%2e%2e')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1/messages/extra')).toBe(false)
   })
 
   it('creates, binds, merges, and persists PersonStore records cleanly', () => {

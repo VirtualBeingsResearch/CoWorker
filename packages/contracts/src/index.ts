@@ -6,8 +6,9 @@ export * from './triggers.js'
  * Deployment profile governing default storage, embedding, and network posture.
  * - `desktop`: single-user local all-in-one (file-backed memory, zero external services)
  * - `server`: multi-client hub (supports external vector stores, heavy embedders, relay/channels)
+ * - `local-dsh`: loopback child process managed by a local DSH/Workbench host
  */
-export const DeploymentProfileSchema = z.enum(['desktop', 'server'])
+export const DeploymentProfileSchema = z.enum(['desktop', 'server', 'local-dsh'])
 export type DeploymentProfile = z.infer<typeof DeploymentProfileSchema>
 
 export const SupportedLocaleSchema = z.enum(['zh-CN', 'en'])
