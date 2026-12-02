@@ -16,7 +16,7 @@ Coworker 是本地运行的自主 Agent，但“本地运行”不等于“数�
 |---|---|
 | `.env`、`providers.json` | Provider 地址、模型和 API Key 等外部配置 |
 | `data/admin_config.json` | 管理员令牌及管理页面保存的配置，可能包含 API Key 和自定义 System Prompt 模板 |
-| `data/` | 身份、记忆库、任务、收发件箱、附件、截图、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`，含本机直聊 `direct_chat.jsonl`）和日志 |
+| `data/` | 身份、记忆库（`data/memory/long_term/` 与实体关系卡片 `data/memory/entities/`）、任务、收发件箱、附件、截图、运行状态、泡泡快照/隔离工作区（`data/logs/bubbles/`）、精灵独立运行目录（`data/sprites/`，含本机直聊 `direct_chat.jsonl`）和日志 |
 | `.coworker/` | 技能、记忆宫殿、潜意识模式及其用户修改 |
 | 桌面应用的数据目录 | Desktop 的设置、凭据、桥接状态和日志；具体位置由操作系统决定 |
 | Coworker 管理配置中的 `relay` 字段 | 自托管中继（Relay）地址、实例 ID、实例私钥和固定的 Relay 公钥 |
@@ -26,6 +26,13 @@ Coworker 是本地运行的自主 Agent，但“本地运行”不等于“数�
 `.env`、`providers.json` 与管理配置是普通本地文件，Coworker 核心不会替你加密它们；
 它们的安全性由操作系统权限、磁盘加密和最小权限账户决定。配置导出包会包含运行数据和密钥，
 等同凭据文件。
+
+长期记忆的**时序实体关系图**也是本机数据：`file` 后端把它写成 `data/memory/entities/<owner>/`
+下的 Obsidian Markdown 实体卡片（含 `[[...]]` 双向链接与指向来源记忆文件的相对路径），
+Chroma 后端把它写入同一数据库的 `graph_edges` 集合（元数据含实体 id、有效区间与
+`source_memory_id`）。关系内容同样可能包含人名、项目名和业务事实，并和记忆正文一样在模型
+召回时进入上下文；`file` 后端的精灵视图只能读取自己的 `entities/sprite_<id>/` 与
+`entities/shared/`，Chroma 查询也按 owner 过滤。
 
 默认配置不会把整个 `data/` 或 `.coworker/` 自动同步到项目方服务器，并会显式关闭 mem0
 与 Chroma 的匿名遥测；在进程环境中显式设置 `MEM0_TELEMETRY=true` 或

@@ -7,6 +7,7 @@ import type {
   MemoryWriteOptions,
   MemoryWriteResult,
 } from './interfaces.js'
+import type { GraphQueryOptions, GraphQueryResult } from './graph.js'
 import type { MemoryEngine } from './engine.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
@@ -224,6 +225,35 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
       return this.isReadable(owner) ? this.engine.storageDirsForOwners([owner]) : []
     }
     return this.engine.storageDirsForOwners(this.readableOwners)
+  }
+
+  /**
+   * Directories of the entity cards this view may read. A sprite view reports
+   * its own `entities/sprite_<id>/` and `entities/shared/`, never the main
+   * line's or another sprite's entity directory.
+   */
+  readableEntityDirs(requestedOwner?: string): string[] {
+    const named = typeof requestedOwner === 'string' ? requestedOwner.trim() : ''
+    if (named) {
+      const owner = canonicalUserId(named)
+      return this.isReadable(owner) ? this.engine.entityDirsForOwners([owner]) : []
+    }
+    return this.engine.entityDirsForOwners(this.readableOwners)
+  }
+
+  /**
+   * Walks the relation graph only inside the namespaces this view may read.
+   * Explicitly requested owners are filtered, so asking for `main` from a
+   * sprite view returns nothing instead of falling back to its own owners.
+   */
+  async queryGraph(options: GraphQueryOptions, signal?: AbortSignal): Promise<GraphQueryResult> {
+    const requested = uniqueNonEmpty(options.owners ?? []).map((owner) => canonicalUserId(owner))
+    const owners =
+      requested.length > 0
+        ? requested.filter((owner) => this.isReadable(owner))
+        : [...this.readableOwners]
+    if (owners.length === 0) return { edges: [], memoryIds: [] }
+    return this.engine.queryGraph({ ...options, owners }, signal)
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {

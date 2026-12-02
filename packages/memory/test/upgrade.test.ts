@@ -108,6 +108,7 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
     const collectionIds: Record<string, string> = {
       memories: 'col-primary',
       memories_lexical: 'col-fallback',
+      graph_edges: 'col-graph',
     }
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input)

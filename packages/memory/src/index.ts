@@ -1,4 +1,5 @@
 export * from './interfaces.js'
+export * from './graph.js'
 export * from './frontmatter.js'
 export * from './users.js'
 export * from './namespaces.js'

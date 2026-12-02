@@ -85,10 +85,12 @@ function fakeChroma(primarySpace: DistanceSpace = 'l2') {
   const collectionIds: Record<string, string> = {
     memories: 'col-primary',
     memories_lexical: 'col-fallback',
+    graph_edges: 'col-graph',
   }
   const spaces: Record<string, DistanceSpace> = {
     memories: primarySpace,
     memories_lexical: 'l2',
+    graph_edges: 'cosine',
   }
   const items: Stored[] = []
   const calls: Array<{

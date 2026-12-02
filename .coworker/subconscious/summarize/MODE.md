@@ -53,6 +53,15 @@ purpose: "将短期对话中有价值的内容蒸馏为长期记忆，防止经�
 `category="experience"` 并追加 `user_preference` 标签。保留源消息语言，不要翻译用户或
 第三方文本。鼓励同时调用多次 `manage_memory`，每条独立写入。
 
+【实体关系】
+当记忆涉及持久事实或关系变化时，可在同一次 `manage_memory` 调用中额外传入 `relations`，
+把实体写入轻量时序关系图（Obsidian 实体卡片或 Chroma `graph_edges`）：
+- 新增或确认关系：`relations: ["Subject | Predicate | Object"]`，例如
+  `relations: ["小王 | 跟进 | 支付重构项目"]`。
+- 结束或失效旧关系：`relations: ["!Subject | OldPredicate | OldObject"]`，例如
+  `relations: ["!小王 | 负责 | 旧缓存改造"]`。
+Subject / Predicate / Object 使用源消息语言原文，不要翻译；只在确有持久关系时传入，普通事实无需填写。
+
 【通信规则】
 - 你的 bubble_done 结论不会传递给主线。
 - 不要调用 bubble_send——静默运行，不打扰主线。

@@ -1,6 +1,16 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { MemoryRecord } from '@coworker/contracts'
 import { includesArchived } from '../filter.js'
+import {
+  canonicalEntityId,
+  displayEntityName,
+  edgeMatchesTimeWindow,
+  normalizeEntityName,
+  type GraphEdge,
+  type GraphQueryOptions,
+  type GraphQueryResult,
+  type MemoryRelationInput,
+} from '../graph.js'
 import { rankLexically } from '../lexical.js'
 import type {
   MemoryDeleteOptions,
@@ -20,6 +30,8 @@ export interface ChromaHttpStoreOptions {
   collectionName?: string
   /** Collection for hash vectors written while no embedder is configured. */
   fallbackCollectionName?: string
+  /** Collection holding temporal entity-relation edges. */
+  graphCollectionName?: string
   tenant?: string
   database?: string
   timeoutMs?: number
@@ -113,6 +125,13 @@ interface CollectionQueryResponse {
 const FALLBACK_VECTOR_DIM = 128
 const DEFAULT_COLLECTION = 'memories'
 const DEFAULT_FALLBACK_COLLECTION = 'memories_lexical'
+const DEFAULT_GRAPH_COLLECTION = 'graph_edges'
+/** Entity rows read per page while rebuilding the lightweight alias map. */
+const ENTITY_ALIAS_PAGE = 1_000
+/** Vector candidates requested per beam step. */
+const GRAPH_HOP_RESULTS = 5
+/** Neighbor entities followed from the first hop. */
+const GRAPH_HOP_NEIGHBORS = 3
 /** Upper bound on records pulled for one lexical pass. */
 const LEXICAL_SCAN_LIMIT = 2000
 /** Vector candidates requested before tag and time filters narrow them. */
@@ -405,6 +424,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private readonly baseUrl: string
   private readonly collectionName: string
   private readonly fallbackCollectionName: string
+  private readonly graphCollectionName: string
   private readonly tenant: string
   private readonly database: string
   private readonly timeoutMs: number
@@ -414,7 +434,11 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private readonly repairRetryDelaysMs: number[]
   private primaryId: string | null = null
   private fallbackId: string | null = null
+  private graphId: string | null = null
   private readonly warned = new Set<string>()
+  /** Lowercased entity name -> id/name per owner; never edge documents or vectors. */
+  private readonly entityAliases = new Map<string, Map<string, { id: string; name: string }>>()
+  private readonly entityAliasesLoaded = new Set<string>()
   /** The repair in flight, shared by every caller while it runs. */
   private indexRepair: Promise<MemoryIndexRepairReport[]> | null = null
   /** Ids deleted while that repair runs, which it must not write again. */
@@ -428,6 +452,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.collectionName = options.collectionName ?? DEFAULT_COLLECTION
     this.fallbackCollectionName = options.fallbackCollectionName ?? DEFAULT_FALLBACK_COLLECTION
+    this.graphCollectionName = options.graphCollectionName ?? DEFAULT_GRAPH_COLLECTION
     this.tenant = options.tenant ?? 'default_tenant'
     this.database = options.database ?? 'default_database'
     this.timeoutMs = options.timeoutMs ?? 10_000
@@ -463,14 +488,28 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     await this.probe()
     const primary = await this.ensureCollection(this.collectionName)
     const fallback = await this.ensureCollection(this.fallbackCollectionName)
+    // A new edge collection is asked for cosine space; an existing one keeps
+    // whichever space its response reports, exactly like the memory collections.
+    const graph = await this.ensureCollection(this.graphCollectionName, undefined, {
+      'hnsw:space': 'cosine',
+    })
     this.primaryId = primary.id
     this.fallbackId = fallback.id
+    this.graphId = graph.id
   }
 
-  private async ensureCollection(name: string, signal?: AbortSignal): Promise<EnsuredCollection> {
+  private async ensureCollection(
+    name: string,
+    signal?: AbortSignal,
+    metadata?: Record<string, unknown>,
+  ): Promise<EnsuredCollection> {
     const col = await this.requestJson<CollectionResponse>(`${this.apiBase()}/collections`, {
       method: 'POST',
-      body: JSON.stringify({ name, get_or_create: true }),
+      body: JSON.stringify({
+        name,
+        get_or_create: true,
+        ...(metadata ? { metadata } : {}),
+      }),
       signal,
     })
     const space =
@@ -500,6 +539,11 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return this.fallbackId
   }
 
+  private requireGraph(): string {
+    if (!this.graphId) throw new Error('ChromaHttpMemoryStore not initialized')
+    return this.graphId
+  }
+
   private warnOnce(warning: ChromaStoreWarning): void {
     if (this.warned.has(warning.code)) return
     this.warned.add(warning.code)
@@ -514,6 +558,12 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     if (!userId) return null
     const ids = userIdsEquivalentTo(userId)
     return ids.length > 1 ? { user_id: { $in: ids } } : { user_id: ids[0] }
+  }
+
+  /** Graph rows carry `owner` rather than `user_id`. */
+  private ownerWhere(owner: string): Where {
+    const ids = userIdsEquivalentTo(owner)
+    return ids.length > 1 ? { owner: { $in: ids } } : { owner: ids[0] }
   }
 
   private buildWhere(options: {
@@ -1320,6 +1370,396 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return null
   }
 
+  /** Adds one name to the tiny per-owner dictionary used to find seed entities. */
+  private rememberEntityAlias(owner: string, id: string, name: string): void {
+    let map = this.entityAliases.get(owner)
+    if (!map) {
+      map = new Map()
+      this.entityAliases.set(owner, map)
+    }
+    map.set(normalizeEntityName(name), { id, name: displayEntityName(name) })
+  }
+
+  /**
+   * Reads only `metadatas` from `graph_edges`, in pages, to rebuild an owner's
+   * entity dictionary. No documents or vectors are kept in Node memory.
+   */
+  private async loadEntityAliases(
+    owner: string,
+    signal?: AbortSignal,
+  ): Promise<Map<string, { id: string; name: string }>> {
+    let map = this.entityAliases.get(owner)
+    if (!map) {
+      map = new Map()
+      this.entityAliases.set(owner, map)
+    }
+    if (this.entityAliasesLoaded.has(owner)) return map
+    const collectionId = this.requireGraph()
+    const where = this.ownerWhere(owner)
+    let offset = 0
+    for (;;) {
+      const res = await this.requestJson<CollectionGetResponse>(
+        `${this.apiBase()}/collections/${collectionId}/get`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            where,
+            offset,
+            limit: ENTITY_ALIAS_PAGE,
+            include: ['metadatas'],
+          }),
+          signal,
+        },
+      )
+      const ids = res.ids ?? []
+      if (ids.length === 0) break
+      ids.forEach((_id, index) => {
+        const meta = res.metadatas?.[index] ?? {}
+        const subjectId = firstString(meta, 'subject_id')
+        const subjectName = firstString(meta, 'subject_name')
+        const objectId = firstString(meta, 'object_id')
+        const objectName = firstString(meta, 'object_name')
+        if (subjectId && subjectName) this.rememberEntityAlias(owner, subjectId, subjectName)
+        if (objectId && objectName) this.rememberEntityAlias(owner, objectId, objectName)
+      })
+      offset += ids.length
+      if (ids.length < ENTITY_ALIAS_PAGE) break
+    }
+    this.entityAliasesLoaded.add(owner)
+    return map
+  }
+
+  async applyRelations(
+    owner: string,
+    relations: MemoryRelationInput[],
+    options: {
+      sourceMemoryId?: string
+      now?: string
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ added: number; invalidated: number }> {
+    const ownerId = canonicalUserId(owner)
+    const now = options.now ?? new Date().toISOString()
+    const nowMs = parseIsoMillis(now) ?? Date.now()
+    const graphId = this.requireGraph()
+    const additions: Array<{
+      subjectId: string
+      objectId: string
+      subject: string
+      object: string
+      predicate: string
+      document: string
+    }> = []
+    const seenAdditions = new Set<string>()
+
+    for (const relation of relations) {
+      if (relation.op !== 'add') continue
+      const subject = displayEntityName(relation.subject)
+      const predicate = displayEntityName(relation.predicate)
+      const object = displayEntityName(relation.object)
+      if (!subject || !predicate || !object) continue
+      const subjectId = canonicalEntityId(subject)
+      const objectId = canonicalEntityId(object)
+      if (!subjectId || !objectId) continue
+      const key = `${subjectId}\u0000${predicate.normalize('NFKC').toLowerCase()}\u0000${objectId}`
+      if (seenAdditions.has(key)) continue
+      const active = await this.fetchWhere(
+        graphId,
+        {
+          $and: [
+            this.ownerWhere(ownerId),
+            { subject_id: subjectId },
+            { predicate },
+            { object_id: objectId },
+            { valid_to_ms: 0 },
+          ],
+        },
+        1,
+      )
+      if (active.length > 0) continue
+      seenAdditions.add(key)
+      additions.push({
+        subjectId,
+        objectId,
+        subject,
+        object,
+        predicate,
+        document: `${subject} ${predicate} ${object}`,
+      })
+    }
+
+    let vectors: Array<number[] | null> = additions.map(() => null)
+    if (additions.length > 0 && options.embed) {
+      try {
+        vectors = await options.embed(
+          additions.map(({ document }) => document),
+          options.signal,
+        )
+      } catch {
+        // The lexical projection keeps relation search working without an embedder.
+      }
+    }
+
+    let added = 0
+    for (const [index, addition] of additions.entries()) {
+      if (options.signal?.aborted) break
+      const embedded = vectors[index]
+      const vector =
+        embedded && embedded.length > 0
+          ? normalizeVector(embedded)
+          : lexicalFallbackVector(addition.document)
+      await this.requestJson(`${this.apiBase()}/collections/${graphId}/upsert`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ids: [`edge_${randomUUID()}`],
+          embeddings: [vector],
+          documents: [addition.document],
+          metadatas: [
+            {
+              owner: ownerId,
+              subject_id: addition.subjectId,
+              subject_name: addition.subject,
+              predicate: addition.predicate,
+              object_id: addition.objectId,
+              object_name: addition.object,
+              valid_from: now,
+              valid_from_ms: nowMs,
+              valid_to: '',
+              valid_to_ms: 0,
+              source_memory_id: options.sourceMemoryId ?? '',
+            },
+          ],
+        }),
+        signal: options.signal,
+      })
+      this.rememberEntityAlias(ownerId, addition.subjectId, addition.subject)
+      this.rememberEntityAlias(ownerId, addition.objectId, addition.object)
+      added += 1
+    }
+
+    let invalidated = 0
+    for (const relation of relations) {
+      if (relation.op !== 'invalidate' || options.signal?.aborted) continue
+      const subject = displayEntityName(relation.subject)
+      const predicate = displayEntityName(relation.predicate)
+      const object = displayEntityName(relation.object)
+      if (!subject || !predicate || !object) continue
+      const subjectId = canonicalEntityId(subject)
+      const objectId = canonicalEntityId(object)
+      if (!subjectId || !objectId) continue
+      const matches = await this.fetchWhere(
+        graphId,
+        {
+          $and: [
+            this.ownerWhere(ownerId),
+            { subject_id: subjectId },
+            { predicate },
+            { object_id: objectId },
+            { valid_to_ms: 0 },
+          ],
+        },
+        100,
+      )
+      for (const match of matches) {
+        await this.patchMetadata(graphId, match.id, match.meta, {
+          valid_to: now,
+          valid_to_ms: nowMs,
+        })
+        invalidated += 1
+      }
+    }
+
+    return { added, invalidated }
+  }
+
+  private toGraphEdge(id: string, meta: Record<string, unknown>, score?: number): GraphEdge | null {
+    const owner = firstString(meta, 'owner')
+    const subjectId = firstString(meta, 'subject_id')
+    const subjectName = firstString(meta, 'subject_name')
+    const predicate = firstString(meta, 'predicate')
+    const objectId = firstString(meta, 'object_id')
+    const objectName = firstString(meta, 'object_name')
+    const validFrom = firstString(meta, 'valid_from')
+    if (!owner || !subjectId || !objectId || !predicate || !validFrom) return null
+    const validTo = firstString(meta, 'valid_to')
+    const sourceMemoryId = firstString(meta, 'source_memory_id')
+    return {
+      id,
+      owner: canonicalUserId(owner),
+      subject_id: subjectId,
+      subject_name: subjectName,
+      predicate,
+      object_id: objectId,
+      object_name: objectName,
+      valid_from: validFrom,
+      valid_to: validTo || null,
+      ...(sourceMemoryId ? { source_memory_id: sourceMemoryId } : {}),
+      ...(score !== undefined ? { score } : {}),
+    }
+  }
+
+  /** Owner and temporal clauses shared by every graph query. */
+  private graphWhere(
+    owners: string[],
+    start: string | undefined,
+    end: string | undefined,
+    extra?: Where,
+  ): Where {
+    const ownerIds = [...new Set(owners.flatMap((owner) => userIdsEquivalentTo(owner)))]
+    const clauses: Where[] = [
+      ownerIds.length > 1 ? { owner: { $in: ownerIds } } : { owner: ownerIds[0] },
+    ]
+    if (!start && !end) {
+      clauses.push({ valid_to_ms: 0 })
+    } else {
+      const endMs = parseIsoMillis(end)
+      if (endMs !== null) clauses.push({ valid_from_ms: { $lte: endMs } })
+    }
+    if (extra) clauses.push(extra)
+    return clauses.length === 1 ? clauses[0]! : { $and: clauses }
+  }
+
+  /**
+   * One vector-guided beam step: rank the active (or windowed) relations that
+   * touch the frontier by exact cosine similarity, scaled back from the
+   * collection's distance space.
+   */
+  private async graphHop(
+    owners: string[],
+    frontier: string[],
+    vector: number[],
+    start: string | undefined,
+    end: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<GraphEdge[]> {
+    if (frontier.length === 0) return []
+    const graphId = this.requireGraph()
+    const where = this.graphWhere(owners, start, end, {
+      $or: [{ subject_id: { $in: frontier } }, { object_id: { $in: frontier } }],
+    })
+    const space = this.spaceFor(graphId)
+    const hits = await this.queryVectors(graphId, vector, where, GRAPH_HOP_RESULTS, signal)
+    const edges: GraphEdge[] = []
+    for (const hit of hits) {
+      const score = cosineSimilarityFromDistance(hit.distance, space)
+      const edge = this.toGraphEdge(hit.id, hit.meta, score)
+      if (!edge) continue
+      if (!edgeMatchesTimeWindow(edge, start, end)) continue
+      edges.push(edge)
+    }
+    return edges
+  }
+
+  /**
+   * Vector-guided beam search over `graph_edges`:
+   * 1. match entity names in the query (longest first) and seed from memories;
+   * 2. rank relations touching the seeds;
+   * 3. follow up to three newly discovered entities for one more hop.
+   */
+  async queryGraph(
+    options: GraphQueryOptions & { owners: string[] },
+    signal?: AbortSignal,
+  ): Promise<GraphQueryResult> {
+    const owners = [
+      ...new Set(
+        options.owners
+          .map((owner) => String(owner ?? '').trim())
+          .filter((owner) => owner.length > 0)
+          .map((owner) => canonicalUserId(owner)),
+      ),
+    ]
+    if (owners.length === 0 || !this.graphId) return { edges: [], memoryIds: [] }
+
+    const dictionaries = await Promise.all(
+      owners.map((owner) => this.loadEntityAliases(owner, signal)),
+    )
+    // The same name may exist in two readable namespaces; both ids can seed.
+    const dictionary = new Map<string, { id: string; name: string }>()
+    for (const entries of dictionaries) {
+      for (const [key, value] of entries) dictionary.set(`${key}\u0000${value.id}`, value)
+    }
+    const queryLower = options.query.toLowerCase()
+    const names = [...dictionary.values()]
+      .map((entry) => ({ id: entry.id, name: entry.name.toLowerCase() }))
+      .filter((entry) => entry.name.length > 0)
+      .sort((left, right) => right.name.length - left.name.length)
+    const seeds = new Set<string>()
+    const matchedNames: string[] = []
+    for (const entry of names) {
+      if (!queryLower.includes(entry.name)) continue
+      // A shorter entity already inside a longer matched name is partial noise.
+      if (matchedNames.some((existing) => existing.includes(entry.name))) continue
+      seeds.add(entry.id)
+      matchedNames.push(entry.name)
+    }
+
+    const seedMemoryIds = options.seedMemoryIds ?? []
+    if (seedMemoryIds.length > 0) {
+      const where = this.graphWhere(owners, options.start, options.end, {
+        source_memory_id: { $in: seedMemoryIds },
+      })
+      try {
+        const entries = await this.fetchWhere(this.requireGraph(), where, 500)
+        for (const entry of entries) {
+          const edge = this.toGraphEdge(entry.id, entry.meta)
+          if (!edge || !edgeMatchesTimeWindow(edge, options.start, options.end)) continue
+          seeds.add(edge.subject_id)
+          seeds.add(edge.object_id)
+        }
+      } catch {
+        // Seeded entities are optional; the name matches still seed the walk.
+      }
+    }
+    if (seeds.size === 0) return { edges: [], memoryIds: [] }
+
+    const queryVector =
+      options.queryVector && options.queryVector.length > 0
+        ? options.queryVector
+        : lexicalFallbackVector(options.query)
+    const found = new Map<string, GraphEdge>()
+    const absorb = (edges: GraphEdge[]): GraphEdge[] => {
+      for (const edge of edges) {
+        const existing = found.get(edge.id)
+        if (existing && (existing.score ?? 0) >= (edge.score ?? 0)) continue
+        found.set(edge.id, edge)
+      }
+      return edges
+    }
+    const visited = new Set(seeds)
+    const hopOne = absorb(
+      await this.graphHop(owners, [...seeds], queryVector, options.start, options.end, signal),
+    )
+    const neighborScores = new Map<string, number>()
+    for (const edge of hopOne) {
+      for (const id of [edge.subject_id, edge.object_id]) {
+        if (visited.has(id)) continue
+        neighborScores.set(id, Math.max(neighborScores.get(id) ?? 0, edge.score ?? 0))
+      }
+    }
+    const frontier = [...neighborScores.entries()]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .slice(0, GRAPH_HOP_NEIGHBORS)
+      .map(([id]) => id)
+    for (const id of frontier) visited.add(id)
+
+    if ((options.maxHops ?? 2) >= 2 && frontier.length > 0) {
+      absorb(await this.graphHop(owners, frontier, queryVector, options.start, options.end, signal))
+    }
+
+    const maxEdges = options.maxEdges ?? 10
+    const edges = [...found.values()]
+      .sort(
+        (left, right) =>
+          (right.score ?? 0) - (left.score ?? 0) || right.valid_from.localeCompare(left.valid_from),
+      )
+      .slice(0, maxEdges)
+    const memoryIds = [
+      ...new Set(edges.map((edge) => edge.source_memory_id ?? '').filter((id) => id.length > 0)),
+    ]
+    return { edges, memoryIds }
+  }
+
   async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
     // Active records are selected in process so legacy rows without `status`
     // stay visible and archived rows never crowd out the requested limit.
@@ -1417,6 +1857,9 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   async close(): Promise<void> {
     this.primaryId = null
     this.fallbackId = null
+    this.graphId = null
+    this.entityAliases.clear()
+    this.entityAliasesLoaded.clear()
   }
 
   private toRecord(

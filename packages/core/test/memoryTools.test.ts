@@ -474,18 +474,30 @@ describe('query_memory on the file backend', () => {
     return dirs.map((dir) => `- ${dir}`).join('\n')
   }
 
+  async function guidanceFor(
+    dir: string,
+    locale: 'zh-CN' | 'en',
+    owners: string[] = ['main', 'shared'],
+  ): Promise<string> {
+    const memoryDirs = owners.map((owner) => path.resolve(dir, owner))
+    const entityDirs = owners.map((owner) => path.resolve(dir, '..', 'entities', owner))
+    return withLocale(locale, () =>
+      tr('memory.query.file_backend_guidance', {
+        directories: directoryListing(memoryDirs),
+        entity_directories: directoryListing(entityDirs),
+      }),
+    )
+  }
+
   it('points the model at the readable Markdown directories in both locales', async () => {
     const { memory, dir } = await fileMemory()
     await memory.write('main archive note')
     const snapshotDir = path.join(tempDir(), 'qmem')
     const [query] = createMemoryTools(memory, { snapshotDir })
     const tool = query as Tool
-    const dirs = [path.resolve(dir, 'main'), path.resolve(dir, 'shared')]
 
     for (const locale of ['zh-CN', 'en'] as const) {
-      const expected = withLocale(locale, () =>
-        tr('memory.query.file_backend_guidance', { directories: directoryListing(dirs) }),
-      )
+      const expected = await guidanceFor(dir, locale)
       const out = text(await withLocale(locale, () => tool.execute({ query: 'archive' }, {})))
       expect(out, locale).toBe(expected)
     }
@@ -511,11 +523,15 @@ describe('query_memory on the file backend', () => {
     const out = text(await tool.execute({ query: 'archive' }, {}))
     expect(out).toContain(path.resolve(dir, 'sprite_scout'))
     expect(out).toContain(path.resolve(dir, 'shared'))
+    expect(out).toContain(path.resolve(dir, '..', 'entities', 'sprite_scout'))
+    expect(out).toContain(path.resolve(dir, '..', 'entities', 'shared'))
     expect(out).not.toContain(path.resolve(dir, 'main'))
+    expect(out).not.toContain(path.resolve(dir, '..', 'entities', 'main'))
 
     // An explicitly requested owner is honored only when the scope may read it.
     const deniedMain = text(await tool.execute({ query: 'archive', owner: MAIN_MEMORY_OWNER }, {}))
     expect(deniedMain).toContain(tr('memory.query.file_backend_no_dirs'))
+    expect(deniedMain).toContain(tr('memory.query.file_backend_no_entity_dirs'))
     expect(deniedMain).not.toContain(path.resolve(dir, 'main'))
 
     const deniedSprite = text(
@@ -534,10 +550,7 @@ describe('query_memory on the file backend', () => {
       snapshotDir,
     })
     const tool = query as Tool
-    const dirs = [path.resolve(dir, 'main'), path.resolve(dir, 'shared')]
-    const englishGuidance = withLocale('en', () =>
-      tr('memory.query.file_backend_guidance', { directories: directoryListing(dirs) }),
-    )
+    const englishGuidance = await guidanceFor(dir, 'en')
     const search = vi.spyOn(memory, 'search')
 
     const out = text(await withLocale('en', () => tool.execute({ query: '方案', ...WINDOW }, {})))

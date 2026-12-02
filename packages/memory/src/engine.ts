@@ -23,6 +23,12 @@ import {
   type ScopedMemoryEngine,
   type ScopedMemoryViewOptions,
 } from './scoped.js'
+import {
+  parseRelationString,
+  type GraphQueryOptions,
+  type GraphQueryResult,
+  type MemoryRelationInput,
+} from './graph.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
 import { normalizeVector } from './vectors.js'
@@ -55,6 +61,28 @@ function normalizeTags(tags?: string[]): string[] {
     if (!cleaned || seen.has(cleaned)) continue
     seen.add(cleaned)
     out.push(cleaned)
+  }
+  return out
+}
+
+function normalizeRelations(
+  relations: Array<string | MemoryRelationInput> | undefined,
+): MemoryRelationInput[] {
+  if (!Array.isArray(relations)) return []
+  const out: MemoryRelationInput[] = []
+  for (const entry of relations) {
+    if (typeof entry === 'string') {
+      const parsed = parseRelationString(entry)
+      if (parsed) out.push(parsed)
+      continue
+    }
+    if (!entry || typeof entry !== 'object') continue
+    const subject = String(entry.subject ?? '').trim()
+    const predicate = String(entry.predicate ?? '').trim()
+    const object = String(entry.object ?? '').trim()
+    if (!subject || !predicate || !object) continue
+    if (entry.op !== 'add' && entry.op !== 'invalidate') continue
+    out.push({ subject, predicate, object, op: entry.op })
   }
   return out
 }
@@ -244,6 +272,7 @@ export class MemoryEngine implements MemoryAccess {
           }
 
           const supersededIds = await this.applySupersedes(ids, options.supersedes, userId)
+          await this.applyRelationsForWrite(userId, options.relations, ids[0], options.signal)
           return {
             status: mutated ? 'stored' : ids.length > 0 ? 'duplicate' : 'empty',
             ids,
@@ -303,6 +332,7 @@ export class MemoryEngine implements MemoryAccess {
     }
 
     const supersededIds = await this.applySupersedes(ids, options.supersedes, userId)
+    await this.applyRelationsForWrite(userId, options.relations, ids[0], options.signal)
     return {
       status: allDuplicate ? 'duplicate' : 'stored',
       ids,
@@ -338,6 +368,31 @@ export class MemoryEngine implements MemoryAccess {
       this.logger?.debug(`Memory superseded [${raw}] -> [${replacement}]`)
     }
     return applied
+  }
+
+  /**
+   * Records this write's entity relations in the store's graph. Relations are
+   * secondary evidence: a graph failure is logged and never loses the memory
+   * that was just written.
+   */
+  private async applyRelationsForWrite(
+    owner: string,
+    relations: Array<string | MemoryRelationInput> | undefined,
+    sourceMemoryId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.store.applyRelations) return
+    const parsed = normalizeRelations(relations)
+    if (parsed.length === 0) return
+    try {
+      await this.store.applyRelations(owner, parsed, {
+        ...(sourceMemoryId ? { sourceMemoryId } : {}),
+        embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
+        ...(signal ? { signal } : {}),
+      })
+    } catch (err) {
+      this.logger?.warn('Long-term memory relations were not stored', err)
+    }
   }
 
   async search(
@@ -440,6 +495,12 @@ export class MemoryEngine implements MemoryAccess {
       updated_at: new Date().toISOString(),
     }
     await this.store.upsert(updated, vector)
+    await this.applyRelationsForWrite(
+      existing.user_id,
+      options.relations,
+      updated.id,
+      options.signal,
+    )
     this.logger?.debug(`Memory updated [${id}]: ${preview(updated.content)}`)
     return updated
   }
@@ -494,6 +555,46 @@ export class MemoryEngine implements MemoryAccess {
     ])
   }
 
+  /**
+   * Directories holding the entity cards of the requested namespace, or of the
+   * default scope (this owner plus `shared`) when none is named.
+   */
+  readableEntityDirs(requestedOwner?: string): string[] {
+    const named = typeof requestedOwner === 'string' ? requestedOwner.trim() : ''
+    const owners = named ? [canonicalUserId(named)] : [this.defaultUserId, SHARED_MEMORY_OWNER]
+    return this.entityDirsForOwners(owners)
+  }
+
+  /** Entity-card directories for explicit namespaces, used by scoped views too. */
+  entityDirsForOwners(owners: readonly string[]): string[] {
+    if (!this.store.readableEntityDirs) return []
+    return this.store.readableEntityDirs([
+      ...new Set(owners.map((owner) => canonicalUserId(owner))),
+    ])
+  }
+
+  /**
+   * Walks temporal entity relations. Without an explicit owner the default
+   * namespace and `shared` are read, matching `readableStorageDirs`; scoped
+   * views pass their readable owners instead.
+   */
+  async queryGraph(options: GraphQueryOptions, signal?: AbortSignal): Promise<GraphQueryResult> {
+    if (!this.store.queryGraph) return { edges: [], memoryIds: [] }
+    const named = [
+      ...new Set(
+        (options.owners ?? [])
+          .map((owner) => String(owner ?? '').trim())
+          .filter((owner) => owner.length > 0)
+          .map((owner) => canonicalUserId(owner)),
+      ),
+    ]
+    const owners =
+      named.length > 0
+        ? named
+        : [...new Set([this.defaultUserId, SHARED_MEMORY_OWNER].map(canonicalUserId))]
+    return this.store.queryGraph({ ...options, owners }, signal)
+  }
+
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
     const deleted = await this.store.delete(id, options)
     if (deleted) {
@@ -515,6 +616,22 @@ export class MemoryEngine implements MemoryAccess {
     if (!this.store.usesVectors) return null
     const vector = await this.embedder.embed(text, signal)
     return vector && vector.length > 0 ? normalizeVector(vector) : vector
+  }
+
+  /**
+   * Embeds relation documents through the same embedder as memories and
+   * normalizes every vector. Null entries stay null so the graph backend can
+   * fall back to its lexical projection.
+   */
+  private async embedBatchNormalized(
+    texts: string[],
+    signal?: AbortSignal,
+  ): Promise<Array<number[] | null>> {
+    if (texts.length === 0) return []
+    const vectors = await this.embedder.embedBatch(texts, signal)
+    return vectors.map((vector) =>
+      vector && vector.length > 0 ? normalizeVector(vector) : (vector ?? null),
+    )
   }
 
   async close(): Promise<void> {

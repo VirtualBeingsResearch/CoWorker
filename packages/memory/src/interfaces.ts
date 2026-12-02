@@ -1,4 +1,5 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
+import type { GraphQueryOptions, GraphQueryResult, MemoryRelationInput } from './graph.js'
 
 /**
  * Where this package reports its diagnostic lines. It is the shape of a scoped
@@ -112,6 +113,31 @@ export interface MemoryStore {
    * inspects a non-searchable backend itself. Absent for stores without files.
    */
   readableStorageDirs?(owners: string[]): string[]
+  /**
+   * Directories holding the Obsidian entity cards of the given namespaces.
+   * Absent for stores that keep no entity files.
+   */
+  readableEntityDirs?(owners: string[]): string[]
+  /**
+   * Records temporal entity relations against an owner's entity cards. The
+   * source memory id is embedded in a file backend and stored as metadata in
+   * a vector backend.
+   */
+  applyRelations?(
+    owner: string,
+    relations: MemoryRelationInput[],
+    options: {
+      sourceMemoryId?: string
+      now?: string
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    },
+  ): Promise<{ added: number; invalidated: number }>
+  /** Walks active (or windowed) relations from entity and memory seeds. */
+  queryGraph?(
+    options: GraphQueryOptions & { owners: string[] },
+    signal?: AbortSignal,
+  ): Promise<GraphQueryResult>
   /** Soft-archives the record by default; `hard: true` removes it physically. */
   delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
   /** Returns an archived or superseded record to `active`, or null when absent. */
@@ -160,6 +186,8 @@ export interface MemoryWriteOptions {
   infer?: boolean
   /** Existing memories this write replaces; they are soft-marked as superseded. */
   supersedes?: string[]
+  /** Temporal entity relations recorded alongside the memory. */
+  relations?: Array<string | MemoryRelationInput>
   signal?: AbortSignal
 }
 
@@ -176,6 +204,8 @@ export interface MemoryWriteResult {
 export interface MemoryUpdateOptions {
   tags?: string[]
   category?: string
+  /** Temporal entity relations recorded alongside the updated memory. */
+  relations?: Array<string | MemoryRelationInput>
   signal?: AbortSignal
 }
 
@@ -204,6 +234,13 @@ export interface MemoryAccess {
    * that namespace when this scope may read it.
    */
   readableStorageDirs(requestedOwner?: string): string[]
+  /**
+   * Directories holding the entity cards readable in this access scope. A
+   * scoped view only reports its own namespace and `shared`.
+   */
+  readableEntityDirs(requestedOwner?: string): string[]
+  /** Walks the temporal entity-relation graph inside this access scope. */
+  queryGraph(options: GraphQueryOptions, signal?: AbortSignal): Promise<GraphQueryResult>
   /** Soft-archives the record by default; `hard: true` removes it physically. */
   delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
   /** Returns an archived or superseded record to `active`, or null when absent. */

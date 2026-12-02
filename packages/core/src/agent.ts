@@ -1,7 +1,7 @@
 import { getLogger } from './logger.js'
 import path from 'node:path'
-import type { ContentBlock } from '@coworker/contracts'
-import type { MemoryAccess } from '@coworker/memory'
+import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
+import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
 import { classifyCycleError, type ClassifiedCycleError, type CycleErrorCategory } from './errors.js'
@@ -1134,6 +1134,7 @@ export class AgentRuntime {
     if (!this.autoRecallEnabled || !this.memory.supportsSearch || !queryText.trim()) return
     const excluded = this.getRecalledIds()
     log.debug('Starting long-term auto-recall')
+    let fresh: MemoryRecord[] = []
     try {
       const hits = await this.memory.search(
         {
@@ -1143,9 +1144,32 @@ export class AgentRuntime {
         },
         signal,
       )
-      const fresh = hits.filter((m) => !excluded.has(m.id))
-      if (fresh.length === 0) return
-      const lines = [tr('loop.auto_recall_title')]
+      fresh = hits.filter((m) => !excluded.has(m.id))
+    } catch (err) {
+      // Auto-recall failure must never break the main loop
+      log.warn('Long-term auto-recall query failed, skipping:', err)
+    }
+
+    // One active-only hop adds a compact relation block at the tail of the
+    // recalled message, so even a query that ranks no memory can surface a
+    // known relationship without touching the prompt prefix.
+    let relations: GraphEdge[] = []
+    if (typeof this.memory.queryGraph === 'function') {
+      try {
+        const graph = await this.memory.queryGraph(
+          { query: queryText, maxHops: 1, maxEdges: 5 },
+          signal,
+        )
+        relations = graph.edges
+      } catch (err) {
+        log.warn('Long-term auto-recall relation query failed, skipping:', err)
+      }
+    }
+
+    if (fresh.length === 0 && relations.length === 0) return
+    const lines: string[] = []
+    if (fresh.length > 0) {
+      lines.push(tr('loop.auto_recall_title'))
       for (let i = 0; i < fresh.length; i += 1) {
         const m = fresh[i]!
         lines.push(
@@ -1157,18 +1181,30 @@ export class AgentRuntime {
           }),
         )
       }
-      this.shortTerm.append({
-        role: 'user',
-        content: lines.join('\n'),
-        recalled_memory_ids: fresh.map((m) => m.id),
-        source: 'auto_recall',
-      })
-      this.interactionLog?.logAutoRecall(queryText, fresh)
-      log.debug(`Auto-recalled ${fresh.length} long-term memories`)
-    } catch (err) {
-      // Auto-recall failure must never break the main loop
-      log.warn('Long-term auto-recall query failed, skipping:', err)
     }
+    if (relations.length > 0) {
+      lines.push(tr('loop.auto_recall_relations_title'))
+      relations.forEach((edge, index) => {
+        lines.push(
+          tr('loop.auto_recall_relation_item', {
+            index: index + 1,
+            subject: edge.subject_name,
+            predicate: edge.predicate,
+            object: edge.object_name,
+          }),
+        )
+      })
+    }
+    this.shortTerm.append({
+      role: 'user',
+      content: lines.join('\n'),
+      recalled_memory_ids: fresh.map((m) => m.id),
+      source: 'auto_recall',
+    })
+    if (fresh.length > 0) this.interactionLog?.logAutoRecall(queryText, fresh)
+    log.debug(
+      `Auto-recalled ${fresh.length} long-term memories and ${relations.length} relation(s)`,
+    )
   }
 
   private async executeSingleCycle(

@@ -1,5 +1,16 @@
+import { randomUUID } from 'node:crypto'
 import type { MemoryRecord } from '@coworker/contracts'
 import { includesArchived, matchesMemoryListFilter } from '../filter.js'
+import {
+  canonicalEntityId,
+  displayEntityName,
+  edgeMatchesTimeWindow,
+  normalizeEntityName,
+  type GraphEdge,
+  type GraphQueryOptions,
+  type GraphQueryResult,
+  type MemoryRelationInput,
+} from '../graph.js'
 import type {
   MemoryDeleteOptions,
   MemoryListFilter,
@@ -12,6 +23,12 @@ import { canonicalUserId, isSameMemoryUser } from '../users.js'
 interface StoredMemory {
   record: MemoryRecord
   vector: Float32Array | null
+}
+
+interface StoredEdge {
+  edge: GraphEdge
+  vector: Float32Array | null
+  document: string
 }
 
 function isActive(record: MemoryRecord): boolean {
@@ -85,6 +102,9 @@ export class InMemoryMemoryStore implements MemoryStore {
   readonly usesVectors = true
   readonly supportsSearch = true
   private readonly records = new Map<string, StoredMemory>()
+  private readonly edges = new Map<string, StoredEdge>()
+  /** Lowercased entity name -> id/name, per owner, used for seed matching. */
+  private readonly aliases = new Map<string, Map<string, { id: string; name: string }>>()
 
   async init(): Promise<void> {
     // The map is ready from construction; there is nothing to open.
@@ -174,6 +194,273 @@ export class InMemoryMemoryStore implements MemoryStore {
     return matches.slice(0, limit)
   }
 
+  private rememberAlias(owner: string, id: string, name: string): void {
+    let map = this.aliases.get(owner)
+    if (!map) {
+      map = new Map()
+      this.aliases.set(owner, map)
+    }
+    map.set(normalizeEntityName(name), { id, name: displayEntityName(name) })
+  }
+
+  private aliasesFor(owners: string[]): Map<string, { id: string; name: string }> {
+    for (const stored of this.edges.values()) {
+      if (!owners.some((owner) => isSameMemoryUser(stored.edge.owner, owner))) continue
+      this.rememberAlias(stored.edge.owner, stored.edge.subject_id, stored.edge.subject_name)
+      this.rememberAlias(stored.edge.owner, stored.edge.object_id, stored.edge.object_name)
+    }
+    const merged = new Map<string, { id: string; name: string }>()
+    for (const owner of owners) {
+      const map = this.aliases.get(owner)
+      if (!map) continue
+      for (const [key, value] of map) merged.set(`${key}|${value.id}`, value)
+    }
+    return merged
+  }
+
+  async applyRelations(
+    owner: string,
+    relations: MemoryRelationInput[],
+    options: {
+      sourceMemoryId?: string
+      now?: string
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ added: number; invalidated: number }> {
+    const ownerId = canonicalUserId(owner)
+    const now = options.now ?? new Date().toISOString()
+    const additions: Array<{
+      edge: GraphEdge
+      vector: number[] | null
+      document: string
+    }> = []
+    const seenAdditions = new Set<string>()
+
+    for (const relation of relations) {
+      const subject = displayEntityName(relation.subject)
+      const predicate = displayEntityName(relation.predicate)
+      const object = displayEntityName(relation.object)
+      if (!subject || !predicate || !object) continue
+      const subjectId = canonicalEntityId(subject)
+      const objectId = canonicalEntityId(object)
+      if (!subjectId || !objectId) continue
+      if (relation.op === 'invalidate') continue
+      const key = `${subjectId}\u0000${predicate.normalize('NFKC').toLowerCase()}\u0000${objectId}`
+      if (seenAdditions.has(key)) continue
+      const duplicate = [...this.edges.values()].some(
+        ({ edge }) =>
+          isSameMemoryUser(edge.owner, ownerId) &&
+          edge.valid_to === null &&
+          edge.subject_id === subjectId &&
+          edge.object_id === objectId &&
+          edge.predicate.normalize('NFKC').trim().toLowerCase() ===
+            predicate.normalize('NFKC').trim().toLowerCase(),
+      )
+      if (duplicate) continue
+      seenAdditions.add(key)
+      additions.push({
+        edge: {
+          id: `edge_${randomUUID()}`,
+          owner: ownerId,
+          subject_id: subjectId,
+          subject_name: subject,
+          predicate,
+          object_id: objectId,
+          object_name: object,
+          valid_from: now,
+          valid_to: null,
+          ...(options.sourceMemoryId ? { source_memory_id: options.sourceMemoryId } : {}),
+        },
+        vector: null,
+        document: `${subject} ${predicate} ${object}`,
+      })
+    }
+
+    if (additions.length > 0 && options.embed) {
+      try {
+        const vectors = await options.embed(
+          additions.map(({ document }) => document),
+          options.signal,
+        )
+        additions.forEach((addition, index) => {
+          const vector = vectors[index]
+          addition.vector = vector && vector.length > 0 ? vector : null
+        })
+      } catch {
+        // Lexical scoring still works when the embedder is unavailable.
+      }
+    }
+    for (const addition of additions) {
+      this.edges.set(addition.edge.id, {
+        edge: addition.edge,
+        vector: toVector(addition.vector),
+        document: addition.document,
+      })
+      this.rememberAlias(ownerId, addition.edge.subject_id, addition.edge.subject_name)
+      this.rememberAlias(ownerId, addition.edge.object_id, addition.edge.object_name)
+    }
+
+    let invalidated = 0
+    for (const [id, stored] of this.edges) {
+      const { edge } = stored
+      if (!isSameMemoryUser(edge.owner, ownerId) || edge.valid_to !== null) continue
+      const match = relations.some(
+        (relation) =>
+          relation.op === 'invalidate' &&
+          canonicalEntityId(displayEntityName(relation.subject)) === edge.subject_id &&
+          canonicalEntityId(displayEntityName(relation.object)) === edge.object_id &&
+          displayEntityName(relation.predicate).normalize('NFKC').trim().toLowerCase() ===
+            edge.predicate.normalize('NFKC').trim().toLowerCase(),
+      )
+      if (!match) continue
+      this.edges.set(id, { ...stored, edge: { ...edge, valid_to: now } })
+      invalidated += 1
+    }
+
+    return { added: additions.length, invalidated }
+  }
+
+  private scoreEdges(
+    candidates: StoredEdge[],
+    query: string,
+    queryVector: number[] | null,
+  ): Array<{ stored: StoredEdge; score: number }> {
+    const lexical = rankLexically(
+      query,
+      candidates.map(({ document }) => ({ content: document })),
+    )
+    return candidates.map((stored, index) => {
+      let score = lexical[index] ?? 0
+      if (
+        queryVector &&
+        queryVector.length > 0 &&
+        stored.vector &&
+        stored.vector.length === queryVector.length
+      ) {
+        score = 0.8 * cosineSimilarity(queryVector, stored.vector) + 0.2 * score
+      }
+      return { stored, score }
+    })
+  }
+
+  private touchingEdges(owners: string[], frontier: Set<string>): StoredEdge[] {
+    const out: StoredEdge[] = []
+    for (const stored of this.edges.values()) {
+      const { edge } = stored
+      if (!owners.some((owner) => isSameMemoryUser(edge.owner, owner))) continue
+      if (!frontier.has(edge.subject_id) && !frontier.has(edge.object_id)) continue
+      out.push(stored)
+    }
+    return out
+  }
+
+  async queryGraph(
+    options: GraphQueryOptions & { owners: string[] },
+    _signal?: AbortSignal,
+  ): Promise<GraphQueryResult> {
+    const owners = [
+      ...new Set(
+        options.owners
+          .map((owner) => String(owner ?? '').trim())
+          .filter((owner) => owner.length > 0)
+          .map((owner) => canonicalUserId(owner)),
+      ),
+    ]
+    if (owners.length === 0) return { edges: [], memoryIds: [] }
+
+    const seeds = new Set<string>()
+    const query = options.query.toLowerCase()
+    const names = [...this.aliasesFor(owners).values()]
+      .map((entry) => ({
+        id: entry.id,
+        name: entry.name.toLowerCase(),
+      }))
+      .filter((entry) => entry.name.length > 0)
+      .sort((left, right) => right.name.length - left.name.length)
+    const matchedNames: string[] = []
+    for (const entry of names) {
+      if (!query.includes(entry.name)) continue
+      if (matchedNames.some((existing) => existing.includes(entry.name))) continue
+      seeds.add(entry.id)
+      matchedNames.push(entry.name)
+    }
+
+    if (options.seedMemoryIds && options.seedMemoryIds.length > 0) {
+      const wanted = new Set(options.seedMemoryIds)
+      for (const { edge } of this.edges.values()) {
+        if (!wanted.has(edge.source_memory_id ?? '')) continue
+        if (!owners.some((owner) => isSameMemoryUser(edge.owner, owner))) continue
+        if (!edgeMatchesTimeWindow(edge, options.start, options.end)) continue
+        seeds.add(edge.subject_id)
+        seeds.add(edge.object_id)
+      }
+    }
+    if (seeds.size === 0) return { edges: [], memoryIds: [] }
+
+    const queryVector = options.queryVector ?? null
+    const found = new Map<string, { edge: GraphEdge; score: number }>()
+    const visited = new Set(seeds)
+    const absorb = (
+      scored: Array<{ stored: StoredEdge; score: number }>,
+    ): Array<{ stored: StoredEdge; score: number }> => {
+      for (const { stored, score } of scored) {
+        const existing = found.get(stored.edge.id)
+        if (existing && existing.score >= score) continue
+        found.set(stored.edge.id, { edge: { ...stored.edge, score }, score })
+      }
+      return scored
+    }
+
+    const hopOne = absorb(
+      this.scoreEdges(
+        this.touchingEdges(owners, seeds).filter(({ edge }) =>
+          edgeMatchesTimeWindow(edge, options.start, options.end),
+        ),
+        options.query,
+        queryVector,
+      ),
+    )
+    const neighborScore = new Map<string, number>()
+    for (const { stored, score } of hopOne) {
+      for (const id of [stored.edge.subject_id, stored.edge.object_id]) {
+        if (visited.has(id)) continue
+        neighborScore.set(id, Math.max(neighborScore.get(id) ?? 0, score))
+      }
+    }
+    const frontier = [...neighborScore.entries()]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .slice(0, 3)
+      .map(([id]) => id)
+    for (const id of frontier) visited.add(id)
+
+    const maxHops = options.maxHops ?? 2
+    if (maxHops >= 2 && frontier.length > 0) {
+      absorb(
+        this.scoreEdges(
+          this.touchingEdges(owners, new Set(frontier)).filter(({ edge }) =>
+            edgeMatchesTimeWindow(edge, options.start, options.end),
+          ),
+          options.query,
+          queryVector,
+        ),
+      )
+    }
+
+    const maxEdges = options.maxEdges ?? 10
+    const edges = [...found.values()]
+      .map(({ edge, score }) => ({ ...edge, score }))
+      .sort(
+        (left, right) =>
+          (right.score ?? 0) - (left.score ?? 0) || right.valid_from.localeCompare(left.valid_from),
+      )
+      .slice(0, maxEdges)
+    const memoryIds = [
+      ...new Set(edges.map((edge) => edge.source_memory_id ?? '').filter((id) => id.length > 0)),
+    ]
+    return { edges, memoryIds }
+  }
+
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
     const stored = this.records.get(id)
     if (!stored) return false
@@ -199,5 +486,7 @@ export class InMemoryMemoryStore implements MemoryStore {
 
   async close(): Promise<void> {
     this.records.clear()
+    this.edges.clear()
+    this.aliases.clear()
   }
 }

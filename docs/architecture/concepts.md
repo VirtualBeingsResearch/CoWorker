@@ -95,7 +95,7 @@ coworker/
 └── data/                      # 运行时数据，启动后自动创建或写入
     ├── inbox/                 # 文件消息输入
     ├── outbox/                # 文件消息输出
-    ├── memory/                # long_term Markdown / ChromaDB 持久化 + short_term_snapshot.json + persons.json
+    ├── memory/                # long_term Markdown / entities 实体卡片 / ChromaDB 持久化 + short_term_snapshot.json + persons.json
     ├── identity/              # name.txt、personality.md 等
     ├── logs/                  # 日志和 interactions*.jsonl 分片
     ├── sprites/               # 精灵独立目录：manifest、身份、记忆、任务、闹钟、直聊与泡泡日志
@@ -193,6 +193,8 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 **Chroma 过滤下推与精确余弦评分**：Chroma 后端在每条记录上写入 `created_at_ms`、`updated_at_ms`、`status` 以及最多 20 个确定性的 `tag__*` 布尔键（同时保留 `tags` JSON 以便无损回读），并把 `status`、时间窗和标签条件下推为 `where` 子句，只在客户端复核无法下推的字段。集合的 `hnsw:space` 从 `ensureCollection` 响应读取（默认 `l2`）；所有写入和查询向量都归一化为单位向量，距离按真实空间还原为余弦相似度：`cosine` 用 `1-d`，`ip` 用 `1-d`，平方 L2 用 `1-d/2`，并裁剪到 `[0,1]`。修复索引时还会做一次不调用 embedding 模型的无损回填：补齐缺失的标量元数据并原地归一化旧向量，未迁移的旧记录在回填完成前由客户端过滤的兜底查询保证仍可召回。
 
+**时序实体关系图**：`manage_memory` 在写入或更新记忆时可额外接收只含字符串数组的 `relations` 字段（`["Subject | Predicate | Object"]` 新增关系，`["!Subject | Predicate | Object"]` 使旧关系失效），将实体关系写入轻量图；字段本身是静态 schema，主线与 `full` 泡泡完全一致，不破坏前缀缓存。`file` 后端把它写成 Obsidian 双向链接：`entities/<owner>/<entity>.md`（默认与 `long_term/` 同级，可用 `FileMemoryStoreOptions.entitiesDirectory` 覆盖），frontmatter 保存 `id`、`name`、`owner`、`aliases`、`updated_at`，正文分 `## Current Relations` 与 `## Historical Relations`，当前关系使用 `[[<objectSlug>|<objectName>]]` 并附 `source:` 指向来源记忆文件的相对路径；写入只触碰本次 subject 卡片，使用 `.tmp` + `renameSync` 原子替换，Node 进程不保留边图。关系有效区间由 `valid_from` / `valid_to` 表示，默认查询只看 active 关系，提供时间窗时按区间重叠匹配。Chroma 后端使用独立的 `graph_edges` 集合（新集合请求 `cosine` 空间），元数据保存 `subject_id` / `object_id`、`valid_from_ms` / `valid_to_ms` 和 `source_memory_id`；查询时先用轻量实体别名字典匹配查询中的实体名（长名优先），再用向量引导的两跳 beam search 扩展（每跳 5 个候选、第二跳最多 3 个新实体），距离按集合空间还原为余弦相似度并去重排序。内存只保留每个 owner 的实体别名字典，不保留边文档或向量。`query_memory` 在有搜索能力的后端会把 `[实体关系]` 证据与最多 3 条由 `source_memory_id` 水合且仍为 active 的记忆一并返回，`[自动回忆]` 则把单跳 active 关系追加到消息尾部，避免推翻前缀缓存。精灵作用域视图只能查询自己与 `shared` 的实体目录和关系图。
+
 **增量去重预筛**：背景园丁在进入模型之前先用 `findDuplicateClusters` 做毫秒级确定性预筛：可搜索后端（Chroma/内存）对最近更新记录做相似度检索并按连通分量聚类，`file` 后端用 CJK/Latin token Jaccard 与共享标签找候选。预筛时钟 `last_global_garden_wall` 随潜意识调度状态持久化；只有确实发现候选簇时才派生一个 `fresh_start` 园丁泡泡，上下文直接列出簇内记录的 id、分类、标签和正文，并要求它合并改写后用软归档或 `supersedes` 停用冗余/矛盾条目，拿不准时保留。没有候选时不会产生任何模型调用。
 
 **Pin 消息**：通过 `manage_pinned_context` 工具，模型可以将重要文本或文件内容"pin"住。Pin 的消息以真实消息形式存在于对话流中；当短期记忆压缩将其压掉后，下一个 cycle 会自动检测到缺失，把它重新 append 到 primary 末尾作为最新输入，起到保留缓存命中和定期强调的作用。文件 pin 在每次重注入时重新读取文件，始终保持最新内容。Pin 状态随快照持久化，重启后自动恢复。
@@ -201,7 +203,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 长期记忆后端可通过 `MEMORY__BACKEND` 选择：本机源码默认使用轻量的 **`file`** 后端，位于 `data/memory/long_term/`，按 owner 命名空间分目录（`main/`、`shared/`、`sprite_<id>/`；其他自定义 owner 落入安全的 `user_<safe>/`）。每个记忆是一个 Obsidian 风格的 Markdown 文件，文件名为 `<YYYY-MM-DD>_<category>_<shortId>.md`：以 `---` 包围的 YAML frontmatter 保存 `id`、`user_id`、`category`、`tags`、`hash`、`created_at`、`updated_at` 与 `metadata`，随后是一个空行和未转义的 Markdown 正文；写入使用临时文件加原子重命名。该后端不建立倒排索引，`supportsSearch=false`，`query_memory(query=...)` 会引导模型用 `grep_files`、`find_files`、`read_file` 直接检查可读目录。启动时会把根目录遗留的 Python/TypeScript JSON 记忆（支持 `timestamp`、`created_at`/`updated_at` 与 `coworker` 别名）无损迁移为上述 Markdown：先写新文件并解析校验，再把原 JSON 移入 `_legacy_json_backup/`，因此可重复执行且不会静默丢弃备份。标准容器镜像（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 **`mem0`**（持久化到 `MEMORY__DB_PATH`，或指向 `COWORKER_CHROMA_URL`）。本机若需使用离线向量语义检索，需自行安装 Chroma（如 `uv sync --extra chroma` 或独立 Chroma 服务）。`manage_memory(write)` 等显式写入接收的是模型已经提炼好的最终记忆，因此跳过第二次 LLM 抽取，直接保存；显式写入会先检索并跳过正文完全相同的已有记忆。语义近似但正文不同的内容会保留为独立记忆，直到后续记忆整理显式合并。
 
-**自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文。`file` 后端没有搜索接口（`supportsSearch=false`），因此跳过自动回忆，改由模型在需要时调用 `query_memory(query=...)` 获取可读目录与文件格式说明，再用文件工具检查。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
+**自动回忆**：每次收到用户消息，系统会用消息文本语义检索长期记忆，将相关度高于阈值的结果以 `[自动回忆]` 消息注入上下文；对于可搜索后端，还会额外做一次 1 跳的 active-only 关系查询，把紧凑的实体关系块追加在同一条 `[自动回忆]` 的尾部（因此不会改变上下文前缀，前缀缓存保持不变）。`file` 后端没有搜索接口（`supportsSearch=false`），因此跳过自动回忆，改由模型在需要时调用 `query_memory(query=...)` 获取可读长期记忆与实体卡片目录及文件格式说明，再用文件工具检查。已回忆或已通过 `manage_memory(action="write")` 写入的记忆 ID 存储在 `Message.recalled_memory_ids` 中，随快照持久化，同一会话（包括重启后）不会重复注入。
 
 **数据迁移**：首次升级到 mem0 版本前，旧 ChromaDB 数据格式与 mem0 不兼容，需清空旧数据：
 ```bash

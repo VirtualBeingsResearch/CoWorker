@@ -13,6 +13,7 @@ import path from 'node:path'
 import type { MemoryRecord, MemoryStatus } from '@coworker/contracts'
 import { includesArchived, matchesMemoryListFilter } from '../filter.js'
 import { parseDocument, serializeDocument } from '../frontmatter.js'
+import { canonicalEntityId, displayEntityName, type MemoryRelationInput } from '../graph.js'
 import type {
   MemoryDeleteOptions,
   MemoryListFilter,
@@ -28,6 +29,11 @@ export { tokenizeMemoryText } from '../lexical.js'
 export interface FileMemoryStoreOptions {
   /** Receives the files skipped while loading; nothing is reported without it. */
   logger?: MemoryLogger
+  /**
+   * Root of the Obsidian entity cards. Defaults to `entities/` beside a
+   * `long_term/` memory directory, or inside the memory directory otherwise.
+   */
+  entitiesDirectory?: string
 }
 
 /** Folder the pre-Markdown JSON records are moved into on migration. */
@@ -100,6 +106,72 @@ function uniqueStrings(values: readonly unknown[]): string[] {
   return out
 }
 
+/** One relation line of an Obsidian entity card. */
+interface EntityRelationEntry {
+  predicate: string
+  objectId: string
+  objectName: string
+  validFrom: string
+  validTo: string | null
+  source?: string
+}
+
+interface EntityCard {
+  name: string
+  aliases: string[]
+  current: EntityRelationEntry[]
+  historical: EntityRelationEntry[]
+}
+
+const ENTITY_CURRENT_TITLE = '## Current Relations'
+const ENTITY_HISTORICAL_TITLE = '## Historical Relations'
+/** `- predicate → [[slug|Name]] (from~) · source: `path``, or the closed form. */
+const ENTITY_RELATION_LINE =
+  /^-\s+(.+?)\s+→\s+\[\[([^\]|]+)\|([^\]]+)\]\]\s+\(([^)]*)\)(?:\s+·\s+source:\s+`([^`]+)`)?\s*$/
+
+function sanitizeLinkText(value: string): string {
+  return value
+    .replace(/[|\][\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Reads one date range written between the parentheses of a relation line. */
+function parseRelationDates(text: string): { validFrom: string; validTo: string | null } {
+  const [fromRaw = '', toRaw = ''] = text.split('~').map((part) => part.trim())
+  return { validFrom: fromRaw, validTo: toRaw || null }
+}
+
+function parseEntityRelationLine(line: string): EntityRelationEntry | null {
+  const match = ENTITY_RELATION_LINE.exec(line.trim())
+  if (!match) return null
+  const predicate = match[1]!.trim()
+  const objectId = match[2]!.trim()
+  const objectName = match[3]!.trim()
+  if (!predicate || !objectId || !objectName) return null
+  const { validFrom, validTo } = parseRelationDates(match[4] ?? '')
+  const source = match[5]?.trim()
+  return {
+    predicate,
+    objectId,
+    objectName,
+    validFrom,
+    validTo,
+    ...(source ? { source } : {}),
+  }
+}
+
+function sameRelation(
+  left: Pick<EntityRelationEntry, 'predicate' | 'objectId'>,
+  right: Pick<EntityRelationEntry, 'predicate' | 'objectId'>,
+): boolean {
+  return (
+    left.objectId === right.objectId &&
+    left.predicate.normalize('NFKC').trim().toLowerCase() ===
+      right.predicate.normalize('NFKC').trim().toLowerCase()
+  )
+}
+
 /**
  * File-backed long-term memory store in an Obsidian-friendly Markdown layout.
  *
@@ -123,12 +195,21 @@ export class FileMemoryStore implements MemoryStore {
   /** Where each record's Markdown file lives, so an update replaces the right one. */
   private readonly filePaths = new Map<string, string>()
   private readonly logger: MemoryLogger | undefined
+  /** Root of the Obsidian entity cards written by `applyRelations`. */
+  private readonly entitiesDirectory: string
 
   constructor(
     private readonly directory: string,
     options: FileMemoryStoreOptions = {},
   ) {
     this.logger = options.logger
+    const resolved = path.resolve(directory)
+    const explicit = options.entitiesDirectory?.trim()
+    this.entitiesDirectory = explicit
+      ? path.resolve(explicit)
+      : path.basename(resolved) === 'long_term'
+        ? path.join(path.dirname(resolved), 'entities')
+        : path.join(resolved, 'entities')
   }
 
   async init(): Promise<void> {
@@ -488,6 +569,197 @@ export class FileMemoryStore implements MemoryStore {
       out.push(dir)
     }
     return out
+  }
+
+  /** Resolved entity-card directories, one per namespace. */
+  readableEntityDirs(owners: string[]): string[] {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const owner of owners) {
+      const dir = path.resolve(this.entitiesDirectory, this.ownerDirName(owner))
+      if (seen.has(dir)) continue
+      seen.add(dir)
+      out.push(dir)
+    }
+    return out
+  }
+
+  private entityPath(owner: string, entityId: string): string {
+    return path.join(this.entitiesDirectory, this.ownerDirName(owner), `${entityId}.md`)
+  }
+
+  /**
+   * Reads the two relation sections of one entity card. A missing or
+   * hand-edited file yields whatever could be parsed, never an error.
+   */
+  private readEntityCard(file: string, fallbackName: string): EntityCard {
+    let text: string
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      return { name: fallbackName, aliases: [], current: [], historical: [] }
+    }
+    const parsed = parseDocument(text)
+    const frontmatter = parsed?.frontmatter ?? {}
+    const rawName = typeof frontmatter['name'] === 'string' ? frontmatter['name'].trim() : ''
+    const name = rawName || fallbackName
+    const aliases = Array.isArray(frontmatter['aliases'])
+      ? uniqueStrings(frontmatter['aliases']).filter((alias) => alias.trim().length > 0)
+      : []
+    const current: EntityRelationEntry[] = []
+    const historical: EntityRelationEntry[] = []
+    let section: 'current' | 'historical' | null = null
+    for (const line of (parsed?.body ?? text).split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (trimmed === ENTITY_CURRENT_TITLE) {
+        section = 'current'
+        continue
+      }
+      if (trimmed === ENTITY_HISTORICAL_TITLE) {
+        section = 'historical'
+        continue
+      }
+      if (trimmed.startsWith('## ')) {
+        section = null
+        continue
+      }
+      if (!section || !trimmed.startsWith('-')) continue
+      const entry = parseEntityRelationLine(trimmed)
+      if (!entry) continue
+      if (section === 'current') {
+        current.push({ ...entry, validTo: null })
+      } else {
+        historical.push({ ...entry, validTo: entry.validTo ?? '' })
+      }
+    }
+    return { name, aliases, current, historical }
+  }
+
+  /** Writes one entity card atomically: `.tmp` then `renameSync`. */
+  private writeEntityCard(file: string, owner: string, card: EntityCard, now: string): void {
+    const name = displayEntityName(card.name) || 'Entity'
+    const aliases = uniqueStrings([...card.aliases, name])
+    const lines = [`# ${sanitizeLinkText(name)}`, '', ENTITY_CURRENT_TITLE]
+    for (const entry of card.current) lines.push(this.entityRelationLine(entry))
+    lines.push('', ENTITY_HISTORICAL_TITLE)
+    for (const entry of card.historical) lines.push(this.entityRelationLine(entry))
+    const body = `${lines.join('\n').trimEnd()}\n`
+    const frontmatter = {
+      id: canonicalEntityId(name),
+      name,
+      owner,
+      aliases,
+      updated_at: now,
+    }
+    mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.tmp`
+    writeFileSync(tmp, serializeDocument(frontmatter, body), 'utf8')
+    renameSync(tmp, file)
+  }
+
+  private entityRelationLine(entry: EntityRelationEntry): string {
+    const predicate = sanitizeLinkText(entry.predicate) || 'related_to'
+    const objectName = sanitizeLinkText(entry.objectName) || entry.objectId
+    const window = entry.validTo
+      ? `(${entry.validFrom} ~ ${entry.validTo})`
+      : `(${entry.validFrom}~)`
+    const source =
+      !entry.validTo && entry.source
+        ? ` · source: \`${entry.source.replace(/[`\r\n]+/g, '')}\``
+        : ''
+    return `- ${predicate} → [[${entry.objectId}|${objectName}]] ${window}${source}`
+  }
+
+  /** Creates a minimal target card so the wikilink resolves in Obsidian. */
+  private ensureEntityStub(owner: string, entityId: string, name: string, now: string): void {
+    const file = this.entityPath(owner, entityId)
+    if (existsSync(file)) return
+    this.writeEntityCard(
+      file,
+      owner,
+      {
+        name: displayEntityName(name),
+        aliases: [],
+        current: [],
+        historical: [],
+      },
+      now,
+    )
+  }
+
+  /** Path of a source memory file relative to the entity card linking it. */
+  private memoryLinkPath(sourceMemoryId: string | undefined, entityFile: string): string | null {
+    if (!sourceMemoryId) return null
+    const memoryFile = this.filePaths.get(sourceMemoryId)
+    if (!memoryFile) return null
+    return path.relative(path.dirname(entityFile), memoryFile).split(path.sep).join('/')
+  }
+
+  /**
+   * Records temporal relations in Obsidian entity cards. Only the subject
+   * card that a relation touches is read and written; no relation graph is
+   * held in Node memory.
+   */
+  async applyRelations(
+    owner: string,
+    relations: MemoryRelationInput[],
+    options: {
+      sourceMemoryId?: string
+      now?: string
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ added: number; invalidated: number }> {
+    const ownerId = canonicalUserId(owner)
+    const now = options.now ?? new Date().toISOString()
+    const nowDate = fileDate(now)
+    let added = 0
+    let invalidated = 0
+
+    for (const relation of relations) {
+      if (options.signal?.aborted) break
+      const subject = displayEntityName(relation.subject)
+      const predicate = displayEntityName(relation.predicate)
+      const object = displayEntityName(relation.object)
+      if (!subject || !predicate || !object) continue
+      const subjectId = canonicalEntityId(subject)
+      const objectId = canonicalEntityId(object)
+      if (!subjectId || !objectId) continue
+      const subjectFile = this.entityPath(ownerId, subjectId)
+      const exists = existsSync(subjectFile)
+      if (relation.op === 'add') {
+        const card = this.readEntityCard(subjectFile, subject)
+        const duplicate = card.current.some((entry) => sameRelation(entry, { predicate, objectId }))
+        if (!duplicate) {
+          const source = this.memoryLinkPath(options.sourceMemoryId, subjectFile)
+          card.current.push({
+            predicate,
+            objectId,
+            objectName: object,
+            validFrom: nowDate,
+            validTo: null,
+            ...(source ? { source } : {}),
+          })
+          added += 1
+        }
+        this.ensureEntityStub(ownerId, objectId, object, now)
+        if (!exists || !duplicate) this.writeEntityCard(subjectFile, ownerId, card, now)
+        continue
+      }
+
+      if (!exists) continue
+      const card = this.readEntityCard(subjectFile, subject)
+      const active = card.current.filter((entry) => sameRelation(entry, { predicate, objectId }))
+      if (active.length === 0) continue
+      card.current = card.current.filter((entry) => !sameRelation(entry, { predicate, objectId }))
+      for (const entry of active) {
+        card.historical.push({ ...entry, validTo: nowDate, source: undefined })
+      }
+      invalidated += active.length
+      this.writeEntityCard(subjectFile, ownerId, card, now)
+    }
+
+    return { added, invalidated }
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
