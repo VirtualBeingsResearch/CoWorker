@@ -1,7 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fs, {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Identity,
   configureLogging,
@@ -219,5 +227,44 @@ describe('on-demand identity reads', () => {
       isInitialized: true,
     })
     expect(lines).toEqual([])
+  })
+
+  it('caches personality.md by file stat metadata and reloads when modified or removed', () => {
+    const dir = makeTempDir('personality-cache')
+    const identityDir = path.join(dir, 'identity')
+    mkdirSync(identityDir, { recursive: true })
+    const personalityPath = path.join(identityDir, 'personality.md')
+    writeFileSync(personalityPath, 'First draft\n', 'utf8')
+    const t0 = new Date(Date.now() - 10_000)
+    utimesSync(personalityPath, t0, t0)
+
+    const readSpy = vi.spyOn(fs, 'readFileSync')
+    cleanups.push(() => readSpy.mockRestore())
+    const personalityReads = () =>
+      readSpy.mock.calls.filter((call) => String(call[0]) === personalityPath).length
+
+    expect(readIdentityField(identityDir, 'personality')).toBe('First draft')
+    expect(personalityReads()).toBe(1)
+
+    // Repeated field and snapshot reads reuse the cached text when stat metadata is unchanged.
+    expect(readIdentityField(identityDir, 'personality')).toBe('First draft')
+    expect(readIdentitySnapshot(identityDir).personality).toBe('First draft')
+    expect(personalityReads()).toBe(1)
+
+    // External edit with updated mtime invalidates the cache and re-reads.
+    writeFileSync(personalityPath, 'Second draft\n', 'utf8')
+    const t1 = new Date(t0.getTime() + 5_000)
+    utimesSync(personalityPath, t1, t1)
+    expect(readIdentityField(identityDir, 'personality')).toBe('Second draft')
+    expect(personalityReads()).toBe(2)
+
+    // Same-length update via Identity.update() evicts the cache immediately.
+    const identity = new Identity(identityDir)
+    identity.update({ personality: 'Third! draft' })
+    expect(readIdentityField(identityDir, 'personality')).toBe('Third! draft')
+
+    // Removing the file evicts the cache and returns an empty string.
+    rmSync(personalityPath)
+    expect(readIdentityField(identityDir, 'personality')).toBe('')
   })
 })
