@@ -169,6 +169,13 @@ export function spriteActiveCount(items: readonly SpriteListItem[]): number {
   return items.filter(item => spriteStatus(item) !== 'archived').length;
 }
 
+/** How many sprites are currently in each lifecycle state. */
+export function spriteStatusCounts(items: readonly SpriteListItem[]): Record<SpriteStatus, number> {
+  const counts: Record<SpriteStatus, number> = { active: 0, sleeping: 0, archived: 0 };
+  for (const item of items) counts[spriteStatus(item)] += 1;
+  return counts;
+}
+
 /** Flatten a model-visible message content value into readable text. */
 export function spriteMessageText(content: unknown): string {
   if (typeof content === 'string') return content;

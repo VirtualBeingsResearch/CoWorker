@@ -18,6 +18,7 @@ import {
   spriteParticipantChannel,
   spriteParticipantGrant,
   spriteStatus,
+  spriteStatusCounts,
   spriteStatusLabel,
 } from '../src/admin/sprites.ts';
 
@@ -144,6 +145,8 @@ test('counts non-archived sprites and flattens message content', () => {
     { manifest: { ...manifest, id: 'spr_old', status: 'archived' }, runtime: runtime({ status: 'archived' }) },
   ];
   assert.equal(spriteActiveCount(items), 2);
+  assert.deepEqual(spriteStatusCounts(items), { active: 1, sleeping: 1, archived: 1 });
+  assert.deepEqual(spriteStatusCounts([]), { active: 0, sleeping: 0, archived: 0 });
   assert.equal(spriteMessageText('plain'), 'plain');
   assert.equal(spriteMessageText([{ type: 'text', text: 'one' }, { type: 'text', text: 'two' }]), 'one\ntwo');
   assert.equal(spriteMessageText({ ok: true }), '{"ok":true}');

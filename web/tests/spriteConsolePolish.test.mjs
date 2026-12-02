@@ -57,3 +57,35 @@ test('keeps the handover and authorization rows clear on narrow screens', () => 
   assert.match(styles, /@media \(max-width: 1000px\) \{[\s\S]*?\.sprites-panel \.people-workbench \{ grid-template-columns: 1fr; \}/);
   assert.doesNotMatch(styles, /\.sprite-chip \{[^}]*border-radius:\s*99px;[^}]*padding:\s*4px 6px 4px 10px;/);
 });
+
+test('counts each lifecycle state instead of calling every unarchived sprite active', () => {
+  assert.match(spriteAdmin, /spriteStatusCounts\(sprites\)/);
+  assert.match(spriteAdmin, /className="sprite-status-counts"/);
+  assert.match(spriteAdmin, /role="group" aria-label=\{t\('精灵状态统计'\)\}/);
+  assert.match(styles, /\.sprite-status-counts \.active i \{ background: var\(--admin-vital\); \}/);
+});
+
+test('gives the directory presence avatars and a selected row', () => {
+  assert.match(spriteAdmin, /sprite-row-avatar \$\{status\}/);
+  assert.match(spriteAdmin, /person-row sprite-row' \+ \(selected \? ' active'/);
+  assert.match(styles, /\.sprite-row\.active \{[^}]*box-shadow:\s*inset 3px 0 0 var\(--admin-vital\);/);
+});
+
+test('clamps a long overlay and links to its editor', () => {
+  assert.match(spriteAdmin, /className="sprite-overlay-preview" title=\{manifest\.system_prompt_overlay\}/);
+  assert.match(styles, /\.sprite-overlay-preview \{[^}]*-webkit-line-clamp:\s*4;/);
+  assert.match(spriteAdmin, /className="sprite-fact-link"/);
+  assert.match(spriteAdmin, /manifest\.name_meaning\.trim\(\)/);
+});
+
+test('explains sleeping and archived sprites in place', () => {
+  assert.match(spriteAdmin, /className="sprite-state-strip sleeping"/);
+  assert.match(spriteAdmin, /className="sprite-state-strip archived"/);
+  assert.match(spriteAdmin, /已归档：授权会保存，唤醒后才生效。/);
+});
+
+test('gives an empty sprite page a direct creation path', () => {
+  assert.match(spriteAdmin, /className="sprite-onboarding"/);
+  assert.match(spriteAdmin, /onClick=\{beginCreate\}/);
+  assert.match(styles, /\.sprite-onboarding-mark \{[^}]*border-radius:\s*16px;/);
+});

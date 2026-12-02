@@ -14,9 +14,11 @@ import {
   Bot,
   Brain,
   Check,
+  ChevronDown,
   Copy,
   Fingerprint,
   MessageSquare,
+  Moon,
   Plus,
   RefreshCw,
   Search,
@@ -31,11 +33,10 @@ import {
 import { EditableCombobox } from './EditableCombobox';
 import type { EditableComboboxOption } from './comboboxOptions';
 import { Select } from './Select';
-import { Empty, Loading, Panel, api, useLoad, useUrlParam } from './primitives';
+import { Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
   SPRITE_ID_PATTERN,
   sortSprites,
-  spriteActiveCount,
   spriteApiPath,
   spriteMatchesQuery,
   spriteModelLabel,
@@ -43,6 +44,7 @@ import {
   spriteParticipantChannel,
   spriteParticipantGrant,
   spriteStatus,
+  spriteStatusCounts,
   spriteStatusLabel,
   type SpriteDetail,
   type SpriteListItem,
@@ -196,6 +198,7 @@ export function SpritesPage() {
   const list = useLoad(() => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites'), []);
   const sprites = useMemo(() => sortSprites(list.data?.sprites || []), [list.data?.sprites]);
   const visible = useMemo(() => sprites.filter(item => spriteMatchesQuery(item, query)), [sprites, query]);
+  const counts = useMemo(() => spriteStatusCounts(sprites), [sprites]);
 
   const activeId = useMemo(() => {
     if (selectedId && sprites.some(item => item.manifest.id === selectedId)) return selectedId;
@@ -223,6 +226,12 @@ export function SpritesPage() {
     setCreateError('');
     setFeedback(null);
     setSelectedId(id);
+  };
+
+  const beginCreate = () => {
+    setCreating(true);
+    setCreateError('');
+    setFeedback(null);
   };
 
   const createSprite = async () => {
@@ -260,16 +269,19 @@ export function SpritesPage() {
     }
   };
 
-  const activeCount = spriteActiveCount(sprites);
   const currentDetail = detail.data && detail.data.manifest.id === activeId ? detail.data : null;
 
   return <div className="page-stack">
     <Panel
       title="精灵目录"
-      note="主线之外持续存在的生命体，休眠时不调用模型；任务、闹钟、记忆、泡泡与提示词已整合进对应的运行中心、记忆中心和身份档案。"
+      note="主线之外持续存在的生命体，各有自己的记忆、任务和提示词；休眠时不调用模型。"
       className="sprites-panel"
       action={<div className="row-actions">
-        <span className="sprite-count">{t('活跃 {{active}} · 共 {{total}}', { active: activeCount, total: sprites.length })}</span>
+        <div className="sprite-status-counts" role="group" aria-label={t('精灵状态统计')}>
+          <span className={'active' + (counts.active ? '' : ' is-zero')}><i aria-hidden="true" />{t('活跃')} <b>{counts.active}</b></span>
+          <span className={'sleeping' + (counts.sleeping ? '' : ' is-zero')}><i aria-hidden="true" />{t('休眠')} <b>{counts.sleeping}</b></span>
+          <span className={'archived' + (counts.archived ? '' : ' is-zero')}><i aria-hidden="true" />{t('已归档')} <b>{counts.archived}</b></span>
+        </div>
         <button className="icon-btn" onClick={() => void refreshAll()} title={t('刷新精灵')} aria-label={t('刷新精灵')}><RefreshCw size={15} /></button>
       </div>}
     >
@@ -284,26 +296,29 @@ export function SpritesPage() {
             className={'ghost mini sprite-add-btn' + (creating ? ' active' : '')}
             onClick={() => { setCreating(open => !open); setCreateError(''); }}
           >
-            <Plus size={14} />{t(creating ? '取消新建' : '新建精灵')}
+            {creating ? <X size={14} /> : <Plus size={14} />}{t(creating ? '取消新建' : '新建精灵')}
           </button>
           <div className="person-list" role="listbox" aria-label={t('精灵列表')}>
             {visible.length ? visible.map(item => {
               const status = spriteStatus(item);
               const selected = !creating && item.manifest.id === activeId;
+              const name = item.manifest.name || item.manifest.id;
               return <button
                 key={item.manifest.id}
                 role="option"
                 aria-selected={selected}
+                title={`${name} · ${t(spriteStatusLabel(status))}`}
                 className={'person-row sprite-row' + (selected ? ' active' : '') + (status === 'archived' ? ' archived' : '')}
                 onClick={() => selectSprite(item.manifest.id)}
               >
-                <span className={`sprite-status-dot ${status}`} title={t(spriteStatusLabel(status))} aria-label={t(spriteStatusLabel(status))} />
-                <span>
-                  <b>{item.manifest.name}</b>
+                <span className={`sprite-row-avatar ${status}`} aria-hidden="true">{(name || '?').trim().slice(0, 1).toUpperCase()}<i /></span>
+                <span className="sprite-row-copy">
+                  <b>{name}</b>
                   <small>{item.manifest.role || item.manifest.id}</small>
+                  <span className="sr-only">{t(spriteStatusLabel(status))}</span>
                 </span>
               </button>;
-            }) : <Empty text={sprites.length ? '没有匹配的精灵。' : '还没有精灵。'} />}
+            }) : <div className="sprite-directory-empty">{t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}</div>}
           </div>
         </aside>
 
@@ -319,10 +334,11 @@ export function SpritesPage() {
               onSubmit={() => void createSprite()}
             />
           ) : !activeId ? (
-            <div className="person-detail-empty">
-              <Sparkles size={22} />
+            <div className="sprite-onboarding">
+              <span className="sprite-onboarding-mark"><Sparkles size={23} /></span>
               <b>{t('还没有精灵')}</b>
               <p>{t('从左侧新建一个持续存在的精灵，或由主线在需要长期分工时创建。')}</p>
+              <button className="primary" onClick={beginCreate}><Plus size={15} />{t('新建精灵')}</button>
             </div>
           ) : !currentDetail ? (
             <Loading error={detail.error} />
@@ -451,6 +467,7 @@ function SpriteCreateForm({
 
   return <form className="sprite-create" onSubmit={event => { event.preventDefault(); onSubmit(); }}>
     <header className="sprite-create-head">
+      <span className="sprite-create-mark"><Sparkles size={18} /></span>
       <div>
         <h3>{t('新建精灵')}</h3>
         <p>{t('像给一个真实的生命体取名一样认真对待；创建后处于休眠，发消息或到闹钟才会唤醒。')}</p>
@@ -470,7 +487,11 @@ function SpriteCreateForm({
     </div>
 
     <details className="sprite-create-more">
-      <summary>{t('更多设置（专属定位、模型、宫殿、工作目录、白名单）')}</summary>
+      <summary>
+        <Settings2 size={15} aria-hidden="true" />
+        <span>{t('更多设置（专属定位、模型、宫殿、工作目录、白名单）')}</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
       <div className="sprite-create-more-body">
         <label className="field">
           <span>{t('专属定位（Overlay）')}</span>
@@ -605,6 +626,7 @@ function SpriteDetailBody({
   const { manifest, runtime } = detail;
   const status = spriteStatus(detail);
   const archived = status === 'archived';
+  const sleeping = status === 'sleeping';
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
 
   const toggleArchive = async () => {
@@ -651,6 +673,19 @@ function SpriteDetailBody({
         </button>
       </div>
     </header>
+
+    {sleeping && (
+      <div className="sprite-state-strip sleeping">
+        <Moon size={15} aria-hidden="true" />
+        <span>{t('休眠中：零模型调用，收到消息、闹钟或接手会话的新消息时唤醒。')}</span>
+      </div>
+    )}
+    {archived && manifest.archived_at && (
+      <div className="sprite-state-strip archived">
+        <Archive size={15} aria-hidden="true" />
+        <span>{t('归档于 {{time}}：运行态与泡泡已释放，接手的会话已交还主线，唤醒后不会自动收回。', { time: formatDateTime(manifest.archived_at, undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })}</span>
+      </div>
+    )}
 
     {feedback && (
       <div className={`notice ${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>
@@ -818,6 +853,7 @@ function SpriteOverview({
   };
 
   const subjectParam = encodeURIComponent(manifest.id);
+  const identityHref = `?section=identity&subject=${subjectParam}`;
 
   return <div className="sprite-overview">
     <div className="sprite-jump-grid">
@@ -860,10 +896,19 @@ function SpriteOverview({
       <div><dt>{t('认领宫殿')}</dt><dd>{manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定')}</dd></div>
       <div><dt>{t('工作目录')}</dt><dd><code>{manifest.workspace_path || t('继承主线')}</code></dd></div>
       <div><dt>{t('创建时间')}</dt><dd>{formatDateTime(manifest.created_at)}</dd></div>
+      {manifest.name_meaning.trim() && (
+        <div className="sprite-fact-wide">
+          <dt>{t('名字寓意')}</dt>
+          <dd className="sprite-name-meaning">{manifest.name_meaning}</dd>
+        </div>
+      )}
       {manifest.system_prompt_overlay.trim() && (
         <div className="sprite-fact-wide">
-          <dt>{t('专属定位（Overlay）')}</dt>
-          <dd className="sprite-overlay-preview">{manifest.system_prompt_overlay}</dd>
+          <dt>
+            <span>{t('专属定位（Overlay）')}</span>
+            <a className="sprite-fact-link" href={identityHref}>{t('身份与提示词')}</a>
+          </dt>
+          <dd className="sprite-overlay-preview" title={manifest.system_prompt_overlay}>{manifest.system_prompt_overlay}</dd>
         </div>
       )}
     </dl>
@@ -876,7 +921,7 @@ function SpriteOverview({
             {t('外部通信授权')}
             {manifest.authorized_participants.length > 0 && <span className="sprite-section-count">{manifest.authorized_participants.length}</span>}
           </h4>
-          <small>{t('本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+          <small>{t(archived ? '已归档：授权会保存，唤醒后才生效。' : '本机直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
         </div>
       </header>
       <form className="sprite-authorize-form" onSubmit={event => { event.preventDefault(); void grant(); }}>
@@ -937,7 +982,7 @@ function SpriteOverview({
             {t('接手的会话')}
             {manifest.bound_participants.length > 0 && <span className="sprite-section-count">{manifest.bound_participants.length}</span>}
           </h4>
-          <small>{t('这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small>
+          <small>{t(archived ? '已归档：所有接手的会话已交还主线；唤醒后不会自动收回。' : '这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。', { name: manifest.name })}</small>
         </div>
       </header>
       {manifest.bound_participants.length ? (
