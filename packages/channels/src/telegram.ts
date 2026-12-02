@@ -568,9 +568,11 @@ export class TelegramChannel implements ChannelAdapter {
 
   /** Fetch and deliver one batch. Resolves `false` when an update must be retried. */
   private async pollBatch(bot: TelegramBotLike, signal: AbortSignal): Promise<boolean> {
-    const getUpdates = bot.api.getUpdates!
     const allowedUpdates = this.announcedAllowedUpdates ? undefined : [...TELEGRAM_ALLOWED_UPDATES]
-    const updates = (await getUpdates(
+    // grammY's `bot.api` is an `Api` class instance: the method must be called
+    // on its receiver, or `this` is lost and every poll attempt fails with
+    // "Cannot read properties of undefined (reading 'raw')".
+    const updates = (await bot.api.getUpdates!(
       {
         offset: this.state.offset,
         timeout: this.pollTimeoutSeconds(),

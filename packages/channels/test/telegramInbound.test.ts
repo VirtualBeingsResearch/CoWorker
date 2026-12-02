@@ -613,6 +613,52 @@ describe('Telegram inbound media and malformed updates through the channel', () 
     await channel.stop()
   })
 
+  it('polls a grammy-style Api instance whose getUpdates reads this.raw', async () => {
+    // grammY's `Bot.api` is an `Api` class: pulling `getUpdates` off it and
+    // calling it detached loses `this`, which failed every poll attempt with
+    // "Cannot read properties of undefined (reading 'raw')".
+    const offsets: number[] = []
+    class Api {
+      raw = {
+        getUpdates: (args: { offset: number }, signal?: AbortSignal) => {
+          offsets.push(args.offset)
+          // Park the poll like the real long poll does, so the loop idles
+          // instead of spinning; the abort resolves it on shutdown.
+          return new Promise<TelegramUpdateLike[]>((_, reject) => {
+            signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          })
+        },
+      }
+      async getMe() {
+        return { id: 1 }
+      }
+      getUpdates(args: { offset: number }, signal?: AbortSignal) {
+        return this.raw.getUpdates({ ...args }, signal)
+      }
+    }
+    const api = new Api()
+    const bot: TelegramBotLike = {
+      on() {},
+      api: api as unknown as TelegramBotLike['api'],
+      start() {},
+      stop() {},
+    }
+    const channel = new TelegramChannel({
+      botToken: 'tok',
+      dataDir: tmpDir('coworker-tg-receiver-'),
+      retrySeconds: 0.02,
+      createBot: () => bot,
+    })
+    const ac = new AbortController()
+    await channel.start(async () => {}, ac.signal)
+    await new Promise((r) => setTimeout(r, 60))
+
+    expect(offsets.length).toBeGreaterThan(0)
+    expect(offsets[0]).toBe(0)
+    ac.abort()
+    await channel.stop()
+  })
+
   it('rejects an unusable conversation_id on the way out and reports an unavailable Bot', async () => {
     const { channel, deliver, start } = createBot()
     await expect(channel.send({ participant_id: 'tg:default:100', content: 'hi' })).rejects.toThrow(
