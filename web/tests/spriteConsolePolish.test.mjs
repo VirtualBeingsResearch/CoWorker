@@ -91,6 +91,7 @@ test('keeps every sprite header action on the same compact scale', () => {
   );
   assert.match(spriteAdmin, /className="ghost mini"[^>]*><Settings2 size=\{14\} \/>\{t\('身份与提示词'\)\}<\/a>/);
   assert.match(spriteAdmin, /className=\{archived \? 'primary mini' : 'danger-outline mini'\}/);
+  assert.match(styles, /\.sprite-detail-head \.row-actions a \{ text-decoration: none; \}/);
 });
 
 test('gives an empty sprite page a direct creation path', () => {

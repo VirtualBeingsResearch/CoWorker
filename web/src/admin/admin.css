@@ -4213,6 +4213,7 @@ html:has(.admin-login),
 .sprite-state-strip.sleeping { border-color: color-mix(in oklch, var(--admin-amber) 32%, var(--admin-line)); color: color-mix(in oklch, var(--admin-amber) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 9%, var(--admin-surface)); }
 .sprite-state-strip.archived { background: color-mix(in oklch, var(--admin-paper) 55%, var(--admin-surface)); }
 .sprite-detail > .notice { margin-bottom: 16px; }
+.sprite-detail-head .row-actions a { text-decoration: none; }
 .sprite-onboarding { display: grid; align-content: center; justify-items: center; gap: 10px; min-height: 520px; padding: 40px 24px; text-align: center; }
 .sprite-onboarding-mark { display: grid; width: 54px; height: 54px; place-items: center; margin-bottom: 2px; border: 1px solid color-mix(in oklch, var(--admin-vital) 24%, var(--admin-line)); border-radius: 16px; color: var(--admin-vital); background: var(--admin-soft); box-shadow: 0 12px 30px color-mix(in oklch, var(--admin-vital) 12%, transparent); }
 .sprite-onboarding b { font: 660 18px var(--admin-display); }
