@@ -1892,7 +1892,7 @@ html:has(.admin-login),
 .editable-combobox-toggle svg { transition: transform .16s ease; }
 .editable-combobox.open .editable-combobox-toggle svg { transform: rotate(180deg); }
 .bootstrap-model-field .editable-combobox-toggle { top: 7px; }
-.editable-combobox-listbox { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; }
+.editable-combobox-listbox { position: fixed; z-index: 200; max-width: calc(100% - 16px); color: var(--admin-ink); font-family: var(--admin-body); font-size: var(--admin-type-body); line-height: 1.5; }
 /* The model combobox and every select menu share one popup surface. */
 .editable-combobox-listbox,
 .select-listbox { display: grid; gap: 3px; max-height: min(280px, 40dvh); margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid color-mix(in oklch, var(--admin-vital) 24%, var(--admin-line)); border-radius: 11px; background: color-mix(in oklch, white 96%, var(--admin-surface)); box-shadow: 0 18px 42px color-mix(in oklch, var(--admin-ink) 17%, transparent); }
@@ -1902,12 +1902,12 @@ html:has(.admin-login),
 .editable-combobox-listbox li.selected,
 .select-option.selected { font-weight: 750; }
 .editable-combobox-listbox li > span:first-child { display: grid; min-width: 0; gap: 2px; }
-.editable-combobox-listbox b { font: 700 11px var(--admin-data); }
-.editable-combobox-listbox small { overflow: hidden; color: var(--admin-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.editable-combobox-listbox b { display: block; overflow-wrap: anywhere; font: 700 11px/1.5 var(--admin-data); }
+.editable-combobox-listbox small { overflow: hidden; color: var(--admin-muted); font-size: var(--admin-type-caption); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
 .editable-combobox-option-end { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .editable-combobox-option-end em { color: var(--admin-muted); font: 650 10px var(--admin-data); font-style: normal; }
 .editable-combobox-option-end svg { color: var(--admin-vital); }
-.editable-combobox-listbox .editable-combobox-empty { color: var(--admin-muted); font-size: 10px; line-height: 1.4; cursor: default; }
+.editable-combobox-listbox .editable-combobox-empty { color: var(--admin-muted); font-size: var(--admin-type-caption); line-height: 1.5; cursor: default; }
 
 /* Themed select. The closed control reuses the shared input styling above; its
    menu shares the combobox surface but is portaled to <body>, so it escapes

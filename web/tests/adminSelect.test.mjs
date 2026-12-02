@@ -18,6 +18,7 @@ import {
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const selectComponent = await read('../src/admin/Select.tsx');
+const editableComboboxComponent = await read('../src/admin/EditableCombobox.tsx');
 const adminCss = await read('../src/admin/admin.css');
 const adminRoot = fileURLToPath(new URL('../src/admin', import.meta.url));
 
@@ -81,10 +82,22 @@ test('the menu escapes clipped containers and stays above dialogs', () => {
   assert.match(adminCss, /\.select-listbox \{ position: fixed; z-index: 200;/);
 });
 
+test('the editable combobox popup also portals out of clipped containers', () => {
+  assert.match(editableComboboxComponent, /createPortal\(/);
+  assert.match(editableComboboxComponent, /document\.body/);
+  assert.match(editableComboboxComponent, /menuRef\.current\?\.contains\(target\)/);
+  assert.match(editableComboboxComponent, /addEventListener\('scroll', onScroll, true\)/);
+  assert.match(editableComboboxComponent, /resolveSelectMenuPlacement\(/);
+  assert.match(editableComboboxComponent, /resolveSelectMenuLeft\(/);
+  assert.match(adminCss, /\.editable-combobox-listbox \{ position: fixed; z-index: 200;/);
+});
+
 test('the menu shares the combobox popup surface and highlight', () => {
   assert.match(adminCss, /\.editable-combobox-listbox,\s*\.select-listbox \{[^}]*border-radius: 11px;[^}]*box-shadow: 0 18px 42px/);
   assert.match(adminCss, /\.editable-combobox-listbox li\.active,\s*\.select-option\.active \{[^}]*var\(--admin-vital\) 10%, white/);
   assert.match(adminCss, /\.editable-combobox-listbox li\.selected,\s*\.select-option\.selected \{ font-weight: 750; \}/);
+  // Long participant addresses wrap instead of being clipped at the popup edge.
+  assert.match(adminCss, /\.editable-combobox-listbox b \{[^}]*overflow-wrap: anywhere;/);
 });
 
 test('the closed control keeps the field look and reserves the widest option', () => {
