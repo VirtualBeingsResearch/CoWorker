@@ -7,7 +7,7 @@ import type {
   MemoryWriteOptions,
   MemoryWriteResult,
 } from './interfaces.js'
-import type { GraphQueryOptions, GraphQueryResult } from './graph.js'
+import type { GraphQueryOptions, GraphQueryResult, MemoryRelationInput } from './graph.js'
 import type { MemoryEngine } from './engine.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
@@ -254,6 +254,28 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
         : [...this.readableOwners]
     if (owners.length === 0) return { edges: [], memoryIds: [] }
     return this.engine.queryGraph({ ...options, owners }, signal)
+  }
+
+  /**
+   * Records relations only in this view's owner, or in `shared` when the
+   * caller asks for it explicitly. A requested `userId` can never redirect a
+   * sprite write to `main` or another sprite.
+   */
+  async applyRelations(
+    relations: Array<string | MemoryRelationInput>,
+    options: {
+      userId?: string
+      shared?: boolean
+      sourceMemoryId?: string
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ added: number; invalidated: number }> {
+    return this.engine.applyRelations(relations, {
+      userId: this.owner,
+      shared: options.shared === true,
+      ...(options.sourceMemoryId ? { sourceMemoryId: options.sourceMemoryId } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {

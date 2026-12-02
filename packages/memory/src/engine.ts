@@ -24,10 +24,11 @@ import {
   type ScopedMemoryViewOptions,
 } from './scoped.js'
 import {
-  parseRelationString,
+  normalizeRelations,
   type GraphQueryOptions,
   type GraphQueryResult,
   type MemoryRelationInput,
+  type ResolvedMemoryRelation,
 } from './graph.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
@@ -61,28 +62,6 @@ function normalizeTags(tags?: string[]): string[] {
     if (!cleaned || seen.has(cleaned)) continue
     seen.add(cleaned)
     out.push(cleaned)
-  }
-  return out
-}
-
-function normalizeRelations(
-  relations: Array<string | MemoryRelationInput> | undefined,
-): MemoryRelationInput[] {
-  if (!Array.isArray(relations)) return []
-  const out: MemoryRelationInput[] = []
-  for (const entry of relations) {
-    if (typeof entry === 'string') {
-      const parsed = parseRelationString(entry)
-      if (parsed) out.push(parsed)
-      continue
-    }
-    if (!entry || typeof entry !== 'object') continue
-    const subject = String(entry.subject ?? '').trim()
-    const predicate = String(entry.predicate ?? '').trim()
-    const object = String(entry.object ?? '').trim()
-    if (!subject || !predicate || !object) continue
-    if (entry.op !== 'add' && entry.op !== 'invalidate') continue
-    out.push({ subject, predicate, object, op: entry.op })
   }
   return out
 }
@@ -371,6 +350,33 @@ export class MemoryEngine implements MemoryAccess {
   }
 
   /**
+   * Records temporal entity relations directly, without writing a memory.
+   * `shared: true` targets the shared namespace; otherwise the explicit
+   * `userId` or this engine's default owner is used. Malformed entries are
+   * skipped, and stores without a graph return zero counts.
+   */
+  async applyRelations(
+    relations: Array<string | MemoryRelationInput>,
+    options: {
+      userId?: string
+      shared?: boolean
+      sourceMemoryId?: string
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ added: number; invalidated: number }> {
+    if (!this.store.applyRelations) return { added: 0, invalidated: 0 }
+    const parsed: ResolvedMemoryRelation[] = normalizeRelations(relations)
+    if (parsed.length === 0) return { added: 0, invalidated: 0 }
+    const requested = options.userId?.trim()
+    const owner = options.shared === true ? SHARED_MEMORY_OWNER : requested || this.defaultUserId
+    return this.store.applyRelations(owner, parsed, {
+      ...(options.sourceMemoryId ? { sourceMemoryId: options.sourceMemoryId } : {}),
+      embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+  }
+
+  /**
    * Records this write's entity relations in the store's graph. Relations are
    * secondary evidence: a graph failure is logged and never loses the memory
    * that was just written.
@@ -381,13 +387,12 @@ export class MemoryEngine implements MemoryAccess {
     sourceMemoryId: string | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (!this.store.applyRelations) return
     const parsed = normalizeRelations(relations)
     if (parsed.length === 0) return
     try {
-      await this.store.applyRelations(owner, parsed, {
+      await this.applyRelations(parsed, {
+        userId: owner,
         ...(sourceMemoryId ? { sourceMemoryId } : {}),
-        embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
         ...(signal ? { signal } : {}),
       })
     } catch (err) {

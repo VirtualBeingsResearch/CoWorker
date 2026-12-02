@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto'
 
 /**
- * One relation the model asked to record with a memory write. `op: 'add'`
- * makes the relation active, `op: 'invalidate'` closes the matching active
- * relation and moves it to the entity's history.
+ * One relation the model asked to record with a memory write or a `relate`
+ * call. `op: 'add'` (the default) makes the relation active,
+ * `op: 'invalidate'` closes the matching active relation and moves it to the
+ * entity's history.
  */
 export interface MemoryRelationInput {
   subject: string
   predicate: string
   object: string
+  /** Defaults to `add` when omitted. */
+  op?: 'add' | 'invalidate'
+}
+
+/** A relation whose optional `op` has been resolved, as stores consume it. */
+export interface ResolvedMemoryRelation extends MemoryRelationInput {
   op: 'add' | 'invalidate'
 }
 
@@ -100,11 +107,11 @@ function parseRelationParts(parts: string[]): MemoryRelationInput | null {
  * arrow forms `Subject -> Predicate -> Object` / `Subject → Predicate → Object`
  * when no pipe is present. A malformed or half-empty line returns null.
  */
-export function parseRelationString(raw: string): MemoryRelationInput | null {
+export function parseRelationString(raw: string): ResolvedMemoryRelation | null {
   if (typeof raw !== 'string') return null
   let text = raw.trim()
   if (!text) return null
-  let op: MemoryRelationInput['op'] = 'add'
+  let op: ResolvedMemoryRelation['op'] = 'add'
   if (text.startsWith('!')) {
     op = 'invalidate'
     text = text.slice(1).trim()
@@ -119,8 +126,41 @@ export function parseRelationString(raw: string): MemoryRelationInput | null {
     parsed = parseRelationParts(text.split('→'))
   }
   if (!parsed) return null
-  parsed.op = op
-  return parsed
+  return { ...parsed, op }
+}
+
+/**
+ * Normalizes one relation from a tool call or programmatic caller. Standard
+ * `{ subject, predicate, object, op? }` objects are trimmed and default `op`
+ * to `add`; the legacy `"Subject | Predicate | Object"` spelling is accepted
+ * for backward compatibility. Empty fields and unknown ops return null.
+ */
+export function normalizeRelationInput(entry: unknown): ResolvedMemoryRelation | null {
+  if (typeof entry === 'string') return parseRelationString(entry)
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const record = entry as Record<string, unknown>
+  const subject = typeof record['subject'] === 'string' ? record['subject'].trim() : ''
+  const predicate = typeof record['predicate'] === 'string' ? record['predicate'].trim() : ''
+  const object = typeof record['object'] === 'string' ? record['object'].trim() : ''
+  if (!subject || !predicate || !object) return null
+  const opRaw = record['op']
+  const op = typeof opRaw === 'string' ? opRaw.trim() : opRaw
+  if (op === undefined || op === null || op === '') {
+    return { subject, predicate, object, op: 'add' }
+  }
+  if (op !== 'add' && op !== 'invalidate') return null
+  return { subject, predicate, object, op }
+}
+
+/** Normalizes a relation list, silently dropping malformed entries. */
+export function normalizeRelations(entries: unknown): ResolvedMemoryRelation[] {
+  if (!Array.isArray(entries)) return []
+  const out: ResolvedMemoryRelation[] = []
+  for (const entry of entries) {
+    const relation = normalizeRelationInput(entry)
+    if (relation) out.push(relation)
+  }
+  return out
 }
 
 function isoMillis(value: string | undefined): number | null {

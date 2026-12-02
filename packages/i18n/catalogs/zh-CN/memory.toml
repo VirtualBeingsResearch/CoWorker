@@ -69,7 +69,7 @@ file_backend_guidance = '''[长期记忆 · 文件后端] 当前后端没有搜�
 {{directories}}
 实体卡片（时序关系图，带 YAML frontmatter 与 `## Current Relations` / `## Historical Relations` 章节）位于：
 {{entity_directories}}
-先用 grep_files 或 find_files 定位候选文件，再用 read_file 读取。每个 .md 文件以 --- 包围的 YAML frontmatter 开头，字段包括 id、user_id（或 owner）、category、tags、hash、created_at、updated_at 和 metadata（实体卡片还包含 aliases），随后是一个空行和未转义的 Markdown 正文。'''
+每个 .md 文件以 --- 包围的 YAML frontmatter 开头，字段包括 id、user_id（或 owner）、category、tags、hash、created_at、updated_at 和 metadata（实体卡片还包含 aliases），随后是一个空行和未转义的 Markdown 正文。'''
 file_backend_no_dirs = "当前命名空间没有可读的长期记忆目录。"
 file_backend_no_entity_dirs = "当前命名空间没有可读的实体卡片目录。"
 graph_title = "[实体关系]"
@@ -122,6 +122,8 @@ delete_needs_id = "delete 操作需要提供 memory_id"
 deleted = "已删除记忆（id: {{id}}）"
 archived = "已归档记忆（id: {{id}}）"
 superseded = "已将旧记忆标记为被取代：{{ids}}"
+relate_needs_relations = "relate 操作需要提供至少一条有效的关系；每项必须包含 subject、predicate、object，可选 op=add 或 op=invalidate。"
+related = "实体关系已更新：新增 {{added}} 条，失效 {{invalidated}} 条。"
 
 [memory.dedup]
 title = "[全局记忆去重] 增量预筛发现 {{count}} 组可能重复或冲突的记忆（每行带 id，可直接操作）："

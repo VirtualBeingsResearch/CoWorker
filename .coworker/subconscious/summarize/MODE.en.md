@@ -29,9 +29,10 @@ Record explicit corrections and rejections, confirmed practices, preferences for
 Call manage_memory separately for each valuable item and use the appropriate category. Preserve source-message language; do not translate user or third-party text.
 
 ENTITY RELATIONS
-When a memory records a durable fact or a relationship change, pass an optional `relations` array in the same manage_memory call to add it to the lightweight temporal relation graph (Obsidian entity cards or the Chroma `graph_edges` collection):
-- Add or confirm a relation: `relations: ["Subject | Predicate | Object"]`, for example `relations: ["Xiao Wang | follows | payments refactor project"]`.
-- Close or invalidate an old relation: `relations: ["!Subject | OldPredicate | OldObject"]`, for example `relations: ["!Xiao Wang | owns | legacy cache migration"]`.
+When a memory records a durable fact or a relationship change, pass an optional `relations` array in the same manage_memory call to add it to the lightweight temporal relation graph (Obsidian entity cards or the Chroma `graph_edges` collection). Each item is a standard object `{ "subject": "...", "predicate": "...", "object": "...", "op": "add" | "invalidate" }`:
+- Add or confirm a relation: `relations: [{ "subject": "Xiao Wang", "predicate": "follows", "object": "payments refactor project", "op": "add" }]`; `op` may be omitted and defaults to `add`.
+- Close or invalidate an old relation: `relations: [{ "subject": "Xiao Wang", "predicate": "owns", "object": "legacy cache migration", "op": "invalidate" }]`.
+- To update relations without writing a memory, call `manage_memory(action="relate", relations=[...])` on its own; optionally pass `memory_id` to link the source memory, or `scope="shared"` to write the shared domain.
 Keep Subject / Predicate / Object in the source-message language; do not translate them. Pass relations only when a durable relationship exists; ordinary facts need none.
 
 COMMUNICATION

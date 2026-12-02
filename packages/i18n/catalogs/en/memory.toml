@@ -69,7 +69,7 @@ Memory files live in these readable directories:
 {{directories}}
 Entity cards (the temporal relation graph, with YAML frontmatter and `## Current Relations` / `## Historical Relations` sections) live here:
 {{entity_directories}}
-Use grep_files or find_files to locate candidate files, then read_file to read them. Each .md file starts with YAML frontmatter fenced by --- that holds id, user_id (or owner), category, tags, hash, created_at, updated_at, and metadata (entity cards also carry aliases), followed by a blank line and the raw Markdown content body.'''
+Each .md file starts with YAML frontmatter fenced by --- that holds id, user_id (or owner), category, tags, hash, created_at, updated_at, and metadata (entity cards also carry aliases), followed by a blank line and the raw Markdown content body.'''
 file_backend_no_dirs = "No readable long-term memory directory is available in this namespace."
 file_backend_no_entity_dirs = "No readable entity-card directory is available in this namespace."
 graph_title = "[entity relations]"
@@ -122,6 +122,8 @@ delete_needs_id = "The delete action requires memory_id"
 deleted = "Memory deleted (id: {{id}})"
 archived = "Memory archived (id: {{id}})"
 superseded = "Marked older memories as superseded: {{ids}}"
+relate_needs_relations = "The relate action requires at least one valid relation; each needs subject, predicate, and object, with an optional op=add or op=invalidate."
+related = "Entity relations updated: {{added}} added, {{invalidated}} invalidated."
 
 [memory.dedup]
 title = "[global memory deduplication] Incremental pre-screening found {{count}} candidate duplicate or conflicting clusters (each line carries an id you can act on):"

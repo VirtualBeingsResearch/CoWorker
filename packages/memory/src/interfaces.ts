@@ -241,6 +241,20 @@ export interface MemoryAccess {
   readableEntityDirs(requestedOwner?: string): string[]
   /** Walks the temporal entity-relation graph inside this access scope. */
   queryGraph(options: GraphQueryOptions, signal?: AbortSignal): Promise<GraphQueryResult>
+  /**
+   * Records temporal entity relations directly, without a memory write.
+   * `shared: true` writes to the shared namespace; a scoped view otherwise
+   * stays inside its own owner.
+   */
+  applyRelations(
+    relations: Array<string | MemoryRelationInput>,
+    options?: {
+      userId?: string
+      shared?: boolean
+      sourceMemoryId?: string
+      signal?: AbortSignal
+    },
+  ): Promise<{ added: number; invalidated: number }>
   /** Soft-archives the record by default; `hard: true` removes it physically. */
   delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
   /** Returns an archived or superseded record to `active`, or null when absent. */

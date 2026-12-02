@@ -7,10 +7,12 @@ import {
   isSameMemoryUser,
   isSpriteMemoryOwner,
   MAIN_MEMORY_OWNER,
+  normalizeRelations,
   SHARED_MEMORY_OWNER,
   SPRITE_ID_PATTERN,
   type GraphEdge,
   type MemoryAccess,
+  type ResolvedMemoryRelation,
 } from '@coworker/memory'
 import type { Brain } from '../brain.js'
 import type { MemoryTreeNode } from '../memoryTree.js'
@@ -664,11 +666,11 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
     definition: {
       name: 'manage_memory',
       description:
-        'Manage long-term memory: write new memory, update existing content, associate tags, or soft-archive (delete).',
+        'Manage long-term memory: write new memory, update existing content, associate tags, soft-archive (delete), or manage entity relations.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete'] },
+          action: { type: 'string', enum: ['write', 'update', 'associate', 'delete', 'relate'] },
           content: { type: 'string' },
           memory_id: { type: 'string' },
           category: {
@@ -684,10 +686,19 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
             type: 'array',
             items: { type: 'string' },
           },
-          /** Temporal entity relations: `Subject | Predicate | Object`, `!` to close. */
+          /** Temporal entity relations between two entities. */
           relations: {
             type: 'array',
-            items: { type: 'string' },
+            items: {
+              type: 'object',
+              properties: {
+                subject: { type: 'string' },
+                predicate: { type: 'string' },
+                object: { type: 'string' },
+                op: { type: 'string', enum: ['add', 'invalidate'] },
+              },
+              required: ['subject', 'predicate', 'object'],
+            },
           },
           infer: { type: 'boolean' },
           owner: { type: 'string' },
@@ -704,9 +715,10 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
       const tags = Array.isArray(args['tags'])
         ? args['tags'].map((tag) => String(tag).trim()).filter(Boolean)
         : []
-      const relations = Array.isArray(args['relations'])
-        ? args['relations'].map((relation) => String(relation).trim()).filter(Boolean)
-        : []
+      // Standard `{ subject, predicate, object, op }` objects; legacy
+      // `"Subject | Predicate | Object"` strings still parse for callers that
+      // pass them programmatically.
+      const relations: ResolvedMemoryRelation[] = normalizeRelations(args['relations'])
       const memoryId = strArg(args['memory_id'])
 
       /** An explicit owner only reaches records that belong to that namespace. */
@@ -781,6 +793,30 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
         const merged = await memory.associateTags(memoryId, tags, ctx.signal)
         if (!merged) return failure(tr('memory.manage.missing', { id: memoryId }))
         return tr('memory.query.associated', { tags: merged.join(', '), id: memoryId })
+      }
+      if (action === 'relate') {
+        if (relations.length === 0) {
+          return failure(tr('memory.query.relate_needs_relations'))
+        }
+        if (memoryId) {
+          // A relation recorded from a memory must point at a memory this
+          // caller can write against; otherwise the explicit owner could be
+          // used to annotate another namespace's record.
+          const source = await memory.get(memoryId)
+          if (!source || !(await ownedByRequestedOwner())) {
+            return failure(tr('memory.manage.missing', { id: memoryId }))
+          }
+        }
+        const applied = await memory.applyRelations(relations, {
+          ...(owner ? { userId: owner } : {}),
+          ...(owner === SHARED_MEMORY_OWNER ? { shared: true } : {}),
+          ...(memoryId ? { sourceMemoryId: memoryId } : {}),
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        })
+        return tr('memory.query.related', {
+          added: applied.added,
+          invalidated: applied.invalidated,
+        })
       }
       if (action === 'delete') {
         if (!memoryId) return failure(tr('memory.query.delete_needs_id'))
