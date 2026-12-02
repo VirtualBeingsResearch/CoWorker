@@ -92,6 +92,15 @@ export interface ChannelProgressConfig {
   timeoutSeconds: number
 }
 
+export type ClosePlaceholdersReason = 'shutdown' | 'restart'
+
+export interface ClosePlaceholdersOptions {
+  /** Why placeholders are closing; `'restart'` uses the restarting notice instead of the generic expiry notice. */
+  reason?: ClosePlaceholdersReason
+  /** Explicit replacement text; overrides the reason-based default when provided. */
+  notice?: string
+}
+
 export interface ProgressPlaceholder {
   participant_id: string
   conversation_id: string | null
@@ -536,14 +545,17 @@ export class ChannelProgressCoordinator {
   }
 
   /**
-   * Ends every placeholder on its channel for a shutdown. The records stay:
-   * nobody answered yet, so the next process still has to remind the agent.
+   * Ends every placeholder on its channel for a shutdown or restart. The
+   * records stay: nobody answered yet, so the next process still has to remind
+   * the agent.
    */
-  async closeAllPlaceholders(): Promise<void> {
+  async closeAllPlaceholders(options: ClosePlaceholdersOptions = {}): Promise<void> {
     await this.flush()
     const live = [...this.placeholders.values()]
     if (live.length === 0) return
-    const notice = tr('channel.progress.expired')
+    const notice =
+      options.notice ??
+      tr(options.reason === 'restart' ? 'channel.progress.restarting' : 'channel.progress.expired')
     await Promise.allSettled(
       live.map(async (placeholder) => {
         if (!placeholder.transport) return

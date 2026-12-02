@@ -126,6 +126,7 @@ thinking = "正在思考中…"
 replaced = "收到后续消息"
 superseded = "已回复。"
 expired = "这条我还在处理，稍后用新消息回你"
+restarting = "当前正在重启，稍后用新消息回你"
 
 [channel.upload]
 succeeded_notice = "已发送：{{filename}}"

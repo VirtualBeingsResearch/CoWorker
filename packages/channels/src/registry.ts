@@ -7,7 +7,7 @@ import {
 } from '@coworker/core'
 import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
-import type { ChannelProgressCoordinator } from './progress.js'
+import type { ChannelProgressCoordinator, ClosePlaceholdersOptions } from './progress.js'
 import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'
 import {
   DEFAULT_CAPABILITIES,
@@ -505,9 +505,9 @@ export class ChannelRegistry {
     }
   }
 
-  async stopAll(): Promise<void> {
+  async stopAll(options?: ClosePlaceholdersOptions): Promise<void> {
     this.progressCoordinator?.stop()
-    await this.progressCoordinator?.closeAllPlaceholders().catch(() => {})
+    await this.progressCoordinator?.closeAllPlaceholders(options).catch(() => {})
     for (const [name, controller] of this.controllers.entries()) {
       controller.abort(new Error('channel registry stopping'))
       const adapter = this.adapters.get(name)

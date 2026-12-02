@@ -14,6 +14,7 @@ import {
   TelegramChannelManager,
   WeComChannelManager,
   WeixinChannelManager,
+  type ChannelAdapter,
   type WeComWebSocketLike,
 } from '@coworker/channels'
 import {
@@ -32,6 +33,7 @@ import {
   MockLLMProvider,
   RelayClient,
   resetLogging,
+  RestartRequestedError,
   ShortTermMemory,
   SystemPromptBuilder,
   ToolRegistry,
@@ -39,7 +41,7 @@ import {
   UsageStatsStore,
   type TunnelProcessHandle,
 } from '@coworker/core'
-import { tr } from '@coworker/i18n'
+import { tr, withLocale } from '@coworker/i18n'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import {
   createApp,
@@ -3204,6 +3206,113 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     } finally {
       failing.mockRestore()
       resetLogging()
+    }
+  })
+
+  it('updates live progress placeholders with the restarting notice when restart_self triggers teardown', async () => {
+    vi.stubEnv('COWORKER_ENABLE_MOCK_PROVIDER', '1')
+    try {
+      for (const [locale, expectedRestartNotice, expectedShutdownNotice] of [
+        ['zh-CN', '当前正在重启，稍后用新消息回你', '这条我还在处理，稍后用新消息回你'],
+        [
+          'en',
+          "Restarting now; I'll reply in a new message",
+          "Still working on this; I'll reply in a new message",
+        ],
+      ] as const) {
+        const tmp = mkdtempSync(path.join(os.tmpdir(), `coworker-restart-placeholder-${locale}-`))
+        cleanups.push(async () => rmSync(tmp, { recursive: true, force: true }))
+        const cfg = loadConfig({
+          COWORKER_DATA_DIR: tmp,
+          COWORKER_PROFILE: 'desktop',
+          COWORKER_ENABLE_MOCK_PROVIDER: '1',
+          AGENT__CHANNEL_PROGRESS_ENABLED: 'true',
+          MEMORY__BACKEND: 'file',
+        })
+
+        // 1) Agent invokes `restart_self`: teardown closes the placeholder with the restarting notice.
+        let restartRequestedCount = 0
+        const booted = await createRuntimeFromConfig(cfg, {
+          onRestartRequested: () => {
+            restartRequestedCount += 1
+          },
+        })
+        const closedOnRestart: string[] = []
+        const makeProbeAdapter = (closed: string[]): ChannelAdapter => ({
+          name: 'probe',
+          participantPrefix: 'probe:',
+          async start() {},
+          async stop() {},
+          async send() {},
+          status: () => ({ name: 'probe', running: true }),
+          capabilitiesFor: () => ({
+            conversation_id: true,
+            attachments: false,
+            extra: false,
+            progress: true,
+          }),
+          async openProgress(event) {
+            return { channel: 'probe', participant_id: event.participant_id }
+          },
+          async closeProgress(_transport, text) {
+            closed.push(text)
+          },
+        })
+        booted.channels.register(makeProbeAdapter(closedOnRestart))
+        await withLocale(locale, async () => {
+          await booted.progressCoordinator.onInbound({
+            channel: 'probe',
+            participant_id: 'probe:u1',
+            conversation_id: null,
+            content: 'please restart',
+          })
+          expect(booted.progressCoordinator.livePlaceholders()).toHaveLength(1)
+          await expect(booted.runtime.tools.get('restart_self')!.execute({}, {})).rejects.toThrow(
+            RestartRequestedError,
+          )
+          expect(restartRequestedCount).toBe(1)
+          expect(booted.runtime.state.restart_requested).toBe(true)
+          await booted.close()
+        })
+        expect(closedOnRestart).toEqual([expectedRestartNotice])
+
+        // 2) Failed restart pre-check or ordinary shutdown keeps the generic expiry notice.
+        const tmp2 = mkdtempSync(path.join(os.tmpdir(), `coworker-shutdown-placeholder-${locale}-`))
+        cleanups.push(async () => rmSync(tmp2, { recursive: true, force: true }))
+        const cfg2 = loadConfig({
+          COWORKER_DATA_DIR: tmp2,
+          COWORKER_PROFILE: 'desktop',
+          COWORKER_ENABLE_MOCK_PROVIDER: '1',
+          AGENT__CHANNEL_PROGRESS_ENABLED: 'true',
+          MEMORY__BACKEND: 'file',
+        })
+        const booted2 = await createRuntimeFromConfig(cfg2, {
+          validateBeforeRestart: async () => ({ ok: false, error: 'bad config' }),
+          onRestartRequested: () => {
+            throw new Error('should not restart when pre-check fails')
+          },
+        })
+        const closedOnShutdown: string[] = []
+        booted2.channels.register(makeProbeAdapter(closedOnShutdown))
+        await withLocale(locale, async () => {
+          await booted2.progressCoordinator.onInbound({
+            channel: 'probe',
+            participant_id: 'probe:u2',
+            conversation_id: null,
+            content: 'try restart',
+          })
+          expect(booted2.progressCoordinator.livePlaceholders()).toHaveLength(1)
+          await expect(booted2.runtime.tools.get('restart_self')!.execute({}, {})).rejects.toThrow(
+            'bad config',
+          )
+          expect(booted2.runtime.state.restart_requested).toBe(false)
+          expect(closedOnShutdown).toEqual([])
+          await booted2.close()
+        })
+        expect(closedOnShutdown).toEqual([expectedShutdownNotice])
+      }
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 })
