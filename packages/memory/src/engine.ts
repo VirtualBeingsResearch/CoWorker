@@ -8,6 +8,7 @@ import {
 import type {
   Embedder,
   MemoryAccess,
+  MemoryDeleteOptions,
   MemoryFactExtractor,
   MemoryIndexRepairReport,
   MemoryListFilter,
@@ -23,7 +24,8 @@ import {
   type ScopedMemoryViewOptions,
 } from './scoped.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
-import { canonicalUserId } from './users.js'
+import { canonicalUserId, isSameMemoryUser } from './users.js'
+import { normalizeVector } from './vectors.js'
 
 export interface MemoryEngineOptions {
   store: MemoryStore
@@ -241,11 +243,13 @@ export class MemoryEngine implements MemoryAccess {
             }
           }
 
+          const supersededIds = await this.applySupersedes(ids, options.supersedes, userId)
           return {
             status: mutated ? 'stored' : ids.length > 0 ? 'duplicate' : 'empty',
             ids,
             ...(updatedIds.length > 0 ? { updatedIds } : {}),
             ...(deletedIds.length > 0 ? { deletedIds } : {}),
+            ...(supersededIds.length > 0 ? { supersededIds } : {}),
             ...(usage ? { usage } : {}),
           }
         }
@@ -298,11 +302,42 @@ export class MemoryEngine implements MemoryAccess {
       )
     }
 
+    const supersededIds = await this.applySupersedes(ids, options.supersedes, userId)
     return {
       status: allDuplicate ? 'duplicate' : 'stored',
       ids,
+      ...(supersededIds.length > 0 ? { supersededIds } : {}),
       ...(usage ? { usage } : {}),
     }
+  }
+
+  /**
+   * Marks older memories as replaced by a write. Only memories of the same
+   * owner are touched, so a sprite view cannot supersede the main line's
+   * records even when it passes their ids.
+   */
+  private async applySupersedes(
+    newIds: string[],
+    requested: string[] | undefined,
+    owner: string,
+  ): Promise<string[]> {
+    if (!requested || requested.length === 0) return []
+    const replacement = newIds[0]
+    if (!replacement) return []
+    const applied: string[] = []
+    for (const raw of new Set(requested.map((id) => String(id).trim()))) {
+      if (!raw || newIds.includes(raw)) continue
+      const existing = await this.store.get(raw)
+      if (!existing || !isSameMemoryUser(existing.user_id, owner)) continue
+      const deleted = await this.store.delete(raw, {
+        status: 'superseded',
+        supersededBy: replacement,
+      })
+      if (!deleted) continue
+      applied.push(raw)
+      this.logger?.debug(`Memory superseded [${raw}] -> [${replacement}]`)
+    }
+    return applied
   }
 
   async search(
@@ -459,16 +494,27 @@ export class MemoryEngine implements MemoryAccess {
     ])
   }
 
-  async delete(id: string): Promise<boolean> {
-    const deleted = await this.store.delete(id)
-    if (deleted) this.logger?.debug(`Memory deleted [${id}]`)
+  async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
+    const deleted = await this.store.delete(id, options)
+    if (deleted) {
+      this.logger?.debug(
+        options.hard === true ? `Memory deleted [${id}]` : `Memory archived [${id}]`,
+      )
+    }
     return deleted
+  }
+
+  async restore(id: string): Promise<MemoryRecord | null> {
+    const restored = await this.store.restore(id)
+    if (restored) this.logger?.debug(`Memory restored [${id}]`)
+    return restored
   }
 
   /** Stores that rank lexically never need a vector, so the embedder is left idle. */
   private async embed(text: string, signal?: AbortSignal): Promise<number[] | null> {
     if (!this.store.usesVectors) return null
-    return this.embedder.embed(text, signal)
+    const vector = await this.embedder.embed(text, signal)
+    return vector && vector.length > 0 ? normalizeVector(vector) : vector
   }
 
   async close(): Promise<void> {

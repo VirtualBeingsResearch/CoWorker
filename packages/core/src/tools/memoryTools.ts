@@ -577,7 +577,7 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
     definition: {
       name: 'manage_memory',
       description:
-        'Manage long-term memory: write new memory, update existing content, associate tags, or delete.',
+        'Manage long-term memory: write new memory, update existing content, associate tags, or soft-archive (delete).',
       parameters: {
         type: 'object',
         properties: {
@@ -589,6 +589,11 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
             enum: ['knowledge', 'experience', 'relationship', 'task', 'general'],
           },
           tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          /** Older memories this write replaces; they become `superseded`. */
+          supersedes: {
             type: 'array',
             items: { type: 'string' },
           },
@@ -610,9 +615,9 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
       const memoryId = strArg(args['memory_id'])
 
       /** An explicit owner only reaches records that belong to that namespace. */
-      const ownedByRequestedOwner = async (): Promise<boolean> => {
+      const ownedByRequestedOwner = async (targetId = memoryId): Promise<boolean> => {
         if (!owner) return true
-        const record = await memory.get(memoryId)
+        const record = await memory.get(targetId)
         return Boolean(record && isSameMemoryUser(record.user_id, owner))
       }
 
@@ -621,9 +626,20 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
         if (!content.trim()) {
           return failure(tr('memory.query.write_needs_content'))
         }
+        const supersedes = Array.isArray(args['supersedes'])
+          ? [...new Set(args['supersedes'].map((id) => String(id).trim()).filter(Boolean))]
+          : []
+        // Check the replacement targets before writing, so an explicit owner
+        // can never archive a memory outside its namespace.
+        for (const id of supersedes) {
+          if (!(await ownedByRequestedOwner(id))) {
+            return failure(tr('memory.manage.missing', { id }))
+          }
+        }
         const res = await memory.write(content, {
           category: strArg(args['category']) || 'general',
           ...(tags.length > 0 ? { tags } : {}),
+          ...(supersedes.length > 0 ? { supersedes } : {}),
           ...(typeof args['infer'] === 'boolean' ? { infer: args['infer'] } : {}),
           ...(owner ? { userId: owner } : {}),
           ...(owner === SHARED_MEMORY_OWNER ? { shared: true } : {}),
@@ -635,8 +651,12 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
         // Report every memory the write touched so auto-recall does not repeat it.
         const touched = [...new Set([...res.ids, ...(res.updatedIds ?? [])])]
         if (touched.length === 0) return tr('memory.manage.not_stored')
+        const lines = touched.map((id) => tr('memory.query.remembered', { id }))
+        if (res.supersededIds && res.supersededIds.length > 0) {
+          lines.push(tr('memory.query.superseded', { ids: res.supersededIds.join(', ') }))
+        }
         return {
-          content: touched.map((id) => tr('memory.query.remembered', { id })).join('\n'),
+          content: lines.join('\n'),
           recalled_memory_ids: touched,
         }
       }
@@ -670,9 +690,11 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
         if (!(await ownedByRequestedOwner())) {
           return failure(tr('memory.manage.missing', { id: memoryId }))
         }
+        // Delete is a soft archive: the record can still be restored, and
+        // writing the same fact again is no longer treated as a duplicate.
         const ok = await memory.delete(memoryId)
         return ok
-          ? tr('memory.query.deleted', { id: memoryId })
+          ? tr('memory.query.archived', { id: memoryId })
           : failure(tr('memory.manage.missing', { id: memoryId }))
       }
       return failure(tr('tool_result.common.unknown_action', { action }))

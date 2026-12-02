@@ -122,10 +122,24 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
         if (!id) return new Response('{}', { status: 404 })
         return new Response(JSON.stringify({ id, name }), { status: 200 })
       }
-      const colId = url.match(/\/collections\/([^/]+)\/(get|query|upsert|delete)$/)?.slice(1)
+      const colId = url.match(/\/collections\/([^/]+)\/(get|query|upsert|update|delete)$/)?.slice(1)
       const entry = Object.entries(collectionIds).find(([, id]) => id === colId?.[0])
       const collection = entry?.[0] ?? ''
       const action = colId?.[1]
+      if (action === 'update') {
+        const ids = body['ids'] as string[]
+        const metadatas = body['metadatas'] as Array<Record<string, unknown>> | undefined
+        const embeddings = body['embeddings'] as number[][] | undefined
+        ids.forEach((id, idx) => {
+          const item = items.find(
+            (candidate) => candidate.collection === collection && candidate.id === id,
+          )
+          if (!item) return
+          if (metadatas?.[idx]) item.meta = metadatas[idx]!
+          if (embeddings?.[idx]) item.embedding = embeddings[idx]!
+        })
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
       if (action === 'upsert') {
         const ids = body['ids'] as string[]
         const embeddings = body['embeddings'] as number[][]
@@ -320,7 +334,12 @@ describe('ChromaHttpMemoryStore upgrade safety', () => {
     ).toEqual(['legacy-1'])
     expect(await store.delete('missing')).toBe(false)
     expect(await store.delete('legacy-1')).toBe(true)
-    expect(await store.delete('legacy-1')).toBe(false)
+    expect(await store.get('legacy-1')).toMatchObject({ status: 'archived' })
+    expect(await store.list('agent')).toEqual([])
+    expect(await store.list('agent', 10, { includeArchived: true })).toHaveLength(1)
+    expect(await store.findByHash('agent', 'legacy-hash')).toBeNull()
+    expect(await store.delete('legacy-1', { hard: true })).toBe(true)
+    expect(await store.delete('legacy-1', { hard: true })).toBe(false)
   })
 
   it('falls back to lexical vectors for records it wrote itself', () => {

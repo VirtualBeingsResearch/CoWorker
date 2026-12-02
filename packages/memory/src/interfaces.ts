@@ -54,6 +54,10 @@ export interface MemoryIndexRepairReport {
   problem?: MemoryIndexRepairProblem
   /** Error text behind the problem, when there is one. */
   detail?: string
+  /** Records whose scalar metadata was completed during the lossless backfill. */
+  metadataUpdated?: number
+  /** Records whose stored vector was normalized in place, without an embedder call. */
+  vectorsNormalized?: number
 }
 
 export interface MemoryIndexRepairOptions {
@@ -72,6 +76,20 @@ export interface MemoryIndexRepairOptions {
 export interface MemoryListFilter {
   tags?: string[]
   category?: string
+  /** Lists archived and superseded records too. Defaults to active records only. */
+  includeArchived?: boolean
+  /** Snake-case spelling accepted by query-shaped callers. */
+  include_archived?: boolean
+}
+
+/** How a `delete` treats the record. The default is a soft archive. */
+export interface MemoryDeleteOptions {
+  /** Physically removes the record instead of archiving it. */
+  hard?: boolean
+  /** Soft-archive status to set; `archived` when absent. */
+  status?: 'archived' | 'superseded'
+  /** Id of the memory that replaced this one, stored with a superseded status. */
+  supersededBy?: string
 }
 
 export interface MemoryStore {
@@ -94,7 +112,10 @@ export interface MemoryStore {
    * inspects a non-searchable backend itself. Absent for stores without files.
    */
   readableStorageDirs?(owners: string[]): string[]
-  delete(id: string): Promise<boolean>
+  /** Soft-archives the record by default; `hard: true` removes it physically. */
+  delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
+  /** Returns an archived or superseded record to `active`, or null when absent. */
+  restore(id: string): Promise<MemoryRecord | null>
   /**
    * Writes again the records the vector index lost, so filtered searches stop
    * failing on them. Absent when the store keeps no vector index.
@@ -137,6 +158,8 @@ export interface MemoryWriteOptions {
   tags?: string[]
   metadata?: Record<string, unknown>
   infer?: boolean
+  /** Existing memories this write replaces; they are soft-marked as superseded. */
+  supersedes?: string[]
   signal?: AbortSignal
 }
 
@@ -145,6 +168,8 @@ export interface MemoryWriteResult {
   ids: string[]
   updatedIds?: string[]
   deletedIds?: string[]
+  /** Ids of older memories marked `superseded` by this write. */
+  supersededIds?: string[]
   usage?: Record<string, number>
 }
 
@@ -179,5 +204,8 @@ export interface MemoryAccess {
    * that namespace when this scope may read it.
    */
   readableStorageDirs(requestedOwner?: string): string[]
-  delete(id: string): Promise<boolean>
+  /** Soft-archives the record by default; `hard: true` removes it physically. */
+  delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
+  /** Returns an archived or superseded record to `active`, or null when absent. */
+  restore(id: string): Promise<MemoryRecord | null>
 }

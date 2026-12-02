@@ -256,5 +256,9 @@ class OverlappingStore implements MemoryStore {
     return false
   }
 
+  async restore(): Promise<null> {
+    return null
+  }
+
   async close(): Promise<void> {}
 }

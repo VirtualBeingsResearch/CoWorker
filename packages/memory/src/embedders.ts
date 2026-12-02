@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 
 import type { Embedder } from './interfaces.js'
 import { resolvePython } from './python.js'
+import { normalizeVector } from './vectors.js'
 
 /**
  * Fallback embedder for Desktop/Lite mode when no embedding API or local model
@@ -81,7 +82,10 @@ export class OpenAICompatEmbedder implements Embedder {
     }
     const items = payload.data ?? []
     const sorted = [...items].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-    return texts.map((_, idx) => sorted[idx]?.embedding ?? null)
+    return texts.map((_, idx) => {
+      const embedding = sorted[idx]?.embedding
+      return Array.isArray(embedding) && embedding.length > 0 ? normalizeVector(embedding) : null
+    })
   }
 }
 
@@ -206,7 +210,8 @@ export class LocalSentenceTransformerEmbedder implements Embedder {
       const slice = texts.slice(offset, offset + MAX_TEXTS_PER_REQUEST)
       const vectors = await this.request(child, slice)
       vectors.forEach((vector, idx) => {
-        out[offset + idx] = vector
+        out[offset + idx] =
+          Array.isArray(vector) && vector.length > 0 ? normalizeVector(vector) : null
       })
     }
     return out

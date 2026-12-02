@@ -10,10 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
-import type { MemoryRecord } from '@coworker/contracts'
-import { matchesMemoryListFilter } from '../filter.js'
+import type { MemoryRecord, MemoryStatus } from '@coworker/contracts'
+import { includesArchived, matchesMemoryListFilter } from '../filter.js'
 import { parseDocument, serializeDocument } from '../frontmatter.js'
 import type {
+  MemoryDeleteOptions,
   MemoryListFilter,
   MemoryLogger,
   MemorySearchOptions,
@@ -65,6 +66,14 @@ function idSuffixBasis(id: string): string {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function memoryStatus(value: unknown): MemoryStatus | undefined {
+  return value === 'active' || value === 'superseded' || value === 'archived' ? value : undefined
+}
+
+function isActive(record: MemoryRecord): boolean {
+  return (record.status ?? 'active') === 'active'
 }
 
 /** ISO text for a stored timestamp, accepting Python's numeric `timestamp`. */
@@ -141,7 +150,8 @@ export class FileMemoryStore implements MemoryStore {
   }
 
   private directoryFor(record: MemoryRecord): string {
-    return path.join(this.directory, this.ownerDirName(record.user_id))
+    const ownerDir = path.join(this.directory, this.ownerDirName(record.user_id))
+    return isActive(record) ? ownerDir : path.join(ownerDir, ARCHIVE_DIR)
   }
 
   /**
@@ -178,6 +188,8 @@ export class FileMemoryStore implements MemoryStore {
       created_at: record.created_at,
       updated_at: record.updated_at,
       metadata: record.metadata,
+      status: record.status ?? 'active',
+      ...(record.superseded_by ? { superseded_by: record.superseded_by } : {}),
     }
   }
 
@@ -192,7 +204,7 @@ export class FileMemoryStore implements MemoryStore {
   }
 
   /** Reads one Markdown memory file, or `null` when it is not a valid record. */
-  private readRecordFile(fullPath: string): MemoryRecord | null {
+  private readRecordFile(fullPath: string, fallbackStatus?: MemoryStatus): MemoryRecord | null {
     const parsed = parseDocument(readFileSync(fullPath, 'utf8'))
     if (!parsed) return null
     const fields = parsed.frontmatter
@@ -213,6 +225,11 @@ export class FileMemoryStore implements MemoryStore {
         : 'general'
     const hash =
       typeof fields['hash'] === 'string' && fields['hash'] ? fields['hash'] : contentSha256(content)
+    const status = memoryStatus(fields['status']) ?? fallbackStatus
+    const supersededBy =
+      typeof fields['superseded_by'] === 'string' && fields['superseded_by']
+        ? fields['superseded_by']
+        : undefined
     return {
       id,
       user_id: canonicalUserId(
@@ -225,6 +242,8 @@ export class FileMemoryStore implements MemoryStore {
       created_at: createdAt,
       updated_at: updatedAt,
       metadata: isPlainObject(fields['metadata']) ? fields['metadata'] : {},
+      ...(status !== undefined ? { status } : {}),
+      ...(supersededBy !== undefined ? { superseded_by: supersededBy } : {}),
     }
   }
 
@@ -241,6 +260,8 @@ export class FileMemoryStore implements MemoryStore {
         parsed.hash === expected.hash &&
         parsed.created_at === expected.created_at &&
         parsed.updated_at === expected.updated_at &&
+        (parsed.status ?? 'active') === (expected.status ?? 'active') &&
+        (parsed.superseded_by ?? '') === (expected.superseded_by ?? '') &&
         JSON.stringify(parsed.tags) === JSON.stringify(expected.tags) &&
         JSON.stringify(parsed.metadata) === JSON.stringify(expected.metadata)
       )
@@ -354,7 +375,7 @@ export class FileMemoryStore implements MemoryStore {
     }
   }
 
-  /** Loads every Markdown record under the owner subdirectories. */
+  /** Loads every Markdown record under the owner subdirectories and their archives. */
   private loadMarkdownFiles(): void {
     let entries: Dirent[]
     try {
@@ -372,31 +393,38 @@ export class FileMemoryStore implements MemoryStore {
 
     for (const dirName of ownerDirs) {
       const ownerDir = path.join(this.directory, dirName)
-      let files: Dirent[]
+      // Archived files load first, so a stale copy left in the live directory
+      // wins only when it is actually the record a restore wrote there.
+      this.loadMarkdownDir(path.join(ownerDir, ARCHIVE_DIR), 'archived')
+      this.loadMarkdownDir(ownerDir)
+    }
+  }
+
+  private loadMarkdownDir(dir: string, fallbackStatus?: MemoryStatus): void {
+    let files: Dirent[]
+    try {
+      files = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    const markdown = files
+      .filter((file) => file.isFile() && file.name.toLowerCase().endsWith('.md'))
+      .map((file) => file.name)
+      .sort((left, right) => left.localeCompare(right))
+    for (const fileName of markdown) {
+      const fullPath = path.join(dir, fileName)
+      let record: MemoryRecord | null
       try {
-        files = readdirSync(ownerDir, { withFileTypes: true })
+        record = this.readRecordFile(fullPath, fallbackStatus)
       } catch {
+        record = null
+      }
+      if (!record) {
+        this.logger?.warn(`Skipping unreadable memory file: ${fullPath}`)
         continue
       }
-      const markdown = files
-        .filter((file) => file.isFile() && file.name.toLowerCase().endsWith('.md'))
-        .map((file) => file.name)
-        .sort((left, right) => left.localeCompare(right))
-      for (const fileName of markdown) {
-        const fullPath = path.join(ownerDir, fileName)
-        let record: MemoryRecord | null
-        try {
-          record = this.readRecordFile(fullPath)
-        } catch {
-          record = null
-        }
-        if (!record) {
-          this.logger?.warn(`Skipping unreadable memory file: ${fullPath}`)
-          continue
-        }
-        this.records.set(record.id, record)
-        this.filePaths.set(record.id, fullPath)
-      }
+      this.records.set(record.id, record)
+      this.filePaths.set(record.id, fullPath)
     }
   }
 
@@ -426,7 +454,7 @@ export class FileMemoryStore implements MemoryStore {
 
   async findByHash(userId: string, hash: string): Promise<MemoryRecord | null> {
     for (const record of this.records.values()) {
-      if (isSameMemoryUser(record.user_id, userId) && record.hash === hash) {
+      if (isActive(record) && isSameMemoryUser(record.user_id, userId) && record.hash === hash) {
         return record
       }
     }
@@ -440,6 +468,7 @@ export class FileMemoryStore implements MemoryStore {
   async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
     const out: MemoryRecord[] = []
     for (const record of this.records.values()) {
+      if (!includesArchived(filter) && !isActive(record)) continue
       if (!isSameMemoryUser(record.user_id, userId)) continue
       if (!matchesMemoryListFilter(record, filter)) continue
       out.push(record)
@@ -461,18 +490,37 @@ export class FileMemoryStore implements MemoryStore {
     return out
   }
 
-  async delete(id: string): Promise<boolean> {
-    const path = this.filePaths.get(id)
-    const existed = this.records.delete(id)
-    this.filePaths.delete(id)
-    if (existed && path) {
-      try {
-        rmSync(path, { force: true })
-      } catch {
-        // Ignore removal errors
+  async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
+    const record = this.records.get(id)
+    if (!record) return false
+    const previous = this.filePaths.get(id)
+    if (options.hard === true) {
+      this.records.delete(id)
+      this.filePaths.delete(id)
+      if (previous) {
+        try {
+          rmSync(previous, { force: true })
+        } catch {
+          // Ignore removal errors
+        }
       }
+      return true
     }
-    return existed
+    const archived: MemoryRecord = { ...record, status: options.status ?? 'archived' }
+    if (options.supersededBy) archived.superseded_by = options.supersededBy
+    else delete archived.superseded_by
+    await this.upsert(archived)
+    return true
+  }
+
+  async restore(id: string): Promise<MemoryRecord | null> {
+    const record = this.records.get(id)
+    if (!record) return null
+    if (isActive(record)) return record
+    const restored: MemoryRecord = { ...record, status: 'active' }
+    delete restored.superseded_by
+    await this.upsert(restored)
+    return this.records.get(id) ?? null
   }
 
   async close(): Promise<void> {

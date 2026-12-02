@@ -189,6 +189,12 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 - **回退**：设 `MEMORY__TREE_ENABLED=false` 即回退到旧的「单条压缩摘要锚点」行为。
 
+**软归档、取代与恢复**：长期记忆记录带有 `status`（`active` / `superseded` / `archived`，缺省视为 `active`）。`delete` 默认是**软归档**：`file` 后端把 Markdown 移入 `<owner>/archive/` 并在 frontmatter 写入状态，Chroma 只更新元数据、不动向量，内存后端直接改状态；`hard: true` 才物理删除。默认的 `search`/`list`/`findByHash` 只看 active 记录，显式传 `include_archived: true`（管理端 `?include_archived=true`）才展示归档记录。`restore` 把归档/被取代记录恢复为 active 并清除 `superseded_by`；写入时的 `supersedes: [旧id]` 会把旧记录标记为被新记录取代。精灵作用域仍受可写命名空间限制，不能归档或取代主线记忆。
+
+**Chroma 过滤下推与精确余弦评分**：Chroma 后端在每条记录上写入 `created_at_ms`、`updated_at_ms`、`status` 以及最多 20 个确定性的 `tag__*` 布尔键（同时保留 `tags` JSON 以便无损回读），并把 `status`、时间窗和标签条件下推为 `where` 子句，只在客户端复核无法下推的字段。集合的 `hnsw:space` 从 `ensureCollection` 响应读取（默认 `l2`）；所有写入和查询向量都归一化为单位向量，距离按真实空间还原为余弦相似度：`cosine` 用 `1-d`，`ip` 用 `1-d`，平方 L2 用 `1-d/2`，并裁剪到 `[0,1]`。修复索引时还会做一次不调用 embedding 模型的无损回填：补齐缺失的标量元数据并原地归一化旧向量，未迁移的旧记录在回填完成前由客户端过滤的兜底查询保证仍可召回。
+
+**增量去重预筛**：背景园丁在进入模型之前先用 `findDuplicateClusters` 做毫秒级确定性预筛：可搜索后端（Chroma/内存）对最近更新记录做相似度检索并按连通分量聚类，`file` 后端用 CJK/Latin token Jaccard 与共享标签找候选。预筛时钟 `last_global_garden_wall` 随潜意识调度状态持久化；只有确实发现候选簇时才派生一个 `fresh_start` 园丁泡泡，上下文直接列出簇内记录的 id、分类、标签和正文，并要求它合并改写后用软归档或 `supersedes` 停用冗余/矛盾条目，拿不准时保留。没有候选时不会产生任何模型调用。
+
 **Pin 消息**：通过 `manage_pinned_context` 工具，模型可以将重要文本或文件内容"pin"住。Pin 的消息以真实消息形式存在于对话流中；当短期记忆压缩将其压掉后，下一个 cycle 会自动检测到缺失，把它重新 append 到 primary 末尾作为最新输入，起到保留缓存命中和定期强调的作用。文件 pin 在每次重注入时重新读取文件，始终保持最新内容。Pin 状态随快照持久化，重启后自动恢复。
 
 **上下文预算提醒**：记忆脊柱有结构性上限（`MEMORY__TREE_SPINE_CAP_FRACTION`），pin 有 5k/15k 写入闸门，但模型自己维护的 `data/thinking.md` 没有任何上限，也没有反馈告诉它"你正在占用多少窗口"。Coworker 在**每次上下文重建后**（启动首轮、以及每次压缩后的首轮）把**模型自己能改的那部分**——模型 pin + `thinking.md`——算成占 `MEMORY__SHORT_TERM_MAX_TOKENS` 的比例，与 `MEMORY__CONTEXT_BUDGET_WARN_THRESHOLD`（默认 `0.19`，120k 窗口下约 22.8k）比较。这个上限给 pin 留 15k、给 `thinking.md` 留约 7.8k，pin 单靠自己越不过去。脊柱、系统 pin、工具定义不是模型能改的，完全不参与计量。越过上限时，它通过 inbound 系统消息把自写部分的具体数字、可执行动作（优化 pin、精简 thinking.md）以及内部 token 估算函数的位置发给模型；同一段上下文只提示一次。它**只提醒不拦截**：硬约束仍是脊柱的 K 进位和 pin 的 5k/15k 上限。最近一次采样可从 `get_context` 和管理端 `/memory/short-term` 的 `context_budget` 字段读出。

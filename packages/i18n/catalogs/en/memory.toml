@@ -112,6 +112,16 @@ associate_needs_tags = "The associate action requires tags to append"
 associated = "Associated tags {{tags}} (id: {{id}})"
 delete_needs_id = "The delete action requires memory_id"
 deleted = "Memory deleted (id: {{id}})"
+archived = "Memory archived (id: {{id}})"
+superseded = "Marked older memories as superseded: {{ids}}"
+
+[memory.dedup]
+title = "[global memory deduplication] Incremental pre-screening found {{count}} candidate duplicate or conflicting clusters (each line carries an id you can act on):"
+cluster = "Candidate cluster {{index}} (best similarity {{score}}):"
+item = "- id={{id}} [{{category}}] tags={{tags}} {{content}}"
+tags_none = "no tags"
+goal = "Review the candidate duplicate/conflict clusters below: merge and rewrite duplicates or contradictions, and archive the older entries they replace"
+instruction = "Act only on records that are genuinely duplicated or conflicting: write one more accurate and complete memory, then soft-archive the old entries with manage_memory(action='delete', memory_id='old-id'), or pass supersedes=[old-id] when writing. Keep anything uncertain; never delete on a guess."
 
 [memory.budget]
 notice = '''[context budget] Your own written context is about {{authored}} tokens, {{percent}}% of the {{window}}-token window (limit {{threshold}}%).

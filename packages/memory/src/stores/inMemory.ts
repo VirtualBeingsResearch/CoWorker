@@ -1,12 +1,21 @@
 import type { MemoryRecord } from '@coworker/contracts'
-import { matchesMemoryListFilter } from '../filter.js'
-import type { MemoryListFilter, MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import { includesArchived, matchesMemoryListFilter } from '../filter.js'
+import type {
+  MemoryDeleteOptions,
+  MemoryListFilter,
+  MemorySearchOptions,
+  MemoryStore,
+} from '../interfaces.js'
 import { rankLexically } from '../lexical.js'
 import { canonicalUserId, isSameMemoryUser } from '../users.js'
 
 interface StoredMemory {
   record: MemoryRecord
   vector: Float32Array | null
+}
+
+function isActive(record: MemoryRecord): boolean {
+  return (record.status ?? 'active') === 'active'
 }
 
 function cloneRecord(record: MemoryRecord): MemoryRecord {
@@ -90,7 +99,11 @@ export class InMemoryMemoryStore implements MemoryStore {
 
   async findByHash(userId: string, hash: string): Promise<MemoryRecord | null> {
     for (const stored of this.records.values()) {
-      if (stored.record.hash === hash && isSameMemoryUser(stored.record.user_id, userId)) {
+      if (
+        isActive(stored.record) &&
+        stored.record.hash === hash &&
+        isSameMemoryUser(stored.record.user_id, userId)
+      ) {
         return cloneRecord(stored.record)
       }
     }
@@ -104,6 +117,7 @@ export class InMemoryMemoryStore implements MemoryStore {
 
     for (const stored of this.records.values()) {
       const { record } = stored
+      if (options.include_archived !== true && !isActive(record)) continue
       if (owner && !isSameMemoryUser(record.user_id, owner)) continue
       if (options.category && record.category !== options.category) continue
       if (filterTags) {
@@ -151,6 +165,7 @@ export class InMemoryMemoryStore implements MemoryStore {
   async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
     const matches: MemoryRecord[] = []
     for (const { record } of this.records.values()) {
+      if (!includesArchived(filter) && !isActive(record)) continue
       if (!isSameMemoryUser(record.user_id, userId)) continue
       if (!matchesMemoryListFilter(record, filter)) continue
       matches.push(cloneRecord(record))
@@ -159,8 +174,27 @@ export class InMemoryMemoryStore implements MemoryStore {
     return matches.slice(0, limit)
   }
 
-  async delete(id: string): Promise<boolean> {
-    return this.records.delete(id)
+  async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
+    const stored = this.records.get(id)
+    if (!stored) return false
+    if (options.hard === true) return this.records.delete(id)
+    const record: MemoryRecord = {
+      ...stored.record,
+      status: options.status ?? 'archived',
+    }
+    if (options.supersededBy) record.superseded_by = options.supersededBy
+    else delete record.superseded_by
+    this.records.set(id, { ...stored, record })
+    return true
+  }
+
+  async restore(id: string): Promise<MemoryRecord | null> {
+    const stored = this.records.get(id)
+    if (!stored) return null
+    const restored: MemoryRecord = { ...stored.record, status: 'active' }
+    delete restored.superseded_by
+    this.records.set(id, { ...stored, record: restored })
+    return cloneRecord(restored)
   }
 
   async close(): Promise<void> {

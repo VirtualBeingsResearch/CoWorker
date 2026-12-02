@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
-import type { MemoryAccess } from '@coworker/memory'
+import { findDuplicateClusters, type DuplicateCluster, type MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import type { MarkdownAsset, MarkdownAssetLoader } from './assets.js'
 import type { Brain } from './brain.js'
@@ -211,6 +211,8 @@ export class SubconsciousScheduler {
 
   private totalToolCalls = 0
   private gardenIndex = 0
+  /** When the incremental global dedup garden last screened memory. */
+  private lastGlobalGardenTs = 0
   private readonly palaceUseCounts = new Map<string, number>()
   private readonly palaceLastGardenTime = new Map<string, number>()
   private readonly countedBubbleIds = new Set<string>()
@@ -304,7 +306,12 @@ export class SubconsciousScheduler {
 
     for (const mode of this.modeLoader.listAll()) {
       if (this.hasActiveMode(mode.name)) continue
-      if (!this.due(mode, cycleCount, nowSec)) continue
+      if (!this.due(mode, cycleCount, nowSec)) {
+        // The garden trigger also covers the global, palace-independent
+        // duplicate screen; it is cheap enough to check every cycle.
+        if (mode.name === 'garden') await this.runIncrementalDedupGarden(nowSec)
+        continue
+      }
       await this.dispatch(mode, cycleCount, nowSec, shortTermSnapshot)
     }
     this.saveState()
@@ -443,7 +450,10 @@ export class SubconsciousScheduler {
     snapshot: WireMessage[],
   ): Promise<void> {
     if (mode.context_builder === 'garden') {
-      await this.spawnGarden(nowSec)
+      // A global duplicate cluster is cheaper and more urgent than a palace
+      // pass; when it finds one, the next due garden cycle tends the palace.
+      const global = await this.runIncrementalDedupGarden(nowSec)
+      if (!global) await this.spawnGarden(nowSec)
       return
     }
     const ctx = this.buildContext(mode, snapshot)
@@ -457,6 +467,7 @@ export class SubconsciousScheduler {
     mode: SubconsciousMode,
     forkedContext: WireMessage[],
     goalOverride?: string,
+    options: { freshStart?: boolean } = {},
   ): Promise<boolean> {
     const goal = goalOverride || mode.goal || this.buildGoal(mode.name)
     const maxCycles = mode.max_cycles || this.defaultMaxCycles
@@ -477,8 +488,9 @@ export class SubconsciousScheduler {
     bubble.mode = mode.name
     // A fresh-start mode has no parent prefix to cache, so its bubble can hide
     // the intercepted tools instead of only refusing them at execution time.
-    bubble.fresh_start = mode.fresh_start
-    bubble.context_mode = mode.fresh_start ? 'fresh' : 'full'
+    const freshStart = options.freshStart ?? mode.fresh_start
+    bubble.fresh_start = freshStart
+    bubble.context_mode = freshStart ? 'fresh' : 'full'
     bubble.brain = this.brain.cloneForBubble({
       provider: this.brain.currentProvider,
       model: this.brain.currentModel,
@@ -604,6 +616,71 @@ export class SubconsciousScheduler {
       }
     }
     return null
+  }
+
+  /**
+   * A millisecond-scale deterministic screen for near-duplicates across all
+   * long-term memories, independent of palaces. It runs at most once per the
+   * garden mode's minimum interval; only a real candidate cluster spawns a
+   * fresh-start garden bubble with a compact, id-bearing context block.
+   */
+  async runIncrementalDedupGarden(nowSec = Date.now() / 1000): Promise<boolean> {
+    const garden = this.modeLoader.get('garden')
+    if (!garden || !garden.enabled || !this.memory) return false
+    if (this.hasActiveMode('garden')) return false
+    const cooldown = garden.min_interval_seconds > 0 ? garden.min_interval_seconds : 600
+    if (this.lastGlobalGardenTs > 0 && nowSec - this.lastGlobalGardenTs < cooldown) return false
+
+    let clusters: DuplicateCluster[]
+    try {
+      clusters = await findDuplicateClusters(this.memory, {
+        ...(this.lastGlobalGardenTs > 0
+          ? { since: new Date(this.lastGlobalGardenTs * 1000).toISOString() }
+          : {}),
+        threshold: 0.8,
+        maxClusters: 5,
+        maxIncremental: 50,
+      })
+    } catch (err) {
+      log.debug('Incremental memory dedup screen failed:', err)
+      this.lastGlobalGardenTs = nowSec
+      this.saveState()
+      return false
+    }
+    this.lastGlobalGardenTs = nowSec
+    if (clusters.length === 0) {
+      this.saveState()
+      return false
+    }
+
+    const ctx: WireMessage[] = [{ role: 'system', content: this.buildDedupContext(clusters) }]
+    const spawned = await this.spawn(garden, ctx, tr('memory.dedup.goal'), { freshStart: true })
+    this.saveState()
+    return spawned
+  }
+
+  private buildDedupContext(clusters: DuplicateCluster[]): string {
+    const lines = [tr('memory.dedup.title', { count: clusters.length })]
+    clusters.forEach((cluster, index) => {
+      lines.push(
+        tr('memory.dedup.cluster', {
+          index: index + 1,
+          score: cluster.score.toFixed(2),
+        }),
+      )
+      for (const memory of cluster.memories) {
+        lines.push(
+          tr('memory.dedup.item', {
+            id: memory.id,
+            category: memory.category,
+            tags: memory.tags.length > 0 ? memory.tags.join(', ') : tr('memory.dedup.tags_none'),
+            content: memory.content,
+          }),
+        )
+      }
+    })
+    lines.push('', tr('memory.dedup.instruction'))
+    return lines.join('\n')
   }
 
   private async spawnGarden(nowSec: number): Promise<boolean> {
@@ -877,6 +954,7 @@ export class SubconsciousScheduler {
       total_tool_calls: this.totalToolCalls,
       compression_count: this.compressionCount,
       garden_index: this.gardenIndex,
+      last_global_garden_wall: this.lastGlobalGardenTs,
       palace_use_counts: palaceUseCountsObj,
       palace_last_garden_wall: palaceLastGardenWallObj,
       modes: modesData,
@@ -910,6 +988,9 @@ export class SubconsciousScheduler {
     }
     if (typeof data['garden_index'] === 'number') {
       this.gardenIndex = Math.trunc(data['garden_index'])
+    }
+    if (typeof data['last_global_garden_wall'] === 'number') {
+      this.lastGlobalGardenTs = data['last_global_garden_wall']
     }
     const loadedCounts = data['palace_use_counts']
     if (loadedCounts && typeof loadedCounts === 'object' && !Array.isArray(loadedCounts)) {

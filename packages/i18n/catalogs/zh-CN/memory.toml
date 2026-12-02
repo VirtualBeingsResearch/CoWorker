@@ -112,6 +112,16 @@ associate_needs_tags = "associate 操作需要提供要追加的 tags"
 associated = "已关联标签 {{tags}}（id: {{id}}）"
 delete_needs_id = "delete 操作需要提供 memory_id"
 deleted = "已删除记忆（id: {{id}}）"
+archived = "已归档记忆（id: {{id}}）"
+superseded = "已将旧记忆标记为被取代：{{ids}}"
+
+[memory.dedup]
+title = "[全局记忆去重] 增量预筛发现 {{count}} 组可能重复或冲突的记忆（每行带 id，可直接操作）："
+cluster = "候选组 {{index}}（最高相似度 {{score}}）："
+item = "- id={{id}} [{{category}}] tags={{tags}} {{content}}"
+tags_none = "无标签"
+goal = "审查下列候选重复/冲突记忆：合并改写重复或矛盾的条目，并归档被取代的旧条目"
+instruction = "只处理确有重复或冲突的记录：可写入一条更准确完整的记忆，再用 manage_memory(action='delete', memory_id='旧id') 软归档旧条目，或写入时传 supersedes=[旧id]。拿不准的一律保留，不要误删。"
 
 [memory.budget]
 notice = '''[上下文预算] 你自己写进上下文的部分约 {{authored}} tokens，占 {{window}} tokens 窗口的 {{percent}}%（上限 {{threshold}}%）。

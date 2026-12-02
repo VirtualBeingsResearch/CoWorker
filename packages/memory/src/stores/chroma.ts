@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
 import type { MemoryRecord } from '@coworker/contracts'
+import { includesArchived } from '../filter.js'
 import { rankLexically } from '../lexical.js'
 import type {
+  MemoryDeleteOptions,
   MemoryIndexRepairOptions,
   MemoryIndexRepairProblem,
   MemoryIndexRepairReport,
@@ -9,6 +12,7 @@ import type {
   MemoryStore,
 } from '../interfaces.js'
 import { canonicalUserId, userIdsEquivalentTo } from '../users.js'
+import { isNormalized, normalizeVector } from '../vectors.js'
 
 export interface ChromaHttpStoreOptions {
   baseUrl: string
@@ -54,6 +58,34 @@ function isUnresolvedId(err: unknown): boolean {
 
 type Where = Record<string, unknown>
 
+/** The distance function a collection was created with. */
+export type DistanceSpace = 'l2' | 'cosine' | 'ip'
+
+interface CollectionGetResponse {
+  ids?: string[]
+  documents?: Array<string | null>
+  metadatas?: Array<Record<string, unknown> | null>
+  embeddings?: Array<number[] | null>
+}
+
+interface CollectionResponse {
+  id: string
+  dimension?: number | null
+  configuration_json?: {
+    hnsw_configuration?: { space?: unknown }
+  }
+  configuration?: {
+    hnsw?: { space?: unknown }
+  }
+  metadata?: Record<string, unknown>
+}
+
+interface EnsuredCollection {
+  id: string
+  dimension: number | null
+  space: DistanceSpace
+}
+
 /** A record as Chroma holds it, which is what a repair has to write back. */
 interface RawRecord {
   id: string
@@ -68,12 +100,6 @@ interface CollectionEntry {
   doc: string
   meta: Record<string, unknown>
   distance?: number
-}
-
-interface CollectionGetResponse {
-  ids?: string[]
-  documents?: Array<string | null>
-  metadatas?: Array<Record<string, unknown> | null>
 }
 
 /** A query answers one inner array per query vector; exactly one is always sent. */
@@ -113,6 +139,8 @@ const INDEX_REPAIR_PAGE = 50_000
 const INDEX_REPAIR_SMALL = 500
 /** Records written again per request, which is also the local embedder's batch size. */
 const INDEX_REPAIR_BATCH = 32
+/** Records read and rewritten per metadata/vector backfill page. */
+const METADATA_BACKFILL_PAGE = 200
 const REPAIR_RETRY_DELAYS_MS = [1_000, 3_000]
 /** The error Chroma answers when its vector index cannot resolve a filtered record. */
 const UNRESOLVED_ID_TEXT = 'Error finding id'
@@ -221,6 +249,143 @@ function parseIsoMillis(value: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
+function epochMillis(value: unknown): number | null {
+  return typeof value === 'string' ? parseIsoMillis(value) : null
+}
+
+function distanceSpace(value: unknown): DistanceSpace | null {
+  const space = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  if (space === 'cosine') return 'cosine'
+  if (space === 'ip' || space === 'inner_product') return 'ip'
+  if (space === 'l2' || space === 'l2_squared' || space === 'squared_l2') return 'l2'
+  return null
+}
+
+/**
+ * The distance a collection reports, read back as the cosine similarity of
+ * the unit vectors this store writes. Squared L2 on unit vectors is
+ * `d = 2 - 2*cos`; cosine distance is `1 - cos`; inner-product distance is
+ * `1 - dot`.
+ */
+export function cosineSimilarityFromDistance(
+  distance: number | undefined,
+  space: DistanceSpace,
+): number {
+  const d = Math.max(0, distance ?? 0)
+  const cosine = space === 'l2' ? 1 - d / 2 : 1 - d
+  return Math.max(0, Math.min(1, cosine))
+}
+
+/**
+ * A stable, Chroma-safe metadata key for a tag. Tags are free text, so the
+ * normalized slug is only a readable prefix; the digest keeps distinct tags
+ * distinct.
+ */
+export function tagKey(tag: string): string {
+  const normalized = String(tag).normalize('NFKC').trim().toLowerCase()
+  const slug = normalized
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32)
+  const digest = createHash('sha256').update(normalized, 'utf8').digest('hex').slice(0, 10)
+  return `tag__${slug ? `${slug}__` : ''}${digest}`
+}
+
+function isActiveRecord(record: Pick<MemoryRecord, 'status'>): boolean {
+  return (record.status ?? 'active') === 'active'
+}
+
+/** Up to this many tags get a boolean metadata key for filter pushdown. */
+const MAX_TAG_KEYS = 20
+
+/**
+ * The complete metadata of one record. Every field this store owns is
+ * rewritten, and stale tag keys are dropped.
+ */
+function metadataForRecord(record: MemoryRecord): Record<string, unknown> {
+  const meta: Record<string, unknown> = {}
+  meta['data'] = record.content
+  meta['user_id'] = record.user_id
+  meta['category'] = record.category
+  meta['tags'] = JSON.stringify(record.tags)
+  meta['hash'] = record.hash
+  meta['created_at'] = record.created_at
+  meta['updated_at'] = record.updated_at
+  const createdMs = epochMillis(record.created_at) ?? epochMillis(record.updated_at)
+  if (createdMs !== null) meta['created_at_ms'] = createdMs
+  const updatedMs = epochMillis(record.updated_at)
+  if (updatedMs !== null) meta['updated_at_ms'] = updatedMs
+  meta['status'] = record.status ?? 'active'
+  if (record.superseded_by) meta['superseded_by'] = record.superseded_by
+  addTagKeys(meta, record.tags)
+  return meta
+}
+
+function addTagKeys(meta: Record<string, unknown>, tags: readonly string[]): void {
+  for (const key of Object.keys(meta)) {
+    if (key.startsWith('tag__')) delete meta[key]
+  }
+  const seen = new Set<string>()
+  let written = 0
+  for (const tag of tags) {
+    if (written >= MAX_TAG_KEYS) break
+    if (typeof tag !== 'string' || !tag.trim()) continue
+    const key = tagKey(tag)
+    if (seen.has(key)) continue
+    seen.add(key)
+    meta[key] = true
+    written += 1
+  }
+}
+
+/**
+ * Completes a stored record's metadata without changing any field it already
+ * carries: only the scalars this store derives and the derived tag keys are
+ * added or refreshed.
+ */
+function backfilledMetadata(
+  record: MemoryRecord,
+  previous: Record<string, unknown>,
+): Record<string, unknown> {
+  const meta: Record<string, unknown> = { ...previous }
+  if (!Number.isInteger(meta['created_at_ms'])) {
+    const createdMs = epochMillis(record.created_at) ?? epochMillis(record.updated_at)
+    if (createdMs !== null) meta['created_at_ms'] = createdMs
+  }
+  if (!Number.isInteger(meta['updated_at_ms'])) {
+    const updatedMs = epochMillis(record.updated_at)
+    if (updatedMs !== null) meta['updated_at_ms'] = updatedMs
+  }
+  if (
+    meta['status'] !== 'active' &&
+    meta['status'] !== 'superseded' &&
+    meta['status'] !== 'archived'
+  ) {
+    meta['status'] = record.status ?? 'active'
+  }
+  if (typeof meta['tags'] !== 'string') meta['tags'] = JSON.stringify(record.tags)
+  addTagKeys(meta, record.tags)
+  return meta
+}
+
+/** Whether a stored record is missing a field the current writer always adds. */
+function needsMetadataBackfill(meta: Record<string, unknown>): boolean {
+  if (!Number.isInteger(meta['created_at_ms'])) return true
+  if (!Number.isInteger(meta['updated_at_ms'])) return true
+  if (
+    meta['status'] !== 'active' &&
+    meta['status'] !== 'superseded' &&
+    meta['status'] !== 'archived'
+  ) {
+    return true
+  }
+  const expected = new Set(parseTags(meta['tags']).slice(0, MAX_TAG_KEYS).map(tagKey))
+  if ([...expected].some((key) => meta[key] !== true)) return true
+  return Object.keys(meta).some((key) => key.startsWith('tag__') && !expected.has(key))
+}
+
 /**
  * Chroma server store speaking the v2 HTTP API.
  *
@@ -254,6 +419,10 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private indexRepair: Promise<MemoryIndexRepairReport[]> | null = null
   /** Ids deleted while that repair runs, which it must not write again. */
   private readonly deletedDuringRepair = new Set<string>()
+  /** Distance function each collection was created with, by collection id. */
+  private readonly spacesById = new Map<string, DistanceSpace>()
+  /** Collections whose scalar metadata has been completed by a repair pass. */
+  private readonly metadataBackfilled = new Set<string>()
 
   constructor(options: ChromaHttpStoreOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
@@ -292,22 +461,33 @@ export class ChromaHttpMemoryStore implements MemoryStore {
 
   async init(): Promise<void> {
     await this.probe()
-    this.primaryId = (await this.ensureCollection(this.collectionName)).id
-    this.fallbackId = (await this.ensureCollection(this.fallbackCollectionName)).id
+    const primary = await this.ensureCollection(this.collectionName)
+    const fallback = await this.ensureCollection(this.fallbackCollectionName)
+    this.primaryId = primary.id
+    this.fallbackId = fallback.id
   }
 
-  private async ensureCollection(
-    name: string,
-    signal?: AbortSignal,
-  ): Promise<{ id: string; dimension: number | null }> {
-    const col = await this.requestJson<{ id: string; dimension?: number | null }>(
-      `${this.apiBase()}/collections`,
-      { method: 'POST', body: JSON.stringify({ name, get_or_create: true }), signal },
-    )
+  private async ensureCollection(name: string, signal?: AbortSignal): Promise<EnsuredCollection> {
+    const col = await this.requestJson<CollectionResponse>(`${this.apiBase()}/collections`, {
+      method: 'POST',
+      body: JSON.stringify({ name, get_or_create: true }),
+      signal,
+    })
+    const space =
+      distanceSpace(col.configuration_json?.hnsw_configuration?.space) ??
+      distanceSpace(col.configuration?.hnsw?.space) ??
+      distanceSpace(col.metadata?.['hnsw:space']) ??
+      'l2'
+    this.spacesById.set(col.id, space)
     return {
       id: col.id,
       dimension: typeof col.dimension === 'number' && col.dimension > 0 ? col.dimension : null,
+      space,
     }
+  }
+
+  private spaceFor(collectionId: string): DistanceSpace {
+    return this.spacesById.get(collectionId) ?? 'l2'
   }
 
   private requirePrimary(): string {
@@ -336,11 +516,28 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return ids.length > 1 ? { user_id: { $in: ids } } : { user_id: ids[0] }
   }
 
-  private buildWhere(options: { user_id?: string; category?: string }): Where | undefined {
+  private buildWhere(options: {
+    user_id?: string
+    category?: string
+    tags?: string[]
+    start?: string
+    end?: string
+    include_archived?: boolean
+  }): Where | undefined {
     const clauses: Where[] = []
     const user = this.userWhere(options.user_id)
     if (user) clauses.push(user)
     if (options.category) clauses.push({ category: options.category })
+    if (options.include_archived !== true) clauses.push({ status: 'active' })
+    const startMs = parseIsoMillis(options.start)
+    if (startMs !== null) clauses.push({ created_at_ms: { $gte: startMs } })
+    const endMs = parseIsoMillis(options.end)
+    if (endMs !== null) clauses.push({ created_at_ms: { $lte: endMs } })
+    const tagClauses = (options.tags ?? [])
+      .filter((tag) => typeof tag === 'string' && tag.trim().length > 0)
+      .map((tag) => ({ [tagKey(tag)]: true }))
+    if (tagClauses.length === 1) clauses.push(tagClauses[0]!)
+    else if (tagClauses.length > 1) clauses.push({ $or: tagClauses })
     if (clauses.length === 0) return undefined
     if (clauses.length === 1) return clauses[0]
     return { $and: clauses }
@@ -380,12 +577,18 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     vector: number[],
     where: Where | undefined,
     nResults: number,
+    signal?: AbortSignal,
   ): Promise<CollectionEntry[]> {
     const res = await this.requestJson<CollectionQueryResponse>(
       `${this.apiBase()}/collections/${collectionId}/query`,
       {
         method: 'POST',
-        body: JSON.stringify({ query_embeddings: [vector], n_results: nResults, where }),
+        body: JSON.stringify({
+          query_embeddings: [normalizeVector(vector)],
+          n_results: nResults,
+          where,
+        }),
+        signal,
       },
     )
     const ids = res.ids?.[0] ?? []
@@ -402,6 +605,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   private matchesPostFilters(record: MemoryRecord, options: MemorySearchOptions): boolean {
+    if (options.include_archived !== true && !isActiveRecord(record)) return false
     if (options.tags && options.tags.length > 0) {
       const tagSet = new Set(record.tags)
       if (!options.tags.some((t) => tagSet.has(t))) return false
@@ -423,24 +627,16 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   async upsert(record: MemoryRecord, vector?: number[] | null): Promise<void> {
     const hasRealVector = Boolean(vector && vector.length > 0)
     const collectionId = hasRealVector ? this.requirePrimary() : this.requireFallback()
-    const embedding = hasRealVector ? vector! : lexicalFallbackVector(record.content)
+    const embedding = hasRealVector
+      ? normalizeVector(vector!)
+      : normalizeVector(lexicalFallbackVector(record.content))
     await this.requestJson(`${this.apiBase()}/collections/${collectionId}/upsert`, {
       method: 'POST',
       body: JSON.stringify({
         ids: [record.id],
         embeddings: [embedding],
         documents: [record.content],
-        metadatas: [
-          {
-            data: record.content,
-            user_id: record.user_id,
-            category: record.category,
-            tags: JSON.stringify(record.tags),
-            hash: record.hash,
-            created_at: record.created_at,
-            updated_at: record.updated_at,
-          },
-        ],
+        metadatas: [metadataForRecord(record)],
       }),
     })
   }
@@ -501,10 +697,14 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     let probe: number[]
     try {
       const total = await this.countRecords(collection.id, signal)
-      if (total === 0 || signal?.aborted) return report
-      const dimension = collection.lexical
-        ? FALLBACK_VECTOR_DIM
-        : (await this.ensureCollection(collection.name, signal)).dimension
+      if (total === 0) {
+        // An empty collection has no legacy metadata left to backfill.
+        this.metadataBackfilled.add(collection.id)
+        return report
+      }
+      if (signal?.aborted) return report
+      const ensured = await this.ensureCollection(collection.name, signal)
+      const dimension = collection.lexical ? FALLBACK_VECTOR_DIM : ensured.dimension
       // A server that holds records without naming their vector size is older than the supported Chroma.
       if (dimension === null) return { ...report, problem: 'unsupported_server' }
       probe = unitVector(dimension)
@@ -514,16 +714,101 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         ? report
         : { ...report, problem: 'scan_failed', detail: errorText(err) }
     }
-    if (missing.length === 0) return report
-    report.orphans = missing.length
-    const outcome = await this.rewriteMissing(collection, missing, probe, options)
-    report.orphans = outcome.orphans
-    report.repaired = outcome.repaired
-    if (outcome.stop) {
-      report.problem = outcome.stop.problem
-      if (outcome.stop.detail !== undefined) report.detail = outcome.stop.detail
+    if (missing.length > 0) {
+      report.orphans = missing.length
+      const outcome = await this.rewriteMissing(collection, missing, probe, options)
+      report.orphans = outcome.orphans
+      report.repaired = outcome.repaired
+      if (outcome.stop) {
+        report.problem = outcome.stop.problem
+        if (outcome.stop.detail !== undefined) report.detail = outcome.stop.detail
+      }
+    }
+    if (!signal?.aborted) {
+      const backfill = await this.backfillMetadata(collection.id, signal)
+      if (backfill !== null) {
+        if (backfill.metadataUpdated > 0) report.metadataUpdated = backfill.metadataUpdated
+        if (backfill.vectorsNormalized > 0) report.vectorsNormalized = backfill.vectorsNormalized
+        this.metadataBackfilled.add(collection.id)
+      }
     }
     return report
+  }
+
+  /**
+   * Completes the scalar metadata of every record and normalizes vectors that
+   * predate the unit-vector convention. It reads stored vectors and writes
+   * them back unchanged in direction, so no embedding model is involved.
+   * Returns null when the pass could not finish; the next repair retries it.
+   */
+  private async backfillMetadata(
+    collectionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ metadataUpdated: number; vectorsNormalized: number } | null> {
+    let offset = 0
+    let metadataUpdated = 0
+    let vectorsNormalized = 0
+    try {
+      for (;;) {
+        if (signal?.aborted) return null
+        const res = await this.requestJson<CollectionGetResponse>(
+          `${this.apiBase()}/collections/${collectionId}/get`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              offset,
+              limit: METADATA_BACKFILL_PAGE,
+              include: ['metadatas', 'documents', 'embeddings'],
+            }),
+            signal,
+          },
+        )
+        const ids = res.ids ?? []
+        if (ids.length === 0) break
+        const metadataUpdates: Array<{ id: string; metadata: Record<string, unknown> }> = []
+        const vectorUpdates: Array<{ id: string; embedding: number[] }> = []
+        ids.forEach((id, idx) => {
+          const metadata = res.metadatas?.[idx] ?? {}
+          const embedding = res.embeddings?.[idx]
+          const needsMetadata = needsMetadataBackfill(metadata)
+          const needsVector =
+            Array.isArray(embedding) && embedding.length > 0 && !isNormalized(embedding)
+          if (needsMetadata) {
+            const record = this.toRecord(id, res.documents?.[idx] ?? null, metadata)
+            metadataUpdates.push({ id, metadata: backfilledMetadata(record, metadata) })
+          }
+          if (needsVector) vectorUpdates.push({ id, embedding: normalizeVector(embedding!) })
+        })
+        if (metadataUpdates.length > 0) {
+          await this.requestJson(`${this.apiBase()}/collections/${collectionId}/update`, {
+            method: 'POST',
+            body: JSON.stringify({
+              ids: metadataUpdates.map((entry) => entry.id),
+              metadatas: metadataUpdates.map((entry) => entry.metadata),
+            }),
+            signal,
+          })
+          metadataUpdated += metadataUpdates.length
+        }
+        if (vectorUpdates.length > 0) {
+          await this.requestJson(`${this.apiBase()}/collections/${collectionId}/update`, {
+            method: 'POST',
+            body: JSON.stringify({
+              ids: vectorUpdates.map((entry) => entry.id),
+              embeddings: vectorUpdates.map((entry) => entry.embedding),
+            }),
+            signal,
+          })
+          vectorsNormalized += vectorUpdates.length
+        }
+        offset += ids.length
+        if (ids.length < METADATA_BACKFILL_PAGE) break
+      }
+      return { metadataUpdated, vectorsNormalized }
+    } catch {
+      // The search fallback stays in place until a later repair completes the pass.
+      return null
+    }
   }
 
   /**
@@ -621,7 +906,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         if ('problem' in embedded) return embedded
         // An embedder that cannot run answers with null vectors instead of failing.
         if (!embedded.value.every(hasVector)) return { problem: 'embed_unavailable' }
-        vectors = embedded.value
+        vectors = embedded.value.map(normalizeVector)
         if (vectors.some((vector) => vector.length !== probe.length)) {
           return { problem: 'dimension_mismatch' }
         }
@@ -891,26 +1176,67 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     const user = this.userWhere(userId)
     const where = user ? { $and: [user, { hash }] } : { hash }
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
-      const [hit] = await this.fetchWhere(collectionId, where, 1)
-      if (!hit) continue
-      const record = this.toRecord(hit.id, hit.doc, hit.meta)
-      if (record.hash === hash) return record
+      const hits = await this.fetchWhere(collectionId, where, 100)
+      for (const hit of hits) {
+        const record = this.toRecord(hit.id, hit.doc, hit.meta)
+        // Archived records do not block writing the fact again.
+        if (record.hash === hash && isActiveRecord(record)) return record
+      }
     }
     return null
   }
 
+  /** Whether legacy records could still be hidden by a pushed-down clause. */
+  private hasPushedClauses(options: MemorySearchOptions): boolean {
+    if (options.include_archived !== true) return true
+    if ((options.tags ?? []).some((tag) => typeof tag === 'string' && tag.trim().length > 0)) {
+      return true
+    }
+    return parseIsoMillis(options.start) !== null || parseIsoMillis(options.end) !== null
+  }
+
   async search(options: MemorySearchOptions): Promise<MemoryRecord[]> {
     const where = this.buildWhere(options)
+    const broadWhere = this.buildWhere({
+      user_id: options.user_id,
+      category: options.category,
+      include_archived: true,
+    })
     const topK = options.top_k ?? 8
     const threshold = options.threshold ?? 0.1
+    const pushed = this.hasPushedClauses(options)
     const scored = new Map<string, MemoryRecord>()
 
     const candidates = Math.min(Math.max(topK * 5, topK), MAX_VECTOR_CANDIDATES)
-    const addVectorHits = (hits: CollectionEntry[]): void => {
+    const addVectorHits = (collectionId: string, hits: CollectionEntry[]): void => {
+      const space = this.spaceFor(collectionId)
       for (const hit of hits) {
-        const score = 1 / (1 + Math.max(0, hit.distance ?? 0))
+        const score = cosineSimilarityFromDistance(hit.distance, space)
         const record = this.toRecord(hit.id, hit.doc, hit.meta, score)
-        if (this.matchesPostFilters(record, options)) scored.set(record.id, record)
+        if (!this.matchesPostFilters(record, options)) continue
+        const existing = scored.get(record.id)
+        if (existing && (existing.score ?? 0) >= score) continue
+        scored.set(record.id, record)
+      }
+    }
+    /**
+     * Legacy records written before `status`, `created_at_ms`, and `tag__*`
+     * existed disappear from a pushed-down query. Until the collection has
+     * been backfilled, a sparse answer is retried with only the scalar
+     * owner/category filter and the remaining clauses applied in process.
+     */
+    const completeSparseAnswer = async (
+      collectionId: string,
+      vector: number[],
+      hits: CollectionEntry[],
+    ): Promise<void> => {
+      if (!pushed || hits.length >= topK) return
+      if (this.metadataBackfilled.has(collectionId)) return
+      try {
+        const broad = await this.queryVectors(collectionId, vector, broadWhere, LEXICAL_SCAN_LIMIT)
+        addVectorHits(collectionId, broad)
+      } catch (err) {
+        reportVectorFailure(err)
       }
     }
     const reportVectorFailure = (err: unknown): void => {
@@ -927,10 +1253,11 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     // Collections the vector passes could not rank are ranked lexically.
     const lexicalTargets: string[] = [this.requirePrimary()]
     if (options.queryVector && options.queryVector.length > 0) {
+      const primary = this.requirePrimary()
       try {
-        addVectorHits(
-          await this.queryVectors(this.requirePrimary(), options.queryVector, where, candidates),
-        )
+        const hits = await this.queryVectors(primary, options.queryVector, where, candidates)
+        addVectorHits(primary, hits)
+        await completeSparseAnswer(primary, options.queryVector, hits)
         // The fallback collection holds hash vectors of a different dimension.
         lexicalTargets.length = 0
         lexicalTargets.push(this.requireFallback())
@@ -941,25 +1268,25 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     } else {
       // Without an embedder the fallback collection is still searched through
       // its indexed hash vectors, exactly as it was written.
+      const fallback = this.requireFallback()
+      const vector = lexicalFallbackVector(options.query)
       try {
-        addVectorHits(
-          await this.queryVectors(
-            this.requireFallback(),
-            lexicalFallbackVector(options.query),
-            where,
-            candidates,
-          ),
-        )
+        const hits = await this.queryVectors(fallback, vector, where, candidates)
+        addVectorHits(fallback, hits)
+        await completeSparseAnswer(fallback, vector, hits)
       } catch (err) {
         reportVectorFailure(err)
-        lexicalTargets.push(this.requireFallback())
+        lexicalTargets.push(fallback)
       }
     }
 
+    const lexicalWhere = where
     for (const collectionId of lexicalTargets) {
       let entries: CollectionEntry[]
       try {
-        entries = await this.fetchWhere(collectionId, where, LEXICAL_SCAN_LIMIT)
+        const scanWhere =
+          pushed && !this.metadataBackfilled.has(collectionId) ? broadWhere : lexicalWhere
+        entries = await this.fetchWhere(collectionId, scanWhere, LEXICAL_SCAN_LIMIT)
       } catch (err) {
         // A failed scan must not discard results already ranked.
         reportVectorFailure(err)
@@ -994,19 +1321,29 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
+    // Active records are selected in process so legacy rows without `status`
+    // stay visible and archived rows never crowd out the requested limit.
     const where = this.buildWhere({
       user_id: userId,
       ...(filter?.category ? { category: filter.category } : {}),
+      include_archived: true,
     })
+    const includeArchived = includesArchived(filter)
     // Tag metadata holds a JSON literal, so tags are matched after fetching.
     // A tag filter therefore scans as far as the lexical fallback does.
-    const fetchLimit = filter?.tags && filter.tags.length > 0 ? LEXICAL_SCAN_LIMIT : limit
+    const fetchLimit =
+      filter?.tags && filter.tags.length > 0
+        ? LEXICAL_SCAN_LIMIT
+        : includeArchived
+          ? limit
+          : LEXICAL_SCAN_LIMIT
     const tagFilter = filter?.tags && filter.tags.length > 0 ? filter.tags : null
     const out: MemoryRecord[] = []
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
       const entries = await this.fetchWhere(collectionId, where, fetchLimit)
       for (const entry of entries) {
         const record = this.toRecord(entry.id, entry.doc, entry.meta)
+        if (!includeArchived && !isActiveRecord(record)) continue
         if (tagFilter && !tagFilter.some((tag) => record.tags.includes(tag))) continue
         out.push(record)
       }
@@ -1015,20 +1352,66 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return out.slice(0, limit)
   }
 
-  async delete(id: string): Promise<boolean> {
+  /** Rewrites a record's metadata without touching its stored embedding. */
+  private async patchMetadata(
+    collectionId: string,
+    id: string,
+    previous: Record<string, unknown>,
+    patch: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const metadata: Record<string, unknown> = { ...previous }
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) delete metadata[key]
+      else metadata[key] = value
+    }
+    await this.requestJson(`${this.apiBase()}/collections/${collectionId}/update`, {
+      method: 'POST',
+      body: JSON.stringify({ ids: [id], metadatas: [metadata] }),
+      signal,
+    })
+  }
+
+  async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
+    const hard = options.hard === true
     // A repair in flight must not write this record again once it is gone.
-    if (this.indexRepair) this.deletedDuringRepair.add(id)
+    if (hard && this.indexRepair) this.deletedDuringRepair.add(id)
     let existed = false
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
       const [hit] = await this.fetchIds(collectionId, [id])
       if (!hit) continue
       existed = true
-      await this.requestJson(`${this.apiBase()}/collections/${collectionId}/delete`, {
-        method: 'POST',
-        body: JSON.stringify({ ids: [id] }),
-      })
+      if (hard) {
+        await this.requestJson(`${this.apiBase()}/collections/${collectionId}/delete`, {
+          method: 'POST',
+          body: JSON.stringify({ ids: [id] }),
+        })
+      } else {
+        await this.patchMetadata(collectionId, id, hit.meta, {
+          status: options.status ?? 'archived',
+          superseded_by: options.supersededBy,
+        })
+      }
     }
     return existed
+  }
+
+  async restore(id: string): Promise<MemoryRecord | null> {
+    for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
+      const [hit] = await this.fetchIds(collectionId, [id])
+      if (!hit) continue
+      const record = this.toRecord(hit.id, hit.doc, hit.meta)
+      if (!isActiveRecord(record)) {
+        await this.patchMetadata(collectionId, id, hit.meta, {
+          status: 'active',
+          superseded_by: undefined,
+        })
+      }
+      const restored: MemoryRecord = { ...record, status: 'active' }
+      delete restored.superseded_by
+      return restored
+    }
+    return null
   }
 
   async close(): Promise<void> {
@@ -1047,6 +1430,12 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       typeof m['data'] === 'string' ? m['data'] : (doc ?? firstString(m, 'chroma:document'))
     const createdAt = firstString(m, 'created_at', 'source_timestamp')
     const updatedAt = firstString(m, 'updated_at', 'created_at', 'source_timestamp')
+    const status =
+      m['status'] === 'active' || m['status'] === 'superseded' || m['status'] === 'archived'
+        ? m['status']
+        : undefined
+    const supersededBy =
+      typeof m['superseded_by'] === 'string' && m['superseded_by'] ? m['superseded_by'] : undefined
     return {
       id,
       user_id: canonicalUserId(typeof m['user_id'] === 'string' ? m['user_id'] : undefined),
@@ -1058,6 +1447,8 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       updated_at: updatedAt,
       metadata: m,
       ...(score !== undefined ? { score } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(supersededBy !== undefined ? { superseded_by: supersededBy } : {}),
     }
   }
 }

@@ -183,6 +183,9 @@ export const LEGACY_EMBEDDER_ALIASES: Readonly<Record<string, EmbedderKind>> = {
   local_onnx: 'local',
 }
 
+export const MemoryStatusSchema = z.enum(['active', 'superseded', 'archived'])
+export type MemoryStatus = z.infer<typeof MemoryStatusSchema>
+
 export const MemoryRecordSchema = z.object({
   id: z.string(),
   user_id: z.string(),
@@ -194,6 +197,10 @@ export const MemoryRecordSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   metadata: z.record(z.string(), z.unknown()).default({}),
+  /** Absent means `active`, so records written before statuses existed stay visible. */
+  status: MemoryStatusSchema.optional(),
+  /** Id of the active memory that replaced this one, when it was superseded. */
+  superseded_by: z.string().optional(),
 })
 export type MemoryRecord = z.infer<typeof MemoryRecordSchema>
 
@@ -207,6 +214,8 @@ export const MemoryQuerySchema = z.object({
   /** Inclusive bounds on the memory creation time, as ISO timestamps. */
   start: z.string().optional(),
   end: z.string().optional(),
+  /** Searches archived and superseded records too. Defaults to active records only. */
+  include_archived: z.boolean().optional(),
 })
 export type MemoryQuery = z.infer<typeof MemoryQuerySchema>
 

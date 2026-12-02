@@ -762,7 +762,11 @@ describe('@coworker/core', () => {
 
       expect(await engine.delete('py123')).toBe(true)
       expect(await engine.list('coworker', 10)).toHaveLength(1)
-      expect(readdirSync(path.join(fileDir, 'main'))).toHaveLength(1)
+      // The archived record moved into main/archive/ and left the live folder.
+      expect(
+        readdirSync(path.join(fileDir, 'main')).filter((name) => name.endsWith('.md')),
+      ).toHaveLength(1)
+      expect(readdirSync(path.join(fileDir, 'main', 'archive'))).toEqual([mainFiles[0]!])
       await engine.close()
 
       // InteractionLogger + InteractionLogStore + RuntimeEventCollector

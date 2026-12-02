@@ -2441,6 +2441,7 @@ export function createAdminRouter(options: {
     const { subject } = resolved
     const q = c.req.query('q')?.trim() ?? ''
     const category = c.req.query('category')?.trim() || undefined
+    const includeArchived = c.req.query('include_archived') === 'true'
     const rawLimit = Number(c.req.query('limit') ?? (q ? '20' : '100'))
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
     const items = q
@@ -2450,9 +2451,14 @@ export function createAdminRouter(options: {
             category,
             top_k: limit,
             threshold: 0.05,
+            include_archived: includeArchived,
             ...(subject.kind === 'sprite' ? { user_id: subject.memoryOwner } : {}),
           })
-        : (await runtime.memory.list(subject.memoryOwner, Math.max(limit * 5, 500)))
+        : (
+            await runtime.memory.list(subject.memoryOwner, Math.max(limit * 5, 500), {
+              includeArchived,
+            })
+          )
             .filter((memory) => {
               if (category && memory.category !== category) return false
               const needle = q.toLowerCase()
@@ -2463,7 +2469,7 @@ export function createAdminRouter(options: {
               )
             })
             .slice(0, limit)
-      : await runtime.memory.list(subject.memoryOwner, limit)
+      : await runtime.memory.list(subject.memoryOwner, limit, { includeArchived })
     return c.json({ memories: items, items, total: items.length })
   })
 
@@ -2502,18 +2508,73 @@ export function createAdminRouter(options: {
     if (!resolved.ok) return c.json(resolved.body, resolved.status)
     const { subject } = resolved
     const id = c.req.param('id')
+    const hard = c.req.query('hard') === 'true'
     if (subject.kind === 'sprite') {
       const existing = await runtime.memory.get(id)
       if (!existing || existing.user_id !== subject.memoryOwner) {
         return c.json({ detail: 'Not Found' }, 404)
       }
     }
-    const ok = await runtime.memory.delete(id)
+    const ok = await runtime.memory.delete(id, { hard })
     if (ok) {
-      audit(c, 'memory.delete', id)
-      return c.json({ deleted: true })
+      audit(c, hard ? 'memory.delete' : 'memory.archive', id)
+      return c.json({ deleted: true, archived: !hard })
     }
     return c.json({ detail: 'Not Found' }, 404)
+  })
+
+  app.delete('/memory/:id', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    const id = c.req.param('id')
+    const hard = c.req.query('hard') === 'true'
+    if (subject.kind === 'sprite') {
+      const existing = await runtime.memory.get(id)
+      if (!existing || existing.user_id !== subject.memoryOwner) {
+        return c.json({ detail: 'Not Found' }, 404)
+      }
+    }
+    const ok = await runtime.memory.delete(id, { hard })
+    if (ok) {
+      audit(c, hard ? 'memory.delete' : 'memory.archive', id)
+      return c.json({ deleted: true, archived: !hard })
+    }
+    return c.json({ detail: 'Not Found' }, 404)
+  })
+
+  app.post('/memories/:id/restore', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    const id = c.req.param('id')
+    if (subject.kind === 'sprite') {
+      const existing = await runtime.memory.get(id)
+      if (!existing || existing.user_id !== subject.memoryOwner) {
+        return c.json({ detail: 'Not Found' }, 404)
+      }
+    }
+    const restored = await runtime.memory.restore(id)
+    if (!restored) return c.json({ detail: 'Not Found' }, 404)
+    audit(c, 'memory.restore', id)
+    return c.json({ restored: true, memory: restored })
+  })
+
+  app.post('/memory/:id/restore', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    const id = c.req.param('id')
+    if (subject.kind === 'sprite') {
+      const existing = await runtime.memory.get(id)
+      if (!existing || existing.user_id !== subject.memoryOwner) {
+        return c.json({ detail: 'Not Found' }, 404)
+      }
+    }
+    const restored = await runtime.memory.restore(id)
+    if (!restored) return c.json({ detail: 'Not Found' }, 404)
+    audit(c, 'memory.restore', id)
+    return c.json({ restored: true, memory: restored })
   })
 
   app.post('/memory/pinned', async (c) => {

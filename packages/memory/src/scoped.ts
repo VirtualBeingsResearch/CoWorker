@@ -1,6 +1,7 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
 import type {
   MemoryAccess,
+  MemoryDeleteOptions,
   MemoryListFilter,
   MemoryUpdateOptions,
   MemoryWriteOptions,
@@ -225,9 +226,15 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
     return this.engine.storageDirsForOwners(this.readableOwners)
   }
 
-  async delete(id: string): Promise<boolean> {
+  async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
     const existing = await this.engine.get(id)
     if (!existing || !this.isWritable(existing.user_id)) return false
-    return this.engine.delete(id)
+    return this.engine.delete(id, options)
+  }
+
+  async restore(id: string): Promise<MemoryRecord | null> {
+    const existing = await this.engine.get(id)
+    if (!existing || !this.isWritable(existing.user_id)) return null
+    return this.engine.restore(id)
   }
 }

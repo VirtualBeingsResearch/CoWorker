@@ -17,3 +17,8 @@ export function matchesMemoryListFilter(
   }
   return true
 }
+
+/** Whether a list filter asked for archived and superseded records too. */
+export function includesArchived(filter?: MemoryListFilter): boolean {
+  return filter?.includeArchived === true || filter?.include_archived === true
+}

@@ -37,9 +37,11 @@ describe('@coworker/memory torture & edge cases', () => {
     })
     expect(wrongCat).toHaveLength(0)
 
-    // Delete works and returns false on second delete
+    // Delete is a soft archive by default; a hard delete is explicit.
     expect(await engine.delete(w1.ids[0]!)).toBe(true)
-    expect(await engine.delete(w1.ids[0]!)).toBe(false)
+    expect((await engine.get(w1.ids[0]!))?.status).toBe('archived')
+    expect(await engine.delete(w1.ids[0]!, { hard: true })).toBe(true)
+    expect(await engine.delete(w1.ids[0]!, { hard: true })).toBe(false)
     await engine.close()
   })
 

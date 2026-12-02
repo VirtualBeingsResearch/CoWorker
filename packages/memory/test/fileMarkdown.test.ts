@@ -112,6 +112,7 @@ describe('FileMemoryStore Obsidian Markdown layout', () => {
           'created_at: "2026-02-03T10:00:00.000Z"',
           'updated_at: "2026-02-03T11:00:00.000Z"',
           'metadata: {"source":"obsidian","nested":{"note":"line1\\nline2","list":[1,"two"]}}',
+          'status: "active"',
           '---',
           '',
           '',
@@ -154,8 +155,8 @@ describe('FileMemoryStore Obsidian Markdown layout', () => {
     expect((await store.get(original.id))?.content).toBe('moved to task')
     expect((await store.list('agent')).map((memory) => memory.id)).toEqual([original.id])
 
-    expect(await store.delete(original.id)).toBe(true)
-    expect(await store.delete(original.id)).toBe(false)
+    expect(await store.delete(original.id, { hard: true })).toBe(true)
+    expect(await store.delete(original.id, { hard: true })).toBe(false)
     expect(await store.get(original.id)).toBeNull()
     expect(existsSync(path.join(dir, 'main', files[0]!))).toBe(false)
   })
@@ -194,10 +195,25 @@ describe('FileMemoryStore Obsidian Markdown layout', () => {
     expect(path.dirname(escaped)).toBe(path.resolve(dir))
   })
 
-  it('loads every owner directory but never archive or the legacy backup', async () => {
+  it('loads owner archives as non-active records but never the top-level archive', async () => {
     const dir = tempDir()
     const store = await openStore(dir)
     await store.upsert(record('loaded-1'))
+    mkdirSync(path.join(dir, 'main', 'archive'), { recursive: true })
+    writeFileSync(
+      path.join(dir, 'main', 'archive', 'archived.md'),
+      serializeDocument(
+        {
+          id: 'archived-1',
+          user_id: 'agent',
+          category: 'fact',
+          created_at: '2026-02-03T12:00:00.000Z',
+          updated_at: '2026-02-03T12:00:00.000Z',
+        },
+        'archived body',
+      ),
+      'utf8',
+    )
     for (const folder of ['archive', LEGACY_JSON_BACKUP_DIR]) {
       mkdirSync(path.join(dir, folder), { recursive: true })
       writeFileSync(
@@ -209,6 +225,14 @@ describe('FileMemoryStore Obsidian Markdown layout', () => {
 
     const reopened = await openStore(dir)
     expect(await reopened.get('loaded-1')).toMatchObject({ content: 'content of loaded-1' })
+    expect(await reopened.get('archived-1')).toMatchObject({
+      content: 'archived body',
+      status: 'archived',
+    })
+    expect((await reopened.list('agent')).map((memory) => memory.id)).toEqual(['loaded-1'])
+    expect(
+      (await reopened.list('agent', 10, { includeArchived: true })).map((memory) => memory.id),
+    ).toEqual(['archived-1', 'loaded-1'])
     expect(await reopened.get('ignored-archive')).toBeNull()
     expect(await reopened.get(`ignored-${LEGACY_JSON_BACKUP_DIR}`)).toBeNull()
   })
