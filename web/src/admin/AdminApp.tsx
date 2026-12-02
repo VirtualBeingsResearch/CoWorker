@@ -38,11 +38,11 @@ import { bubbleTokenTotal, mergeBubbleEvent, mergeBubbleSnapshot } from './bubbl
 import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbleEventStream';
 import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import { SpritesPage } from './SpriteAdmin';
-import { spriteIsPromotable } from './sprites';
+import { spriteIsPromotable, sortSprites, type SpriteListItem } from './sprites';
 import { SpriteIdentitySubject } from './SpriteIdentity';
 import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
 import { SubjectBar, useAdminSubject, withSpriteQuery } from './SubjectBar';
-import { ApiError, Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlTab } from './primitives';
+import { ApiError, Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
 import {
   formatDate,
   formatDateTime,
@@ -139,6 +139,12 @@ function sectionHref(next: Section) {
     url.searchParams.delete('memory_tab');
     url.searchParams.delete('thought_scope');
     url.searchParams.delete('bubble_id');
+  }
+  if (next !== 'usage') {
+    const rawSubject = url.searchParams.get('subject') || '';
+    if (rawSubject === 'all' || rawSubject === 'main') {
+      url.searchParams.delete('subject');
+    }
   }
   url.hash = '';
   return `${url.pathname}${url.search}${url.hash}`;
@@ -939,11 +945,56 @@ function Overview({ name, onNavigate }: { name: string; onNavigate: (event: Reac
   </div>;
 }
 
-function UsageAnalyticsPage({ onOpenLogs, pricingHref }: {
+/** Usage analytics subjects: `all` (default), `main`, or a sprite id. */
+const USAGE_SUBJECT_PATTERN = /^(?:all|main|spr_[A-Za-z0-9_-]{1,80})$/;
+
+function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
+  hostName: string;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
 }) {
-  const usage = useLoad(() => api<UsageStats>('/api/admin/usage'), []);
+  const [urlSubject, setUrlSubject] = useUrlParam('subject', USAGE_SUBJECT_PATTERN);
+  // Default (and absent param) is the combined view of every subject.
+  const subject = urlSubject || 'all';
+  const spritesLoad = useLoad(() => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites').catch(() => ({ sprites: [] })), []);
+  const sprites = useMemo(() => sortSprites(spritesLoad.data?.sprites || []), [spritesLoad.data?.sprites]);
+  const usagePath = (subjectKey: string) => {
+    if (subjectKey === 'main') return '/api/admin/usage?subject=main';
+    if (subjectKey.startsWith('spr_')) return `/api/admin/usage?sprite=${encodeURIComponent(subjectKey)}`;
+    return '/api/admin/usage';
+  };
+  const usage = useLoad(() => api<UsageStats>(usagePath(subject)), [subject]);
+  const subjectOptions = useMemo<SelectEntry[]>(() => {
+    const entries: SelectEntry[] = [
+      { label: t('全部（主线 + 精灵）'), value: 'all' },
+      { label: t('主线 · {{name}}', { name: hostName || t('主线') }), value: 'main' },
+    ];
+    if (sprites.length > 0) {
+      entries.push({
+        label: t('精灵'),
+        options: sprites.map(item => ({
+          value: item.manifest.id,
+          label: item.manifest.status === 'archived'
+            ? t('{{name}}（已归档）', { name: item.manifest.name })
+            : item.manifest.name,
+        })),
+      });
+    }
+    return entries;
+  }, [hostName, sprites]);
+  const subjectMeta = usage.data?.subject;
+  const subjectLabel = !subjectMeta
+    ? t('全部（主线 + 精灵）')
+    : subjectMeta.mode === 'all'
+      ? t('全部（主线 + 精灵）')
+      : subjectMeta.mode === 'sprite'
+        ? subjectMeta.name
+        : t('主线 · {{name}}', { name: subjectMeta.name });
+  const switchSubject = (next: string) => {
+    if (next === subject || !USAGE_SUBJECT_PATTERN.test(next)) return;
+    setUrlSubject(next === 'all' ? '' : next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   return <AdminUsageAnalytics
     stats={usage.data}
     loading={usage.loading}
@@ -951,10 +1002,24 @@ function UsageAnalyticsPage({ onOpenLogs, pricingHref }: {
     onReload={usage.reload}
     onLoadRange={(startDate, endDate) => {
       const query = new URLSearchParams({ start_date: startDate, end_date: endDate });
-      return api<UsageStats>(`/api/admin/usage?${query.toString()}`);
+      const path = usagePath(subject);
+      return api<UsageStats>(`${path}${path.includes('?') ? '&' : '?'}${query.toString()}`);
     }}
     onOpenLogs={onOpenLogs}
     pricingHref={pricingHref}
+    subjectBar={<div className="subject-bar usage-subject-bar">
+      <div className="subject-picker">
+        <span>{t('统计对象')}</span>
+        <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
+      </div>
+      {subject.startsWith('spr_') && <div className="row-actions">
+        <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(subject)}`}><Sparkles size={13} />{t('打开精灵页')}</a>
+      </div>}
+    </div>}
+    subjectLabel={subjectLabel}
+    subjects={subjectMeta?.mode === 'all' ? usage.data?.subjects : undefined}
+    activeSubjectId={subject}
+    onSwitchSubject={switchSubject}
   />;
 }
 
@@ -4693,6 +4758,10 @@ export default function AdminApp() {
     if (eventType) url.searchParams.set('log_type', eventType);
     else url.searchParams.delete('log_type');
     ['log_seq', 'log_q', 'log_seq_start', 'log_seq_end', 'log_cursor'].forEach(key => url.searchParams.delete(key));
+    const currentSubject = url.searchParams.get('subject') || '';
+    if (currentSubject === 'all' || currentSubject === 'main') {
+      url.searchParams.delete('subject');
+    }
     url.searchParams.delete('group');
     url.searchParams.delete('source');
     const href = `${url.pathname}${url.search}${url.hash}`;
@@ -4771,7 +4840,7 @@ export default function AdminApp() {
       </header>
       <div className="admin-content">
         {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
-        {section === 'usage' && <UsageAnalyticsPage onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
+        {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
         {section === 'models' && <Models hostName={name} />}
         {section === 'settings' && <Settings />}
         {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}

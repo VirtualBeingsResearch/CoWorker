@@ -49,7 +49,9 @@ export function AdminUsageOverview({
 
   return <section className="admin-panel admin-usage-panel" aria-label={t('运行数据概览')}>
     <header>
-      <div><h2>{t('运行数据概览')}</h2><p>{t('资源消耗、执行结果与数据可信度')}</p></div>
+      <div><h2>{t('运行数据概览')}</h2><p>{stats?.subject?.mode === 'all' && Number(stats.subject.sprite_count || 0) > 0
+        ? t('主线与精灵汇总 · 资源消耗、执行结果与数据可信度')
+        : t('资源消耗、执行结果与数据可信度')}</p></div>
       <div className="admin-usage-windows" aria-label={t('统计窗口')}>
         {USAGE_WINDOWS.map(item => <button
           type="button"

@@ -188,6 +188,8 @@ export interface MemoryWriteOptions {
   supersedes?: string[]
   /** Temporal entity relations recorded alongside the memory. */
   relations?: Array<string | MemoryRelationInput>
+  /** Overrides the engine's default fact extractor so callers (e.g. sprites) attribute LLM usage to themselves. */
+  extractor?: MemoryFactExtractor | null
   signal?: AbortSignal
 }
 

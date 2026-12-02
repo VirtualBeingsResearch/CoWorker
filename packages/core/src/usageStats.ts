@@ -187,6 +187,47 @@ export interface UsageDateRangeReport {
   intraday?: IntradayUsageBucket[]
 }
 
+export interface UsageSubjectMetrics {
+  llm_calls: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  reasoning_tokens: number
+  total_tokens: number
+  cache_rate: number | null
+  estimated_costs: Record<string, number>
+  tool_calls: number
+  tool_errors: number
+  bubble_runs: number
+  memory_compressions: number
+}
+
+export interface UsageSubjectWindowMetrics extends UsageSubjectMetrics {
+  by_scope: Record<string, UsageSubjectMetrics>
+}
+
+export interface UsageSubjectReport {
+  id: string
+  kind: 'main' | 'sprite'
+  sprite_id: string | null
+  name: string
+  status: 'active' | 'sleeping' | 'archived'
+  today: UsageSubjectWindowMetrics
+  last_7_days: UsageSubjectWindowMetrics
+  last_30_days: UsageSubjectWindowMetrics
+  lifetime: UsageSubjectWindowMetrics
+  selected_range?: UsageSubjectWindowMetrics
+}
+
+export interface UsageReportSubjectMeta {
+  mode: 'all' | 'main' | 'sprite'
+  sprite_id: string | null
+  name: string
+  archived?: boolean
+  sprite_count?: number
+  active_sprite_count?: number
+}
+
 export interface UsageStatsReport {
   today: UsageWindowSummary
   last_7_days: UsageWindowSummary
@@ -203,6 +244,8 @@ export interface UsageStatsReport {
   generated_at: string
   tracking_since: string | null
   compression_tracking_since: string | null
+  subject?: UsageReportSubjectMeta
+  subjects?: UsageSubjectReport[]
 }
 
 interface RawModelBucket {
@@ -908,6 +951,60 @@ function finalizeWindow(
   }
 }
 
+function pickSubjectMetrics(bucket: UsageBucketSummary): UsageSubjectMetrics {
+  return {
+    llm_calls: bucket.llm_calls,
+    input_tokens: bucket.input_tokens,
+    output_tokens: bucket.output_tokens,
+    cached_tokens: bucket.cached_tokens,
+    reasoning_tokens: bucket.reasoning_tokens,
+    total_tokens: bucket.total_tokens,
+    cache_rate: bucket.cache_rate,
+    estimated_costs: { ...bucket.estimated_costs },
+    tool_calls: bucket.tool_calls,
+    tool_errors: bucket.tool_errors,
+    bubble_runs: bucket.bubble_runs,
+    memory_compressions: bucket.memory_compressions,
+  }
+}
+
+export function summarizeUsageWindowForSubject(
+  window: UsageWindowSummary,
+): UsageSubjectWindowMetrics {
+  const byScope: Record<string, UsageSubjectMetrics> = {}
+  for (const [scope, bucket] of Object.entries(window.by_scope)) {
+    if (
+      bucket.llm_calls > 0 ||
+      bucket.total_tokens > 0 ||
+      bucket.tool_calls > 0 ||
+      bucket.bubble_runs > 0 ||
+      bucket.memory_compressions > 0
+    ) {
+      byScope[scope] = pickSubjectMetrics(bucket)
+    }
+  }
+  return {
+    ...pickSubjectMetrics(window),
+    by_scope: byScope,
+  }
+}
+
+export function summarizeUsageReportForSubject(
+  meta: Pick<UsageSubjectReport, 'id' | 'kind' | 'sprite_id' | 'name' | 'status'>,
+  report: UsageStatsReport,
+): UsageSubjectReport {
+  return {
+    ...meta,
+    today: summarizeUsageWindowForSubject(report.today),
+    last_7_days: summarizeUsageWindowForSubject(report.last_7_days),
+    last_30_days: summarizeUsageWindowForSubject(report.last_30_days),
+    lifetime: summarizeUsageWindowForSubject(report.lifetime),
+    ...(report.selected_range
+      ? { selected_range: summarizeUsageWindowForSubject(report.selected_range.stats) }
+      : {}),
+  }
+}
+
 /**
  * Persistent JSON-backed UsageStatsStore (`logs/usage_stats.json`) matching Python's
  * `UsageStatsCollector` (`schema_version: 11`) with genuine time-windowed aggregations
@@ -931,7 +1028,7 @@ export class UsageStatsStore {
   private bubbleHistory: Record<string, unknown> = { scanned: false }
   readonly trackingSince: string
 
-  constructor(filePath = ':memory:', options: { modelPrices?: ModelPriceSpec[] } = {}) {
+  constructor(filePath = ':memory:', options: { modelPrices?: readonly ModelPriceSpec[] } = {}) {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     this.modelPrices = [...(options.modelPrices ?? [])]
     if (this.filePath) {
@@ -1506,6 +1603,44 @@ export class UsageStatsStore {
 
   snapshot(now = new Date(), modelPrices?: readonly ModelPriceSpec[]): Record<string, unknown> {
     return this.report({ now, modelPrices }) as unknown as Record<string, unknown>
+  }
+
+  /**
+   * Builds an in-memory `UsageStatsStore` whose raw lifetime, daily, hourly,
+   * and per-scope buckets are the sum of all given stores. Ratios (cache rate,
+   * averages, pricing coverage) are computed afterwards during `report()`.
+   */
+  static merge(
+    stores: readonly UsageStatsStore[],
+    options: { modelPrices?: readonly ModelPriceSpec[] } = {},
+  ): UsageStatsStore {
+    const merged = new UsageStatsStore(':memory:', {
+      modelPrices: options.modelPrices ? [...options.modelPrices] : [],
+    })
+    for (const store of stores) {
+      mergeRawBucket(merged.lifetime, store.lifetime)
+      mergeScopeMaps(merged.lifetimeByScope, store.lifetimeByScope)
+      for (const [dayKey, bucket] of Object.entries(store.days)) {
+        mergeRawBucket(merged.dayBucket(dayKey), bucket)
+      }
+      for (const [dayKey, scopes] of Object.entries(store.daysByScope)) {
+        mergeScopeMaps((merged.daysByScope[dayKey] ??= newScopeBuckets()), scopes)
+      }
+      for (const [hourKey, bucket] of Object.entries(store.hours)) {
+        mergeRawBucket(merged.hourBucket(hourKey), bucket)
+      }
+      for (const [hourKey, scopes] of Object.entries(store.hoursByScope)) {
+        mergeScopeMaps((merged.hoursByScope[hourKey] ??= newScopeBuckets()), scopes)
+      }
+      if (
+        store.compressionTrackingSince &&
+        (merged.compressionTrackingSince === null ||
+          store.compressionTrackingSince < merged.compressionTrackingSince)
+      ) {
+        merged.compressionTrackingSince = store.compressionTrackingSince
+      }
+    }
+    return merged
   }
 
   close(): void {

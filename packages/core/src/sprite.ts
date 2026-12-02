@@ -179,6 +179,11 @@ export function spriteLogsDir(dataDir: string, spriteId: string): string {
   return path.join(spriteDirectory(dataDir, spriteId), 'logs')
 }
 
+/** Per-sprite usage statistics store (`logs/usage_stats.json`). */
+export function spriteUsageStatsPath(dataDir: string, spriteId: string): string {
+  return path.join(spriteLogsDir(dataDir, spriteId), 'usage_stats.json')
+}
+
 /** Snapshots of the bubbles the sprite itself spawned. */
 export function spriteBubbleStateDir(dataDir: string, spriteId: string): string {
   return path.join(spriteLogsDir(dataDir, spriteId), 'bubbles', 'state')

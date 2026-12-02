@@ -219,6 +219,7 @@ export interface SpriteHandle {
   readonly bubbles: BubbleManager
   readonly tasks: TaskStore
   readonly alarms: AlarmStore
+  readonly usageStats: UsageStatsStore | null
   readonly subconscious: SubconsciousScheduler | null
 }
 
@@ -340,6 +341,7 @@ function handleFor(entry: SpriteEntry): SpriteHandle {
     bubbles: entry.bubbles,
     tasks: entry.tasks,
     alarms: entry.alarms,
+    usageStats: entry.usageStats,
     subconscious: entry.subconscious,
   }
 }
@@ -1477,6 +1479,7 @@ export class SpriteManager {
       owner: spriteMemoryOwner(id),
       readableOwners: [SHARED_MEMORY_OWNER],
       sharedTags: this.palaceSharedTags(manifest),
+      extractor: brain,
     })
     const promptBuilder = this.createPromptBuilder(manifest, identity, workspacePath)
     const registry = new ToolRegistry(

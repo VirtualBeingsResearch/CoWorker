@@ -7,6 +7,7 @@ import {
   deliverSpriteToExternal,
   makeSpriteManifest,
   SpriteManager,
+  UsageStatsStore,
 } from '@coworker/core'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 
@@ -795,5 +796,154 @@ describe('admin sprite API', () => {
     expect(((await bubbleOnly.json()) as { entries: Array<{ actor?: string }> }).entries).toEqual([
       expect.objectContaining({ actor: 'bubble:bbl_01' }),
     ])
+  })
+
+  it('aggregates main line and active/archived sprites in GET /api/admin/usage by default and filters by subject or sprite', async () => {
+    const mainUsage = new UsageStatsStore(':memory:')
+    mainUsage.recordLlmCall({
+      scope: 'main',
+      provider: 'prov',
+      model: 'm1',
+      usage: { input_tokens: 1_000, output_tokens: 200, cached_tokens: 400 },
+      durationMs: 1_000,
+    })
+    const harness = await createHarness({ adminToken: 'adm-tok', usageStats: mainUsage })
+    cleanups.push(() => harness.close())
+    harness.config.llm.modelPrices = [
+      {
+        provider: 'prov',
+        model: 'm1',
+        currency: 'USD',
+        input_per_million: 2,
+        output_per_million: 10,
+        cached_input_per_million: 1,
+      },
+    ]
+
+    const sprites = new SpriteManager({
+      dataDir: harness.config.dataDir,
+      brain: harness.brain,
+      memory: harness.memory,
+      workspaceRoot: harness.tmp,
+      hostName: 'Main',
+      maxActiveSprites: 10,
+      startLoops: false,
+    })
+    cleanups.push(async () => sprites.stopAll())
+
+    const reef = sprites.create({ id: 'spr_reef', name: 'Reef', role: 'Tracks reefs' })
+    reef.usageStats!.recordLlmCall({
+      scope: 'main',
+      provider: 'prov',
+      model: 'm1',
+      usage: { input_tokens: 500, output_tokens: 100 },
+      durationMs: 3_000,
+    })
+    reef.usageStats!.recordToolCall({ toolName: 'read_file', isError: false, scope: 'main' })
+
+    const archiveSprite = sprites.create({
+      id: 'spr_old',
+      name: 'Old Scout',
+      role: 'Archived scout',
+    })
+    archiveSprite.usageStats!.recordLlmCall({
+      scope: 'bubble',
+      provider: 'prov',
+      model: 'm1',
+      usage: { input_tokens: 300, output_tokens: 50 },
+    })
+    await sprites.archive('spr_old')
+
+    const app = mountApp(harness, { sprites })
+
+    // Default `/api/admin/usage` combines main line + active + archived sprites.
+    const allRes = await app.request('/api/admin/usage', { headers: ADMIN })
+    expect(allRes.status).toBe(200)
+    const allBody = (await allRes.json()) as {
+      lifetime: {
+        llm_calls: number
+        input_tokens: number
+        output_tokens: number
+        total_tokens: number
+        tool_calls: number
+        estimated_costs: Record<string, number>
+      }
+      subject?: { mode: string; sprite_count?: number; active_sprite_count?: number }
+      subjects?: Array<{
+        id: string
+        kind: string
+        status: string
+        lifetime: { total_tokens: number; llm_calls: number }
+      }>
+    }
+    expect(allBody.subject).toMatchObject({
+      mode: 'all',
+      sprite_count: 2,
+      active_sprite_count: 1,
+    })
+    expect(allBody.lifetime.llm_calls).toBe(3)
+    expect(allBody.lifetime.input_tokens).toBe(1_800)
+    expect(allBody.lifetime.output_tokens).toBe(350)
+    expect(allBody.lifetime.total_tokens).toBe(2_150)
+    expect(allBody.lifetime.tool_calls).toBe(1)
+    expect(allBody.lifetime.estimated_costs['USD']).toBeGreaterThan(0)
+    expect(allBody.subjects?.map((s) => s.id)).toEqual(['main', 'spr_reef', 'spr_old'])
+    expect(allBody.subjects?.find((s) => s.id === 'spr_old')?.status).toBe('archived')
+
+    // `?subject=main` isolates the main line.
+    const mainRes = await app.request('/api/admin/usage?subject=main', { headers: ADMIN })
+    expect(mainRes.status).toBe(200)
+    const mainBody = (await mainRes.json()) as {
+      lifetime: { total_tokens: number; llm_calls: number }
+      subject?: { mode: string }
+    }
+    expect(mainBody.subject?.mode).toBe('main')
+    expect(mainBody.lifetime.total_tokens).toBe(1_200)
+    expect(mainBody.lifetime.llm_calls).toBe(1)
+
+    // `?sprite=spr_reef` returns the live sprite's usage with pricing applied.
+    const reefRes = await app.request('/api/admin/usage?sprite=spr_reef', { headers: ADMIN })
+    expect(reefRes.status).toBe(200)
+    const reefBody = (await reefRes.json()) as {
+      lifetime: {
+        total_tokens: number
+        tool_calls: number
+        estimated_costs: Record<string, number>
+      }
+      subject?: { mode: string; sprite_id: string; archived?: boolean }
+    }
+    expect(reefBody.subject).toMatchObject({
+      mode: 'sprite',
+      sprite_id: 'spr_reef',
+      archived: false,
+    })
+    expect(reefBody.lifetime.total_tokens).toBe(600)
+    expect(reefBody.lifetime.tool_calls).toBe(1)
+    expect(reefBody.lifetime.estimated_costs['USD']).toBeGreaterThan(0)
+
+    // `?sprite=spr_old` reads the archived sprite's persisted `usage_stats.json`.
+    const oldRes = await app.request('/api/admin/usage?sprite=spr_old', { headers: ADMIN })
+    expect(oldRes.status).toBe(200)
+    const oldBody = (await oldRes.json()) as {
+      lifetime: { total_tokens: number }
+      subject?: { mode: string; sprite_id: string; archived?: boolean }
+    }
+    expect(oldBody.subject).toMatchObject({
+      mode: 'sprite',
+      sprite_id: 'spr_old',
+      archived: true,
+    })
+    expect(oldBody.lifetime.total_tokens).toBe(350)
+
+    // Invalid / missing targets fail cleanly.
+    expect(
+      (await app.request('/api/admin/usage?sprite=spr_missing', { headers: ADMIN })).status,
+    ).toBe(404)
+    expect(
+      (await app.request('/api/admin/usage?sprite=../escape', { headers: ADMIN })).status,
+    ).toBe(400)
+    expect((await app.request('/api/admin/usage?subject=invalid', { headers: ADMIN })).status).toBe(
+      400,
+    )
   })
 })

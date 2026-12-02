@@ -11,6 +11,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
+  BarChart3,
   Bot,
   Brain,
   Check,
@@ -886,6 +887,14 @@ function SpriteOverview({
         <div>
           <b>{t('模型设置')}</b>
           <small>{t('当前 {{model}} · 可切换或恢复跟随主线', { model: spriteModelLabel(detail) })}</small>
+        </div>
+        <ArrowUpRight size={15} />
+      </a>
+      <a className="sprite-jump-card" href={`?section=usage&subject=${subjectParam}`}>
+        <span className="sprite-jump-icon"><BarChart3 size={17} /></span>
+        <div>
+          <b>{t('运行分析')}</b>
+          <small>{t('Token、消费与自主执行统计')}</small>
         </div>
         <ArrowUpRight size={15} />
       </a>

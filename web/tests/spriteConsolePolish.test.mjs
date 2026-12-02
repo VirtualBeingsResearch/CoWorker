@@ -94,6 +94,10 @@ test('keeps every sprite header action on the same compact scale', () => {
   assert.match(styles, /\.sprite-detail-head \.row-actions a \{ text-decoration: none; \}/);
 });
 
+test('gives the new-sprite action room above and below', () => {
+  assert.match(styles, /\.sprite-add-btn \{ width: 100%; justify-content: center; margin: 8px 0 10px; \}/);
+});
+
 test('gives an empty sprite page a direct creation path', () => {
   assert.match(spriteAdmin, /className="sprite-onboarding"/);
   assert.match(spriteAdmin, /onClick=\{beginCreate\}/);

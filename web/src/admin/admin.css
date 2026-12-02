@@ -1274,6 +1274,21 @@ html:has(.admin-login),
 .usage-source-cards > button > small { grid-column: 2 / 4; color: var(--admin-muted); font-size: 10px; }
 .usage-source-track { grid-column: 2 / 4; height: 2px; overflow: hidden; border-radius: 99px; background: var(--admin-line); }
 .usage-source-track span { display: block; width: var(--w); height: 100%; border-radius: inherit; background: var(--admin-vital); }
+.usage-subject-bar { margin-bottom: 0; }
+.usage-subjects-panel { padding: 16px 18px; }
+.usage-subjects-panel > header { align-items: center; margin-bottom: 12px; }
+.usage-subjects-panel > header > b { color: var(--admin-vital); font: 650 11px var(--admin-data); }
+.usage-subject-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.usage-subject-cards > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; min-width: 0; padding: 10px 11px; border: 1px solid var(--admin-line); border-radius: 9px; color: inherit; background: var(--admin-paper); text-align: left; transition: border-color .15s ease, background .15s ease; }
+.usage-subject-cards > button:hover { border-color: color-mix(in oklch, var(--admin-vital) 30%, var(--admin-line)); background: var(--admin-soft); }
+.usage-subject-cards > button.active { border-color: color-mix(in oklch, var(--admin-vital) 46%, var(--admin-line)); background: color-mix(in oklch, var(--admin-vital) 7%, var(--admin-surface)); box-shadow: inset 3px 0 0 var(--admin-vital); }
+.usage-subject-cards > button > svg { color: var(--admin-muted); }
+.usage-subject-cards .usage-subject-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.usage-subject-cards .usage-subject-title > span { overflow: hidden; color: var(--admin-ink); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.usage-subject-cards .usage-subject-status { flex: 0 0 auto; color: var(--admin-amber); font-size: 10px; font-style: normal; white-space: nowrap; }
+.usage-subject-cards > button > strong { font: 650 11px var(--admin-data); }
+.usage-subject-cards > button > small { grid-column: 1 / -1; color: var(--admin-muted); font-size: 10px; }
+.usage-subject-cards .usage-source-track { grid-column: 1 / -1; }
 .usage-source-cards > p,
 .usage-execution-list > p,
 .usage-skill-list > p { margin: 0; color: var(--admin-muted); font-size: 11px; }
@@ -4172,7 +4187,7 @@ html:has(.admin-login),
 .sprite-status-counts .sleeping i { background: var(--admin-amber); }
 .sprite-status-counts b { color: var(--admin-ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .sprite-status-counts .is-zero { opacity: .55; }
-.sprite-add-btn { width: 100%; justify-content: center; }
+.sprite-add-btn { width: 100%; justify-content: center; margin: 8px 0 10px; }
 .sprite-add-btn.active { border-color: var(--admin-line); color: var(--admin-muted); background: var(--admin-paper); }
 .sprite-add-btn.active:hover { border-color: color-mix(in oklch, var(--admin-red) 34%, var(--admin-line)); color: var(--admin-red); background: color-mix(in oklch, var(--admin-red) 4%, var(--admin-surface)); }
 .sprite-row { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 8px 10px; text-align: left; }
@@ -4251,6 +4266,7 @@ html:has(.admin-login),
 .sprite-overview { display: grid; gap: 16px; }
 .sprite-jump-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .sprite-jump-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 64px; padding: 12px 13px; border: 1px solid var(--admin-line); border-radius: 12px; color: var(--admin-ink); background: var(--admin-surface); text-decoration: none; transition: border-color .15s ease, background .15s ease; }
+.sprite-jump-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .sprite-jump-card:hover { border-color: var(--admin-vital); background: color-mix(in oklch, var(--admin-vital) 4%, var(--admin-surface)); }
 .sprite-jump-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: var(--admin-vital); background: var(--admin-soft); }
 .sprite-jump-card b { display: block; font-size: 12px; font-weight: 660; }

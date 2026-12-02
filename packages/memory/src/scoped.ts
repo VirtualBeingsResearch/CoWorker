@@ -2,6 +2,7 @@ import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
 import type {
   MemoryAccess,
   MemoryDeleteOptions,
+  MemoryFactExtractor,
   MemoryListFilter,
   MemoryUpdateOptions,
   MemoryWriteOptions,
@@ -26,6 +27,12 @@ export interface ScopedMemoryViewOptions {
    * stays inside the claimed domains.
    */
   sharedTags?: string[]
+  /**
+   * Optional fact extractor used when writes through this view infer facts
+   * (e.g. a sprite's own Brain so `memory_extract` usage stays attributed to
+   * that sprite).
+   */
+  extractor?: MemoryFactExtractor | null
 }
 
 /** A write that can deliberately target the shared namespace instead of the owner. */
@@ -72,6 +79,7 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
   readonly owner: string
   readonly readableOwners: readonly string[]
   readonly sharedTags: readonly string[]
+  private readonly extractor: MemoryFactExtractor | null | undefined
 
   constructor(
     private readonly engine: MemoryEngine,
@@ -83,6 +91,7 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
     const readable = uniqueNonEmpty([owner, ...(options.readableOwners ?? [SHARED_MEMORY_OWNER])])
     this.readableOwners = readable
     this.sharedTags = uniqueNonEmpty(options.sharedTags ?? [])
+    this.extractor = options.extractor
   }
 
   get storeName(): string {
@@ -114,8 +123,10 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
 
   async write(content: string, options: ScopedMemoryWriteOptions = {}): Promise<MemoryWriteResult> {
     const { shared, ...rest } = options
+    const extractor = rest.extractor !== undefined ? rest.extractor : this.extractor
     return this.engine.write(content, {
       ...rest,
+      ...(extractor !== undefined ? { extractor } : {}),
       userId: shared === true ? SHARED_MEMORY_OWNER : this.owner,
     })
   }

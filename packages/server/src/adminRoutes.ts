@@ -78,10 +78,15 @@ import {
   spriteLogsDir,
   spriteParticipantId,
   spriteShortTermSnapshotPath,
+  spriteUsageStatsPath,
   SPRITE_SYSTEM_PROMPT_VARIABLES,
   spriteTasksPath,
   SubconsciousModeLoader,
   type SubconsciousScheduler,
+  summarizeUsageReportForSubject,
+  type UsageReportSubjectMeta,
+  type UsageSubjectReport,
+  UsageStatsStore,
   SYSTEM_PROMPT_CONTENT_VARIABLES,
   SYSTEM_PROMPT_VARIABLES,
   TaskStore,
@@ -1833,6 +1838,63 @@ export function createAdminRouter(options: {
     })
   })
 
+  /** Host display name for usage reports; falls back to the runtime identity name. */
+  const hostUsageName = (): string => (runtime.identity.name || '').trim() || 'Coworker'
+
+  /** Status label used by the per-subject usage breakdown. */
+  const spriteUsageStatus = (manifest: SpriteManifest): 'active' | 'sleeping' | 'archived' => {
+    if (manifest.status === 'archived') return 'archived'
+    return sprites?.get(manifest.id)?.runtime?.state.is_sleeping ? 'sleeping' : 'active'
+  }
+
+  /**
+   * Opens one sprite's usage store: the live instance when loaded, its
+   * persisted `usage_stats.json` on disk when archived/unloaded, or an empty
+   * in-memory store when the sprite has not recorded any usage yet.
+   */
+  const openSpriteUsageStore = (
+    manifest: SpriteManifest,
+    prices: readonly ModelPriceSpec[],
+  ): { store: UsageStatsStore; owned: boolean } => {
+    const live = sprites?.get(manifest.id)?.usageStats ?? null
+    if (live) return { store: live, owned: false }
+    const storePath = spriteUsageStatsPath(config.dataDir, manifest.id)
+    if (existsSync(storePath)) {
+      try {
+        return { store: new UsageStatsStore(storePath, { modelPrices: prices }), owned: true }
+      } catch (err) {
+        log.warn(`Sprite ${manifest.id} usage stats could not be read:`, err)
+      }
+    }
+    return { store: new UsageStatsStore(':memory:', { modelPrices: prices }), owned: true }
+  }
+
+  const usageSubjectMeta = (
+    mode: 'all' | 'main' | 'sprite',
+    spriteId: string | null = null,
+  ): UsageReportSubjectMeta => {
+    if (mode === 'sprite' && spriteId) {
+      const manifest = sprites?.getManifest(spriteId)
+      return {
+        mode,
+        sprite_id: spriteId,
+        name: manifest?.name || spriteId,
+        archived: manifest ? manifest.status === 'archived' : false,
+      }
+    }
+    if (mode === 'all') {
+      const manifests = sprites?.list() ?? []
+      return {
+        mode,
+        sprite_id: null,
+        name: hostUsageName(),
+        sprite_count: manifests.length,
+        active_sprite_count: manifests.filter((m) => m.status !== 'archived').length,
+      }
+    }
+    return { mode: 'main', sprite_id: null, name: hostUsageName() }
+  }
+
   app.get('/usage', (c) => {
     const rawStart = c.req.query('start_date')?.trim() ?? ''
     const rawEnd = c.req.query('end_date')?.trim() ?? ''
@@ -1847,18 +1909,109 @@ export function createAdminRouter(options: {
       startDate = parsedStart
       endDate = parsedEnd
     }
+    const prices = config.llm.modelPrices
+    const now = new Date()
+    const reportOptions = { startDate, endDate, modelPrices: prices, now }
 
-    if (runtime.usageStats) {
+    // A `?sprite=<id>` query returns that single sprite's report (live or
+    // archived from disk). `?subject=main` returns only the main line.
+    // Default (no params or `?subject=all`) aggregates the main line and
+    // every sprite so the combined account never hides sprite consumption.
+    const rawSprite = c.req.query('sprite')?.trim() ?? ''
+    const subjectMode = (c.req.query('subject')?.trim() ?? '').toLowerCase()
+    if (rawSprite) {
+      if (!sprites) {
+        return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+      }
+      const id = spriteIdParam(rawSprite)
+      if (!id) {
+        return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+      }
+      const manifest = sprites.getManifest(id)
+      if (!manifest) {
+        return c.json(spriteFail('api.admin.sprite_missing'), 404)
+      }
+      const opened = openSpriteUsageStore(manifest, prices)
       try {
-        return c.json(
-          runtime.usageStats.report({
-            startDate,
-            endDate,
-            modelPrices: config.llm.modelPrices,
-          }),
-        )
+        const report = opened.store.report(reportOptions)
+        return c.json({
+          ...report,
+          subject: usageSubjectMeta('sprite', id),
+        })
       } catch {
         return c.json({ detail: tr('api.admin.invalid_usage_date_range') }, 422)
+      } finally {
+        if (opened.owned) opened.store.close()
+      }
+    }
+
+    if (subjectMode !== '' && subjectMode !== 'all' && subjectMode !== 'main') {
+      return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+    }
+
+    if (subjectMode === 'main') {
+      if (runtime.usageStats) {
+        try {
+          const report = runtime.usageStats.report(reportOptions)
+          return c.json({ ...report, subject: usageSubjectMeta('main') })
+        } catch {
+          return c.json({ detail: tr('api.admin.invalid_usage_date_range') }, 422)
+        }
+      }
+    } else {
+      const manifests = sprites?.list() ?? []
+      if (runtime.usageStats || manifests.length > 0) {
+        const openedSprites = manifests.map((manifest) => ({
+          manifest,
+          ...openSpriteUsageStore(manifest, prices),
+        }))
+        try {
+          const stores: UsageStatsStore[] = []
+          if (runtime.usageStats) stores.push(runtime.usageStats)
+          for (const entry of openedSprites) stores.push(entry.store)
+          const merged = UsageStatsStore.merge(stores, { modelPrices: prices })
+          const combinedReport = merged.report(reportOptions)
+          const subjects: UsageSubjectReport[] = []
+          if (runtime.usageStats) {
+            subjects.push(
+              summarizeUsageReportForSubject(
+                {
+                  id: 'main',
+                  kind: 'main',
+                  sprite_id: null,
+                  name: hostUsageName(),
+                  status: 'active',
+                },
+                runtime.usageStats.report(reportOptions),
+              ),
+            )
+          }
+          for (const entry of openedSprites) {
+            subjects.push(
+              summarizeUsageReportForSubject(
+                {
+                  id: entry.manifest.id,
+                  kind: 'sprite',
+                  sprite_id: entry.manifest.id,
+                  name: entry.manifest.name,
+                  status: spriteUsageStatus(entry.manifest),
+                },
+                entry.store.report(reportOptions),
+              ),
+            )
+          }
+          return c.json({
+            ...combinedReport,
+            subject: usageSubjectMeta('all'),
+            subjects,
+          })
+        } catch {
+          return c.json({ detail: tr('api.admin.invalid_usage_date_range') }, 422)
+        } finally {
+          for (const entry of openedSprites) {
+            if (entry.owned) entry.store.close()
+          }
+        }
       }
     }
     const { window: liveWindow, daily } = buildLiveUsageWindow(runtime, config.llm.modelPrices)
@@ -1965,6 +2118,7 @@ export function createAdminRouter(options: {
       generated_at: new Date().toISOString(),
       tracking_since: localDateKey(new Date(startedAt)),
       compression_tracking_since: localDateKey(),
+      subject: usageSubjectMeta('main'),
     })
   })
 

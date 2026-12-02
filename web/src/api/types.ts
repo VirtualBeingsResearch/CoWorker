@@ -272,6 +272,47 @@ export type UsageIntradayStats = UsageWindowStats & {
   end_time: string;
 };
 
+export type UsageSubjectMetrics = {
+  llm_calls?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cached_tokens?: number;
+  reasoning_tokens?: number;
+  total_tokens?: number;
+  cache_rate?: number | null;
+  estimated_costs?: Record<string, number>;
+  tool_calls?: number;
+  tool_errors?: number;
+  bubble_runs?: number;
+  memory_compressions?: number;
+};
+
+export type UsageSubjectWindowMetrics = UsageSubjectMetrics & {
+  by_scope?: Record<string, UsageSubjectMetrics>;
+};
+
+export type UsageSubjectReport = {
+  id: string;
+  kind: 'main' | 'sprite';
+  sprite_id: string | null;
+  name: string;
+  status: 'active' | 'sleeping' | 'archived';
+  today: UsageSubjectWindowMetrics;
+  last_7_days: UsageSubjectWindowMetrics;
+  last_30_days: UsageSubjectWindowMetrics;
+  lifetime: UsageSubjectWindowMetrics;
+  selected_range?: UsageSubjectWindowMetrics;
+};
+
+export type UsageReportSubjectMeta = {
+  mode: 'all' | 'main' | 'sprite';
+  sprite_id: string | null;
+  name: string;
+  archived?: boolean;
+  sprite_count?: number;
+  active_sprite_count?: number;
+};
+
 export type UsageStats = {
   today?: UsageWindowStats;
   last_7_days?: UsageWindowStats;
@@ -288,6 +329,8 @@ export type UsageStats = {
   generated_at?: string;
   tracking_since?: string | null;
   compression_tracking_since?: string | null;
+  subject?: UsageReportSubjectMeta;
+  subjects?: UsageSubjectReport[];
 };
 
 export type ShortTermMemoryInfo = {

@@ -17,6 +17,7 @@ import {
   MockLLMProvider,
   SystemPromptBuilder,
   ToolRegistry,
+  type UsageStatsStore,
 } from '@coworker/core'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
 import { createApp } from '../../src/app.js'
@@ -33,6 +34,8 @@ export interface HarnessOptions {
   openaiTimeoutMs?: number
   /** Extra environment for `loadConfig` (for example an alternate admin config file). */
   env?: Record<string, string>
+  /** Optional UsageStatsStore attached to the main runtime. */
+  usageStats?: UsageStatsStore
 }
 
 /**
@@ -63,6 +66,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     identityName: identity.name,
     idleSleepSeconds: 0,
     setupMode,
+    ...(options.usageStats ? { usageStats: options.usageStats } : {}),
   })
   const traffic = new ChannelTrafficStore()
   const channels = new ChannelRegistry(new ChannelAccessPolicy(options.access ?? {}), traffic)

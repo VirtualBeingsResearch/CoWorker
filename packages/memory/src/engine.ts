@@ -141,8 +141,9 @@ export class MemoryEngine implements MemoryAccess {
     let usage: Record<string, number> | undefined
     let items: Array<{ content: string; category: string; tags: string[] }>
 
-    if (shouldInfer && this.extractor) {
-      const extracted = await this.extractor.extractFacts(trimmed, options.signal)
+    const extractor = options.extractor !== undefined ? options.extractor : this.extractor
+    if (shouldInfer && extractor) {
+      const extracted = await extractor.extractFacts(trimmed, options.signal)
       usage = mergeUsage(usage, extracted.usage)
       items = extracted.facts
         .map((f) => ({
@@ -155,7 +156,7 @@ export class MemoryEngine implements MemoryAccess {
 
       // A store without a search engine cannot offer reconciliation candidates;
       // the extracted facts are still written and deduplicated by hash below.
-      if (this.store.supportsSearch && typeof this.extractor.reconcileFacts === 'function') {
+      if (this.store.supportsSearch && typeof extractor.reconcileFacts === 'function') {
         const candidateMap = new Map<string, MemoryRecord>()
         for (const item of items) {
           if (candidateMap.size >= 15) break
@@ -171,7 +172,7 @@ export class MemoryEngine implements MemoryAccess {
           }
         }
         const candidates = [...candidateMap.values()]
-        const reconciled = await this.extractor.reconcileFacts(items, candidates, options.signal)
+        const reconciled = await extractor.reconcileFacts(items, candidates, options.signal)
         usage = mergeUsage(usage, reconciled.usage)
         if (reconciled.ops.length > 0) {
           const ids: string[] = []
