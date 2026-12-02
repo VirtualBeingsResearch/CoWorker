@@ -84,6 +84,15 @@ test('explains sleeping and archived sprites in place', () => {
   assert.match(spriteAdmin, /已归档：授权会保存，唤醒后才生效。/);
 });
 
+test('keeps every sprite header action on the same compact scale', () => {
+  assert.match(
+    styles,
+    /\.primary\.mini,\s*\.ghost\.mini,\s*\.danger-outline\.mini \{[^}]*min-height:\s*30px;/,
+  );
+  assert.match(spriteAdmin, /className="ghost mini"[^>]*><Settings2 size=\{14\} \/>\{t\('身份与提示词'\)\}<\/a>/);
+  assert.match(spriteAdmin, /className=\{archived \? 'primary mini' : 'danger-outline mini'\}/);
+});
+
 test('gives an empty sprite page a direct creation path', () => {
   assert.match(spriteAdmin, /className="sprite-onboarding"/);
   assert.match(spriteAdmin, /onClick=\{beginCreate\}/);

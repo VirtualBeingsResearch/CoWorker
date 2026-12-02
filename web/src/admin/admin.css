@@ -580,7 +580,8 @@ html:has(.admin-login),
 .danger-outline:hover { border-color: var(--admin-red); background: color-mix(in oklch, var(--admin-red) 9%, var(--admin-surface)); }
 .danger-solid { color: white; background: var(--admin-red); }
 .primary.mini,
-.ghost.mini { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: var(--admin-type-caption); }
+.ghost.mini,
+.danger-outline.mini { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: var(--admin-type-caption); }
 
 /* Shell and care rail */
 .admin-shell {
