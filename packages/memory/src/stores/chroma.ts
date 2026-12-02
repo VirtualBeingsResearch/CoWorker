@@ -4,6 +4,7 @@ import type {
   MemoryIndexRepairOptions,
   MemoryIndexRepairProblem,
   MemoryIndexRepairReport,
+  MemoryListFilter,
   MemorySearchOptions,
   MemoryStore,
 } from '../interfaces.js'
@@ -235,6 +236,7 @@ function parseIsoMillis(value: string | undefined): number | null {
 export class ChromaHttpMemoryStore implements MemoryStore {
   readonly name = 'chroma'
   readonly usesVectors = true
+  readonly supportsSearch = true
   private readonly baseUrl: string
   private readonly collectionName: string
   private readonly fallbackCollectionName: string
@@ -991,12 +993,23 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return null
   }
 
-  async list(userId: string, limit = 100): Promise<MemoryRecord[]> {
-    const where = this.userWhere(userId) ?? undefined
+  async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
+    const where = this.buildWhere({
+      user_id: userId,
+      ...(filter?.category ? { category: filter.category } : {}),
+    })
+    // Tag metadata holds a JSON literal, so tags are matched after fetching.
+    // A tag filter therefore scans as far as the lexical fallback does.
+    const fetchLimit = filter?.tags && filter.tags.length > 0 ? LEXICAL_SCAN_LIMIT : limit
+    const tagFilter = filter?.tags && filter.tags.length > 0 ? filter.tags : null
     const out: MemoryRecord[] = []
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
-      const entries = await this.fetchWhere(collectionId, where, limit)
-      for (const entry of entries) out.push(this.toRecord(entry.id, entry.doc, entry.meta))
+      const entries = await this.fetchWhere(collectionId, where, fetchLimit)
+      for (const entry of entries) {
+        const record = this.toRecord(entry.id, entry.doc, entry.meta)
+        if (tagFilter && !tagFilter.some((tag) => record.tags.includes(tag))) continue
+        out.push(record)
+      }
     }
     out.sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return out.slice(0, limit)

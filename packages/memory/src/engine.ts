@@ -10,6 +10,7 @@ import type {
   MemoryAccess,
   MemoryFactExtractor,
   MemoryIndexRepairReport,
+  MemoryListFilter,
   MemoryLogger,
   MemoryStore,
   MemoryUpdateOptions,
@@ -22,6 +23,7 @@ import {
   type ScopedMemoryViewOptions,
 } from './scoped.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
+import { canonicalUserId } from './users.js'
 
 export interface MemoryEngineOptions {
   store: MemoryStore
@@ -99,6 +101,10 @@ export class MemoryEngine implements MemoryAccess {
     return this.embedder.name
   }
 
+  get supportsSearch(): boolean {
+    return this.store.supportsSearch
+  }
+
   async init(): Promise<void> {
     await this.store.init()
   }
@@ -138,7 +144,9 @@ export class MemoryEngine implements MemoryAccess {
         .filter((f) => f.content.length > 0)
       if (items.length === 0) return { status: 'empty', ids: [], ...(usage ? { usage } : {}) }
 
-      if (typeof this.extractor.reconcileFacts === 'function') {
+      // A store without a search engine cannot offer reconciliation candidates;
+      // the extracted facts are still written and deduplicated by hash below.
+      if (this.store.supportsSearch && typeof this.extractor.reconcileFacts === 'function') {
         const candidateMap = new Map<string, MemoryRecord>()
         for (const item of items) {
           if (candidateMap.size >= 15) break
@@ -424,8 +432,31 @@ export class MemoryEngine implements MemoryAccess {
     return merged
   }
 
-  async list(userId = this.defaultUserId, limit = 100): Promise<MemoryRecord[]> {
-    return this.store.list(userId, limit)
+  async list(
+    userId = this.defaultUserId,
+    limit = 100,
+    filter?: MemoryListFilter,
+  ): Promise<MemoryRecord[]> {
+    return this.store.list(userId, limit, filter)
+  }
+
+  /**
+   * Directories the store keeps the requested namespace in, or the default
+   * scope (this owner plus the shared namespace) when none is named. Empty for
+   * stores without files.
+   */
+  readableStorageDirs(requestedOwner?: string): string[] {
+    const named = typeof requestedOwner === 'string' ? requestedOwner.trim() : ''
+    const owners = named ? [canonicalUserId(named)] : [this.defaultUserId, SHARED_MEMORY_OWNER]
+    return this.storageDirsForOwners(owners)
+  }
+
+  /** Storage directories for explicit namespaces, used by scoped views too. */
+  storageDirsForOwners(owners: readonly string[]): string[] {
+    if (!this.store.readableStorageDirs) return []
+    return this.store.readableStorageDirs([
+      ...new Set(owners.map((owner) => canonicalUserId(owner))),
+    ])
   }
 
   async delete(id: string): Promise<boolean> {

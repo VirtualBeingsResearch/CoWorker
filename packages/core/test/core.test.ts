@@ -1,9 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tr } from '@coworker/i18n'
-import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore, FileMemoryStore } from '@coworker/memory'
+import {
+  FileMemoryStore,
+  LEGACY_JSON_BACKUP_DIR,
+  MemoryEngine,
+  NoopEmbedder,
+  InMemoryMemoryStore,
+} from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -721,6 +727,24 @@ describe('@coworker/core', () => {
       const engine = new MemoryEngine({ store: fileStore, embedder: new NoopEmbedder() })
       await engine.init()
       expect(engine.storeName).toBe('file')
+      expect(engine.supportsSearch).toBe(false)
+
+      // The legacy JSON became an Obsidian Markdown file under the main owner
+      // and its source was kept in the backup folder.
+      const mainFiles = readdirSync(path.join(fileDir, 'main'))
+      expect(mainFiles).toHaveLength(1)
+      expect(mainFiles[0]).toMatch(/^2026-11-26_health_py123\.md$/)
+      const markdown = readFileSync(path.join(fileDir, 'main', mainFiles[0]!), 'utf8')
+      expect(markdown).toContain('id: "py123"')
+      expect(markdown).toContain('tags: ["allergy"]')
+      expect(markdown.endsWith('用户对花生过敏，请勿推荐含花生食品')).toBe(true)
+      expect(readdirSync(path.join(fileDir, LEGACY_JSON_BACKUP_DIR))).toEqual(['py123.json'])
+      expect(await engine.get('py123')).toMatchObject({
+        content: '用户对花生过敏，请勿推荐含花生食品',
+        category: 'health',
+        tags: ['allergy'],
+        created_at: '2026-11-26T00:00:00.000Z',
+      })
 
       const writeRes = await engine.write('Prefers dark roast coffee every morning', {
         category: 'preference',
@@ -728,16 +752,17 @@ describe('@coworker/core', () => {
       })
       expect(writeRes.status).toBe('stored')
 
-      // CJK bigram match against Python legacy record
-      const cjkHits = await engine.search({ query: '过敏', top_k: 5, threshold: 0.1 })
-      expect(cjkHits[0]?.id).toBe('py123')
-
-      // Latin stemming match ("peanuts" -> not needed; "coffees" / "prefers" -> "prefer")
-      const latinHits = await engine.search({ query: 'roasting prefer', top_k: 5, threshold: 0.1 })
-      expect(latinHits.some((r) => r.content.includes('dark roast coffee'))).toBe(true)
+      // The file backend has no search engine: query_memory points the model at
+      // the Markdown files instead, and `list` still reads every record.
+      expect(await engine.search({ query: '过敏', top_k: 5, threshold: 0.1 })).toEqual([])
+      expect(await engine.search({ query: 'roasting prefer', top_k: 5, threshold: 0.1 })).toEqual(
+        [],
+      )
+      expect((await engine.list()).map((memory) => memory.id)).toContain(writeRes.ids[0] as string)
 
       expect(await engine.delete('py123')).toBe(true)
       expect(await engine.list('coworker', 10)).toHaveLength(1)
+      expect(readdirSync(path.join(fileDir, 'main'))).toHaveLength(1)
       await engine.close()
 
       // InteractionLogger + InteractionLogStore + RuntimeEventCollector

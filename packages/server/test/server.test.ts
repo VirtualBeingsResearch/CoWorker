@@ -1181,6 +1181,21 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       ),
     ).toBe(true)
 
+    // The file backend has no search engine: the admin search lists records and
+    // matches content, category and tags case-insensitively instead.
+    const memTagSearch = (await (
+      await app.request('/api/admin/memories?q=NEW_TAG', { headers: authHeaders })
+    ).json()) as { memories: Array<{ id: string; content: string; tags: string[] }> }
+    expect(memTagSearch.memories.some((m) => m.id === memId)).toBe(true)
+    const memCategorySearch = (await (
+      await app.request('/api/admin/memories?q=fact', { headers: authHeaders })
+    ).json()) as { memories: Array<{ id: string }> }
+    expect(memCategorySearch.memories.some((m) => m.id === memId)).toBe(true)
+    const memMiss = (await (
+      await app.request('/api/admin/memories?q=absent-text', { headers: authHeaders })
+    ).json()) as { memories: Array<{ id: string }> }
+    expect(memMiss.memories.some((m) => m.id === memId)).toBe(false)
+
     const backupDir = path.join(tmp, 'data', 'backups')
     mkdirSync(backupDir, { recursive: true })
     const backupName = 'emergency_backup_20261126_120000.json'

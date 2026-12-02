@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
+import { MemoryEngine, NoopEmbedder, FileMemoryStore, InMemoryMemoryStore } from '@coworker/memory'
 import {
   AgentRuntime,
   Brain,
@@ -252,6 +252,85 @@ describe('BubbleStore, BubbleMiniLoop, and bubble_* tools', () => {
     expect(
       afterMemories.some((m) => m.category === 'experience' && m.content === 'final ops summary'),
     ).toBe(true)
+  })
+
+  it('mounts tagged file-backed memories into a palace bubble without search', async () => {
+    const tmp = makeTempDir('file-palace')
+    const palacesDir = path.join(tmp, 'palaces')
+    mkdirSync(path.join(palacesDir, 'ops'), { recursive: true })
+    writeFileSync(
+      path.join(palacesDir, 'ops', 'PALACE.md'),
+      `---\nname: ops\ndescription: ops palace\nwhen_to_attach: deployment tasks\nmemory_tags: [ops_tag]\n---\nOps runbook notes.`,
+      'utf8',
+    )
+    const memory = new MemoryEngine({
+      store: new FileMemoryStore(path.join(tmp, 'long_term')),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    cleanups.push(() => memory.close())
+    await memory.write('staging deploy port is 8080', { category: 'fact', tags: ['ops_tag'] })
+    expect(memory.supportsSearch).toBe(false)
+
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', () => ({
+        content: '',
+        toolCalls: [{ id: 'c1', name: 'bubble_done', arguments: { result: 'palace checked' } }],
+        stopReason: 'tool_use',
+        model: 'm1',
+        provider: 'mock',
+        usage: { input_tokens: 10, output_tokens: 5 },
+        reasoningContent: null,
+      })),
+    )
+    const palaces = new MarkdownAssetLoader(palacesDir, 'PALACE.md')
+    const store = new BubbleStore({ maxConcurrent: 5, timeoutResumeSeconds: 300 })
+    const registry = new ToolRegistry()
+    for (const tool of createBubbleTools({
+      store,
+      shortTerm: new ShortTermMemory(undefined, { maxTokens: 32000 }),
+      parentBrain: brain,
+      fullRegistry: registry,
+      systemPromptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'identity')),
+        palaces,
+        locale: 'zh-CN',
+      }),
+      inbox: new InboxWatcher(),
+      logsDir: path.join(tmp, 'logs'),
+      palaces,
+      memory,
+      handoffMatcher: new BubbleHandoffMatcher(),
+    })) {
+      registry.register(tool)
+    }
+
+    const out = await registry.invoke('p1', 'bubble_spawn', {
+      goal: 'check deploy ops',
+      fresh_start: true,
+      palaces: ['ops'],
+      max_cycles: 1,
+      thinking: false,
+    })
+    expect(out.is_error).toBe(false)
+    const bubble = store.listActive()[0] ?? store.listHistory()[0]
+    expect(bubble).toBeDefined()
+    await bubble!.promise
+    expect(bubble!.status).toBe('done')
+
+    // The palace mount lists by tag on the file backend, so the tagged memory
+    // still reaches the bubble even though there is no search engine.
+    expect(
+      bubble!.forked_context.some(
+        (message) =>
+          typeof message.content === 'string' &&
+          message.content.includes('staging deploy port is 8080'),
+      ),
+    ).toBe(true)
+    expect(bubble!.palace_injection?.recalled.map((item) => item.content)).toContain(
+      'staging deploy port is 8080',
+    )
   })
 })
 
@@ -523,6 +602,80 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     )
 
     void BubbleMiniLoop
+  })
+
+  it('gives the garden bubble its palace-tagged file memories without search', async () => {
+    const tmp = makeTempDir('file-garden')
+    const palacesDir = path.join(tmp, 'palaces')
+    const modesDir = path.join(tmp, 'subconscious')
+    mkdirSync(path.join(palacesDir, 'reef'), { recursive: true })
+    mkdirSync(path.join(modesDir, 'garden'), { recursive: true })
+    writeFileSync(
+      path.join(palacesDir, 'reef', 'PALACE.md'),
+      `---\nname: reef\ndescription: reef palace\nwhen_to_attach: reef tasks\nmemory_tags: [reef]\n---\nReef notes.`,
+      'utf8',
+    )
+    writeFileSync(
+      path.join(modesDir, 'garden', 'MODE.md'),
+      `---\nname: garden\ntrigger: garden\ncontext_builder: garden\nevery_seconds: 1\nuse_threshold: 0\nmin_interval_seconds: 0\nmax_cycles: 1\n---\nGarden {bubble_id}`,
+      'utf8',
+    )
+
+    const memory = new MemoryEngine({
+      store: new FileMemoryStore(path.join(tmp, 'long_term')),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    cleanups.push(() => memory.close())
+    await memory.write('reef memory: tide tables updated', { category: 'fact', tags: ['reef'] })
+    expect(memory.supportsSearch).toBe(false)
+
+    const requests: LLMCompleteRequest[] = []
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        requests.push(req)
+        return {
+          content: '',
+          toolCalls: [{ id: 'g1', name: 'bubble_done', arguments: { result: 'gardened' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 5, output_tokens: 3 },
+          reasoningContent: null,
+        }
+      }),
+    )
+    const store = new BubbleStore({ maxConcurrent: 5 })
+    const modeLoader = new SubconsciousModeLoader(modesDir, 'zh-CN')
+    modeLoader.loadAll()
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore: store,
+      brain,
+      toolRegistry: new ToolRegistry(),
+      promptBuilder: new SystemPromptBuilder({
+        identity: new Identity(path.join(tmp, 'identity')),
+      }),
+      inbox: new InboxWatcher(),
+      logsDir: path.join(tmp, 'logs'),
+      memory,
+      palaces: new MarkdownAssetLoader(palacesDir, 'PALACE.md'),
+      modeLoader,
+    })
+
+    await scheduler.notifyCycleComplete(1, [])
+    const bubble = store.listActive()[0] ?? store.listHistory()[0]
+    expect(bubble).toBeDefined()
+    await bubble!.promise
+    expect(bubble!.mode).toBe('garden')
+    expect(requests.length).toBeGreaterThanOrEqual(1)
+    expect(
+      bubble!.forked_context.some(
+        (message) =>
+          typeof message.content === 'string' &&
+          message.content.includes('reef memory: tide tables updated'),
+      ),
+    ).toBe(true)
   })
 
   it('hides intercepted tools for a subconscious mode marked fresh_start', async () => {

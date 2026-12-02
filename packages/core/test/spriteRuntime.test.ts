@@ -165,14 +165,11 @@ describe('sprite runtime host', () => {
       [],
     )
 
-    // Long-term memory: the host's default recall never sees the sprite domain.
-    const hostDefault = await memory.search({ query: 'reef' })
-    expect(hostDefault).toHaveLength(0)
-    const spriteHits = await memory.search({
-      query: 'reef',
-      user_id: spriteMemoryOwner(id),
-    })
-    expect(spriteHits.map((hit) => hit.content)).toContain('sprite private reef notes')
+    // Long-term memory: the host's default view never sees the sprite domain.
+    expect(await memory.list(MAIN_MEMORY_OWNER)).toHaveLength(0)
+    expect((await memory.list(spriteMemoryOwner(id))).map((hit) => hit.content)).toContain(
+      'sprite private reef notes',
+    )
 
     const sharedWrite = await sprite.memory.write('shared reef glossary', { shared: true })
     expect((await memory.get(sharedWrite.ids[0]!))?.user_id).toBe(SHARED_MEMORY_OWNER)
@@ -255,9 +252,9 @@ describe('sprite runtime host', () => {
       readJson<{ tasks: unknown[] }>(path.join(dataDir, 'sprites', id, 'tasks.json')).tasks,
     ).toHaveLength(1)
     expect(readJson<unknown[]>(path.join(dataDir, 'sprites', id, 'alarms.json'))).toHaveLength(1)
-    expect(
-      (await memory.search({ query: 'coordinates', user_id: owner })).map((hit) => hit.content),
-    ).toContain('reef coordinates 12.3N 45.6E')
+    expect((await memory.list(owner)).map((hit) => hit.content)).toContain(
+      'reef coordinates 12.3N 45.6E',
+    )
 
     const restored = manager.unarchive(id)
     expect(restored.manifest.status).toBe('active')
@@ -272,9 +269,9 @@ describe('sprite runtime host', () => {
     expect(restored.runtime.alarms!.list().map((alarm) => alarm.message)).toEqual([
       'follow up on reef',
     ])
-    expect(
-      (await restored.memory.search({ query: 'coordinates' })).map((hit) => hit.content),
-    ).toContain('reef coordinates 12.3N 45.6E')
+    expect((await restored.memory.list()).map((hit) => hit.content)).toContain(
+      'reef coordinates 12.3N 45.6E',
+    )
 
     // A process restart restores a non-archived sprite from disk with no model call.
     restored.runtime.shortTerm.append({
@@ -394,30 +391,34 @@ describe('sprite runtime host', () => {
 
     const tools = createMemoryTools(memory, { snapshotDir: path.join(dataDir, 'snapshots') })
     const query = tools.find((tool) => tool.definition.name === 'query_memory')!
+    // The file backend has no search engine: the tool names the readable
+    // directories and leaves reading them to the model.
+    const memoryRoot = path.resolve(dataDir, 'memory')
     const defaultResult = await query.execute({ query: 'archive' }, {})
     const defaultText = typeof defaultResult === 'string' ? defaultResult : defaultResult.content
-    expect(defaultText).toContain('main archive note')
-    expect(defaultText).not.toContain('sprite archive secret')
+    expect(defaultText).toContain(path.join(memoryRoot, 'main'))
+    expect(defaultText).toContain(path.join(memoryRoot, 'shared'))
+    expect(defaultText).not.toContain('sprite private')
+    expect(defaultText).not.toContain(path.join(memoryRoot, `sprite_${sprite.manifest.id}`))
 
     const ownerResult = await query.execute({ query: 'archive', owner }, {})
     const ownerText = typeof ownerResult === 'string' ? ownerResult : ownerResult.content
-    expect(ownerText).toContain('sprite archive secret')
+    expect(ownerText).toContain(path.join(memoryRoot, `sprite_${sprite.manifest.id}`))
+    expect(ownerText).not.toContain(path.join(memoryRoot, 'main'))
 
     const sharedResult = await query.execute({ query: 'archive', scope: 'shared' }, {})
     const sharedText = typeof sharedResult === 'string' ? sharedResult : sharedResult.content
-    expect(sharedText).toContain('shared archive glossary')
-    expect(sharedText).not.toContain('main archive note')
+    expect(sharedText).toContain(path.join(memoryRoot, 'shared'))
+    expect(sharedText).not.toContain(path.join(memoryRoot, 'main'))
 
     const manage = tools.find((tool) => tool.definition.name === 'manage_memory')!
     await manage.execute(
       { action: 'write', content: 'shared tool write fact', scope: 'shared' },
       {},
     )
-    expect(
-      (await memory.search({ query: 'tool write', user_id: SHARED_MEMORY_OWNER })).map(
-        (hit) => hit.content,
-      ),
-    ).toContain('shared tool write fact')
+    expect((await memory.list(SHARED_MEMORY_OWNER)).map((hit) => hit.content)).toContain(
+      'shared tool write fact',
+    )
 
     // A sprite's own memory tool can also publish into the shared namespace.
     const spriteTools = createMemoryTools(sprite.memory, {
@@ -428,14 +429,20 @@ describe('sprite runtime host', () => {
       { action: 'write', content: 'sprite shared through scoped tool', scope: 'shared' },
       {},
     )
-    expect(
-      (await memory.search({ query: 'scoped tool', user_id: SHARED_MEMORY_OWNER })).map(
-        (hit) => hit.content,
-      ),
-    ).toContain('sprite shared through scoped tool')
-    expect(
-      (await memory.search({ query: 'scoped tool', user_id: owner })).map((hit) => hit.content),
-    ).not.toContain('sprite shared through scoped tool')
+    expect((await memory.list(SHARED_MEMORY_OWNER)).map((hit) => hit.content)).toContain(
+      'sprite shared through scoped tool',
+    )
+    expect((await memory.list(owner)).map((hit) => hit.content)).not.toContain(
+      'sprite shared through scoped tool',
+    )
+
+    // A sprite's query_memory guidance never names the main line's directory.
+    const spriteQuery = spriteTools.find((tool) => tool.definition.name === 'query_memory')!
+    const spriteResult = await spriteQuery.execute({ query: 'archive' }, {})
+    const spriteText = typeof spriteResult === 'string' ? spriteResult : spriteResult.content
+    expect(spriteText).toContain(path.join(memoryRoot, `sprite_${sprite.manifest.id}`))
+    expect(spriteText).toContain(path.join(memoryRoot, 'shared'))
+    expect(spriteText).not.toContain(path.join(memoryRoot, 'main'))
 
     const missingSpriteScope = await query.execute({ query: 'archive', scope: 'sprite' }, {})
     expect(

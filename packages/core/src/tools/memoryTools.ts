@@ -359,6 +359,19 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
     }
   }
 
+  /**
+   * How a model reads long-term memory on a backend without a search engine:
+   * the directories this scope may read and the Markdown file layout to expect.
+   */
+  const fileBackendGuidance = (owner?: string): string => {
+    const dirs = memory.readableStorageDirs?.(owner) ?? []
+    const listing =
+      dirs.length > 0
+        ? dirs.map((dir) => `- ${dir}`).join('\n')
+        : tr('memory.query.file_backend_no_dirs')
+    return tr('memory.query.file_backend_guidance', { directories: listing })
+  }
+
   /** Returns a long result as a snapshot pointer plus a short preview. */
   const foldLargeResult = (content: string): string => {
     if (content.length <= PAGE_CHAR_LIMIT) return content
@@ -378,23 +391,29 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
     signal?: AbortSignal,
   ): Promise<string> => {
     const warnings: string[] = []
+    const searchable = memory.supportsSearch
+    // A backend without search keeps its memories in files the model reads
+    // itself; the tool returns the readable directories and the file layout.
+    const guidance = searchable ? '' : fileBackendGuidance(fields.owner)
     let longTerm: MemoryRecord[] = []
-    try {
-      longTerm = await memory.search(
-        {
-          query,
-          top_k: fields.limit,
-          ...(fields.category ? { category: fields.category } : {}),
-          ...(fields.tags && fields.tags.length > 0 ? { tags: fields.tags } : {}),
-          ...(fields.bounds
-            ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
-            : {}),
-          ...(fields.owner ? { user_id: fields.owner } : {}),
-        },
-        signal,
-      )
-    } catch (err) {
-      warnings.push(tr('memory.query.query_failed', { source: 'long', error: errorText(err) }))
+    if (searchable) {
+      try {
+        longTerm = await memory.search(
+          {
+            query,
+            top_k: fields.limit,
+            ...(fields.category ? { category: fields.category } : {}),
+            ...(fields.tags && fields.tags.length > 0 ? { tags: fields.tags } : {}),
+            ...(fields.bounds
+              ? { start: fields.bounds.t0.toISOString(), end: fields.bounds.t1.toISOString() }
+              : {}),
+            ...(fields.owner ? { user_id: fields.owner } : {}),
+          },
+          signal,
+        )
+      } catch (err) {
+        warnings.push(tr('memory.query.query_failed', { source: 'long', error: errorText(err) }))
+      }
     }
 
     let focus = ''
@@ -406,11 +425,19 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
       }
     }
 
-    if (longTerm.length === 0 && !focus) {
+    if (searchable && longTerm.length === 0 && !focus) {
       const content = tr('memory.query.combined_none')
       return warnings.length > 0
         ? capInline(`${content}\n${warnings.map(hintLine).join('\n')}`, null)
         : content
+    }
+
+    // On a file backend without a matching window summary, the guidance is the
+    // whole answer: the model turns to the files from here.
+    if (!searchable && !focus) {
+      return warnings.length > 0
+        ? capInline(`${guidance}\n${warnings.map(hintLine).join('\n')}`, null)
+        : guidance
     }
 
     longTerm = longTerm.slice(0, fields.limit)
@@ -438,6 +465,10 @@ export function createMemoryTools(memory: MemoryAccess, options: MemoryToolsOpti
           `${tr('memory.query.long_snapshot_title', { id: `L${index + 1}` })}\nid=${record.id} [${record.category}]${tagStr}\n${record.content}`,
         ])
       })
+    }
+    if (guidance) {
+      compactLines.push(guidance)
+      sections.push(['long-term', guidance])
     }
     if (warnings.length > 0) {
       compactLines.push(...warnings.map(hintLine))

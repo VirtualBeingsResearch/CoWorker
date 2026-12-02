@@ -849,7 +849,9 @@ export function createBubbleTools(options: BubbleToolsOptions): Tool[] {
     let recalled: MemoryRecord[] = []
     if (allTags.length > 0 && memory) {
       try {
-        recalled = await memory.search({ query: goal, tags: allTags, top_k: 8 })
+        recalled = memory.supportsSearch
+          ? await memory.search({ query: goal, tags: allTags, top_k: 8 })
+          : await memory.list(undefined, 8, { tags: allTags })
       } catch {
         recalled = []
       }

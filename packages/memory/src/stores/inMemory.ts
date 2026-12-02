@@ -1,5 +1,6 @@
 import type { MemoryRecord } from '@coworker/contracts'
-import type { MemorySearchOptions, MemoryStore } from '../interfaces.js'
+import { matchesMemoryListFilter } from '../filter.js'
+import type { MemoryListFilter, MemorySearchOptions, MemoryStore } from '../interfaces.js'
 import { rankLexically } from '../lexical.js'
 import { canonicalUserId, isSameMemoryUser } from '../users.js'
 
@@ -73,6 +74,7 @@ function matchesTimeRange(record: MemoryRecord, start?: string, end?: string): b
 export class InMemoryMemoryStore implements MemoryStore {
   readonly name = 'memory'
   readonly usesVectors = true
+  readonly supportsSearch = true
   private readonly records = new Map<string, StoredMemory>()
 
   async init(): Promise<void> {
@@ -146,10 +148,12 @@ export class InMemoryMemoryStore implements MemoryStore {
     return stored ? cloneRecord(stored.record) : null
   }
 
-  async list(userId: string, limit = 100): Promise<MemoryRecord[]> {
+  async list(userId: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
     const matches: MemoryRecord[] = []
     for (const { record } of this.records.values()) {
-      if (isSameMemoryUser(record.user_id, userId)) matches.push(cloneRecord(record))
+      if (!isSameMemoryUser(record.user_id, userId)) continue
+      if (!matchesMemoryListFilter(record, filter)) continue
+      matches.push(cloneRecord(record))
     }
     matches.sort((left, right) => right.updated_at.localeCompare(left.updated_at))
     return matches.slice(0, limit)

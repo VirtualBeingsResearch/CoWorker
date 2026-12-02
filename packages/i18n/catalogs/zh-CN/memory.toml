@@ -64,6 +64,11 @@ time_parse_failed = "时间解析失败：{{error}}"
 none = "没有找到相关记忆。"
 query_failed = "{{source}} 查询失败：{{error}}"
 combined_none = "没有找到相关时间窗记录或长期记忆。"
+file_backend_guidance = '''[长期记忆 · 文件后端] 当前后端没有搜索接口（supportsSearch=false），长期记忆以 Obsidian 风格的 Markdown 文件保存。
+请直接检查以下可读目录：
+{{directories}}
+先用 grep_files 或 find_files 定位候选文件，再用 read_file 读取。每个 .md 文件以 --- 包围的 YAML frontmatter 开头，字段包括 id、user_id、category、tags、hash、created_at、updated_at 和 metadata，随后是一个空行和未转义的 Markdown 正文。'''
+file_backend_no_dirs = "当前命名空间没有可读的长期记忆目录。"
 hint = "[提示] {{message}}"
 focus_title = "[时间窗聚焦回忆]"
 range = "{{start}} 至 {{end}}"

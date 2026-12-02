@@ -1,13 +1,14 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
 import type {
   MemoryAccess,
+  MemoryListFilter,
   MemoryUpdateOptions,
   MemoryWriteOptions,
   MemoryWriteResult,
 } from './interfaces.js'
 import type { MemoryEngine } from './engine.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
-import { isSameMemoryUser } from './users.js'
+import { canonicalUserId, isSameMemoryUser } from './users.js'
 
 export interface ScopedMemoryViewOptions {
   /** Namespace explicit writes land in, normally `sprite:<id>` or the main owner. */
@@ -88,6 +89,10 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
 
   get embedderName(): string {
     return this.engine.embedderName
+  }
+
+  get supportsSearch(): boolean {
+    return this.engine.supportsSearch
   }
 
   private ownersForSearch(): string[] {
@@ -173,19 +178,51 @@ export class ScopedMemoryView implements ScopedMemoryEngine {
     return this.engine.associateTags(id, tags, signal)
   }
 
-  async list(userId?: string, limit = 100): Promise<MemoryRecord[]> {
+  async list(userId?: string, limit = 100, filter?: MemoryListFilter): Promise<MemoryRecord[]> {
     if (userId !== undefined) {
-      return this.isReadable(userId) ? this.engine.list(userId, limit) : []
+      return this.isReadable(userId) ? this.listOwner(userId, limit, filter) : []
     }
     const merged = new Map<string, MemoryRecord>()
     for (const owner of this.ownersForSearch()) {
-      for (const record of await this.engine.list(owner, limit)) {
+      for (const record of await this.listOwner(owner, limit, filter)) {
         merged.set(record.id, record)
       }
     }
     return [...merged.values()]
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, limit)
+  }
+
+  /**
+   * Lists one readable namespace. A shared listing keeps the claimed palace
+   * tags, so a sprite never pulls shared knowledge outside its domains.
+   */
+  private async listOwner(
+    owner: string,
+    limit: number,
+    filter?: MemoryListFilter,
+  ): Promise<MemoryRecord[]> {
+    if (owner === SHARED_MEMORY_OWNER && this.sharedTags.length > 0) {
+      return this.engine.list(owner, limit, {
+        ...(filter ?? {}),
+        tags: mergeTags(filter?.tags, this.sharedTags),
+      })
+    }
+    return this.engine.list(owner, limit, filter)
+  }
+
+  /**
+   * Directories of the namespaces this view may read. A sprite view therefore
+   * reports its own directory and `shared`, never the main line's or another
+   * sprite's directory.
+   */
+  readableStorageDirs(requestedOwner?: string): string[] {
+    const named = typeof requestedOwner === 'string' ? requestedOwner.trim() : ''
+    if (named) {
+      const owner = canonicalUserId(named)
+      return this.isReadable(owner) ? this.engine.storageDirsForOwners([owner]) : []
+    }
+    return this.engine.storageDirsForOwners(this.readableOwners)
   }
 
   async delete(id: string): Promise<boolean> {

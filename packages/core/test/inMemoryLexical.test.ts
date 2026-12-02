@@ -103,7 +103,7 @@ describe('In-memory store lexical search', () => {
     expect(hits[0]!.content).toContain('TypeScript')
   })
 
-  it('scores queries exactly like the file store, which shares the tokenizer', async () => {
+  it('ranks searchable stores lexically while the file store exposes no search', async () => {
     const entries = [
       { id: 'coffee', content: 'Prefers dark roast coffee every morning', tags: ['drink'] },
       { id: 'tea', content: '用户每天早上都喝一杯手冲咖啡', tags: ['drink'] },
@@ -111,6 +111,30 @@ describe('In-memory store lexical search', () => {
       { id: 'cat', content: '用户养了一只猫，名字叫团子', tags: [] },
     ]
     const memoryStore = await storeWith(entries)
+    const expected: Array<[query: string, topId: string | null]> = [
+      ['手冲咖啡', 'tea'],
+      ['北京出差了吗', 'trip'],
+      ['roasting prefer', 'coffee'],
+      ['TypeScript 编译器', null],
+    ]
+    for (const [query, topId] of expected) {
+      const hits = await memoryStore.search({
+        query,
+        user_id: 'coworker',
+        top_k: 10,
+        threshold: 0,
+      })
+      // Threshold 0 keeps every candidate; only documents with a shared term
+      // are real matches, as `MemoryEngine.search` reports for lexical stores.
+      const matched = hits.filter((memory) => (memory.score ?? 0) > 0)
+      if (topId === null) {
+        expect(matched, query).toEqual([])
+      } else {
+        expect(matched[0]?.id, query).toBe(topId)
+      }
+    }
+
+    // The file backend keeps the same records but has no lexical search engine.
     const file = new FileMemoryStore(makeTempDir('file-store'))
     await file.init()
     cleanups.push(() => file.close())
@@ -129,29 +153,14 @@ describe('In-memory store lexical search', () => {
       }
       await file.upsert(record, null)
     }
-
-    for (const query of [
-      '手冲咖啡',
-      '北京出差了吗',
-      'roasting prefer',
-      'TypeScript 编译器',
-      '咖啡 tea',
-    ]) {
-      const fromMemory = await memoryStore.search({
-        query,
-        user_id: 'coworker',
-        top_k: 10,
-        threshold: 0,
-      })
-      const fromFile = await file.search({ query, user_id: 'coworker', top_k: 10, threshold: 0 })
-      // The file store only looks at documents sharing a term with the query;
-      // drop the documents the in-memory store scores at zero so the two can be compared.
-      const matched = fromMemory.filter((memory) => (memory.score ?? 0) > 0)
-      expect(matched.map((m) => m.id)).toEqual(fromFile.map((m) => m.id))
-      matched.forEach((memory, index) => {
-        expect(memory.score).toBeCloseTo(fromFile[index]!.score!, 4)
-      })
-    }
+    expect(file.supportsSearch).toBe(false)
+    expect(await file.search({ query: '手冲咖啡', user_id: 'coworker', top_k: 10 })).toEqual([])
+    expect((await file.list('coworker')).map((memory) => memory.id).sort()).toEqual([
+      'cat',
+      'coffee',
+      'tea',
+      'trip',
+    ])
 
     // Latin word forms meet through their stems ("roasting" / "roast").
     const engine = await lexicalEngine()

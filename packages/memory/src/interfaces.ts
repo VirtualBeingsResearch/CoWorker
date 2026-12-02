@@ -64,16 +64,36 @@ export interface MemoryIndexRepairOptions {
   signal?: AbortSignal
 }
 
+/**
+ * Narrows `list` without a lexical query. `tags` matches any of the given tags;
+ * `category` requires an exact category. Records are ordered by update time,
+ * newest first.
+ */
+export interface MemoryListFilter {
+  tags?: string[]
+  category?: string
+}
+
 export interface MemoryStore {
   readonly name: string
   /** False when the store ranks lexically and never consumes vectors. */
   readonly usesVectors: boolean
+  /**
+   * False when the backend has no search engine of its own. Callers then list
+   * or inspect the records instead of asking for a ranked match.
+   */
+  readonly supportsSearch: boolean
   init(): Promise<void>
   upsert(record: MemoryRecord, vector?: number[] | null): Promise<void>
   findByHash(userId: string, hash: string): Promise<MemoryRecord | null>
   search(options: MemorySearchOptions): Promise<MemoryRecord[]>
   get(id: string): Promise<MemoryRecord | null>
-  list(userId: string, limit?: number): Promise<MemoryRecord[]>
+  list(userId: string, limit?: number, filter?: MemoryListFilter): Promise<MemoryRecord[]>
+  /**
+   * Directories this store keeps the given namespaces in, for a model that
+   * inspects a non-searchable backend itself. Absent for stores without files.
+   */
+  readableStorageDirs?(owners: string[]): string[]
   delete(id: string): Promise<boolean>
   /**
    * Writes again the records the vector index lost, so filtered searches stop
@@ -142,6 +162,8 @@ export interface MemoryUpdateOptions {
 export interface MemoryAccess {
   readonly storeName: string
   readonly embedderName: string
+  /** False when long-term memory must be inspected directly instead of searched. */
+  readonly supportsSearch: boolean
   write(content: string, options?: MemoryWriteOptions): Promise<MemoryWriteResult>
   search(
     input: Partial<MemoryQuery> & { query: string },
@@ -150,6 +172,12 @@ export interface MemoryAccess {
   get(id: string): Promise<MemoryRecord | null>
   update(id: string, content: string, options?: MemoryUpdateOptions): Promise<MemoryRecord | null>
   associateTags(id: string, tags: string[], signal?: AbortSignal): Promise<string[] | null>
-  list(userId?: string, limit?: number): Promise<MemoryRecord[]>
+  list(userId?: string, limit?: number, filter?: MemoryListFilter): Promise<MemoryRecord[]>
+  /**
+   * The directories long-term memories readable in this access scope live in.
+   * Empty for stores that keep no files. Passing an owner narrows the answer to
+   * that namespace when this scope may read it.
+   */
+  readableStorageDirs(requestedOwner?: string): string[]
   delete(id: string): Promise<boolean>
 }

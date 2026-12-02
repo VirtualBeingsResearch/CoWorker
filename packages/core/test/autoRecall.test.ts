@@ -48,7 +48,7 @@ const recalled = (runtime: AgentRuntime) =>
   runtime.shortTerm.all().filter((m) => m.source === 'auto_recall')
 
 describe('automatic recall threshold', () => {
-  it('recalls lexically ranked memories from the file backend without a relevance cut-off', async () => {
+  it('skips automatic recall on the file backend, which has no search engine', async () => {
     const tmp = makeTempDir('file')
     const fileDir = path.join(tmp, 'long_term')
     mkdirSync(fileDir, { recursive: true })
@@ -61,21 +61,19 @@ describe('automatic recall threshold', () => {
     await memory.write('User lives in Guangzhou', { category: 'fact' })
 
     const query = 'Where do I live? Guangzhou?'
-    // A partial lexical match scores far below the default 0.5 similarity
-    // threshold, yet it is exactly the memory the question is about.
-    const hit = await memory.search({ query, top_k: 5, threshold: 0 })
-    expect(hit[0]?.score ?? 0).toBeGreaterThan(0)
-    expect(hit[0]?.score ?? 1).toBeLessThan(0.5)
-    expect(await memory.search({ query, top_k: 5, threshold: 0.5 })).toEqual([])
+    expect(memory.supportsSearch).toBe(false)
+    expect(await memory.search({ query, top_k: 5, threshold: 0 })).toEqual([])
 
     const runtime = runtimeWith(memory)
     runtime.enqueue({ sender_id: 'alice', content: query, conversation_id: 'c1', source: 'rest' })
     await runtime.stepOnce()
 
-    const messages = recalled(runtime)
-    expect(messages).toHaveLength(1)
-    expect(String(messages[0]!.content)).toContain('Guangzhou')
-    expect(messages[0]!.recalled_memory_ids).toEqual([hit[0]!.id])
+    // `autoRecall` returns before searching, so no memory is injected.
+    expect(recalled(runtime)).toEqual([])
+    // The record is still stored and readable through the file store.
+    expect((await memory.list()).map((record) => record.content)).toContain(
+      'User lives in Guangzhou',
+    )
   })
 
   it('keeps the configured threshold for stores ranked by vector similarity', async () => {
@@ -98,6 +96,7 @@ describe('automatic recall threshold', () => {
       return {
         storeName: store,
         embedderName: embedder,
+        supportsSearch: true,
         search: async (input: { query: string; threshold?: number }) => {
           seen.push({ store, embedder, threshold: input.threshold })
           return records
@@ -131,6 +130,7 @@ describe('automatic recall threshold', () => {
     const broken = {
       storeName: 'chroma',
       embedderName: 'local',
+      supportsSearch: true,
       search: async () => {
         throw new Error('vector store offline')
       },

@@ -12,6 +12,7 @@ import {
   InMemoryMemoryStore,
   isSpriteMemoryOwner,
   spriteMemoryOwner,
+  type MemoryAccess,
   type MemoryStore,
 } from '../src/index.js'
 
@@ -39,6 +40,24 @@ function createEngine(backend: 'file' | 'memory'): MemoryEngine {
   return engine
 }
 
+/**
+ * Recalls like `query_memory` does on each backend: a search when the store has
+ * one, otherwise the records it lists. The file backend deliberately has no
+ * search engine.
+ */
+async function recall(
+  access: MemoryAccess,
+  query: string,
+  filter: { tags?: string[] } = {},
+): Promise<Array<{ id: string }>> {
+  if (access.supportsSearch) {
+    return access.search({ query, top_k: 10, ...(filter.tags ? { tags: filter.tags } : {}) })
+  }
+  const records = await access.list(undefined, 100, filter)
+  const needle = query.toLowerCase()
+  return records.filter((record) => record.content.toLowerCase().includes(needle))
+}
+
 describe('memory namespaces', () => {
   it('keeps the main owner compatible and builds safe sprite namespaces', () => {
     expect(MAIN_MEMORY_OWNER).toBe(AGENT_USER_ID)
@@ -64,16 +83,16 @@ describe('memory namespaces', () => {
           await engine.write('shared team vocabulary', { userId: SHARED_MEMORY_OWNER })
         ).ids[0]!
 
-        const mainHits = await engine.search({ query: 'secret', user_id: MAIN_MEMORY_OWNER })
+        const mainHits = await recall(engine, 'secret')
         expect(mainHits.map((hit) => hit.id)).toContain(mainId)
         expect(mainHits.map((hit) => hit.id)).not.toContain(ownId)
 
         const view = engine.createScopedView({ owner: spriteOwner })
-        const viewHits = await view.search({ query: 'sprite', top_k: 10 })
+        const viewHits = await recall(view, 'sprite')
         expect(viewHits.map((hit) => hit.id)).toContain(ownId)
         expect(viewHits.map((hit) => hit.id)).not.toContain(mainId)
 
-        const sharedHits = await view.search({ query: 'vocabulary', top_k: 10 })
+        const sharedHits = await recall(view, 'vocabulary')
         expect(sharedHits.map((hit) => hit.id)).toEqual([sharedId])
 
         // A default write lands in the sprite namespace, not the main one.
@@ -110,11 +129,11 @@ describe('memory namespaces', () => {
           owner: spriteOwner,
           sharedTags: ['palace-a'],
         })
-        const hits = await view.search({ query: 'recipe', top_k: 10 })
+        const hits = await recall(view, 'recipe')
         expect(hits.map((hit) => hit.id)).not.toContain(palaceB)
         // Palace tags narrow the shared namespace only.
         expect(hits.map((hit) => hit.id)).toContain(palaceA)
-        const ownHits = await view.search({ query: 'untagged', top_k: 10 })
+        const ownHits = await recall(view, 'untagged')
         expect(ownHits.map((hit) => hit.id)).toContain(ownId)
       })
 
@@ -173,6 +192,7 @@ describe('searchAcrossOwners', () => {
 class OverlappingStore implements MemoryStore {
   readonly name = 'overlap'
   readonly usesVectors = false
+  readonly supportsSearch = true
 
   async init(): Promise<void> {}
 

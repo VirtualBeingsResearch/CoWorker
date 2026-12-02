@@ -637,11 +637,13 @@ export class SubconsciousScheduler {
     if (palace.memoryTags.length > 0) {
       let mems: MemoryRecord[]
       try {
-        mems = await this.memory.search({
-          query: palace.whenToAttach || palace.name,
-          tags: palace.memoryTags,
-          top_k: 30,
-        })
+        mems = this.memory.supportsSearch
+          ? await this.memory.search({
+              query: palace.whenToAttach || palace.name,
+              tags: palace.memoryTags,
+              top_k: 30,
+            })
+          : await this.memory.list(undefined, 30, { tags: palace.memoryTags })
       } catch {
         mems = []
       }

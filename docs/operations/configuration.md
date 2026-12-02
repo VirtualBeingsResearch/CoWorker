@@ -107,7 +107,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MEMORY__DB_PATH` | `data/memory` | Coworker 记忆数据目录（短期快照、状态文件，以及默认 mem0 后端数据） |
-| `MEMORY__BACKEND` | 容器默认 `mem0`，本机默认 `file` | 长期记忆后端：`file`（本机默认，JSON/词项倒排索引）或 `mem0`（语义记忆，搭配内置/外部 Chroma 向量库）。容器镜像构建（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 `mem0`；本机运行若想使用离线 Chroma 向量记忆，需自行安装 Chroma（如 `uv sync --extra chroma` 或配置 `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL`） |
+| `MEMORY__BACKEND` | 容器默认 `mem0`，本机默认 `file` | 长期记忆后端：`file`（本机默认，Obsidian 风格 Markdown，按 owner 命名空间分目录，不建立搜索索引）或 `mem0`（语义记忆，搭配内置/外部 Chroma 向量库）。容器镜像构建（`WITH_MEM0=true`）通过 `MEMORY_DEFAULT_BACKEND=mem0` 与内置 Chroma 默认启用 `mem0`；本机运行若想使用离线 Chroma 向量记忆，需自行安装 Chroma（如 `uv sync --extra chroma` 或配置 `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL`） |
 | `MEMORY_DEFAULT_BACKEND` | 未设置时本机回退 `file`，容器镜像设为 `mem0` | 未显式设置 `MEMORY__BACKEND` 时采用的默认记忆后端（`mem0` 或 `file`）。如 `runtime`/`offline` 镜像设为 `mem0`，`lite-offline` 设为 `file`；显式配置的 `MEMORY__BACKEND`（或已配置 `COWORKER_CHROMA_URL`）永远优先 |
 | `COWORKER_CHROMA_URL` / `MEMORY__CHROMA_URL` | 空（自动托管本地 Chroma 子进程） | 可选外部 Chroma HTTP 服务地址（例如 `http://127.0.0.1:8001`），服务端需为 Chroma 1.5 及以上；未设置且 `MEMORY__BACKEND=mem0` 时由本地或容器内置 Chroma 进程托管；设置 `COWORKER_CHROMA_BIN` 可指定本地 `chroma` 可执行文件路径 |
 | `MEMORY__CHROMA_AUTOFIX` | `true` | 每次启动后在后台检查 Chroma 向量索引是否缺少记忆（表现为日志出现 `Error finding id`、向量检索退回词法匹配），发现后按原内容补写；不阻塞启动，设为 `false` 关闭 |

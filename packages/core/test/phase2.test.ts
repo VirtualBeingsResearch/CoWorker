@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -226,9 +226,15 @@ describe('Phase 2: ContextBudgetMonitor, Vision Tools, and MemoryEngine.update',
     const id2 = w2.ids[0]!
     const u2 = await fileEngine.update(id2, 'updated file fact', { tags: ['t2'] })
     expect(u2?.content).toBe('updated file fact')
-    expect(existsSync(path.join(tmp, 'long_term', `${id2}.json`))).toBe(true)
-    const searchHits = await fileEngine.search({ query: 'updated file', top_k: 5, threshold: 0.05 })
-    expect(searchHits.some((m) => m.id === id2 && m.tags.includes('t2'))).toBe(true)
+    // The file backend writes Obsidian Markdown, one owner directory per namespace.
+    const markdownFiles = readdirSync(path.join(tmp, 'long_term', 'main'))
+    expect(markdownFiles).toHaveLength(1)
+    expect(markdownFiles[0]).toMatch(/\.md$/)
+    const markdown = readFileSync(path.join(tmp, 'long_term', 'main', markdownFiles[0]!), 'utf8')
+    expect(markdown).toContain('updated file fact')
+    expect(markdown).toContain('tags: ["t2"]')
+    const listed = await fileEngine.list('agent', 10)
+    expect(listed.some((m) => m.id === id2 && m.tags.includes('t2'))).toBe(true)
   })
 
   it('dynamically gates view_image/browser_view vs visual_analyze by currentModelHasVision and enforces queryWithVision capability checks', async () => {

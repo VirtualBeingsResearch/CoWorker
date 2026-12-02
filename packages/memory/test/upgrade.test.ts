@@ -78,8 +78,14 @@ describe('memory owner aliases', () => {
         expect(ids).toEqual(['py-1', 'ts-1'])
         expect(await store.findByHash(owner, 'hash-py-1')).toMatchObject({ id: 'py-1' })
         expect(await store.findByHash(owner, 'hash-ts-1')).toMatchObject({ id: 'ts-1' })
-        const hits = await store.search({ query: 'written', user_id: owner, top_k: 10 })
-        expect(hits.map((h) => h.id).sort()).toEqual(['py-1', 'ts-1'])
+        if (store.supportsSearch) {
+          const hits = await store.search({ query: 'written', user_id: owner, top_k: 10 })
+          expect(hits.map((h) => h.id).sort()).toEqual(['py-1', 'ts-1'])
+        } else {
+          // The file backend has no lexical index; its records are inspected as files.
+          expect(store.supportsSearch).toBe(false)
+          expect(await store.search({ query: 'written', user_id: owner, top_k: 10 })).toEqual([])
+        }
       }
       expect(await store.list('visitor')).toHaveLength(1)
       await store.close()
@@ -419,7 +425,7 @@ describe('LocalSentenceTransformerEmbedder', () => {
     expect(embedder.lastUnavailableReason).toBe('中'.repeat(100_000))
   })
 
-  it('keeps lexical ranking for stores that never use vectors', async () => {
+  it('never starts an embedder for stores that never use vectors', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-lexical-'))
     dirs.push(dir)
     let started = 0
@@ -432,8 +438,13 @@ describe('LocalSentenceTransformerEmbedder', () => {
     const store = new FileMemoryStore(dir)
     const engine = new MemoryEngine({ store, embedder })
     await engine.init()
+    expect(engine.supportsSearch).toBe(false)
     await engine.write('File stores ignore vectors')
-    expect((await engine.search({ query: 'vectors', threshold: 0.1 })).length).toBe(1)
+    // The file backend exposes no search and never needs vectors to be written.
+    expect(await engine.search({ query: 'vectors', threshold: 0.1 })).toEqual([])
+    expect((await engine.list()).map((memory) => memory.content)).toContain(
+      'File stores ignore vectors',
+    )
     expect(started).toBe(0)
   })
 

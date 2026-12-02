@@ -2444,13 +2444,25 @@ export function createAdminRouter(options: {
     const rawLimit = Number(c.req.query('limit') ?? (q ? '20' : '100'))
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20
     const items = q
-      ? await runtime.memory.search({
-          query: q,
-          category,
-          top_k: limit,
-          threshold: 0.05,
-          ...(subject.kind === 'sprite' ? { user_id: subject.memoryOwner } : {}),
-        })
+      ? runtime.memory.supportsSearch
+        ? await runtime.memory.search({
+            query: q,
+            category,
+            top_k: limit,
+            threshold: 0.05,
+            ...(subject.kind === 'sprite' ? { user_id: subject.memoryOwner } : {}),
+          })
+        : (await runtime.memory.list(subject.memoryOwner, Math.max(limit * 5, 500)))
+            .filter((memory) => {
+              if (category && memory.category !== category) return false
+              const needle = q.toLowerCase()
+              return (
+                memory.content.toLowerCase().includes(needle) ||
+                memory.category.toLowerCase().includes(needle) ||
+                memory.tags.some((tag) => tag.toLowerCase().includes(needle))
+              )
+            })
+            .slice(0, limit)
       : await runtime.memory.list(subject.memoryOwner, limit)
     return c.json({ memories: items, items, total: items.length })
   })
