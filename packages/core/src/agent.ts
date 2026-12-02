@@ -311,6 +311,7 @@ export class AgentRuntime {
   private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
     null
   private readonly pendingReplyParticipants = new Map<string, PendingReplyParticipant>()
+  private readonly closeHooks: Array<() => void> = []
   private _isThinking = false
   private _activeToolCallId: string | null = null
   private onActivityInterruptedCallback:
@@ -2125,6 +2126,15 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * Registers a synchronous cleanup that belongs to this runtime's lifetime
+   * (for example the SQLite mailbox and attention scheduler composed by the
+   * server). Hooks run once when `close` is called, after short-term memory.
+   */
+  addCloseHook(hook: () => void): void {
+    this.closeHooks.push(hook)
+  }
+
   close(): void {
     this.unsubscribeBrainUsage?.()
     this.unsubscribeBrainUsage = null
@@ -2141,6 +2151,14 @@ export class AgentRuntime {
     this.bubbles?.cancelAll()
     this.syncModelState()
     this.shortTerm.close()
+    const hooks = this.closeHooks.splice(0)
+    for (const hook of hooks) {
+      try {
+        hook()
+      } catch (err) {
+        log.warn('Runtime close hook failed:', err)
+      }
+    }
   }
 }
 

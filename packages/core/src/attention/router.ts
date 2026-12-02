@@ -1,0 +1,509 @@
+import { tr } from '@coworker/i18n'
+import type { InboxWatcher } from '../inboxWatcher.js'
+import type { ShortTermMemory } from '../shortTerm.js'
+import type { TaskStore } from '../taskStore.js'
+import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
+import {
+  ATTENTION_UNREAD_PIN_ID,
+  type MailboxMessage,
+  type MailboxMessageInput,
+  type MailboxStore,
+  type ReadUnreadResult,
+} from './mailbox.js'
+import {
+  routeForMode,
+  type AttentionAttribution,
+  type AttentionDecision,
+  type AttentionInput,
+  type AttentionMode,
+  type AttentionRoute,
+  type AttentionScorer,
+} from './types.js'
+
+export interface AttentionOwnerTarget {
+  ownerId: string
+  shortTerm: ShortTermMemory
+  inbox: InboxWatcher
+  scorer: AttentionScorer
+  tasks?: TaskStore | null
+  getIsSleeping?: () => boolean
+}
+
+export interface RouteInboundContext {
+  is_mention?: boolean
+  is_direct?: boolean
+  is_system_alert?: boolean
+  /** Room/member policy decided by the caller. L0 human locks still win. */
+  attention_mode?: AttentionMode | 'mention_only'
+  /** The room auto-hop breaker force-demotes a message to a silent badge. */
+  force_badge?: boolean
+  /** Model-facing text when the raw mailbox content needs room/speaker framing. */
+  render_content?: string
+  source?: string
+  person_id?: string
+  room_id?: string
+}
+
+export interface RouteInboundResult {
+  message: MailboxMessage
+  decision: AttentionDecision
+  delivery: AttentionRoute
+  queued_for_digest: boolean
+  pin_updated: boolean
+}
+
+export interface AttentionRouterOptions {
+  mailbox: MailboxStore
+  feedbackScheduler?: AttentionFeedbackScheduler | null
+  /** Digest window in milliseconds (default 30s). */
+  digestWindowMs?: number
+  /** Digest batch threshold (default 5 messages). */
+  digestBatchSize?: number
+  /** Convenience: register these owners immediately after construction. */
+  owners?: AttentionOwnerTarget[]
+  now?: () => number
+}
+
+interface DigestEntry {
+  message: MailboxMessage
+  preview: string
+  inboxContent: string
+  source: string
+}
+
+interface DigestBatch {
+  owner_id: string
+  channel_key: string
+  channel_label: string
+  entries: DigestEntry[]
+  timer: NodeJS.Timeout | null
+}
+
+function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is MailboxMessage {
+  const record = value as unknown as Record<string, unknown>
+  return typeof record['seq'] === 'number' && typeof record['message_id'] === 'string'
+}
+
+function mentionForOwner(message: MailboxMessage, ownerId: string): boolean {
+  const wanted = new Set([ownerId.toLowerCase()])
+  if (ownerId.startsWith('sprite:')) wanted.add(ownerId.slice('sprite:'.length).toLowerCase())
+  return message.mentions.some((mention) => {
+    const normalized = mention.trim().replace(/^@/, '').toLowerCase()
+    return wanted.has(normalized)
+  })
+}
+
+function truncate(text: string, max: number): string {
+  const compact = text.replace(/\s+/g, ' ').trim()
+  return compact.length > max ? `${compact.slice(0, max - 3)}...` : compact
+}
+
+function modePolicyRoute(mode: AttentionMode | 'mention_only', isMention: boolean): AttentionRoute {
+  if (mode === 'mention_only') return isMention ? 'immediate' : 'badge'
+  return routeForMode(mode, isMention)
+}
+
+/**
+ * Four-mode attention delivery hub for the main line and every sprite.
+ *
+ * `immediate` wakes the inbox with the full message, `digest` batches by time
+ * or count, and `badge` updates only the system-managed unread tray pin.
+ * `mention_or_badge` selects one of the latter two from the mention flag. The
+ * L0 lock remains authoritative over all room/member policy overrides.
+ */
+export class AttentionRouter {
+  private readonly mailbox: MailboxStore
+  private readonly feedbackScheduler: AttentionFeedbackScheduler | null
+  private readonly digestWindowMs: number
+  private readonly digestBatchSize: number
+  private readonly now: () => number
+  private readonly targets = new Map<string, AttentionOwnerTarget>()
+  private readonly digests = new Map<string, DigestBatch>()
+
+  constructor(options: AttentionRouterOptions) {
+    this.mailbox = options.mailbox
+    this.feedbackScheduler = options.feedbackScheduler ?? null
+    this.digestWindowMs = Math.max(1, Math.trunc(options.digestWindowMs ?? 30_000))
+    this.digestBatchSize = Math.max(1, Math.trunc(options.digestBatchSize ?? 5))
+    this.now = options.now ?? (() => Date.now())
+    for (const owner of options.owners ?? []) this.registerOwner(owner)
+  }
+
+  registerOwner(target: AttentionOwnerTarget): void {
+    const ownerId = target.ownerId.trim()
+    if (!ownerId) throw new Error('attention owner_id is required')
+    this.unregisterOwner(ownerId)
+    this.targets.set(ownerId, { ...target, ownerId })
+    this.feedbackScheduler?.registerTarget(ownerId, {
+      inbox: target.inbox,
+      shortTerm: target.shortTerm,
+      ...(target.getIsSleeping ? { getIsSleeping: target.getIsSleeping } : {}),
+    })
+  }
+
+  unregisterOwner(ownerId: string): void {
+    const owner = ownerId.trim()
+    this.targets.delete(owner)
+    this.feedbackScheduler?.unregisterTarget(owner)
+    for (const [key, batch] of [...this.digests]) {
+      if (batch.owner_id !== owner) continue
+      if (batch.timer) clearTimeout(batch.timer)
+      this.digests.delete(key)
+    }
+  }
+
+  getOwner(ownerId: string): AttentionOwnerTarget | null {
+    return this.targets.get(ownerId.trim()) ?? null
+  }
+
+  listOwners(): AttentionOwnerTarget[] {
+    return [...this.targets.values()]
+  }
+
+  private digestKey(ownerId: string, channelKey: string): string {
+    return `${ownerId}\u0000${channelKey}`
+  }
+
+  private taskKeywords(target: AttentionOwnerTarget): string[] {
+    if (!target.tasks) return []
+    return target.tasks
+      .list()
+      .filter((task) => task.status === 'pending' || task.status === 'in_progress')
+      .map((task) => task.description.trim())
+      .filter(Boolean)
+      .slice(0, 20)
+  }
+
+  private scoringSnapshot(
+    ownerId: string,
+    channelKey: string,
+  ): { unread: number; oldestAgeSeconds: number; burst: number } {
+    const summary = this.mailbox
+      .getUnreadSummaries(ownerId)
+      .find((item) => item.channel_key === channelKey)
+    const cursor = this.mailbox.getCursor(ownerId, channelKey)
+    const unread = summary?.unread_count ?? 0
+    let oldestAgeSeconds = 0
+    if (unread > 0) {
+      const first = this.mailbox.listMessages(channelKey, {
+        afterSeq: cursor.last_read_seq,
+        limit: 1,
+      })[0]
+      if (first) {
+        const created = Date.parse(first.created_at)
+        if (Number.isFinite(created)) {
+          oldestAgeSeconds = Math.max(0, Math.trunc((this.now() - created) / 1000))
+        }
+      }
+    }
+    const cutoff = this.now() - 60_000
+    const burst = this.mailbox
+      .listMessages(channelKey, { afterSeq: 0, limit: 200 })
+      .filter((message) => {
+        const created = Date.parse(message.created_at)
+        return Number.isFinite(created) && created >= cutoff
+      }).length
+    return { unread, oldestAgeSeconds, burst }
+  }
+
+  private applyPolicyOverride(
+    decision: AttentionDecision,
+    input: AttentionInput,
+    context: RouteInboundContext,
+  ): { decision: AttentionDecision; route: AttentionRoute } {
+    let route = decision.route
+    const reasons: AttentionAttribution[] = [...decision.reasons]
+    if (context.force_badge) {
+      route = 'badge'
+      reasons.push({
+        factor: 'force_badge',
+        delta: 0,
+        detail: tr('attention.reason.force_badge'),
+      })
+    } else if (!decision.locked_by_l0 && context.attention_mode) {
+      const target = input.is_system_alert
+        ? 'immediate'
+        : modePolicyRoute(context.attention_mode, input.is_mention)
+      if (target !== route) {
+        reasons.push({
+          factor: 'room_policy',
+          delta: 0,
+          detail: tr('attention.reason.room_policy', { mode: context.attention_mode }),
+        })
+        route = target
+      }
+    }
+    return {
+      decision: { ...decision, route, reasons },
+      route,
+    }
+  }
+
+  async routeInbound(
+    ownerId: string,
+    inbound: MailboxMessageInput | MailboxMessage,
+    context: RouteInboundContext = {},
+  ): Promise<RouteInboundResult> {
+    const target = this.targets.get(ownerId.trim())
+    if (!target) throw new Error(`no attention target registered for ${ownerId}`)
+    const message = isStoredMessage(inbound) ? inbound : this.mailbox.appendMessage(inbound)
+    const isMention = context.is_mention ?? mentionForOwner(message, target.ownerId)
+    const sleeping = target.getIsSleeping?.() ?? false
+    const snapshot = this.scoringSnapshot(target.ownerId, message.channel_key)
+    const input: AttentionInput = {
+      event_id: message.message_id,
+      owner_id: target.ownerId,
+      channel_key: message.channel_key,
+      channel_label: message.channel_label,
+      speaker_kind: message.speaker_kind,
+      speaker_id: message.speaker_id,
+      speaker_name: message.speaker_name,
+      ...(context.person_id ? { person_id: context.person_id } : {}),
+      content: message.content,
+      is_mention: isMention,
+      is_direct: context.is_direct ?? false,
+      is_system_alert: context.is_system_alert ?? message.speaker_kind === 'system',
+      owner_is_sleeping: sleeping,
+      owner_active_tasks: this.taskKeywords(target),
+      unread_count: snapshot.unread,
+      oldest_unread_age_seconds: snapshot.oldestAgeSeconds,
+      recent_burst_count: snapshot.burst,
+    }
+    const scored = target.scorer.score(input)
+    const { decision, route } = this.applyPolicyOverride(scored, input, context)
+    const preview = truncate(message.content, 240)
+    const inboxContent = context.render_content ?? message.content
+    const source = context.source ?? 'attention'
+
+    if (route === 'immediate') {
+      target.inbox.push(
+        {
+          participant_id: message.speaker_id,
+          content: inboxContent,
+          conversation_id: null,
+          source,
+          attachments:
+            message.attachments.length > 0
+              ? (message.attachments as NonNullable<
+                  Parameters<InboxWatcher['push']>[0]['attachments']
+                >)
+              : undefined,
+          raw: {
+            ...message.extra,
+            channel_key: message.channel_key,
+            room_id: context.room_id,
+            mailbox_seq: message.seq,
+            message_id: message.message_id,
+            attention_route: 'immediate',
+          },
+        },
+        { wake: true },
+      )
+      this.mailbox.markRead(target.ownerId, message.channel_key, message.seq)
+      this.refreshTray(target.ownerId)
+      this.feedbackScheduler?.schedule({
+        event_id: message.message_id,
+        owner_id: target.ownerId,
+        channel_key: message.channel_key,
+        channel_label: message.channel_label,
+        kind: 'wake',
+        preview,
+        compress_generation: target.shortTerm.compressGeneration,
+      })
+      return {
+        message,
+        decision,
+        delivery: 'immediate',
+        queued_for_digest: false,
+        pin_updated: false,
+      }
+    }
+
+    if (route === 'digest') {
+      const key = this.digestKey(target.ownerId, message.channel_key)
+      let batch = this.digests.get(key)
+      if (!batch) {
+        batch = {
+          owner_id: target.ownerId,
+          channel_key: message.channel_key,
+          channel_label: message.channel_label,
+          entries: [],
+          timer: null,
+        }
+        this.digests.set(key, batch)
+        batch.timer = setTimeout(() => {
+          this.flushDigest(target.ownerId, message.channel_key)
+        }, this.digestWindowMs)
+        batch.timer.unref?.()
+      }
+      batch.entries.push({ message, preview, inboxContent, source })
+      const shouldFlush = batch.entries.length >= this.digestBatchSize
+      if (shouldFlush) {
+        this.flushDigest(target.ownerId, message.channel_key)
+      } else {
+        this.refreshTray(target.ownerId)
+      }
+      return {
+        message,
+        decision,
+        delivery: 'digest',
+        queued_for_digest: true,
+        pin_updated: true,
+      }
+    }
+
+    const pinUpdated = this.refreshTray(target.ownerId)
+    return {
+      message,
+      decision,
+      delivery: 'badge',
+      queued_for_digest: false,
+      pin_updated: pinUpdated,
+    }
+  }
+
+  flushDigest(ownerId: string, channelKey: string): boolean {
+    const owner = ownerId.trim()
+    const channel = channelKey.trim()
+    const key = this.digestKey(owner, channel)
+    const batch = this.digests.get(key)
+    if (!batch || batch.entries.length === 0) {
+      if (batch?.timer) clearTimeout(batch.timer)
+      this.digests.delete(key)
+      return false
+    }
+    if (batch.timer) clearTimeout(batch.timer)
+    const target = this.targets.get(owner)
+    if (!target) {
+      this.digests.delete(key)
+      return false
+    }
+    const entries = [...batch.entries]
+    const last = entries[entries.length - 1]!.message
+    const lines = [
+      tr('attention.digest.header', {
+        channel: batch.channel_label,
+        count: entries.length,
+      }),
+      ...entries.map((entry) =>
+        tr('attention.digest.line', {
+          speaker: entry.message.speaker_name,
+          content: truncate(entry.message.content, 300),
+        }),
+      ),
+      tr('attention.digest.footer', { channel_key: channel }),
+    ]
+    target.inbox.push(
+      {
+        participant_id: 'attention:digest',
+        content: lines.join('\n'),
+        conversation_id: null,
+        source: 'attention_digest',
+        raw: {
+          channel_key: channel,
+          message_ids: entries.map((entry) => entry.message.message_id),
+          mailbox_seqs: entries.map((entry) => entry.message.seq),
+          attention_route: 'digest',
+        },
+      },
+      { wake: true },
+    )
+    this.mailbox.markRead(owner, channel, last.seq)
+    this.refreshTray(owner)
+    for (const entry of entries) {
+      this.feedbackScheduler?.schedule({
+        event_id: entry.message.message_id,
+        owner_id: owner,
+        channel_key: channel,
+        channel_label: batch.channel_label,
+        kind: 'wake',
+        preview: entry.preview,
+        compress_generation: target.shortTerm.compressGeneration,
+      })
+    }
+    this.digests.delete(key)
+    return true
+  }
+
+  flushAll(): number {
+    let count = 0
+    for (const batch of [...this.digests.values()]) {
+      if (this.flushDigest(batch.owner_id, batch.channel_key)) count += 1
+    }
+    return count
+  }
+
+  /**
+   * Advances a real read (e.g. `attention:control` read_unread), refreshes the
+   * tray, and queues `deferred_read` follow-ups for the messages just read.
+   */
+  readUnread(
+    ownerId: string,
+    channelKey: string,
+    options: { limit?: number; markRead?: boolean } = {},
+  ): ReadUnreadResult {
+    const target = this.targets.get(ownerId.trim())
+    const result = this.mailbox.readUnread(ownerId, channelKey, options)
+    if (target && options.markRead !== false) {
+      this.refreshTray(target.ownerId)
+      for (const message of result.messages) {
+        this.feedbackScheduler?.schedule({
+          event_id: message.message_id,
+          owner_id: target.ownerId,
+          channel_key: message.channel_key,
+          channel_label: message.channel_label,
+          kind: 'deferred_read',
+          preview: truncate(message.content, 240),
+          compress_generation: target.shortTerm.compressGeneration,
+        })
+      }
+    }
+    return result
+  }
+
+  /** Refreshes the system-managed unread tray pin; unpins when everything is read. */
+  refreshTray(ownerId: string): boolean {
+    const target = this.targets.get(ownerId.trim())
+    if (!target) return false
+    const summaries = this.mailbox
+      .getUnreadSummaries(target.ownerId)
+      .filter((summary) => summary.unread_count > 0)
+    if (summaries.length === 0) {
+      return target.shortTerm.unpin(ATTENTION_UNREAD_PIN_ID)
+    }
+    const lines = [tr('attention.tray.header', { count: summaries.length })]
+    for (const summary of summaries) {
+      const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
+      const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
+      lines.push(
+        tr('attention.tray.channel_line', {
+          channel: summary.channel_label || summary.channel_key,
+          unread: summary.unread_count,
+          speakers,
+          mention,
+        }),
+      )
+      lines.push(
+        tr('attention.tray.read_hint', {
+          participant: 'attention:control',
+          channel_key: summary.channel_key,
+        }),
+      )
+    }
+    target.shortTerm.pin(
+      ATTENTION_UNREAD_PIN_ID,
+      tr('attention.tray.pin_label'),
+      lines.join('\n'),
+      { systemManaged: true },
+    )
+    return true
+  }
+
+  shutdown(): void {
+    for (const batch of this.digests.values()) {
+      if (batch.timer) clearTimeout(batch.timer)
+    }
+    this.digests.clear()
+    for (const owner of [...this.targets.keys()]) this.unregisterOwner(owner)
+  }
+}

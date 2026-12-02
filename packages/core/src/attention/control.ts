@@ -1,0 +1,396 @@
+import { tr } from '@coworker/i18n'
+import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
+import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
+import type { MailboxStore, UnreadChannelSummary } from './mailbox.js'
+import type { AttentionRouter } from './router.js'
+import type { AttentionRuleInput } from './heuristicScorer.js'
+import {
+  isAttentionFeedbackVerdict,
+  isAttentionMode,
+  isAttentionRoute,
+  type AttentionInspection,
+  type AttentionMode,
+  type AttentionScorer,
+} from './types.js'
+
+interface MutableAttentionScorer extends AttentionScorer {
+  setL0Lock?(channelKey: string, mode: AttentionMode, reason?: string): AttentionInspection
+  clearL0Lock?(channelKey: string): AttentionInspection
+  setChannelDefault?(channelKey: string, mode: AttentionMode): AttentionInspection
+  setActiveFocus?(focus: readonly string[]): AttentionInspection
+  upsertRule?(rule: AttentionRuleInput): AttentionInspection
+  removeRule?(ruleId: string): boolean
+}
+
+function mutableScorer(scorer: AttentionScorer): MutableAttentionScorer {
+  return scorer as MutableAttentionScorer
+}
+
+export interface AttentionControlOptions {
+  mailbox: MailboxStore
+  router: AttentionRouter
+  scheduler?: AttentionFeedbackScheduler | null
+  now?: () => Date
+}
+
+function actionOf(request: CommunicateDispatchRequest): string {
+  const action = request.extra?.['action']
+  return typeof action === 'string' ? action.trim() : ''
+}
+
+function joinedFocus(focus: readonly string[]): string {
+  return focus.length > 0 ? focus.join(', ') : tr('attention.control.none_value')
+}
+
+/**
+ * Per-owner `attention:control` implementation. Main and sprite communicate
+ * adapters both resolve the owner id themselves, so this service never needs to
+ * know which channel bus (if any) is configured.
+ */
+export class AttentionControl {
+  private readonly mailbox: MailboxStore
+  private readonly router: AttentionRouter
+  private readonly scheduler: AttentionFeedbackScheduler | null
+  private readonly now: () => Date
+
+  constructor(options: AttentionControlOptions) {
+    this.mailbox = options.mailbox
+    this.router = options.router
+    this.scheduler = options.scheduler ?? null
+    this.now = options.now ?? (() => new Date())
+  }
+
+  private inspection(ownerId: string): AttentionInspection {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    return target.scorer.inspect()
+  }
+
+  inspectOwner(ownerId: string): AttentionInspection {
+    return this.inspection(ownerId)
+  }
+
+  listUnread(ownerId: string): UnreadChannelSummary[] {
+    this.inspection(ownerId)
+    return this.mailbox.getUnreadSummaries(ownerId)
+  }
+
+  snapshot(): AttentionInspection[] {
+    return this.router
+      .listOwners()
+      .map((owner) => owner.scorer.inspect())
+      .sort((a, b) => a.owner_id.localeCompare(b.owner_id))
+  }
+
+  async handle(ownerId: string, request: CommunicateDispatchRequest): Promise<string> {
+    const owner = ownerId.trim()
+    this.inspection(owner)
+    const action = actionOf(request)
+    const extra = request.extra ?? {}
+    switch (action) {
+      case 'list_unread':
+        return this.handleListUnread(owner)
+      case 'read_unread':
+        return this.handleReadUnread(owner, extra)
+      case 'set_attention':
+        return this.handleSetAttention(owner, extra)
+      case 'feedback':
+        return this.handleFeedback(owner, extra)
+      case 'inspect':
+        return this.handleInspect(owner)
+      case 'rollback':
+        return this.handleRollback(owner, extra)
+      default:
+        throw new Error(tr('attention.control.unknown_action', { action }))
+    }
+  }
+
+  private handleListUnread(ownerId: string): string {
+    const summaries = this.listUnread(ownerId).filter((summary) => summary.unread_count > 0)
+    if (summaries.length === 0) return tr('attention.control.list_empty')
+    const lines = [tr('attention.control.list_header', { count: summaries.length })]
+    for (const summary of summaries) {
+      lines.push(this.summaryLine(summary))
+    }
+    return lines.join('\n')
+  }
+
+  private summaryLine(summary: UnreadChannelSummary): string {
+    return tr('attention.control.list_line', {
+      channel: summary.channel_key,
+      label: summary.channel_label,
+      unread: summary.unread_count,
+      mentions: summary.mention_count,
+      mode: summary.attention_mode,
+      locked: summary.locked ? tr('attention.control.locked_suffix') : '',
+      speakers: summary.latest_speakers.join(', ') || tr('attention.control.none_value'),
+    })
+  }
+
+  private handleReadUnread(ownerId: string, extra: Record<string, unknown>): string {
+    const channel = typeof extra['channel_key'] === 'string' ? extra['channel_key'].trim() : ''
+    if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
+    const rawLimit = Number(extra['limit'])
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 20
+    const result = this.router.readUnread(ownerId, channel, { limit, markRead: true })
+    if (result.messages.length === 0) {
+      return tr('attention.control.read_empty', { channel })
+    }
+    const lines = [tr('attention.control.read_header', { count: result.messages.length, channel })]
+    for (const message of result.messages) {
+      lines.push(
+        tr('attention.control.read_line', {
+          seq: message.seq,
+          speaker: message.speaker_name,
+          content: message.content,
+        }),
+      )
+    }
+    const summary = this.mailbox
+      .getUnreadSummaries(ownerId)
+      .find((item) => item.channel_key === channel)
+    const remaining = summary?.unread_count ?? 0
+    if (remaining > 0) {
+      lines.push(tr('attention.control.read_footer', { remaining }))
+    }
+    return lines.join('\n')
+  }
+
+  private handleSetAttention(ownerId: string, extra: Record<string, unknown>): string {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    const scorer = mutableScorer(target.scorer)
+    const messages: string[] = []
+    const rawChannel = typeof extra['channel_key'] === 'string' ? extra['channel_key'].trim() : ''
+    const rawMode = extra['mode']
+    if (rawMode !== undefined) {
+      if (!rawChannel) throw new Error(tr('attention.control.mode_needs_channel'))
+      if (!isAttentionMode(rawMode)) throw new Error(tr('attention.control.mode_invalid'))
+      const lock = scorer.inspect().l0_locks[rawChannel]
+      if (lock) {
+        throw new Error(
+          tr('attention.control.set_locked', { channel: rawChannel, mode: lock.mode }),
+        )
+      }
+      scorer.setChannelDefault?.(rawChannel, rawMode)
+      this.mailbox.setChannelMode(ownerId, rawChannel, rawMode)
+      messages.push(tr('attention.control.set_mode_ok', { channel: rawChannel, mode: rawMode }))
+    }
+
+    if (Object.prototype.hasOwnProperty.call(extra, 'active_focus')) {
+      const focus = extra['active_focus']
+      if (!Array.isArray(focus) || focus.some((item) => typeof item !== 'string')) {
+        throw new Error(tr('attention.control.focus_invalid'))
+      }
+      scorer.setActiveFocus?.(focus as string[])
+      messages.push(
+        tr('attention.control.set_focus_ok', {
+          focus: joinedFocus((focus as string[]).map((item) => item.trim()).filter(Boolean)),
+        }),
+      )
+    }
+
+    const ruleAction = typeof extra['rule_action'] === 'string' ? extra['rule_action'].trim() : ''
+    const removeId =
+      typeof extra['remove_rule_id'] === 'string'
+        ? extra['remove_rule_id'].trim()
+        : ruleAction === 'remove' && typeof extra['rule_id'] === 'string'
+          ? extra['rule_id'].trim()
+          : ''
+    if (removeId) {
+      const removed = scorer.removeRule?.(removeId) ?? false
+      messages.push(
+        tr(removed ? 'attention.control.rule_removed' : 'attention.control.rule_missing', {
+          id: removeId,
+        }),
+      )
+    }
+    const rawRule = extra['rule']
+    if (rawRule !== undefined) {
+      if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) {
+        throw new Error(tr('attention.control.rule_invalid'))
+      }
+      const record = rawRule as Record<string, unknown>
+      const kind = record['kind']
+      const pattern = typeof record['pattern'] === 'string' ? record['pattern'].trim() : ''
+      if ((kind !== 'keyword' && kind !== 'sender' && kind !== 'channel') || !pattern) {
+        throw new Error(tr('attention.control.rule_invalid'))
+      }
+      if (record['route'] !== undefined && !isAttentionRoute(record['route'])) {
+        throw new Error(tr('attention.control.rule_invalid'))
+      }
+      const rule: AttentionRuleInput = {
+        ...(typeof record['id'] === 'string' && record['id'].trim()
+          ? { id: record['id'].trim() }
+          : {}),
+        kind,
+        pattern,
+        ...(record['delta'] !== undefined ? { delta: Number(record['delta']) } : {}),
+        ...(record['route'] !== undefined && isAttentionRoute(record['route'])
+          ? { route: record['route'] }
+          : {}),
+        ...(record['enabled'] === false ? { enabled: false } : {}),
+      }
+      const inspection = scorer.upsertRule?.(rule)
+      if (!inspection) throw new Error(tr('attention.control.rule_invalid'))
+      messages.push(
+        tr('attention.control.rule_added', {
+          id: inspection.rules.find((item) => item.pattern === pattern)?.id ?? pattern,
+        }),
+      )
+    }
+
+    if (messages.length === 0) throw new Error(tr('attention.control.set_nothing'))
+    const inspection = scorer.inspect()
+    messages.push(tr('attention.control.version', { version: inspection.version }))
+    return messages.join('\n')
+  }
+
+  private handleFeedback(ownerId: string, extra: Record<string, unknown>): string {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    const eventId = typeof extra['event_id'] === 'string' ? extra['event_id'].trim() : ''
+    if (!eventId) throw new Error(tr('attention.control.feedback_event_missing'))
+    const verdict = extra['verdict']
+    if (!isAttentionFeedbackVerdict(verdict)) {
+      throw new Error(tr('attention.control.feedback_invalid'))
+    }
+    const note = typeof extra['note'] === 'string' ? extra['note'] : ''
+    target.scorer.learn(eventId, { verdict, ...(note ? { note } : {}) })
+    this.scheduler?.complete(eventId)
+    const inspection = target.scorer.inspect()
+    return tr('attention.control.feedback_ok', {
+      event_id: eventId,
+      verdict,
+      version: inspection.version,
+    })
+  }
+
+  private handleInspect(ownerId: string): string {
+    const inspection = this.inspection(ownerId)
+    const locks = Object.entries(inspection.l0_locks)
+      .map(([channel, lock]) => `${channel}=${lock.mode}${lock.reason ? ` (${lock.reason})` : ''}`)
+      .join(', ')
+    const defaults = Object.entries(inspection.channel_defaults)
+      .map(([channel, mode]) => `${channel}=${mode}`)
+      .join(', ')
+    const stats = inspection.feedback_stats
+    return [
+      tr('attention.control.inspect_header', {
+        owner: inspection.owner_id,
+        version: inspection.version,
+      }),
+      tr('attention.control.inspect_locks', { locks: locks || tr('attention.control.none_value') }),
+      tr('attention.control.inspect_defaults', {
+        defaults: defaults || tr('attention.control.none_value'),
+      }),
+      tr('attention.control.inspect_focus', { focus: joinedFocus(inspection.active_focus) }),
+      tr('attention.control.inspect_rules', { count: inspection.rules.length }),
+      tr('attention.control.inspect_feedback', {
+        helpful: stats.helpful,
+        false_positive: stats.false_positive,
+        missed_urgent: stats.missed_urgent,
+        ok_deferred: stats.ok_deferred,
+      }),
+      tr('attention.control.inspect_history', {
+        versions: inspection.history_versions.join(', ') || tr('attention.control.none_value'),
+      }),
+      tr('attention.control.inspect_recent', {
+        count: inspection.recent_decisions.length,
+      }),
+    ].join('\n')
+  }
+
+  private handleRollback(ownerId: string, extra: Record<string, unknown>): string {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    const rawVersion = Number(extra['version'])
+    if (!Number.isFinite(rawVersion)) {
+      throw new Error(tr('attention.control.rollback_missing_version'))
+    }
+    const version = Math.trunc(rawVersion)
+    if (!target.scorer.rollback) {
+      throw new Error(tr('attention.control.rollback_unsupported'))
+    }
+    target.scorer.rollback(version)
+    return tr('attention.control.rollback_ok', {
+      version,
+      current: target.scorer.inspect().version,
+    })
+  }
+
+  /** Administrator: set or clear one channel's human L0 lock. */
+  setL0Lock(
+    ownerId: string,
+    channelKey: string,
+    mode: AttentionMode | null,
+    reason?: string,
+  ): AttentionInspection {
+    const owner = this.router.getOwner(ownerId)
+    if (!owner) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    const scorer = mutableScorer(owner.scorer)
+    const channel = channelKey.trim()
+    if (!channel) throw new Error(tr('attention.control.mode_needs_channel'))
+    if (!scorer.setL0Lock || !scorer.clearL0Lock) {
+      throw new Error(tr('attention.control.lock_unsupported'))
+    }
+    if (mode === null) {
+      scorer.clearL0Lock(channel)
+      const current = this.mailbox.getCursor(ownerId, channel)
+      this.mailbox.setChannelMode(ownerId, channel, current.attention_mode, { locked: false })
+    } else {
+      scorer.setL0Lock(channel, mode, reason)
+      this.mailbox.setChannelMode(ownerId, channel, mode, { locked: true })
+    }
+    return scorer.inspect()
+  }
+
+  /** Administrator: modify a channel default, focus, or soft rule. */
+  updatePolicy(
+    ownerId: string,
+    patch: {
+      channel_key?: string
+      mode?: AttentionMode
+      active_focus?: string[]
+      rule?: AttentionRuleInput
+      remove_rule_id?: string
+    },
+  ): AttentionInspection {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    const scorer = mutableScorer(target.scorer)
+    if (patch.mode !== undefined) {
+      const channel = patch.channel_key?.trim()
+      if (!channel) throw new Error(tr('attention.control.mode_needs_channel'))
+      const lock = scorer.inspect().l0_locks[channel]
+      if (lock) {
+        throw new Error(tr('attention.control.set_locked', { channel, mode: lock.mode }))
+      }
+      scorer.setChannelDefault?.(channel, patch.mode)
+      this.mailbox.setChannelMode(ownerId, channel, patch.mode)
+    }
+    if (patch.active_focus !== undefined) {
+      scorer.setActiveFocus?.(patch.active_focus)
+    }
+    if (patch.rule) {
+      scorer.upsertRule?.(patch.rule)
+    }
+    if (patch.remove_rule_id?.trim()) {
+      scorer.removeRule?.(patch.remove_rule_id.trim())
+    }
+    return scorer.inspect()
+  }
+
+  adminRollback(ownerId: string, version: number): AttentionInspection {
+    const target = this.router.getOwner(ownerId)
+    if (!target) throw new Error(tr('attention.control.owner_missing', { owner: ownerId }))
+    if (!target.scorer.rollback) throw new Error(tr('attention.control.rollback_unsupported'))
+    target.scorer.rollback(version)
+    return target.scorer.inspect()
+  }
+
+  /** A protocol timestamp used by API snapshots. */
+  generatedAt(): string {
+    return this.now().toISOString()
+  }
+}

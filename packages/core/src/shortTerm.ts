@@ -43,6 +43,15 @@ export interface ContextBudgetSnapshotLike {
   over_budget: boolean
 }
 
+/** The state just before a real compression pass begins. */
+export interface BeforeCompressInfo {
+  /** Compression generation the pass starts from; incremented after a successful pass. */
+  generation: number
+  /** How many leading primary messages this pass will compress. */
+  message_count: number
+  trigger: 'automatic' | 'tool' | 'admin' | 'other'
+}
+
 /** Token usage of the summary calls made by one compression (`short_term.py:_CompressionUsage`). */
 export interface CompressionUsage {
   summaryCalls: number
@@ -214,6 +223,7 @@ export class ShortTermMemory {
   private readonly filePath: string | null
   private _compressGeneration = 0
   private _compressing = false
+  private beforeCompressHook: ((info: BeforeCompressInfo) => void | Promise<void>) | null = null
   private treeLock: Promise<unknown> = Promise.resolve()
   private readonly logStore: InteractionLogStore | null
   contextBudget: ContextBudgetSnapshotLike | null = null
@@ -423,6 +433,24 @@ export class ShortTermMemory {
 
   get compressGeneration(): number {
     return this._compressGeneration
+  }
+
+  /**
+   * Installs (or clears) the last-moment hook run immediately before a real
+   * compression pass starts. The attention follow-up scheduler uses it to settle
+   * feedback questions while the original experience still exists. A failing
+   * hook is logged and never blocks compression.
+   */
+  setOnBeforeCompress(hook: ((info: BeforeCompressInfo) => void | Promise<void>) | null): void {
+    this.beforeCompressHook = hook
+  }
+
+  get onBeforeCompress(): ((info: BeforeCompressInfo) => void | Promise<void>) | null {
+    return this.beforeCompressHook
+  }
+
+  set onBeforeCompress(hook: ((info: BeforeCompressInfo) => void | Promise<void>) | null) {
+    this.beforeCompressHook = hook
   }
 
   get compressionInProgress(): boolean {
@@ -967,6 +995,17 @@ export class ShortTermMemory {
       if (cutoff <= 0) return 0
     }
     const slice = this.messages.slice(0, cutoff)
+    if (this.beforeCompressHook) {
+      try {
+        await this.beforeCompressHook({
+          generation: this._compressGeneration,
+          message_count: cutoff,
+          trigger: options.trigger ?? 'other',
+        })
+      } catch (err) {
+        log.warn('Before-compression hook failed; compression continues:', err)
+      }
+    }
     const usage = options.usage
     const agentSystemPrompt = options.agentSystemPrompt ?? ''
     const context = tr(

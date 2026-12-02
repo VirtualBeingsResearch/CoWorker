@@ -29,6 +29,9 @@ import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
+  AttentionControl,
+  AttentionFeedbackScheduler,
+  AttentionRouter,
   Brain,
   BrowserSessionStore,
   BubbleHandoffMatcher,
@@ -61,6 +64,7 @@ import {
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   getLogger,
+  HeuristicAttentionScorer,
   Identity,
   InteractionLogger,
   InteractionLogStore,
@@ -71,6 +75,7 @@ import {
   loadDotEnvFile,
   loadExternalProviders,
   defaultModelForType,
+  MailboxStore,
   MarkdownAssetLoader,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
@@ -86,6 +91,7 @@ import {
   type RunningBuildInfo,
   type RuntimeConfig,
   RuntimeEventCollector,
+  RoomManager,
   SpriteManager,
   spriteParticipantId,
   SubconsciousModeLoader,
@@ -586,6 +592,11 @@ export async function createRuntimeFromConfig(
   subconscious: SubconsciousScheduler
   browserSessions: BrowserSessionStore
   spriteManager: SpriteManager
+  mailbox: MailboxStore
+  attentionFeedback: AttentionFeedbackScheduler
+  attentionRouter: AttentionRouter
+  attentionControl: AttentionControl
+  roomManager: RoomManager
   relayClient: RelayClient
   tunnelManager: TunnelManager
   desktopReleaseStore: DesktopReleaseStore
@@ -1189,6 +1200,96 @@ export async function createRuntimeFromConfig(
   })
   runtime.scheduleTreeRebalance()
 
+  const publishAttentionPolicy = (inspection: ReturnType<HeuristicAttentionScorer['inspect']>) => {
+    streamHub.broadcast({
+      type: 'attention.updated',
+      data: { owner_id: inspection.owner_id, policy: inspection },
+    })
+  }
+  const mailbox = new MailboxStore({
+    dataDir: config.dataDir,
+    onCursorChange: (cursor, reason) => {
+      if (!cursor.channel_key.startsWith('room:')) return
+      streamHub.broadcast({
+        type: 'room.read_cursor',
+        data: { owner_id: cursor.owner_id, cursor, reason },
+      })
+    },
+  })
+  const attentionFeedback = new AttentionFeedbackScheduler()
+  const attentionRouter = new AttentionRouter({
+    mailbox,
+    feedbackScheduler: attentionFeedback,
+  })
+  const attentionControl = new AttentionControl({
+    mailbox,
+    router: attentionRouter,
+    scheduler: attentionFeedback,
+  })
+  runtime.addCloseHook(() => {
+    attentionRouter.shutdown()
+    attentionFeedback.close()
+    mailbox.close()
+  })
+  const mainAttentionScorer = new HeuristicAttentionScorer({
+    ownerId: 'main',
+    dataDir: config.dataDir,
+    onPolicyChange: publishAttentionPolicy,
+  })
+  attentionRouter.registerOwner({
+    ownerId: 'main',
+    shortTerm: runtime.shortTerm,
+    inbox: runtime.inboxWatcher,
+    scorer: mainAttentionScorer,
+    tasks,
+    getIsSleeping: () => runtime.state.is_sleeping,
+  })
+
+  const registerSpriteAttention = (handle: {
+    manifest: { id: string }
+    runtime: AgentRuntime
+    tasks: TaskStore
+  }): void => {
+    const ownerId = spriteParticipantId(handle.manifest.id)
+    const scorer = new HeuristicAttentionScorer({
+      ownerId,
+      dataDir: config.dataDir,
+      onPolicyChange: publishAttentionPolicy,
+    })
+    attentionRouter.registerOwner({
+      ownerId,
+      shortTerm: handle.runtime.shortTerm,
+      inbox: handle.runtime.inboxWatcher,
+      scorer,
+      tasks: handle.tasks,
+      getIsSleeping: () => handle.runtime.state.is_sleeping,
+    })
+  }
+
+  const roomManager = new RoomManager({
+    dataDir: config.dataDir,
+    mailbox,
+    router: attentionRouter,
+    onRoomMessage: (event) => {
+      streamHub.broadcast({
+        type: 'room.message',
+        data: {
+          room: event.room,
+          message: event.message,
+          mentions: event.mentions,
+        },
+      })
+    },
+    forwardLocalAgent: async (request) => {
+      await channels.dispatch({
+        participant_id: request.participant_id,
+        message: request.content,
+        actor: 'system',
+        actor_name: request.member.display_name,
+      })
+    },
+  })
+
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
   const desktopRegistry = new DesktopRegistry(
@@ -1286,6 +1387,9 @@ export async function createRuntimeFromConfig(
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
+    getAttentionControl: () => attentionControl,
+    getRooms: () => roomManager,
+    getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
         ...entry,
@@ -1462,6 +1566,12 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
+    getAttentionControl: () => attentionControl,
+    getRooms: () => roomManager,
+    onRuntimeRegistered: registerSpriteAttention,
+    onRuntimeUnregistered: (spriteId) => {
+      attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
+    },
     // The host's own mind and state stay out of every sprite's reach.
     hostPrivatePaths: [
       path.join(config.dataDir, 'thinking.md'),
@@ -1672,6 +1782,11 @@ export async function createRuntimeFromConfig(
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
+    mailbox,
+    attentionFeedback,
+    attentionRouter,
+    attentionControl,
+    roomManager,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -2110,6 +2225,10 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    roomManager,
     relayClient,
     tunnelManager,
     desktopReleaseStore,
@@ -2158,6 +2277,10 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     sprites: spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    rooms: roomManager,
     relayClient,
     tunnelManager,
     desktopReleaseStore,

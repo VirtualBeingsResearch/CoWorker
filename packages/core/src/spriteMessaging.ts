@@ -1,9 +1,11 @@
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { AgentRuntime } from './agent.js'
+import type { AttentionControl } from './attention/control.js'
 import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
+import type { RoomManager } from './rooms/roomManager.js'
 import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
   CommunicateDispatcher,
@@ -14,6 +16,11 @@ import type {
 /** Canonical participant id of the main line inside internal messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'
 export const SPRITE_PARTICIPANT_PREFIX = 'sprite:'
+/** Each life's own attention controller; it never reaches an external channel. */
+export const ATTENTION_CONTROL_PARTICIPANT_ID = 'attention:control'
+/** A server-native room address: `room:<room_id>`. */
+export const ROOM_PARTICIPANT_PREFIX = 'room:'
+const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
 /**
  * Canonical internal address of one bubble inside the runtime that owns it:
  * `bubble:<id>`. A bare bubble id (`bbl_...`) is accepted as the same address.
@@ -39,6 +46,19 @@ export function bubbleParticipantId(bubbleId: string): string {
   return `${BUBBLE_PARTICIPANT_PREFIX}${bubbleId.trim()}`
 }
 
+/** Canonical room address: `room:<id>`. */
+export function roomParticipantId(roomId: string): string {
+  return `${ROOM_PARTICIPANT_PREFIX}${roomId.trim()}`
+}
+
+/** Returns the room id encoded in `room:<id>`, or `null` for another address. */
+export function parseRoomParticipantId(raw: string): string | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text.startsWith(ROOM_PARTICIPANT_PREFIX)) return null
+  const id = text.slice(ROOM_PARTICIPANT_PREFIX.length)
+  return ROOM_ID_PATTERN.test(id) ? id : null
+}
+
 /**
  * Returns the bubble id encoded in `bubble:<id>`, or in a bare `bbl_...` id,
  * or `null` for another address.
@@ -53,16 +73,23 @@ export function parseBubbleParticipantId(raw: string): string | null {
 
 /** An address that stays inside this process and never reaches a channel. */
 export type InternalAddress =
-  { kind: 'main' } | { kind: 'sprite'; id: string } | { kind: 'bubble'; id: string }
+  | { kind: 'main' }
+  | { kind: 'sprite'; id: string }
+  | { kind: 'bubble'; id: string }
+  | { kind: 'room'; id: string }
+  | { kind: 'attention_control' }
 
-/** Parses `main`, `sprite:<id>`, or `bubble:<id>`; `null` for anything else. */
+/** Parses `main`, `sprite:<id>`, `bubble:<id>`, `room:<id>`, or `attention:control`. */
 export function parseInternalAddress(raw: string): InternalAddress | null {
   const text = typeof raw === 'string' ? raw.trim() : ''
   if (text === MAIN_PARTICIPANT_ID) return { kind: 'main' }
+  if (text === ATTENTION_CONTROL_PARTICIPANT_ID) return { kind: 'attention_control' }
   const spriteId = parseSpriteParticipantId(text)
   if (spriteId) return { kind: 'sprite', id: spriteId }
   const bubbleId = parseBubbleParticipantId(text)
   if (bubbleId) return { kind: 'bubble', id: bubbleId }
+  const roomId = parseRoomParticipantId(text)
+  if (roomId) return { kind: 'room', id: roomId }
   return null
 }
 
@@ -176,7 +203,11 @@ export interface SpriteInboundRouter {
 /** Sources that never carry an external participant's message. */
 const SPRITE_ROUTER_SKIP_SOURCES = new Set([
   'alarm',
+  'attention',
+  'attention_digest',
+  'attention_feedback',
   'bubble',
+  'room',
   'sprite',
   'code_job',
   'compress_memory',
@@ -472,21 +503,93 @@ function mergeConnections(
 }
 
 /**
- * Main-line `communicate` adapter. `sprite:<id>` and `bubble:<id>` addresses
- * are routed inside the process; every other address keeps using the host
- * channel bus.
+ * Delivers an in-process `communicate("room:<id>")` call. The room parses
+ * mentions from the text and routes each AI member through its own attention
+ * pipeline.
  */
+async function deliverToRoom(
+  rooms: RoomManager,
+  speaker: { kind: 'main' | 'sprite'; id: string; name: string },
+  request: CommunicateDispatchRequest,
+): Promise<string> {
+  const roomId = parseRoomParticipantId(request.participant_id)
+  if (!roomId) throw new Error(tr('room.invalid_id', { id: request.participant_id }))
+  const room = rooms.getRoom(roomId)
+  if (!room) throw new Error(tr('room.missing', { id: roomId }))
+  const extra = request.extra ?? {}
+  const mentions = Array.isArray(extra['mentions'])
+    ? extra['mentions'].map((item) => String(item))
+    : undefined
+  const messageId = typeof extra['message_id'] === 'string' ? extra['message_id'] : undefined
+  await rooms.postMessage(roomId, {
+    speaker_kind: speaker.kind,
+    speaker_id: speaker.id,
+    speaker_name: speaker.name,
+    content: request.message,
+    ...(mentions ? { mentions } : {}),
+    ...(request.attachments && request.attachments.length > 0
+      ? { attachments: request.attachments }
+      : {}),
+    ...(messageId ? { message_id: messageId } : {}),
+  })
+  return tr('room.sent', { room: room.name })
+}
+
+async function deliverToAttentionControl(
+  control: AttentionControl,
+  ownerId: string,
+  request: CommunicateDispatchRequest,
+): Promise<string> {
+  return await control.handle(ownerId, request)
+}
+
+/** Main-line `communicate` adapter. `sprite:<id>` and `bubble:<id>` addresses
+ * are routed inside the process; every other address keeps using the host
+ * channel bus. */
 export function createMainCommunicateAdapter(options: {
   fallback: CommunicateDispatcher
   getRegistry: () => SpriteMessagingRegistry | null
   getSpriteManifests?: () => SpriteManifest[]
   /** The main line's bubble store; resolved per send so it may be created later. */
   getBubbles?: () => BubbleStore | null
+  /** The main line's attention controller, resolved per send. */
+  getAttentionControl?: () => AttentionControl | null
+  /** Server-native rooms, resolved per send. */
+  getRooms?: () => RoomManager | null
+  getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
   recordTraffic?: (entry: SpriteTrafficRecord) => void
 }): CommunicateDispatcher {
   return {
     async send(request) {
+      if (request.participant_id.trim() === ATTENTION_CONTROL_PARTICIPANT_ID) {
+        const control = options.getAttentionControl?.() ?? null
+        if (!control) throw new Error(tr('attention.control.control_unavailable'))
+        return await deliverToAttentionControl(control, MAIN_PARTICIPANT_ID, request)
+      }
+      const roomId = parseRoomParticipantId(request.participant_id)
+      if (roomId) {
+        const rooms = options.getRooms?.() ?? null
+        if (!rooms) throw new Error(tr('room.unavailable'))
+        const reply = await deliverToRoom(
+          rooms,
+          {
+            kind: 'main',
+            id: MAIN_PARTICIPANT_ID,
+            name: options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID,
+          },
+          request,
+        )
+        options.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'room',
+          participant_id: roomParticipantId(roomId),
+          status: 'sent',
+          source: 'main',
+          actor: MAIN_PARTICIPANT_ID,
+        })
+        return reply
+      }
       const spriteId = parseSpriteParticipantId(request.participant_id)
       if (spriteId) {
         const registry = options.getRegistry()
@@ -535,6 +638,7 @@ export function createMainCommunicateAdapter(options: {
         [
           ...spriteConnectionSummaries(manifests),
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
+          ...(options.getRooms?.()?.listConnectionsForOwner(MAIN_PARTICIPANT_ID) ?? []),
         ],
         options.fallback.listConnections(),
       )
@@ -554,6 +658,10 @@ export function createSpriteCommunicateAdapter(options: {
   dataDir: string
   /** Current manifest, consulted on every send so authorization changes apply at once. */
   getManifest?: () => SpriteManifest | null
+  /** This sprite's attention controller, resolved per send. */
+  getAttentionControl?: () => AttentionControl | null
+  /** Server-native rooms, resolved per send. */
+  getRooms?: () => RoomManager | null
   /**
    * Resolves whether this participant is a remembered direct Web Chat contact
    * of the sprite, and whether a reply may use the dedicated thread.
@@ -583,6 +691,35 @@ export function createSpriteCommunicateAdapter(options: {
         throw new Error(
           tr('sprite.messaging.archived', { sprite: spriteParticipantId(options.spriteId) }),
         )
+      }
+      if (participant === ATTENTION_CONTROL_PARTICIPANT_ID) {
+        const control = options.getAttentionControl?.() ?? null
+        if (!control) throw new Error(tr('attention.control.control_unavailable'))
+        return await deliverToAttentionControl(control, spriteParticipantId(manifest.id), request)
+      }
+      const roomId = parseRoomParticipantId(participant)
+      if (roomId) {
+        const rooms = options.getRooms?.() ?? null
+        if (!rooms) throw new Error(tr('room.unavailable'))
+        const reply = await deliverToRoom(
+          rooms,
+          {
+            kind: 'sprite',
+            id: spriteParticipantId(manifest.id),
+            name: manifest.name,
+          },
+          request,
+        )
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'room',
+          participant_id: roomParticipantId(roomId),
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return reply
       }
       if (isHostControlParticipant(participant)) {
         throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
@@ -638,7 +775,16 @@ export function createSpriteCommunicateAdapter(options: {
         last_sent_at: null,
         last_received_at: null,
       }
-      return mergeConnections([main, ...peers], options.host.external.listConnections?.() ?? [])
+      return mergeConnections(
+        [
+          main,
+          ...peers,
+          ...(options
+            .getRooms?.()
+            ?.listConnectionsForOwner(spriteParticipantId(options.spriteId)) ?? []),
+        ],
+        options.host.external.listConnections?.() ?? [],
+      )
     },
   }
 }

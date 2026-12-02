@@ -23,8 +23,21 @@ import {
   type WeComChannelManager,
   type WeixinChannelManager,
 } from '@coworker/channels'
-import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
+import type {
+  AgentRuntime,
+  AttentionControl,
+  AttentionMode,
+  AttentionRouter,
+  AttentionRuleInput,
+  CommunicationTokenRegistry,
+  MailboxStore,
+  RoomManager,
+  RoomMemberInput,
+  RoomMemberKind,
+} from '@coworker/core'
 import {
+  isAttentionMode,
+  isAttentionRoute,
   type AlarmStore,
   type BubbleManager,
   getLogger,
@@ -164,6 +177,10 @@ export interface ServerAppOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   sprites?: SpriteManager
+  mailbox?: MailboxStore
+  attentionRouter?: AttentionRouter
+  attentionControl?: AttentionControl
+  rooms?: RoomManager
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -360,6 +377,18 @@ export function createApp(options: ServerAppOptions): Hono {
       return { ok: false, status: 503, detail: tr('api.auth.communication_token_unconfigured') }
     }
     return { ok: false, status: 401, detail: tr('api.auth.communication_token_invalid') }
+  }
+
+  /**
+   * Communication-token guard for the room/mailbox/attention routes that Relay
+   * is allowed to forward. The route policy and token policy intentionally
+   * mirror each other.
+   */
+  function communicationEndpointAuth(c: Context): Response | null {
+    if (!tokens.isExplicit && !isRelayRequest(c)) return null
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (auth.ok) return null
+    return c.json({ detail: auth.detail }, auth.status)
   }
 
   function modelConfigPayload(): Record<string, unknown> {
@@ -1345,6 +1374,370 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     return { ok: true }
   }
+
+  const isValidAttentionOwner = (owner: string): boolean =>
+    owner === 'main' || /^sprite:[a-z0-9][a-z0-9_-]{0,47}$/.test(owner)
+
+  const attentionOwnerExists = (owner: string): boolean => {
+    try {
+      options.attentionControl?.inspectOwner(owner)
+      return Boolean(options.attentionControl)
+    } catch {
+      return false
+    }
+  }
+
+  const jsonObjectBody = async (c: Context): Promise<Record<string, unknown> | null> => {
+    const raw = await c.req.json().catch(() => null)
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null
+  }
+
+  app.get('/api/rooms', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    return c.json({ rooms: options.rooms.listRooms() })
+  })
+
+  app.post('/api/rooms', async (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    if (body['members'] !== undefined && !Array.isArray(body['members'])) {
+      return c.json({ detail: tr('room.api.invalid_members') }, 422)
+    }
+    try {
+      const room = options.rooms.createRoom({
+        name: typeof body['name'] === 'string' ? body['name'] : '',
+        ...(typeof body['id'] === 'string' ? { id: body['id'] } : {}),
+        ...(typeof body['description'] === 'string' ? { description: body['description'] } : {}),
+        ...(Array.isArray(body['members'])
+          ? { members: body['members'] as unknown as RoomMemberInput[] }
+          : {}),
+        ...(typeof body['default_unmentioned_policy'] === 'string'
+          ? {
+              default_unmentioned_policy: body['default_unmentioned_policy'] as
+                'main_only' | 'member_modes',
+            }
+          : {}),
+        ...(body['max_auto_hops'] !== undefined
+          ? { max_auto_hops: Number(body['max_auto_hops']) }
+          : {}),
+      })
+      return c.json(room, 201)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.get('/api/rooms/:room_id', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const room = options.rooms.getRoom(c.req.param('room_id') ?? '')
+    if (!room) {
+      return c.json({ detail: tr('room.missing', { id: c.req.param('room_id') ?? '' }) }, 404)
+    }
+    return c.json(room)
+  })
+
+  app.patch('/api/rooms/:room_id', async (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    if (body['members'] !== undefined && !Array.isArray(body['members'])) {
+      return c.json({ detail: tr('room.api.invalid_members') }, 422)
+    }
+    try {
+      const room = options.rooms.updateRoom(c.req.param('room_id') ?? '', {
+        ...(typeof body['name'] === 'string' ? { name: body['name'] } : {}),
+        ...(typeof body['description'] === 'string' ? { description: body['description'] } : {}),
+        ...(Array.isArray(body['members'])
+          ? { members: body['members'] as unknown as RoomMemberInput[] }
+          : {}),
+        ...(typeof body['default_unmentioned_policy'] === 'string'
+          ? {
+              default_unmentioned_policy: body['default_unmentioned_policy'] as
+                'main_only' | 'member_modes',
+            }
+          : {}),
+        ...(body['max_auto_hops'] !== undefined
+          ? { max_auto_hops: Number(body['max_auto_hops']) }
+          : {}),
+      })
+      return c.json(room)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.delete('/api/rooms/:room_id', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const deleted = options.rooms.deleteRoom(roomId)
+    if (!deleted) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    return c.json({ deleted: true, id: roomId })
+  })
+
+  app.get('/api/rooms/:room_id/messages', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const parseCount = (raw: string | undefined, fallback: number): number | null => {
+      if (raw === undefined || raw === '') return fallback
+      if (!/^\d+$/.test(raw)) return null
+      return Number(raw)
+    }
+    const afterSeq = parseCount(c.req.query('after_seq'), 0)
+    const limit = parseCount(c.req.query('limit'), 100)
+    if (afterSeq === null || limit === null || limit < 1 || limit > 500) {
+      return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
+    }
+    return c.json({
+      room_id: room.id,
+      messages: options.rooms.listMessages(room.id, { afterSeq, limit }),
+    })
+  })
+
+  app.post('/api/rooms/:room_id/messages', async (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    if (typeof body['content'] !== 'string') {
+      return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    }
+    if (body['mentions'] !== undefined && !Array.isArray(body['mentions'])) {
+      return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    }
+    if (body['attachments'] !== undefined && !Array.isArray(body['attachments'])) {
+      return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    }
+    const defaultUser = room.members.find((member) => member.kind === 'user')
+    const senderId =
+      typeof body['sender_id'] === 'string' && body['sender_id'].trim()
+        ? body['sender_id'].trim()
+        : defaultUser?.id || 'api:user'
+    const matchedMember = room.members.find(
+      (member) => member.id === senderId || member.participant_id === senderId,
+    )
+    const speakerKind: RoomMemberKind =
+      matchedMember?.kind ??
+      (senderId === 'main' ? 'main' : senderId.startsWith('sprite:') ? 'sprite' : 'user')
+    const senderName =
+      typeof body['sender_name'] === 'string' && body['sender_name'].trim()
+        ? body['sender_name'].trim()
+        : matchedMember?.display_name || defaultUser?.display_name || senderId
+    try {
+      const result = await options.rooms.postMessage(roomId, {
+        speaker_kind: speakerKind,
+        speaker_id: senderId,
+        speaker_name: senderName,
+        content: body['content'],
+        ...(Array.isArray(body['mentions'])
+          ? { mentions: (body['mentions'] as unknown[]).map((item) => String(item)) }
+          : {}),
+        ...(Array.isArray(body['attachments'])
+          ? { attachments: body['attachments'] as unknown[] }
+          : {}),
+      })
+      return c.json(result, 201)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.get('/api/mailbox/unread', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.mailbox) return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    const owner = c.req.query('owner')?.trim() || 'main'
+    if (!isValidAttentionOwner(owner)) {
+      return c.json({ detail: tr('room.api.mailbox_owner_invalid') }, 400)
+    }
+    return c.json({ owner_id: owner, channels: options.mailbox.getUnreadSummaries(owner) })
+  })
+
+  app.get('/api/attention/snapshot', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.attentionControl) {
+      if (!options.attentionRouter) {
+        return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+      }
+      return c.json({
+        owners: options.attentionRouter
+          .listOwners()
+          .map((owner) => owner.scorer.inspect())
+          .sort((a, b) => a.owner_id.localeCompare(b.owner_id)),
+        generated_at: new Date().toISOString(),
+      })
+    }
+    return c.json({
+      owners: options.attentionControl.snapshot(),
+      generated_at: options.attentionControl.generatedAt(),
+    })
+  })
+
+  app.post('/api/admin/attention/:owner_id/lock', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const channel = typeof body['channel_key'] === 'string' ? body['channel_key'].trim() : ''
+    if (!channel) return c.json({ detail: tr('room.api.channel_required') }, 422)
+    const rawMode = body['mode']
+    if (rawMode !== undefined && rawMode !== null && !isAttentionMode(rawMode)) {
+      return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+    }
+    try {
+      const inspection = options.attentionControl.setL0Lock(
+        owner,
+        channel,
+        rawMode === undefined || rawMode === null ? null : (rawMode as AttentionMode),
+        typeof body['reason'] === 'string' ? body['reason'] : undefined,
+      )
+      return c.json(inspection)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.post('/api/admin/attention/:owner_id/policy', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    let changed = false
+    const patch: {
+      channel_key?: string
+      mode?: AttentionMode
+      active_focus?: string[]
+      rule?: AttentionRuleInput
+      remove_rule_id?: string
+    } = {}
+    if (body['channel_key'] !== undefined) {
+      if (typeof body['channel_key'] !== 'string' || !body['channel_key'].trim()) {
+        return c.json({ detail: tr('room.api.channel_required') }, 422)
+      }
+      patch.channel_key = body['channel_key'].trim()
+      changed = true
+    }
+    if (body['mode'] !== undefined) {
+      if (!isAttentionMode(body['mode'])) {
+        return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+      }
+      patch.mode = body['mode']
+      changed = true
+    }
+    if (body['active_focus'] !== undefined) {
+      if (
+        !Array.isArray(body['active_focus']) ||
+        body['active_focus'].some((item) => typeof item !== 'string')
+      ) {
+        return c.json({ detail: tr('attention.control.focus_invalid') }, 422)
+      }
+      patch.active_focus = (body['active_focus'] as string[]).map((item) => item.trim())
+      changed = true
+    }
+    if (body['rule'] !== undefined) {
+      const rawRule = body['rule']
+      if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      const record = rawRule as Record<string, unknown>
+      if (
+        (record['kind'] !== 'keyword' &&
+          record['kind'] !== 'sender' &&
+          record['kind'] !== 'channel') ||
+        typeof record['pattern'] !== 'string' ||
+        !record['pattern'].trim()
+      ) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      if (record['route'] !== undefined && !isAttentionRoute(record['route'])) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.rule = {
+        kind: record['kind'],
+        pattern: record['pattern'].trim(),
+        ...(typeof record['id'] === 'string' && record['id'].trim()
+          ? { id: record['id'].trim() }
+          : {}),
+        ...(record['delta'] !== undefined ? { delta: Number(record['delta']) } : {}),
+        ...(record['route'] !== undefined && isAttentionRoute(record['route'])
+          ? { route: record['route'] }
+          : {}),
+        ...(record['enabled'] === false ? { enabled: false } : {}),
+      }
+      changed = true
+    }
+    if (body['remove_rule_id'] !== undefined) {
+      if (typeof body['remove_rule_id'] !== 'string') {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.remove_rule_id = body['remove_rule_id'].trim()
+      changed = true
+    }
+    if (!changed) return c.json({ detail: tr('attention.control.set_nothing') }, 422)
+    try {
+      return c.json(options.attentionControl.updatePolicy(owner, patch))
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
+    const auth = requireDesktopAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const version = Number(body['version'])
+    if (!Number.isFinite(version) || !Number.isInteger(version) || version < 1) {
+      return c.json({ detail: tr('room.api.version_required') }, 422)
+    }
+    try {
+      return c.json(options.attentionControl.adminRollback(owner, version))
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
 
   function desktopStoreErrorResponse(err: unknown): {
     status: 400 | 404 | 409 | 422

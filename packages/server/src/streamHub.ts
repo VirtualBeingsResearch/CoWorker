@@ -682,6 +682,23 @@ export class StreamHub {
     return delivered
   }
 
+  /**
+   * Sends a control-plane event (room message, cursor, attention policy change)
+   * to every currently connected DSH/Desktop/Stream client. Ordinary chat
+   * replies keep using `send` for one participant.
+   */
+  broadcast(payload: Omit<StreamOutboundPayload, 'participant_id' | 'timestamp'>): number {
+    let delivered = 0
+    for (const participantId of this.connectedParticipants()) {
+      try {
+        if (this.send(participantId, payload)) delivered += 1
+      } catch (err) {
+        log.warn(`Broadcast to ${participantId} failed:`, err)
+      }
+    }
+    return delivered
+  }
+
   closeAll(): void {
     for (const ws of this.connections.values()) {
       try {
