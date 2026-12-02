@@ -54,6 +54,7 @@ import {
   effectiveCommunicationToken,
   estimateMessageTokens,
   fetchProviderRemoteModelsDetailed,
+  FileWatchTriggerSource,
   getLogger,
   Identity,
   IdleTriggerSource,
@@ -62,6 +63,7 @@ import {
   InteractionLogStore,
   isHostControlParticipant,
   isValidSpriteId,
+  LifecycleTriggerSource,
   listSupportedProviderTypes,
   loadAdminOverrides,
   loadIdentityDocument,
@@ -75,6 +77,7 @@ import {
   promoteBubbleToSprite,
   readBubbleLog,
   renderQrPng,
+  resolveSpriteWorkspace,
   resolveSystemPromptTemplate,
   type RuntimeConfig,
   saveAdminOverrides,
@@ -109,6 +112,7 @@ import {
   TriggerLimitError,
   TriggerValidationError,
   TunnelError,
+  validateRawTriggerEnums,
   validateTriggerSpecForCreate,
   type WebSearchProviderConfig,
 } from '@coworker/core'
@@ -1514,6 +1518,25 @@ export function createAdminRouter(options: {
     }
   }
 
+  /** Workspace a subject's `file` triggers are resolved against. */
+  const subjectWorkspaceRoot = (subject: AdminSubject): string =>
+    subject.kind === 'main'
+      ? workspaceRoot
+      : resolveSpriteWorkspace(subject.manifest.workspace_path, workspaceRoot)
+
+  /** Paths a subject must not watch: a sprite sees neither host state nor peers. */
+  const subjectBlockedWatchPaths = (subject: AdminSubject): string[] =>
+    subject.kind === 'sprite' && sprites ? sprites.blockedWatchPaths(subject.spriteId) : []
+
+  const subjectWatchOptions = (
+    subject: AdminSubject,
+  ): { workspaceRoot: string; blockedPaths: string[]; dataDir: string; logsDirs: string[] } => ({
+    workspaceRoot: subjectWorkspaceRoot(subject),
+    blockedPaths: subjectBlockedWatchPaths(subject),
+    dataDir: config.dataDir,
+    logsDirs: [...new Set([logsDir, subject.logsDir])],
+  })
+
   /**
    * A trigger engine for routes whose runtime did not construct one (for
    * example an admin store injected by tests). The real main line and loaded
@@ -1527,15 +1550,30 @@ export function createAdminRouter(options: {
     if (!engine) {
       const store = subject.alarms
       engine = new TriggerEngine({ store, onDeliver: () => {} })
-      // Advertise and validate the M1 kinds even without a runtime engine so
-      // the admin API can create them. Event sources observe the runtime
-      // inbox when one exists.
+      // Advertise and validate the M1/M2 kinds even without a runtime engine
+      // so the admin API can create them.
       const inbox = subject.runtime?.inboxWatcher ?? new InboxWatcher()
       engine.registerSource(new TimeTriggerSource(store, engine))
       engine.registerSource(new CronTriggerSource(store, engine))
       engine.registerSource(new MessageTriggerSource(inbox, store, engine))
       engine.registerSource(new NoReplyTriggerSource(inbox, store, engine))
       engine.registerSource(new IdleTriggerSource(inbox, engine))
+      engine.registerSource(
+        new LifecycleTriggerSource(
+          {
+            tasks: subject.tasks ?? undefined,
+            bubbles: subject.bubbles?.store,
+            codeJobs: subject.runtime?.codeRunner ?? undefined,
+          },
+          engine,
+        ),
+      )
+      engine.registerSource(
+        new FileWatchTriggerSource({
+          ...subjectWatchOptions(subject),
+          sink: engine,
+        }),
+      )
       fallbackTriggerEngines.set(store, engine)
     }
     return engine
@@ -3072,6 +3110,14 @@ export function createAdminRouter(options: {
 
     const rawTrigger = body['trigger']
     if (rawTrigger !== undefined && rawTrigger !== null) {
+      try {
+        validateRawTriggerEnums(rawTrigger)
+      } catch (err) {
+        if (err instanceof TriggerValidationError) {
+          return c.json({ detail: err.message }, 422)
+        }
+        throw err
+      }
       const parsedTrigger = TriggerSpecSchema.safeParse(rawTrigger)
       if (!parsedTrigger.success) {
         return c.json(
@@ -3112,13 +3158,16 @@ export function createAdminRouter(options: {
         policy = parsedPolicy.data
       }
       try {
-        validateTriggerSpecForCreate(trigger)
+        const watchOptions = subjectWatchOptions(subject)
+        validateTriggerSpecForCreate(trigger, new Date(), watchOptions)
         const record = subject.alarms.upsert({
           id: requestedId || null,
           message,
           trigger,
           policy,
           tags,
+          workspaceRoot: watchOptions.workspaceRoot,
+          blockedPaths: watchOptions.blockedPaths,
         })
         audit(c, 'alarm.create', record.id)
         return c.json({ id: record.id, alarm: record })

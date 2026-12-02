@@ -5,7 +5,7 @@ import type { TriggerEngine } from '../triggers/engine.js'
 import { describeTriggerSpec } from '../triggers/policy.js'
 import { TriggerLimitError } from '../triggers/store.js'
 import type { TriggerStore } from '../triggers/store.js'
-import { validateTriggerSpecForCreate } from '../triggers/validation.js'
+import { validateRawTriggerEnums, validateTriggerSpecForCreate } from '../triggers/validation.js'
 import type { Tool } from './registry.js'
 
 export { TriggerStore as AlarmStore } from '../triggers/store.js'
@@ -96,7 +96,14 @@ function isLive(record: TriggerRecord): boolean {
  */
 export function createAlarmTools(
   store: TriggerStore,
-  options?: { engine?: TriggerEngine; supportedKinds?: readonly TriggerKind[] },
+  options?: {
+    engine?: TriggerEngine
+    supportedKinds?: readonly TriggerKind[]
+    /** Workspace boundary for `file` triggers created through this tool. */
+    workspaceRoot?: string
+    /** Paths a sprite must not watch; see `SpriteManager.blockedWatchPaths`. */
+    blockedPaths?: readonly string[]
+  },
 ): Tool[] {
   const supportedKinds = resolveSupportedKinds(options)
 
@@ -137,6 +144,7 @@ export function createAlarmTools(
         : undefined
 
       if (args['trigger'] !== undefined && args['trigger'] !== null) {
+        validateRawTriggerEnums(args['trigger'])
         const parsedTrigger = TriggerSpecSchema.safeParse(args['trigger'])
         if (!parsedTrigger.success) {
           throw new Error(
@@ -155,7 +163,10 @@ export function createAlarmTools(
           )
         }
         const policy = parsePolicy(args['policy'])
-        validateTriggerSpecForCreate(trigger)
+        validateTriggerSpecForCreate(trigger, new Date(), {
+          workspaceRoot: options?.workspaceRoot,
+          blockedPaths: options?.blockedPaths,
+        })
         try {
           const record = store.upsert({
             id: requestedId || null,
@@ -164,6 +175,8 @@ export function createAlarmTools(
             policy,
             tags,
             maxActive: options?.engine?.config.maxActivePerRuntime,
+            workspaceRoot: options?.workspaceRoot,
+            blockedPaths: options?.blockedPaths,
           })
           return tr('tool_result.alarm.set_trigger', {
             id: record.id,

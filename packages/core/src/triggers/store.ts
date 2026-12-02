@@ -25,6 +25,19 @@ export interface TriggerUpsertInput {
   tags?: string[]
   /** Overrides the store's guardrail for this creation. */
   maxActive?: number
+  /** Overrides the store's workspace root for a `file` trigger. */
+  workspaceRoot?: string
+  /** Overrides the store's blocked watch paths for a `file` trigger. */
+  blockedPaths?: readonly string[]
+}
+
+/** Workspace-boundary configuration for creation-time `file` trigger checks. */
+export interface TriggerStoreOptions {
+  maxActivePerRuntime?: number
+  workspaceRoot?: string | null
+  blockedPaths?: readonly string[]
+  dataDir?: string | null
+  logsDirs?: readonly string[]
 }
 
 export interface TriggerListFilter {
@@ -181,13 +194,21 @@ export class TriggerStore {
   private readonly restoredLate = new Map<string, number>()
   private readonly listeners = new Set<() => void>()
   private readonly maxActivePerRuntime: number
+  private readonly workspaceRoot: string | null
+  private readonly blockedPaths: readonly string[]
+  private readonly dataDir: string | null
+  private readonly logsDirs: readonly string[]
 
-  constructor(filePath = ':memory:', options: { maxActivePerRuntime?: number } = {}) {
+  constructor(filePath = ':memory:', options: TriggerStoreOptions = {}) {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
     this.maxActivePerRuntime =
       options.maxActivePerRuntime && options.maxActivePerRuntime > 0
         ? Math.trunc(options.maxActivePerRuntime)
         : DEFAULT_TRIGGER_CONFIG.maxActivePerRuntime
+    this.workspaceRoot = options.workspaceRoot?.trim() || null
+    this.blockedPaths = options.blockedPaths ?? []
+    this.dataDir = options.dataDir?.trim() || null
+    this.logsDirs = options.logsDirs ?? []
     if (this.filePath) {
       // Python `AlarmManager.restore`: an alarm whose time passed while the
       // process was down still fires, and says how late it is.
@@ -391,7 +412,12 @@ export class TriggerStore {
     const trigger = normalizeTriggerSpec(input.trigger)
     // Every entry point (tools, admin API, direct callers) gets the same
     // localized validation and the same initial schedule.
-    const validation = validateTriggerSpecForCreate(trigger, now)
+    const validation = validateTriggerSpecForCreate(trigger, now, {
+      workspaceRoot: input.workspaceRoot?.trim() || this.workspaceRoot || undefined,
+      blockedPaths: input.blockedPaths ?? this.blockedPaths,
+      dataDir: this.dataDir ?? undefined,
+      logsDirs: this.logsDirs,
+    })
     const tags = input.tags
       ? [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))]
       : null

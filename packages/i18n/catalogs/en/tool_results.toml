@@ -36,6 +36,16 @@ no_reply_deadline_invalid = "The no_reply deadline '{{deadline}}' is not a valid
 no_reply_deadline_past = "The no_reply deadline '{{deadline}}' must be in the future"
 idle_seconds_invalid = "idle_seconds must be a positive integer"
 idle_participant_required = "An idle trigger with scope 'participant' needs a participant_id"
+workspace_root_required = "A file trigger needs a workspace root to resolve paths against"
+file_paths_required = "A file trigger needs at least one workspace path"
+file_paths_too_many = "A file trigger may watch at most {{max}} paths"
+file_path_empty = "The file trigger path must not be empty"
+file_path_outside_workspace = "The file trigger path '{{path}}' is outside the workspace"
+file_path_denied = "The file trigger path '{{path}}' is a reserved runtime path that cannot be watched"
+file_event_invalid = "Invalid file event '{{event}}'; expected create, modify, or delete"
+lifecycle_event_invalid = "Invalid lifecycle event '{{event}}'; expected one of: {{events}}"
+lifecycle_target_id_empty = "A lifecycle trigger's target_id must not be empty or whitespace-only"
+lifecycle_target_statuses_empty = "Lifecycle target_statuses entries must not be empty"
 
 [tool_result.trigger]
 reminder = "[trigger reminder] {{id}} ({{kind}}): {{message}}"

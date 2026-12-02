@@ -1,9 +1,48 @@
-import type { CronTriggerSpec, TriggerSpec } from '@coworker/contracts'
+import { realpathSync } from 'node:fs'
+import path from 'node:path'
+import type {
+  CronTriggerSpec,
+  FileTriggerEvent,
+  FileTriggerSpec,
+  LifecycleTriggerSpec,
+  TriggerSpec,
+} from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import { Cron } from 'croner'
 
 /** Longest regular expression a trigger pattern may use. */
 export const MAX_TRIGGER_REGEX_LENGTH = 256
+
+/** Upper bound on the workspace paths one `file` trigger may watch. */
+export const MAX_FILE_TRIGGER_PATHS = 20
+
+/** Lifecycle events a `lifecycle` trigger may observe. */
+export const LIFECYCLE_TRIGGER_EVENTS = [
+  'startup',
+  'task_status',
+  'bubble_terminal',
+  'code_job_done',
+] as const
+
+/** File transitions a `file` trigger observes when it does not name any. */
+export const DEFAULT_FILE_TRIGGER_EVENTS: readonly FileTriggerEvent[] = ['create', 'modify']
+
+const FILE_TRIGGER_EVENTS: ReadonlySet<string> = new Set(['create', 'modify', 'delete'])
+
+/** Runtime locations a trigger must be able to resolve against. */
+export interface TriggerSpecValidationOptions {
+  /** Workspace the runtime may watch. Boundary checks run only when set. */
+  workspaceRoot?: string
+  /**
+   * Paths this runtime must not observe, such as the main line's state files
+   * and the directories of other sprites.
+   */
+  blockedPaths?: readonly string[]
+  /** Runtime data directory, used to recognize self-triggering state files. */
+  dataDir?: string
+  /** Runtime log directories, which change constantly and are never watched. */
+  logsDirs?: readonly string[]
+}
 
 /** Raised when a trigger condition is structurally valid but unsafe or unusable. */
 export class TriggerValidationError extends Error {
@@ -348,15 +387,262 @@ export interface TriggerSpecValidationResult {
   nextFireAt: string | null
 }
 
+function normalizeForComparison(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** Whether `target` is `root` itself or lives below it. */
+function isWithinPath(root: string, target: string): boolean {
+  const relative = path.relative(normalizeForComparison(root), normalizeForComparison(target))
+  if (relative === '') return true
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/**
+ * Canonical path of `target`, or of its nearest existing ancestor with the
+ * still-missing suffix reattached. Resolving through the ancestor is what makes
+ * a not-yet-existing watched file safe from a symlinked parent directory.
+ */
+function canonicalPath(target: string): string {
+  let current = path.resolve(target)
+  const missing: string[] = []
+  for (;;) {
+    try {
+      const real = realpathSync.native(current)
+      return missing.length > 0 ? path.join(real, ...missing) : real
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return path.resolve(target)
+      missing.unshift(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+/** Path components used by the denylist checks. */
+function segmentsOf(target: string): string[] {
+  const resolved = path.resolve(target)
+  return resolved.split(/[\\/]+/).filter(Boolean)
+}
+
+function hasSegmentPair(segments: readonly string[], first: string, second: string): boolean {
+  for (let i = 0; i + 1 < segments.length; i += 1) {
+    if (segments[i] === first && segments[i + 1] === second) return true
+  }
+  return false
+}
+
+/**
+ * Self-trigger / high-churn denylist shared by creation-time validation and
+ * the live watcher. `alarms.json`, the short-term snapshot, direct chat, and
+ * interaction logs are written by the runtime itself; watching them would make
+ * the agent feed on its own state.
+ */
+export function isDeniedWorkspaceWatchPath(
+  resolvedPath: string,
+  options: TriggerSpecValidationOptions = {},
+): boolean {
+  const canonical = canonicalPath(resolvedPath)
+  const segments = segmentsOf(canonical)
+  const lowerSegments =
+    process.platform === 'win32' ? segments.map((segment) => segment.toLowerCase()) : segments
+  const baseName = lowerSegments[lowerSegments.length - 1] ?? ''
+
+  if (lowerSegments.includes('node_modules')) return true
+  if (hasSegmentPair(lowerSegments, '.git', 'objects')) return true
+  if (hasSegmentPair(lowerSegments, 'data', 'logs')) return true
+  if (/^interactions.*\.jsonl$/.test(baseName)) return true
+  if (baseName === 'short_term_snapshot.json' || baseName === 'direct_chat.jsonl') return true
+  // Alarm stores live in `data/memory/alarms.json` and
+  // `data/sprites/<id>/alarms.json`; any alarm file below the data tree is
+  // Coworker's own state, never workspace content.
+  if (baseName === 'alarms.json' && lowerSegments.includes('data')) return true
+
+  const dataDir = options.dataDir?.trim()
+  if (dataDir) {
+    const dataRoot = path.resolve(dataDir)
+    if (isWithinPath(dataRoot, canonical) && baseName === 'alarms.json') return true
+    if (isWithinPath(path.join(dataRoot, 'logs'), canonical)) return true
+  }
+  for (const logsDir of options.logsDirs ?? []) {
+    const trimmed = logsDir?.trim()
+    if (trimmed && isWithinPath(canonicalPath(trimmed), canonical)) return true
+  }
+  for (const blocked of options.blockedPaths ?? []) {
+    const trimmed = blocked?.trim()
+    if (!trimmed) continue
+    // A sprite must not watch the host's private state or another sprite's
+    // directory. Canonicalizing catches a symlinked shortcut into it.
+    if (isWithinPath(path.resolve(trimmed), canonical)) return true
+    if (isWithinPath(canonicalPath(trimmed), canonical)) return true
+  }
+  return false
+}
+
+/**
+ * Resolves one `file` trigger path against the workspace root and enforces the
+ * workspace boundary and the self-trigger denylist. Returns the absolute path
+ * the watcher should use.
+ */
+export function resolveWorkspaceWatchPath(
+  rawPath: string,
+  options: TriggerSpecValidationOptions,
+): string {
+  const root = options.workspaceRoot?.trim()
+  if (!root) {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.workspace_root_required'))
+  }
+  const requested = typeof rawPath === 'string' ? rawPath.trim() : ''
+  if (!requested) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.file_path_empty', { path: String(rawPath ?? '') }),
+    )
+  }
+  const workspaceRoot = path.resolve(root)
+  const resolved = path.resolve(workspaceRoot, requested)
+  if (
+    !isWithinPath(workspaceRoot, resolved) ||
+    !isWithinPath(canonicalPath(workspaceRoot), canonicalPath(resolved))
+  ) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.file_path_outside_workspace', { path: requested }),
+    )
+  }
+  if (isDeniedWorkspaceWatchPath(resolved, options)) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.file_path_denied', { path: requested }),
+    )
+  }
+  return resolved
+}
+
+/** Compatibility alias for callers that read the helper as a validator. */
+export function validateWorkspaceWatchPath(
+  rawPath: string,
+  options: TriggerSpecValidationOptions,
+): string {
+  return resolveWorkspaceWatchPath(rawPath, options)
+}
+
+/** Validates the structural and, when possible, workspace parts of a file trigger. */
+export function validateFileTrigger(
+  spec: FileTriggerSpec,
+  options: TriggerSpecValidationOptions = {},
+): string[] {
+  if (!Array.isArray(spec.paths) || spec.paths.length === 0) {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.file_paths_required'))
+  }
+  if (spec.paths.length > MAX_FILE_TRIGGER_PATHS) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.file_paths_too_many', { max: MAX_FILE_TRIGGER_PATHS }),
+    )
+  }
+  for (const event of spec.events ?? []) {
+    if (!FILE_TRIGGER_EVENTS.has(event)) {
+      throw new TriggerValidationError(
+        tr('tool_result.trigger_validation.file_event_invalid', { event: String(event) }),
+      )
+    }
+  }
+  const pattern = spec.content_pattern?.trim()
+  if (pattern && spec.match_mode === 'regex') {
+    validateSafeRegex(pattern)
+  }
+  if (!options.workspaceRoot?.trim()) {
+    // Without a root there is nothing to resolve against; the structural
+    // checks above already reject empty path lists and unsafe regexes.
+    for (const rawPath of spec.paths) {
+      if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+        throw new TriggerValidationError(
+          tr('tool_result.trigger_validation.file_path_empty', { path: String(rawPath ?? '') }),
+        )
+      }
+    }
+    return []
+  }
+  return spec.paths.map((rawPath) => resolveWorkspaceWatchPath(rawPath, options))
+}
+
+/** Validates the lifecycle event, target id, and target statuses. */
+export function validateLifecycleTrigger(spec: LifecycleTriggerSpec): void {
+  if (!(LIFECYCLE_TRIGGER_EVENTS as readonly string[]).includes(spec.event)) {
+    throw new TriggerValidationError(
+      tr('tool_result.trigger_validation.lifecycle_event_invalid', {
+        event: String(spec.event),
+        events: LIFECYCLE_TRIGGER_EVENTS.join(', '),
+      }),
+    )
+  }
+  if (spec.target_id !== undefined && spec.target_id !== null && spec.target_id.trim() === '') {
+    throw new TriggerValidationError(tr('tool_result.trigger_validation.lifecycle_target_id_empty'))
+  }
+  for (const status of spec.target_statuses ?? []) {
+    if (typeof status !== 'string' || status.trim() === '') {
+      throw new TriggerValidationError(
+        tr('tool_result.trigger_validation.lifecycle_target_statuses_empty'),
+      )
+    }
+  }
+}
+
+/**
+ * Checks enum values on a raw trigger object before schema parsing, so an
+ * invalid lifecycle event or file transition reports a localized message
+ * instead of a generic schema issue.
+ */
+export function validateRawTriggerEnums(raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const record = raw as Record<string, unknown>
+  if (record['kind'] === 'lifecycle') {
+    const event = record['event']
+    if (
+      typeof event !== 'string' ||
+      !(LIFECYCLE_TRIGGER_EVENTS as readonly string[]).includes(event)
+    ) {
+      throw new TriggerValidationError(
+        tr('tool_result.trigger_validation.lifecycle_event_invalid', {
+          event: String(event),
+          events: LIFECYCLE_TRIGGER_EVENTS.join(', '),
+        }),
+      )
+    }
+  }
+  if (record['kind'] === 'file' && Array.isArray(record['events'])) {
+    for (const event of record['events']) {
+      if (typeof event !== 'string' || !FILE_TRIGGER_EVENTS.has(event)) {
+        throw new TriggerValidationError(
+          tr('tool_result.trigger_validation.file_event_invalid', { event: String(event) }),
+        )
+      }
+    }
+  }
+}
+
+type ValidationNowOrOptions = Date | TriggerSpecValidationOptions
+
+function splitValidationArguments(
+  nowOrOptions: ValidationNowOrOptions,
+  maybeOptions: TriggerSpecValidationOptions,
+): { now: Date; options: TriggerSpecValidationOptions } {
+  if (nowOrOptions instanceof Date) return { now: nowOrOptions, options: maybeOptions }
+  return { now: new Date(), options: nowOrOptions }
+}
+
 /**
  * Validates a trigger condition at creation time. Time triggers keep their
- * historical validation in the tools/admin API; the M1 event and calendar
+ * historical validation in the tools/admin API; the M1/M2 event and calendar
  * kinds are checked here so every entry point fails the same localized way.
+ *
+ * `nowOrOptions` accepts either the evaluation instant (the historical second
+ * argument) or the workspace-boundary options directly.
  */
 export function validateTriggerSpecForCreate(
   spec: TriggerSpec,
-  now: Date = new Date(),
+  nowOrOptions: ValidationNowOrOptions = new Date(),
+  maybeOptions: TriggerSpecValidationOptions = {},
 ): TriggerSpecValidationResult {
+  const { now, options } = splitValidationArguments(nowOrOptions, maybeOptions)
   switch (spec.kind) {
     case 'cron':
       return validateCronTrigger(spec, now)
@@ -412,6 +698,14 @@ export function validateTriggerSpecForCreate(
       }
       return { nextFireAt: null }
     }
+
+    case 'lifecycle':
+      validateLifecycleTrigger(spec)
+      return { nextFireAt: null }
+
+    case 'file':
+      validateFileTrigger(spec, options)
+      return { nextFireAt: null }
 
     default:
       return { nextFireAt: null }

@@ -6,8 +6,11 @@ import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import { getLogger } from '../logger.js'
 import { PAGE_CHAR_LIMIT, PAGE_CHAR_MAX, paginateText } from './paginate.js'
 import type { Tool } from './registry.js'
+
+const log = getLogger('core.tools.code')
 
 export type CodeJobStatus = 'running' | 'done' | 'killed' | 'timed_out'
 
@@ -19,6 +22,9 @@ export interface CodeJobSnapshot {
   stdout: string
   stderr: string
 }
+
+/** Called once when a background job reaches `done`, `killed`, or `timed_out`. */
+export type CodeJobFinishedListener = (snapshot: CodeJobSnapshot) => void
 
 type CodeLanguage = CodeJobSnapshot['language']
 
@@ -36,6 +42,8 @@ interface InternalJob {
   timer: NodeJS.Timeout | null
   startedAt: number
   endedAt: number | null
+  /** The terminal notification has been delivered to `onJobFinished` listeners. */
+  notifiedFinished: boolean
 }
 
 export interface CodeJobRunnerOptions {
@@ -181,6 +189,7 @@ function spawnShell(command: string, options: SpawnOptions): ChildProcess {
 
 export class CodeJobRunner {
   private readonly jobs = new Map<string, InternalJob>()
+  private readonly finishedListeners = new Set<CodeJobFinishedListener>()
   private sweepTimer: NodeJS.Timeout | null = null
   private _hardTimeoutMs: number
   private readonly jobTtlMs: number
@@ -265,12 +274,14 @@ export class CodeJobRunner {
       timer: null,
       startedAt: Date.now(),
       endedAt: null,
+      notifiedFinished: false,
     }
 
     const finish = (): void => {
       if (job.timer) clearTimeout(job.timer)
       job.timer = null
       job.endedAt = Date.now()
+      this.notifyJobFinished(job)
       resolveDone()
       this.ensureSweep()
     }
@@ -301,6 +312,7 @@ export class CodeJobRunner {
     job.timer = setTimeout(() => {
       if (job.status === 'running') {
         job.status = 'timed_out'
+        this.notifyJobFinished(job)
         killProcessTree(proc.pid)
       }
     }, timeoutMs)
@@ -374,6 +386,10 @@ export class CodeJobRunner {
   snapshot(id: string): CodeJobSnapshot | null {
     const job = this.jobs.get(id)
     if (!job) return null
+    return this.snapshotOf(job)
+  }
+
+  private snapshotOf(job: InternalJob): CodeJobSnapshot {
     return {
       job_id: job.id,
       language: job.language,
@@ -381,6 +397,30 @@ export class CodeJobRunner {
       exit_code: job.exitCode,
       stdout: job.stdout,
       stderr: job.stderr,
+    }
+  }
+
+  /**
+   * Follows jobs reaching `done`, `killed`, or `timed_out`. The listener is
+   * called exactly once per job and a listener fault never affects the job.
+   */
+  onJobFinished(listener: CodeJobFinishedListener): () => void {
+    this.finishedListeners.add(listener)
+    return () => {
+      this.finishedListeners.delete(listener)
+    }
+  }
+
+  private notifyJobFinished(job: InternalJob): void {
+    if (job.notifiedFinished || job.status === 'running') return
+    job.notifiedFinished = true
+    const snapshot = this.snapshotOf(job)
+    for (const listener of [...this.finishedListeners]) {
+      try {
+        listener(snapshot)
+      } catch (err) {
+        log.warn(`Code job finished listener failed for ${job.id}:`, err)
+      }
     }
   }
 
@@ -424,6 +464,7 @@ export class CodeJobRunner {
     if (!job) return false
     if (job.status === 'running') {
       job.status = 'killed'
+      this.notifyJobFinished(job)
       if (job.timer) clearTimeout(job.timer)
       job.timer = null
       killProcessTree(job.proc.pid)

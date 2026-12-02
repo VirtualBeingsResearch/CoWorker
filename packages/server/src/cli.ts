@@ -648,7 +648,11 @@ export async function createRuntimeFromConfig(
     enabled: config.memory.chromaAutofix,
   })
 
-  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'))
+  const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'), {
+    workspaceRoot,
+    dataDir: config.dataDir,
+    logsDirs: [logsDir],
+  })
   const tasks = new TaskStore(path.join(config.dataDir, 'tasks.json'))
   const personaEnabled =
     typeof effMemory['persona_enabled'] === 'boolean'
@@ -992,6 +996,11 @@ export async function createRuntimeFromConfig(
     usageStats,
     bubbles,
     interactionLog,
+    // File triggers stay inside the main workspace and observe its code jobs.
+    workspaceRoot,
+    codeRunner,
+    dataDir: config.dataDir,
+    logsDirs: [logsDir],
     startupEnvironment: envSnapshot.environmentFragment,
     startupEnvironmentDiff: envSnapshot.envDiff,
     startupLocaleDiff: envSnapshot.localeDiff,
@@ -1157,7 +1166,10 @@ export async function createRuntimeFromConfig(
       brain,
       snapshotDir: path.join(config.dataDir, 'memory', 'query-memory'),
     }),
-    ...createAlarmTools(alarms, { engine: runtime.triggerEngine ?? undefined }),
+    ...createAlarmTools(alarms, {
+      engine: runtime.triggerEngine ?? undefined,
+      workspaceRoot,
+    }),
     ...createTaskTools(tasks),
     ...(persons ? createPersonaTools(persons) : []),
     ...createSystemTools({

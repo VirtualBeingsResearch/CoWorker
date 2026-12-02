@@ -36,6 +36,16 @@ no_reply_deadline_invalid = "未回复触发器的截止时间 '{{deadline}}' �
 no_reply_deadline_past = "未回复触发器的截止时间 '{{deadline}}' 必须在未来"
 idle_seconds_invalid = "idle_seconds 必须是正整数"
 idle_participant_required = "scope 为 'participant' 的静默触发器需要 participant_id"
+workspace_root_required = "文件触发器需要工作区根目录来解析路径"
+file_paths_required = "文件触发器至少需要一个工作区路径"
+file_paths_too_many = "文件触发器最多只能监听 {{max}} 个路径"
+file_path_empty = "文件触发器的路径不能为空"
+file_path_outside_workspace = "文件触发器路径 '{{path}}' 位于工作区之外"
+file_path_denied = "文件触发器路径 '{{path}}' 是运行时保留路径，不能监听"
+file_event_invalid = "无效的文件事件 '{{event}}'；应为 create、modify 或 delete"
+lifecycle_event_invalid = "无效的生命周期事件 '{{event}}'；应为：{{events}}"
+lifecycle_target_id_empty = "生命周期触发器的 target_id 不能为空或仅含空白字符"
+lifecycle_target_statuses_empty = "生命周期 target_statuses 的条目不能为空"
 
 [tool_result.trigger]
 reminder = "[触发器提醒] {{id}}（{{kind}}）：{{message}}"

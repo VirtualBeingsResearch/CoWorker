@@ -27,7 +27,10 @@ import { CronTriggerSource } from './triggers/cronSource.js'
 import { MessageTriggerSource } from './triggers/messageSource.js'
 import { NoReplyTriggerSource } from './triggers/noReplySource.js'
 import { IdleTriggerSource } from './triggers/idleSource.js'
+import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
+import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
 import type { TriggerDeliveryPayload } from './triggers/types.js'
+import type { CodeJobRunner } from './tools/codeTools.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const log = getLogger('core.agent')
@@ -198,6 +201,16 @@ export interface AgentRuntimeOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
+  /** Root of the workspace `file` triggers may watch; defaults to the process cwd. */
+  workspaceRoot?: string
+  /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
+  codeRunner?: CodeJobRunner | null
+  /** Paths this runtime's file watcher must not observe (sprite state and peers). */
+  blockedPaths?: readonly string[]
+  /** Runtime data directory, used to recognize self-triggering files. */
+  dataDir?: string
+  /** Runtime log directories, which must never be watched. */
+  logsDirs?: readonly string[]
   concurrencyHint?: ConcurrencyHintTrackerOptions
   backupDir?: string
   subconsciousIntervalCycles?: number
@@ -229,6 +242,14 @@ export class AgentRuntime {
   readonly alarms: AlarmStore | null
   /** Unified trigger engine around `alarms`; null when the runtime has no alarm store. */
   readonly triggerEngine: TriggerEngine | null
+  /** Observes startup, tasks, bubble terminals, and code jobs. */
+  readonly lifecycleSource: LifecycleTriggerSource | null
+  /** Watches workspace files inside `workspaceRoot`. */
+  readonly fileWatchSource: FileWatchTriggerSource | null
+  /** Root passed to file triggers and to tools that need a workspace. */
+  readonly workspaceRoot: string
+  /** Code job runner of this runtime, when one was supplied. */
+  readonly codeRunner: CodeJobRunner | null
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
@@ -318,6 +339,8 @@ export class AgentRuntime {
         : undefined,
     )
     this.identity = { name: options.identityName ?? '' }
+    this.workspaceRoot = path.resolve(options.workspaceRoot?.trim() || process.cwd())
+    this.codeRunner = options.codeRunner ?? null
     this.alarms = options.alarms ?? null
     this.triggerEngine = this.alarms
       ? new TriggerEngine({
@@ -325,6 +348,8 @@ export class AgentRuntime {
           onDeliver: (payload) => this.deliverTriggerPayload(payload),
         })
       : null
+    this.lifecycleSource = null
+    this.fileWatchSource = null
     if (this.triggerEngine && this.alarms) {
       this.triggerEngine.registerSource(new TimeTriggerSource(this.alarms, this.triggerEngine))
       this.triggerEngine.registerSource(new CronTriggerSource(this.alarms, this.triggerEngine))
@@ -337,6 +362,23 @@ export class AgentRuntime {
       this.triggerEngine.registerSource(
         new IdleTriggerSource(this.inboxWatcher, this.triggerEngine),
       )
+      this.lifecycleSource = new LifecycleTriggerSource(
+        {
+          tasks: options.tasks,
+          bubbles: options.bubbles?.store,
+          codeJobs: options.codeRunner ?? undefined,
+        },
+        this.triggerEngine,
+      )
+      this.triggerEngine.registerSource(this.lifecycleSource)
+      this.fileWatchSource = new FileWatchTriggerSource({
+        workspaceRoot: this.workspaceRoot,
+        sink: this.triggerEngine,
+        blockedPaths: options.blockedPaths,
+        dataDir: options.dataDir,
+        logsDirs: options.logsDirs,
+      })
+      this.triggerEngine.registerSource(this.fileWatchSource)
     }
     this.interactionLog = options.interactionLog ?? null
     const alarmCount = this.liveTriggerCount()
@@ -866,6 +908,13 @@ export class AgentRuntime {
     if (this.triggerEngine) {
       this.triggerEngine.start()
     }
+    // Startup recovery (interrupted bubbles, restored state) has already run
+    // by the time the loop starts; lifecycle `startup` triggers observe it once.
+    this.lifecycleSource?.notifyStartup({
+      startup_reason: this.startupReason,
+      restored_messages: this.shortTerm.all().length,
+      live_triggers: this.liveTriggerCount(),
+    })
 
     this.loopPromise = (async () => {
       if (this.state.passive_mode && !this.recoveredFromRestartTool && !ac.signal.aborted) {

@@ -23,6 +23,17 @@ export interface TaskRecord {
   updated_at: string
 }
 
+/**
+ * Read-only notification of a task mutation, used by event-driven trigger
+ * sources. `previousStatus` is `null` when the task was just created.
+ */
+export interface TaskChangeEvent {
+  taskId: string
+  status: TaskUpdateStatus
+  previousStatus: TaskStatus | null
+  description: string
+}
+
 /** What `TaskStore.update` returns for `status: 'deleted'`: the task as it was, now removed. */
 export interface DeletedTaskRecord extends Omit<TaskRecord, 'status'> {
   status: 'deleted'
@@ -324,6 +335,7 @@ function timestampOf(task: TaskRecord): number {
 export class TaskStore {
   private readonly filePath: string | null
   private readonly tasks = new Map<string, TaskRecord>()
+  private readonly changeListeners = new Set<(event: TaskChangeEvent) => void>()
 
   constructor(filePath = ':memory:') {
     this.filePath = filePath && filePath !== ':memory:' ? filePath : null
@@ -362,6 +374,27 @@ export class TaskStore {
     }
   }
 
+  /**
+   * Follows task creations and updates. The listener runs after the mutation
+   * has been persisted, and a listener fault can never break the task store.
+   */
+  onTaskChange(listener: (event: TaskChangeEvent) => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyTaskChange(event: TaskChangeEvent): void {
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn('Task change listener failed:', err)
+      }
+    }
+  }
+
   create(description: string, details = '', status: TaskStatus = 'pending'): TaskRecord {
     // Callers may pass anything at runtime; `deleted` is not a state a new task can have.
     const statusKey: string = status
@@ -379,6 +412,12 @@ export class TaskStore {
     }
     this.tasks.set(record.id, record)
     this.persist()
+    this.notifyTaskChange({
+      taskId: record.id,
+      status: record.status,
+      previousStatus: null,
+      description: record.description,
+    })
     return { ...record }
   }
 
@@ -419,6 +458,12 @@ export class TaskStore {
       const deleted: DeletedTaskRecord = { ...existing, status: 'deleted', updated_at: nowIso() }
       this.tasks.delete(id)
       this.persist()
+      this.notifyTaskChange({
+        taskId: id,
+        status: 'deleted',
+        previousStatus: existing.status,
+        description: deleted.description,
+      })
       return deleted
     }
 
@@ -449,6 +494,12 @@ export class TaskStore {
     }
     this.tasks.set(id, updated)
     this.persist()
+    this.notifyTaskChange({
+      taskId: id,
+      status: updated.status,
+      previousStatus: existing.status,
+      description: updated.description,
+    })
     return { ...updated }
   }
 
