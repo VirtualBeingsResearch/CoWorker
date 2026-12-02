@@ -1157,7 +1157,7 @@ export async function createRuntimeFromConfig(
       brain,
       snapshotDir: path.join(config.dataDir, 'memory', 'query-memory'),
     }),
-    ...createAlarmTools(alarms),
+    ...createAlarmTools(alarms, { engine: runtime.triggerEngine ?? undefined }),
     ...createTaskTools(tasks),
     ...(persons ? createPersonaTools(persons) : []),
     ...createSystemTools({

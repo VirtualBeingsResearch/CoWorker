@@ -1,217 +1,26 @@
-import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import type { TriggerKind, TriggerPolicy, TriggerRecord, TriggerSpec } from '@coworker/contracts'
+import { TriggerKindSchema, TriggerPolicyInputSchema, TriggerSpecSchema } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import { atomicWriteJsonSync } from '../jsonPersistence.js'
-import { getLogger } from '../logger.js'
+import type { TriggerEngine } from '../triggers/engine.js'
+import { describeTriggerSpec } from '../triggers/policy.js'
+import { TriggerLimitError } from '../triggers/store.js'
+import type { TriggerStore } from '../triggers/store.js'
 import type { Tool } from './registry.js'
 
-const log = getLogger('core.tools.alarm')
+export { TriggerStore as AlarmStore } from '../triggers/store.js'
+export type { AlarmRecord } from '../triggers/types.js'
 
-export interface AlarmRecord {
-  id: string
-  trigger_at: string
-  fire_at: string
-  message: string
-  repeat_seconds: number | null
-  created_at: string
-  fired: boolean
-  /**
-   * Seconds an alarm was already overdue when its file was loaded, because the
-   * process that should have fired it was not running. Only the record
-   * `claimDue` hands out for that first firing carries it; a later repeat of
-   * the same alarm is on time again.
-   */
-  restored_late_seconds?: number
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function normalizeRepeat(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
-}
-
-function parseRawAlarm(raw: unknown): AlarmRecord | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>
-  const id = String(rec['alarm_id'] ?? rec['id'] ?? '').trim()
-  const rawFireAt = String(
-    rec['next_trigger_at'] ?? rec['trigger_at'] ?? rec['fire_at'] ?? '',
-  ).trim()
-  if (!id || !rawFireAt) return null
-  const parsedTime = Date.parse(rawFireAt)
-  if (!Number.isFinite(parsedTime)) return null
-  const fireIso = new Date(parsedTime).toISOString()
-  const createdRaw = String(rec['created_at'] ?? '').trim()
-  const createdAt =
-    createdRaw && Number.isFinite(Date.parse(createdRaw))
-      ? new Date(Date.parse(createdRaw)).toISOString()
-      : fireIso
-  const fired =
-    typeof rec['fired'] === 'boolean'
-      ? rec['fired']
-      : typeof rec['fired'] === 'number'
-        ? rec['fired'] !== 0
-        : false
-  return {
-    id,
-    trigger_at: fireIso,
-    fire_at: fireIso,
-    message: String(rec['message'] ?? ''),
-    repeat_seconds: normalizeRepeat(rec['repeat_seconds']),
-    created_at: createdAt,
-    fired,
-  }
-}
-
-/**
- * Persistent JSON-backed AlarmStore (`alarms.json`) compatible with Python's
- * `AlarmManager` schema (`alarm_id`, `next_trigger_at`, `message`, `repeat_seconds`).
- */
-export class AlarmStore {
-  private readonly filePath: string | null
-  private readonly alarms = new Map<string, AlarmRecord>()
-  /** Alarms that were already overdue when the file was loaded, and by how many seconds. */
-  private readonly restoredLate = new Map<string, number>()
-
-  constructor(filePath = ':memory:') {
-    this.filePath = filePath && filePath !== ':memory:' ? filePath : null
-    if (this.filePath) {
-      // Python `AlarmManager.restore`: an alarm whose time passed while the
-      // process was down still fires, and says how late it is.
-      // The file is read here, not through `readJsonFileSync`, so a failure can be reported.
-      let parsed: unknown = null
-      if (existsSync(this.filePath)) {
-        try {
-          const raw = readFileSync(this.filePath, 'utf8')
-          if (raw.trim()) parsed = JSON.parse(raw)
-        } catch (err) {
-          log.warn(`Failed to read alarm state from ${this.filePath}:`, err)
-        }
-      }
-      let restored = 0
-      if (Array.isArray(parsed)) {
-        const loadedAt = Date.now()
-        for (const item of parsed) {
-          const record = parseRawAlarm(item)
-          if (record) {
-            this.alarms.set(record.id, record)
-            restored += 1
-            const lateMs = loadedAt - Date.parse(record.fire_at)
-            if (lateMs > 0) this.restoredLate.set(record.id, Math.trunc(lateMs / 1000))
-          }
-        }
-      }
-      if (restored > 0) {
-        log.info(`Restored ${restored} alarm(s) from ${this.filePath}`)
-      }
-    }
-  }
-
-  private persist(): void {
-    if (!this.filePath) return
-    const active = [...this.alarms.values()]
-      .filter((a) => !a.fired)
-      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
-      .map((a) => ({
-        alarm_id: a.id,
-        next_trigger_at: a.fire_at,
-        message: a.message,
-        repeat_seconds: a.repeat_seconds,
-        created_at: a.created_at,
-      }))
-    try {
-      atomicWriteJsonSync(this.filePath, active)
-    } catch (err) {
-      // Python went on after this failure; here it still reaches the caller.
-      log.warn('Failed to save alarm state:', err)
-      throw err
-    }
-  }
-
-  /**
-   * Schedules an alarm. A caller-supplied `id` (for example from `set_alarm`'s
-   * `alarm_id`) replaces any pending alarm with the same id.
-   */
-  set(
-    fireAt: Date,
-    message: string,
-    repeatSeconds?: number | null,
-    id?: string | null,
-  ): AlarmRecord {
-    const alarmId = id?.trim() || `alarm_${randomBytes(4).toString('hex')}`
-    const iso = fireAt.toISOString()
-    const record: AlarmRecord = {
-      id: alarmId,
-      trigger_at: iso,
-      fire_at: iso,
-      message,
-      repeat_seconds: normalizeRepeat(repeatSeconds),
-      created_at: new Date().toISOString(),
-      fired: false,
-    }
-    this.restoredLate.delete(alarmId)
-    this.alarms.set(alarmId, record)
-    this.persist()
-    return { ...record }
-  }
-
-  list(includeFired = false): AlarmRecord[] {
-    return [...this.alarms.values()]
-      .filter((a) => includeFired || !a.fired)
-      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
-      .map((a) => ({ ...a }))
-  }
-
-  cancel(id: string): boolean {
-    this.restoredLate.delete(id)
-    const deleted = this.alarms.delete(id)
-    if (deleted) {
-      this.persist()
-    }
-    return deleted
-  }
-
-  claimDue(now = new Date()): AlarmRecord[] {
-    const iso = now.toISOString()
-    const nowMs = now.getTime()
-    const due = [...this.alarms.values()]
-      .filter((a) => !a.fired && a.fire_at <= iso)
-      .sort((a, b) => a.fire_at.localeCompare(b.fire_at))
-    if (due.length === 0) return []
-
-    const claimed: AlarmRecord[] = []
-    for (const alarm of due) {
-      const late = this.restoredLate.get(alarm.id)
-      this.restoredLate.delete(alarm.id)
-      claimed.push(
-        late === undefined
-          ? { ...alarm, fired: true }
-          : { ...alarm, fired: true, restored_late_seconds: late },
-      )
-      const repeat = alarm.repeat_seconds
-      if (repeat !== null && repeat > 0) {
-        const stepMs = repeat * 1000
-        const parsedBase = Date.parse(alarm.fire_at)
-        let nextMs = (Number.isFinite(parsedBase) ? parsedBase : nowMs) + stepMs
-        while (nextMs <= nowMs) {
-          nextMs += stepMs
-        }
-        const nextIso = new Date(nextMs).toISOString()
-        alarm.fire_at = nextIso
-        alarm.trigger_at = nextIso
-        alarm.fired = false
-      } else {
-        alarm.fired = true
-      }
-    }
-    this.persist()
-    for (const alarm of claimed) {
-      log.info(`Alarm fired: [${alarm.id}] ${alarm.message}`)
-    }
-    return claimed
-  }
-
-  close(): void {
-    // No-op: JSON file writes are committed atomically per mutation.
-  }
+function issueSummary(error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.length > 0 ? `${issue.path.map(String).join('.')}: ` : ''
+      return `${path}${issue.message}`
+    })
+    .join('; ')
 }
 
 /** `YYYY-MM-DD HH:MM:SS` in the runtime's local time, the format set_alarm takes. */
@@ -231,17 +40,70 @@ function parseAlarmTime(raw: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 
+function normalizeRepeat(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+}
+
+function resolveSupportedKinds(options?: {
+  engine?: TriggerEngine
+  supportedKinds?: readonly TriggerKind[]
+}): TriggerKind[] {
+  if (options?.supportedKinds) return [...options.supportedKinds]
+  const fromEngine = options?.engine?.supportedKinds() ?? []
+  return fromEngine.length > 0 ? fromEngine : ['time']
+}
+
+/** Validates a caller-supplied partial policy and its expiry timestamp. */
+function parsePolicy(raw: unknown): Partial<TriggerPolicy> | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isRecord(raw)) {
+    throw new Error(tr('tool_result.alarm.invalid_policy', { error: 'Expected an object' }))
+  }
+  const parsed = TriggerPolicyInputSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(tr('tool_result.alarm.invalid_policy', { error: issueSummary(parsed.error) }))
+  }
+  const expiresAt = parsed.data.expires_at
+  if (typeof expiresAt === 'string' && expiresAt.trim() !== '') {
+    const expiresMs = Date.parse(expiresAt)
+    if (!Number.isFinite(expiresMs)) {
+      throw new Error(
+        tr('tool_result.alarm.invalid_policy', { error: 'expires_at must be an ISO timestamp' }),
+      )
+    }
+    if (expiresMs <= Date.now()) {
+      throw new Error(tr('tool_result.alarm.expires_in_past', { time: expiresAt }))
+    }
+  }
+  return parsed.data
+}
+
+function isLive(record: TriggerRecord): boolean {
+  return (
+    record.state.status === 'active' ||
+    record.state.status === 'paused' ||
+    record.state.status === 'error'
+  )
+}
+
 /**
- * Alarm tools aligned with Python's `tools/alarm_tools.py`. A time in the past is
- * rejected instead of firing at once, cancelling an unknown id is an error, and
- * the results are localized confirmations rather than JSON records.
+ * Alarm/trigger tools aligned with Python's `tools/alarm_tools.py`. The three
+ * historical names stay unchanged: `set_alarm`, `list_alarms`, `cancel_alarm`.
+ * Legacy `trigger_at`/`fire_at`/`delay_seconds`/`repeat_seconds` callers keep
+ * their exact validation and confirmation text; `trigger`/`policy`/`tags`
+ * activate the unified trigger model.
  */
-export function createAlarmTools(store: AlarmStore): Tool[] {
+export function createAlarmTools(
+  store: TriggerStore,
+  options?: { engine?: TriggerEngine; supportedKinds?: readonly TriggerKind[] },
+): Tool[] {
+  const supportedKinds = resolveSupportedKinds(options)
+
   const setAlarm: Tool = {
     definition: {
       name: 'set_alarm',
       description:
-        'Schedule a future reminder alarm by ISO timestamp (trigger_at), optionally repeating.',
+        'Schedule a future reminder alarm by ISO timestamp (trigger_at), optionally repeating, or create a unified trigger with a `trigger` condition.',
       parameters: {
         type: 'object',
         properties: {
@@ -249,12 +111,71 @@ export function createAlarmTools(store: AlarmStore): Tool[] {
           message: { type: 'string' },
           alarm_id: { type: 'string' },
           repeat_seconds: { type: 'integer', minimum: 1 },
+          trigger: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: TriggerKindSchema.options },
+            },
+            required: ['kind'],
+            additionalProperties: true,
+          },
+          policy: { type: 'object', additionalProperties: true },
+          tags: { type: 'array', items: { type: 'string' } },
         },
-        required: ['trigger_at', 'message'],
+        required: ['message'],
       },
     },
     async execute(args) {
       const message = String(args['message'] ?? '').trim()
+      const requestedId = typeof args['alarm_id'] === 'string' ? args['alarm_id'].trim() : ''
+      const tags = Array.isArray(args['tags'])
+        ? args['tags']
+            .filter((tag): tag is string => typeof tag === 'string')
+            .map((tag) => tag.trim())
+            .filter(Boolean)
+        : undefined
+
+      if (args['trigger'] !== undefined && args['trigger'] !== null) {
+        const parsedTrigger = TriggerSpecSchema.safeParse(args['trigger'])
+        if (!parsedTrigger.success) {
+          throw new Error(
+            tr('tool_result.alarm.invalid_trigger', {
+              error: issueSummary(parsedTrigger.error),
+            }),
+          )
+        }
+        const trigger: TriggerSpec = parsedTrigger.data
+        if (!supportedKinds.includes(trigger.kind)) {
+          throw new Error(
+            tr('tool_result.alarm.unsupported_kind', {
+              kind: trigger.kind,
+              supported: supportedKinds.join(', '),
+            }),
+          )
+        }
+        const policy = parsePolicy(args['policy'])
+        try {
+          const record = store.upsert({
+            id: requestedId || null,
+            message,
+            trigger,
+            policy,
+            tags,
+            maxActive: options?.engine?.config.maxActivePerRuntime,
+          })
+          return tr('tool_result.alarm.set_trigger', {
+            id: record.id,
+            kind: record.trigger.kind,
+            condition: describeTriggerSpec(record.trigger),
+          })
+        } catch (err) {
+          if (err instanceof TriggerLimitError) {
+            throw new Error(tr('tool_result.alarm.limit', { max: err.max }), { cause: err })
+          }
+          throw err
+        }
+      }
+
       const rawTime =
         typeof args['trigger_at'] === 'string'
           ? args['trigger_at']
@@ -273,18 +194,40 @@ export function createAlarmTools(store: AlarmStore): Tool[] {
       if (delaySeconds < 0) {
         throw new Error(tr('tool_result.alarm.past_time', { time: shownTime }))
       }
-      const rawRepeat = args['repeat_seconds']
-      const repeatSeconds =
-        typeof rawRepeat === 'number' && Number.isFinite(rawRepeat) && rawRepeat > 0
-          ? Math.trunc(rawRepeat)
-          : null
-      const requestedId = typeof args['alarm_id'] === 'string' ? args['alarm_id'].trim() : ''
-      const record = store.set(fireAt, message, repeatSeconds, requestedId || null)
+      const repeatSeconds = normalizeRepeat(args['repeat_seconds'])
+      const policy = parsePolicy(args['policy'])
+
+      let recordId: string
+      try {
+        if (policy || tags) {
+          const trigger: TriggerSpec = {
+            kind: 'time',
+            at: fireAt.toISOString(),
+            repeat_seconds: repeatSeconds,
+          }
+          recordId = store.upsert({
+            id: requestedId || null,
+            message,
+            trigger,
+            policy,
+            tags,
+            maxActive: options?.engine?.config.maxActivePerRuntime,
+          }).id
+        } else {
+          recordId = store.set(fireAt, message, repeatSeconds, requestedId || null).id
+        }
+      } catch (err) {
+        if (err instanceof TriggerLimitError) {
+          throw new Error(tr('tool_result.alarm.limit', { max: err.max }), { cause: err })
+        }
+        throw err
+      }
+
       const mode = repeatSeconds
         ? tr('tool_result.alarm.repeat_set', { seconds: repeatSeconds })
         : tr('tool_result.alarm.once')
       return tr('tool_result.alarm.set', {
-        id: record.id,
+        id: recordId,
         time: shownTime,
         delay: String(Math.round(delaySeconds)),
         mode,
@@ -295,19 +238,64 @@ export function createAlarmTools(store: AlarmStore): Tool[] {
   const listAlarms: Tool = {
     definition: {
       name: 'list_alarms',
-      description: 'List active scheduled alarms.',
-      parameters: { type: 'object', properties: {}, required: [] },
+      description: 'List pending alarms and triggers, optionally filtered by status or kind.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['active', 'paused', 'all'] },
+          kind: { type: 'string', enum: TriggerKindSchema.options },
+        },
+        required: [],
+      },
     },
-    async execute() {
-      const alarms = store.list(false)
-      if (alarms.length === 0) return tr('tool_result.alarm.none')
+    async execute(args) {
+      const rawStatus = args['status']
+      if (
+        rawStatus !== undefined &&
+        rawStatus !== 'active' &&
+        rawStatus !== 'paused' &&
+        rawStatus !== 'all'
+      ) {
+        throw new Error(tr('tool_result.alarm.invalid_filter', { error: String(rawStatus) }))
+      }
+      const rawKind = args['kind']
+      let kind: TriggerKind | undefined
+      if (rawKind !== undefined) {
+        const parsedKind = TriggerKindSchema.safeParse(rawKind)
+        if (!parsedKind.success) {
+          throw new Error(tr('tool_result.alarm.invalid_filter', { error: String(rawKind) }))
+        }
+        kind = parsedKind.data
+      }
+
+      let records: TriggerRecord[]
+      if (rawStatus === undefined) {
+        records = store.listRecords({ status: 'all', kind }).filter(isLive)
+      } else {
+        records = store.listRecords({ status: rawStatus, kind })
+      }
+      if (records.length === 0) return tr('tool_result.alarm.none')
+
       const lines = [tr('tool_result.alarm.title')]
-      for (const alarm of alarms) {
-        const mode = alarm.repeat_seconds
-          ? tr('tool_result.alarm.repeat_list', { seconds: alarm.repeat_seconds })
-          : tr('tool_result.alarm.once')
+      for (const record of records) {
+        if (record.trigger.kind === 'time' && record.state.status === 'active') {
+          const repeatSeconds = record.trigger.repeat_seconds ?? null
+          const mode = repeatSeconds
+            ? tr('tool_result.alarm.repeat_list', { seconds: repeatSeconds })
+            : tr('tool_result.alarm.once')
+          lines.push(
+            `- [${record.id}] ${formatAlarmTime(record.trigger_at ?? record.trigger.at)} | ${mode} | ${record.message}`,
+          )
+          continue
+        }
         lines.push(
-          `- [${alarm.id}] ${formatAlarmTime(alarm.trigger_at)} | ${mode} | ${alarm.message}`,
+          tr('tool_result.alarm.trigger_line', {
+            id: record.id,
+            kind: record.trigger.kind,
+            status: record.state.status,
+            condition: describeTriggerSpec(record.trigger),
+            message: record.message,
+          }),
         )
       }
       return lines.join('\n')
@@ -317,17 +305,32 @@ export function createAlarmTools(store: AlarmStore): Tool[] {
   const cancelAlarm: Tool = {
     definition: {
       name: 'cancel_alarm',
-      description: 'Cancel a scheduled alarm by id.',
+      description: 'Cancel, pause, or resume an alarm or trigger by id.',
       parameters: {
         type: 'object',
-        properties: { alarm_id: { type: 'string' } },
+        properties: {
+          alarm_id: { type: 'string' },
+          action: { type: 'string', enum: ['cancel', 'pause', 'resume'] },
+        },
         required: ['alarm_id'],
       },
     },
     async execute(args) {
       const id = String(args['alarm_id'] ?? '').trim()
-      if (!store.cancel(id)) throw new Error(tr('tool_result.alarm.missing', { id }))
-      return tr('tool_result.alarm.cancelled', { id })
+      const action = typeof args['action'] === 'string' ? args['action'] : 'cancel'
+      switch (action) {
+        case 'cancel':
+          if (!store.cancel(id)) throw new Error(tr('tool_result.alarm.missing', { id }))
+          return tr('tool_result.alarm.cancelled', { id })
+        case 'pause':
+          if (!store.pause(id)) throw new Error(tr('tool_result.alarm.missing', { id }))
+          return tr('tool_result.alarm.paused', { id })
+        case 'resume':
+          if (!store.resume(id)) throw new Error(tr('tool_result.alarm.missing', { id }))
+          return tr('tool_result.alarm.resumed', { id })
+        default:
+          throw new Error(tr('tool_result.common.unknown_action', { action }))
+      }
     },
   }
 

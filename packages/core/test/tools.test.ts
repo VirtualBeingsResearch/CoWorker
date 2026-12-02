@@ -161,13 +161,13 @@ describe('Slice 2B tools, QR, and BubbleManager', () => {
       // Claiming the due one-shot Python alarm drops it from alarms.json on disk while keeping future repeating alarm
       const claimed = reloaded.claimDue(new Date('2026-11-27T02:00:00.000Z'))
       expect(claimed.map((a) => a.id)).toContain('alarm_py_1')
-      const savedOnDisk = JSON.parse(readFileSync(jsonPath, 'utf8')) as Array<{
-        alarm_id: string
-        next_trigger_at: string
-        repeat_seconds: number | null
-      }>
-      expect(savedOnDisk.some((a) => a.alarm_id === 'alarm_py_1')).toBe(false)
-      expect(savedOnDisk.some((a) => a.alarm_id === repeatAlarm.id)).toBe(true)
+      const savedOnDisk = JSON.parse(readFileSync(jsonPath, 'utf8')) as {
+        schema_version: number
+        triggers: Array<{ id: string }>
+      }
+      expect(savedOnDisk.schema_version).toBe(2)
+      expect(savedOnDisk.triggers.some((alarm) => alarm.id === 'alarm_py_1')).toBe(false)
+      expect(savedOnDisk.triggers.some((alarm) => alarm.id === repeatAlarm.id)).toBe(true)
       reloaded.close()
     } finally {
       rmSync(tmp, { recursive: true, force: true })

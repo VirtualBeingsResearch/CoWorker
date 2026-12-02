@@ -12,6 +12,23 @@ none = "当前没有待触发的闹钟"
 title = "待触发闹钟："
 cancelled = "闹钟 [{{id}}] 已取消"
 missing = "未找到闹钟 [{{id}}]"
+paused = "闹钟 [{{id}}] 已暂停"
+resumed = "闹钟 [{{id}}] 已恢复"
+unsupported_kind = "暂不支持触发器类型 {{kind}}；当前支持：{{supported}}"
+invalid_trigger = "无效的触发器：{{error}}"
+invalid_policy = "无效的触发策略：{{error}}"
+expires_in_past = "触发器过期时间 {{time}} 已过去"
+set_trigger = "触发器已设置：[{{id}}] {{kind}} | {{condition}}"
+trigger_line = "- [{{id}}] {{kind}} | {{status}} | {{condition}} | {{message}}"
+limit = "活跃触发器数量已达上限（{{max}}）"
+invalid_filter = "无效的触发器筛选条件：{{error}}"
+
+[tool_result.trigger]
+reminder = "[触发器提醒] {{id}}（{{kind}}）：{{message}}"
+context = "\n[触发上下文] {{context}}"
+expired = "[触发器已过期] {{id}}（{{kind}}）：{{message}}"
+error = "[触发器错误] {{id}}（{{kind}}）：{{message}}（{{error}}）"
+test = "[触发器测试] {{id}}（{{kind}}）：{{message}}"
 
 [tool_result.common]
 breathe = "🌬️ 呼吸。刚才做了什么？接下来想做什么？继续。"

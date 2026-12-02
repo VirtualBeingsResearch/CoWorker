@@ -12,6 +12,23 @@ none = "There are no pending alarms"
 title = "Pending alarms:"
 cancelled = "Alarm [{{id}}] cancelled"
 missing = "Alarm [{{id}}] not found"
+paused = "Alarm [{{id}}] paused"
+resumed = "Alarm [{{id}}] resumed"
+unsupported_kind = "Trigger kind {{kind}} is not supported yet; supported kinds: {{supported}}"
+invalid_trigger = "Invalid trigger: {{error}}"
+invalid_policy = "Invalid trigger policy: {{error}}"
+expires_in_past = "The trigger expiry {{time}} has already passed"
+set_trigger = "Trigger set: [{{id}}] {{kind}} | {{condition}}"
+trigger_line = "- [{{id}}] {{kind}} | {{status}} | {{condition}} | {{message}}"
+limit = "Too many active triggers (limit {{max}})"
+invalid_filter = "Invalid trigger filter: {{error}}"
+
+[tool_result.trigger]
+reminder = "[trigger reminder] {{id}} ({{kind}}): {{message}}"
+context = "\n[trigger context] {{context}}"
+expired = "[trigger expired] {{id}} ({{kind}}): {{message}}"
+error = "[trigger error] {{id}} ({{kind}}): {{message}} ({{error}})"
+test = "[trigger test] {{id}} ({{kind}}): {{message}}"
 
 [tool_result.common]
 breathe = "🌬️ Breathe. What just happened? What comes next? Continue."

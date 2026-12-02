@@ -21,6 +21,9 @@ import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
 import type { TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
+import { TriggerEngine } from './triggers/engine.js'
+import { TimeTriggerSource } from './triggers/timeSource.js'
+import type { TriggerDeliveryPayload } from './triggers/types.js'
 import type { UsageStatsStore } from './usageStats.js'
 
 const log = getLogger('core.agent')
@@ -220,6 +223,8 @@ export class AgentRuntime {
   readonly identity: { name: string }
   readonly state: AgentState
   readonly alarms: AlarmStore | null
+  /** Unified trigger engine around `alarms`; null when the runtime has no alarm store. */
+  readonly triggerEngine: TriggerEngine | null
   readonly tasks: TaskStore | null
   readonly persons: PersonStore | null
   readonly usageStats: UsageStatsStore | null
@@ -251,7 +256,6 @@ export class AgentRuntime {
   private loopPromise: Promise<void> | null = null
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
-  private alarmTimer: NodeJS.Timeout | null = null
   private taskWatcherTimer: NodeJS.Timeout | null = null
   private readonly taskReminderIntervalCycles: number
   private readonly taskReminderSeconds: number
@@ -311,8 +315,17 @@ export class AgentRuntime {
     )
     this.identity = { name: options.identityName ?? '' }
     this.alarms = options.alarms ?? null
+    this.triggerEngine = this.alarms
+      ? new TriggerEngine({
+          store: this.alarms,
+          onDeliver: (payload) => this.deliverTriggerPayload(payload),
+        })
+      : null
+    if (this.triggerEngine && this.alarms) {
+      this.triggerEngine.registerSource(new TimeTriggerSource(this.alarms, this.triggerEngine))
+    }
     this.interactionLog = options.interactionLog ?? null
-    const alarmCount = this.alarms ? this.alarms.list(false).length : 0
+    const alarmCount = this.liveTriggerCount()
     this.recoveredFromRestartTool = this.shortTerm.recoverPendingRestartToolCalls({
       alarmCount,
       environment: options.startupEnvironment ?? '',
@@ -570,8 +583,7 @@ export class AgentRuntime {
     // the restart; a restart without a snapshot is a fresh start.
     if (this.snapshotRestored) {
       content = tr('startup.system_restarted', { time })
-      const restoredAlarms =
-        options.restoredAlarms ?? (this.alarms ? this.alarms.list(false).length : 0)
+      const restoredAlarms = options.restoredAlarms ?? this.liveTriggerCount()
       if (restoredAlarms > 0) {
         content += tr('startup.alarms_restored', { count: restoredAlarms })
       }
@@ -647,7 +659,7 @@ export class AgentRuntime {
       setup_mode: this.state.setup_mode,
       agent_loop_started: !this.state.setup_mode,
       messages_restored: this.shortTerm.all().length,
-      alarms_restored: this.alarms ? this.alarms.list(false).length : 0,
+      alarms_restored: this.liveTriggerCount(),
     })
   }
 
@@ -837,11 +849,8 @@ export class AgentRuntime {
       this.taskWatcherTimer.unref?.()
     }
 
-    if (this.alarms) {
-      this.alarmTimer = setInterval(() => {
-        this.checkDueAlarms()
-      }, 1000)
-      this.alarmTimer.unref?.()
+    if (this.triggerEngine) {
+      this.triggerEngine.start()
     }
 
     this.loopPromise = (async () => {
@@ -887,10 +896,7 @@ export class AgentRuntime {
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
     this.stopTaskWatcher()
-    if (this.alarmTimer) {
-      clearInterval(this.alarmTimer)
-      this.alarmTimer = null
-    }
+    this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentLoop stopping'))
       this.loopAbort = null
@@ -911,30 +917,32 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * Runs one deterministic trigger evaluation pass. Kept as the direct entry
+   * point for tests that used to claim due alarms here.
+   */
   checkDueAlarms(now = new Date()): number {
+    return this.triggerEngine ? this.triggerEngine.evaluateTick(now) : 0
+  }
+
+  /** Number of loaded triggers that are still alive (active or paused). */
+  private liveTriggerCount(): number {
     if (!this.alarms) return 0
-    const due = this.alarms.claimDue(now)
-    for (const alarm of due) {
-      const late = alarm.restored_late_seconds
-      const message =
-        late === undefined
-          ? alarm.message
-          : tr('tool_result.alarm.display', {
-              message: alarm.message,
-              note: tr('tool_result.alarm.overdue', { seconds: late }),
-            })
-      const content = tr('tool_result.alarm.reminder', {
-        id: alarm.id,
-        message,
-      })
-      this.inboxWatcher.push({
-        participant_id: 'alarm',
-        content,
-        conversation_id: null,
-        source: 'alarm',
-      })
-    }
-    return due.length
+    return this.alarms
+      .listRecords({ status: 'all' })
+      .filter((record) => record.state.status === 'active' || record.state.status === 'paused')
+      .length
+  }
+
+  /** Turns a gated trigger delivery into an inbox event that wakes the loop. */
+  private deliverTriggerPayload(payload: TriggerDeliveryPayload): void {
+    const content = this.triggerEngine?.formatTriggerDelivery(payload) ?? payload.record.message
+    this.inboxWatcher.push({
+      participant_id: 'alarm',
+      content,
+      conversation_id: null,
+      source: 'alarm',
+    })
   }
 
   /**
@@ -2020,10 +2028,7 @@ export class AgentRuntime {
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.stopTaskWatcher()
-    if (this.alarmTimer) {
-      clearInterval(this.alarmTimer)
-      this.alarmTimer = null
-    }
+    this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
       this.loopAbort = null

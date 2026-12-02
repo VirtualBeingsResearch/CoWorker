@@ -1407,7 +1407,7 @@ export class SpriteManager {
         brain: context.brain,
         snapshotDir: path.join(context.directory, 'logs', 'memory', 'query-memory'),
       }),
-      ...createAlarmTools(context.alarms),
+      ...createAlarmTools(context.alarms, { engine: runtime.triggerEngine ?? undefined }),
       ...createTaskTools(context.tasks),
       ...createFileTools(context.workspaceRoot, {
         extraRoots: [context.directory],

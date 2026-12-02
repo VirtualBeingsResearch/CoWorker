@@ -16,6 +16,14 @@ import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { AGENT_USER_ID } from '@coworker/contracts'
+import {
+  TriggerKindSchema,
+  TriggerPolicyInputSchema,
+  TriggerSpecSchema,
+  type TriggerKind,
+  type TriggerPolicyInput,
+  type TriggerRecord,
+} from '@coworker/contracts'
 import { spriteMemoryOwner } from '@coworker/memory'
 import type {
   ChannelProgressCoordinator,
@@ -91,6 +99,8 @@ import {
   SYSTEM_PROMPT_VARIABLES,
   TaskStore,
   tr,
+  TriggerEngine,
+  TriggerLimitError,
   TunnelError,
   type WebSearchProviderConfig,
 } from '@coworker/core'
@@ -130,6 +140,13 @@ const log = getLogger('server.adminRoutes')
 const RotateTokenPayloadSchema = z.object({
   token: z.string().min(8),
   explicit: z.boolean().optional(),
+})
+
+const AlarmPatchPayloadSchema = z.object({
+  status: z.enum(['paused', 'active']).optional(),
+  message: z.string().min(1).optional(),
+  policy: TriggerPolicyInputSchema.optional(),
+  tags: z.array(z.string()).optional(),
 })
 
 // Bounds shared with Python `api/admin/router.py` for interaction listings and details.
@@ -1226,7 +1243,7 @@ export function createAdminRouter(options: {
       sleeping: Boolean(runtime?.state.is_sleeping),
       active_bubbles: runtime?.bubbles?.activeCount() ?? 0,
       task_count: runtime?.tasks?.list().length ?? 0,
-      alarm_count: runtime?.alarms?.list(false).length ?? 0,
+      alarm_count: runtime?.alarms?.listRecords().length ?? 0,
       short_term_messages: runtime?.shortTerm.all().length ?? 0,
       memory_tree_nodes: runtime?.shortTerm.listTreeNodes().length ?? 0,
       cycle_count: runtime?.state.cycle_count ?? 0,
@@ -1472,18 +1489,43 @@ export function createAdminRouter(options: {
     }
   }
 
-  const readSubjectAlarms = (subject: AdminSubject) => {
-    if (subject.alarms) return subject.alarms.list(false)
+  const readSubjectAlarms = (
+    subject: AdminSubject,
+    filter: { status?: 'active' | 'paused' | 'all'; kind?: TriggerKind } = {},
+  ): TriggerRecord[] => {
+    if (subject.alarms) return subject.alarms.listRecords(filter)
     if (subject.kind !== 'sprite') return []
     let store: AlarmStore | null = null
     try {
       store = new AlarmStore(spriteAlarmsPath(config.dataDir, subject.spriteId))
-      return store.list(false)
+      return store.listRecords(filter)
     } catch {
       return []
     } finally {
       store?.close()
     }
+  }
+
+  /**
+   * A trigger engine for routes whose runtime did not construct one (for
+   * example an admin store injected by tests). The real main line and loaded
+   * sprites always expose their own engine.
+   */
+  const fallbackTriggerEngines = new WeakMap<AlarmStore, TriggerEngine>()
+  const triggerEngineFor = (subject: AdminSubject): TriggerEngine | null => {
+    if (subject.runtime?.triggerEngine) return subject.runtime.triggerEngine
+    if (!subject.alarms) return null
+    let engine = fallbackTriggerEngines.get(subject.alarms)
+    if (!engine) {
+      engine = new TriggerEngine({ store: subject.alarms, onDeliver: () => {} })
+      fallbackTriggerEngines.set(subject.alarms, engine)
+    }
+    return engine
+  }
+
+  const supportedTriggerKinds = (subject: AdminSubject): TriggerKind[] => {
+    const fromEngine = triggerEngineFor(subject)?.supportedKinds() ?? []
+    return fromEngine.length > 0 ? fromEngine : ['time']
   }
 
   const app = new Hono()
@@ -1800,7 +1842,7 @@ export function createAdminRouter(options: {
 
   app.get('/overview', async (c) => {
     const memories = await runtime.memory.list(AGENT_USER_ID, 1000)
-    const activeAlarms = alarms.list(false)
+    const activeAlarms = alarms.listRecords()
     const activeBubbleCount = bubbles.activeCount()
     const allTasks = runtime.tasks?.list() ?? []
     const activeTasks = allTasks.filter((t) => t.status === 'pending' || t.status === 'in_progress')
@@ -2967,8 +3009,25 @@ export function createAdminRouter(options: {
   app.get('/alarms', (c) => {
     const resolved = resolveAdminSubject(c.req.query('sprite'))
     if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const rawStatus = c.req.query('status')
+    let status: 'active' | 'paused' | 'all' | undefined
+    if (rawStatus !== undefined && rawStatus !== '') {
+      if (rawStatus !== 'active' && rawStatus !== 'paused' && rawStatus !== 'all') {
+        return c.json({ detail: `Invalid status filter: ${rawStatus}` }, 422)
+      }
+      status = rawStatus
+    }
+    const rawKind = c.req.query('kind')
+    let kind: TriggerKind | undefined
+    if (rawKind !== undefined && rawKind !== '') {
+      const parsedKind = TriggerKindSchema.safeParse(rawKind)
+      if (!parsedKind.success) {
+        return c.json({ detail: `Unsupported trigger kind: ${rawKind}` }, 422)
+      }
+      kind = parsedKind.data
+    }
     return c.json({
-      alarms: readSubjectAlarms(resolved.subject),
+      alarms: readSubjectAlarms(resolved.subject, { status, kind }),
       archived: resolved.subject.archived,
     })
   })
@@ -2980,15 +3039,80 @@ export function createAdminRouter(options: {
     if (!subject.alarms) {
       return c.json(spriteFail('api.admin.sprite_archived'), 409)
     }
-    const body = (await c.req.json().catch(() => null)) as {
-      trigger_at?: string
-      fire_at?: string
-      message?: string
-      repeat_seconds?: number | null
-    } | null
-    const message = typeof body?.message === 'string' ? body.message.trim() : ''
-    const rawTime = String(body?.trigger_at ?? body?.fire_at ?? '').trim()
-    if (!message || !rawTime) {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ detail: 'Expected a JSON object body' }, 422)
+    }
+    const message = typeof body['message'] === 'string' ? body['message'].trim() : ''
+    if (!message) {
+      return c.json({ detail: 'message is required' }, 422)
+    }
+    const requestedId = typeof body['alarm_id'] === 'string' ? body['alarm_id'].trim() : ''
+    const tags = Array.isArray(body['tags'])
+      ? body['tags'].filter((tag): tag is string => typeof tag === 'string')
+      : undefined
+
+    const rawTrigger = body['trigger']
+    if (rawTrigger !== undefined && rawTrigger !== null) {
+      const parsedTrigger = TriggerSpecSchema.safeParse(rawTrigger)
+      if (!parsedTrigger.success) {
+        return c.json(
+          { detail: 'Invalid trigger payload', issues: parsedTrigger.error.issues },
+          422,
+        )
+      }
+      const trigger = parsedTrigger.data
+      const supported = supportedTriggerKinds(subject)
+      if (!supported.includes(trigger.kind)) {
+        return c.json(
+          {
+            detail: `Unsupported trigger kind: ${trigger.kind}`,
+            supported_kinds: supported,
+          },
+          422,
+        )
+      }
+      let policy: TriggerPolicyInput | undefined
+      if (body['policy'] !== undefined && body['policy'] !== null) {
+        const parsedPolicy = TriggerPolicyInputSchema.safeParse(body['policy'])
+        if (!parsedPolicy.success) {
+          return c.json(
+            { detail: 'Invalid trigger policy', issues: parsedPolicy.error.issues },
+            422,
+          )
+        }
+        const expiresAt = parsedPolicy.data.expires_at
+        if (typeof expiresAt === 'string' && expiresAt.trim() !== '') {
+          const expiresMs = Date.parse(expiresAt)
+          if (!Number.isFinite(expiresMs)) {
+            return c.json({ detail: 'policy.expires_at must be an ISO timestamp' }, 422)
+          }
+          if (expiresMs <= Date.now()) {
+            return c.json({ detail: 'policy.expires_at is already in the past' }, 422)
+          }
+        }
+        policy = parsedPolicy.data
+      }
+      try {
+        const record = subject.alarms.upsert({
+          id: requestedId || null,
+          message,
+          trigger,
+          policy,
+          tags,
+        })
+        audit(c, 'alarm.create', record.id)
+        return c.json({ id: record.id, alarm: record })
+      } catch (err) {
+        if (err instanceof TriggerLimitError) {
+          return c.json({ detail: `Too many active triggers (limit ${err.max})` }, 422)
+        }
+        throw err
+      }
+    }
+
+    const rawTime = String(body['trigger_at'] ?? body['fire_at'] ?? '').trim()
+    if (!rawTime) {
       return c.json({ detail: 'trigger_at and message are required' }, 422)
     }
     const fireAt = new Date(rawTime)
@@ -2996,12 +3120,66 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'Invalid trigger_at timestamp' }, 422)
     }
     const repeatSeconds =
-      typeof body?.repeat_seconds === 'number' && Number.isFinite(body.repeat_seconds)
-        ? Math.trunc(body.repeat_seconds)
+      typeof body['repeat_seconds'] === 'number' && Number.isFinite(body['repeat_seconds'])
+        ? Math.trunc(body['repeat_seconds'])
         : null
-    const record = subject.alarms.set(fireAt, message, repeatSeconds)
+    const record = subject.alarms.set(fireAt, message, repeatSeconds, requestedId || null)
     audit(c, 'alarm.create', record.id)
     return c.json({ id: record.id, alarm: record })
+  })
+
+  app.patch('/alarms/:id', async (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.alarms) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    const body = (await c.req.json().catch(() => null)) as unknown
+    const parsed = AlarmPatchPayloadSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ detail: 'Invalid alarm payload', issues: parsed.error.issues }, 422)
+    }
+    const id = c.req.param('id')
+    if (!subject.alarms.get(id)) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    const expiresAt = parsed.data.policy?.expires_at
+    if (typeof expiresAt === 'string' && expiresAt.trim() !== '') {
+      const expiresMs = Date.parse(expiresAt)
+      if (!Number.isFinite(expiresMs)) {
+        return c.json({ detail: 'policy.expires_at must be an ISO timestamp' }, 422)
+      }
+      if (expiresMs <= Date.now()) {
+        return c.json({ detail: 'policy.expires_at is already in the past' }, 422)
+      }
+    }
+    const updated = subject.alarms.update(id, parsed.data)
+    if (!updated) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    audit(c, 'alarm.update', id)
+    return c.json({ id, alarm: updated })
+  })
+
+  app.post('/alarms/:id/test', (c) => {
+    const resolved = resolveAdminSubject(c.req.query('sprite'))
+    if (!resolved.ok) return c.json(resolved.body, resolved.status)
+    const { subject } = resolved
+    if (!subject.alarms) {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    const id = c.req.param('id')
+    const record = subject.alarms.get(id)
+    if (!record) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    const engine = triggerEngineFor(subject)
+    if (!engine || !engine.triggerTest(id)) {
+      return c.json({ detail: 'Not Found' }, 404)
+    }
+    audit(c, 'alarm.test', id)
+    return c.json({ id, tested: true, alarm: record })
   })
 
   app.delete('/alarms/:id', (c) => {
