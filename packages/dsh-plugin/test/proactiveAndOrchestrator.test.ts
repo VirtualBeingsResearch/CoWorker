@@ -426,6 +426,40 @@ describe('agent orchestrator', () => {
     orchestrator.dispose()
   })
 
+  it('uses the teammate default agent preset when a command omits one', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = new CoworkerAgentOrchestrator({
+      ctx,
+      config: normalizeConfig({
+        ...rawConfig(),
+        coworkers: [
+          {
+            id: 'alpha',
+            displayName: 'Alpha',
+            mode: 'direct',
+            baseUrl: 'https://coworker.example.com',
+            enabled: true,
+            agentPreset: 'cordis',
+          },
+        ],
+      }),
+      pool: pool as unknown as ConnectionPool,
+      hub: new ProactiveHub(),
+    })
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'start_local_agent', request_id: 'r-default-preset', prompt: 'Go' },
+    })
+    expect(agents.created[0]?.['meta']).toMatchObject({ agentPreset: 'cordis' })
+    const result = pool.posted.find(
+      (entry) =>
+        entry.type === 'desktop.command.result' &&
+        entry.payload['request_id'] === 'r-default-preset',
+    )
+    expect(result?.payload['preset']).toBe('cordis')
+    orchestrator.dispose()
+  })
+
   it('registers list_coworkers and send_to_coworker tools', async () => {
     const { ctx, tools } = fakeContext()
     const pool = new StubPool(['alpha'])

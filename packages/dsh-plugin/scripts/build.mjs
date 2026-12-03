@@ -80,6 +80,29 @@ async function buildCli() {
   })
 }
 
+/**
+ * Bundle the loopback child launcher next to the CLI entry. `dist-pkg` strips
+ * workspace dependencies, so the Host must not import `@coworker/server` at
+ * runtime when it spawns a local teammate.
+ */
+async function buildLocalHost() {
+  await build({
+    // Bundle only the loopback launcher module, never the server package
+    // index: `@coworker/server` re-exports `cli.ts`, whose entrypoint guard is
+    // evaluated on import and would hijack the DSH Host process.
+    entryPoints: [path.resolve(root, '..', 'server', 'src', 'localHost.ts')],
+    outfile: path.join(dist, 'local-host.js'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node24',
+    sourcemap: false,
+    legalComments: 'none',
+    plugins: [externalPackages],
+    logLevel: 'warning',
+  })
+}
+
 async function buildClient() {
   const temporary = path.join(dist, '.client.bundle.cjs')
   await build({
@@ -122,6 +145,8 @@ log('Bundling Host ESM…')
 await buildHost()
 log('Bundling local Coworker CLI entry…')
 await buildCli()
+log('Bundling local Coworker launcher…')
+await buildLocalHost()
 log('Bundling Client classic script…')
 await buildClient()
 
@@ -131,7 +156,7 @@ if (!existsSync(catalogs)) {
 }
 copyFileSync(catalogs, path.join(dist, 'catalogs.json'))
 
-for (const file of ['index.js', 'client.js', 'coworker-cli.js']) {
+for (const file of ['index.js', 'client.js', 'coworker-cli.js', 'local-host.js']) {
   execFileSync(process.execPath, ['--check', path.join(dist, file)], { stdio: 'inherit' })
 }
 log(`build ok: ${pkg.name}@${pkg.version}`)

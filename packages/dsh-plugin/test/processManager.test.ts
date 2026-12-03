@@ -1,9 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   LocalCoworkerManager,
+  resolveLocalEntryPoint,
   type LocalCoworkerHandleLike,
   type LocalLauncherOptions,
 } from '../src/host/local/processManager.js'
@@ -53,6 +55,33 @@ function fakeHandle(
     },
   }
 }
+
+describe('local Coworker entry point discovery', () => {
+  it('finds the packaged sibling CLI first', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-entry-sibling-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const dist = path.join(root, 'dist-pkg', 'dist')
+    mkdirSync(dist, { recursive: true })
+    const index = path.join(dist, 'index.js')
+    const cli = path.join(dist, 'coworker-cli.js')
+    writeFileSync(index, '')
+    writeFileSync(cli, '')
+    expect(resolveLocalEntryPoint(pathToFileURL(index).href)).toBe(cli)
+  })
+
+  it('finds dist/coworker-cli.js from a source tree without @coworker/server', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-entry-source-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const sourceDir = path.join(root, 'src', 'host', 'local')
+    mkdirSync(sourceDir, { recursive: true })
+    const source = path.join(sourceDir, 'processManager.ts')
+    const cli = path.join(root, 'dist', 'coworker-cli.js')
+    mkdirSync(path.dirname(cli), { recursive: true })
+    writeFileSync(source, '')
+    writeFileSync(cli, '')
+    expect(resolveLocalEntryPoint(pathToFileURL(source).href)).toBe(cli)
+  })
+})
 
 describe('local Coworker manager', () => {
   it('starts the DSH LLM bridge, forwards it to the child, and stops both', async () => {

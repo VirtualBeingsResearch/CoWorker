@@ -1,5 +1,5 @@
 import type { CoworkerPluginConfig } from '../config.js'
-import { configForRpc, normalizeConfig } from '../config.js'
+import { configForRpc, normalizeConfig, validateCoworkerEntry } from '../config.js'
 import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
 import type { ConnectionPool } from '../bridge/connectionPool.js'
 import type { ProactiveHub } from '../bridge/proactiveHub.js'
@@ -7,7 +7,8 @@ import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
 
 export interface RpcDependencies {
   readonly ctx: DshContext
-  readonly config: CoworkerPluginConfig
+  /** Read through a getter so a hot save is visible to later RPC calls. */
+  readonly getConfig: () => CoworkerPluginConfig
   readonly pool: ConnectionPool
   readonly hub: ProactiveHub
   readonly orchestrator: CoworkerAgentOrchestrator
@@ -66,6 +67,44 @@ function withoutSecrets(coworkers: unknown[]): Array<Record<string, unknown>> {
   })
 }
 
+/** Explain which entry would be dropped and why, for a visible UI error. */
+function invalidCoworkerDetails(
+  coworkers: readonly unknown[],
+  developmentMode: boolean,
+): Array<{ id: string; reason: string }> {
+  const issues: Array<{ id: string; reason: string }> = []
+  coworkers.forEach((candidate, index) => {
+    const issue = validateCoworkerEntry(candidate, index, developmentMode)
+    if (issue) issues.push(issue)
+  })
+  return issues
+}
+
+/** Drop credentials that belonged to teammates removed by this save. */
+async function clearRemovedTokens(
+  deps: RpcDependencies,
+  previous: CoworkerPluginConfig,
+  nextIds: ReadonlySet<string>,
+): Promise<void> {
+  for (const coworker of previous.coworkers) {
+    if (nextIds.has(coworker.id)) continue
+    await deps.saveToken(coworker.id, '', 'communication')
+    await deps.saveToken(coworker.id, '', 'admin')
+  }
+}
+
+function configInvalid(rawCoworkers: readonly unknown[], developmentMode: boolean): RpcResult {
+  const invalid = invalidCoworkerDetails(rawCoworkers, developmentMode)
+  const detail = invalid.map((issue) => `${issue.id}: ${issue.reason}`).join('; ')
+  return fail(
+    'coworker/config_invalid',
+    detail
+      ? `teammate address is invalid (${detail}); use HTTPS, a LAN/loopback address, or enable "allow plaintext HTTP" for this teammate`
+      : 'one or more teammate entries are invalid or duplicated (check id and connection mode)',
+    { invalid },
+  )
+}
+
 async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>> {
   const coworkers = deps.pool.list()
   await deps.orchestrator.publishSnapshots(false).catch(() => {})
@@ -122,7 +161,7 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
     }),
   )
   return {
-    config: configForRpc(deps.config),
+    config: configForRpc(deps.getConfig()),
     coworkers: coworkers.map((coworker) => ({
       ...coworker,
       tokenConfigured: deps.tokenConfigured(coworker.id),
@@ -229,18 +268,16 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
         }
         case 'coworkers.upsert': {
           const rawCoworkers = coworkerListFrom(payload['coworkers'])
-          const current = configForRpc(deps.config)
+          const current = configForRpc(deps.getConfig())
           const next = {
             ...current,
             coworkers: withoutSecrets(rawCoworkers),
           }
           const normalized = normalizeConfig(next)
           if (normalized.coworkers.length !== rawCoworkers.length) {
-            return fail(
-              'coworker/config_invalid',
-              'one or more teammate entries are invalid (check id, base URL, token mode)',
-            )
+            return configInvalid(rawCoworkers, normalized.developmentMode)
           }
+          const previousConfig = deps.getConfig()
           for (const item of normalized.coworkers) {
             const source = rawCoworkers.find(
               (candidate) => str(record(candidate)['id']) === item.id,
@@ -251,24 +288,37 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             if (adminToken) await deps.saveToken(item.id, adminToken, 'admin')
           }
           const result = await deps.saveConfig(next)
-          return ok({ ...result, config: configForRpc(normalized) })
+          await clearRemovedTokens(
+            deps,
+            previousConfig,
+            new Set(normalized.coworkers.map((coworker) => coworker.id)),
+          ).catch((error: unknown) => {
+            deps.logger?.warn(`could not clear removed teammate tokens: ${String(error)}`)
+          })
+          return ok({ ...result, config: configForRpc(deps.getConfig()) })
         }
         case 'coworkers.remove': {
           const id = connectionFor(deps, payload)
           await deps.pool.stop(id).catch(() => undefined)
-          const current = configForRpc(deps.config)
+          const current = configForRpc(deps.getConfig())
           const next = {
             ...current,
-            coworkers: deps.config.coworkers
-              .filter((coworker) => coworker.id !== id)
+            coworkers: deps
+              .getConfig()
+              .coworkers.filter((coworker) => coworker.id !== id)
               .map((coworker) => ({
                 ...coworker,
                 exposedActors: [...coworker.exposedActors],
               })),
           }
-          await deps.saveToken(id, '', 'communication')
-          await deps.saveToken(id, '', 'admin')
-          return ok(await deps.saveConfig(next))
+          const result = await deps.saveConfig(next)
+          await deps.saveToken(id, '', 'communication').catch((error: unknown) => {
+            deps.logger?.warn(`could not clear teammate token: ${String(error)}`)
+          })
+          await deps.saveToken(id, '', 'admin').catch((error: unknown) => {
+            deps.logger?.warn(`could not clear teammate admin token: ${String(error)}`)
+          })
+          return ok(result)
         }
         case 'local.start': {
           const id = connectionFor(deps, payload)
@@ -281,6 +331,17 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
         case 'local.diagnose': {
           const id = connectionFor(deps, payload)
           return ok(deps.pool.localDiagnose(id))
+        }
+        case 'local.admin': {
+          const id = connectionFor(deps, payload)
+          const admin = deps.pool.localAdmin(id)
+          if (!admin) {
+            return fail(
+              'coworker/local_not_running',
+              'the local teammate is not running yet; start it first',
+            )
+          }
+          return ok(admin)
         }
         case 'messages.send': {
           const id = connectionFor(deps, payload)
@@ -466,18 +527,21 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             ),
           })
         }
-        case 'agents.config':
+        case 'agents.config': {
+          const config = deps.getConfig()
           return ok({
-            exposeAgents: deps.config.exposeAgents,
-            coworkers: deps.config.coworkers.map((coworker) => ({
+            exposeAgents: config.exposeAgents,
+            coworkers: config.coworkers.map((coworker) => ({
               id: coworker.id,
               permissionsMode: coworker.permissionsMode,
               approvalsReviewer: coworker.approvalsReviewer,
               exposedActors: coworker.exposedActors,
+              agentPreset: coworker.agentPreset,
             })),
           })
+        }
         case 'agents.saveConfig': {
-          const current = configForRpc(deps.config)
+          const current = configForRpc(deps.getConfig())
           const exposeAgents = record(payload['exposeAgents'])
           const merged = {
             ...current,
@@ -488,7 +552,7 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
         }
         case 'settings.get':
           return ok({
-            config: configForRpc(deps.config),
+            config: configForRpc(deps.getConfig()),
             capabilities: await deps.orchestrator.capabilities().catch(() => ({
               presets: [],
               subagents: [],
@@ -500,7 +564,8 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             })),
           })
         case 'settings.save': {
-          const current = configForRpc(deps.config)
+          const previousConfig = deps.getConfig()
+          const current = configForRpc(previousConfig)
           const incoming = record(payload['config'])
           const incomingCoworkers = coworkerListFrom(incoming['coworkers'])
           const merged = {
@@ -516,13 +581,10 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             ? merged['coworkers'].length
             : 0
           if (requestedCoworkers !== normalized.coworkers.length) {
-            return fail(
-              'coworker/config_invalid',
-              'one or more teammate entries are invalid (check id, base URL, token mode)',
-            )
+            return configInvalid(incomingCoworkers, normalized.developmentMode)
           }
-          // Credentials first: the profile edit below restarts this plugin, and
-          // the new instance must already be able to read the tokens.
+          // Credentials first: the hot apply below reads the secret record when
+          // it reconnects changed teammates.
           for (const raw of incomingCoworkers) {
             const item = record(raw)
             const id = str(item['id'])
@@ -535,7 +597,15 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             }
           }
           const result = await deps.saveConfig(merged)
-          return ok({ ...result, config: configForRpc(normalized) })
+          // Only after a successful persist/apply; a failed save keeps tokens.
+          await clearRemovedTokens(
+            deps,
+            previousConfig,
+            new Set(normalized.coworkers.map((coworker) => coworker.id)),
+          ).catch((error: unknown) => {
+            deps.logger?.warn(`could not clear removed teammate tokens: ${String(error)}`)
+          })
+          return ok({ ...result, config: configForRpc(deps.getConfig()) })
         }
         case 'settings.setToken': {
           const id = connectionFor(deps, payload)

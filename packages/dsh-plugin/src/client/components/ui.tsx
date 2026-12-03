@@ -197,6 +197,7 @@ export function ErrorBanner(props: {
   return React.createElement(
     'div',
     {
+      role: 'alert',
       style: {
         display: 'flex',
         alignItems: 'center',

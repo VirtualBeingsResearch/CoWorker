@@ -615,12 +615,26 @@ export class CoworkerStore {
     await this.refreshAttention()
   }
 
+  private failure(error: unknown): Error {
+    const message = error instanceof Error ? error.message : String(error)
+    this.set({ error: message })
+    return error instanceof Error ? error : new Error(message)
+  }
+
+  private assertConnected(status: Record<string, unknown>): void {
+    if (text(status['status']) !== 'error') return
+    throw new Error(text(status['detail'], 'the connection failed'))
+  }
+
   async connectCoworker(id: string): Promise<void> {
     try {
-      await this.call('coworkers.reconnect', { coworkerId: id })
+      const status = await this.call<Record<string, unknown>>('coworkers.connect', {
+        coworkerId: id,
+      })
       await this.loadBaseline()
+      this.assertConnected(status)
     } catch (error) {
-      this.set({ error: error instanceof Error ? error.message : String(error) })
+      throw this.failure(error)
     }
   }
 
@@ -629,16 +643,19 @@ export class CoworkerStore {
       await this.call('coworkers.disconnect', { coworkerId: id })
       await this.loadBaseline()
     } catch (error) {
-      this.set({ error: error instanceof Error ? error.message : String(error) })
+      throw this.failure(error)
     }
   }
 
   async startLocal(id: string): Promise<void> {
     try {
-      await this.call('local.start', { coworkerId: id })
+      const status = await this.call<Record<string, unknown>>('local.start', {
+        coworkerId: id,
+      })
       await this.loadBaseline()
+      this.assertConnected(status)
     } catch (error) {
-      this.set({ error: error instanceof Error ? error.message : String(error) })
+      throw this.failure(error)
     }
   }
 
@@ -647,24 +664,46 @@ export class CoworkerStore {
       await this.call('local.stop', { coworkerId: id })
       await this.loadBaseline()
     } catch (error) {
-      this.set({ error: error instanceof Error ? error.message : String(error) })
+      throw this.failure(error)
+    }
+  }
+
+  async diagnoseCoworker(id: string): Promise<Record<string, unknown>> {
+    try {
+      return await this.call<Record<string, unknown>>('coworkers.diagnose', { coworkerId: id })
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Loopback admin URL and generated token of a running local teammate. */
+  async localAdmin(id: string): Promise<{ url: string; adminToken: string }> {
+    try {
+      const result = await this.call<Record<string, unknown>>('local.admin', { coworkerId: id })
+      return { url: text(result['url']), adminToken: text(result['adminToken']) }
+    } catch (error) {
+      throw this.failure(error)
     }
   }
 
   async saveSettings(config: Record<string, unknown>): Promise<boolean> {
     try {
       const result = await this.call<Record<string, unknown>>('settings.save', { config })
+      const saved = record(result['config'])
       this.set({
-        config: record(result['config']) ?? config,
+        config: Object.keys(saved).length > 0 ? saved : config,
         settingsSaved: true,
         error: null,
       })
+      // Apply the hot-updated host state to the UI before the caller starts a
+      // teammate; a later refresh catches any profile-triggered reload.
+      await this.loadBaseline()
       setTimeout(() => {
         void this.loadBaseline()
-      }, 1_200)
+      }, 1_500)
       return true
     } catch (error) {
-      this.set({ error: error instanceof Error ? error.message : String(error) })
+      this.failure(error)
       return false
     }
   }

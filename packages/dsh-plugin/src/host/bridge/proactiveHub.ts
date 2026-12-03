@@ -163,10 +163,20 @@ export class ProactiveHub {
   private readonly now: () => Date
   private readonly states = new Map<string, CoworkerState>()
   private readonly listeners = new Set<(event: HubEvent) => void>()
+  private displayNameOf: ((coworkerId: string) => string) | undefined
+  private toastsEnabled: boolean
 
   constructor(options: ProactiveHubOptions = {}) {
     this.options = options
     this.now = options.now ?? (() => new Date())
+    this.displayNameOf = options.displayName
+    this.toastsEnabled = options.toast !== false
+  }
+
+  /** Refresh settings that affect future notifications without a restart. */
+  applyConfig(options: { displayName?: (coworkerId: string) => string; toast?: boolean }): void {
+    if (options.displayName) this.displayNameOf = options.displayName
+    if (options.toast !== undefined) this.toastsEnabled = options.toast
   }
 
   private state(coworkerId: string): CoworkerState {
@@ -447,14 +457,13 @@ export class ProactiveHub {
     this.appendChannel(state, channelId, message)
     this.addUnread(state, channelId)
     this.emit({ type: 'coworker.message', data: message })
-    if (this.options.toast !== false && textValue) {
+    if (this.toastsEnabled && textValue) {
       this.emit({
         type: 'coworker.notify',
         data: {
           id: message.id,
           coworkerId: state.coworkerId,
-          coworkerName:
-            this.options.displayName?.(state.coworkerId) ?? state.detail ?? state.coworkerId,
+          coworkerName: this.displayNameOf?.(state.coworkerId) ?? state.detail ?? state.coworkerId,
           channelId,
           actor,
           actorName,
@@ -497,14 +506,13 @@ export class ProactiveHub {
       type: 'coworker.room.message',
       data: { coworkerId: state.coworkerId, room, message, mentions },
     })
-    if (!message.fromUser && this.options.toast !== false && message.text) {
+    if (!message.fromUser && this.toastsEnabled && message.text) {
       this.emit({
         type: 'coworker.notify',
         data: {
           id: message.id,
           coworkerId: state.coworkerId,
-          coworkerName:
-            this.options.displayName?.(state.coworkerId) ?? state.detail ?? state.coworkerId,
+          coworkerName: this.displayNameOf?.(state.coworkerId) ?? state.detail ?? state.coworkerId,
           channelId: `room:${room.id}`,
           actor: message.actor,
           actorName: message.actorName,

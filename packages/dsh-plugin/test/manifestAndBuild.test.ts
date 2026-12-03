@@ -136,6 +136,15 @@ describe('DSH plugin build artifacts', () => {
     expect(host).not.toMatch(/^import .* from "@coworker\//m)
     expect(host).toContain('function applyCoworkerHost')
     expect(host).not.toContain('workspace:*')
+    // The Host bundle must never inline the CoWorker CLI entry: its top-level
+    // entrypoint guard would run the supervisor inside the DSH process.
+    expect(host).not.toContain('Supervisor failed')
+    expect(host).not.toContain('function runSupervisor')
+    expect(existsSync(path.join(packageRoot, 'dist', 'local-host.js'))).toBe(true)
+    const localHost = readFileSync(path.join(packageRoot, 'dist', 'local-host.js'), 'utf8')
+    expect(localHost).toContain('launchLocalCoworker')
+    expect(localHost).not.toMatch(/^import .* from "@coworker\//m)
+    expect(localHost).not.toContain('Supervisor failed')
   })
 
   it('produces a publishable dist-pkg with no workspace dependency', () => {
@@ -153,6 +162,7 @@ describe('DSH plugin build artifacts', () => {
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'client.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'catalogs.json'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'coworker-cli.js'))).toBe(true)
+    expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'local-host.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'locale', 'en.json'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'docs', 'DETAIL.md'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'cordis.patch.yml'))).toBe(true)

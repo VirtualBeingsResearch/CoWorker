@@ -21,8 +21,9 @@ import {
   type CoworkerSecrets,
 } from './config.js'
 import { createDshLlmAdapter } from './local/llmBridge.js'
+import type { LocalCoworkerLauncher } from './local/processManager.js'
 import { ProactiveHub, type HubEvent } from './bridge/proactiveHub.js'
-import { ConnectionPool } from './bridge/connectionPool.js'
+import { ConnectionPool, type ConnectionPoolOptions } from './bridge/connectionPool.js'
 import { CoworkerAgentOrchestrator } from './bridge/agentOrchestrator.js'
 import { createRpcHandler } from './rpc/endpoints.js'
 
@@ -53,12 +54,19 @@ function writeEvent(res: ServerResponse, event: HubEvent | { type: string; data?
   res.write(`event: ${event.type}\ndata: ${JSON.stringify(data ?? {})}\n\n`)
 }
 
+export interface CoworkerHostRuntimeOptions {
+  /** Test seam: use a deterministic transport factory instead of the network. */
+  readonly createTransport?: ConnectionPoolOptions['createTransport']
+  /** Test seam: use a fake local child launcher. */
+  readonly launcher?: LocalCoworkerLauncher
+}
+
 /**
  * Mount the Coworker Host: transports, local child, proactive fan-out, RPC,
  * client SSE, tools, and approval hooks.
  */
-class CoworkerHost {
-  readonly config: CoworkerPluginConfig
+export class CoworkerHost {
+  private configValue: CoworkerPluginConfig
   private readonly ctx: DshContext
   private readonly logger: PluginLogger
   private readonly hub: ProactiveHub
@@ -70,11 +78,11 @@ class CoworkerHost {
   private readonly disposers: Array<() => void | Promise<void>> = []
   private disposed = false
 
-  constructor(ctx: DshContext, rawConfig: unknown) {
+  constructor(ctx: DshContext, rawConfig: unknown, runtime: CoworkerHostRuntimeOptions = {}) {
     this.ctx = ctx
     this.logger = loggerOf(ctx)
-    this.config = normalizeConfig(rawConfig)
-    const workspaceRoot = this.config.coworkers.length > 0 ? process.cwd() : process.cwd()
+    this.configValue = normalizeConfig(rawConfig)
+    const workspaceRoot = process.cwd()
     const llm = createDshLlmAdapter({
       get llm() {
         return serviceOf<DshLlm>(ctx, 'llm')
@@ -88,29 +96,68 @@ class CoworkerHost {
     })
     this.hub = new ProactiveHub({
       displayName: (id) =>
-        this.config.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
-      toast: this.config.notifications.toast,
+        this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
+      toast: this.configValue.notifications.toast,
       onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
       onMessage: (message) => this.orchestrator.handleIncomingMessage(message),
     })
     this.pool = new ConnectionPool({
-      config: this.config,
+      config: this.configValue,
       ctx,
       hub: this.hub,
       secrets: this.secrets,
       workspaceRoot,
       ...(llm ? { llm } : {}),
       logger: this.logger,
+      ...(runtime.createTransport ? { createTransport: runtime.createTransport } : {}),
+      ...(runtime.launcher ? { launcher: runtime.launcher } : {}),
     })
     this.orchestrator = new CoworkerAgentOrchestrator({
       ctx,
-      config: this.config,
+      config: this.configValue,
       pool: this.pool,
       hub: this.hub,
       logger: this.logger,
     })
     this.registerInfrastructure()
     this.ready = this.initialize()
+  }
+
+  /** Current in-memory configuration (hot-updated after every save). */
+  get config(): CoworkerPluginConfig {
+    return this.configValue
+  }
+
+  /**
+   * Persist one config patch and immediately adopt it across every runtime
+   * component: no DSH restart is needed for a new or edited teammate.
+   */
+  private async saveConfig(
+    next: Record<string, unknown>,
+  ): Promise<{ persisted: boolean; restartRequired: boolean }> {
+    const normalized = normalizeConfig(next)
+    const result = await persistConfig(this.ctx, configForRpc(normalized))
+    await this.applyConfig(normalized)
+    return { persisted: result.persisted, restartRequired: false }
+  }
+
+  private async applyConfig(next: CoworkerPluginConfig): Promise<void> {
+    this.configValue = next
+    this.hub.applyConfig({
+      displayName: (id) =>
+        this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
+      toast: next.notifications.toast,
+    })
+    try {
+      await this.pool.applyConfig(next, this.secrets)
+    } catch (error) {
+      this.logger.error(
+        `Coworker hot config apply failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    }
+    this.orchestrator.applyConfig(next)
   }
 
   private registerInfrastructure(): void {
@@ -193,13 +240,13 @@ class CoworkerHost {
     if (!connection) return
     const handler = createRpcHandler({
       ctx: this.ctx,
-      config: this.config,
+      getConfig: () => this.configValue,
       pool: this.pool,
       hub: this.hub,
       orchestrator: this.orchestrator,
       tokenConfigured: (id) => Boolean(this.secrets.tokens[id]),
       adminTokenConfigured: (id) => Boolean(this.secrets.adminTokens[id]),
-      saveConfig: (next) => persistConfig(this.ctx, next),
+      saveConfig: (next) => this.saveConfig(next),
       saveToken: async (id, token, kind) => {
         await setCoworkerToken(this.ctx, id, token, kind)
         this.secrets = await loadSecrets(this.ctx)
@@ -207,6 +254,7 @@ class CoworkerHost {
       },
       refreshSecrets: async () => {
         this.secrets = await loadSecrets(this.ctx)
+        await this.pool.refreshSecrets(this.secrets)
       },
       logger: this.logger,
     })

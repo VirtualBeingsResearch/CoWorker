@@ -39,7 +39,7 @@ export interface ConversationSummary {
 
 export interface OrchestratorOptions {
   readonly ctx: DshContext
-  readonly config: CoworkerPluginConfig
+  config: CoworkerPluginConfig
   readonly pool: ConnectionPool
   readonly hub: ProactiveHub
   readonly logger?: {
@@ -141,6 +141,11 @@ export class CoworkerAgentOrchestrator {
         this.subagentNames.add(name)
       }
     }
+  }
+
+  /** Adopt freshly saved settings without recreating the orchestrator. */
+  applyConfig(config: CoworkerPluginConfig): void {
+    this.options.config = config
   }
 
   /** Register local approval and user-question waterfalls. */
@@ -409,7 +414,7 @@ export class CoworkerAgentOrchestrator {
         return
       }
       if (operation === 'start_local_agent' || operation === 'assign_local_agent') {
-        const result = await this.createLocalAgent({
+        const result = await this.createLocalAgent(coworkerId, {
           preset: text(extra['preset']) || undefined,
           cwd: text(extra['cwd']) || undefined,
           model: text(extra['model']) || undefined,
@@ -717,19 +722,25 @@ export class CoworkerAgentOrchestrator {
     })
   }
 
-  private async createLocalAgent(input: {
-    preset?: string
-    cwd?: string
-    model?: string
-    prompt: string
-  }): Promise<Record<string, unknown>> {
+  private async createLocalAgent(
+    coworkerId: string,
+    input: {
+      preset?: string
+      cwd?: string
+      model?: string
+      prompt: string
+    },
+  ): Promise<Record<string, unknown>> {
     if (!this.options.config.exposeAgents.allowLocalAgents) {
       throw new Error('local agents are not exposed to teammates')
     }
     const agents = serviceOf<DshAgents>(this.options.ctx, 'agents')
     if (!agents) throw new Error('DSH agents service is unavailable')
     const presets = serviceOf<DshAgentPresets>(this.options.ctx, 'agentPresets')
-    const resolved = presets ? await presets.resolve(input.preset) : undefined
+    const preferred =
+      input.preset ??
+      this.options.config.coworkers.find((coworker) => coworker.id === coworkerId)?.agentPreset
+    const resolved = presets ? await presets.resolve(preferred) : undefined
     const allowed = this.options.config.exposeAgents.presets
     if (resolved && Array.isArray(allowed) && !allowed.includes(resolved.id)) {
       throw new Error(`agent preset ${resolved.id} is not exposed to teammates`)

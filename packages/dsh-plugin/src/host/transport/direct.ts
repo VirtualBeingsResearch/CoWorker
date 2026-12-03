@@ -47,9 +47,10 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 /**
  * Bearer-authenticated HTTP/SSE transport for a reachable Coworker instance.
  *
- * Production requires HTTPS. Loopback HTTP is always accepted for local child
- * processes and development; any other plaintext URL requires the explicit
- * `developmentMode` opt-in and is still refused for an unparseable URL.
+ * Public hosts require HTTPS. Loopback, private LAN addresses (RFC 1918,
+ * link-local, `*.local`), and local child processes may use plaintext HTTP;
+ * any other plaintext URL requires the per-teammate `developmentMode` opt-in
+ * and is still refused for an unparseable URL.
  */
 export class DirectTransport implements CoworkerTransport {
   readonly baseUrl: string

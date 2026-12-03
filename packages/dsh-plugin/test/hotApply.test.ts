@@ -1,0 +1,356 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CoworkerHost } from '../src/host/plugin.js'
+import type { DshContext, RpcHandler, RpcResult } from '../src/host/dsh/types.js'
+import {
+  transportResponse,
+  type CoworkerTransport,
+  type SseListener,
+  type SseStatusListener,
+  type SseSubscription,
+  type TransportDiagnosis,
+  type TransportRequest,
+  type TransportResponse,
+} from '../src/host/transport/types.js'
+import type {
+  LocalCoworkerHandleLike,
+  LocalLauncherOptions,
+} from '../src/host/local/processManager.js'
+
+const cleanups: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()?.()
+  vi.useRealTimers()
+})
+
+function jsonResponse(status: number, body: unknown): TransportResponse {
+  return transportResponse(
+    status,
+    new Headers({ 'content-type': 'application/json' }),
+    Buffer.from(JSON.stringify(body)),
+  )
+}
+
+class FakeTransport implements CoworkerTransport {
+  readonly mode = 'direct' as const
+  closes = 0
+  readonly requests: string[] = []
+
+  constructor(readonly baseUrl: string) {}
+
+  async fetch(pathname: string, _init?: TransportRequest): Promise<TransportResponse> {
+    this.requests.push(pathname)
+    if (pathname === '/api/communicate/register') {
+      return jsonResponse(200, {
+        participant_id: `participant:${this.baseUrl}`,
+        registration_id: `registration:${this.baseUrl}`,
+      })
+    }
+    if (pathname.startsWith('/api/communicate/register/')) {
+      return jsonResponse(204, {})
+    }
+    return jsonResponse(200, {})
+  }
+
+  async openSse(
+    _pathname: string,
+    _onEvent: SseListener,
+    _signal: AbortSignal,
+    onStatus?: SseStatusListener,
+  ): Promise<SseSubscription> {
+    onStatus?.('open')
+    return { close: () => onStatus?.('closed') }
+  }
+
+  async diagnose(): Promise<TransportDiagnosis> {
+    return { mode: 'direct', baseUrl: this.baseUrl, reachable: true, latencyMs: 1 }
+  }
+
+  async close(): Promise<void> {
+    this.closes += 1
+  }
+}
+
+interface Harness {
+  readonly ctx: DshContext
+  readonly rpc: () => RpcHandler
+  readonly transports: FakeTransport[]
+  readonly launcher: {
+    launcher: (options: LocalLauncherOptions) => Promise<LocalCoworkerHandleLike>
+    starts: string[]
+    stops: string[]
+  }
+  readonly persisted: Array<Record<string, unknown>>
+}
+
+function fakeContext(): Harness {
+  const transports: FakeTransport[] = []
+  const starts: string[] = []
+  const stops: string[] = []
+  const persisted: Array<Record<string, unknown>> = []
+  const secrets = new Map<string, unknown>()
+  const generated: string[] = []
+  let rpcHandler: RpcHandler | undefined
+  const services: Record<string, unknown> = {}
+
+  const ctxObject = {
+    effect: () => () => {},
+    inject: (names: string[], callback: (scope: DshContext) => void) => {
+      if (names.every((name) => services[name] !== undefined)) {
+        callback(ctxObject as unknown as DshContext)
+      }
+      return () => {}
+    },
+    on: () => () => {},
+    get: <T = unknown>(name: string): T | undefined => services[name] as T | undefined,
+    logger: undefined,
+    fiber: { entry: { id: 'coworker' } },
+  }
+
+  services['credentials'] = {
+    readRecord: async (key: string) => secrets.get(key),
+    modifyRecord: async (key: string, mutate: (current: unknown) => Promise<unknown>) => {
+      const next = await mutate(secrets.get(key))
+      secrets.set(key, next)
+      return next
+    },
+    deleteRecord: async (key: string) => {
+      secrets.delete(key)
+    },
+  }
+  services['configEditor'] = {
+    edit: async (_entry: unknown, change: (current: object, inherited: object) => object) => {
+      persisted.push(change({}, {}) as Record<string, unknown>)
+    },
+  }
+  services['connection'] = {
+    requestRejection: () => undefined,
+    rpc: {
+      handle: (_channel: string, handler: RpcHandler) => {
+        rpcHandler = handler
+        return () => {
+          rpcHandler = undefined
+        }
+      },
+    },
+  }
+  services['webServer'] = { register: () => () => {} }
+
+  const launcher = async (options: LocalLauncherOptions): Promise<LocalCoworkerHandleLike> => {
+    starts.push(options.dataDir)
+    let resolveExit: (code: number | null) => void = () => {}
+    const exit = new Promise<number | null>((resolve) => {
+      resolveExit = resolve
+    })
+    const url = `http://127.0.0.1:${45000 + starts.length}`
+    generated.push(url)
+    return {
+      url,
+      port: 45000 + starts.length,
+      communicationToken: `local-token-${starts.length}`,
+      pid: 4200 + starts.length,
+      stop: async () => {
+        stops.push(options.dataDir)
+        resolveExit(0)
+      },
+      waitUntilExit: () => exit,
+      onEvent: () => () => {},
+    }
+  }
+
+  const ctx = ctxObject as unknown as DshContext
+  return {
+    ctx,
+    rpc: () => {
+      if (!rpcHandler) throw new Error('RPC handler was not registered')
+      return rpcHandler
+    },
+    transports,
+    launcher: { launcher, starts, stops },
+    persisted,
+  }
+}
+
+async function call(
+  handler: RpcHandler,
+  endpoint: string,
+  payload: Record<string, unknown> = {},
+): Promise<RpcResult> {
+  return handler(endpoint, payload, new AbortController().signal)
+}
+
+describe('hot config apply', () => {
+  it('saves a new local teammate and immediately starts it without a Host restart', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [] },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+
+    const handler = harness.rpc()
+    const upserted = await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'local-one',
+          displayName: 'Local One',
+          mode: 'local',
+          enabled: true,
+          autoStart: true,
+          dataDir: path.join(root, 'local-one'),
+        },
+      ],
+    })
+    expect(upserted.ok).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(0)
+
+    const started = await call(handler, 'local.start', { coworkerId: 'local-one' })
+    expect(started.ok).toBe(true)
+    if (!started.ok) throw new Error(started.error.message)
+    expect((started.value as Record<string, unknown>)['online']).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(1)
+    expect(harness.transports).toHaveLength(1)
+
+    const snapshot = await host.snapshot()
+    const coworkers = snapshot['coworkers'] as Array<Record<string, unknown>>
+    expect(coworkers.find((item) => item['id'] === 'local-one')?.['online']).toBe(true)
+    const config = snapshot['config'] as Record<string, unknown>
+    expect((config['coworkers'] as Array<Record<string, unknown>>)[0]?.['mode']).toBe('local')
+
+    const stopped = await call(handler, 'local.stop', { coworkerId: 'local-one' })
+    expect(stopped.ok).toBe(true)
+    expect(harness.launcher.stops).toHaveLength(1)
+    expect(harness.transports[0]?.closes).toBeGreaterThan(0)
+  })
+
+  it('honours an explicit local.start even when autoStart is off', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-manual-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [] },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    const upserted = await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'manual-local',
+          displayName: 'Manual Local',
+          mode: 'local',
+          enabled: true,
+          autoStart: false,
+          dataDir: path.join(root, 'manual-local'),
+        },
+      ],
+    })
+    expect(upserted.ok).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(0)
+    const started = await call(handler, 'local.start', { coworkerId: 'manual-local' })
+    expect(started.ok).toBe(true)
+    if (!started.ok) throw new Error(started.error.message)
+    expect((started.value as Record<string, unknown>)['online']).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(1)
+  })
+
+  it('reconnects a changed remote teammate and leaves an unchanged one online', async () => {
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [] },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+
+    const entry = {
+      id: 'lan',
+      displayName: 'LAN teammate',
+      mode: 'direct',
+      baseUrl: 'http://192.168.1.10:8000',
+      enabled: true,
+      token: 'lan-token',
+    }
+    const first = await call(handler, 'coworkers.upsert', { coworkers: [entry] })
+    expect(first.ok).toBe(true)
+    expect(harness.transports).toHaveLength(1)
+    const firstStatus = await call(handler, 'coworkers.status', { coworkerId: 'lan' })
+    expect((firstStatus as { ok: true; value: { online: boolean } }).value.online).toBe(true)
+
+    // Saving the same entry must keep the existing stream.
+    const unchanged = await call(handler, 'coworkers.upsert', {
+      coworkers: [{ ...entry, token: undefined }],
+    })
+    expect(unchanged.ok).toBe(true)
+    expect(harness.transports).toHaveLength(1)
+
+    const changed = await call(handler, 'coworkers.upsert', {
+      coworkers: [{ ...entry, baseUrl: 'http://192.168.1.11:9000', token: undefined }],
+    })
+    expect(changed.ok).toBe(true)
+    expect(harness.transports).toHaveLength(2)
+    expect(harness.transports[0]?.closes).toBeGreaterThan(0)
+    const status = await call(handler, 'coworkers.status', { coworkerId: 'lan' })
+    expect((status as { ok: true; value: { online: boolean } }).value.online).toBe(true)
+
+    const removed = await call(handler, 'coworkers.remove', { coworkerId: 'lan' })
+    expect(removed.ok).toBe(true)
+    const snapshot = await host.snapshot()
+    expect(snapshot['coworkers']).toEqual([])
+  })
+
+  it('reports a useful validation error for public plaintext HTTP', async () => {
+    const harness = fakeContext()
+    const host = new CoworkerHost(harness.ctx, { coworkers: [] })
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    const result = await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'public',
+          displayName: 'Public',
+          mode: 'direct',
+          baseUrl: 'http://example.com',
+        },
+      ],
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('expected failure')
+    expect(result.error.code).toBe('coworker/config_invalid')
+    expect(result.error.message).toContain('plaintext_remote_forbidden')
+    expect(JSON.stringify(result.error.details)).toContain('public')
+  })
+})

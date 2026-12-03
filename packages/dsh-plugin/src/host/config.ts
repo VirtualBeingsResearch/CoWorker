@@ -19,6 +19,8 @@ export interface CoworkerConfig {
   readonly exposedActors: readonly string[]
   readonly autoStart: boolean
   readonly actorId: string
+  /** DSH agent preset used when this teammate dispatches local work. */
+  readonly agentPreset: string
   readonly developmentMode: boolean
   readonly dataDir?: string
 }
@@ -66,6 +68,7 @@ export interface CoworkerSecretRecord {
 
 export const SECRET_RECORD_KEY = 'coworker/dsh-tokens'
 const ACTOR_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/
+const PRESET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
 const COWORKER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const RELAY_INSTANCE_PATTERN = /^cw_[A-Za-z0-9_-]{8,80}$/
 
@@ -127,9 +130,55 @@ export function parseRelayBaseUrl(value: string): { instanceId: string } | null 
   return { instanceId }
 }
 
+function unbracketHost(hostname: string): string {
+  const raw = hostname.trim().toLowerCase()
+  return raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw
+}
+
 export function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase()
-  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1'
+  const host = unbracketHost(hostname)
+  return (
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1'
+  )
+}
+
+/**
+ * Whether a plaintext (`http://`) connection to this host stays on the
+ * machine or a local network: loopback, RFC 1918 private IPv4, IPv4
+ * link-local, IPv6 ULA/link-local, and the mDNS `.local` namespace.
+ *
+ * Public hostnames are deliberately excluded: they need an HTTPS URL or the
+ * explicit per-teammate "allow plaintext HTTP" opt-in.
+ */
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = unbracketHost(hostname)
+  if (!host) return false
+  if (isLoopbackHost(host)) return true
+  if (host.endsWith('.local')) return true
+  const octets = host.split('.')
+  if (octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet))) {
+    const values = octets.map(Number)
+    if (values.some((value) => value > 255)) return false
+    const first = values[0]!
+    const second = values[1]!
+    return (
+      first === 10 ||
+      first === 127 ||
+      (first === 192 && second === 168) ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 169 && second === 254) ||
+      // Carrier-grade NAT shared address space is still not the public internet.
+      (first === 100 && second >= 64 && second <= 127)
+    )
+  }
+  // IPv6 unique-local (fc00::/7) and link-local (fe80::/10).
+  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true
+  return false
 }
 
 export function validateBaseUrl(value: string, developmentMode: boolean): string | null {
@@ -143,11 +192,49 @@ export function validateBaseUrl(value: string, developmentMode: boolean): string
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return 'unsupported_protocol'
   if (parsed.username || parsed.password) return 'credentials_in_url'
-  if (parsed.protocol === 'http:' && !developmentMode && !isLoopbackHost(parsed.hostname)) {
+  if (
+    parsed.protocol === 'http:' &&
+    !developmentMode &&
+    !isPrivateOrLoopbackHost(parsed.hostname)
+  ) {
     return 'plaintext_remote_forbidden'
   }
   if (parsed.search || parsed.hash) return 'query_not_allowed'
   return null
+}
+
+function developmentModeOf(raw: Record<string, unknown>, fallback: boolean): boolean {
+  return bool(raw['developmentMode'] ?? raw['development_mode'], fallback)
+}
+
+function modeOf(raw: Record<string, unknown>): CoworkerMode {
+  const baseUrl = text(raw['baseUrl'] ?? raw['base_url'])
+  const explicitMode = text(raw['mode'])
+  const relay = parseRelayBaseUrl(baseUrl)
+  if (explicitMode === 'local') return 'local'
+  if (explicitMode === 'relay' || (!explicitMode && relay !== null)) return 'relay'
+  return 'direct'
+}
+
+/**
+ * Explain why one raw teammate entry would be dropped by `normalizeConfig`.
+ * Returns `null` when the entry is acceptable; otherwise a stable reason code
+ * that the Client localizes and the RPC layer can report as details.
+ */
+export function validateCoworkerEntry(
+  value: unknown,
+  index: number,
+  developmentMode: boolean,
+): { id: string; reason: string } | null {
+  const raw = record(value)
+  const id =
+    text(raw['id']).trim() ||
+    sanitizeId(text(raw['id']), `coworker-${index + 1}`) ||
+    `coworker-${index + 1}`
+  if (modeOf(raw) === 'local') return null
+  const baseUrl = text(raw['baseUrl'] ?? raw['base_url'])
+  const reason = validateBaseUrl(baseUrl, developmentModeOf(raw, developmentMode))
+  return reason === null ? null : { id, reason }
 }
 
 function normalizeCoworker(
@@ -159,16 +246,10 @@ function normalizeCoworker(
   const slug = sanitizeId(text(raw['id']), `coworker-${index + 1}`)
   const id = COWORKER_ID_PATTERN.test(slug) ? slug : `coworker-${index + 1}`
   const baseUrl = text(raw['baseUrl'] ?? raw['base_url'])
-  const explicitMode = text(raw['mode'])
-  const relay = parseRelayBaseUrl(baseUrl)
-  const mode: CoworkerMode =
-    explicitMode === 'local'
-      ? 'local'
-      : explicitMode === 'relay' || (!explicitMode && relay !== null)
-        ? 'relay'
-        : 'direct'
+  const mode = modeOf(raw)
+  const coworkerDevelopmentMode = developmentModeOf(raw, developmentMode)
   if (mode !== 'local') {
-    const invalid = validateBaseUrl(baseUrl, developmentMode)
+    const invalid = validateBaseUrl(baseUrl, coworkerDevelopmentMode)
     if (invalid !== null) return null
   }
   const rawPermissions = text(raw['permissionsMode'] ?? raw['permissions_mode'], 'user')
@@ -183,6 +264,8 @@ function normalizeCoworker(
         : 'user'
   const rawActor = text(raw['actorId'] ?? raw['actor_id'], 'standard')
   const actorId = ACTOR_ID_PATTERN.test(rawActor) ? rawActor : 'standard'
+  const rawPreset = text(raw['agentPreset'] ?? raw['agent_preset'], 'standard')
+  const agentPreset = PRESET_ID_PATTERN.test(rawPreset) ? rawPreset : 'standard'
   const exposed = textList(raw['exposedActors'] ?? raw['exposed_actors']) ?? ['main', 'sprites']
   return {
     id,
@@ -195,7 +278,8 @@ function normalizeCoworker(
     exposedActors: exposed,
     autoStart: bool(raw['autoStart'] ?? raw['auto_start'], true),
     actorId,
-    developmentMode: bool(raw['developmentMode'] ?? raw['development_mode'], developmentMode),
+    agentPreset,
+    developmentMode: coworkerDevelopmentMode,
     ...(text(raw['dataDir'] ?? raw['data_dir'])
       ? { dataDir: text(raw['dataDir'] ?? raw['data_dir']) }
       : {}),
@@ -275,6 +359,7 @@ export function configForRpc(config: CoworkerPluginConfig): Record<string, unkno
       exposedActors: [...item.exposedActors],
       autoStart: item.autoStart,
       actorId: item.actorId,
+      agentPreset: item.agentPreset,
       developmentMode: item.developmentMode,
       ...(item.dataDir ? { dataDir: item.dataDir } : {}),
     })),
@@ -366,5 +451,7 @@ export async function persistConfig(
   const entry = ctx.fiber?.entry
   if (!editor || entry === undefined) return { persisted: false, restartRequired: false }
   await editor.edit(entry, () => next)
-  return { persisted: true, restartRequired: true }
+  // Callers hot-apply the same normalized config immediately; the persisted
+  // patch only ensures the next process boot starts from the same state.
+  return { persisted: true, restartRequired: false }
 }

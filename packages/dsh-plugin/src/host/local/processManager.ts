@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import { existsSync, mkdirSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DshLlmBridgeServer, type LlmAdapter } from './llmBridge.js'
 
 export type LocalCoworkerState = 'stopped' | 'starting' | 'running' | 'error'
@@ -76,22 +76,76 @@ export interface LocalCoworkerDiagnosis {
 const LOG_LIMIT = 200
 const RESTART_DELAY_MS = 1_500
 
-function defaultEntryPoint(): string | undefined {
-  const here = path.dirname(fileURLToPath(import.meta.url))
-  const sibling = path.join(here, 'coworker-cli.js')
-  if (existsSync(sibling)) return sibling
-  try {
-    const require = createRequire(import.meta.url)
-    const serverEntry = require.resolve('@coworker/server')
-    const cli = path.join(path.dirname(serverEntry), 'cli.js')
-    return existsSync(cli) ? cli : undefined
-  } catch {
-    return undefined
+/**
+ * Resolve the bundled CoWorker CLI entry without requiring `@coworker/server`
+ * to exist in `node_modules`.
+ *
+ * In a packaged `dist-pkg` install the Host bundle and `coworker-cli.js` are
+ * siblings under `dist/`; from a source checkout or test run the built CLI is
+ * one or more directories above `src/host/local/`.
+ */
+export function resolveLocalEntryPoint(moduleUrl: string = import.meta.url): string | undefined {
+  const here = path.dirname(fileURLToPath(moduleUrl))
+  const bases = [
+    here,
+    path.resolve(here, '..'),
+    path.resolve(here, '..', '..'),
+    path.resolve(here, '..', '..', '..'),
+  ]
+  const relatives = [
+    'coworker-cli.js',
+    path.join('dist', 'coworker-cli.js'),
+    path.join('dist-pkg', 'dist', 'coworker-cli.js'),
+  ]
+  for (const base of bases) {
+    for (const relative of relatives) {
+      const candidate = path.join(base, relative)
+      if (existsSync(candidate)) return candidate
+    }
   }
+  try {
+    const require = createRequire(moduleUrl)
+    const serverEntry = require.resolve('@coworker/server')
+    for (const name of ['coworker-cli.js', 'cli.js']) {
+      const cli = path.join(path.dirname(serverEntry), name)
+      if (existsSync(cli)) return cli
+    }
+  } catch {
+    // Packaged installs intentionally have no @coworker/server dependency.
+  }
+  return undefined
 }
 
+function defaultEntryPoint(): string | undefined {
+  return resolveLocalEntryPoint()
+}
+
+/**
+ * Load the child launch helper.
+ *
+ * `build.mjs` emits `dist/local-host.js` (a bundled copy of the server's
+ * loopback launcher). Prefer it so a standalone package never resolves the
+ * workspace-only `@coworker/server`; source/test runs fall back to the
+ * workspace import.
+ */
 async function loadLauncher(): Promise<LocalCoworkerLauncher> {
-  const server = (await import('@coworker/server')) as {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const bundled = path.join(here, 'local-host.js')
+  if (existsSync(bundled)) {
+    const local = (await import(pathToFileURL(bundled).href)) as {
+      launchLocalCoworker: (options: LocalLauncherOptions) => Promise<LocalCoworkerHandleLike>
+    }
+    if (typeof local.launchLocalCoworker !== 'function') {
+      throw new Error(`local CoWorker launcher is incomplete: ${bundled}`)
+    }
+    return (options) => local.launchLocalCoworker(options)
+  }
+  // Keep the workspace fallback dynamic and non-literal: a source run can
+  // resolve the package, while esbuild must not inline the server package
+  // index (it re-exports `cli.ts`, whose entrypoint guard would otherwise run
+  // the CoWorker supervisor inside the DSH Host process).
+  const workspace = ['@coworker', 'server'].join('/')
+  const server = (await import(workspace)) as {
     launchLocalCoworker: (options: LocalLauncherOptions) => Promise<LocalCoworkerHandleLike>
   }
   return (options) => server.launchLocalCoworker(options)

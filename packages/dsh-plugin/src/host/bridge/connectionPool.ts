@@ -76,7 +76,7 @@ export interface ConnectionPoolOptions {
 }
 
 interface RuntimeConnection {
-  readonly config: CoworkerConfig
+  config: CoworkerConfig
   transport: CoworkerTransport | null
   local: LocalCoworkerManager | null
   participantId: string | null
@@ -101,16 +101,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+/**
+ * Whether saving this teammate requires dropping the existing transport.
+ * Permission and approval changes stay in effect without a reconnect; identity
+ * and endpoint changes need a fresh registration.
+ */
+function connectionTargetChanged(previous: CoworkerConfig, next: CoworkerConfig): boolean {
+  if (previous.mode !== next.mode) return true
+  if (previous.displayName !== next.displayName || previous.actorId !== next.actorId) return true
+  if (next.mode === 'local') {
+    return previous.dataDir !== next.dataDir || previous.autoStart !== next.autoStart
+  }
+  return previous.baseUrl !== next.baseUrl || previous.developmentMode !== next.developmentMode
+}
+
 /** Owns every enabled teammate connection and its one long-lived SSE stream. */
 export class ConnectionPool {
   private readonly options: ConnectionPoolOptions
+  private config: CoworkerPluginConfig
   private readonly connections = new Map<string, RuntimeConnection>()
   private readonly enabled = new Set<string>()
   private retryTimer: NodeJS.Timeout | null = null
   private stopped = false
+  private applyQueue: Promise<void> = Promise.resolve()
 
   constructor(options: ConnectionPoolOptions) {
     this.options = options
+    this.config = options.config
     for (const coworker of options.config.coworkers) {
       if (coworker.enabled) this.enabled.add(coworker.id)
     }
@@ -121,7 +138,7 @@ export class ConnectionPool {
   }
 
   private displayName(id: string): string {
-    return this.options.config.coworkers.find((item) => item.id === id)?.displayName ?? id
+    return this.config.coworkers.find((item) => item.id === id)?.displayName ?? id
   }
 
   private conn(id: string): RuntimeConnection | undefined {
@@ -129,7 +146,7 @@ export class ConnectionPool {
   }
 
   list(): CoworkerConnectionStatus[] {
-    return this.options.config.coworkers
+    return this.config.coworkers
       .map((config) => this.statusOf(config.id) ?? this.statusFor(config))
       .filter((item): item is CoworkerConnectionStatus => item !== null)
   }
@@ -156,20 +173,20 @@ export class ConnectionPool {
   }
 
   statusOf(id: string): CoworkerConnectionStatus | null {
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config) return null
     return this.statusFor(config)
   }
 
   async start(): Promise<void> {
     this.stopped = false
-    const tasks = this.options.config.coworkers
+    const tasks = this.config.coworkers
       .filter((coworker) => this.enabled.has(coworker.id))
       .map((coworker) => this.connect(coworker.id).catch(() => {}))
     await Promise.all(tasks)
     this.retryTimer = setInterval(() => {
       if (this.stopped) return
-      for (const coworker of this.options.config.coworkers) {
+      for (const coworker of this.config.coworkers) {
         if (!this.enabled.has(coworker.id)) continue
         const conn = this.conn(coworker.id)
         if (conn && conn.status === 'online') continue
@@ -177,6 +194,124 @@ export class ConnectionPool {
       }
     }, RECONNECT_INTERVAL_MS)
     this.retryTimer.unref?.()
+  }
+
+  /**
+   * Apply a freshly saved configuration without restarting the Host.
+   *
+   * Removed teammates are stopped, changed teammates reconnect with the new
+   * endpoint/credentials, new remote teammates connect immediately, and new
+   * local teammates become ready for `local.start` without an eager spawn.
+   * Untouched online teammates keep their existing stream.
+   */
+  applyConfig(nextConfig: CoworkerPluginConfig, secrets: CoworkerSecrets): Promise<void> {
+    // Serialize rapid saves: each config is applied completely before the next.
+    const run = this.applyQueue.then(() => this.applyConfigNow(nextConfig, secrets))
+    this.applyQueue = run.catch(() => undefined)
+    return run
+  }
+
+  private async applyConfigNow(
+    nextConfig: CoworkerPluginConfig,
+    secrets: CoworkerSecrets,
+  ): Promise<void> {
+    this.config = nextConfig
+    this.options.secrets.tokens = { ...secrets.tokens }
+    this.options.secrets.adminTokens = { ...secrets.adminTokens }
+    const nextById = new Map(nextConfig.coworkers.map((coworker) => [coworker.id, coworker]))
+
+    for (const [id, conn] of [...this.connections]) {
+      if (nextById.has(id)) continue
+      this.enabled.delete(id)
+      await this.closeConnection(conn)
+      await conn.local?.stop().catch(() => undefined)
+      conn.unsubscribeLocal?.()
+      conn.unsubscribeLocal = null
+      this.connections.delete(id)
+      this.hub.setStatus(id, 'offline', 'removed')
+    }
+
+    for (const config of nextConfig.coworkers) {
+      const token = secrets.tokens[config.id] ?? null
+      const adminToken = secrets.adminTokens[config.id] ?? null
+      const existing = this.connections.get(config.id)
+      if (!existing) {
+        if (!config.enabled) {
+          this.enabled.delete(config.id)
+          continue
+        }
+        this.enabled.add(config.id)
+        const conn = this.ensureConnection(config)
+        conn.token = token
+        conn.adminToken = adminToken
+        if (config.mode === 'local') {
+          this.ensureLocal(conn)
+          conn.status = 'offline'
+          conn.detail = 'local teammate is ready to start'
+          this.hub.setStatus(config.id, 'offline', conn.detail)
+        } else {
+          await this.connect(config.id)
+        }
+        continue
+      }
+
+      const previous = existing.config
+      const targetChanged = connectionTargetChanged(previous, config)
+      const tokenChanged = existing.token !== token || existing.adminToken !== adminToken
+      const enabledChanged = previous.enabled !== config.enabled
+      existing.config = config
+      existing.token = token
+      existing.adminToken = adminToken
+
+      if (!config.enabled) {
+        this.enabled.delete(config.id)
+        if (previous.enabled || existing.status !== 'offline' || existing.local) {
+          await this.closeConnection(existing)
+          await existing.local?.stop().catch(() => undefined)
+          existing.unsubscribeLocal?.()
+          existing.unsubscribeLocal = null
+          existing.local = null
+          existing.detail = 'disabled'
+          this.hub.setStatus(config.id, 'offline', existing.detail)
+        }
+        continue
+      }
+
+      if (!targetChanged && !tokenChanged && !enabledChanged) {
+        // Unchanged teammate: keep the live stream and its registration.
+        continue
+      }
+
+      const wasActive =
+        existing.status === 'online' ||
+        existing.status === 'connecting' ||
+        existing.local?.state === 'running' ||
+        existing.local?.state === 'starting'
+      await this.closeConnection(existing)
+      if (
+        previous.mode !== config.mode ||
+        previous.dataDir !== config.dataDir ||
+        previous.autoStart !== config.autoStart
+      ) {
+        await existing.local?.stop().catch(() => undefined)
+        existing.unsubscribeLocal?.()
+        existing.unsubscribeLocal = null
+        existing.local = null
+      }
+      this.enabled.add(config.id)
+      if (config.mode === 'local') {
+        this.ensureLocal(existing)
+        if (wasActive) {
+          await this.connect(config.id)
+        } else {
+          existing.status = 'offline'
+          existing.detail = 'local teammate is ready to start'
+          this.hub.setStatus(config.id, 'offline', existing.detail)
+        }
+      } else {
+        await this.connect(config.id)
+      }
+    }
   }
 
   private ensureConnection(config: CoworkerConfig): RuntimeConnection {
@@ -217,9 +352,12 @@ export class ConnectionPool {
     return createTransport({ baseUrl, token, mode, developmentMode })
   }
 
-  async connect(id: string): Promise<CoworkerConnectionStatus> {
+  async connect(
+    id: string,
+    options: { startLocal?: boolean } = {},
+  ): Promise<CoworkerConnectionStatus> {
     if (this.stopped) throw new TransportError('connection pool is stopped', 'closed')
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config) throw new TransportError(`unknown coworker ${id}`, 'unknown_coworker')
     const conn = this.ensureConnection(config)
     if (conn.status === 'online') return this.statusFor(config)
@@ -229,7 +367,7 @@ export class ConnectionPool {
     this.hub.setStatus(id, 'connecting')
     try {
       if (config.mode === 'local') {
-        await this.connectLocal(conn)
+        await this.connectLocal(conn, options.startLocal === true)
       } else {
         await this.connectRemote(conn)
       }
@@ -261,51 +399,59 @@ export class ConnectionPool {
     await this.openStream(conn)
   }
 
-  private async connectLocal(conn: RuntimeConnection): Promise<void> {
-    if (!conn.local) {
-      conn.local = new LocalCoworkerManager({
-        dshHome: this.options.config.dshHome,
-        instanceId: conn.config.id,
-        dataDir:
-          conn.config.dataDir ??
-          path.join(
-            this.options.config.localDataRoot,
-            conn.config.id.replace(/[^A-Za-z0-9._-]+/g, '-'),
-          ),
-        ...(this.options.workspaceRoot ? { workspaceRoot: this.options.workspaceRoot } : {}),
-        autoRestart: conn.config.autoStart,
-        ...(this.options.llm ? { llm: this.options.llm } : {}),
-        ...(this.options.logger ? { logger: this.options.logger } : {}),
-        ...(this.options.launcher ? { launcher: this.options.launcher } : {}),
-      })
-      conn.unsubscribeLocal = conn.local.onStatus((state) => {
-        if (state === 'error') {
-          conn.status = 'error'
-          this.hub.setStatus(conn.config.id, 'error', conn.local?.diagnose().lastError ?? undefined)
-        } else if (state === 'starting') {
-          conn.status = 'connecting'
-          this.hub.setStatus(conn.config.id, 'connecting')
-        }
-      })
-    }
-    if (conn.local.state !== 'running') {
-      if (!conn.config.autoStart) {
+  /** Create the child-process manager for a local teammate without spawning it. */
+  private ensureLocal(conn: RuntimeConnection): LocalCoworkerManager {
+    if (conn.local) return conn.local
+    const manager = new LocalCoworkerManager({
+      dshHome: this.config.dshHome,
+      instanceId: conn.config.id,
+      dataDir:
+        conn.config.dataDir ??
+        path.join(this.config.localDataRoot, conn.config.id.replace(/[^A-Za-z0-9._-]+/g, '-')),
+      ...(this.options.workspaceRoot ? { workspaceRoot: this.options.workspaceRoot } : {}),
+      autoRestart: conn.config.autoStart,
+      ...(this.options.llm ? { llm: this.options.llm } : {}),
+      ...(this.options.logger ? { logger: this.options.logger } : {}),
+      ...(this.options.launcher ? { launcher: this.options.launcher } : {}),
+    })
+    conn.local = manager
+    conn.unsubscribeLocal = manager.onStatus((state) => {
+      if (state === 'error') {
+        conn.status = 'error'
+        this.hub.setStatus(conn.config.id, 'error', manager.diagnose().lastError ?? undefined)
+      } else if (state === 'starting') {
+        conn.status = 'connecting'
+        this.hub.setStatus(conn.config.id, 'connecting')
+      } else if (state === 'stopped' && conn.status !== 'offline') {
+        conn.status = 'offline'
+        this.hub.setStatus(conn.config.id, 'offline')
+      }
+    })
+    return manager
+  }
+
+  private async connectLocal(conn: RuntimeConnection, forceStart: boolean): Promise<void> {
+    const manager = this.ensureLocal(conn)
+    if (manager.state !== 'running') {
+      // `autoStart` controls eager start/restart only; an explicit local.start
+      // must always spawn the child, even when the user disabled auto-start.
+      if (!forceStart && !conn.config.autoStart) {
         conn.detail = 'local teammate is stopped'
         conn.status = 'offline'
         this.hub.setStatus(conn.config.id, 'offline', conn.detail)
         return
       }
-      await conn.local.start()
+      await manager.start()
     }
-    const url = conn.local.url
-    const token = conn.local.communicationToken
+    const url = manager.url
+    const token = manager.communicationToken
     if (!url || !token) {
       throw new TransportError(
-        conn.local.diagnose().lastError ?? 'local Coworker is not running',
+        manager.diagnose().lastError ?? 'local Coworker is not running',
         'local_unavailable',
       )
     }
-    conn.adminToken = conn.local.adminToken
+    conn.adminToken = manager.adminToken
     conn.transport ??= this.newTransport(url, token, 'direct', true)
     await this.openStream(conn)
   }
@@ -474,7 +620,7 @@ export class ConnectionPool {
   }
 
   async stop(id: string): Promise<CoworkerConnectionStatus> {
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config) throw new TransportError(`unknown coworker ${id}`, 'unknown_coworker')
     this.enabled.delete(id)
     const conn = this.conn(id)
@@ -489,16 +635,16 @@ export class ConnectionPool {
   }
 
   async startLocal(id: string): Promise<CoworkerConnectionStatus> {
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config || config.mode !== 'local') {
       throw new TransportError(`coworker ${id} is not a local teammate`, 'not_local')
     }
     this.enabled.add(id)
-    return this.connect(id)
+    return this.connect(id, { startLocal: true })
   }
 
   async stopLocal(id: string): Promise<CoworkerConnectionStatus> {
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config || config.mode !== 'local') {
       throw new TransportError(`coworker ${id} is not a local teammate`, 'not_local')
     }
@@ -548,7 +694,7 @@ export class ConnectionPool {
   private async ensureOnline(id: string): Promise<void> {
     const conn = this.conn(id)
     if (conn?.status === 'online') return
-    const config = this.options.config.coworkers.find((item) => item.id === id)
+    const config = this.config.coworkers.find((item) => item.id === id)
     if (!config) throw new TransportError(`unknown coworker ${id}`, 'unknown_coworker')
     await this.connect(id)
     if (this.conn(id)?.status !== 'online') {
@@ -830,7 +976,7 @@ export class ConnectionPool {
   async diagnose(id: string): Promise<TransportDiagnosis> {
     const conn = this.conn(id)
     if (!conn) {
-      const config = this.options.config.coworkers.find((item) => item.id === id)
+      const config = this.config.coworkers.find((item) => item.id === id)
       return {
         mode: config?.mode === 'relay' ? 'relay-e2ee' : 'direct',
         baseUrl: config?.baseUrl ?? '',
@@ -866,6 +1012,18 @@ export class ConnectionPool {
 
   localDiagnose(id: string): LocalCoworkerDiagnosis | null {
     return this.conn(id)?.local?.diagnose() ?? null
+  }
+
+  /**
+   * Loopback URL and generated admin token of a running local child.
+   * Fetched on demand so baseline snapshots never carry the credential.
+   */
+  localAdmin(id: string): { url: string; adminToken: string } | null {
+    const local = this.conn(id)?.local
+    const url = local?.url
+    const adminToken = local?.adminToken
+    if (!url || !adminToken) return null
+    return { url: url.replace(/\/+$/, ''), adminToken }
   }
 
   async refreshSecrets(secrets: CoworkerSecrets): Promise<void> {
