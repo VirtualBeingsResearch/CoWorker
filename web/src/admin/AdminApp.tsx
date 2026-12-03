@@ -7,9 +7,9 @@ import {
 import { clearAdminToken, persistAdminToken, readAdminToken } from '../lib/adminToken';
 import {
   Activity, AlarmClock, ArchiveRestore, BarChart3, Bot, Brain, CalendarDays, ChevronLeft, ChevronRight, CircleGauge,
-  Check, Clock3, CloudUpload, Database, Download, ExternalLink, FileArchive, FileCode2, FileCog, FileText, Fingerprint, FolderOpen, HeartPulse, KeyRound, ListTodo, LogOut,
+  Check, Clock3, CloudUpload, Database, ExternalLink, FileCode2, FileCog, FileText, Fingerprint, FolderOpen, HeartPulse, KeyRound, ListTodo, LogOut,
   MessagesSquare, Orbit, Pause, Play, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
-  Sparkles, TerminalSquare, Trash2, TriangleAlert, Wrench, X, Pencil, Plus, PackageOpen, Rocket, RotateCcw, Users,
+  Sparkles, TerminalSquare, Trash2, TriangleAlert, Wrench, X, Pencil, Plus, RotateCcw, Users,
 } from 'lucide-react';
 import './admin.css';
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry';
@@ -38,12 +38,13 @@ import { bubbleTokenTotal, mergeBubbleEvent, mergeBubbleSnapshot } from './bubbl
 import { useBubbleEventStream, type BubbleStreamStatus } from '../hooks/useBubbleEventStream';
 import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import { SpritesPage } from './SpriteAdmin';
+import { AttentionRoomsPage } from './attention/AttentionRoomsPage';
 import { spriteIsPromotable, sortSprites, type SpriteListItem } from './sprites';
 import { TriggerPanel } from './TriggerPanel';
 import { SpriteIdentitySubject } from './SpriteIdentity';
 import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
 import { SubjectBar, useAdminSubject, withSpriteQuery } from './SubjectBar';
-import { ApiError, Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
+import { Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from './primitives';
 import {
   formatDate,
   formatDateTime,
@@ -57,10 +58,8 @@ import {
   toLocalDateTimeInput,
 } from '../lib/dateTime';
 import { terminalText } from '../lib/terminalText';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 
-type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'content' | 'relay' | 'releases' | 'audit';
+type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'attention' | 'content' | 'relay' | 'audit';
 type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced';
 type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
 type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet';
@@ -77,16 +76,16 @@ const NAV: Array<{ id: Section; label: string; description: string; workspace: W
   { id: 'identity', label: '身份档案', description: '主线与精灵的姓名、人格和提示词', workspace: 'relationships', icon: Fingerprint },
   { id: 'sprites', label: '精灵', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
   { id: 'people', label: '通信录', description: '人物与跨信道身份', workspace: 'relationships', icon: Users },
+  { id: 'attention', label: '注意力与群聊', description: '注意力策略、未读信箱与群聊房间', workspace: 'relationships', icon: MessagesSquare },
   { id: 'content', label: '能力内容', description: 'Skill、Palace 与潜意识模式', workspace: 'advanced', icon: FileCog },
   { id: 'relay', label: '远程访问', description: '安全连接自托管 Relay 或 Cloudflare Tunnel', workspace: 'advanced', icon: CloudUpload },
-  { id: 'releases', label: '桌面发布', description: '版本、签名产物与更新投放', workspace: 'advanced', icon: PackageOpen },
 ];
 const WORKSPACES: Array<{ id: Workspace; label: string; mobileLabel: string; description: string; icon: typeof Activity; sections: Section[] }> = [
   { id: 'overview', label: '观测', mobileLabel: '总览', description: '状态、用量和关键指标', icon: HeartPulse, sections: ['overview', 'usage'] },
   { id: 'operations', label: '运维', mobileLabel: '运维', description: '任务、记忆与运行诊断', icon: Activity, sections: ['runtime', 'memory', 'audit'] },
   { id: 'configuration', label: '配置', mobileLabel: '配置', description: '模型连接与运行参数', icon: SlidersHorizontal, sections: ['models', 'settings'] },
-  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份与跨信道人物关系', icon: Users, sections: ['identity', 'sprites', 'people'] },
-  { id: 'advanced', label: '扩展', mobileLabel: '高级', description: '能力、远程接入与发布维护', icon: Sparkles, sections: ['content', 'relay', 'releases'] },
+  { id: 'relationships', label: '关系', mobileLabel: '人物', description: '身份、精灵与群聊信道', icon: Users, sections: ['identity', 'sprites', 'people', 'attention'] },
+  { id: 'advanced', label: '扩展', mobileLabel: '高级', description: '能力与远程接入', icon: Sparkles, sections: ['content', 'relay'] },
 ];
 const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
   overview: 'overview',
@@ -146,6 +145,11 @@ function sectionHref(next: Section) {
     if (rawSubject === 'all' || rawSubject === 'main') {
       url.searchParams.delete('subject');
     }
+  }
+  if (next !== 'attention') {
+    url.searchParams.delete('attention_tab');
+    url.searchParams.delete('attention_owner');
+    url.searchParams.delete('attention_room');
   }
   url.hash = '';
   return `${url.pathname}${url.search}${url.hash}`;
@@ -308,24 +312,6 @@ function ExtraCommunicationTokens({
   </div>;
 }
 
-async function downloadApiFile(path: string, filename: string) {
-  const response = await fetch(path, {
-    headers: { Authorization: `Bearer ${storedToken()}` },
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new ApiError(typeof body.detail === 'string' ? body.detail : t('下载失败'), response.status);
-  }
-  const href = URL.createObjectURL(await response.blob());
-  const anchor = document.createElement('a');
-  anchor.href = href;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 0);
-}
-
 function Login({ onReady }: { onReady: (identity: AdminIdentity) => void }) {
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
@@ -424,9 +410,9 @@ function preferredModelFor(providerType: string, models: string[], explicitDefau
   return preferred && models.includes(preferred) ? preferred : models[0] || '';
 }
 
-const BOOTSTRAP_CONFIG_GROUP_ORDER = ['llm', 'memory', 'agent', 'web_search', 'i18n', 'api', 'relay', 'channel_access', 'wecom', 'weixin', 'telegram', 'desktop_updates'];
+const BOOTSTRAP_CONFIG_GROUP_ORDER = ['llm', 'memory', 'agent', 'web_search', 'i18n', 'api', 'relay', 'channel_access', 'wecom', 'weixin', 'telegram'];
 const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {
-  llm: '模型与 Provider', memory: '记忆系统', agent: 'Agent 循环', web_search: '联网搜索', i18n: '运行语言', api: 'API 服务', relay: '远程访问', channel_access: '信道访问', wecom: '企业微信', weixin: '微信 Claw', telegram: 'Telegram', desktop_updates: '桌面更新',
+  llm: '模型与 Provider', memory: '记忆系统', agent: 'Agent 循环', web_search: '联网搜索', i18n: '运行语言', api: 'API 服务', relay: '远程访问', channel_access: '信道访问', wecom: '企业微信', weixin: '微信 Claw', telegram: 'Telegram',
 };
 const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
   llm: '首个 Provider 连接由上方统一生成；这里可以继续设置输出预算、摘要、视觉与降级链。',
@@ -440,11 +426,10 @@ const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {
   wecom: '每个实例独立保存 Bot ID、Secret 与 WebSocket 地址，可同时连接多个企业微信 Bot。',
   weixin: '个人微信 ClawBot 的全局启用状态；账号配对需初始化后完成。',
   telegram: '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
-  desktop_updates: '桌面发布目录、同步来源、周期、容量限制和 Feed 凭据。',
 };
 const BOOTSTRAP_CONFIG_EXCLUSIONS = new Set([
   'llm.default_provider', 'llm.default_model', 'llm.managed_providers', 'llm.providers_file', 'llm.runtime_config_file',
-  'admin.token', 'admin.config_file', 'desktop_updates.admin_token',
+  'admin.token', 'admin.config_file',
 ]);
 function bootstrapFieldVisible(group: string, key: string) {
   const path = `${group}.${key}`;
@@ -452,9 +437,11 @@ function bootstrapFieldVisible(group: string, key: string) {
   return !(group === 'llm' && /_(api_key|base_url)$/.test(key));
 }
 
+const BOOTSTRAP_CONFIG_HIDDEN_GROUPS = new Set(['desktop_updates']);
 function bootstrapConfigurationGroups(configuration: Json) {
+  const visible = Object.keys(configuration).filter(group => !BOOTSTRAP_CONFIG_HIDDEN_GROUPS.has(group));
   const known = BOOTSTRAP_CONFIG_GROUP_ORDER.filter(group => configuration[group] !== undefined);
-  const extensions = Object.keys(configuration).filter(group => group !== 'admin' && !BOOTSTRAP_CONFIG_GROUP_ORDER.includes(group));
+  const extensions = visible.filter(group => group !== 'admin' && !BOOTSTRAP_CONFIG_GROUP_ORDER.includes(group));
   return [...known, ...extensions];
 }
 
@@ -500,10 +487,6 @@ function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, s
   const CustomSettingsPanel = ['channel_access', 'telegram', 'wecom'].includes(group)
     ? settingsPanelRegistration(group)?.component
     : undefined;
-  const setDesktopValidation = useCallback(
-    (message: string) => setJsonValidity('desktop_updates', !message),
-    [setJsonValidity],
-  );
   useEffect(() => {
     panelRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [group]);
@@ -516,7 +499,7 @@ function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, s
       <header><div><b>{t(BOOTSTRAP_CONFIG_GROUP_LABELS[group] || group)}</b><small>{t(BOOTSTRAP_CONFIG_GROUP_NOTES[group] || '')}</small></div><button type="button" className="ghost mini" disabled={!groupDirty} onClick={reset}><RotateCcw size={13} />{t('恢复推荐值')}</button></header>
       {group === 'llm' && <div className="bootstrap-config-managed"><ShieldCheck size={15} /><span><b>{t('首个连接由基础设置管理')}</b><small>{t('Provider、启动模型、API Key 和 Base URL 会以页面上方填写的连接为准。')}</small></span></div>}
       {group === 'web_search' && <SearchBackendOrderEditor value={value.web_search || {}} onChange={(key, next) => change('web_search', key, next)} />}
-      {CustomSettingsPanel ? <CustomSettingsPanel value={value[group] || {}} change={(key, next) => change(group, key, next)} apply={async () => true} dirty={groupDirty} saving={false} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} /> : group === 'desktop_updates' ? <DesktopUpdateSettings value={value.desktop_updates || {}} change={(key, next) => change('desktop_updates', key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} onValidationChange={setDesktopValidation} updateUrl={false} /> : <div className="bootstrap-config-grid">{fields.map(([key, fieldValue]) => {
+      {CustomSettingsPanel ? <CustomSettingsPanel value={value[group] || {}} change={(key, next) => change(group, key, next)} apply={async () => true} dirty={groupDirty} saving={false} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} /> : <div className="bootstrap-config-grid">{fields.map(([key, fieldValue]) => {
         const path = `${group}.${key}`;
         return <ConfigurationField key={key} path={path} value={fieldValue} change={next => change(group, key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} setJsonValidity={setJsonValidity} passiveMode={Boolean(value.agent?.passive_mode)} />;
       })}</div>}
@@ -766,7 +749,7 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
               <section className="bootstrap-advanced-dialog" role="dialog" aria-modal="true" aria-labelledby="bootstrap-advanced-title">
                 <header><div><span>{t('高级初始化')}</span><h3 id="bootstrap-advanced-title">{t('高级初始化 · 全部参数')}</h3><p>{t('初始化时即可调整运行设置中的完整配置面；未修改的字段继续使用推荐值。')}</p></div><button type="button" className="icon-btn" aria-label={t('关闭高级初始化')} title={t('关闭')} onClick={closeAdvanced} autoFocus><X size={16} /></button></header>
                 <div className="bootstrap-advanced-scroll">
-                  <div className="bootstrap-config-intro"><Database size={17} /><p><b>{t('完整配置工作台')}</b><span>{t('共覆盖模型、记忆、Agent、运行语言、API、Relay、信道、微信与桌面更新。敏感值单独写入且不会回显。')}</span></p></div>
+                  <div className="bootstrap-config-intro"><Database size={17} /><p><b>{t('完整配置工作台')}</b><span>{t('共覆盖模型、记忆、Agent、运行语言、API、Relay、信道与微信。敏感值单独写入且不会回显。')}</span></p></div>
                   <BootstrapConfigurationEditor initialGroup={advancedInitialGroup} baseline={configurationBaseline} value={configuration} change={changeConfiguration} replaceGroup={replaceConfigurationGroup} secretInputs={configurationSecrets} setSecretInputs={setConfigurationSecrets} secretStatus={data.defaults?.secret_status || {}} invalidPaths={invalidConfigurationPaths} setJsonValidity={setConfigurationJsonValidity} />
                 </div>
                 <footer><span>{t('这些修改会与基础设置一起保存。')}</span><button type="button" className="primary" onClick={closeAdvanced}>{t('完成')}</button></footer>
@@ -778,19 +761,6 @@ function FirstRun({ data, onComplete }: { data: Json; onComplete: () => void }) 
       </section>
     </section>
   </main>;
-}
-
-function ReleaseNotes({ text }: { text: string }) {
-  const collapsible = text.length > 900;
-  const [expanded, setExpanded] = useState(false);
-  return <>
-    <div className={'release-notes' + (collapsible && !expanded ? ' preview' : '')} lang={/[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en'}><ReactMarkdown
-    allowedElements={['p', 'h1', 'h2', 'h3', 'h4', 'strong', 'em', 'del', 'ul', 'ol', 'li', 'a', 'code', 'pre', 'blockquote', 'br', 'table', 'thead', 'tbody', 'tr', 'th', 'td']}
-    remarkPlugins={[remarkGfm]}
-    components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}
-    >{text}</ReactMarkdown></div>
-    {collapsible && <button type="button" className="release-notes-toggle" onClick={() => setExpanded(value => !value)}>{t(expanded ? '收起发布说明' : '展开完整发布说明')}</button>}
-  </>;
 }
 
 function runtimeErrorCategoryLabel(category: string) {
@@ -1604,8 +1574,8 @@ function ConfigurationField({ path, value, change, secretInputs, setSecretInputs
   return <Field label={label} hint="JSON 结构" hot={hot}><JsonEditor value={value} onChange={change} onValidityChange={valid => setJsonValidity(path, valid)} /></Field>;
 }
 
-const GROUP_LABELS: Record<string, string> = { llm: '模型与 Provider', i18n: '运行语言', memory: '记忆系统', agent: 'Agent 循环', web_search: '联网搜索', api: 'API 服务', wecom: '企业微信', desktop_updates: '桌面更新', admin: '管理端', ...settingsPanelLabels() };
-const HIDDEN_CONFIG = new Set(['admin.token', 'desktop_updates.admin_token', 'agent.system_prompt_template', 'agent.paused', 'api.communication_tokens']);
+const GROUP_LABELS: Record<string, string> = { llm: '模型与 Provider', i18n: '运行语言', memory: '记忆系统', agent: 'Agent 循环', web_search: '联网搜索', api: 'API 服务', wecom: '企业微信', admin: '管理端', ...settingsPanelLabels() };
+const HIDDEN_CONFIG = new Set(['admin.token', 'agent.system_prompt_template', 'agent.paused', 'api.communication_tokens']);
 const SYSTEM_PROMPT_VARIABLE_DESCRIPTIONS: Record<string, string> = {
   IDENTITY: '姓名、位置与人格身份',
   ENVIRONMENT: '操作系统、Node.js 运行时、目录与时区',
@@ -1689,219 +1659,17 @@ function orderedConfigEntries(group: string, value: Json): [string, unknown][] {
     return leftRank - rightRank || left.localeCompare(right);
   });
 }
-type DesktopUpdateSourceConfig = {
-  id: string;
-  name: string;
-  type: 'github' | 'coworker';
-  token?: string;
-  include_prereleases?: boolean;
-  auto_publish?: boolean;
-  api_base_url?: string;
-  repository?: string;
-  include_drafts?: boolean;
-  base_url?: string;
-};
-
-type DesktopUnit = 'minutes' | 'hours' | 'days';
-type ByteUnit = 'MiB' | 'GiB';
-
-const INTERVAL_UNITS: Array<{ value: DesktopUnit; label: string; seconds: number }> = [
-  { value: 'minutes', label: '分钟', seconds: 60 },
-  { value: 'hours', label: '小时', seconds: 3600 },
-  { value: 'days', label: '天', seconds: 86400 },
-];
-const BYTE_UNITS: Array<{ value: ByteUnit; bytes: number }> = [
-  { value: 'MiB', bytes: 1024 * 1024 },
-  { value: 'GiB', bytes: 1024 * 1024 * 1024 },
-];
-
-function createUuid() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
-  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function desktopSource(type: 'github' | 'coworker' = 'github'): DesktopUpdateSourceConfig {
-  const id = createUuid();
-  return type === 'github'
-    ? { id, name: t('GitHub 上游'), type, api_base_url: 'https://api.github.com', repository: '', token: '', include_drafts: false, include_prereleases: false, auto_publish: false }
-    : { id, name: t('Coworker 上游'), type, base_url: '', token: '', include_prereleases: false, auto_publish: false };
-}
-
-function sourceSecretPath(id: string) { return `desktop_updates.sync_sources.${id}.token`; }
-function sourceProviderLabel(source?: DesktopUpdateSourceConfig) { return source?.type === 'coworker' ? 'Coworker Feed' : 'GitHub Releases'; }
-function sourceTarget(source?: DesktopUpdateSourceConfig) { return source?.type === 'coworker' ? source.base_url || '' : source?.repository || ''; }
-function sourceEndpoint(source?: DesktopUpdateSourceConfig) { return source?.type === 'coworker' ? source.base_url || '' : source?.api_base_url || ''; }
-function isSourceConfigured(source?: DesktopUpdateSourceConfig) { return !!(source && source.name?.trim() && sourceEndpoint(source).trim() && (source.type === 'coworker' || source.repository?.trim())); }
-
-function preferredInterval(seconds: number): { value: number; unit: DesktopUnit } {
-  if (seconds >= 86400 && seconds % 86400 === 0) return { value: seconds / 86400, unit: 'days' };
-  if (seconds >= 3600 && seconds % 3600 === 0) return { value: seconds / 3600, unit: 'hours' };
-  return { value: Math.max(1, Math.round(seconds / 60)), unit: 'minutes' };
-}
-
-function preferredBytes(bytes: number): { value: number; unit: ByteUnit } {
-  const gib = 1024 * 1024 * 1024;
-  if (bytes >= gib && bytes % gib === 0) return { value: bytes / gib, unit: 'GiB' };
-  return { value: Math.max(1, Math.round(bytes / (1024 * 1024))), unit: 'MiB' };
-}
-
-function intervalToSeconds(value: number, unit: DesktopUnit) {
-  return Math.max(0, Math.round(value * (INTERVAL_UNITS.find(item => item.value === unit)?.seconds || 60)));
-}
-
-function bytesFromUnit(value: number, unit: ByteUnit) {
-  return Math.max(0, Math.round(value * (BYTE_UNITS.find(item => item.value === unit)?.bytes || 1024 * 1024)));
-}
-
-function describeDesktopUpdateSave(before: Json = {}, after: Json = {}, fallback: string) {
-  const beforeActive = before.sync_active_source || '';
-  const afterActive = after.sync_active_source || '';
-  const beforeSources = (Array.isArray(before.sync_sources) ? before.sync_sources : []) as DesktopUpdateSourceConfig[];
-  const afterSources = (Array.isArray(after.sync_sources) ? after.sync_sources : []) as DesktopUpdateSourceConfig[];
-  const beforeActiveSource = beforeSources.find(source => source.id === beforeActive);
-  const afterActiveSource = afterSources.find(source => source.id === afterActive);
-  if (!afterActive && beforeActive) return t('同步已关闭；已保存的上游来源会继续保留。');
-  if (afterActive && beforeActive !== afterActive) return t('当前上游已切换为 {{name}}，保存后立即生效。', { name: afterActiveSource?.name || sourceProviderLabel(afterActiveSource) });
-  if (afterActive && JSON.stringify(beforeActiveSource || {}) !== JSON.stringify(afterActiveSource || {})) return t('当前上游配置已更新，保存后立即生效。');
-  if (JSON.stringify(beforeSources) !== JSON.stringify(afterSources)) return t('备用上游来源已更新，不会影响当前同步任务。');
-  if (before.sync_interval_seconds !== after.sync_interval_seconds || before.sync_max_asset_bytes !== after.sync_max_asset_bytes || before.sync_max_run_bytes !== after.sync_max_run_bytes) return t('同步周期和下载限制已更新，保存后立即生效。');
-  if (before.sync_on_start !== after.sync_on_start || before.feed_token !== after.feed_token) return t('桌面更新全局设置已保存。');
-  return fallback;
-}
-
-function DesktopUpdateSettings({ value, change, secretInputs, setSecretInputs, secretStatus, onValidationChange, updateUrl = true }: { value: Json; change: (key: string, value: any) => void; secretInputs: Record<string, string>; setSecretInputs: (value: Record<string, string>) => void; secretStatus: Record<string, { configured?: boolean; last4?: string }>; onValidationChange: (message: string) => void; updateUrl?: boolean }) {
-  const sources = (Array.isArray(value.sync_sources) ? value.sync_sources : []) as DesktopUpdateSourceConfig[];
-  const active = value.sync_active_source || '';
-  const sourceFromUrl = updateUrl ? new URLSearchParams(window.location.search).get('source') || '' : '';
-  const [selectedSourceId, setSelectedSourceId] = useState(() => sourceFromUrl || active || sources[0]?.id || '');
-  const selectedSource = sources.find(source => source.id === selectedSourceId) || null;
-  const activeSource = sources.find(source => source.id === active) || null;
-  const detailRef = useRef<HTMLElement | null>(null);
-  const initialInterval = preferredInterval(Number(value.sync_interval_seconds || 21600));
-  const initialAsset = preferredBytes(Number(value.sync_max_asset_bytes || 2 * 1024 * 1024 * 1024));
-  const initialRun = preferredBytes(Number(value.sync_max_run_bytes || 4 * 1024 * 1024 * 1024));
-  const [intervalUnit, setIntervalUnit] = useState<DesktopUnit>(initialInterval.unit);
-  const [assetUnit, setAssetUnit] = useState<ByteUnit>(initialAsset.unit);
-  const [runUnit, setRunUnit] = useState<ByteUnit>(initialRun.unit);
-  const updateSources = (next: DesktopUpdateSourceConfig[], nextActive = active) => { change('sync_sources', next); change('sync_active_source', nextActive || null); };
-  const patchSource = (id: string, patch: Partial<DesktopUpdateSourceConfig>) => updateSources(sources.map(source => source.id === id ? { ...source, ...patch } : source));
-  const setUrlSource = (id: string, replace = false) => {
-    if (!updateUrl) return;
-    const params = new URLSearchParams(window.location.search);
-    params.set('section', 'settings'); params.set('group', 'desktop_updates');
-    if (id) params.set('source', id); else params.delete('source');
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', `?${params.toString()}`);
-  };
-  const selectSource = (id: string, replace = false) => { setSelectedSourceId(id); setUrlSource(id, replace); };
-  const addSource = (type: 'github' | 'coworker') => { const next = desktopSource(type); updateSources([...sources, next]); selectSource(next.id); };
-  const duplicate = (source: DesktopUpdateSourceConfig) => {
-    const next = { ...source, id: createUuid(), name: t('{{name}} 副本', { name: source.name || sourceProviderLabel(source) }), token: '' };
-    updateSources([...sources, next]); setSecretInputs(Object.fromEntries(Object.entries(secretInputs).filter(([key]) => key !== sourceSecretPath(next.id)))); selectSource(next.id);
-  };
-  const remove = (id: string) => {
-    const source = sources.find(item => item.id === id);
-    if (!source) return;
-    const isActive = active === id;
-    if (!confirm(isActive ? t('删除当前上游“{{name}}”？同步会切换为关闭，但不会影响已导入的草稿。', { name: source.name || sourceProviderLabel(source) }) : t('删除上游来源“{{name}}”？', { name: source.name || sourceProviderLabel(source) }))) return;
-    const index = sources.findIndex(item => item.id === id);
-    const next = sources.filter(item => item.id !== id);
-    updateSources(next, isActive ? '' : active);
-    setSecretInputs(Object.fromEntries(Object.entries(secretInputs).filter(([key]) => key !== sourceSecretPath(id))));
-    if (selectedSourceId === id) selectSource(next[Math.min(index, next.length - 1)]?.id || '', true);
-  };
-  const move = (index: number, delta: number) => { const next = [...sources]; const target = index + delta; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; updateSources(next); };
-  const setActive = (id: string) => change('sync_active_source', id || null);
-  const setInterval = (amount: number, unit = intervalUnit) => change('sync_interval_seconds', intervalToSeconds(amount, unit));
-  const setLimit = (key: 'sync_max_asset_bytes' | 'sync_max_run_bytes', amount: number, unit: ByteUnit) => change(key, bytesFromUnit(amount, unit));
-  const intervalAmount = Number(((value.sync_interval_seconds || 21600) / (INTERVAL_UNITS.find(item => item.value === intervalUnit)?.seconds || 60)).toFixed(2));
-  const assetAmount = Number(((value.sync_max_asset_bytes || 0) / (BYTE_UNITS.find(item => item.value === assetUnit)?.bytes || 1)).toFixed(2));
-  const runAmount = Number(((value.sync_max_run_bytes || 0) / (BYTE_UNITS.find(item => item.value === runUnit)?.bytes || 1)).toFixed(2));
-  const validationError = useMemo(() => {
-    const names = sources.map(source => (source.name || '').trim().toLowerCase()).filter(Boolean);
-    if (names.length !== new Set(names).size) return t('上游来源名称不能重复。');
-    if (Number(value.sync_interval_seconds || 0) < 300) return t('检测间隔至少为 5 分钟。');
-    if (Number(value.sync_max_asset_bytes || 0) < 1024 || Number(value.sync_max_run_bytes || 0) < 1024) return t('下载大小上限必须大于 1 KiB。');
-    if (Number(value.sync_max_run_bytes || 0) < Number(value.sync_max_asset_bytes || 0)) return t('单次同步总量上限不能小于单个制品上限。');
-    return '';
-  }, [sources, value.sync_interval_seconds, value.sync_max_asset_bytes, value.sync_max_run_bytes]);
-  useEffect(() => { onValidationChange(validationError); }, [onValidationChange, validationError]);
-  useEffect(() => {
-    const current = updateUrl ? new URLSearchParams(window.location.search).get('source') || '' : '';
-    if (current && sources.some(source => source.id === current)) { setSelectedSourceId(current); return; }
-    if (selectedSourceId && !sources.some(source => source.id === selectedSourceId)) setSelectedSourceId(active || sources[0]?.id || '');
-  }, [active, selectedSourceId, sources, updateUrl]);
-  useEffect(() => {
-    if (!updateUrl) return;
-    const syncSourceFromLocation = () => {
-      const current = new URLSearchParams(window.location.search).get('source') || '';
-      setSelectedSourceId(current && sources.some(source => source.id === current) ? current : active || sources[0]?.id || '');
-    };
-    window.addEventListener('popstate', syncSourceFromLocation);
-    return () => window.removeEventListener('popstate', syncSourceFromLocation);
-  }, [active, sources, updateUrl]);
-  const feedStatus = secretStatus['desktop_updates.feed_token'];
-  const activeConfigured = isSourceConfigured(activeSource || undefined);
-  return <div className="desktop-update-settings">
-    <section className={'desktop-sync-overview ' + (active ? activeConfigured ? 'ready' : 'warning' : 'disabled')}>
-      <div className="desktop-sync-overview-copy"><RefreshCw size={22} /><div><span>{t('上游同步')}</span><h3>{active ? activeConfigured ? t('当前上游已就绪') : t('当前上游未配置完整') : t('上游同步已关闭')}</h3><p>{activeSource ? <><b>{activeSource.name || sourceProviderLabel(activeSource)}</b>{' · '}{sourceProviderLabel(activeSource)}{sourceTarget(activeSource) ? ` · ${sourceTarget(activeSource)}` : ''}</> : t('选择一个来源作为当前上游后，定时同步和立即同步才会运行。')}</p></div></div>
-      <Field label="当前上游" hint="切换后保存即可立即应用，不需要重启"><Select value={active || ''} onChange={setActive} options={[{ value: '', label: t('关闭上游同步') }, ...sources.map(source => ({ value: source.id, label: source.name || sourceProviderLabel(source) }))]} /></Field>
-    </section>
-    {validationError && <div className="notice error"><TriangleAlert size={15} /><span>{validationError}</span></div>}
-    <div className="desktop-source-toolbar"><div><b>{t('上游来源')}</b><small>{t('可以保存多个同类型来源，但同一时间只有当前上游会运行。')}</small></div><div><button type="button" className="ghost mini" onClick={() => addSource('github')}><Plus size={14} />{t('添加 GitHub 来源')}</button><button type="button" className="ghost mini" onClick={() => addSource('coworker')}><Plus size={14} />{t('添加 Coworker 来源')}</button></div></div>
-    {sources.length ? <div className="desktop-source-workbench">
-      <div className="desktop-source-list" role="list">{sources.map((source, index) => {
-        const configured = isSourceConfigured(source); const isActive = active === source.id; const isSelected = selectedSourceId === source.id;
-        return <article role="listitem" className={'desktop-source-item ' + (isActive ? 'active ' : '') + (isSelected ? 'selected ' : '') + (!configured ? 'warning' : '')} key={source.id}>
-          <button type="button" onClick={() => selectSource(source.id)}><span><b>{source.name || t('未命名来源')}</b><small>{sourceProviderLabel(source)}{sourceTarget(source) ? ` · ${sourceTarget(source)}` : ''}</small></span><em className={'desktop-source-badge ' + (isActive ? 'active' : !configured ? 'warning' : '')}>{isActive ? t('当前') : configured ? t('备用') : t('待补全')}</em></button>
-          <div className="desktop-source-row-actions"><button type="button" className="ghost mini" disabled={isActive} onClick={() => setActive(source.id)}>{t('设为当前')}</button><button type="button" className="ghost mini" disabled={index === 0} onClick={() => move(index, -1)}>{t('上移')}</button><button type="button" className="ghost mini" disabled={index === sources.length - 1} onClick={() => move(index, 1)}>{t('下移')}</button><button type="button" className="ghost mini" onClick={() => duplicate(source)}>{t('复制')}</button><button type="button" className="danger-outline mini" onClick={() => remove(source.id)}>{t('删除')}</button></div>
-        </article>;
-      })}</div>
-      <section className="desktop-source-detail" ref={detailRef}>{selectedSource ? <>
-        <header><div><span>{t('来源详情')}</span><h3>{selectedSource.name || t('未命名来源')}</h3><p>{selectedSource.id}</p></div><em className={'desktop-source-badge ' + (active === selectedSource.id ? 'active' : '')}>{active === selectedSource.id ? t('当前上游') : t('备用上游')}</em></header>
-        <div className="desktop-source-form">
-          <div className="desktop-form-row two">
-            <Field label="来源名称"><input value={selectedSource.name || ''} onChange={event => patchSource(selectedSource.id, { name: event.target.value })} /></Field>
-            <Field label="Provider 类型" hint="切换类型会清空此来源的地址字段，并需要重新确认访问 Token"><Select value={selectedSource.type} onChange={value => { const type = value as 'github' | 'coworker'; if (type !== selectedSource.type && !confirm(t('切换来源类型会清空当前地址字段和未保存 Token，继续吗？'))) return; patchSource(selectedSource.id, type === 'github' ? { type, api_base_url: 'https://api.github.com', repository: '', base_url: undefined, token: '' } : { type, base_url: '', api_base_url: undefined, repository: undefined, include_drafts: undefined, token: '' }); setSecretInputs({ ...secretInputs, [sourceSecretPath(selectedSource.id)]: '' }); }} options={[{ value: 'github', label: 'GitHub Releases' }, { value: 'coworker', label: 'Coworker Feed' }]} /></Field>
-          </div>
-          <div className="desktop-form-row two">
-            {selectedSource.type === 'github' ? <><Field label="GitHub API Base URL"><input value={selectedSource.api_base_url || ''} onChange={event => patchSource(selectedSource.id, { api_base_url: event.target.value })} placeholder="https://api.github.com" /></Field><Field label="上游仓库（owner/repo）"><input value={selectedSource.repository || ''} onChange={event => patchSource(selectedSource.id, { repository: event.target.value })} placeholder="owner/repo" /></Field></> : <Field label="Coworker Base URL" hint="会读取该实例的 published release feed"><input value={selectedSource.base_url || ''} onChange={event => patchSource(selectedSource.id, { base_url: event.target.value })} placeholder="https://coworker.example.com" /></Field>}
-            <Field label="访问 Token" hint={secretStatus[sourceSecretPath(selectedSource.id)]?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: secretStatus[sourceSecretPath(selectedSource.id)]?.last4 || '' }) : t('当前未配置')}><input type="password" value={secretInputs[sourceSecretPath(selectedSource.id)] || ''} onChange={event => setSecretInputs({ ...secretInputs, [sourceSecretPath(selectedSource.id)]: event.target.value })} placeholder={secretStatus[sourceSecretPath(selectedSource.id)]?.configured ? t('留空保留，输入新值则替换') : t('可选')} /></Field>
-          </div>
-          <div className="desktop-option-grid">
-            {selectedSource.type === 'github' && <label className="desktop-option-card"><input type="checkbox" checked={!!selectedSource.include_drafts} onChange={event => patchSource(selectedSource.id, { include_drafts: event.target.checked })} /><span>{t('同步 GitHub 草稿')}</span><small>{t('仅在需要接收上游 draft 时开启。')}</small></label>}
-            <label className="desktop-option-card"><input type="checkbox" checked={!!selectedSource.include_prereleases} onChange={event => patchSource(selectedSource.id, { include_prereleases: event.target.checked })} /><span>{t('同步预发布版本')}</span><small>{t('允许 SemVer 预发布版本进入本地草稿。')}</small></label>
-            <label className="desktop-option-card"><input type="checkbox" checked={!!selectedSource.auto_publish} onChange={event => patchSource(selectedSource.id, { auto_publish: event.target.checked })} /><span>{t('同步后自动发布')}</span><small>{t('只对本次新导入的版本自动发布并通知桌面端；仅在信任该上游签名公钥时开启。')}</small></label>
-          </div>
-        </div>
-      </> : <div className="provider-empty">{t('选择一个上游来源查看详情。')}</div>}</section>
-    </div> : <div className="provider-empty desktop-source-empty">{t('还没有上游来源。添加 GitHub 或 Coworker 来源后，在上方选择一个作为当前上游。')}</div>}
-    <section className="desktop-global-settings">
-      <div className="config-section-heading"><div><b>{t('全局同步设置')}</b><small>{t('这些限制和周期作用于当前活跃来源。')}</small></div></div>
-      <div className="config-fields"><Field label="检测间隔"><div className="unit-field"><input type="number" min="1" value={intervalAmount} onChange={event => setInterval(Number(event.target.value))} /><Select value={intervalUnit} onChange={value => { const unit = value as DesktopUnit; setIntervalUnit(unit); setInterval(intervalAmount, unit); }} options={INTERVAL_UNITS.map(unit => ({ value: unit.value, label: t(unit.label) }))} /></div></Field><label className="switch config-switch"><input type="checkbox" checked={value.sync_on_start !== false} onChange={event => change('sync_on_start', event.target.checked)} /><i /><span>{t('服务启动时立即检测')}</span></label><Field label="单个制品大小上限"><div className="unit-field"><input type="number" min="1" value={assetAmount} onChange={event => setLimit('sync_max_asset_bytes', Number(event.target.value), assetUnit)} /><Select value={assetUnit} onChange={value => { const unit = value as ByteUnit; setAssetUnit(unit); setLimit('sync_max_asset_bytes', assetAmount, unit); }} options={BYTE_UNITS.map(unit => ({ value: unit.value, label: unit.value }))} /></div><small>{formatBytes(value.sync_max_asset_bytes || 0)}</small></Field><Field label="单次同步总量上限"><div className="unit-field"><input type="number" min="1" value={runAmount} onChange={event => setLimit('sync_max_run_bytes', Number(event.target.value), runUnit)} /><Select value={runUnit} onChange={value => { const unit = value as ByteUnit; setRunUnit(unit); setLimit('sync_max_run_bytes', runAmount, unit); }} options={BYTE_UNITS.map(unit => ({ value: unit.value, label: unit.value }))} /></div><small>{formatBytes(value.sync_max_run_bytes || 0)}</small></Field><Field label="下游同步 Feed Token" hint={feedStatus?.configured ? t('当前已配置 · 尾号 {{last4}}', { last4: feedStatus.last4 || '' }) : t('当前 feed 已关闭')}><input type="password" value={secretInputs['desktop_updates.feed_token'] || ''} onChange={event => setSecretInputs({ ...secretInputs, 'desktop_updates.feed_token': event.target.value })} placeholder={feedStatus?.configured ? t('留空保留，输入新值则替换') : t('设置后允许其他 Coworker 实例同步本实例已发布版本')} /></Field></div>
-    </section>
-  </div>;
-}
-
 function Settings() {
   const { data, error, setData } = useLoad(() => api<Json>('/api/admin/config'), []);
   const settings = useSettingsDraft({
     serverData: data,
     updateServerData: setData,
     request: api,
-    describeDesktopSave: describeDesktopUpdateSave,
   });
   const {
     change,
     changeProvider,
     clearOverridePaths,
-    desktopValidationError,
     dirtyGroups,
     draft,
     group,
@@ -1913,7 +1681,6 @@ function Settings() {
     saving,
     secretInputs,
     selectGroup,
-    setDesktopValidationError,
     setJsonValidity,
     setSecretInputs,
     toggleClearOverride,
@@ -1936,8 +1703,7 @@ function Settings() {
   ].map((provider: Json) => String(provider.name || '')).filter(Boolean)));
   const groups = Object.keys(draft).filter(k => GROUP_LABELS[k]);
   const adminToken = data.secret_status['admin.token'];
-  const fallbackToken = data.secret_status['desktop_updates.admin_token'];
-  const activeAdminToken = adminToken?.configured ? adminToken : fallbackToken;
+  const activeAdminToken = adminToken;
   const providerSource = data.sources?.providers ? t('、{{source}}', { source: data.sources.providers }) : '';
   const configNote = t('有效配置来自 {{env}}{{providers}}，并由 {{override}} 覆盖。', { env: '.env', providers: providerSource, override: data.override_path });
   const groupOverrides = (data.overridden_fields || []).filter((path: string) => {
@@ -1959,9 +1725,9 @@ function Settings() {
       })}</div></div>}
       {group === 'admin' ? <div className="admin-settings-status">
         <section className={`admin-security-hero ${activeAdminToken?.configured ? 'ready' : 'missing'}`}><div className="security-seal"><ShieldCheck size={27} /><i /></div><div><span>{t('保护状态')}</span><h3>{t(activeAdminToken?.configured ? '管理端访问已受保护' : '管理端令牌尚未配置')}</h3><p>{activeAdminToken?.configured ? t('当前令牌已加载，仅显示尾号 {{last4}}。完整值不会发送到浏览器。', { last4: activeAdminToken.last4 }) : t('请在启动环境中设置 ADMIN__TOKEN，然后重启 Coworker。')}</p></div><b>{t(activeAdminToken?.configured ? '已启用' : '未启用')}</b></section>
-        <div className="admin-setting-cards"><article><KeyRound size={18} /><div><span>{t('令牌来源')}</span><b>{adminToken?.configured ? 'ADMIN__TOKEN' : fallbackToken?.configured ? 'DESKTOP_UPDATES__ADMIN_TOKEN' : t('未配置')}</b><small>{t('令牌只能通过启动配置轮换，管理页不会回显或覆盖。')}</small></div></article><article><FileCog size={18} /><div><span>{t('配置覆盖文件')}</span><code>{data.override_path}</code><small>{t('其他设置在这里持久化；管理员令牌不写入普通表单。')}</small></div></article><article><RefreshCw size={18} /><div><span>{t('配置生效状态')}</span><b>{t(data.pending_restart ? '等待安全重启' : '当前配置已加载')}</b><small>{t(data.pending_restart ? '保存的修改会在下一次安全重启后生效。' : '当前没有等待重启的管理端修改。')}</small></div></article><article><Fingerprint size={18} /><div><span>{t('浏览器会话')}</span><b>{t('关闭页面后仍然有效')}</b><small>{t('管理员令牌保存在此浏览器，退出本次值守后才会移除。')}</small></div></article></div>
+        <div className="admin-setting-cards"><article><KeyRound size={18} /><div><span>{t('令牌来源')}</span><b>{adminToken?.configured ? 'ADMIN__TOKEN' : t('未配置')}</b><small>{t('令牌只能通过启动配置轮换，管理页不会回显或覆盖。')}</small></div></article><article><FileCog size={18} /><div><span>{t('配置覆盖文件')}</span><code>{data.override_path}</code><small>{t('其他设置在这里持久化；管理员令牌不写入普通表单。')}</small></div></article><article><RefreshCw size={18} /><div><span>{t('配置生效状态')}</span><b>{t(data.pending_restart ? '等待安全重启' : '当前配置已加载')}</b><small>{t(data.pending_restart ? '保存的修改会在下一次安全重启后生效。' : '当前没有等待重启的管理端修改。')}</small></div></article><article><Fingerprint size={18} /><div><span>{t('浏览器会话')}</span><b>{t('关闭页面后仍然有效')}</b><small>{t('管理员令牌保存在此浏览器，退出本次值守后才会移除。')}</small></div></article></div>
         <div className="admin-security-note"><TriangleAlert size={16} /><p><b>{t('如何轮换管理员令牌')}</b><span>{t('修改部署环境中的')} <code>ADMIN__TOKEN</code>{t('，再执行安全重启。旧会话会在重启后失效。')}</span></p></div>
-      </div> : <>{group === 'desktop_updates' ? <DesktopUpdateSettings value={draft.desktop_updates || {}} change={change} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} onValidationChange={setDesktopValidationError} /> : CustomSettingsPanel ? <CustomSettingsPanel value={draft[group] || {}} change={change} apply={save} dirty={dirtyGroups.has(group)} saving={saving} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} /> : <>{group === 'llm' && <div className="llm-config-overview"><div className="llm-config-copy"><Brain size={22} /><div><span>{t('启动配置')}</span><h3>{t('启动默认值与服务连接')}</h3><p>{t('这里决定 Coworker 重启时先连接哪个模型服务。运行中的模型切换、摘要模型和降级链请在“模型编排”页面调整。')}</p></div></div><div className="llm-config-facts"><span><b>{t(draft.llm.default_provider || '未设置')}</b>{t('启动 Provider')}</span><span><b>{t(draft.llm.default_model || '使用 Provider 默认值')}</b>{t('启动模型')}</span><span><b>{effectiveProviders.length}</b>{t('个可用连接')}</span><span><b>{draft.llm.model_prices?.length || 0}</b>{t('个定价模型')}</span></div></div>}<div className="config-fields">{group === 'llm' && <div className="config-section-heading"><div><b>{t('启动默认值')}</b><small>{t('只在进程启动时读取；修改后需要安全重启。')}</small></div></div>}{group === 'i18n' && <div className="config-section-heading"><div><b>{t('实例级运行语言')}</b><small>{t('语言控制系统 Prompt、工具说明和系统通知；修改后需要安全重启。')}</small></div></div>}{group === 'agent' && <div className="config-section-heading"><div><b>{t('空闲唤醒策略')}</b><small>{t('主动模式适合大多数用户，会按间隔继续运行；Passive 模式主要用于开发者控制，只等待外部事件，也可在总览中手动“继续运行”。')}</small></div></div>}{group === 'wecom' && <div className="config-section-heading"><div><b>{t('长连接热配置')}</b><small>{t('保存后立即启用、停用或重连企业微信；切换期间可能短暂不可用，无需重启 Coworker。')}</small></div></div>}{group === 'web_search' && <div className="config-section-heading"><div><b>{t('搜索后端')}</b><small>{t('用下面的列表调整自动模式顺序，并关闭不需要的后端。关闭后，自动模式、固定后端和模型指定都不会再用它。未配置密钥的后端会自动跳过。DDGS 不需要密钥。智谱、智谱套餐和 DeepSeek 默认只用各自的搜索密钥；打开“使用模型密钥”后，搜索密钥留空时才使用模型配置里的对应 API Key。智谱套餐搜索需要 GLM Coding Plan 的 API Key，与开放平台 Web Search 密钥不通用。保存后立即生效。')}</small></div></div>}{group === 'web_search' && <SearchBackendOrderEditor value={draft.web_search || {}} onChange={change} />}{orderedConfigEntries(group, draft[group]).map(([key, value]) => {
+      </div> : <>{CustomSettingsPanel ? <CustomSettingsPanel value={draft[group] || {}} change={change} apply={save} dirty={dirtyGroups.has(group)} saving={saving} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} /> : <>{group === 'llm' && <div className="llm-config-overview"><div className="llm-config-copy"><Brain size={22} /><div><span>{t('启动配置')}</span><h3>{t('启动默认值与服务连接')}</h3><p>{t('这里决定 Coworker 重启时先连接哪个模型服务。运行中的模型切换、摘要模型和降级链请在“模型编排”页面调整。')}</p></div></div><div className="llm-config-facts"><span><b>{t(draft.llm.default_provider || '未设置')}</b>{t('启动 Provider')}</span><span><b>{t(draft.llm.default_model || '使用 Provider 默认值')}</b>{t('启动模型')}</span><span><b>{effectiveProviders.length}</b>{t('个可用连接')}</span><span><b>{draft.llm.model_prices?.length || 0}</b>{t('个定价模型')}</span></div></div>}<div className="config-fields">{group === 'llm' && <div className="config-section-heading"><div><b>{t('启动默认值')}</b><small>{t('只在进程启动时读取；修改后需要安全重启。')}</small></div></div>}{group === 'i18n' && <div className="config-section-heading"><div><b>{t('实例级运行语言')}</b><small>{t('语言控制系统 Prompt、工具说明和系统通知；修改后需要安全重启。')}</small></div></div>}{group === 'agent' && <div className="config-section-heading"><div><b>{t('空闲唤醒策略')}</b><small>{t('主动模式适合大多数用户，会按间隔继续运行；Passive 模式主要用于开发者控制，只等待外部事件，也可在总览中手动“继续运行”。')}</small></div></div>}{group === 'wecom' && <div className="config-section-heading"><div><b>{t('长连接热配置')}</b><small>{t('保存后立即启用、停用或重连企业微信；切换期间可能短暂不可用，无需重启 Coworker。')}</small></div></div>}{group === 'web_search' && <div className="config-section-heading"><div><b>{t('搜索后端')}</b><small>{t('用下面的列表调整自动模式顺序，并关闭不需要的后端。关闭后，自动模式、固定后端和模型指定都不会再用它。未配置密钥的后端会自动跳过。DDGS 不需要密钥。智谱、智谱套餐和 DeepSeek 默认只用各自的搜索密钥；打开“使用模型密钥”后，搜索密钥留空时才使用模型配置里的对应 API Key。智谱套餐搜索需要 GLM Coding Plan 的 API Key，与开放平台 Web Search 密钥不通用。保存后立即生效。')}</small></div></div>}{group === 'web_search' && <SearchBackendOrderEditor value={draft.web_search || {}} onChange={change} />}{orderedConfigEntries(group, draft[group]).map(([key, value]) => {
         const path = `${group}.${key}`;
         if (HIDDEN_CONFIG.has(path) || key === 'config_file' || path.endsWith('runtime_config_file')) return null;
         if (group === 'web_search' && (key === 'provider_order' || key === 'disabled_providers')) return null;
@@ -1991,7 +1757,7 @@ function Settings() {
         return <ConfigurationField key={key} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} setJsonValidity={setJsonValidity} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
       })}{group === 'api' && <ExtraCommunicationTokens tokens={(draft.api?.communication_tokens && typeof draft.api.communication_tokens === 'object' && !Array.isArray(draft.api.communication_tokens)) ? draft.api.communication_tokens : {}} change={next => change('communication_tokens', next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} hot={isHot('api.communication_tokens')} />}</div></>}
       {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-      <div className="panel-actions"><span className={'save-state ' + (dirtyGroups.has(group) ? 'dirty' : '')}>{t(dirtyGroups.has(group) ? '有未保存修改' : '当前分组已同步')}</span><button className="primary" disabled={saving || !dirtyGroups.has(group) || (group === 'desktop_updates' && !!desktopValidationError) || invalidJsonPaths.size > 0} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : group === 'desktop_updates' || group === 'wecom' || group === 'weixin' || group === 'telegram' || group === 'channel_access' ? '保存并立即应用' : '保存覆盖')}</button><button className="ghost" disabled={saving || !dirtyGroups.has(group)} onClick={resetGroup}>{t('放弃本组修改')}</button></div></>}
+      <div className="panel-actions"><span className={'save-state ' + (dirtyGroups.has(group) ? 'dirty' : '')}>{t(dirtyGroups.has(group) ? '有未保存修改' : '当前分组已同步')}</span><button className="primary" disabled={saving || !dirtyGroups.has(group) || invalidJsonPaths.size > 0} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : group === 'wecom' || group === 'weixin' || group === 'telegram' || group === 'channel_access' ? '保存并立即应用' : '保存覆盖')}</button><button className="ghost" disabled={saving || !dirtyGroups.has(group)} onClick={resetGroup}>{t('放弃本组修改')}</button></div></>}
     </Panel>
   </div>;
 }
@@ -3622,482 +3388,6 @@ function ContentManager() {
   </div>;
 }
 
-const DESKTOP_PLATFORMS = [
-  'windows-x86_64', 'windows-i686', 'windows-aarch64', 'windows-armv7',
-  'darwin-x86_64', 'darwin-i686', 'darwin-aarch64', 'darwin-armv7',
-  'linux-x86_64', 'linux-i686', 'linux-aarch64', 'linux-armv7',
-] as const;
-type DesktopPlatform = typeof DESKTOP_PLATFORMS[number];
-type DesktopAssetKind = 'updater' | 'installer';
-type DesktopAsset = { file: string; signature: string; kind: DesktopAssetKind; size: number; uploaded_at: string; sha256?: string };
-type DesktopReleaseSource = { type: string; source_id?: string; api_base_url?: string; base_url?: string; repository?: string; tag?: string; html_url?: string; draft?: boolean; prerelease?: boolean; revision?: string; synced_at?: string };
-type DesktopReleaseSummary = { version: string; notes: string; pub_date: string; published: boolean; platforms: string[]; installers: string[]; created_at: string; updated_at: string; source?: DesktopReleaseSource };
-type DesktopRelease = Omit<DesktopReleaseSummary, 'platforms' | 'installers'> & { platforms: Record<string, DesktopAsset>; installers: Record<string, DesktopAsset> };
-type DesktopReleaseList = { latest_version: string | null; releases: DesktopReleaseSummary[] };
-type DesktopVersionCount = { version: string | null; desktops: number; active_desktops: number; outdated: boolean | null };
-type DesktopVersionStatistics = {
-  latest_version: string | null;
-  total_desktops: number;
-  active_desktops: number;
-  outdated_desktops: number;
-  unknown_version_desktops: number;
-  versions: DesktopVersionCount[];
-};
-function releaseSourceLabel(source: DesktopReleaseSource) {
-  if (source.type === 'coworker_release') return 'Coworker 发布同步';
-  if (source.draft) return 'GitHub 草稿同步';
-  if (source.prerelease) return 'GitHub 预发布同步';
-  return 'GitHub Release 同步';
-}
-type DesktopSyncStatus = {
-  enabled: boolean; ready: boolean; readiness?: string; token_configured?: boolean; active_source?: string | null; active_source_name?: string; active_source_type?: string;
-  source?: { source_id: string; name: string; provider: string; endpoint: string; target?: string; options?: Record<string, boolean | string | number> } | null;
-  outcome: string; run_id?: string | null; phase?: string; version?: string | null; asset?: string | null;
-  bytes_downloaded?: number; bytes_total?: number; next_run_at?: string | null; last_success_at?: string | null;
-  finished_at?: string | null; last_error?: string; imported_versions?: string[]; skipped_releases?: string[];
-  rate_limit?: { limit?: number | null; remaining?: number | null; reset_at?: string | null; retry_after_seconds?: number | null };
-};
-type QueuedReleaseFile = { id: string; file: File; entryName: string; archiveName: string };
-type UploadState = { status: 'idle' | 'uploading' | 'success' | 'error'; error?: string };
-type PendingReleaseAsset = {
-  id: string; file: QueuedReleaseFile; signatureFile?: QueuedReleaseFile; platform: string; kind: DesktopAssetKind;
-  duplicate: boolean; error: string; state: UploadState;
-};
-
-const MAX_ZIP_ENTRIES = 128;
-const MAX_ZIP_EXPANDED_BYTES = 512 * 1024 * 1024;
-let queuedReleaseFileId = 0;
-
-function formatBytes(value = 0) {
-  if (value < 1024) return `${value} B`;
-  const units = ['KB', 'MB', 'GB']; let size = value / 1024; let unit = units[0];
-  for (let i = 1; i < units.length && size >= 1024; i += 1) { size /= 1024; unit = units[i]; }
-  return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${unit}`;
-}
-
-function releaseFileName(value: string) { return value.split(/[\\/]/).filter(Boolean).pop() || ''; }
-function isReleaseZip(name: string) { return /\.zip$/i.test(name); }
-function isReleaseSignature(name: string) { return /\.sig$/i.test(name); }
-function stripSignature(name: string) { return name.replace(/\.sig$/i, ''); }
-function isReleaseArtifact(name: string) { return isReleaseSignature(name) || /\.app\.tar\.gz$/i.test(name) || /\.(exe|dmg|appimage|deb|rpm|msi)$/i.test(name); }
-function zipU16(view: DataView, offset: number) { return view.getUint16(offset, true); }
-function zipU32(view: DataView, offset: number) { return view.getUint32(offset, true); }
-
-function zipEndOffset(view: DataView) {
-  const minimum = Math.max(0, view.byteLength - 22 - 0xffff);
-  for (let offset = view.byteLength - 22; offset >= minimum; offset -= 1) {
-    if (zipU32(view, offset) === 0x06054b50) return offset;
-  }
-  return -1;
-}
-
-function zipTimestamp(date: number, time: number) {
-  const value = new Date(((date >> 9) & 0x7f) + 1980, ((date >> 5) & 0x0f) - 1, date & 0x1f, (time >> 11) & 0x1f, (time >> 5) & 0x3f, (time & 0x1f) * 2).getTime();
-  return Number.isNaN(value) ? Date.now() : value;
-}
-
-async function inflateZip(bytes: ArrayBuffer, expectedSize: number, remaining: number) {
-  if (typeof DecompressionStream === 'undefined') throw new Error(t('当前浏览器不支持解压 deflate ZIP，请先解压后上传散文件。'));
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw' as CompressionFormat));
-  const reader = stream.getReader(); const chunks: Uint8Array[] = []; let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > expectedSize || total > remaining) { await reader.cancel(); throw new Error(t('ZIP 解压大小超过声明值或 512 MiB 限制。')); }
-    chunks.push(value);
-  }
-  if (total !== expectedSize) throw new Error(t('ZIP 条目大小与目录记录不一致。'));
-  const output = new Uint8Array(total); let offset = 0;
-  chunks.forEach(chunk => { output.set(chunk, offset); offset += chunk.byteLength; });
-  return output.buffer;
-}
-
-async function extractReleaseZip(file: File): Promise<QueuedReleaseFile[]> {
-  const buffer = await file.arrayBuffer(); const view = new DataView(buffer); const end = zipEndOffset(view);
-  if (end < 0) throw new Error(t('不是有效的 ZIP 文件。'));
-  const entryCount = zipU16(view, end + 10); let offset = zipU32(view, end + 16); let relevantCount = 0; let expandedBytes = 0;
-  const extracted: QueuedReleaseFile[] = [];
-  for (let index = 0; index < entryCount; index += 1) {
-    if (offset + 46 > view.byteLength || zipU32(view, offset) !== 0x02014b50) throw new Error(t('ZIP 中央目录结构异常。'));
-    const flags = zipU16(view, offset + 8); const method = zipU16(view, offset + 10); const modTime = zipU16(view, offset + 12); const modDate = zipU16(view, offset + 14);
-    const compressedSize = zipU32(view, offset + 20); const uncompressedSize = zipU32(view, offset + 24); const nameLength = zipU16(view, offset + 28);
-    const extraLength = zipU16(view, offset + 30); const commentLength = zipU16(view, offset + 32); const localOffset = zipU32(view, offset + 42);
-    const entryName = new TextDecoder('utf-8').decode(new Uint8Array(buffer, offset + 46, nameLength));
-    offset += 46 + nameLength + extraLength + commentLength;
-    if (!entryName || entryName.endsWith('/') || !isReleaseArtifact(entryName)) continue;
-    relevantCount += 1; expandedBytes += uncompressedSize;
-    if (relevantCount > MAX_ZIP_ENTRIES) throw new Error(t('相关发布文件超过 {{count}} 个。', { count: MAX_ZIP_ENTRIES }));
-    if (expandedBytes > MAX_ZIP_EXPANDED_BYTES) throw new Error(t('相关发布文件解压后超过 512 MiB。'));
-    if (flags & 0x0001) throw new Error(t('{{name}} 已加密，浏览器无法读取。', { name: entryName }));
-    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) throw new Error(t('{{name}} 使用 Zip64，当前页面不支持。', { name: entryName }));
-    if (![0, 8].includes(method)) throw new Error(t('{{name}} 使用了不支持的压缩方法 {{method}}。', { name: entryName, method }));
-    if (localOffset + 30 > view.byteLength || zipU32(view, localOffset) !== 0x04034b50) throw new Error(t('{{name}} 的本地文件头异常。', { name: entryName }));
-    const dataOffset = localOffset + 30 + zipU16(view, localOffset + 26) + zipU16(view, localOffset + 28);
-    if (dataOffset + compressedSize > buffer.byteLength) throw new Error(t('{{name}} 的压缩数据不完整。', { name: entryName }));
-    const compressed = buffer.slice(dataOffset, dataOffset + compressedSize);
-    const content = method === 0 ? compressed : await inflateZip(compressed, uncompressedSize, MAX_ZIP_EXPANDED_BYTES - (expandedBytes - uncompressedSize));
-    if (content.byteLength !== uncompressedSize) throw new Error(t('{{name}} 的文件大小不正确。', { name: entryName }));
-    extracted.push({
-      id: `release-file-${++queuedReleaseFileId}`,
-      file: new File([content], releaseFileName(entryName), { type: 'application/octet-stream', lastModified: zipTimestamp(modDate, modTime) }),
-      entryName, archiveName: file.name,
-    });
-  }
-  if (!extracted.length) throw new Error(t('ZIP 中没有识别到桌面发布产物。'));
-  return extracted;
-}
-
-async function expandReleaseFiles(files: File[]) {
-  const expanded: QueuedReleaseFile[] = []; const errors: string[] = [];
-  for (const file of files) {
-    if (!isReleaseZip(file.name)) {
-      expanded.push({ id: `release-file-${++queuedReleaseFileId}`, file, entryName: file.name, archiveName: '' });
-      continue;
-    }
-    try { expanded.push(...await extractReleaseZip(file)); }
-    catch (error) { errors.push(t('{{file}}：{{error}}', { file: file.name, error: error instanceof Error ? error.message : t('解压失败') })); }
-  }
-  return { expanded, errors };
-}
-
-function releaseFileContext(file: QueuedReleaseFile) { return [file.file.name, file.entryName, file.archiveName].filter(Boolean).join(' '); }
-
-function inferReleasePlatform(file: QueuedReleaseFile): string {
-  const context = releaseFileContext(file).toLowerCase(); const compact = context.replace(/[\s._-]+/g, '');
-  const arm64 = /aarch64|arm64|applesilicon/.test(compact); const armv7 = /armv7|armhf/.test(compact); const x86 = /i686|x86(?!64)/.test(compact);
-  const arch = arm64 ? 'aarch64' : armv7 ? 'armv7' : x86 ? 'i686' : 'x86_64';
-  const name = file.file.name;
-  if (/\.dmg$/i.test(name) || /\.app\.tar\.gz$/i.test(name) || /darwin|macos|appledarwin/.test(compact)) return `darwin-${arch}`;
-  if (/\.(deb|rpm|appimage)$/i.test(name) || /linux/.test(compact)) return `linux-${arch}`;
-  if (/\.(exe|msi)$/i.test(name) || /windows|win32|win64|nsis|setup/.test(compact)) return `windows-${arch}`;
-  return '';
-}
-
-function inferReleaseKind(file: QueuedReleaseFile): DesktopAssetKind { return /\.(dmg|deb|rpm|msi)$/i.test(file.file.name) ? 'installer' : 'updater'; }
-
-function releaseMatchKeys(file: QueuedReleaseFile) {
-  const names = [file.entryName, file.file.name].filter(Boolean).map(stripSignature);
-  return Array.from(new Set(names.flatMap(name => file.archiveName ? [`${file.archiveName}\n${name}`, name] : [name]).map(value => value.toLowerCase())));
-}
-
-function releaseVersions(files: QueuedReleaseFile[]) {
-  const versions = new Set<string>(); const re = /(?:^|[^0-9A-Za-z])v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?=$|[^0-9A-Za-z])/g;
-  files.forEach(file => { let match: RegExpExecArray | null; const context = releaseFileContext(file); while ((match = re.exec(context)) !== null) versions.add(match[1]); });
-  return Array.from(versions).sort();
-}
-
-function buildPendingReleaseAssets(files: QueuedReleaseFile[], overrides: Record<string, Partial<Pick<PendingReleaseAsset, 'platform' | 'kind'>>>, states: Record<string, UploadState>) {
-  const signatures = files.filter(file => isReleaseSignature(file.file.name)); const usedSignatures = new Set<string>();
-  const signatureMap = new Map<string, QueuedReleaseFile[]>();
-  signatures.forEach(file => releaseMatchKeys(file).forEach(key => signatureMap.set(key, [...(signatureMap.get(key) || []), file])));
-  const rows = files.filter(file => !isReleaseSignature(file.file.name)).map(file => {
-    let signatureFile: QueuedReleaseFile | undefined;
-    for (const key of releaseMatchKeys(file)) { const matches = signatureMap.get(key) || []; if (matches.length === 1) { signatureFile = matches[0]; break; } }
-    if (signatureFile) usedSignatures.add(signatureFile.id);
-    return {
-      id: file.id, file, signatureFile,
-      platform: overrides[file.id]?.platform ?? inferReleasePlatform(file),
-      kind: overrides[file.id]?.kind ?? inferReleaseKind(file),
-      duplicate: false, error: '', state: states[file.id] || { status: 'idle' as const },
-    };
-  });
-  const counts = new Map<string, number>();
-  rows.forEach(row => { if (row.platform) { const key = `${row.kind}:${row.platform}`; counts.set(key, (counts.get(key) || 0) + 1); } });
-  rows.forEach(row => {
-    row.duplicate = Boolean(row.platform && (counts.get(`${row.kind}:${row.platform}`) || 0) > 1);
-    row.error = !row.file.file.size ? t('文件为空') : !row.platform ? t('无法识别平台') : row.duplicate ? t('同类型平台重复') : row.kind === 'updater' && !row.signatureFile ? t('缺少同名 .sig') : '';
-  });
-  return { rows, orphanSignatures: signatures.filter(file => !usedSignatures.has(file.id)) };
-}
-
-function ReleaseAssetLane({ version, title, note, assets }: { version: string; title: string; note: string; assets: Record<string, DesktopAsset> }) {
-  const entries = Object.entries(assets || {});
-  const download = (asset: DesktopAsset) => {
-    const path = '/api/desktop-updates/assets/' + encodeURIComponent(version) + '/' + encodeURIComponent(asset.file);
-    void downloadApiFile(path, asset.file).catch(error => window.alert(error instanceof Error ? error.message : t('下载失败')));
-  };
-  return <section className="release-asset-lane"><header><div><b>{t(title)}</b><small>{t(note)}</small></div><span>{entries.length}</span></header>{entries.length ? <div>{entries.map(([platform, asset]) => <article key={platform}><div className="asset-platform"><i /> <span>{platform}</span></div><div className="asset-file"><b title={asset.file}>{asset.file}</b><small>{formatBytes(asset.size)}{' · '}{asset.uploaded_at ? formatDateTime(asset.uploaded_at) : t('时间未知')}</small></div><button type="button" onClick={() => download(asset)} title={t('下载 {{file}}', { file: asset.file })}><Download size={14} /></button></article>)}</div> : <p className="release-lane-empty">{t('还没有这类产物')}</p>}</section>;
-}
-
-function DesktopVersionOverview({
-  statistics,
-  loading,
-  error,
-  onRefresh,
-}: {
-  statistics: DesktopVersionStatistics | null;
-  loading: boolean;
-  error: string;
-  onRefresh: () => void;
-}) {
-  const total = statistics?.total_desktops || 0;
-  return <section className="release-fleet" aria-labelledby="release-fleet-title">
-    <header>
-      <div><p className="eyebrow">{t('安装基线')}</p><h3 id="release-fleet-title">{t('客户端版本分布')}</h3></div>
-      <button className="icon-btn" type="button" title={t('刷新版本统计')} aria-label={t('刷新版本统计')} onClick={onRefresh} disabled={loading}><RefreshCw size={14} /></button>
-    </header>
-    {error && !statistics ? <div className="release-fleet-state error"><TriangleAlert size={17} /><span>{error || t('版本统计读取失败')}</span></div>
-    : loading && !statistics ? <div className="release-fleet-state"><RefreshCw className="spin" size={17} /><span>{t('正在读取客户端版本…')}</span></div>
-    : !total ? <div className="release-fleet-state"><CircleGauge size={18} /><span><b>{t('暂无桌面注册')}</b>{t('桌面端连接后，版本分布会显示在这里。')}</span></div>
-    : <div className="release-fleet-body">
-      <div className="release-fleet-summary">
-        <span><b>{total}</b>{t('台已注册桌面')}</span>
-        <span className="online"><b>{statistics?.active_desktops || 0}</b>{t('台在线')}</span>
-        <span className={statistics?.outdated_desktops ? 'outdated' : ''}><b>{statistics?.outdated_desktops || 0}</b>{t('台待更新')}</span>
-      </div>
-      <div className="release-version-tracks">
-        {statistics?.versions.map(item => {
-          const isLatest = Boolean(item.version && item.version === statistics.latest_version);
-          const trackClass = isLatest ? 'latest' : item.outdated ? 'outdated' : item.version ? '' : 'unknown';
-          return <div className={'release-version-track ' + trackClass} key={item.version || 'unknown'}>
-            <div className="release-version-label"><b>{item.version ? `v${item.version}` : t('未知版本')}</b><span>{isLatest ? t('当前 latest') : item.outdated ? t('待更新') : ''}</span></div>
-            <div className="release-version-rail" aria-hidden="true"><i style={{ width: `${Math.max(4, (item.desktops / total) * 100)}%` }} /></div>
-            <small>{t('{{desktops}} 台 · {{active}} 在线', { desktops: item.desktops, active: item.active_desktops })}</small>
-          </div>;
-        })}
-      </div>
-    </div>}
-  </section>;
-}
-
-function DesktopReleases() {
-  const releases = useLoad(() => api<DesktopReleaseList>('/api/desktop-updates/releases'), []);
-  const sync = useLoad(() => api<DesktopSyncStatus>('/api/admin/desktop-updates/sync'), []);
-  const versionStatistics = useLoad(() => api<DesktopVersionStatistics>('/api/desktop-updates/statistics'), []);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncError, setSyncError] = useState('');
-  const [syncMessage, setSyncMessage] = useState('');
-  const [selectedVersion, setSelectedVersion] = useState('');
-  const [detail, setDetail] = useState<DesktopRelease | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [newVersion, setNewVersion] = useState('');
-  const [newNotes, setNewNotes] = useState('');
-  const [creatingBusy, setCreatingBusy] = useState(false);
-  const [queued, setQueued] = useState<QueuedReleaseFile[]>([]);
-  const [overrides, setOverrides] = useState<Record<string, Partial<Pick<PendingReleaseAsset, 'platform' | 'kind'>>>>({});
-  const [uploadStates, setUploadStates] = useState<Record<string, UploadState>>({});
-  const [parsing, setParsing] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [actionError, setActionError] = useState('');
-  const [message, setMessage] = useState('');
-  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
-  const [latestPlatforms, setLatestPlatforms] = useState<string[]>([]);
-
-  const openRelease = useCallback(async (version: string) => {
-    setCreating(false); setSelectedVersion(version); setDetailLoading(true); setDetailError(''); setActionError(''); setMessage('');
-    setQueued([]); setOverrides({}); setUploadStates({});
-    try { setDetail(await api<DesktopRelease>('/api/desktop-updates/releases/' + encodeURIComponent(version))); }
-    catch (error) { setDetail(null); setDetailError(error instanceof Error ? error.message : t('版本读取失败')); }
-    finally { setDetailLoading(false); }
-  }, []);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => { void sync.reload(); }, sync.data?.outcome === 'running' ? 2000 : 30000);
-    return () => window.clearInterval(interval);
-  }, [sync.data?.outcome, sync.reload]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => { void versionStatistics.reload(); }, 30000);
-    return () => window.clearInterval(interval);
-  }, [versionStatistics.reload]);
-
-  const importedKey = (sync.data?.imported_versions || []).join('|');
-  useEffect(() => {
-    if (!importedKey || sync.data?.outcome === 'running') return;
-    void releases.reload();
-  }, [importedKey, sync.data?.outcome, releases.reload]);
-
-  const triggerSync = async () => {
-    setSyncBusy(true); setSyncError(''); setSyncMessage('');
-    try {
-      const result = await api<{ run_id: string; coalesced: boolean }>('/api/admin/desktop-updates/sync', { method: 'POST' });
-      setSyncMessage(result.coalesced ? t('已有同步任务正在运行，已继续跟踪。') : t('已开始检查当前上游。'));
-      await sync.reload();
-    } catch (error) { setSyncError(error instanceof Error ? error.message : t('启动同步失败')); }
-    finally { setSyncBusy(false); }
-  };
-
-  useEffect(() => {
-    if (!releases.data || creating || selectedVersion) return;
-    const initial = releases.data.latest_version || releases.data.releases[0]?.version;
-    if (initial) void openRelease(initial); else setCreating(true);
-  }, [releases.data, creating, selectedVersion, openRelease]);
-
-  const latestSummary = useMemo(() => releases.data?.releases.find(item => item.version === releases.data?.latest_version), [releases.data]);
-  const latestPlatformKey = latestSummary?.platforms.join('|') || '';
-  useEffect(() => {
-    let active = true;
-    const latest = releases.data?.latest_version;
-    if (!latest || !latestSummary) { setLatestPlatforms([]); return; }
-    void Promise.all(latestSummary.platforms.map(async platform => {
-      const [target, arch] = platform.split('-', 2);
-      try {
-        const result = await api<Json>('/api/desktop-updates/' + target + '/' + arch + '/0.0.0');
-        return result.version === latest ? platform : '';
-      } catch { return ''; }
-    })).then(items => { if (active) setLatestPlatforms(items.filter(Boolean)); });
-    return () => { active = false; };
-  }, [releases.data?.latest_version, latestPlatformKey, latestSummary]);
-
-  const readyPlatforms = useMemo(() => detail ? Object.entries(detail.platforms || {}).filter(([, asset]) => asset.file && asset.signature).map(([platform]) => platform).sort() : [], [detail]);
-  const readyKey = readyPlatforms.join('|');
-  useEffect(() => { setSelectedPlatforms(readyPlatforms); }, [detail?.version, readyKey]);
-
-  const pending = useMemo(() => buildPendingReleaseAssets(queued, overrides, uploadStates), [queued, overrides, uploadStates]);
-  const versions = useMemo(() => releaseVersions(queued), [queued]);
-  const versionError = versions.length > 1
-    ? t('文件中识别到多个版本：{{versions}}', { versions: versions.join(t('、')) })
-    : versions.length === 1 && detail && versions[0] !== detail.version
-      ? t('文件版本 {{fileVersion}} 与当前版本 {{currentVersion}} 不一致', { fileVersion: versions[0], currentVersion: detail.version })
-      : '';
-  const activeRows = pending.rows.filter(row => row.state.status !== 'success');
-  const uploadBlocked = Boolean(versionError || activeRows.some(row => row.error));
-
-  const addFiles = async (files: File[]) => {
-    if (!files.length) return;
-    setParsing(true); setActionError(''); setMessage('');
-    const result = await expandReleaseFiles(files);
-    if (result.expanded.length) setQueued(current => [...current, ...result.expanded]);
-    if (result.errors.length) setActionError(result.errors.join('\n'));
-    setParsing(false);
-  };
-
-  const removeQueued = (id: string) => {
-    setQueued(current => current.filter(file => file.id !== id));
-    setOverrides(current => { const next = { ...current }; delete next[id]; return next; });
-    setUploadStates(current => { const next = { ...current }; delete next[id]; return next; });
-  };
-
-  const uploadOne = async (row: PendingReleaseAsset) => {
-    if (!detail || row.error) return false;
-    setUploadStates(current => ({ ...current, [row.id]: { status: 'uploading' } }));
-    try {
-      const form = new FormData();
-      form.set('platform', row.platform);
-      form.set('kind', row.kind);
-      form.set('file', row.file.file);
-      form.set('signature', row.kind === 'updater' && row.signatureFile ? (await row.signatureFile.file.text()).trim() : '');
-      const updated = await api<DesktopRelease>('/api/desktop-updates/releases/' + encodeURIComponent(detail.version) + '/assets', { method: 'POST', body: form });
-      setDetail(updated); setUploadStates(current => ({ ...current, [row.id]: { status: 'success' } }));
-      return true;
-    } catch (error) {
-      const errorText = error instanceof Error ? error.message : t('上传失败');
-      setUploadStates(current => ({ ...current, [row.id]: { status: 'error', error: errorText } }));
-      return false;
-    }
-  };
-
-  const uploadAll = async () => {
-    if (!detail || uploadBlocked || !activeRows.length) return;
-    setUploading(true); setActionError(''); setMessage('');
-    let succeeded = 0;
-    for (const row of activeRows) if (await uploadOne(row)) succeeded += 1;
-    await releases.reload(); setUploading(false);
-    setMessage(succeeded === activeRows.length
-      ? t('已上传 {{count}} 个产物。', { count: succeeded })
-      : t('已上传 {{succeeded}}/{{total}} 个产物，失败项可直接重试。', { succeeded, total: activeRows.length }));
-  };
-
-  const createRelease = async (event: FormEvent) => {
-    event.preventDefault();
-    const version = newVersion.trim().replace(/^v/, '');
-    if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
-      setActionError(t('版本号必须是 SemVer，例如 0.3.0。'));
-      return;
-    }
-    setCreatingBusy(true); setActionError(''); setMessage('');
-    try {
-      await api('/api/desktop-updates/releases', { method: 'POST', body: JSON.stringify({ version, notes: newNotes }) });
-      await releases.reload(); setNewVersion(''); setNewNotes(''); await openRelease(version); setMessage(t('版本草稿已创建，可以上传产物。'));
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        await releases.reload(); await openRelease(version); setMessage(t('这个版本已经存在，已打开原有版本且没有覆盖说明。'));
-      } else setActionError(error instanceof Error ? error.message : t('版本创建失败'));
-    } finally { setCreatingBusy(false); }
-  };
-
-  const publish = async (action: 'publish' | 'rollback') => {
-    if (!detail || !selectedPlatforms.length) return;
-    const isRollback = action === 'rollback';
-    const platforms = selectedPlatforms.join(t('、'));
-    const prompt = isRollback
-      ? t('将 latest 指向 {{version}} 的这些平台：{{platforms}}？\n\n这不会把已经升级的客户端强制降级。', { version: detail.version, platforms })
-      : t('发布 {{version}} 到这些平台：{{platforms}}？', { version: detail.version, platforms });
-    if (!confirm(prompt)) return;
-    setActionError(''); setMessage('');
-    try {
-      await api('/api/desktop-updates/releases/' + encodeURIComponent(detail.version) + '/' + action, { method: 'POST', body: JSON.stringify({ platforms: selectedPlatforms }) });
-      await releases.reload(); setMessage(isRollback ? t('latest 已切换到 {{version}}。', { version: detail.version }) : t('{{version}} 已发布。', { version: detail.version }));
-    } catch (error) { setActionError(error instanceof Error ? error.message : t('发布失败')); }
-  };
-
-  const releaseItems = releases.data?.releases || [];
-  const latest = releases.data?.latest_version;
-  const stateLabel = (version: string, published: boolean) => version === latest ? t('当前 latest') : published ? t('曾发布') : t('草稿');
-  const heroTitle = latest ? t('v{{version}} 正在投放', { version: latest }) : t('还没有桌面更新');
-  const syncStatus = sync.data;
-  const syncRunning = syncStatus?.outcome === 'running';
-  const syncProgress = syncStatus?.bytes_total ? Math.min(100, Math.round(((syncStatus.bytes_downloaded || 0) / syncStatus.bytes_total) * 100)) : 0;
-  const syncOutcome = syncStatus?.outcome ? t(({ succeeded: '同步成功', not_modified: '上游没有变化', no_updates: '没有更高版本', conflict: '版本存在冲突', rate_limited: '上游请求受限', failed: '同步失败', interrupted: '同步已中断', running: '同步进行中', idle: '等待检测' } as Record<string, string>)[syncStatus.outcome] || syncStatus.outcome) : t('状态未知');
-  const syncReady = !!(syncStatus?.enabled && syncStatus?.ready && syncStatus?.source);
-  const settingsHref = syncStatus?.source?.source_id ? `?section=settings&group=desktop_updates&source=${encodeURIComponent(syncStatus.source.source_id)}` : '?section=settings&group=desktop_updates';
-  return <div className="release-page page-stack">
-    <section className={'release-hero ' + (latest ? 'ready' : 'is-empty')}>
-      <div className="release-signal"><Rocket size={25} /><i /><i /></div>
-      <div><p className="eyebrow">{t('桌面更新投放')}</p><h2>{heroTitle}</h2>{!latest && <p>{t('创建版本并上传签名产物后，从这里开启第一次投放。')}</p>}</div>
-      <div className="release-hero-platforms"><span>{t('已投放平台')}</span><div>{latestPlatforms.length ? latestPlatforms.map(platform => <b key={platform}>{platform}</b>) : <small>{latest ? t('正在确认平台…') : t('尚未发布')}</small>}</div>{latestSummary?.updated_at && <time>{formatDateTime(latestSummary.updated_at)}</time>}</div>
-    </section>
-    <DesktopVersionOverview statistics={versionStatistics.data} loading={versionStatistics.loading} error={versionStatistics.error} onRefresh={() => { void versionStatistics.reload(); }} />
-    <section className={'release-sync-card ' + (syncRunning ? 'running' : syncStatus?.outcome || 'idle')}>
-      <div className="release-sync-main"><div className="release-sync-icon"><RefreshCw size={20} /></div><div><p className="eyebrow">{t('上游同步')}</p><h3>{syncReady ? syncOutcome : t(syncStatus?.readiness === 'unconfigured' ? '当前上游未配置完整' : '上游同步已关闭')}</h3><p>{syncReady && syncStatus?.source ? <><code>{syncStatus.source.name}</code><span>{' · '}{syncStatus.source.provider}{syncStatus.source.target ? ` · ${syncStatus.source.target}` : ''}</span></> : t('配置一个 GitHub 或 Coworker 上游后，发布页才显示完整同步控制。')} <a href={settingsHref}>{t('配置上游')}</a></p></div></div>
-      {syncReady && <div className="release-sync-facts">
-        <span><b>{syncStatus?.version ? 'v' + syncStatus.version : '—'}</b>{t('当前候选')}</span>
-        <span><b>{syncStatus?.next_run_at ? formatDateTime(syncStatus.next_run_at) : '—'}</b>{t('下次检测')}</span>
-        {syncStatus?.rate_limit?.remaining != null && <span><b>{syncStatus.rate_limit.remaining}</b>{t('剩余请求额度')}</span>}
-      </div>}
-      {syncReady && syncRunning && <div className="release-sync-progress"><div><span>{syncStatus?.asset || t('正在读取 Release…')}</span><b>{syncStatus?.bytes_total ? `${formatBytes(syncStatus.bytes_downloaded || 0)} / ${formatBytes(syncStatus.bytes_total)}` : t(syncStatus?.phase || '正在检测')}</b></div><i><em style={{ width: `${syncProgress}%` }} /></i></div>}
-      {!syncRunning && syncStatus?.last_error && <div className="notice error"><TriangleAlert size={15} /><span>{syncStatus.last_error}</span></div>}
-      {(syncError || syncMessage || sync.error) && <div className={'notice ' + (syncError || sync.error ? 'error' : 'success')}>{syncError || sync.error ? <TriangleAlert size={15} /> : <Check size={15} />}<span>{syncError || sync.error || syncMessage}</span></div>}
-      <div className="release-sync-footer"><p><ShieldCheck size={15} />{t('同步只导入本地草稿，不会修改 latest.json；请检查制品和签名后手动发布。')}</p><div><button className="ghost" onClick={() => void sync.reload()} disabled={sync.loading}><RefreshCw size={14} />{t('刷新状态')}</button>{syncReady && <button className="primary" onClick={() => void triggerSync()} disabled={syncBusy || syncRunning}><CloudUpload size={14} />{syncRunning ? t('同步中…') : t('立即同步')}</button>}</div></div>
-    </section>
-    <div className="release-layout">
-      <aside className="release-index">
-        <header><div><span>{t('版本记录')}</span><b>{t('{{count}} 个版本', { count: releaseItems.length })}</b></div><button className="icon-btn" title={t('刷新版本')} aria-label={t('刷新版本')} onClick={() => { void releases.reload(); void versionStatistics.reload(); }}><RefreshCw size={14} /></button></header>
-        <button className={'release-new ' + (creating ? 'active' : '')} onClick={() => { setCreating(true); setSelectedVersion(''); setDetail(null); setQueued([]); setActionError(''); setMessage(''); }}><Plus size={15} /><span><b>{t('新建版本')}</b><small>{t('准备下一次桌面更新')}</small></span></button>
-        {releases.loading ? <Loading /> : releases.error ? <Loading error={releases.error} /> : <div className="release-trace">{releaseItems.length ? releaseItems.map(item => { const state = item.version === latest ? 'latest' : item.published ? 'published' : 'draft'; return <button key={item.version} className={(selectedVersion === item.version ? 'active ' : '') + state} onClick={() => void openRelease(item.version)}><span className="trace-node"><i /></span><span className="trace-copy"><span><b>v{item.version}</b><em>{stateLabel(item.version, item.published)}</em></span><small>{item.notes || t('没有发布说明')}</small><span className="trace-platforms">{t('{{updater}} 个自动更新包 · {{installer}} 个安装包', { updater: item.platforms.length, installer: item.installers.length })}</span><time>{item.updated_at ? formatDate(item.updated_at) : '—'}</time></span></button>; }) : <div className="release-index-empty">{t('创建第一个桌面版本')}</div>}</div>}
-      </aside>
-      <main className="release-workspace">
-        {creating ? <Panel title="创建桌面版本" note="只建立版本草稿；创建后在同一工作台上传 updater、installer 与签名。" className="release-create"><form onSubmit={createRelease}><Field label="版本号" hint="遵循 SemVer，例如 0.3.0"><input autoFocus value={newVersion} onChange={event => setNewVersion(event.target.value)} placeholder="0.3.0" /></Field><Field label="发布说明" hint="会显示给检查到更新的桌面客户端"><textarea value={newNotes} onChange={event => setNewNotes(event.target.value)} placeholder={t('这次更新解决了什么？')} /></Field><div className="panel-actions"><button className="primary" disabled={!newVersion.trim() || creatingBusy}>{creatingBusy ? t('正在创建…') : t('创建版本草稿')}<ChevronRight size={15} /></button></div></form>{actionError && <div className="notice error"><TriangleAlert size={16} /><span>{actionError}</span></div>}{message && <div className="notice success"><Check size={16} /><span>{message}</span></div>}</Panel>
-        : detailLoading ? <Loading /> : detailError ? <Loading error={detailError} /> : detail ? <>
-          <Panel title={'v' + detail.version} note={detail.notes ? <ReleaseNotes text={detail.notes} /> : t('这个版本没有发布说明。')} action={<span className={'release-state ' + (detail.version === latest ? 'latest' : detail.published ? 'published' : 'draft')}>{stateLabel(detail.version, detail.published)}</span>} className="release-detail">
-            <div className="release-meta"><span><b>{detail.created_at ? formatDateTime(detail.created_at) : '—'}</b>{t('创建时间')}</span><span><b>{detail.updated_at ? formatDateTime(detail.updated_at) : '—'}</b>{t('最近更新')}</span><span><b>{Object.keys(detail.platforms || {}).length + Object.keys(detail.installers || {}).length}</b>{t('已存产物')}</span></div>
-            {detail.source && <div className="release-provenance"><span>{t('同步来源')}</span><strong>{t(releaseSourceLabel(detail.source))}</strong><code>{detail.source.repository || detail.source.base_url || detail.source.revision || t('上游来源')}{detail.source.tag ? ` · ${detail.source.tag}` : ''}</code></div>}
-            <div className="release-asset-grid"><ReleaseAssetLane version={detail.version} title="自动更新包" note="带签名，进入 latest.json" assets={detail.platforms} /><ReleaseAssetLane version={detail.version} title="安装包" note="供首次安装或手动重装" assets={detail.installers} /></div>
-          </Panel>
-          <Panel title="追加或替换产物" note="拖入 CI/发布产物 ZIP 或散文件；识别结果可在上传前修正。" className="release-upload-panel">
-            <label className={'release-dropzone ' + (dragging ? 'dragging ' : '') + (parsing ? 'busy' : '')} onDragEnter={event => { event.preventDefault(); setDragging(true); }} onDragOver={event => event.preventDefault()} onDragLeave={event => { if (event.currentTarget === event.target) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); void addFiles(Array.from(event.dataTransfer.files)); }}><CloudUpload size={25} /><span><b>{parsing ? t('正在读取产物…') : t('拖入产物 ZIP 或点击选择文件')}</b><small>{t('自动匹配版本、平台、产物类型和同名 .sig')}</small></span><input type="file" multiple accept=".zip,.sig,.exe,.dmg,.appimage,.deb,.rpm,.msi,.gz" disabled={parsing} onChange={event => { void addFiles(Array.from(event.target.files || [])); event.target.value = ''; }} /></label>
-            {queued.length ? <div className="release-queue">
-              <header><div><FileArchive size={16} /><span>{t('{{files}} 个文件 · {{assets}} 个产物', { files: queued.length, assets: pending.rows.length })}</span></div><button className="ghost mini" onClick={() => { setQueued([]); setOverrides({}); setUploadStates({}); }}>{t('清空队列')}</button></header>
-              {versionError && <div className="notice error"><TriangleAlert size={15} /><span>{versionError}</span></div>}
-              <div className="release-queue-rows">{pending.rows.map(row => <article className={(row.error ? 'invalid ' : '') + row.state.status} key={row.id}><div className="queue-file"><b title={row.file.entryName}>{row.file.file.name}</b><small>{formatBytes(row.file.file.size)}{row.file.archiveName ? ' · ' + row.file.archiveName : ''}</small></div><Select className="select-queue-platform" aria-label={t('{{file}} 的平台', { file: row.file.file.name })} value={row.platform} onChange={platform => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], platform } }))} options={[{ value: '', label: t('选择平台') }, ...DESKTOP_PLATFORMS.map(platform => ({ value: platform, label: platform }))]} /><Select aria-label={t('{{file}} 的类型', { file: row.file.file.name })} value={row.kind} onChange={kind => setOverrides(current => ({ ...current, [row.id]: { ...current[row.id], kind: kind as DesktopAssetKind } }))} options={[{ value: 'updater', label: t('自动更新包') }, { value: 'installer', label: t('安装包') }]} /><div className="queue-state">{row.state.status === 'uploading' ? t('上传中…') : row.state.status === 'success' ? t('已上传') : row.state.status === 'error' ? row.state.error : row.error || (row.kind === 'updater' ? t('sig · {{file}}', { file: row.signatureFile?.file.name || '—' }) : t('无需签名'))}</div><div className="queue-actions">{row.state.status === 'error' && !row.error && <button className="ghost mini" onClick={async () => { await uploadOne(row); await releases.reload(); }}>{t('重试')}</button>}<button className="danger-icon" title={t('移除文件')} aria-label={t('移除文件')} onClick={() => removeQueued(row.id)}><X size={13} /></button></div></article>)}</div>
-              {pending.orphanSignatures.length > 0 && <div className="orphan-signatures"><span>{t('未匹配签名')}</span>{pending.orphanSignatures.map(file => <button key={file.id} title={t('移除未匹配签名')} onClick={() => removeQueued(file.id)}>{file.file.name}<X size={11} /></button>)}</div>}
-              <div className="panel-actions"><span className="queue-summary">{uploadBlocked ? t('先处理红色项目') : activeRows.length ? t('{{count}} 个产物可上传', { count: activeRows.length }) : t('队列已完成')}</span><button className="primary" disabled={uploadBlocked || !activeRows.length || uploading} onClick={() => void uploadAll()}><CloudUpload size={15} />{uploading ? t('正在上传…') : t('上传全部产物')}</button></div>
-            </div> : <div className="release-upload-hint"><span>{t('支持')}</span><code>*.exe + *.sig</code><code>*.app.tar.gz + *.sig</code><code>*.AppImage + *.sig</code><code>*.dmg / *.deb</code></div>}
-            {actionError && <div className="notice error"><TriangleAlert size={16} /><span>{actionError}</span></div>}{message && <div className="notice success"><Check size={16} /><span>{message}</span></div>}
-          </Panel>
-          <Panel title="投放自动更新" note="只发布已上传且签名完整的自动更新包；同版本可稍后补齐其他平台。" className="release-publish-panel">
-            {readyPlatforms.length ? <><div className="publish-platforms">{readyPlatforms.map(platform => <label key={platform}><input type="checkbox" checked={selectedPlatforms.includes(platform)} onChange={event => setSelectedPlatforms(current => event.target.checked ? [...current, platform] : current.filter(item => item !== platform))} /><i><Check size={12} /></i><span>{platform}</span></label>)}</div><div className="publish-note"><TriangleAlert size={15} /><span>{t('回滚只会改变服务端 latest；已经安装更高版本的客户端不会自动降级。')}</span></div><div className="panel-actions"><button className="primary" disabled={!selectedPlatforms.length} onClick={() => void publish('publish')}><Rocket size={15} />{detail.version === latest ? t('重新发布所选平台') : t('发布所选平台')}</button>{detail.published && detail.version !== latest && <button className="danger-outline" disabled={!selectedPlatforms.length} onClick={() => void publish('rollback')}><RotateCcw size={14} />{t('回滚到此版本')}</button>}</div></> : <div className="release-publish-empty"><PackageOpen size={22} /><span>{t('先上传至少一个带签名的 updater，才能发布自动更新。')}</span></div>}
-          </Panel>
-        </> : <Empty text="选择一个版本查看发布详情。" />}
-      </main>
-    </div>
-  </div>;
-}
-
 const TRAFFIC_DIRECTIONS: Record<string, string> = {
   inbound: '入站',
   outbound: '出站',
@@ -4808,8 +4098,8 @@ export default function AdminApp() {
         {section === 'sprites' && <SpritesPage />}
         {section === 'people' && <PeopleView />}
         {section === 'content' && <ContentManager />}
+        {section === 'attention' && <AttentionRoomsPage hostName={name} />}
         {section === 'relay' && <RelayAccess />}
-        {section === 'releases' && <DesktopReleases />}
         {section === 'audit' && <Audit />}
       </div>
     </section>

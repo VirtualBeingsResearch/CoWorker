@@ -13,23 +13,25 @@ type SettingsDraftOptions = {
   serverData: Json | null;
   updateServerData: (data: Json) => void;
   request: AdminRequest;
-  describeDesktopSave: (before: Json, after: Json, fallback: string) => string;
 };
+
+const RETIRED_SETTINGS_GROUPS = new Set(['desktop_updates']);
+
+function selectedSettingsGroup() {
+  const requested = new URLSearchParams(window.location.search).get('group') || 'llm';
+  return RETIRED_SETTINGS_GROUPS.has(requested) ? 'llm' : requested;
+}
 
 export function useSettingsDraft({
   serverData,
   updateServerData,
   request,
-  describeDesktopSave,
 }: SettingsDraftOptions) {
   const [draft, setDraft] = useState<Json | null>(null);
-  const [group, setGroup] = useState(
-    () => new URLSearchParams(window.location.search).get('group') || 'llm',
-  );
+  const [group, setGroup] = useState(selectedSettingsGroup);
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
   const [clearOverridePaths, setClearOverridePaths] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<SaveMessage | null>(null);
-  const [desktopValidationError, setDesktopValidationError] = useState('');
   const [invalidJsonPaths, setInvalidJsonPaths] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
@@ -53,7 +55,7 @@ export function useSettingsDraft({
   useEffect(() => {
     const syncGroupFromLocation = () => {
       if (new URLSearchParams(window.location.search).get('section') !== 'settings') return;
-      setGroup(new URLSearchParams(window.location.search).get('group') || 'llm');
+      setGroup(selectedSettingsGroup());
       setInvalidJsonPaths(new Set());
       setMessage(null);
     };
@@ -86,7 +88,6 @@ export function useSettingsDraft({
     const params = new URLSearchParams(window.location.search);
     params.set('section', 'settings');
     params.set('group', nextGroup);
-    if (nextGroup !== 'desktop_updates') params.delete('source');
     window.history.pushState(null, '', `?${params.toString()}`);
   }, []);
 
@@ -121,12 +122,7 @@ export function useSettingsDraft({
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!serverData || !draft) return false;
-    const validationMessage = settingsValidationMessage(
-      group,
-      draft,
-      desktopValidationError,
-      invalidJsonPaths,
-    );
+    const validationMessage = settingsValidationMessage(group, draft, invalidJsonPaths);
     if (validationMessage) {
       setMessage({ kind: 'error', text: validationMessage });
       return false;
@@ -151,12 +147,7 @@ export function useSettingsDraft({
       const savedMessage = configSavedMessage(result);
       setSecretInputs(current => omitGroupEntries(current, group));
       setClearOverridePaths(current => omitGroupPaths(current, group));
-      setMessage({
-        kind: 'success',
-        text: group === 'desktop_updates'
-          ? describeDesktopSave(beforeGroup, afterGroup, savedMessage)
-          : savedMessage,
-      });
+      setMessage({ kind: 'success', text: savedMessage });
       const refreshed = await request<Json>('/api/admin/config');
       updateServerData(refreshed);
       setDraft(current => (
@@ -176,8 +167,6 @@ export function useSettingsDraft({
     }
   }, [
     clearOverridePaths,
-    desktopValidationError,
-    describeDesktopSave,
     dirtyGroups,
     draft,
     group,
@@ -199,7 +188,6 @@ export function useSettingsDraft({
     change,
     changeProvider,
     clearOverridePaths,
-    desktopValidationError,
     dirtyGroups,
     draft,
     group,
@@ -211,7 +199,6 @@ export function useSettingsDraft({
     saving,
     secretInputs,
     selectGroup,
-    setDesktopValidationError,
     setJsonValidity,
     setSecretInputs,
     toggleClearOverride,
@@ -244,12 +231,8 @@ function collectDirtyGroups(
 function settingsValidationMessage(
   group: string,
   draft: Json,
-  desktopValidationError: string,
   invalidJsonPaths: Set<string>,
 ) {
-  if (group === 'desktop_updates' && desktopValidationError) {
-    return desktopValidationError;
-  }
   if (invalidJsonPaths.size > 0) return t('请先修正标出的 JSON 格式。');
   const maxTokens = Number(draft.llm?.max_tokens);
   if (group === 'llm' && (!Number.isInteger(maxTokens) || maxTokens <= 0)) {

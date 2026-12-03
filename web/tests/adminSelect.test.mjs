@@ -113,7 +113,7 @@ test('the closed control keeps the field look and reserves the widest option', (
 });
 
 test('native select styling was moved onto the themed control', async () => {
-  for (const context of ['workspace-picker', 'audit-filters', 'traffic-filters', 'release-queue-rows', 'row-actions', 'field', 'inline-form', 'log-filters']) {
+  for (const context of ['workspace-picker', 'audit-filters', 'traffic-filters', 'attention-channel-controls', 'row-actions', 'field', 'inline-form', 'log-filters']) {
     assert.doesNotMatch(adminCss, new RegExp(`\\.${context} select\\b`), `.${context} still styles a native select`);
   }
   const adminApp = await read('../src/admin/AdminApp.tsx');
