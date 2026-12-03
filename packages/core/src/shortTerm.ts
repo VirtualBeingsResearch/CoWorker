@@ -536,7 +536,7 @@ export class ShortTermMemory {
   /** Token estimate of the primary messages only (the tree spine lives outside them). */
   private primaryTokens(): number {
     let total = 0
-    for (const m of this.messages) total += estimateContentTokens(m.content)
+    for (const m of this.messages) total += estimateMessageTokens(m)
     return total
   }
 
@@ -565,7 +565,7 @@ export class ShortTermMemory {
       let accumulated = 0
       cutoff = 0
       for (let i = 0; i < limit; i += 1) {
-        const tokens = estimateContentTokens(this.messages[i]!.content)
+        const tokens = estimateMessageTokens(this.messages[i]!)
         if (accumulated + tokens > budget) break
         accumulated += tokens
         cutoff = i + 1

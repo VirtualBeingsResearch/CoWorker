@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ContextBudgetMonitor,
@@ -167,5 +168,18 @@ describe('context budget token estimate', () => {
     expect(readFileSync(logPath, 'utf8')).toContain(
       'DEBUG    | core.contextBudget | Context budget reminder: model-authored ~300 tokens (30.0% > 19% of 1000)',
     )
+  })
+
+  it('points to the TypeScript estimateTextTokens helper in both locales', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const notice = withLocale(locale, () => {
+        const { monitor, inbox } = monitorWith({ maxTokens: 1000, pin: { content: CJK_NOTES } })
+        monitor.onCycle()
+        return String(inbox.getPending()[0]!.content)
+      })
+      expect(notice).toContain('estimateTextTokens')
+      expect(notice).toContain('packages/core/src/tokenUtils.ts')
+      expect(notice).not.toContain('token_utils.py')
+    }
   })
 })
