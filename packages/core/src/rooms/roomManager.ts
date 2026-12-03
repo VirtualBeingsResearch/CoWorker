@@ -16,6 +16,7 @@ const MEMBER_ID_PATTERN = /^[^\s@]{1,64}$/
 export type RoomMemberKind = 'user' | 'main' | 'sprite' | 'local_agent'
 export type RoomDefaultUnmentionedPolicy = 'main_only' | 'member_modes'
 export type RoomMemberAttentionMode = AttentionMode | 'mention_only'
+export type RoomMemberRole = 'owner' | 'admin' | 'member'
 
 export interface RoomMember {
   id: string
@@ -23,6 +24,10 @@ export interface RoomMember {
   display_name: string
   attention_mode: RoomMemberAttentionMode
   participant_id?: string
+  /** Room-scoped authority; loaded rooms without a role default to `member`. */
+  role: RoomMemberRole
+  joined_at_seq: number
+  history_visible_from_seq: number
 }
 
 export interface RoomRecord {
@@ -52,6 +57,9 @@ export interface RoomMemberInput {
   display_name?: string
   attention_mode?: RoomMemberAttentionMode
   participant_id?: string
+  role?: RoomMemberRole
+  joined_at_seq?: number
+  history_visible_from_seq?: number
 }
 
 export interface RoomUpdatePatch {
@@ -127,6 +135,9 @@ interface PersistedRooms {
 }
 
 const MEMBER_KINDS: ReadonlySet<string> = new Set(['user', 'main', 'sprite', 'local_agent'])
+const MEMBER_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'member'])
+const MENTION_ALL_ALIASES: ReadonlySet<string> = new Set(['all', 'everyone', '所有人'])
+const MENTION_ALL_PATTERN = /(?:^|[\s,，。!?！？(（])@(?:all|everyone|所有人)(?![A-Za-z0-9_:-])/iu
 const MEMBER_MODES: ReadonlySet<string> = new Set([
   'immediate',
   'digest',
@@ -157,6 +168,16 @@ function isMemberAttentionMode(value: unknown): value is RoomMemberAttentionMode
   return typeof value === 'string' && MEMBER_MODES.has(value)
 }
 
+function isMemberRole(value: unknown): value is RoomMemberRole {
+  return typeof value === 'string' && MEMBER_ROLES.has(value)
+}
+
+function normalizeSeq(raw: unknown): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0) return 0
+  return Math.trunc(value)
+}
+
 function normalizeMember(raw: unknown): RoomMember {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(tr('room.member_not_object'))
@@ -180,6 +201,7 @@ function normalizeMember(raw: unknown): RoomMember {
   }
   const participant =
     typeof record['participant_id'] === 'string' ? record['participant_id'].trim() : ''
+  const role = record['role']
   return {
     id,
     kind,
@@ -187,6 +209,11 @@ function normalizeMember(raw: unknown): RoomMember {
     attention_mode:
       (attentionMode as RoomMemberAttentionMode | undefined) ?? defaultMemberMode(kind),
     ...(participant ? { participant_id: participant } : {}),
+    role: isMemberRole(role) ? role : 'member',
+    joined_at_seq: normalizeSeq(record['joined_at_seq'] ?? record['joinedAtSeq']),
+    history_visible_from_seq: normalizeSeq(
+      record['history_visible_from_seq'] ?? record['historyVisibleFromSeq'],
+    ),
   }
 }
 
@@ -206,6 +233,41 @@ function normalizeMembers(raw: unknown): RoomMember[] {
   return members
 }
 
+/**
+ * Normalize a membership patch while carrying forward metadata the caller did
+ * not explicitly change. This keeps an existing owner from silently demoting to
+ * `member` when a client saves only the visible member checklist.
+ */
+function normalizeMembersForUpdate(
+  raw: readonly RoomMemberInput[],
+  existing: readonly RoomMember[],
+): RoomMember[] {
+  const normalized = normalizeMembers(raw)
+  const rawById = new Map<string, Record<string, unknown>>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const recordValue = item as unknown as Record<string, unknown>
+    const id = typeof recordValue['id'] === 'string' ? recordValue['id'].trim() : ''
+    if (id) rawById.set(id, recordValue)
+  }
+  for (const member of normalized) {
+    const previous = existing.find((candidate) => candidate.id === member.id)
+    if (!previous) continue
+    const source = rawById.get(member.id) ?? {}
+    if (source['role'] === undefined) member.role = previous.role
+    if (source['joined_at_seq'] === undefined && source['joinedAtSeq'] === undefined) {
+      member.joined_at_seq = previous.joined_at_seq
+    }
+    if (
+      source['history_visible_from_seq'] === undefined &&
+      source['historyVisibleFromSeq'] === undefined
+    ) {
+      member.history_visible_from_seq = previous.history_visible_from_seq
+    }
+  }
+  return normalized
+}
+
 function normalizePolicy(raw: unknown): RoomDefaultUnmentionedPolicy {
   if (raw === undefined) return 'main_only'
   if (raw === 'main_only' || raw === 'member_modes') return raw
@@ -213,7 +275,9 @@ function normalizePolicy(raw: unknown): RoomDefaultUnmentionedPolicy {
 }
 
 function normalizeMaxHops(raw: unknown): number {
-  if (raw === undefined) return 4
+  // `0` disables the loop breaker, so agent-to-agent collaboration is unlimited
+  // unless a room explicitly opts into a positive hop budget.
+  if (raw === undefined) return 0
   const value = Number(raw)
   if (!Number.isFinite(value) || value < 0) throw new Error(tr('room.max_hops_invalid'))
   return Math.min(100, Math.trunc(value))
@@ -232,16 +296,36 @@ function roomSlug(name: string): string {
 function memberOwnerId(member: RoomMember): string | null {
   if (member.kind === 'main') return 'main'
   if (member.kind !== 'sprite') return null
+  const memberId = member.id.trim()
+  // Callers may already address a sprite as `sprite:<id>`; never double-prefix.
+  if (memberId.startsWith('sprite:')) return memberId
   const participant = member.participant_id?.trim()
   if (participant?.startsWith('sprite:')) return participant
-  return `sprite:${member.id}`
+  return `sprite:${memberId}`
 }
 
 function ownerMatchesMember(member: RoomMember, ownerId: string): boolean {
   if (member.kind === 'main') return ownerId === 'main'
   if (member.kind !== 'sprite') return false
-  if (ownerId === `sprite:${member.id}`) return true
+  const memberId = member.id.trim()
+  if (ownerId === memberId) return true
+  if (ownerId === `sprite:${memberId}`) return true
   return Boolean(member.participant_id && member.participant_id === ownerId)
+}
+
+/**
+ * Whether a post addresses every room member.
+ *
+ * Explicit mentions accept `all`, `everyone`, and `所有人` (with or without a
+ * leading `@`), while text mentions must be a standalone token so a URL or an
+ * identifier such as `@all_list` never wakes the whole room.
+ */
+export function isMentionAll(text: string, explicit?: readonly string[]): boolean {
+  for (const raw of explicit ?? []) {
+    const token = String(raw).trim().toLowerCase().replace(/^@/, '')
+    if (MENTION_ALL_ALIASES.has(token)) return true
+  }
+  return MENTION_ALL_PATTERN.test(text)
 }
 
 /** Canonical mailbox channel key for one room. */
@@ -360,11 +444,19 @@ export class RoomManager implements RoomDirectory {
       } while (this.rooms.has(id))
     }
     const now = nowIso(this.now)
+    const members = normalizeMembers(input.members)
+    // A new room always has an owner. Prefer an explicitly assigned role; when
+    // the caller omits one, promote the first human member (legacy rooms keep
+    // the neutral `member` default when they load from disk).
+    if (!members.some((member) => member.role === 'owner')) {
+      const firstUser = members.find((member) => member.kind === 'user')
+      if (firstUser) firstUser.role = 'owner'
+    }
     const room: RoomRecord = {
       id,
       name,
       description: input.description?.trim() ?? '',
-      members: normalizeMembers(input.members),
+      members,
       default_unmentioned_policy: normalizePolicy(input.default_unmentioned_policy),
       max_auto_hops: normalizeMaxHops(input.max_auto_hops),
       auto_hops_count: 0,
@@ -387,7 +479,10 @@ export class RoomManager implements RoomDirectory {
       name,
       description:
         patch.description === undefined ? existing.description : String(patch.description),
-      members: patch.members === undefined ? existing.members : normalizeMembers(patch.members),
+      members:
+        patch.members === undefined
+          ? existing.members
+          : normalizeMembersForUpdate(patch.members, existing.members),
       default_unmentioned_policy:
         patch.default_unmentioned_policy === undefined
           ? existing.default_unmentioned_policy
@@ -421,6 +516,28 @@ export class RoomManager implements RoomDirectory {
 
   private findSender(room: RoomRecord, input: RoomPostInput): RoomMember {
     const speakerId = input.speaker_id.trim()
+    if (input.speaker_kind === 'user') {
+      const exact = room.members.find(
+        (candidate) =>
+          candidate.kind === 'user' &&
+          (candidate.id === speakerId || candidate.participant_id === speakerId),
+      )
+      if (exact) return exact
+      // DSH rotates its ephemeral participant id on every reconnect. A human
+      // post is still the same room member, so fall back to the human seat.
+      const firstUser = room.members.find((candidate) => candidate.kind === 'user')
+      if (firstUser) return firstUser
+      // A legacy room may predate the human-member record entirely.
+      return {
+        id: speakerId || 'user',
+        kind: 'user',
+        role: 'member',
+        display_name: input.speaker_name?.trim() || 'User',
+        attention_mode: 'immediate',
+        joined_at_seq: 0,
+        history_visible_from_seq: 0,
+      }
+    }
     const member = room.members.find((candidate) => {
       if (candidate.kind !== input.speaker_kind) return false
       if (candidate.id === speakerId) return true
@@ -433,12 +550,18 @@ export class RoomManager implements RoomDirectory {
     return member
   }
 
+  /** Public predicate mirroring the module-level `isMentionAll` helper. */
+  isMentionAll(text: string, explicit?: readonly string[]): boolean {
+    return isMentionAll(text, explicit)
+  }
+
   /**
    * Resolves explicit mentions and `@<id>` / `@<display_name>` tokens in the
    * text against room members. Longest tokens win so `@frontend-lead` is not
    * partially matched by `@frontend`.
    */
   resolveMentions(room: RoomRecord, text: string, explicit?: readonly string[]): RoomMember[] {
+    if (isMentionAll(text, explicit)) return room.members.map((member) => ({ ...member }))
     const resolved = new Set<string>()
     const byLookup = new Map<string, RoomMember>()
     for (const member of room.members) {
@@ -490,9 +613,13 @@ export class RoomManager implements RoomDirectory {
     const sender = this.findSender(room, input)
     const speakerName = input.speaker_name?.trim() || sender.display_name
     const content = input.content ?? ''
-    const mentionedMembers = this.resolveMentions(room, content, input.mentions)
+    const mentionAll = isMentionAll(content, input.mentions)
+    const mentionedMembers = this.resolveMentions(room, content, input.mentions).filter(
+      (member) => !mentionAll || member.id !== sender.id,
+    )
     const mentionIds = mentionedMembers.map((member) => member.id)
     const mailboxMentions = this.mentionTokens(mentionedMembers)
+    if (mentionAll && !mailboxMentions.includes('all')) mailboxMentions.push('all')
     const message = this.mailbox.appendMessage({
       channel_key: roomChannelKey(room.id),
       channel_label: room.name,
@@ -509,6 +636,7 @@ export class RoomManager implements RoomDirectory {
         room_id: room.id,
         member_id: sender.id,
         mention_member_ids: mentionIds,
+        ...(mentionAll ? { mention_all: true } : {}),
       },
     })
 
@@ -533,7 +661,8 @@ export class RoomManager implements RoomDirectory {
       log.warn(`room.message broadcast for ${id} failed:`, err)
     }
 
-    const loopBreaker = !isUser && nextHops > updatedRoom.max_auto_hops
+    const loopBreaker =
+      !isUser && updatedRoom.max_auto_hops > 0 && nextHops > updatedRoom.max_auto_hops
     const deliveries: RoomDelivery[] = []
     for (const member of updatedRoom.members) {
       if (member.id === sender.id) continue

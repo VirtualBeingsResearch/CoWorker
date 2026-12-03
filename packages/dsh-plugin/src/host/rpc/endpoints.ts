@@ -37,6 +37,10 @@ function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
 
+function arrayOfText(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)) : []
+}
+
 function fail(code: string, message: string, details: object = {}): RpcResult {
   return { ok: false, error: { code, message, details } }
 }
@@ -123,28 +127,12 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
         deps.pool.sprites(coworker.id).catch(() => []),
         deps.pool.listRooms(coworker.id).catch(() => [...deps.hub.rooms(coworker.id)]),
         deps.pool.attention(coworker.id).catch(() => null),
+        deps.pool.refreshIdentity(coworker.id).catch(() => null),
       ])
       const channels = [
-        { id: 'main', kind: 'main', label: 'Main line' },
-        ...sprites.map((sprite) => ({
-          id: `sprite:${str(sprite['id'])}`,
-          kind: 'sprite',
-          label: str(sprite['name']) || str(sprite['id']),
-          status: str(sprite['status']),
-          thinking: sprite['thinking'] === true,
-        })),
-        ...rooms.map((rawRoom) => {
-          const room = record(rawRoom)
-          return {
-            id: `room:${str(room['id'])}`,
-            kind: 'room',
-            label: str(room['name']) || str(room['id']),
-            members: Array.isArray(room['members']) ? room['members'] : [],
-            defaultUnmentionedPolicy: str(
-              room['default_unmentioned_policy'] ?? room['defaultUnmentionedPolicy'],
-            ),
-          }
-        }),
+        mainChannel(deps, coworker.id),
+        ...sprites.map((sprite) => spriteChannel(deps, coworker.id, sprite)),
+        ...rooms.map((rawRoom) => roomChannel(deps, coworker.id, rawRoom)),
         ...extraChannels(deps, coworker.id),
       ]
       return {
@@ -179,11 +167,83 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
   }
 }
 
+/** User-defined remark for one `coworker::channel` key, or `undefined`. */
+function aliasFor(
+  deps: RpcDependencies,
+  coworkerId: string,
+  channelId: string,
+): string | undefined {
+  const alias = deps.getConfig().channelAliases[`${coworkerId}::${channelId}`]
+  const trimmed = alias?.trim()
+  return trimmed ? trimmed : undefined
+}
+
+/**
+ * The main channel never hardcodes a label. An empty `defaultLabel`/`label`
+ * tells the Client to localize it as `roles.main` (搭档 / CoWorker).
+ */
+function mainChannel(deps: RpcDependencies, coworkerId: string): Record<string, unknown> {
+  const info = deps.pool.identityInfo(coworkerId)
+  const alias = aliasFor(deps, coworkerId, 'main')
+  return {
+    id: 'main',
+    kind: 'main',
+    ...(info.identityName ? { identityName: info.identityName } : {}),
+    ...(info.modelName ? { model: info.modelName } : {}),
+    defaultLabel: info.identityName || '',
+    ...(alias ? { alias } : {}),
+    label: alias || info.identityName || '',
+  }
+}
+
+function spriteChannel(
+  deps: RpcDependencies,
+  coworkerId: string,
+  sprite: Record<string, unknown>,
+): Record<string, unknown> {
+  const spriteId = str(sprite['id'])
+  const channelId = `sprite:${spriteId}`
+  const defaultLabel = str(sprite['name']) || spriteId
+  const alias = aliasFor(deps, coworkerId, channelId)
+  return {
+    id: channelId,
+    kind: 'sprite',
+    defaultLabel,
+    ...(alias ? { alias } : {}),
+    label: alias || defaultLabel,
+    status: str(sprite['status']),
+    thinking: sprite['thinking'] === true,
+  }
+}
+
+function roomChannel(
+  deps: RpcDependencies,
+  coworkerId: string,
+  rawRoom: unknown,
+): Record<string, unknown> {
+  const room = record(rawRoom)
+  const roomId = str(room['id'])
+  const channelId = `room:${roomId}`
+  const defaultLabel = str(room['name']) || roomId
+  const alias = aliasFor(deps, coworkerId, channelId)
+  return {
+    id: channelId,
+    kind: 'room',
+    defaultLabel,
+    ...(alias ? { alias } : {}),
+    label: alias || defaultLabel,
+    members: Array.isArray(room['members']) ? room['members'] : [],
+    defaultUnmentionedPolicy: str(
+      room['default_unmentioned_policy'] ?? room['defaultUnmentionedPolicy'],
+    ),
+  }
+}
+
 function defaultChannels(
   deps: RpcDependencies,
   coworkerId: string,
 ): Array<Record<string, unknown>> {
-  return [{ id: 'main', kind: 'main', label: 'Main line' }, ...extraChannels(deps, coworkerId)]
+  return [mainChannel(deps, coworkerId), ...extraChannels(deps, coworkerId)]
 }
 
 function extraChannels(deps: RpcDependencies, coworkerId: string): Array<Record<string, unknown>> {
@@ -193,7 +253,14 @@ function extraChannels(deps: RpcDependencies, coworkerId: string): Array<Record<
   for (const key of Object.keys(deps.hub.unreadByChannel(coworkerId))) {
     if (known.has(key)) continue
     known.add(key)
-    out.push({ id: key, kind: 'dm', label: key })
+    const alias = aliasFor(deps, coworkerId, key)
+    out.push({
+      id: key,
+      kind: 'dm',
+      defaultLabel: key,
+      ...(alias ? { alias } : {}),
+      label: alias || key,
+    })
   }
   return out
 }
@@ -568,6 +635,57 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           }
           const result = await deps.saveConfig(merged)
           return ok(result)
+        }
+        case 'profile.setUserName': {
+          const current = configForRpc(deps.getConfig())
+          const userProfile = {
+            name: str(payload['name']).trim(),
+            prompted: payload['prompted'] === undefined ? true : payload['prompted'] === true,
+          }
+          await deps.saveConfig({ ...current, userProfile })
+          return ok({ userProfile })
+        }
+        case 'channels.setMute': {
+          const coworkerId = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
+          const channelId = str(payload['channelId'] ?? payload['channel_id']).trim()
+          if (!coworkerId || !channelId) {
+            return fail('coworker/channel_required', 'coworkerId and channelId are required')
+          }
+          const key = `${coworkerId}::${channelId}`
+          const current = configForRpc(deps.getConfig())
+          const mutedChannels = new Set(
+            arrayOfText(current['mutedChannels'])
+              .map((item) => item.trim())
+              .filter(Boolean),
+          )
+          if (payload['muted'] === true) mutedChannels.add(key)
+          else mutedChannels.delete(key)
+          const nextChannels = [...mutedChannels]
+          await deps.saveConfig({ ...current, mutedChannels: nextChannels })
+          // Update the fan-in immediately so the current Host process applies the
+          // mute without waiting for another save or a reconnect.
+          deps.hub.applyConfig({ mutedChannels: nextChannels })
+          return ok({ mutedChannels: nextChannels })
+        }
+        case 'channels.setAlias': {
+          const coworkerId = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
+          const channelId = str(payload['channelId'] ?? payload['channel_id']).trim()
+          if (!coworkerId || !channelId) {
+            return fail('coworker/channel_required', 'coworkerId and channelId are required')
+          }
+          const key = `${coworkerId}::${channelId}`
+          const current = configForRpc(deps.getConfig())
+          const channelAliases: Record<string, string> = {}
+          for (const [aliasKey, rawAlias] of Object.entries(record(current['channelAliases']))) {
+            if (typeof rawAlias === 'string' && rawAlias.trim()) {
+              channelAliases[aliasKey] = rawAlias.trim()
+            }
+          }
+          const alias = str(payload['alias']).trim()
+          if (alias) channelAliases[key] = alias
+          else delete channelAliases[key]
+          await deps.saveConfig({ ...current, channelAliases })
+          return ok({ channelAliases })
         }
         case 'settings.get':
           return ok({

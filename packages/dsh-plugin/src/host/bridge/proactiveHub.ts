@@ -41,6 +41,8 @@ export type HubEvent =
         readonly actorName?: string
         readonly text: string
         readonly timestamp: string
+        /** True when the message addresses this user or the whole room. */
+        readonly mentioned?: boolean
       }
     }
   | {
@@ -96,6 +98,10 @@ export interface ProactiveHubOptions {
   readonly displayName?: (coworkerId: string) => string
   readonly toast?: boolean
   readonly now?: () => Date
+  /** `${coworkerId}::${channelId}` keys whose proactive notifications are muted. */
+  readonly mutedChannels?: readonly string[]
+  /** Human display name used to recognize `@Name` room mentions. */
+  readonly userName?: string
 }
 
 interface CoworkerState {
@@ -150,8 +156,51 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
   }
 }
 
+/**
+ * Shared mention predicate: explicit metadata, the room's human seats, and a
+ * textual fallback for older servers that never populated `mention_all`.
+ */
+export function isMentioningUser(
+  room: ProactiveRoom | null,
+  mentions: readonly string[],
+  textValue: string,
+  participantId?: string,
+  extra: Record<string, unknown> = {},
+  userName = '',
+): boolean {
+  if (extra['mention_all'] === true) return true
+  const normalized = new Set<string>()
+  for (const raw of mentions) {
+    const token = String(raw).trim().toLowerCase().replace(/^@/, '')
+    if (token) normalized.add(token)
+  }
+  const humanTokens = new Set<string>()
+  const addToken = (value: unknown): void => {
+    const token = typeof value === 'string' ? value.trim().toLowerCase() : ''
+    if (token) humanTokens.add(token)
+  }
+  addToken(participantId)
+  for (const member of room?.members ?? []) {
+    if (member['kind'] !== 'user') continue
+    addToken(member['id'])
+    addToken(member['participant_id'])
+  }
+  addToken(userName)
+  const aliases = new Set(['all', 'everyone', '所有人', 'user'])
+  for (const token of normalized) {
+    if (aliases.has(token) || humanTokens.has(token)) return true
+  }
+  const text = textValue.toLowerCase()
+  if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) return true
+  for (const token of humanTokens) {
+    if (token && text.includes(`@${token}`)) return true
+  }
+  return false
+}
+
 function actorLabel(actor: string): string {
-  if (actor === 'main') return 'Main line'
+  // An empty label lets the Client localize the main author as `roles.main`.
+  if (actor === 'main') return ''
   if (actor.startsWith('sprite:')) return `Sprite ${actor.slice('sprite:'.length)}`
   if (actor.startsWith('bubble:')) return `Bubble ${actor.slice('bubble:'.length)}`
   if (actor.startsWith('local_agent:')) return `Local agent ${actor.slice('local_agent:'.length)}`
@@ -172,18 +221,56 @@ export class ProactiveHub {
   private readonly listeners = new Set<(event: HubEvent) => void>()
   private displayNameOf: ((coworkerId: string) => string) | undefined
   private toastsEnabled: boolean
+  private mutedChannels: Set<string>
+  private userName: string
 
   constructor(options: ProactiveHubOptions = {}) {
     this.options = options
     this.now = options.now ?? (() => new Date())
     this.displayNameOf = options.displayName
     this.toastsEnabled = options.toast !== false
+    this.mutedChannels = new Set(
+      (options.mutedChannels ?? []).map((key) => String(key).trim()).filter(Boolean),
+    )
+    this.userName = (options.userName ?? '').trim()
   }
 
   /** Refresh settings that affect future notifications without a restart. */
-  applyConfig(options: { displayName?: (coworkerId: string) => string; toast?: boolean }): void {
+  applyConfig(options: {
+    displayName?: (coworkerId: string) => string
+    toast?: boolean
+    mutedChannels?: readonly string[]
+    userName?: string
+  }): void {
     if (options.displayName) this.displayNameOf = options.displayName
     if (options.toast !== undefined) this.toastsEnabled = options.toast
+    if (options.mutedChannels !== undefined) {
+      this.mutedChannels = new Set(
+        options.mutedChannels.map((key) => String(key).trim()).filter(Boolean),
+      )
+    }
+    if (options.userName !== undefined) this.userName = String(options.userName).trim()
+  }
+
+  private isMuted(coworkerId: string, channelId: string): boolean {
+    return this.mutedChannels.has(`${coworkerId}::${channelId}`)
+  }
+
+  /**
+   * Whether a room message addresses the human user or the entire room.
+   *
+   * The check combines the server's explicit `mentions` metadata, the room's
+   * human member records, and a textual fallback for older servers that never
+   * populated `mention_all`.
+   */
+  isMentioningUser(
+    room: ProactiveRoom | null,
+    mentions: readonly string[],
+    textValue: string,
+    participantId?: string,
+    extra: Record<string, unknown> = {},
+  ): boolean {
+    return isMentioningUser(room, mentions, textValue, participantId, extra, this.userName)
   }
 
   private state(coworkerId: string): CoworkerState {
@@ -493,7 +580,7 @@ export class ProactiveHub {
     this.appendChannel(state, channelId, message)
     this.addUnread(state, channelId)
     this.emit({ type: 'coworker.message', data: message })
-    if (this.toastsEnabled && textValue) {
+    if (this.toastsEnabled && textValue && !this.isMuted(state.coworkerId, channelId)) {
       this.emit({
         type: 'coworker.notify',
         data: {
@@ -542,7 +629,13 @@ export class ProactiveHub {
       type: 'coworker.room.message',
       data: { coworkerId: state.coworkerId, room, message, mentions },
     })
-    if (!message.fromUser && this.toastsEnabled && message.text) {
+    const muted = this.isMuted(state.coworkerId, `room:${room.id}`)
+    const mentioned =
+      !message.fromUser &&
+      this.isMentioningUser(room, mentions, message.text, state.participantId, message.extra)
+    // Muting silences the popup, not the room itself. A direct mention always
+    // pierces the mute so the user cannot miss `@me` / `@所有人`.
+    if (!message.fromUser && this.toastsEnabled && message.text && (!muted || mentioned)) {
       this.emit({
         type: 'coworker.notify',
         data: {
@@ -554,6 +647,7 @@ export class ProactiveHub {
           actorName: message.actorName,
           text: `${room.name}: ${message.text}`.slice(0, 280),
           timestamp: message.timestamp,
+          ...(mentioned ? { mentioned: true } : {}),
         },
       })
     }

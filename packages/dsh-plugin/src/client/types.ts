@@ -83,6 +83,14 @@ export interface ChannelView {
   thinking?: boolean
   members?: Array<Record<string, unknown>>
   defaultUnmentionedPolicy?: string
+  /** Host-resolved label before the user's remark (empty means localize). */
+  defaultLabel?: string
+  /** User-defined remark for this channel. */
+  alias?: string
+  /** Default model reported by the teammate, when known. */
+  model?: string
+  /** Identity name reported by the teammate, when known. */
+  identityName?: string
 }
 
 export interface RoomView {
@@ -116,6 +124,8 @@ export interface UiMessage {
   mentions?: readonly string[]
   pending?: boolean
   failed?: boolean
+  /** Localized or server-provided reason a send failed. */
+  error?: string
 }
 
 export interface ToastView {
@@ -159,6 +169,9 @@ export interface RoomMemberInput {
   display_name?: string
   attention_mode?: 'immediate' | 'mention_only' | 'mention_or_badge' | 'digest' | 'badge'
   participant_id?: string
+  role?: 'owner' | 'admin' | 'member'
+  joined_at_seq?: number
+  history_visible_from_seq?: number
 }
 
 export interface RoomUpdatePatch {
@@ -207,4 +220,11 @@ export interface CoworkerUiState {
   roomCursors: Record<string, Record<string, unknown>>
   settingsSaved: boolean
   pendingSends: number
+  userProfile: { name: string; prompted: boolean }
+  /** `${coworkerId}::${channelId}` -> muted. */
+  mutedChannels: Record<string, boolean>
+  /** `${coworkerId}::${channelId}` -> alias. */
+  channelAliases: Record<string, string>
+  /** `${coworkerId}::${channelId}` -> a mention arrived on an inactive channel. */
+  mentionedChannels: Record<string, boolean>
 }

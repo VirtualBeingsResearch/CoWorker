@@ -77,6 +77,14 @@ class FakeTransport implements CoworkerTransport {
       method,
       body: typeof init.body === 'string' ? init.body : null,
     })
+    if (pathname === '/status') {
+      return jsonResponse(200, {
+        identity: { name: 'Atlas' },
+        name: 'Atlas fallback',
+        model: 'deepseek-v4',
+        model_config: { default_model: 'fallback-model' },
+      })
+    }
     if (pathname === '/api/communicate/register') {
       return jsonResponse(200, {
         participant_id: `participant:${this.baseUrl}`,
@@ -810,11 +818,23 @@ describe('hot config apply', () => {
     const createRequest = harness.transports[0]?.bodies.find(
       (entry) => entry.pathname === '/api/rooms' && entry.method === 'POST',
     )
-    expect(JSON.parse(createRequest?.body ?? '{}')).toMatchObject({
+    const createBody = JSON.parse(createRequest?.body ?? '{}') as Record<string, unknown>
+    expect(createBody).toMatchObject({
       name: 'Doomed',
-      members,
       default_unmentioned_policy: 'member_modes',
     })
+    // The Host always adds the human seat and promotes it to owner because the
+    // supplied members did not claim that role.
+    expect(createBody['members']).toEqual([
+      ...members,
+      {
+        id: 'user',
+        kind: 'user',
+        role: 'owner',
+        display_name: 'DeepSeek Harness',
+        participant_id: 'participant:http://127.0.0.1:8000',
+      },
+    ])
 
     const updated = await call(handler, 'rooms.update', {
       coworkerId: 'lan',
@@ -825,10 +845,18 @@ describe('hot config apply', () => {
     const updateRequest = harness.transports[0]?.bodies.find(
       (entry) => entry.pathname === `/api/rooms/${roomId}` && entry.method === 'PATCH',
     )
-    expect(JSON.parse(updateRequest?.body ?? '{}')).toMatchObject({
-      members: [members[0]],
-      default_unmentioned_policy: 'main_only',
-    })
+    const updateBody = JSON.parse(updateRequest?.body ?? '{}') as Record<string, unknown>
+    expect(updateBody['default_unmentioned_policy']).toBe('main_only')
+    expect(updateBody['members']).toEqual([
+      members[0],
+      {
+        id: 'user',
+        kind: 'user',
+        role: 'owner',
+        display_name: 'DeepSeek Harness',
+        participant_id: 'participant:http://127.0.0.1:8000',
+      },
+    ])
 
     const before = await call(handler, 'baseline')
     expect(before.ok).toBe(true)
@@ -933,5 +961,229 @@ describe('hot config apply', () => {
     expect(unread.at(-1)).toMatchObject({
       data: { coworkerId: 'lan', channelId: 'room:room-1', unread: 0, total: 0 },
     })
+  })
+
+  it('hot-updates the user profile, mute list, and channel aliases without reconnecting', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-profile-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    expect(harness.transports).toHaveLength(1)
+
+    const profile = await call(handler, 'profile.setUserName', { name: '  Alice  ' })
+    expect(profile.ok).toBe(true)
+    if (!profile.ok) throw new Error(profile.error.message)
+    expect(profile.value).toEqual({ userProfile: { name: 'Alice', prompted: true } })
+
+    const muted = await call(handler, 'channels.setMute', {
+      coworkerId: 'lan',
+      channelId: 'room:frontend',
+      muted: true,
+    })
+    expect(muted.ok).toBe(true)
+    if (!muted.ok) throw new Error(muted.error.message)
+    expect((muted.value as Record<string, unknown>)['mutedChannels']).toEqual([
+      'lan::room:frontend',
+    ])
+
+    const aliased = await call(handler, 'channels.setAlias', {
+      coworkerId: 'lan',
+      channelId: 'main',
+      alias: '  Front desk  ',
+    })
+    expect(aliased.ok).toBe(true)
+    if (!aliased.ok) throw new Error(aliased.error.message)
+    expect((aliased.value as Record<string, unknown>)['channelAliases']).toEqual({
+      'lan::main': 'Front desk',
+    })
+
+    const baseline = await call(handler, 'baseline')
+    expect(baseline.ok).toBe(true)
+    if (!baseline.ok) throw new Error(baseline.error.message)
+    const baselineValue = baseline.value as Record<string, unknown>
+    const config = baselineValue['config'] as Record<string, unknown>
+    expect(config['userProfile']).toEqual({ name: 'Alice', prompted: true })
+    expect(config['mutedChannels']).toEqual(['lan::room:frontend'])
+    expect(config['channelAliases']).toEqual({ 'lan::main': 'Front desk' })
+    const mainChannel = (
+      (baselineValue['details'] as Array<Record<string, unknown>>)[0]?.['channels'] as Array<
+        Record<string, unknown>
+      >
+    ).find((channel) => channel['id'] === 'main')
+    expect(mainChannel).toMatchObject({
+      alias: 'Front desk',
+      label: 'Front desk',
+      identityName: 'Atlas',
+      model: 'deepseek-v4',
+      defaultLabel: 'Atlas',
+    })
+    expect(JSON.stringify(mainChannel)).not.toContain('Main line')
+
+    // Profile/mute/alias changes are pure metadata: the live stream survives.
+    expect(harness.transports).toHaveLength(1)
+    expect(harness.transports[0]?.closes).toBe(0)
+
+    const persisted = JSON.parse(readFileSync(settingsFilePath(root), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    expect(persisted['userProfile']).toEqual({ name: 'Alice', prompted: true })
+    expect(persisted['mutedChannels']).toEqual(['lan::room:frontend'])
+    expect(persisted['channelAliases']).toEqual({ 'lan::main': 'Front desk' })
+  })
+
+  it('gives the human admin rights when an AI member already owns a new room', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-owner-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    await call(handler, 'rooms.create', {
+      coworkerId: 'lan',
+      name: 'AI owned',
+      members: [{ id: 'main', kind: 'main', role: 'owner', display_name: 'Main' }],
+    })
+    const createRequest = harness.transports[0]?.bodies.find(
+      (entry) => entry.pathname === '/api/rooms' && entry.method === 'POST',
+    )
+    const body = JSON.parse(createRequest?.body ?? '{}') as {
+      members: Array<Record<string, unknown>>
+    }
+    const user = body.members.find((member) => member['kind'] === 'user')
+    expect(user).toMatchObject({ id: 'user', role: 'admin' })
+  })
+
+  it('sends room messages with the user profile name and patches legacy rooms', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-send-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const hub = new ProactiveHub()
+    const config = normalizeConfig({
+      dshHome: root,
+      displayName: 'DSH Host',
+      userProfile: { name: 'Alice', prompted: true },
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN Teammate',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+        },
+      ],
+    })
+    const pool = new ConnectionPool({
+      config,
+      ctx: harness.ctx,
+      hub,
+      secrets: { tokens: { lan: 'lan-token' }, adminTokens: {} },
+      createTransport: ({ baseUrl }) => {
+        const transport = new FakeTransport(baseUrl)
+        harness.transports.push(transport)
+        return transport
+      },
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('lan')
+    const transport = harness.transports[0]!
+
+    hub.ingestRooms('lan', [
+      {
+        id: 'known',
+        name: 'Known room',
+        members: [{ id: 'user', kind: 'user', display_name: 'Alice', role: 'owner' }],
+      },
+    ])
+    await pool.sendRoomMessage('lan', 'known', { text: 'hello known' })
+    const knownPost = transport.bodies.find(
+      (entry) => entry.pathname === '/api/rooms/known/messages' && entry.method === 'POST',
+    )
+    expect(JSON.parse(knownPost?.body ?? '{}')).toMatchObject({
+      sender_id: 'user',
+      sender_name: 'Alice',
+      content: 'hello known',
+    })
+
+    hub.ingestRooms('lan', [
+      {
+        id: 'legacy',
+        name: 'Legacy room',
+        members: [{ id: 'main', kind: 'main', display_name: 'Main', role: 'member' }],
+      },
+    ])
+    await pool.sendRoomMessage('lan', 'legacy', { text: 'hello legacy' })
+    const patch = transport.bodies.find(
+      (entry) => entry.pathname === '/api/rooms/legacy' && entry.method === 'PATCH',
+    )
+    expect(patch).toBeDefined()
+    const patchBody = JSON.parse(patch?.body ?? '{}') as Record<string, unknown>
+    expect(patchBody['members']).toEqual([
+      { id: 'main', kind: 'main', display_name: 'Main', role: 'member' },
+      {
+        id: 'user',
+        kind: 'user',
+        role: 'owner',
+        display_name: 'Alice',
+        participant_id: 'participant:http://127.0.0.1:8000',
+      },
+    ])
+    const legacyPost = transport.bodies.find(
+      (entry) => entry.pathname === '/api/rooms/legacy/messages' && entry.method === 'POST',
+    )
+    expect(JSON.parse(legacyPost?.body ?? '{}')).toMatchObject({
+      sender_id: 'user',
+      sender_name: 'Alice',
+      content: 'hello legacy',
+    })
+    // The teammate's display name must never become the human sender name.
+    expect(JSON.stringify(legacyPost?.body)).not.toContain('LAN Teammate')
   })
 })

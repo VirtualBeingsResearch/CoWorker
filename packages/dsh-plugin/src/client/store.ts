@@ -37,6 +37,10 @@ const EMPTY_STATE: CoworkerUiState = {
   roomCursors: {},
   settingsSaved: false,
   pendingSends: 0,
+  userProfile: { name: '', prompted: false },
+  mutedChannels: {},
+  channelAliases: {},
+  mentionedChannels: {},
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -55,6 +59,52 @@ function text(value: unknown, fallback = ''): string {
 
 function messageKey(coworkerId: string, channelId: string): string {
   return `${coworkerId}::${channelId}`
+}
+
+const MENTION_ALL_TOKENS = new Set(['all', 'everyone', '所有人'])
+
+/**
+ * Extract Unicode mention tokens from a draft.
+ *
+ * Text such as `@长庚` or `@所有人` is a single token even without whitespace,
+ * and sentence punctuation directly after the name is not part of the token.
+ */
+export function extractMentions(value: string): string[] {
+  const out: string[] = []
+  for (const match of value.matchAll(/@([^\s@]+)/g)) {
+    const raw = (match[1] ?? '').replace(/[,，。！？!?;:)）]+$/g, '')
+    if (!raw) continue
+    const normalized = MENTION_ALL_TOKENS.has(raw.toLowerCase()) ? 'all' : raw
+    if (!out.includes(normalized)) out.push(normalized)
+  }
+  return out
+}
+
+function asUserProfile(raw: unknown): { name: string; prompted: boolean } {
+  const profile = record(raw)
+  return {
+    name: text(profile['name']).trim(),
+    prompted: profile['prompted'] === true,
+  }
+}
+
+function mutedChannelsOf(raw: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const key of array(raw)) {
+    const value = String(key).trim()
+    if (value) out[value] = true
+  }
+  return out
+}
+
+function channelAliasesOf(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(record(raw))) {
+    const normalizedKey = key.trim()
+    const alias = text(value).trim()
+    if (normalizedKey && alias) out[normalizedKey] = alias
+  }
+  return out
 }
 
 function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessage | null {
@@ -76,6 +126,7 @@ function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessa
     ...(Array.isArray(item['mentions']) ? { mentions: item['mentions'].map(String) } : {}),
     ...(item['pending'] === true ? { pending: true } : {}),
     ...(item['failed'] === true ? { failed: true } : {}),
+    ...(text(item['error']) ? { error: text(item['error']) } : {}),
   }
 }
 
@@ -106,6 +157,10 @@ function asChannel(raw: unknown): ChannelView | null {
           ),
         }
       : {}),
+    ...(typeof item['defaultLabel'] === 'string' ? { defaultLabel: item['defaultLabel'] } : {}),
+    ...(text(item['alias']) ? { alias: text(item['alias']) } : {}),
+    ...(text(item['model']) ? { model: text(item['model']) } : {}),
+    ...(text(item['identityName']) ? { identityName: text(item['identityName']) } : {}),
   }
 }
 
@@ -242,10 +297,26 @@ export class CoworkerStore {
     return result.value as T
   }
 
-  private totalUnreadOf(unread: Record<string, Record<string, number>>): number {
+  /**
+   * Global sidebar badge total.
+   *
+   * A muted channel stays quiet unless it explicitly mentions the user, in
+   * which case its unread count is allowed through again.
+   */
+  private totalUnreadOf(
+    unread: Record<string, Record<string, number>>,
+    muted: Record<string, boolean> = this.state.mutedChannels,
+    mentioned: Record<string, boolean> = this.state.mentionedChannels,
+  ): number {
     let total = 0
-    for (const channels of Object.values(unread)) {
-      for (const count of Object.values(channels)) total += count
+    for (const [coworkerId, channels] of Object.entries(unread)) {
+      for (const [channelId, count] of Object.entries(channels)) {
+        const value = Number(count)
+        if (!Number.isFinite(value) || value <= 0) continue
+        const key = messageKey(coworkerId, channelId)
+        if (muted[key] === true && mentioned[key] !== true) continue
+        total += value
+      }
     }
     return total
   }
@@ -264,6 +335,10 @@ export class CoworkerStore {
     this.set({ loading: true, error: null })
     try {
       const value = record(await this.call<Record<string, unknown>>('baseline'))
+      const configValue = record(value['config'])
+      const userProfile = asUserProfile(configValue['userProfile'])
+      const mutedChannels = mutedChannelsOf(configValue['mutedChannels'])
+      const channelAliases = channelAliasesOf(configValue['channelAliases'])
       const coworkers = array(value['coworkers'])
         .map(asCoworker)
         .filter((item): item is CoworkerView => item !== null)
@@ -283,8 +358,7 @@ export class CoworkerStore {
         const attention = record(detail['attention'])
         details[coworkerId] = {
           coworkerId,
-          channels:
-            channels.length > 0 ? channels : [{ id: 'main', kind: 'main', label: 'Main line' }],
+          channels: channels.length > 0 ? channels : [{ id: 'main', kind: 'main', label: '' }],
           rooms,
           attention: Object.keys(attention).length > 0 ? attention : null,
         }
@@ -328,7 +402,10 @@ export class CoworkerStore {
         ready: true,
         loading: false,
         error: null,
-        config: record(value['config']),
+        config: configValue,
+        userProfile,
+        mutedChannels,
+        channelAliases,
         coworkers,
         details,
         capabilities: {
@@ -343,7 +420,7 @@ export class CoworkerStore {
         activeChannelId,
         messages,
         unread,
-        totalUnread: this.totalUnreadOf(unread),
+        totalUnread: this.totalUnreadOf(unread, mutedChannels, this.state.mentionedChannels),
         onlineCount: this.onlineCountOf(coworkers),
       })
       this.hostRouteGone = false
@@ -359,14 +436,33 @@ export class CoworkerStore {
 
   selectCoworker(coworkerId: string): void {
     const detail = this.state.details[coworkerId]
-    const channelId = detail?.channels[0]?.id ?? 'main'
-    this.set({ activeCoworkerId: coworkerId, activeChannelId: channelId, view: 'chat' })
-    if (!detail) void this.refreshCoworker(coworkerId)
+    this.selectConversation(coworkerId, detail?.channels[0]?.id ?? 'main')
   }
 
   selectChannel(channelId: string): void {
+    if (this.state.activeCoworkerId) {
+      this.selectConversation(this.state.activeCoworkerId, channelId)
+      return
+    }
     this.set({ activeChannelId: channelId, view: 'chat' })
-    this.markRead(channelId)
+  }
+
+  /**
+   * Atomic cross-coworker channel switch used by the aggregated sidebar.
+   * It also clears a pending mention highlight and marks the channel read.
+   */
+  selectConversation(coworkerId: string, channelId: string): void {
+    const key = messageKey(coworkerId, channelId)
+    const mentionedChannels = { ...this.state.mentionedChannels }
+    delete mentionedChannels[key]
+    this.set({
+      activeCoworkerId: coworkerId,
+      activeChannelId: channelId,
+      view: 'chat',
+      mentionedChannels,
+    })
+    this.markRead(channelId, false, coworkerId)
+    if (!this.state.details[coworkerId]) void this.refreshCoworker(coworkerId)
   }
 
   setView(view: ActiveView): void {
@@ -387,17 +483,35 @@ export class CoworkerStore {
         .map(asRoom)
         .filter((item): item is RoomView => item !== null)
       const existing = this.state.details[coworkerId]
+      const previousMain = existing?.channels.find((channel) => channel.kind === 'main')
       const channels: ChannelView[] = [
-        { id: 'main', kind: 'main', label: 'Main line' },
+        {
+          ...(previousMain ?? {}),
+          id: 'main',
+          kind: 'main',
+          // Empty label delegates to the localized `roles.main` fallback.
+          label: previousMain?.alias || previousMain?.identityName || '',
+          ...(previousMain?.defaultLabel !== undefined
+            ? { defaultLabel: previousMain.defaultLabel }
+            : {}),
+        },
         ...(existing?.channels.filter((channel) => channel.kind === 'sprite') ?? []),
-        ...roomList.map((room) => ({
-          id: `room:${room.id}`,
-          kind: 'room' as const,
-          label: room.name,
-          members: room.members,
-          defaultUnmentionedPolicy:
-            room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy ?? 'main_only',
-        })),
+        ...roomList.map((room) => {
+          const channelId = `room:${room.id}`
+          const previous = existing?.channels.find((channel) => channel.id === channelId)
+          return {
+            id: channelId,
+            kind: 'room' as const,
+            label: previous?.alias || room.name,
+            ...(previous?.alias ? { alias: previous.alias } : {}),
+            ...(previous?.defaultLabel !== undefined
+              ? { defaultLabel: previous.defaultLabel }
+              : {}),
+            members: room.members,
+            defaultUnmentionedPolicy:
+              room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy ?? 'main_only',
+          }
+        }),
         ...(existing?.channels.filter((channel) => channel.kind === 'dm') ?? []),
       ]
       this.set({
@@ -420,17 +534,25 @@ export class CoworkerStore {
     }
   }
 
-  markRead(channelId: string, all = false): void {
-    const coworkerId = this.state.activeCoworkerId
+  markRead(channelId: string, all = false, coworkerId = this.state.activeCoworkerId): void {
     if (!coworkerId) return
     const unread = { ...this.state.unread }
+    const mentionedChannels = { ...this.state.mentionedChannels }
     if (all) {
       unread[coworkerId] = {}
+      for (const key of Object.keys(mentionedChannels)) {
+        if (key.startsWith(`${coworkerId}::`)) delete mentionedChannels[key]
+      }
     } else {
       unread[coworkerId] = { ...(unread[coworkerId] ?? {}) }
       unread[coworkerId][channelId] = 0
+      delete mentionedChannels[messageKey(coworkerId, channelId)]
     }
-    this.set({ unread, totalUnread: this.totalUnreadOf(unread) })
+    this.set({
+      unread,
+      mentionedChannels,
+      totalUnread: this.totalUnreadOf(unread, this.state.mutedChannels, mentionedChannels),
+    })
     void this.call('messages.markRead', { coworkerId, channelId, all }).catch(() => undefined)
   }
 
@@ -454,6 +576,7 @@ export class CoworkerStore {
     localId: string,
     message: UiMessage | null,
     failed = false,
+    error?: string,
   ): void {
     const key = messageKey(coworkerId, channelId)
     const list = this.state.messages[key] ?? []
@@ -464,7 +587,12 @@ export class CoworkerStore {
     }
     if (failed) {
       const next = [...list]
-      next[index] = { ...next[index]!, pending: false, failed: true }
+      next[index] = {
+        ...next[index]!,
+        pending: false,
+        failed: true,
+        ...(error ? { error } : {}),
+      }
       this.set({ messages: { ...this.state.messages, [key]: next } })
       return
     }
@@ -493,7 +621,8 @@ export class CoworkerStore {
       coworkerId,
       channelId,
       actor: 'user',
-      actorName: 'You',
+      // Empty author delegates to the profile name / localized `roles.user`.
+      actorName: '',
       text: input.text,
       timestamp: new Date().toISOString(),
       fromUser: true,
@@ -545,7 +674,7 @@ export class CoworkerStore {
           {
             ...rawMessage,
             actor: 'user',
-            actorName: 'You',
+            actorName: '',
             fromUser: true,
           },
           coworkerId,
@@ -555,21 +684,17 @@ export class CoworkerStore {
       }
       this.set({ pendingSends: Math.max(0, this.state.pendingSends - 1) })
     } catch (error) {
-      this.replaceMessage(coworkerId, channelId, localId, null, true)
+      const errorText = error instanceof Error ? error.message : String(error)
+      this.replaceMessage(coworkerId, channelId, localId, null, true, errorText)
       this.set({
         pendingSends: Math.max(0, this.state.pendingSends - 1),
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText,
       })
     }
   }
 
   private mentionsFrom(textValue: string): string[] {
-    const matches = textValue.matchAll(/@([A-Za-z0-9._:-]+)/g)
-    const out: string[] = []
-    for (const match of matches) {
-      if (match[1] && !out.includes(match[1])) out.push(match[1])
-    }
-    return out
+    return extractMentions(textValue)
   }
 
   private upsertRoom(coworkerId: string, room: RoomView): void {
@@ -585,7 +710,7 @@ export class CoworkerStore {
             ? {
                 ...channel,
                 kind: 'room' as const,
-                label: room.name,
+                label: channel.alias || room.name,
                 members: room.members,
                 defaultUnmentionedPolicy:
                   room.default_unmentioned_policy ??
@@ -619,16 +744,145 @@ export class CoworkerStore {
     description?: string
     members?: RoomMemberInput[]
     defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
+    /** Host node selected in the aggregated sidebar. */
+    coworkerId?: string
   }): Promise<RoomView | null> {
-    const coworkerId = this.state.activeCoworkerId
+    const coworkerId = input.coworkerId?.trim() || this.state.activeCoworkerId
     if (!coworkerId) return null
     const result = await this.call<Record<string, unknown>>('rooms.create', {
       coworkerId,
-      ...input,
+      name: input.name,
+      ...(input.description ? { description: input.description } : {}),
+      ...(input.members ? { members: input.members } : {}),
+      ...(input.defaultUnmentionedPolicy
+        ? { defaultUnmentionedPolicy: input.defaultUnmentionedPolicy }
+        : {}),
     })
     const room = asRoom(result['room'])
-    if (room) this.upsertRoom(coworkerId, room)
+    if (room) {
+      this.upsertRoom(coworkerId, room)
+      // The aggregated sidebar may create a room on a non-active host node.
+      this.selectConversation(coworkerId, `room:${room.id}`)
+    }
     return room
+  }
+
+  /** Persist the human's chat display name and update every user label. */
+  async setUserProfileName(name: string, prompted = true): Promise<void> {
+    const previous = this.state.userProfile
+    const previousConfig = this.state.config
+    const nextName = name.trim()
+    const optimistic = { name: nextName, prompted }
+    this.set({
+      userProfile: optimistic,
+      config: { ...record(this.state.config), userProfile: optimistic },
+    })
+    try {
+      const result = await this.call<Record<string, unknown>>('profile.setUserName', {
+        name: nextName,
+        prompted,
+      })
+      const userProfile = asUserProfile(result['userProfile'] ?? { name: nextName, prompted })
+      this.set({
+        userProfile,
+        config: { ...record(this.state.config), userProfile },
+      })
+    } catch (error) {
+      this.set({ userProfile: previous, config: previousConfig })
+      throw this.failure(error)
+    }
+  }
+
+  private withMutedChannels(mutedChannels: Record<string, boolean>): void {
+    this.set({
+      mutedChannels,
+      config: {
+        ...record(this.state.config),
+        mutedChannels: Object.keys(mutedChannels).filter((key) => mutedChannels[key] === true),
+      },
+      totalUnread: this.totalUnreadOf(
+        this.state.unread,
+        mutedChannels,
+        this.state.mentionedChannels,
+      ),
+    })
+  }
+
+  private mutedChannelsFrom(raw: unknown): Record<string, boolean> {
+    return mutedChannelsOf(raw)
+  }
+
+  /** Toggle one channel mute with an optimistic update. */
+  async setChannelMute(coworkerId: string, channelId: string, muted: boolean): Promise<void> {
+    const key = messageKey(coworkerId, channelId)
+    const previous = this.state.mutedChannels
+    const next = { ...previous }
+    if (muted) next[key] = true
+    else delete next[key]
+    this.withMutedChannels(next)
+    try {
+      const result = await this.call<Record<string, unknown>>('channels.setMute', {
+        coworkerId,
+        channelId,
+        muted,
+      })
+      if (Array.isArray(result['mutedChannels'])) {
+        this.withMutedChannels(this.mutedChannelsFrom(result['mutedChannels']))
+      }
+    } catch (error) {
+      this.withMutedChannels(previous)
+      throw this.failure(error)
+    }
+  }
+
+  /** Apply an alias map to every cached channel label. */
+  private applyAliasMap(channelAliases: Record<string, string>): void {
+    const details: Record<string, CoworkerDetail> = {}
+    for (const [coworkerId, detail] of Object.entries(this.state.details)) {
+      details[coworkerId] = {
+        ...detail,
+        channels: detail.channels.map((channel) => {
+          const alias = channelAliases[messageKey(coworkerId, channel.id)]
+          const fallback =
+            channel.kind === 'main'
+              ? channel.identityName || channel.defaultLabel || ''
+              : (channel.defaultLabel ?? channel.label)
+          const next: ChannelView = { ...channel, label: alias || fallback }
+          if (alias) next.alias = alias
+          else delete next.alias
+          return next
+        }),
+      }
+    }
+    this.set({
+      details,
+      channelAliases,
+      config: { ...record(this.state.config), channelAliases },
+    })
+  }
+
+  /** Set or clear a channel remark with an optimistic update. */
+  async setChannelAlias(coworkerId: string, channelId: string, alias: string): Promise<void> {
+    const key = messageKey(coworkerId, channelId)
+    const previous = this.state.channelAliases
+    const next = { ...previous }
+    const trimmed = alias.trim()
+    if (trimmed) next[key] = trimmed
+    else delete next[key]
+    this.applyAliasMap(next)
+    try {
+      const result = await this.call<Record<string, unknown>>('channels.setAlias', {
+        coworkerId,
+        channelId,
+        alias: trimmed,
+      })
+      if (result['channelAliases'] && typeof result['channelAliases'] === 'object') {
+        this.applyAliasMap(channelAliasesOf(result['channelAliases']))
+      }
+    } catch (error) {
+      this.applyAliasMap(previous)
+      throw this.failure(error)
+    }
   }
 
   /** Reload the live DSH provider/model catalog (`models.list`). */
@@ -691,6 +945,8 @@ export class CoworkerStore {
       unread[coworkerId] = { ...unread[coworkerId] }
       delete unread[coworkerId][channelId]
     }
+    const mentionedChannels = { ...this.state.mentionedChannels }
+    delete mentionedChannels[messageKey(coworkerId, channelId)]
     const roomCursors = { ...this.state.roomCursors }
     delete roomCursors[channelId]
     const activeCoworkerId = this.state.activeCoworkerId
@@ -710,7 +966,8 @@ export class CoworkerStore {
         : {}),
       messages,
       unread,
-      totalUnread: this.totalUnreadOf(unread),
+      mentionedChannels,
+      totalUnread: this.totalUnreadOf(unread, this.state.mutedChannels, mentionedChannels),
       roomCursors,
       ...(activeCoworkerId === coworkerId && activeChannelId === channelId
         ? { activeChannelId: 'main' }
@@ -940,6 +1197,42 @@ export class CoworkerStore {
     this.dismissToast(toast.id)
   }
 
+  /** Whether one incoming room message addresses the human or everyone. */
+  private messageMentionsUser(
+    coworkerId: string,
+    room: RoomView | null,
+    mentions: readonly string[],
+    textValue: string,
+    extra: Record<string, unknown>,
+  ): boolean {
+    if (extra['mention_all'] === true) return true
+    const tokens = new Set<string>()
+    for (const raw of mentions) {
+      const token = String(raw).trim().toLowerCase().replace(/^@/, '')
+      if (token) tokens.add(token)
+    }
+    const humanTokens = new Set<string>(['all', 'everyone', '所有人', 'user'])
+    const userName = this.state.userProfile.name.trim().toLowerCase()
+    if (userName) humanTokens.add(userName)
+    const coworker = this.state.coworkers.find((item) => item.id === coworkerId)
+    if (coworker?.participantId) humanTokens.add(coworker.participantId.toLowerCase())
+    for (const member of room?.members ?? []) {
+      if (member['kind'] !== 'user') continue
+      for (const value of [member['id'], member['participant_id']]) {
+        if (typeof value === 'string' && value.trim()) {
+          humanTokens.add(value.trim().toLowerCase())
+        }
+      }
+    }
+    for (const token of tokens) {
+      if (humanTokens.has(token)) return true
+    }
+    const lower = textValue.toLowerCase()
+    if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) return true
+    if (userName && lower.includes(`@${userName}`)) return true
+    return false
+  }
+
   applyEvent(type: string, rawData: unknown): void {
     const data = record(rawData)
     if (type === 'coworker.message') {
@@ -956,6 +1249,8 @@ export class CoworkerStore {
       const rawMessage = record(data['message'])
       if (!coworkerId || !room) return
       this.upsertRoom(coworkerId, room)
+      const mentions = array(rawMessage['mentions'] ?? data['mentions']).map(String)
+      const extra = { ...record(data['extra']), ...record(rawMessage['extra']) }
       const message = asMessage(
         {
           id: text(rawMessage['id']) || `${Date.now()}`,
@@ -964,12 +1259,34 @@ export class CoworkerStore {
           text: text(rawMessage['text']),
           timestamp: text(rawMessage['timestamp']),
           fromUser: rawMessage['fromUser'] === true,
-          mentions: rawMessage['mentions'],
+          mentions,
         },
         coworkerId,
         `room:${room.id}`,
       )
-      if (message) this.appendMessage(coworkerId, `room:${room.id}`, message)
+      if (!message) return
+      this.appendMessage(coworkerId, `room:${room.id}`, message)
+      const channelId = `room:${room.id}`
+      const inactive =
+        this.state.activeCoworkerId !== coworkerId || this.state.activeChannelId !== channelId
+      if (
+        inactive &&
+        !message.fromUser &&
+        this.messageMentionsUser(coworkerId, room, mentions, message.text, extra)
+      ) {
+        const mentionedChannels = {
+          ...this.state.mentionedChannels,
+          [messageKey(coworkerId, channelId)]: true,
+        }
+        this.set({
+          mentionedChannels,
+          totalUnread: this.totalUnreadOf(
+            this.state.unread,
+            this.state.mutedChannels,
+            mentionedChannels,
+          ),
+        })
+      }
       return
     }
     if (type === 'coworker.unread') {
@@ -1021,7 +1338,29 @@ export class CoworkerStore {
         0,
         4,
       )
-      this.set({ toasts })
+      const newlyMentioned =
+        data['mentioned'] === true &&
+        (this.state.activeCoworkerId !== toast.coworkerId ||
+          this.state.activeChannelId !== toast.channelId)
+      const mentionedChannels = newlyMentioned
+        ? {
+            ...this.state.mentionedChannels,
+            [messageKey(toast.coworkerId, toast.channelId)]: true,
+          }
+        : this.state.mentionedChannels
+      this.set({
+        toasts,
+        mentionedChannels,
+        ...(newlyMentioned
+          ? {
+              totalUnread: this.totalUnreadOf(
+                this.state.unread,
+                this.state.mutedChannels,
+                mentionedChannels,
+              ),
+            }
+          : {}),
+      })
       this.options.notify?.(toast)
       return
     }

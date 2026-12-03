@@ -1,0 +1,646 @@
+import * as React from 'react'
+import {
+  IconPlusOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSettingsOutlineRegular,
+  IconSparkleRegular,
+  IconUserOutlineRegular,
+  IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CoworkerStore } from '../../store.js'
+import type { ChannelView, CoworkerUiState, RoomMemberInput } from '../../types.js'
+import {
+  BellOffIcon,
+  Button,
+  CheckboxControl,
+  Field,
+  IconButton,
+  Select,
+  StatusDot,
+  TextInput,
+  colors,
+} from '../ui.js'
+import {
+  availableAiMembers,
+  channelKey,
+  isMentioned,
+  isMuted,
+  unreadOf,
+  type AvailableRoomMember,
+  type Translate,
+} from './shared.js'
+
+interface DirectEntry {
+  coworkerId: string
+  coworkerName: string
+  status: string
+  channel: ChannelView
+}
+
+interface RoomEntry {
+  coworkerId: string
+  coworkerName: string
+  status: string
+  channel: ChannelView
+}
+
+function unreadPill(count: number): React.ReactElement {
+  return React.createElement(
+    'span',
+    {
+      style: {
+        background: colors.danger,
+        color: colors.brandFg,
+        borderRadius: 999,
+        minWidth: 16,
+        height: 16,
+        padding: '0 4px',
+        fontSize: 10,
+        lineHeight: '16px',
+        textAlign: 'center',
+        flex: '0 0 auto',
+      },
+    },
+    count > 99 ? '99+' : count,
+  )
+}
+
+function mentionPill(): React.ReactElement {
+  return React.createElement(
+    'span',
+    {
+      style: {
+        background: colors.danger,
+        color: colors.brandFg,
+        borderRadius: 999,
+        minWidth: 16,
+        height: 16,
+        padding: '0 4px',
+        fontSize: 10,
+        fontWeight: 700,
+        lineHeight: '16px',
+        textAlign: 'center',
+        flex: '0 0 auto',
+      },
+    },
+    '@',
+  )
+}
+
+function quietDot(): React.ReactElement {
+  return React.createElement('span', {
+    'aria-hidden': true,
+    style: {
+      width: 6,
+      height: 6,
+      borderRadius: 999,
+      background: colors.labelTertiary,
+      flex: '0 0 auto',
+      margin: '0 5px',
+    },
+  })
+}
+
+function MutedIndicator(): React.ReactElement {
+  return React.createElement(
+    'span',
+    {
+      title: 'muted',
+      style: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        color: colors.labelTertiary,
+        flex: '0 0 auto',
+      },
+    },
+    React.createElement(BellOffIcon, { size: 12 }),
+  )
+}
+
+/** Aggregated navigation across every teammate, DM, sprite, and room. */
+export function Sidebar(props: {
+  t: Translate
+  state: CoworkerUiState
+  actions: CoworkerStore
+}): React.ReactElement {
+  const { t, state, actions } = props
+  const [creating, setCreating] = React.useState(false)
+  const [roomName, setRoomName] = React.useState('')
+  const [roomDescription, setRoomDescription] = React.useState('')
+  const [hostId, setHostId] = React.useState('')
+  const [ownerKey, setOwnerKey] = React.useState('self')
+  const [selectedKeys, setSelectedKeys] = React.useState<string[]>(['main'])
+  const [submitting, setSubmitting] = React.useState(false)
+  const [formError, setFormError] = React.useState<string | null>(null)
+
+  const defaultHostId = (): string => {
+    const onlineRemote = state.coworkers.find(
+      (coworker) => coworker.online && coworker.mode !== 'local',
+    )
+    return (
+      onlineRemote?.id ??
+      state.activeCoworkerId ??
+      state.coworkers.find((coworker) => coworker.online)?.id ??
+      state.coworkers[0]?.id ??
+      ''
+    )
+  }
+
+  const openCreate = (): void => {
+    const nextHost = defaultHostId()
+    setHostId(nextHost)
+    setOwnerKey('self')
+    setSelectedKeys(['main'])
+    setRoomName('')
+    setRoomDescription('')
+    setFormError(null)
+    setCreating(true)
+  }
+
+  const directEntries: DirectEntry[] = []
+  const roomEntries: RoomEntry[] = []
+  for (const coworker of state.coworkers) {
+    const detail = state.details[coworker.id]
+    for (const channel of detail?.channels ?? []) {
+      if (channel.kind === 'room') {
+        roomEntries.push({
+          coworkerId: coworker.id,
+          coworkerName: coworker.displayName,
+          status: coworker.status,
+          channel,
+        })
+      } else {
+        directEntries.push({
+          coworkerId: coworker.id,
+          coworkerName: coworker.displayName,
+          status: coworker.status,
+          channel,
+        })
+      }
+    }
+  }
+
+  const directName = (entry: DirectEntry): string => {
+    const channel = entry.channel
+    const key = channelKey(entry.coworkerId, channel.id)
+    const alias = channel.alias || state.channelAliases[key]
+    if (alias) return alias
+    if (channel.kind === 'main') {
+      return channel.identityName || channel.defaultLabel || t('roles.main')
+    }
+    return channel.defaultLabel || channel.label || t('roles.main')
+  }
+
+  const roomNameOf = (entry: RoomEntry): string => {
+    const key = channelKey(entry.coworkerId, entry.channel.id)
+    return (
+      entry.channel.alias ||
+      state.channelAliases[key] ||
+      entry.channel.defaultLabel ||
+      entry.channel.label
+    )
+  }
+
+  const rowActions = (
+    coworkerId: string,
+    channel: ChannelView,
+    label: string,
+    icon: React.ReactNode,
+    sourceTag: string | null,
+    status?: string,
+  ): React.ReactElement => {
+    const key = channelKey(coworkerId, channel.id)
+    const muted = isMuted(state, coworkerId, channel.id)
+    const unread = unreadOf(state, coworkerId, channel.id)
+    const mentioned = isMentioned(state, coworkerId, channel.id)
+    const active = state.activeCoworkerId === coworkerId && state.activeChannelId === channel.id
+    return React.createElement(
+      Button,
+      {
+        key,
+        variant: 'ghost',
+        title: label,
+        onClick: () => actions.selectConversation(coworkerId, channel.id),
+        className: `cw-nav-row${active ? ' is-active' : ''}`,
+        style: { minHeight: 32, fontSize: 13 },
+      },
+      React.createElement('span', { className: 'cw-nav-icon' }, icon),
+      status ? React.createElement(StatusDot, { status, title: t(`status.${status}`) }) : null,
+      React.createElement(
+        'span',
+        {
+          style: {
+            flex: 1,
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          },
+        },
+        label,
+      ),
+      sourceTag
+        ? React.createElement(
+            'span',
+            {
+              style: {
+                maxWidth: 74,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                fontSize: 10,
+                color: colors.labelTertiary,
+                flex: '0 0 auto',
+              },
+            },
+            sourceTag,
+          )
+        : null,
+      muted ? React.createElement(MutedIndicator, null) : null,
+      muted && unread > 0
+        ? mentioned
+          ? mentionPill()
+          : quietDot()
+        : !muted && unread > 0
+          ? unreadPill(unread)
+          : null,
+    )
+  }
+
+  const hostCoworker = state.coworkers.find((coworker) => coworker.id === hostId) ?? null
+  const aiMembers: AvailableRoomMember[] = hostId ? availableAiMembers(t, state, hostId) : []
+  const participantId = hostCoworker?.participantId ?? null
+  const profileName = state.userProfile.name.trim()
+
+  const toggleSelected = (key: string, next: boolean): void => {
+    setSelectedKeys((current) =>
+      next ? [...new Set([...current, key])] : current.filter((item) => item !== key),
+    )
+  }
+
+  const changeOwner = (key: string): void => {
+    setOwnerKey(key)
+    if (key !== 'self') {
+      setSelectedKeys((current) => [...new Set([...current, key])])
+    }
+  }
+
+  const changeHost = (nextId: string): void => {
+    setHostId(nextId)
+    setOwnerKey('self')
+    setSelectedKeys(['main'])
+  }
+
+  const submitRoom = async (): Promise<void> => {
+    if (!hostId || !roomName.trim() || submitting) return
+    setSubmitting(true)
+    setFormError(null)
+    try {
+      const selected = new Set(selectedKeys)
+      if (ownerKey !== 'self') selected.add(ownerKey)
+      const chosen = aiMembers.filter((member) => selected.has(member.key))
+      const members: RoomMemberInput[] = [
+        {
+          id: 'user',
+          kind: 'user',
+          role: ownerKey === 'self' ? 'owner' : 'admin',
+          ...(profileName ? { display_name: profileName } : {}),
+          ...(participantId ? { participant_id: participantId } : {}),
+        },
+        ...chosen.map((member) => ({
+          id: member.id,
+          kind: member.kind,
+          display_name: member.display_name,
+          role: member.key === ownerKey ? ('owner' as const) : ('member' as const),
+          ...(member.participant_id ? { participant_id: member.participant_id } : {}),
+        })),
+      ]
+      const created = await actions.createRoom({
+        coworkerId: hostId,
+        name: roomName.trim(),
+        ...(roomDescription.trim() ? { description: roomDescription.trim() } : {}),
+        members,
+        // Agents own their attention; the room creator never dictates it.
+        defaultUnmentionedPolicy: 'member_modes',
+      })
+      if (!created) throw new Error(t('common.error'))
+      setCreating(false)
+      setRoomName('')
+      setRoomDescription('')
+      setSelectedKeys(['main'])
+      setOwnerKey('self')
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return React.createElement(
+    'nav',
+    {
+      style: {
+        width: 248,
+        flex: '0 0 248px',
+        borderRight: `0.5px solid ${colors.borderStrong}`,
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        boxSizing: 'border-box',
+        background: colors.sidebarBg,
+        fontFamily: 'var(--dsw-font-family)',
+      },
+    },
+    React.createElement(
+      'div',
+      {
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '10px 10px 6px',
+          flex: '0 0 auto',
+        },
+      },
+      React.createElement(
+        'strong',
+        { style: { fontSize: 13, flex: 1, minWidth: 0 } },
+        t('panel.title'),
+      ),
+      React.createElement(
+        'span',
+        {
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            fontSize: 10,
+            color: colors.labelSecondary,
+            background: colors.bgSoft,
+            borderRadius: 999,
+            padding: '2px 6px',
+            whiteSpace: 'nowrap',
+          },
+        },
+        React.createElement(StatusDot, {
+          status: state.onlineCount > 0 ? 'online' : 'offline',
+        }),
+        t('chat.onlineCount', { online: state.onlineCount, total: state.coworkers.length }),
+      ),
+      React.createElement(
+        IconButton,
+        { title: t('common.refresh'), onClick: () => void actions.loadBaseline() },
+        React.createElement(IconRefreshOutlineRegular, { size: 14 }),
+      ),
+    ),
+    React.createElement(
+      'div',
+      {
+        className: 'cw-scroll',
+        style: {
+          flex: 1,
+          minHeight: 0,
+          overflow: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+          padding: '0 8px 8px',
+        },
+      },
+      React.createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '6px 2px 2px',
+            fontSize: 10,
+            textTransform: 'uppercase',
+            letterSpacing: 0.4,
+            color: colors.labelSecondary,
+          },
+        },
+        t('nav.direct'),
+      ),
+      state.coworkers.length === 0
+        ? React.createElement(
+            'div',
+            { style: { fontSize: 12, color: colors.labelSecondary, lineHeight: 1.5, padding: 4 } },
+            t('nav.empty'),
+          )
+        : directEntries.map((entry) => {
+            const icon =
+              entry.channel.kind === 'sprite'
+                ? React.createElement(IconSparkleRegular, { size: 15 })
+                : React.createElement(IconUserOutlineRegular, { size: 15 })
+            return rowActions(
+              entry.coworkerId,
+              entry.channel,
+              directName(entry),
+              icon,
+              state.coworkers.length > 1 ? entry.coworkerName : null,
+              entry.status,
+            )
+          }),
+      React.createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            marginTop: 6,
+            padding: '4px 2px 2px',
+          },
+        },
+        React.createElement(
+          'div',
+          {
+            style: {
+              flex: 1,
+              fontSize: 10,
+              textTransform: 'uppercase',
+              letterSpacing: 0.4,
+              color: colors.labelSecondary,
+            },
+          },
+          t('nav.rooms'),
+        ),
+        React.createElement(
+          IconButton,
+          { title: t('nav.newRoom'), onClick: openCreate },
+          React.createElement(IconPlusOutlineRegular, { size: 14 }),
+        ),
+      ),
+      roomEntries.length === 0
+        ? React.createElement(
+            'div',
+            { style: { fontSize: 11, color: colors.labelSecondary, padding: '2px 4px' } },
+            t('room.empty'),
+          )
+        : roomEntries.map((entry) =>
+            rowActions(
+              entry.coworkerId,
+              entry.channel,
+              roomNameOf(entry),
+              React.createElement(IconUsersOutlineRegular, { size: 15 }),
+              state.coworkers.length > 1 ? entry.coworkerName : null,
+              undefined,
+            ),
+          ),
+      creating
+        ? React.createElement(
+            'section',
+            {
+              className: 'cw-card',
+              style: {
+                marginTop: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                padding: 10,
+              },
+            },
+            React.createElement(
+              'div',
+              { style: { fontSize: 12, fontWeight: 600 } },
+              t('room.create'),
+            ),
+            React.createElement(
+              Field,
+              { label: t('room.name') },
+              React.createElement(TextInput, {
+                value: roomName,
+                placeholder: t('room.name'),
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                  setRoomName(event.target.value),
+              }),
+            ),
+            React.createElement(
+              Field,
+              { label: t('room.description') },
+              React.createElement(TextInput, {
+                value: roomDescription,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                  setRoomDescription(event.target.value),
+              }),
+            ),
+            state.coworkers.length > 1
+              ? React.createElement(
+                  Field,
+                  { label: t('room.hostNode') },
+                  React.createElement(Select, {
+                    value: hostId,
+                    ariaLabel: t('room.hostNode'),
+                    size: 'sm',
+                    onChange: changeHost,
+                    options: state.coworkers.map((coworker) => ({
+                      value: coworker.id,
+                      label: `${coworker.displayName} · ${t(`status.${coworker.status}`)}`,
+                    })),
+                  }),
+                )
+              : null,
+            React.createElement(
+              Field,
+              { label: t('room.owner'), hint: t('room.ownerRoleHint') },
+              React.createElement(Select, {
+                value: ownerKey,
+                ariaLabel: t('room.owner'),
+                size: 'sm',
+                onChange: changeOwner,
+                options: [
+                  { value: 'self', label: t('room.ownerSelf') },
+                  ...aiMembers.map((member) => ({
+                    value: member.key,
+                    label: member.display_name,
+                  })),
+                ],
+              }),
+            ),
+            React.createElement(
+              Field,
+              { label: t('room.memberList') },
+              React.createElement(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                React.createElement(CheckboxControl, {
+                  checked: true,
+                  disabled: true,
+                  label: `${profileName || t('roles.user')} · ${roleTagFor(
+                    t,
+                    ownerKey === 'self' ? 'owner' : 'admin',
+                  )}`,
+                  onChange: () => undefined,
+                }),
+                aiMembers.length === 0
+                  ? React.createElement(
+                      'span',
+                      { style: { fontSize: 11, color: colors.labelSecondary } },
+                      t('room.noMembers'),
+                    )
+                  : aiMembers.map((member) =>
+                      React.createElement(CheckboxControl, {
+                        key: member.key,
+                        checked: selectedKeys.includes(member.key) || ownerKey === member.key,
+                        disabled: ownerKey === member.key,
+                        label: member.display_name,
+                        onChange: (next: boolean) => toggleSelected(member.key, next),
+                      }),
+                    ),
+              ),
+            ),
+            formError
+              ? React.createElement(
+                  'div',
+                  { role: 'alert', style: { color: colors.danger, fontSize: 11 } },
+                  formError,
+                )
+              : null,
+            React.createElement(
+              'div',
+              { style: { display: 'flex', gap: 6, marginTop: 2 } },
+              React.createElement(
+                Button,
+                {
+                  small: true,
+                  primary: true,
+                  disabled: !roomName.trim() || submitting,
+                  onClick: () => void submitRoom(),
+                },
+                t('room.createAction'),
+              ),
+              React.createElement(
+                Button,
+                { small: true, variant: 'ghost', onClick: () => setCreating(false) },
+                t('room.cancel'),
+              ),
+            ),
+          )
+        : null,
+    ),
+    React.createElement(
+      'div',
+      { style: { flex: '0 0 auto', padding: 8, borderTop: `0.5px solid ${colors.border}` } },
+      React.createElement(
+        Button,
+        {
+          variant: 'ghost',
+          className: `cw-nav-row${state.view === 'settings' ? ' is-active' : ''}`,
+          onClick: () => actions.setView('settings'),
+        },
+        React.createElement(
+          'span',
+          { className: 'cw-nav-icon' },
+          React.createElement(IconSettingsOutlineRegular, { size: 15 }),
+        ),
+        t('settings.openCoworker'),
+      ),
+    ),
+  )
+}
+
+function roleTagFor(t: Translate, role: 'owner' | 'admin' | 'member'): string {
+  return t(`room.role.${role}`)
+}

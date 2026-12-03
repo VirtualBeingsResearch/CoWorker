@@ -14,6 +14,7 @@ import {
   createCommunicateTools,
   createMainCommunicateAdapter,
   createSpriteCommunicateAdapter,
+  isMentionAll,
   makeSpriteManifest,
   roomChannelKey,
   roomParticipantId,
@@ -468,5 +469,181 @@ describe('RoomManager', () => {
     expect(rolledBack).toContain(String(rollbackTarget))
     expect(ctx.control.inspectOwner('sprite:spr_a').active_focus).not.toContain('temporary focus')
     expect(ctx.control.inspectOwner('sprite:spr_a').l0_locks['room:frontend']?.mode).toBe('badge')
+  })
+
+  it('keeps agent-to-agent collaboration unlimited when max_auto_hops is omitted', async () => {
+    const ctx = await fixture({ localForward: true })
+    ctx.rooms.createRoom({
+      id: 'unbounded',
+      name: 'Unbounded room',
+      members: [
+        { id: 'alice', kind: 'user' },
+        { id: 'main', kind: 'main' },
+        {
+          id: 'spr_a',
+          kind: 'sprite',
+          display_name: 'Reviewer',
+          participant_id: 'sprite:spr_a',
+          attention_mode: 'immediate',
+        },
+      ],
+      default_unmentioned_policy: 'member_modes',
+    })
+    expect(ctx.rooms.getRoom('unbounded')?.max_auto_hops).toBe(0)
+
+    let result = await ctx.rooms.postMessage('unbounded', {
+      speaker_kind: 'main',
+      speaker_id: 'main',
+      content: 'hop 0',
+    })
+    for (let hop = 1; hop <= 6; hop += 1) {
+      result = await ctx.rooms.postMessage('unbounded', {
+        speaker_kind: 'main',
+        speaker_id: 'main',
+        content: `hop ${hop}`,
+      })
+    }
+    expect(result.auto_hops_count).toBe(7)
+    expect(result.loop_breaker).toBe(false)
+    expect(result.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('immediate')
+  })
+
+  it('wakes every non-speaker member for @all, @everyone, and @所有人', async () => {
+    const ctx = await fixture({ localForward: true })
+    createRoom(ctx)
+
+    for (const token of ['@all', '@everyone', '@所有人']) {
+      const result = await ctx.rooms.postMessage('frontend', {
+        speaker_kind: 'user',
+        speaker_id: 'alice',
+        content: `hello ${token} please check`,
+      })
+      expect(result.mentions).toEqual(expect.arrayContaining(['main', 'spr_a', 'desk']))
+      expect(result.mentions).not.toContain('alice')
+      expect(result.message.mentions).toContain('all')
+      expect(result.message.extra).toMatchObject({ mention_all: true })
+      expect(result.deliveries.find((item) => item.member_id === 'main')?.route).toBe('immediate')
+      expect(result.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('immediate')
+    }
+    // Every mention-all post also forwards the explicitly mentioned local agent.
+    expect(ctx.localForwards).toHaveLength(3)
+    expect(isMentionAll('', ['@Everyone'])).toBe(true)
+    expect(isMentionAll('', ['所有人'])).toBe(true)
+    expect(isMentionAll('mention @all_list only')).toBe(false)
+  })
+
+  it('normalizes sprite member ids that already carry the sprite prefix', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'prefixed',
+      name: 'Prefixed room',
+      members: [
+        { id: 'alice', kind: 'user' },
+        {
+          id: 'sprite:spr_a',
+          kind: 'sprite',
+          display_name: 'Reviewer',
+          participant_id: 'sprite:spr_a',
+          attention_mode: 'immediate',
+        },
+      ],
+      default_unmentioned_policy: 'member_modes',
+    })
+    const result = await ctx.rooms.postMessage('prefixed', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: '@Reviewer please review',
+    })
+    expect(result.deliveries.find((item) => item.member_id === 'sprite:spr_a')?.owner_id).toBe(
+      'sprite:spr_a',
+    )
+    expect(ctx.rooms.listRoomsForOwner('sprite:spr_a')).toHaveLength(1)
+  })
+
+  it('accepts human posts after participant rotation and in legacy rooms without a user seat', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'rotated',
+      name: 'Rotated room',
+      members: [
+        {
+          id: 'alice',
+          kind: 'user',
+          display_name: 'Alice',
+          participant_id: 'participant:old',
+        },
+        { id: 'main', kind: 'main' },
+      ],
+    })
+    const rotated = await ctx.rooms.postMessage('rotated', {
+      speaker_kind: 'user',
+      speaker_id: 'participant:rotated',
+      speaker_name: 'Alice',
+      content: 'hello, guys',
+    })
+    expect(rotated.message.extra).toMatchObject({ member_id: 'alice' })
+    expect(rotated.message.speaker_name).toBe('Alice')
+
+    ctx.rooms.createRoom({
+      id: 'legacy',
+      name: 'Legacy room',
+      members: [{ id: 'main', kind: 'main' }],
+    })
+    const legacy = await ctx.rooms.postMessage('legacy', {
+      speaker_kind: 'user',
+      speaker_id: 'participant:legacy',
+      speaker_name: 'Legacy Alice',
+      content: 'legacy hello',
+    })
+    expect(legacy.message.extra).toMatchObject({ member_id: 'participant:legacy' })
+    expect(legacy.message.speaker_name).toBe('Legacy Alice')
+  })
+
+  it('normalizes member roles and sequence defaults and preserves them on update', async () => {
+    const ctx = await fixture()
+    const room = createRoom(ctx)
+    expect(room.members.find((member) => member.id === 'alice')?.role).toBe('owner')
+    expect(room.members.find((member) => member.id === 'main')?.role).toBe('member')
+    for (const member of room.members) {
+      expect(member.joined_at_seq).toBe(0)
+      expect(member.history_visible_from_seq).toBe(0)
+    }
+
+    const explicit = ctx.rooms.createRoom({
+      id: 'roles',
+      name: 'Roles room',
+      members: [
+        {
+          id: 'alice',
+          kind: 'user',
+          role: 'admin',
+          joined_at_seq: 3,
+          history_visible_from_seq: 2,
+        },
+        { id: 'main', kind: 'main', role: 'owner', joined_at_seq: 4 },
+      ],
+    })
+    expect(explicit.members.find((member) => member.id === 'alice')).toMatchObject({
+      role: 'admin',
+      joined_at_seq: 3,
+      history_visible_from_seq: 2,
+    })
+    expect(explicit.members.find((member) => member.id === 'main')).toMatchObject({
+      role: 'owner',
+      joined_at_seq: 4,
+    })
+
+    const updated = ctx.rooms.updateRoom('roles', {
+      members: [
+        { id: 'alice', kind: 'user' },
+        { id: 'main', kind: 'main' },
+      ],
+    })
+    expect(updated.members.find((member) => member.id === 'alice')).toMatchObject({
+      role: 'admin',
+      joined_at_seq: 3,
+      history_visible_from_seq: 2,
+    })
+    expect(updated.members.find((member) => member.id === 'main')?.role).toBe('owner')
   })
 })

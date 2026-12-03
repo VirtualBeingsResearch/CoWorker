@@ -1,0 +1,279 @@
+import { describe, expect, it } from 'vitest'
+import { CoworkerStore, extractMentions } from '../src/client/store.js'
+import type { ClientContext, RpcResult } from '../src/client/types.js'
+
+type Handler = (payload: Record<string, unknown>) => RpcResult
+
+interface Harness {
+  readonly store: CoworkerStore
+  readonly calls: Array<{ channel: string; endpoint: string; payload: Record<string, unknown> }>
+}
+
+function ok(value: unknown): RpcResult {
+  return { ok: true, value }
+}
+
+function fail(message: string): RpcResult {
+  return { ok: false, error: { code: 'coworker/rpc_failed', message, details: {} } }
+}
+
+function fakeStore(
+  handlers: Record<string, Handler> = {},
+  baselineValue: Record<string, unknown> = baseline(),
+): Harness {
+  const calls: Harness['calls'] = []
+  const context = {
+    effect: () => () => {},
+    on: () => () => {},
+    connection: {
+      rpc: {
+        call: async (
+          channel: string,
+          endpoint: string,
+          payload: Record<string, unknown>,
+        ): Promise<RpcResult> => {
+          calls.push({ channel, endpoint, payload })
+          if (endpoint === 'baseline') return ok(baselineValue)
+          const handler = handlers[endpoint]
+          return handler ? handler(payload) : ok({})
+        },
+      },
+    },
+    locale: {
+      register: () => () => {},
+      getLocale: () => ({ active: 'en' }),
+    },
+    slots: { inject: () => () => {}, register: () => () => {} },
+  }
+  return {
+    store: new CoworkerStore(context as unknown as ClientContext),
+    calls,
+  }
+}
+
+function coworker(id: string, name: string): Record<string, unknown> {
+  return {
+    id,
+    displayName: name,
+    mode: 'direct',
+    baseUrl: 'https://coworker.example.com',
+    enabled: true,
+    online: true,
+    status: 'online',
+    participantId: `participant:${id}`,
+    registrationId: `registration:${id}`,
+    latencyMs: 1,
+    detail: null,
+    permissionsMode: 'user',
+    approvalsReviewer: 'user',
+    actorId: 'standard',
+    local: null,
+  }
+}
+
+function room(id: string, name: string): Record<string, unknown> {
+  return {
+    id,
+    name,
+    description: '',
+    members: [
+      { id: 'user', kind: 'user', display_name: 'Alice', role: 'owner' },
+      { id: 'main', kind: 'main', display_name: 'Main', role: 'member' },
+    ],
+    default_unmentioned_policy: 'member_modes',
+    updated_at: '2026-01-02T00:00:00.000Z',
+  }
+}
+
+function baseline(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    config: {
+      userProfile: { name: 'Alice', prompted: true },
+      mutedChannels: [],
+      channelAliases: {},
+    },
+    coworkers: [coworker('a', 'Alpha'), coworker('b', 'Beta')],
+    details: [
+      {
+        coworkerId: 'a',
+        channels: [
+          { id: 'main', kind: 'main', label: '', identityName: 'Atlas', model: 'deepseek-v4' },
+          { id: 'room:lobby', kind: 'room', label: 'Lobby', defaultLabel: 'Lobby' },
+        ],
+        rooms: [room('lobby', 'Lobby')],
+        messages: { main: [] },
+      },
+      {
+        coworkerId: 'b',
+        channels: [
+          {
+            id: 'room:beta',
+            kind: 'room',
+            label: 'Beta room',
+            defaultLabel: 'Beta room',
+          },
+        ],
+        rooms: [room('beta', 'Beta room')],
+        messages: {},
+      },
+    ],
+    hub: {
+      coworkers: [{ coworkerId: 'a', unread: { main: 2, 'room:lobby': 3 } }],
+    },
+    capabilities: { presets: [], subagents: [] },
+    models: { defaultModel: null, providers: [] },
+    ...overrides,
+  }
+}
+
+describe('client mention extraction', () => {
+  it('accepts Unicode names, strips sentence punctuation, and maps mention-all aliases', () => {
+    expect(extractMentions('@长庚 你好 @所有人， @everyone! @ALL')).toEqual(['长庚', 'all'])
+    expect(extractMentions('hi @alice, @bob。')).toEqual(['alice', 'bob'])
+    expect(extractMentions('no mentions')).toEqual([])
+  })
+})
+
+describe('CoworkerStore aggregated navigation', () => {
+  it('switches coworker and channel atomically and marks the channel read', async () => {
+    const harness = fakeStore()
+    await harness.store.loadBaseline()
+    expect(harness.store.getSnapshot().totalUnread).toBe(5)
+
+    harness.store.selectConversation('b', 'room:beta')
+    const state = harness.store.getSnapshot()
+    expect(state.activeCoworkerId).toBe('b')
+    expect(state.activeChannelId).toBe('room:beta')
+    expect(state.view).toBe('chat')
+    expect(
+      harness.calls.some(
+        (call) =>
+          call.endpoint === 'messages.markRead' &&
+          call.payload['coworkerId'] === 'b' &&
+          call.payload['channelId'] === 'room:beta',
+      ),
+    ).toBe(true)
+  })
+
+  it('uses Unicode mention tokens when sending a room message', async () => {
+    const harness = fakeStore({
+      'rooms.send': () =>
+        ok({
+          message: {
+            message_id: 'm1',
+            speaker_kind: 'user',
+            speaker_name: 'Alice',
+            content: '@长庚 @所有人 hello',
+            created_at: '2026-01-02T00:00:00.000Z',
+          },
+          room: room('lobby', 'Lobby'),
+        }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+    const pending = harness.store.sendMessage({
+      text: '@长庚, @所有人, please review @alice。',
+    })
+    const optimistic = harness.store.getSnapshot().messages['a::room:lobby']?.at(-1)
+    expect(optimistic?.actorName).toBe('')
+    await pending
+    const send = harness.calls.find((call) => call.endpoint === 'rooms.send')
+    expect(send?.payload['mentions']).toEqual(['长庚', 'all', 'alice'])
+  })
+})
+
+describe('CoworkerStore mute and mention badges', () => {
+  it('excludes muted channels unless a room mention arrives', async () => {
+    const harness = fakeStore(
+      {
+        'messages.markRead': () => ok({}),
+        'channels.setMute': (payload) =>
+          ok({
+            mutedChannels: payload['muted'] === true ? ['a::main'] : [],
+          }),
+      },
+      baseline({
+        config: {
+          userProfile: { name: 'Alice', prompted: true },
+          mutedChannels: ['a::room:lobby'],
+          channelAliases: {},
+        },
+      }),
+    )
+    await harness.store.loadBaseline()
+    expect(harness.store.getSnapshot().totalUnread).toBe(2)
+
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id: 'incoming-1',
+        coworkerId: 'a',
+        channelId: 'room:lobby',
+        actor: 'main',
+        actorName: 'Main',
+        text: '@所有人 please read',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        mentions: ['user'],
+        extra: { mention_all: true },
+      },
+      mentions: ['user'],
+    })
+    expect(harness.store.getSnapshot().mentionedChannels['a::room:lobby']).toBe(true)
+    expect(harness.store.getSnapshot().totalUnread).toBe(5)
+
+    harness.store.selectConversation('a', 'room:lobby')
+    expect(harness.store.getSnapshot().mentionedChannels['a::room:lobby']).toBeUndefined()
+    expect(harness.store.getSnapshot().totalUnread).toBe(2)
+
+    await harness.store.setChannelMute('a', 'main', true)
+    expect(harness.store.getSnapshot().mutedChannels['a::main']).toBe(true)
+    expect(harness.store.getSnapshot().totalUnread).toBe(0)
+  })
+})
+
+describe('CoworkerStore profile and remark actions', () => {
+  it('updates profile, alias, mute, and failed-message error state', async () => {
+    const harness = fakeStore({
+      'channels.setAlias': (payload) =>
+        ok({
+          channelAliases:
+            typeof payload['alias'] === 'string' && payload['alias'].trim()
+              ? { 'a::main': String(payload['alias']).trim() }
+              : {},
+        }),
+      'profile.setUserName': () => ok({ userProfile: { name: 'Bob', prompted: true } }),
+      'channels.setMute': () => ok({ mutedChannels: ['a::main'] }),
+      'messages.send': () => fail('boom'),
+    })
+    await harness.store.loadBaseline()
+
+    await harness.store.setChannelAlias('a', 'main', 'Front desk')
+    let main = harness.store
+      .getSnapshot()
+      .details['a']?.channels.find((channel) => channel.id === 'main')
+    expect(main?.alias).toBe('Front desk')
+    expect(main?.label).toBe('Front desk')
+    expect(harness.store.getSnapshot().channelAliases['a::main']).toBe('Front desk')
+
+    await harness.store.setChannelAlias('a', 'main', '')
+    main = harness.store
+      .getSnapshot()
+      .details['a']?.channels.find((channel) => channel.id === 'main')
+    expect(main?.alias).toBeUndefined()
+    expect(main?.label).toBe('Atlas')
+
+    await harness.store.setUserProfileName('Bob')
+    expect(harness.store.getSnapshot().userProfile).toEqual({ name: 'Bob', prompted: true })
+
+    await harness.store.setChannelMute('a', 'main', true)
+    expect(harness.store.getSnapshot().mutedChannels['a::main']).toBe(true)
+
+    harness.store.selectConversation('a', 'main')
+    await harness.store.sendMessage({ text: 'fails' })
+    const failed = harness.store.getSnapshot().messages['a::main']?.at(-1)
+    expect(failed?.failed).toBe(true)
+    expect(failed?.error).toBe('boom')
+  })
+})

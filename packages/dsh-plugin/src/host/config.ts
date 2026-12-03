@@ -62,6 +62,11 @@ export interface NotificationConfig {
   readonly browser: boolean
 }
 
+export interface UserProfileConfig {
+  readonly name: string
+  readonly prompted: boolean
+}
+
 export interface CoworkerPluginConfig {
   readonly enabled: boolean
   readonly developmentMode: boolean
@@ -73,6 +78,12 @@ export interface CoworkerPluginConfig {
   readonly exposeAgents: AgentExposureConfig
   readonly proactiveBridge: ProactiveBridgeConfig
   readonly notifications: NotificationConfig
+  /** Human display name shared by every room and chat surface. */
+  readonly userProfile: UserProfileConfig
+  /** `${coworkerId}::${channelId}` keys whose notifications are muted. */
+  readonly mutedChannels: readonly string[]
+  /** `${coworkerId}::${channelId}` -> user-defined remark. */
+  readonly channelAliases: Readonly<Record<string, string>>
 }
 
 export interface CoworkerSecretRecord {
@@ -109,6 +120,32 @@ function textList(value: unknown): readonly string[] | null {
   if (!Array.isArray(value)) return null
   const items = value.map((item) => String(item).trim()).filter(Boolean)
   return [...new Set(items)]
+}
+
+function userProfileOf(raw: Record<string, unknown>): UserProfileConfig {
+  const profile = record(raw['userProfile'] ?? raw['user_profile'])
+  return {
+    name: text(profile['name']),
+    prompted: bool(profile['prompted'], false),
+  }
+}
+
+function mutedChannelsOf(raw: Record<string, unknown>): readonly string[] {
+  const list = raw['mutedChannels'] ?? raw['muted_channels']
+  if (!Array.isArray(list)) return []
+  const keys = list.map((item) => String(item).trim()).filter(Boolean)
+  return [...new Set(keys)]
+}
+
+function channelAliasesOf(raw: Record<string, unknown>): Readonly<Record<string, string>> {
+  const source = record(raw['channelAliases'] ?? raw['channel_aliases'])
+  const aliases: Record<string, string> = {}
+  for (const [rawKey, rawValue] of Object.entries(source)) {
+    const key = rawKey.trim()
+    const alias = text(rawValue)
+    if (key && alias) aliases[key] = alias
+  }
+  return aliases
 }
 
 function sanitizeId(value: string, fallback: string): string {
@@ -389,6 +426,9 @@ export function normalizeConfig(
       toast: bool(notifications['toast'], true),
       browser: bool(notifications['browser'], false),
     },
+    userProfile: userProfileOf(raw),
+    mutedChannels: mutedChannelsOf(raw),
+    channelAliases: channelAliasesOf(raw),
   }
 }
 
@@ -428,6 +468,9 @@ export function configForRpc(config: CoworkerPluginConfig): Record<string, unkno
       ...(config.proactiveBridge.sessionId ? { sessionId: config.proactiveBridge.sessionId } : {}),
     },
     notifications: { ...config.notifications },
+    userProfile: { ...config.userProfile },
+    mutedChannels: [...config.mutedChannels],
+    channelAliases: { ...config.channelAliases },
   }
 }
 

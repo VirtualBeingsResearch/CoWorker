@@ -336,6 +336,90 @@ describe('proactive hub', () => {
   })
 })
 
+describe('proactive hub mute', () => {
+  function roomFrame(
+    content: string,
+    mentions: readonly string[] = [],
+    extra: Record<string, unknown> = {},
+    messageId = `m-${Math.random().toString(36).slice(2)}`,
+  ): Record<string, unknown> {
+    return {
+      type: 'room.message',
+      data: {
+        room: {
+          id: 'frontend',
+          name: 'Frontend',
+          description: '',
+          members: [
+            { id: 'user', kind: 'user', display_name: 'Alice' },
+            { id: 'main', kind: 'main', display_name: 'Main' },
+          ],
+          default_unmentioned_policy: 'member_modes',
+          max_auto_hops: 0,
+          updated_at: '2026-01-02T00:00:00.000Z',
+        },
+        message: {
+          message_id: messageId,
+          speaker_kind: 'main',
+          speaker_id: 'main',
+          speaker_name: 'Main',
+          content,
+          created_at: '2026-01-02T00:00:00.000Z',
+          attachments: [],
+          extra,
+        },
+        mentions,
+      },
+    }
+  }
+
+  it('suppresses muted room notifications while always delivering the message', async () => {
+    const events: HubEvent[] = []
+    const hub = new ProactiveHub({
+      mutedChannels: ['alpha::room:frontend'],
+      userName: 'Alice',
+      broadcast: (event) => events.push(event),
+    })
+    await hub.ingest('alpha', roomFrame('regular room chatter', [], {}, 'm1'))
+    expect(hub.roomMessages('alpha', 'frontend')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'coworker.room.message')).toBe(true)
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+
+    await hub.ingest('alpha', roomFrame('@Alice can you look?', ['user'], {}, 'm2'))
+    const mentionNotify = events.find(
+      (event) => event.type === 'coworker.notify' && event.data.mentioned === true,
+    )
+    expect(mentionNotify).toBeDefined()
+
+    events.length = 0
+    await hub.ingest('alpha', roomFrame('@所有人 please read', [], {}, 'm3'))
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
+
+    events.length = 0
+    await hub.ingest('alpha', roomFrame('@all standup now', [], {}, 'm4'))
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
+
+    events.length = 0
+    await hub.ingest('alpha', roomFrame('everyone please read', [], { mention_all: true }, 'm5'))
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
+  })
+
+  it('mutes chat notifications but re-enables them after applyConfig', async () => {
+    const events: HubEvent[] = []
+    const hub = new ProactiveHub({
+      mutedChannels: ['alpha::main'],
+      broadcast: (event) => events.push(event),
+    })
+    await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'quiet hello' })
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+    expect(hub.messages('alpha', 'main')).toHaveLength(1)
+
+    hub.applyConfig({ mutedChannels: [] })
+    await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'audible hello' })
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
+  })
+})
+
 describe('agent orchestrator', () => {
   it('publishes snapshots with capabilities and deduplicates them', async () => {
     const { ctx } = fakeContext({

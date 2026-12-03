@@ -108,6 +108,10 @@ interface RuntimeConnection {
   adminToken: string | null
   token: string | null
   unsubscribeLocal: (() => void) | null
+  /** Human-readable identity reported by the teammate's `/status` endpoint. */
+  identityName: string | null
+  /** Default model reported by the teammate, when it exposes one. */
+  modelName: string | null
 }
 
 function adminTokenOf(secrets: CoworkerSecrets, id: string): string | null {
@@ -158,12 +162,60 @@ export class ConnectionPool {
     return this.options.hub
   }
 
-  private displayName(id: string): string {
-    return this.config.coworkers.find((item) => item.id === id)?.displayName ?? id
-  }
-
   private conn(id: string): RuntimeConnection | undefined {
     return this.connections.get(id)
+  }
+
+  /** Human sender name shown in rooms and used as the optimistic chat author. */
+  userDisplayName(): string {
+    return this.config.userProfile.name.trim() || this.config.displayName.trim() || 'You'
+  }
+
+  /** Cached identity/model metadata for one teammate, or nulls when unknown. */
+  identityInfo(id: string): { identityName: string | null; modelName: string | null } {
+    const conn = this.conn(id)
+    return {
+      identityName: conn?.identityName ?? null,
+      modelName: conn?.modelName ?? null,
+    }
+  }
+
+  /**
+   * Best-effort refresh of the teammate's `/status` identity and default model.
+   * Failures keep the connection alive and simply leave the previous metadata.
+   */
+  async refreshIdentity(
+    id: string,
+  ): Promise<{ identityName: string | null; modelName: string | null }> {
+    const conn = this.conn(id)
+    const transport = conn?.transport
+    if (!conn || !transport) return this.identityInfo(id)
+    try {
+      const response = await transport.fetch('/status')
+      if (response.status < 200 || response.status > 299) return this.identityInfo(id)
+      let body: Record<string, unknown> = {}
+      try {
+        body = response.json<Record<string, unknown>>()
+      } catch {
+        return this.identityInfo(id)
+      }
+      if (!isRecord(body)) return this.identityInfo(id)
+      const identity = isRecord(body['identity']) ? body['identity'] : {}
+      const modelConfig = isRecord(body['model_config']) ? body['model_config'] : {}
+      const identityName =
+        (typeof identity['name'] === 'string' && identity['name'].trim()) ||
+        (typeof body['name'] === 'string' && body['name'].trim()) ||
+        ''
+      const modelName =
+        (typeof body['model'] === 'string' && body['model'].trim()) ||
+        (typeof modelConfig['default_model'] === 'string' && modelConfig['default_model'].trim()) ||
+        ''
+      conn.identityName = identityName || null
+      conn.modelName = modelName || null
+    } catch {
+      // `/status` is optional metadata; never fail or delay the connection for it.
+    }
+    return this.identityInfo(id)
   }
 
   list(): CoworkerConnectionStatus[] {
@@ -377,6 +429,8 @@ export class ConnectionPool {
       adminToken: adminTokenOf(this.options.secrets, config.id),
       token: this.options.secrets.tokens[config.id] ?? null,
       unsubscribeLocal: null,
+      identityName: null,
+      modelName: null,
     }
     this.connections.set(config.id, created)
     return created
@@ -607,6 +661,9 @@ export class ConnectionPool {
     conn.registrationId = registration.registrationId
     conn.status = 'connecting'
     this.hub.setStatus(conn.config.id, 'connecting', undefined, registration.participantId)
+    // Identity metadata only decorates channel labels; a teammate that does not
+    // expose `/status` must still connect normally.
+    await this.refreshIdentity(conn.config.id)
     const abort = new AbortController()
     conn.sse?.close()
     conn.sse = await transport.openSse(
@@ -918,6 +975,27 @@ export class ConnectionPool {
     return rooms.filter(isRecord)
   }
 
+  /**
+   * Every room written through the Host includes the human seat. Server-side
+   * rooms created before this change may not have one, so the Host patches them
+   * before speaking (see `sendRoomMessage`).
+   */
+  private membersWithUser(id: string, members: readonly unknown[]): Array<Record<string, unknown>> {
+    // Copying each member keeps caller-supplied `role` and attention metadata.
+    const list = members.filter(isRecord).map((member) => ({ ...member }))
+    if (list.some((member) => member['kind'] === 'user')) return list
+    const participantId = this.conn(id)?.participantId
+    const hasOwner = list.some((member) => member['role'] === 'owner')
+    const user: Record<string, unknown> = {
+      id: 'user',
+      kind: 'user',
+      role: hasOwner ? 'admin' : 'owner',
+      display_name: this.userDisplayName(),
+      ...(participantId ? { participant_id: participantId } : {}),
+    }
+    return [...list, user]
+  }
+
   async createRoom(
     id: string,
     input: {
@@ -929,13 +1007,14 @@ export class ConnectionPool {
     },
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
+    const members = input.members ? this.membersWithUser(id, input.members) : undefined
     const response = await this.transportOf(id).fetch('/api/rooms', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         name: input.name,
         ...(input.description ? { description: input.description } : {}),
-        ...(input.members ? { members: input.members } : {}),
+        ...(members ? { members } : {}),
         ...(input.defaultUnmentionedPolicy
           ? { default_unmentioned_policy: input.defaultUnmentionedPolicy }
           : {}),
@@ -956,10 +1035,14 @@ export class ConnectionPool {
     input: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
+    const patch: Record<string, unknown> = { ...input }
+    if (Array.isArray(input['members'])) {
+      patch['members'] = this.membersWithUser(id, input['members'])
+    }
     const response = await this.transportOf(id).fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
+      body: JSON.stringify(patch),
     })
     if (response.status < 200 || response.status > 299) {
       throw new TransportHttpError(response.status, response.text(), 'update room failed')
@@ -1003,6 +1086,28 @@ export class ConnectionPool {
     return Array.isArray(body['messages']) ? body['messages'].filter(isRecord) : []
   }
 
+  /** Cached or freshly-listed room snapshot, including an empty legacy room. */
+  private async roomSnapshotFor(
+    id: string,
+    roomId: string,
+  ): Promise<{ found: boolean; members: readonly Record<string, unknown>[] }> {
+    const cached = this.hub.rooms(id).find((room) => room.id === roomId)
+    if (cached) return { found: true, members: cached.members }
+    try {
+      const rooms = await this.listRooms(id)
+      const room = rooms.find((item) => String(item['id'] ?? '') === roomId)
+      if (!room) return { found: false, members: [] }
+      return {
+        found: true,
+        members: Array.isArray(room['members'])
+          ? (room['members'] as Record<string, unknown>[])
+          : [],
+      }
+    } catch {
+      return { found: false, members: [] }
+    }
+  }
+
   async sendRoomMessage(
     id: string,
     roomId: string,
@@ -1014,14 +1119,55 @@ export class ConnectionPool {
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
     const participantId = this.participantOf(id)
+    const snapshot = await this.roomSnapshotFor(id, roomId)
+    const members = snapshot.members
+    const participantMember = members.find(
+      (member) =>
+        String(member['participant_id'] ?? '') === participantId ||
+        String(member['id'] ?? '') === participantId,
+    )
+    const userMember = members.find((member) => member['kind'] === 'user')
+    let senderId = String(participantMember?.['id'] ?? userMember?.['id'] ?? '').trim()
+    if (!senderId) {
+      // Legacy room on an older remote server: append the human member before
+      // speaking so later messages and member lists agree on who the user is.
+      senderId = 'user'
+      if (snapshot.found) {
+        const nextMembers = [
+          ...members.map((member) => ({ ...member })),
+          {
+            id: 'user',
+            kind: 'user',
+            role: 'owner',
+            display_name: this.userDisplayName(),
+            participant_id: participantId,
+          },
+        ]
+        const patched = await this.transportOf(id)
+          .fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ members: nextMembers }),
+          })
+          .catch(() => null)
+        if (patched && patched.status >= 200 && patched.status <= 299) {
+          try {
+            this.hub.ingestRooms(id, [patched.json<Record<string, unknown>>()])
+          } catch {
+            // The PATCH already succeeded; a bad echo must not block sending.
+          }
+        }
+      }
+    }
     const response = await this.transportOf(id).fetch(
       `/api/rooms/${encodeURIComponent(roomId)}/messages`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          sender_id: participantId,
-          sender_name: this.displayName(id),
+          sender_id: senderId,
+          // The human's profile name, never the teammate's displayName.
+          sender_name: this.userDisplayName(),
           content: input.text,
           ...(input.mentions && input.mentions.length > 0 ? { mentions: input.mentions } : {}),
           ...(input.attachments && input.attachments.length > 0

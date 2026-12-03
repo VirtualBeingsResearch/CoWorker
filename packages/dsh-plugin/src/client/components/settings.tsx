@@ -1167,6 +1167,9 @@ export function CoworkerSettings(props: {
   const [conversationError, setConversationError] = React.useState<string | null>(null)
   const [toastEnabled, setToastEnabled] = React.useState(true)
   const [browserEnabled, setBrowserEnabled] = React.useState(false)
+  const [userName, setUserName] = React.useState('')
+  const [userNameSaved, setUserNameSaved] = React.useState(false)
+  const [userNameSaving, setUserNameSaving] = React.useState(false)
   const [status, setStatus] = React.useState<string | null>(null)
   const [dirty, setDirty] = React.useState(false)
   const [busy, setBusy] = React.useState<Record<string, BusyAction>>({})
@@ -1198,6 +1201,9 @@ export function CoworkerSettings(props: {
     setConversationError(null)
     setToastEnabled(bool(notifications['toast'], true))
     setBrowserEnabled(bool(notifications['browser'], false))
+    setUserName(snap.userProfile.name)
+    setUserNameSaved(false)
+    setUserNameSaving(false)
     setDirty(false)
     setStatus(null)
     setPageError(null)
@@ -1249,6 +1255,21 @@ export function CoworkerSettings(props: {
     if (!initialized || bridgeMode === 'none') return
     void loadConversations()
   }, [bridgeMode, initialized, loadConversations])
+
+  const saveUserName = async (): Promise<void> => {
+    if (userNameSaving) return
+    setUserNameSaving(true)
+    setPageError(null)
+    try {
+      await actions.setUserProfileName(userName, true)
+      setUserNameSaved(true)
+      setTimeout(() => setUserNameSaved(false), 2_000)
+    } catch (error) {
+      setPageError(t('settings.actionFailed', { message: errorMessage(error) }))
+    } finally {
+      setUserNameSaving(false)
+    }
+  }
 
   const markDirty = (): void => {
     setDirty(true)
@@ -1599,6 +1620,74 @@ export function CoworkerSettings(props: {
         },
         t('settings.description'),
       ),
+    ),
+    React.createElement(
+      'section',
+      {
+        className: 'cw-card',
+        style: {
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 10,
+          flexWrap: 'wrap',
+        },
+      },
+      React.createElement(
+        'div',
+        { style: { flex: '1 1 220px', minWidth: 0 } },
+        React.createElement(
+          'div',
+          { style: { fontSize: 14, fontWeight: 500, lineHeight: '20px' } },
+          t('settings.userProfile'),
+        ),
+        React.createElement(
+          'div',
+          {
+            style: {
+              fontSize: 12,
+              lineHeight: '18px',
+              color: colors.labelSecondary,
+              marginTop: 2,
+            },
+          },
+          t('settings.userNameHint'),
+        ),
+      ),
+      React.createElement(
+        'div',
+        { style: { flex: '0 1 260px', minWidth: 180 } },
+        React.createElement(
+          Field,
+          { label: t('settings.userName') },
+          React.createElement(TextInput, {
+            value: userName,
+            placeholder: t('settings.userNamePlaceholder'),
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+              setUserName(event.target.value)
+              setUserNameSaved(false)
+            },
+            onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void saveUserName()
+              }
+            },
+          }),
+        ),
+      ),
+      React.createElement(
+        Button,
+        {
+          small: true,
+          primary: true,
+          disabled: userNameSaving,
+          onClick: () => void saveUserName(),
+        },
+        userNameSaving ? t('settings.saving') : t('settings.save'),
+      ),
+      userNameSaved
+        ? React.createElement(Badge, { tone: 'success' }, t('settings.userNameSaved'))
+        : null,
     ),
     React.createElement(ErrorBanner, {
       message: pageError ?? state.error,

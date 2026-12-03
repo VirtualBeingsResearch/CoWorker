@@ -99,6 +99,8 @@ export class CoworkerHost {
       displayName: (id) =>
         this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
       toast: this.configValue.notifications.toast,
+      mutedChannels: this.configValue.mutedChannels,
+      userName: this.configValue.userProfile.name,
       onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
       onMessage: (message) => this.orchestrator.handleIncomingMessage(message),
     })
@@ -148,6 +150,8 @@ export class CoworkerHost {
       displayName: (id) =>
         this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
       toast: next.notifications.toast,
+      mutedChannels: next.mutedChannels,
+      userName: next.userProfile.name,
     })
     try {
       await this.pool.applyConfig(next, this.secrets)

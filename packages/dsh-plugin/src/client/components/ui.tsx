@@ -80,6 +80,54 @@ export async function copyText(value: string): Promise<boolean> {
   return false
 }
 
+/** Crisp 14px bell aligned with DSH's 1.5px currentColor icon set. */
+export function BellIcon(props: { size?: number; className?: string }): React.ReactElement {
+  const size = props.size ?? 14
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={props.className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4.25 6.75a3.75 3.75 0 0 1 7.5 0c0 2.6 1 3.75 1 3.75h-9.5s1-1.15 1-3.75Z" />
+      <path d="M6.5 13a1.6 1.6 0 0 0 3 0" />
+    </svg>
+  )
+}
+
+/** The same bell with a diagonal slash, used for muted channels. */
+export function BellOffIcon(props: { size?: number; className?: string }): React.ReactElement {
+  const size = props.size ?? 14
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={props.className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M6.35 3.35A3.75 3.75 0 0 1 11.75 6.75c0 2.6 1 3.75 1 3.75h-4.05" />
+      <path d="M4.25 6.75c0 2.6-1 3.75-1 3.75h5.1" />
+      <path d="M6.5 13a1.6 1.6 0 0 0 3 0" />
+      <path d="M2.25 2.25l11.5 11.5" />
+    </svg>
+  )
+}
+
 export type ButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className'> & {
   primary?: boolean
   danger?: boolean
@@ -312,6 +360,30 @@ export function SwitchRow(props: {
         title={props.title}
       />
     </div>
+  )
+}
+
+/** Labeled switch with an optional description, used by room settings. */
+export function SwitchControl(props: {
+  label: string
+  description?: string
+  checked: boolean
+  onChange: (next: boolean) => void
+  disabled?: boolean
+  title?: string
+  className?: string
+}): React.ReactElement {
+  return (
+    <SwitchRow
+      label={props.label}
+      {...(props.description ? { description: props.description } : {})}
+      checked={props.checked}
+      onChange={props.onChange}
+      {...(props.disabled !== undefined ? { disabled: props.disabled } : {})}
+      {...(props.title ? { title: props.title } : {})}
+      {...(props.className ? { className: props.className } : {})}
+      compact
+    />
   )
 }
 
@@ -754,7 +826,10 @@ export const sharedCss = `
 }
 
 .cw-nav-row.cw-nav-row {
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
+  gap: 8px;
   width: 100%;
   height: auto;
   min-height: 36px;
@@ -766,6 +841,15 @@ export const sharedCss = `
   font-size: 14px;
   line-height: 22px;
   text-align: left;
+}
+.cw-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: var(--dsw-alias-label-secondary);
 }
 .cw-nav-row.cw-nav-row:hover:not(:disabled) {
   background: var(--dsw-specific-sidebar-nav-item-hover, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)));
@@ -821,6 +905,42 @@ export const sharedCss = `
   line-height: 24px;
 }
 .cw-composer textarea::placeholder { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, #8f959e)); }
+
+.cw-right-drawer {
+  width: 320px;
+  flex: 0 0 320px;
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.cw-right-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  flex: 0 0 auto;
+}
+.cw-right-drawer-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-right-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
 
 .cw-tag-gap.cw-tag-gap { gap: 4px; }
 .cw-attachment-remove.cw-attachment-remove {
