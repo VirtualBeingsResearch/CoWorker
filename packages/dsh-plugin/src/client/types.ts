@@ -30,6 +30,9 @@ export interface ClientSlots {
 
 export interface ClientLayout {
   selectPanel(panelId: string | null): void
+  readonly panelInfo?: {
+    getSnapshot(): { activePanelId: string | null }
+  }
 }
 
 export interface ClientContext {
@@ -133,7 +136,23 @@ export interface CoworkerDetail {
   attention: Record<string, unknown> | null
 }
 
-export type ActiveView = 'chat' | 'attention'
+export interface DshConversationSummary {
+  conversation_id: string
+  title: string
+  mode: string
+  updated_at: string
+  project_id?: string
+  path?: string
+  live?: boolean
+}
+
+export interface CoworkerCredentials {
+  url: string | null
+  adminToken: string | null
+  communicationToken: string | null
+}
+
+export type ActiveView = 'chat' | 'settings'
 
 export interface CoworkerUiState {
   ready: boolean

@@ -3,10 +3,12 @@ import path from 'node:path'
 import type {
   ApprovalOutcome,
   ApprovalRequest,
+  DshAgent,
   DshAgentPresets,
   DshAgents,
   DshAgentPresetRow,
   DshContext,
+  DshMessage,
   DshSessionQuery,
   DshSessionRecord,
   DshSession,
@@ -81,6 +83,17 @@ function record(value: unknown): Record<string, unknown> {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+/** Read a title from either a direct read or one batched observation result. */
+function titleFromObservation(value: unknown): string {
+  if (typeof value === 'string') return value
+  const item = record(value)
+  if (item['status'] === 'fulfilled') {
+    const title = record(record(item['value'])['title'])
+    return text(title['title'])
+  }
+  return text(item['title'])
 }
 
 function textBlocks(textValue: string, quote?: string): Array<{ type: 'text'; text: string }> {
@@ -356,33 +369,132 @@ export class CoworkerAgentOrchestrator {
     await this.bridgeToSession(message)
   }
 
+  /**
+   * Deliver one proactive message to the DSH session chosen by the message
+   * itself (explicit target / new session) or by `proactiveBridge.targetMode`.
+   */
   private async bridgeToSession(message: ProactiveMessage): Promise<void> {
     const bridge = this.options.config.proactiveBridge
     if (bridge.mode === 'none') return
     const agents = serviceOf<DshAgents>(this.options.ctx, 'agents')
     if (!agents) return
-    const sessionId = bridge.sessionId
-    if (!sessionId) return
-    const agent = agents.get(sessionId)
-    if (!agent) {
-      this.options.logger?.warn(`proactive bridge target session ${sessionId} is not live`)
-      return
-    }
     const displayName =
       this.options.config.coworkers.find((item) => item.id === message.coworkerId)?.displayName ??
       message.coworkerId
     const userMessage = userMessageFromCoworker(message, displayName)
+    const deliveryMode = bridge.mode === 'notice' ? 'notice' : 'followup'
+    const extra = record(message.extra)
+    const explicitSessionId =
+      text(extra['target_session_id']) ||
+      text(extra['session_id']) ||
+      text(extra['conversation_id'])
+    const wantsNew =
+      extra['new_session'] === true || text(extra['session_action']).toLowerCase() === 'new'
     try {
-      if (bridge.mode === 'followup') {
-        agent.followup(userMessage as never)
-      } else if (agent.session) {
-        agent.session.append('user/message', userMessage as never, { surfaceOp: 'append' })
+      if (wantsNew) {
+        if (!this.options.config.exposeAgents.allowLocalAgents) {
+          this.options.logger?.warn(
+            'proactive bridge cannot create a session: local agents are disabled',
+          )
+          return
+        }
+        const created = await this.createAgent(message.coworkerId, {})
+        await this.deliver(created.agent, userMessage, deliveryMode)
+        return
+      }
+      if (explicitSessionId) {
+        const target = await this.resumeAgent(explicitSessionId)
+        await this.deliver(target.agent, userMessage, deliveryMode)
+        return
+      }
+
+      const targetMode = bridge.targetMode
+      if (targetMode === 'fixed') {
+        if (!bridge.sessionId) {
+          this.options.logger?.warn(
+            'proactive bridge targetMode is fixed but no sessionId is configured',
+          )
+          return
+        }
+        const target = await this.resumeAgent(bridge.sessionId)
+        await this.deliver(target.agent, userMessage, deliveryMode)
+        return
+      }
+      if (targetMode === 'new') {
+        if (!this.options.config.exposeAgents.allowLocalAgents) {
+          this.options.logger?.warn(
+            'proactive bridge cannot create a session: local agents are disabled',
+          )
+          return
+        }
+        const created = await this.createAgent(message.coworkerId, {})
+        await this.deliver(created.agent, userMessage, deliveryMode)
+        return
+      }
+
+      // `coworker` and `latest` both continue the most recently active live
+      // session, then the newest recorded conversation, and only create a new
+      // session when the Host exposes local agents.
+      const live = this.mostRecentLiveAgent(agents)
+      if (live) {
+        await this.deliver(live, userMessage, deliveryMode)
+        return
+      }
+      const [conversation] = await this.listConversations(1)
+      if (conversation) {
+        const target = await this.resumeAgent(conversation.conversation_id)
+        await this.deliver(target.agent, userMessage, deliveryMode)
+        return
+      }
+      if (this.options.config.exposeAgents.allowLocalAgents) {
+        const created = await this.createAgent(message.coworkerId, {})
+        await this.deliver(created.agent, userMessage, deliveryMode)
       }
     } catch (error) {
       this.options.logger?.warn(
         `proactive bridge failed: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
+  }
+
+  private mostRecentLiveAgent(agents: DshAgents): DshAgent | undefined {
+    return [...agents.list()].sort((left, right) => {
+      const leftAt = left.session?.header.createdAt ?? 0
+      const rightAt = right.session?.header.createdAt ?? 0
+      return rightAt - leftAt
+    })[0]
+  }
+
+  private async resumeAgent(sessionId: string): Promise<{ agent: DshAgent; liveReused: boolean }> {
+    const agents = serviceOf<DshAgents>(this.options.ctx, 'agents')
+    if (!agents) throw new Error('DSH agents service is unavailable')
+    const live = agents.get(sessionId)
+    if (live) return { agent: live, liveReused: true }
+    const handle = await agents.resume({ resumeSessionId: sessionId })
+    return { agent: handle.agent, liveReused: false }
+  }
+
+  private async deliver(
+    agent: DshAgent,
+    prompt: string | DshMessage,
+    mode: 'followup' | 'notice',
+  ): Promise<void> {
+    const message = typeof prompt === 'string' ? userPrompt(prompt) : prompt
+    const hasText = message.content.some((block) => {
+      const candidate = block as { type?: string; text?: unknown }
+      return (
+        candidate.type === 'text' &&
+        typeof candidate.text === 'string' &&
+        candidate.text.trim().length > 0
+      )
+    })
+    if (!hasText) return
+    if (mode === 'notice') {
+      if (!agent.session) throw new Error(`session ${agent.id} has no writable session surface`)
+      agent.session.append('user/message', message as never, { surfaceOp: 'append' })
+      return
+    }
+    agent.followup(message as never)
   }
 
   /** Resolve a pending teammate approval or question and acknowledge the command. */
@@ -413,20 +525,37 @@ export class CoworkerAgentOrchestrator {
         })
         return
       }
-      if (operation === 'start_local_agent' || operation === 'assign_local_agent') {
+      const prompt = text(extra['prompt']) || text(payload['message'])
+      const mode: 'followup' | 'notice' = text(extra['mode']) === 'notice' ? 'notice' : 'followup'
+      const requestedSessionId =
+        text(extra['session_id']) ||
+        text(extra['conversation_id']) ||
+        text(payload['conversation_id'])
+      if (
+        operation === 'start_local_agent' ||
+        operation === 'new_local_agent' ||
+        (operation === 'assign_local_agent' &&
+          (extra['new_session'] === true || !requestedSessionId))
+      ) {
         const result = await this.createLocalAgent(coworkerId, {
           preset: text(extra['preset']) || undefined,
           cwd: text(extra['cwd']) || undefined,
           model: text(extra['model']) || undefined,
-          prompt: text(extra['prompt']) || text(payload['message']),
+          prompt,
+          mode,
         })
         await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
         return
       }
-      if (operation === 'resume_local_agent') {
+      if (
+        operation === 'resume_local_agent' ||
+        operation === 'continue_local_agent' ||
+        operation === 'assign_local_agent'
+      ) {
         const result = await this.resumeLocalAgent({
-          sessionId: text(extra['session_id']),
-          prompt: text(extra['prompt']) || text(payload['message']),
+          sessionId: requestedSessionId,
+          prompt,
+          mode,
         })
         await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
         return
@@ -705,14 +834,46 @@ export class CoworkerAgentOrchestrator {
     const sorted = [...records].sort(
       (left, right) => (right.header.createdAt ?? 0) - (left.header.createdAt ?? 0),
     )
-    return sorted.slice(0, Math.max(1, limit)).map((recordItem) => {
+    const selected = sorted.slice(0, Math.max(1, limit))
+    const foldedTitles = new Map<string, string>()
+    if (sessionQuery?.readTitleSnapshots) {
+      try {
+        const results = await sessionQuery.readTitleSnapshots(
+          selected.map((recordItem) => recordItem.header.id),
+        )
+        results.forEach((result, index) => {
+          const title = titleFromObservation(result)
+          const id = text(record(result)['sessionId']) || selected[index]?.header.id
+          if (title && id) foldedTitles.set(id, title)
+        })
+      } catch {
+        // Titles are decorative; a failed fold still leaves usable records.
+      }
+    } else if (sessionQuery?.readTitle) {
+      await Promise.all(
+        selected.map(async (recordItem) => {
+          try {
+            const title = titleFromObservation(await sessionQuery.readTitle!(recordItem.header.id))
+            if (title) foldedTitles.set(recordItem.header.id, title)
+          } catch {
+            // Ignore one unreadable title.
+          }
+        }),
+      )
+    }
+    return selected.map((recordItem) => {
       const header = recordItem.header
       const cwd = header.cwd ?? ''
       const projectId = cwd ? path.basename(cwd.replace(/[\\/]+$/, '')) || cwd : 'conversations'
       const createdAt = header.createdAt ?? this.now().getTime()
+      const title =
+        text(recordItem.title) ||
+        text(record(header)['title']) ||
+        foldedTitles.get(header.id) ||
+        `${projectId} · ${header.id.slice(0, 8)}`
       return {
         conversation_id: header.id,
-        title: `${projectId} · ${header.id.slice(0, 8)}`,
+        title,
         mode: header.agentPreset ?? 'default',
         updated_at: new Date(createdAt).toISOString(),
         project_id: projectId,
@@ -722,15 +883,14 @@ export class CoworkerAgentOrchestrator {
     })
   }
 
-  private async createLocalAgent(
+  private async createAgent(
     coworkerId: string,
     input: {
       preset?: string
       cwd?: string
       model?: string
-      prompt: string
     },
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{ sessionId: string; agent: DshAgent; preset: string | null }> {
     if (!this.options.config.exposeAgents.allowLocalAgents) {
       throw new Error('local agents are not exposed to teammates')
     }
@@ -762,27 +922,50 @@ export class CoworkerAgentOrchestrator {
           }
         : {}),
     })
-    if (input.prompt.trim()) handle.agent.followup(userPrompt(input.prompt))
+    return { sessionId, agent: handle.agent, preset: resolved?.id ?? null }
+  }
+
+  private async createLocalAgent(
+    coworkerId: string,
+    input: {
+      preset?: string
+      cwd?: string
+      model?: string
+      prompt: string
+      mode?: 'followup' | 'notice'
+    },
+  ): Promise<Record<string, unknown>> {
+    const created = await this.createAgent(coworkerId, input)
+    if (input.prompt.trim()) {
+      await this.deliver(created.agent, input.prompt, input.mode ?? 'followup')
+    }
     return {
-      session_id: sessionId,
-      agent_id: handle.agent.id,
-      preset: resolved?.id ?? null,
+      session_id: created.sessionId,
+      agent_id: created.agent.id,
+      preset: created.preset,
+      created: true,
     }
   }
 
   private async resumeLocalAgent(input: {
     sessionId: string
     prompt: string
+    mode?: 'followup' | 'notice'
   }): Promise<Record<string, unknown>> {
     if (!this.options.config.exposeAgents.allowLocalAgents) {
       throw new Error('local agents are not exposed to teammates')
     }
     if (!input.sessionId) throw new Error('session_id is required')
-    const agents = serviceOf<DshAgents>(this.options.ctx, 'agents')
-    if (!agents) throw new Error('DSH agents service is unavailable')
-    const handle = await agents.resume({ resumeSessionId: input.sessionId })
-    if (input.prompt.trim()) handle.agent.followup(userPrompt(input.prompt))
-    return { session_id: handle.agent.id, agent_id: handle.agent.id, resumed: true }
+    const { agent, liveReused } = await this.resumeAgent(input.sessionId)
+    if (input.prompt.trim()) {
+      await this.deliver(agent, input.prompt, input.mode ?? 'followup')
+    }
+    return {
+      session_id: input.sessionId,
+      agent_id: agent.id,
+      resumed: true,
+      live_reused: liveReused,
+    }
   }
 
   private agentOptions(model: string): { provider?: string; model?: string } {
@@ -842,6 +1025,7 @@ export class CoworkerAgentOrchestrator {
           title: conversation.title,
           mode: conversation.mode,
           updated_at: conversation.updated_at,
+          live: conversation.live,
         })
       }
       project['matched_conversation_count'] = Number(project['matched_conversation_count']) + 1
@@ -868,6 +1052,7 @@ export class CoworkerAgentOrchestrator {
           approvals_reviewer: coworker.approvalsReviewer,
         })),
         local_agents: this.options.config.exposeAgents.allowLocalAgents,
+        session_routing: ['list', 'continue', 'new'],
         rooms: true,
         attention: true,
         proactive_chat: true,

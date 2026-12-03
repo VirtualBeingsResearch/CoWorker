@@ -243,6 +243,116 @@ describe('hot config apply', () => {
     expect(harness.transports[0]?.closes).toBeGreaterThan(0)
   })
 
+  it('returns local admin and communication tokens on demand without exposing them in baseline', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-credentials-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'local-credentials',
+          displayName: 'Local Credentials',
+          mode: 'local',
+          enabled: true,
+          autoStart: true,
+          dataDir: path.join(root, 'local-credentials'),
+        },
+      ],
+    })
+    const started = await call(handler, 'local.start', { coworkerId: 'local-credentials' })
+    expect(started.ok).toBe(true)
+    if (!started.ok) throw new Error(started.error.message)
+
+    const admin = await call(handler, 'local.admin', { coworkerId: 'local-credentials' })
+    expect(admin.ok).toBe(true)
+    if (!admin.ok) throw new Error(admin.error.message)
+    expect(admin.value).toMatchObject({
+      url: 'http://127.0.0.1:45001',
+      communicationToken: 'local-token-1',
+    })
+
+    const credentials = await call(handler, 'coworkers.credentials', {
+      coworkerId: 'local-credentials',
+    })
+    expect(credentials.ok).toBe(true)
+    if (!credentials.ok) throw new Error(credentials.error.message)
+    expect(credentials.value).toMatchObject({
+      url: 'http://127.0.0.1:45001',
+      communicationToken: 'local-token-1',
+    })
+    expect(typeof (credentials.value as Record<string, unknown>)['adminToken']).toBe('string')
+
+    const baseline = await call(handler, 'baseline')
+    expect(baseline.ok).toBe(true)
+    if (!baseline.ok) throw new Error(baseline.error.message)
+    expect(JSON.stringify(baseline.value)).not.toContain('local-token-1')
+
+    const missing = await call(handler, 'coworkers.credentials', { coworkerId: 'unknown' })
+    expect(missing.ok).toBe(false)
+    if (missing.ok) throw new Error('expected failure')
+    expect(missing.error.code).toBe('coworker/not_found')
+  })
+
+  it('returns a remote teammate communication token through coworkers.credentials', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-remote-credentials-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    const saved = await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'remote-credentials',
+          displayName: 'Remote Credentials',
+          mode: 'direct',
+          baseUrl: 'http://192.168.1.20:8000',
+          enabled: true,
+          token: 'remote-communication-token',
+          adminToken: 'remote-admin-token',
+        },
+      ],
+    })
+    expect(saved.ok).toBe(true)
+    const credentials = await call(handler, 'coworkers.credentials', {
+      coworkerId: 'remote-credentials',
+    })
+    expect(credentials.ok).toBe(true)
+    if (!credentials.ok) throw new Error(credentials.error.message)
+    expect(credentials.value).toMatchObject({
+      url: 'http://192.168.1.20:8000',
+      communicationToken: 'remote-communication-token',
+      adminToken: 'remote-admin-token',
+    })
+  })
+
   it('honours an explicit local.start even when autoStart is off', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-manual-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))

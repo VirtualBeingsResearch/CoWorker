@@ -9,6 +9,7 @@ export type CoworkerMode = 'direct' | 'relay' | 'local'
 export type PermissionsMode = 'user' | 'deny' | 'delegate'
 export type ApprovalsReviewer = 'user' | 'coworker' | 'none'
 export type ProactiveBridgeMode = 'none' | 'followup' | 'notice'
+export type ProactiveBridgeTargetMode = 'coworker' | 'latest' | 'new' | 'fixed'
 
 export interface CoworkerConfig {
   readonly id: string
@@ -25,6 +26,8 @@ export interface CoworkerConfig {
   readonly agentPreset: string
   readonly developmentMode: boolean
   readonly dataDir?: string
+  /** Preferred loopback port for a local child; omitted means stable auto. */
+  readonly localPort?: number
 }
 
 export interface AgentExposureConfig {
@@ -38,6 +41,13 @@ export interface AgentExposureConfig {
 
 export interface ProactiveBridgeConfig {
   readonly mode: ProactiveBridgeMode
+  /**
+   * How a proactive message chooses its DSH target session. `coworker` lets the
+   * teammate pick between continuing an existing session and starting a new
+   * one (through the message's `extra`), while `latest` / `new` / `fixed`
+   * apply a Host-side policy.
+   */
+  readonly targetMode: ProactiveBridgeTargetMode
   readonly sessionId?: string
 }
 
@@ -209,6 +219,27 @@ function developmentModeOf(raw: Record<string, unknown>, fallback: boolean): boo
   return bool(raw['developmentMode'] ?? raw['development_mode'], fallback)
 }
 
+/** Optional fixed loopback port (`1024..65535`); anything else means auto. */
+function localPortOf(raw: Record<string, unknown>): number | undefined {
+  const value = raw['localPort'] ?? raw['local_port']
+  if (value === undefined || value === null || value === '') return undefined
+  const port = Number(value)
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : undefined
+}
+
+function proactiveTargetModeOf(
+  raw: Record<string, unknown>,
+  sessionId: string,
+): ProactiveBridgeTargetMode {
+  const value = text(raw['targetMode'] ?? raw['target_mode'])
+  if (value === 'coworker' || value === 'latest' || value === 'new' || value === 'fixed') {
+    return value
+  }
+  // Backwards compatibility: a saved fixed session predates targetMode, so
+  // keep writing there until the user explicitly picks another routing mode.
+  return sessionId ? 'fixed' : 'coworker'
+}
+
 function modeOf(raw: Record<string, unknown>): CoworkerMode {
   const baseUrl = text(raw['baseUrl'] ?? raw['base_url'])
   const explicitMode = text(raw['mode'])
@@ -269,6 +300,7 @@ function normalizeCoworker(
   const rawPreset = text(raw['agentPreset'] ?? raw['agent_preset'], 'standard')
   const agentPreset = PRESET_ID_PATTERN.test(rawPreset) ? rawPreset : 'standard'
   const exposed = textList(raw['exposedActors'] ?? raw['exposed_actors']) ?? ['main', 'sprites']
+  const localPort = localPortOf(raw)
   return {
     id,
     displayName: text(raw['displayName'] ?? raw['display_name'], id),
@@ -285,6 +317,7 @@ function normalizeCoworker(
     ...(text(raw['dataDir'] ?? raw['data_dir'])
       ? { dataDir: text(raw['dataDir'] ?? raw['data_dir']) }
       : {}),
+    ...(localPort !== undefined ? { localPort } : {}),
   }
 }
 
@@ -313,6 +346,8 @@ export function normalizeConfig(
   const bridgeModeRaw = text(bridge['mode'], 'none')
   const bridgeMode: ProactiveBridgeMode =
     bridgeModeRaw === 'followup' || bridgeModeRaw === 'notice' ? bridgeModeRaw : 'none'
+  const bridgeSessionId = text(bridge['sessionId'] ?? bridge['session_id'])
+  const targetMode = proactiveTargetModeOf(bridge, bridgeSessionId)
   return {
     enabled: bool(raw['enabled'], true),
     developmentMode,
@@ -328,9 +363,8 @@ export function normalizeConfig(
     },
     proactiveBridge: {
       mode: bridgeMode,
-      ...(text(bridge['sessionId'] ?? bridge['session_id'])
-        ? { sessionId: text(bridge['sessionId'] ?? bridge['session_id']) }
-        : {}),
+      targetMode,
+      ...(bridgeSessionId ? { sessionId: bridgeSessionId } : {}),
     },
     notifications: {
       toast: bool(notifications['toast'], true),
@@ -365,9 +399,14 @@ export function configForRpc(config: CoworkerPluginConfig): Record<string, unkno
       agentPreset: item.agentPreset,
       developmentMode: item.developmentMode,
       ...(item.dataDir ? { dataDir: item.dataDir } : {}),
+      ...(item.localPort !== undefined ? { localPort: item.localPort } : {}),
     })),
     exposeAgents: { ...config.exposeAgents },
-    proactiveBridge: { ...config.proactiveBridge },
+    proactiveBridge: {
+      mode: config.proactiveBridge.mode,
+      targetMode: config.proactiveBridge.targetMode,
+      ...(config.proactiveBridge.sessionId ? { sessionId: config.proactiveBridge.sessionId } : {}),
+    },
     notifications: { ...config.notifications },
   }
 }

@@ -41,6 +41,11 @@ export interface LaunchLocalCoworkerOptions {
   upstreamLlm?: LocalUpstreamLlm
   /** Runtime profile; defaults to `local-dsh`. */
   profile?: string
+  /**
+   * Preferred loopback API port. Omitted or invalid values let the OS choose
+   * an ephemeral port; callers that need a stable port pass the probed value.
+   */
+  port?: number
   /** How long to wait for `coworker:ready`; defaults to 20000ms. */
   startupTimeoutMs?: number
   /**
@@ -106,6 +111,10 @@ export function buildLocalCoworkerLaunchPlan(
     options.communicationToken?.trim() || randomBytes(32).toString('base64url')
   const workspaceRoot = options.workspaceRoot?.trim() || ''
   const entryPoint = options.entryPoint?.trim() || defaultEntryPoint()
+  const port =
+    Number.isInteger(options.port) && options.port! > 0 && options.port! <= 65535
+      ? options.port!
+      : 0
 
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env[STARTUP_REASON_ENV]
@@ -113,8 +122,8 @@ export function buildLocalCoworkerLaunchPlan(
   env['COWORKER_PROFILE'] = profile
   env['COWORKER_DATA_DIR'] = path.resolve(dataDir)
   env['API__HOST'] = '127.0.0.1'
-  // The port is chosen by the OS; the host learns it from `coworker:ready`.
-  env['API__PORT'] = '0'
+  // Port 0 lets the OS choose; a stable port is probed by the Host first.
+  env['API__PORT'] = String(port)
   env['API__COMMUNICATION_TOKEN'] = communicationToken
   // A local host answers the IPC-ready/restart protocol instead of the
   // independent supervisor process the CLI starts by default.
@@ -137,7 +146,7 @@ export function buildLocalCoworkerLaunchPlan(
 
   return {
     entryPoint,
-    args: ['--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-supervisor'],
+    args: ['--profile', profile, '--host', '127.0.0.1', '--port', String(port), '--no-supervisor'],
     env,
     communicationToken,
     cwd: workspaceRoot || null,
@@ -147,9 +156,9 @@ export function buildLocalCoworkerLaunchPlan(
 /**
  * Launch a CoWorker server as a plain Node.js child process, without Electron.
  *
- * The child stays isolated in `dataDir`, binds an ephemeral loopback port, and
- * reports readiness over the standard IPC channel. This is the CoWorker side
- * of the DSH plugin/Workbench managed-process contract.
+ * The child stays isolated in `dataDir`, binds the requested loopback port (or
+ * an ephemeral one), and reports readiness over the standard IPC channel. This
+ * is the CoWorker side of the DSH plugin/Workbench managed-process contract.
  */
 export async function launchLocalCoworker(
   options: LaunchLocalCoworkerOptions,

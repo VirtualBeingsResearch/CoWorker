@@ -1,17 +1,9 @@
 import * as React from 'react'
 import type { CoworkerStore } from '../store.js'
-import type {
-  ChannelView,
-  CoworkerDetail,
-  CoworkerUiState,
-  CoworkerView,
-  RoomView,
-  UiAttachment,
-  UiMessage,
-} from '../types.js'
+import type { ChannelView, CoworkerUiState, RoomView, UiAttachment, UiMessage } from '../types.js'
 import { roleLabel } from '../i18n.js'
-import { AttentionPanel } from './attention.js'
 import { Markdown } from './markdown.js'
+import { CoworkerSettings } from './settings.js'
 import {
   Badge,
   Button,
@@ -22,6 +14,7 @@ import {
   StatusDot,
   colors,
   inputStyle,
+  radii,
 } from './ui.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -38,10 +31,10 @@ function channelKey(coworkerId: string, channelId: string): string {
 
 function actorColor(actor: string): string {
   if (actor === 'user') return colors.brand
-  if (actor.startsWith('sprite:')) return '#a78bfa'
-  if (actor.startsWith('bubble:')) return '#f59e0b'
+  if (actor.startsWith('sprite:')) return 'var(--dsw-static-violet-400, #a78bfa)'
+  if (actor.startsWith('bubble:')) return 'var(--dsw-alias-state-warn-secondary, #f59e0b)'
   if (actor.startsWith('local_agent:')) return colors.success
-  return '#60a5fa'
+  return 'var(--dsw-static-blue-450, #60a5fa)'
 }
 
 function formatTime(value: string): string {
@@ -104,9 +97,9 @@ function ToastStack(props: {
           style: {
             background: colors.bgRaised,
             color: colors.label,
-            border: `1px solid ${colors.borderStrong}`,
-            borderRadius: 10,
-            boxShadow: '0 8px 24px rgba(0,0,0,.28)',
+            border: `0.5px solid ${colors.borderStrong}`,
+            borderRadius: radii.md,
+            boxShadow: 'var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.12))',
             padding: '8px 10px',
             display: 'flex',
             flexDirection: 'column',
@@ -168,53 +161,82 @@ function MessageRow(props: {
   const { t, message, onQuote } = props
   const color = actorColor(message.actor)
   const display = message.actorName || roleLabel(t, message.actor)
+  const user = message.fromUser
   return React.createElement(
     'div',
     {
       style: {
         display: 'flex',
-        gap: 8,
-        padding: '7px 2px',
-        alignItems: 'flex-start',
+        flexDirection: 'column',
+        alignItems: user ? 'flex-end' : 'stretch',
+        padding: '8px 0',
         opacity: message.pending ? 0.7 : 1,
       },
     },
     React.createElement(
       'div',
       {
-        style: {
-          width: 26,
-          height: 26,
-          borderRadius: 8,
-          background: `${color}22`,
-          border: `1px solid ${color}66`,
-          color,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 11,
-          fontWeight: 700,
-          flex: '0 0 auto',
-          marginTop: 1,
-        },
+        style: user
+          ? {
+              maxWidth: 680,
+              width: 'fit-content',
+              background: 'var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.08))',
+              borderRadius: radii.lg,
+              padding: '10px 14px',
+            }
+          : { width: '100%', padding: '2px 0' },
       },
-      display.slice(0, 2).toUpperCase(),
-    ),
-    React.createElement(
-      'div',
-      { style: { flex: 1, minWidth: 0 } },
       React.createElement(
         'div',
-        { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 } },
-        React.createElement('strong', { style: { fontSize: 12, color } }, display),
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            marginBottom: user ? 4 : 6,
+          },
+        },
+        user
+          ? null
+          : React.createElement(
+              'span',
+              {
+                style: {
+                  width: 22,
+                  height: 22,
+                  borderRadius: 7,
+                  background: colors.bgSoft,
+                  border: `0.5px solid ${color}`,
+                  color,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  flex: '0 0 auto',
+                },
+              },
+              display.slice(0, 2).toUpperCase(),
+            ),
         React.createElement(
-          Badge,
-          { tone: message.fromUser ? 'brand' : 'neutral' },
+          'strong',
+          {
+            style: {
+              fontSize: user ? 12 : 13,
+              fontWeight: 600,
+              color: user ? colors.label : color,
+            },
+          },
+          display,
+        ),
+        React.createElement(
+          'span',
+          { style: { fontSize: 11, color: colors.labelTertiary } },
           roleLabel(t, message.actor),
         ),
         React.createElement(
           'span',
-          { style: { fontSize: 10, color: colors.labelSecondary } },
+          { style: { fontSize: 11, color: colors.labelTertiary } },
           formatTime(message.timestamp),
         ),
         message.failed ? React.createElement(Badge, { tone: 'danger' }, 'failed') : null,
@@ -229,9 +251,10 @@ function MessageRow(props: {
       React.createElement(
         'div',
         {
+          className: 'cw-markdown',
           style: {
-            fontSize: 13,
-            lineHeight: 1.55,
+            fontSize: user ? 14 : 15,
+            lineHeight: user ? 1.55 : 1.7,
             color: message.failed ? colors.danger : colors.label,
             overflowWrap: 'anywhere',
           },
@@ -241,7 +264,7 @@ function MessageRow(props: {
       message.attachments && message.attachments.length > 0
         ? React.createElement(
             'div',
-            { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } },
+            { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 } },
             message.attachments.map((attachment, index) => {
               const item =
                 attachment && typeof attachment === 'object'
@@ -258,7 +281,7 @@ function MessageRow(props: {
       message.mentions && message.mentions.length > 0
         ? React.createElement(
             'div',
-            { style: { marginTop: 2 } },
+            { style: { marginTop: 4 } },
             React.createElement(Badge, { tone: 'brand' }, `@${message.mentions.join(' @')}`),
           )
         : null,
@@ -326,162 +349,184 @@ function RoomComposer(props: {
     'div',
     {
       style: {
-        borderTop: `1px solid ${colors.border}`,
-        padding: '8px 12px 12px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
+        padding: '10px 24px 16px',
         background: colors.bg,
+        display: 'flex',
+        justifyContent: 'center',
       },
     },
-    quote
-      ? React.createElement(
-          'div',
-          {
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              borderLeft: `3px solid ${colors.brand}`,
-              padding: '2px 8px',
-              fontSize: 11,
-              color: colors.labelSecondary,
-              background: colors.bgSoft,
-              borderRadius: 4,
-            },
-          },
-          React.createElement(
-            'span',
-            { style: { flex: 1 } },
-            `${t('chat.quoteReply')}: ${quote.text.slice(0, 120)}`,
-          ),
-          React.createElement(
-            IconButton,
-            { title: t('common.close'), onClick: () => setQuote(null) },
-            '×',
-          ),
-        )
-      : null,
-    attachments.length > 0
-      ? React.createElement(
-          'div',
-          { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
-          attachments.map((attachment, index) =>
-            React.createElement(
-              'span',
-              {
-                key: `${attachment.filename}-${index}`,
-                style: {
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  fontSize: 11,
-                  color: colors.labelSecondary,
-                  border: `1px solid ${colors.border}`,
-                  borderRadius: 999,
-                  padding: '1px 6px',
-                },
-              },
-              `📎 ${attachment.filename}`,
-              React.createElement(
-                IconButton,
-                {
-                  title: t('chat.removeAttachment'),
-                  onClick: () => setAttachments(attachments.filter((_, i) => i !== index)),
-                },
-                '×',
-              ),
-            ),
-          ),
-        )
-      : null,
-    filtered.length > 0
-      ? React.createElement(
-          'div',
-          {
-            style: {
-              border: `1px solid ${colors.borderStrong}`,
-              borderRadius: 8,
-              background: colors.bgRaised,
-              maxHeight: 160,
-              overflow: 'auto',
-              padding: 4,
-            },
-          },
-          filtered.slice(0, 8).map((member) =>
-            React.createElement(
-              'div',
-              {
-                key: memberId(member),
-                onClick: () => insertMention(member),
-                style: {
-                  padding: '4px 6px',
-                  borderRadius: 5,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  gap: 6,
-                  alignItems: 'center',
-                  fontSize: 12,
-                },
-              },
-              React.createElement(Badge, null, String(member['kind'] ?? 'member')),
-              React.createElement('span', null, memberName(member)),
-              React.createElement(
-                'span',
-                { style: { color: colors.labelSecondary, fontSize: 11 } },
-                memberId(member),
-              ),
-            ),
-          ),
-        )
-      : null,
     React.createElement(
       'div',
-      { style: { display: 'flex', gap: 6, alignItems: 'flex-end' } },
+      { className: 'cw-composer' },
+      quote
+        ? React.createElement(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                margin: '10px 14px 0',
+                borderLeft: `3px solid ${colors.brand}`,
+                padding: '2px 8px',
+                fontSize: 12,
+                color: colors.labelSecondary,
+                background: colors.bgHover,
+                borderRadius: 4,
+              },
+            },
+            React.createElement(
+              'span',
+              { style: { flex: 1 } },
+              `${t('chat.quoteReply')}: ${quote.text.slice(0, 120)}`,
+            ),
+            React.createElement(
+              IconButton,
+              { title: t('common.close'), onClick: () => setQuote(null) },
+              '×',
+            ),
+          )
+        : null,
+      attachments.length > 0
+        ? React.createElement(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', gap: 4, padding: '8px 14px 0' } },
+            attachments.map((attachment, index) =>
+              React.createElement(
+                'span',
+                {
+                  key: `${attachment.filename}-${index}`,
+                  style: {
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: 11,
+                    color: colors.labelSecondary,
+                    border: `0.5px solid ${colors.border}`,
+                    borderRadius: 999,
+                    padding: '1px 6px',
+                  },
+                },
+                `📎 ${attachment.filename}`,
+                React.createElement(
+                  IconButton,
+                  {
+                    title: t('chat.removeAttachment'),
+                    onClick: () => setAttachments(attachments.filter((_, i) => i !== index)),
+                  },
+                  '×',
+                ),
+              ),
+            ),
+          )
+        : null,
+      filtered.length > 0
+        ? React.createElement(
+            'div',
+            {
+              style: {
+                margin: '8px 14px 0',
+                border: `0.5px solid ${colors.borderStrong}`,
+                borderRadius: radii.sm,
+                background: colors.bgRaised,
+                maxHeight: 160,
+                overflow: 'auto',
+                padding: 4,
+              },
+            },
+            filtered.slice(0, 8).map((member) =>
+              React.createElement(
+                'div',
+                {
+                  key: memberId(member),
+                  onClick: () => insertMention(member),
+                  style: {
+                    padding: '4px 6px',
+                    borderRadius: 5,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    gap: 6,
+                    alignItems: 'center',
+                    fontSize: 12,
+                  },
+                },
+                React.createElement(Badge, null, String(member['kind'] ?? 'member')),
+                React.createElement('span', null, memberName(member)),
+                React.createElement(
+                  'span',
+                  { style: { color: colors.labelSecondary, fontSize: 11 } },
+                  memberId(member),
+                ),
+              ),
+            ),
+          )
+        : null,
+      React.createElement('textarea', {
+        ref: textareaRef,
+        value: draft,
+        rows: 2,
+        placeholder:
+          channel?.kind === 'room'
+            ? t('room.placeholder')
+            : t('chat.placeholder', { name: channel?.label ?? '' }),
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          updateDraft(event.target.value),
+        onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+          if (event.key === 'Escape') {
+            setMentionQuery(null)
+            return
+          }
+          if (event.key === 'Enter' && !event.shiftKey && mentionQuery === null) {
+            event.preventDefault()
+            onSend()
+          }
+        },
+      }),
       React.createElement(
         'div',
-        { style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 4 } },
-        React.createElement('textarea', {
-          ref: textareaRef,
-          value: draft,
-          rows: 3,
-          placeholder:
-            channel?.kind === 'room'
-              ? t('room.placeholder')
-              : t('chat.placeholder', { name: channel?.label ?? '' }),
-          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
-            updateDraft(event.target.value),
-          onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-            if (event.key === 'Escape') {
-              setMentionQuery(null)
-              return
-            }
-            if (event.key === 'Enter' && !event.shiftKey && mentionQuery === null) {
-              event.preventDefault()
-              onSend()
-            }
-          },
+        {
           style: {
-            ...inputStyle,
-            resize: 'vertical',
-            minHeight: 64,
-            maxHeight: 220,
-            fontFamily: 'inherit',
-            lineHeight: 1.5,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '4px 10px 8px 14px',
+            minHeight: 40,
+            boxSizing: 'border-box',
           },
-        }),
-      ),
-      React.createElement(
-        'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+        },
         React.createElement(
           IconButton,
-          { title: t('chat.attach'), onClick: () => inputRef.current?.click() },
+          {
+            title: t('chat.attach'),
+            onClick: () => inputRef.current?.click(),
+          },
           '📎',
         ),
         React.createElement(
+          'span',
+          {
+            style: {
+              flex: 1,
+              minWidth: 0,
+              fontSize: 11,
+              color: colors.labelTertiary,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            },
+          },
+          channel?.kind === 'room' && members.length > 0
+            ? `${members.length} ${t('room.members')} · ${t('chat.composerHint')}`
+            : t('chat.composerHint'),
+        ),
+        React.createElement(
           Button,
-          { primary: true, onClick: onSend, disabled: !draft.trim() && attachments.length === 0 },
+          {
+            primary: true,
+            onClick: onSend,
+            disabled: !draft.trim() && attachments.length === 0,
+            style: { borderRadius: 999, padding: '4px 16px' },
+          },
           t('chat.send'),
         ),
       ),
@@ -500,164 +545,6 @@ function RoomComposer(props: {
         },
       }),
     ),
-    React.createElement(
-      'div',
-      {
-        style: {
-          display: 'flex',
-          justifyContent: 'space-between',
-          fontSize: 11,
-          color: colors.labelSecondary,
-        },
-      },
-      React.createElement('span', null, t('chat.sending')),
-      channel?.kind === 'room' && members.length > 0
-        ? React.createElement('span', null, `${members.length} ${t('room.members')}`)
-        : null,
-    ),
-  )
-}
-
-function AttentionRail(props: {
-  t: Translate
-  detail: CoworkerDetail | null
-  coworker: CoworkerView | null
-  actions: CoworkerStore
-}): React.ReactElement {
-  const { t, detail, coworker, actions } = props
-  const snapshot = detail?.attention
-  const ownerList = Array.isArray(snapshot?.['owners'])
-    ? (snapshot['owners'] as unknown[]).filter(
-        (owner): owner is Record<string, unknown> =>
-          Boolean(owner) && typeof owner === 'object' && !Array.isArray(owner),
-      )
-    : []
-  return React.createElement(
-    'aside',
-    {
-      className: 'cw-scroll',
-      style: {
-        width: 264,
-        flex: '0 0 auto',
-        borderLeft: `1px solid ${colors.border}`,
-        padding: 12,
-        overflow: 'auto',
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        background: colors.bgSoft,
-      },
-    },
-    React.createElement(
-      'div',
-      { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      React.createElement(
-        'strong',
-        { style: { fontSize: 13 } },
-        coworker?.displayName ?? 'Coworker',
-      ),
-      coworker ? React.createElement(StatusDot, { status: coworker.status }) : null,
-    ),
-    coworker
-      ? React.createElement(
-          'div',
-          {
-            style: {
-              fontSize: 11,
-              color: colors.labelSecondary,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-            },
-          },
-          React.createElement(
-            'div',
-            null,
-            coworker.mode === 'relay'
-              ? t('settings.mode.relay')
-              : coworker.mode === 'local'
-                ? t('settings.mode.local')
-                : t('settings.mode.direct'),
-          ),
-          React.createElement('div', null, coworker.baseUrl || coworker.local?.url || '—'),
-          React.createElement(
-            'div',
-            null,
-            `latency ${coworker.latencyMs ?? '—'}${coworker.latencyMs === null ? '' : ' ms'}`,
-          ),
-          coworker.local
-            ? React.createElement(
-                'div',
-                null,
-                `${t('settings.llmBridge')}: ${coworker.local.llmBridge.state}`,
-              )
-            : null,
-        )
-      : null,
-    React.createElement(
-      'div',
-      { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      React.createElement('strong', { style: { fontSize: 13 } }, t('attention.title')),
-      React.createElement(
-        Button,
-        { small: true, onClick: () => actions.setView('attention') },
-        t('common.refresh'),
-      ),
-    ),
-    ownerList.length === 0
-      ? React.createElement(
-          'div',
-          { style: { fontSize: 12, color: colors.labelSecondary } },
-          t('attention.empty'),
-        )
-      : ownerList.map((owner) => {
-          const focus = Array.isArray(owner['active_focus']) ? owner['active_focus'] : []
-          const locks =
-            owner['l0_locks'] && typeof owner['l0_locks'] === 'object'
-              ? Object.keys(owner['l0_locks'] as Record<string, unknown>)
-              : []
-          return React.createElement(
-            'div',
-            {
-              key: String(owner['owner_id']),
-              style: {
-                border: `1px solid ${colors.border}`,
-                borderRadius: 8,
-                padding: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              },
-            },
-            React.createElement(
-              'div',
-              { style: { display: 'flex', alignItems: 'center', gap: 4 } },
-              React.createElement('strong', { style: { fontSize: 12 } }, String(owner['owner_id'])),
-              React.createElement(Badge, null, `v${String(owner['version'] ?? 1)}`),
-            ),
-            React.createElement(
-              'div',
-              { style: { display: 'flex', flexWrap: 'wrap', gap: 3 } },
-              focus.length === 0
-                ? React.createElement(
-                    'span',
-                    { style: { fontSize: 11, color: colors.labelSecondary } },
-                    t('common.none'),
-                  )
-                : focus.map((item, index) =>
-                    React.createElement(Badge, { key: index, tone: 'brand' }, String(item)),
-                  ),
-            ),
-            locks.length > 0
-              ? React.createElement(
-                  'div',
-                  { style: { fontSize: 11, color: colors.warning } },
-                  `L0: ${locks.join(', ')}`,
-                )
-              : null,
-          )
-        }),
   )
 }
 
@@ -724,21 +611,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         type: 'button',
         title: `${coworker.displayName} · ${coworker.status}`,
         onClick: () => actions.selectCoworker(coworker.id),
-        style: {
-          appearance: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          width: '100%',
-          textAlign: 'left',
-          padding: '5px 7px',
-          borderRadius: 7,
-          cursor: 'pointer',
-          border: `1px solid ${coworker.id === state.activeCoworkerId ? colors.borderStrong : 'transparent'}`,
-          background: coworker.id === state.activeCoworkerId ? colors.bgRaised : 'transparent',
-          color: colors.label,
-          fontSize: 12,
-        },
+        className: `cw-nav-row${coworker.id === state.activeCoworkerId ? ' is-active' : ''}`,
       },
       React.createElement(StatusDot, { status: coworker.status }),
       React.createElement(
@@ -761,21 +634,8 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         key: channel.id,
         type: 'button',
         onClick: () => actions.selectChannel(channel.id),
-        style: {
-          appearance: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          width: '100%',
-          textAlign: 'left',
-          padding: '4px 7px',
-          borderRadius: 7,
-          cursor: 'pointer',
-          border: 'none',
-          background: state.activeChannelId === channel.id ? colors.bgRaised : 'transparent',
-          color: colors.label,
-          fontSize: 12,
-        },
+        className: `cw-nav-row${state.activeChannelId === channel.id ? ' is-active' : ''}`,
+        style: { minHeight: 32, fontSize: 13 },
       },
       React.createElement('span', { style: { opacity: 0.8 } }, icon),
       React.createElement(
@@ -790,7 +650,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             {
               style: {
                 background: colors.danger,
-                color: '#fff',
+                color: colors.brandFg,
                 borderRadius: 999,
                 minWidth: 16,
                 height: 16,
@@ -823,16 +683,17 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
       {
         className: 'cw-scroll',
         style: {
-          width: 232,
+          width: 240,
           flex: '0 0 auto',
-          borderRight: `1px solid ${colors.border}`,
+          borderRight: `0.5px solid ${colors.borderStrong}`,
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
-          padding: 10,
+          gap: 2,
+          padding: 8,
           overflow: 'auto',
           boxSizing: 'border-box',
-          background: colors.bgSoft,
+          background: colors.sidebarBg,
+          fontFamily: 'var(--dsw-font-family)',
         },
       },
       React.createElement(
@@ -916,6 +777,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 value: newRoomName,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setNewRoomName(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -926,6 +788,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 value: newRoomDescription,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setNewRoomDescription(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -938,6 +801,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                   value: newRoomPolicy,
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                     setNewRoomPolicy(event.target.value as 'main_only' | 'member_modes'),
+                  className: 'cw-input',
                   style: inputStyle,
                 },
                 React.createElement('option', { value: 'main_only' }, t('room.policy.main_only')),
@@ -999,18 +863,15 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         : null,
       React.createElement('div', { style: { flex: 1 } }),
       React.createElement(
-        Button,
+        'button',
         {
-          small: true,
-          primary: state.view === 'attention',
-          onClick: () => actions.setView(state.view === 'attention' ? 'chat' : 'attention'),
+          type: 'button',
+          className: `cw-nav-row${state.view === 'settings' ? ' is-active' : ''}`,
+          onClick: () => actions.setView('settings'),
+          style: { marginTop: 4 },
         },
-        `◉ ${t('nav.attention')}`,
-      ),
-      React.createElement(
-        'div',
-        { style: { fontSize: 10, color: colors.labelSecondary, lineHeight: 1.4 } },
-        `${t('nav.settings')}: Settings → ${t('settings.title')}`,
+        React.createElement('span', { style: { opacity: 0.8 } }, '⚙'),
+        t('settings.open'),
       ),
     ),
     React.createElement(
@@ -1022,74 +883,106 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           display: 'flex',
           flexDirection: 'column',
           minHeight: 0,
+          background: colors.bg,
+          fontFamily: 'var(--dsw-font-family)',
         },
       },
       React.createElement(
         'header',
         {
           style: {
-            borderBottom: `1px solid ${colors.border}`,
-            padding: '8px 12px',
+            borderBottom: `0.5px solid ${colors.border}`,
+            padding: '10px 16px',
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            minHeight: 42,
+            minHeight: 52,
             boxSizing: 'border-box',
+            background: colors.bg,
           },
         },
-        React.createElement(
-          'div',
-          { style: { flex: 1, minWidth: 0 } },
-          React.createElement(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-            React.createElement(
-              'strong',
-              { style: { fontSize: 13 } },
-              activeChannel?.label ?? t('panel.title'),
-            ),
-            activeCoworker
-              ? React.createElement(StatusDot, { status: activeCoworker.status })
-              : null,
-            activeCoworker ? React.createElement(Badge, null, activeCoworker.displayName) : null,
-            room
-              ? React.createElement(
-                  Badge,
-                  { tone: 'neutral' },
-                  `${room.members.length} ${t('room.members')}`,
-                )
-              : null,
-            room
-              ? React.createElement(
-                  Badge,
-                  { tone: 'brand' },
-                  `${t('room.read')} #${String(
-                    state.roomCursors[`room:${room.id}`]?.['last_read_seq'] ?? 0,
-                  )}`,
-                )
-              : null,
-          ),
-          activeCoworker?.detail
-            ? React.createElement(
+        state.view === 'settings'
+          ? React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(
+                Button,
+                { small: true, onClick: () => actions.setView('chat') },
+                `← ${t('settings.backToChat')}`,
+              ),
+              React.createElement(
                 'div',
-                { style: { fontSize: 11, color: colors.labelSecondary, marginTop: 2 } },
-                activeCoworker.detail,
-              )
-            : null,
-        ),
-        React.createElement(
-          Button,
-          { small: true, onClick: () => actions.markRead(state.activeChannelId, true) },
-          t('room.read'),
-        ),
+                { style: { flex: 1, minWidth: 0 } },
+                React.createElement(
+                  'strong',
+                  { style: { fontSize: 16, fontWeight: 500 } },
+                  t('settings.title'),
+                ),
+              ),
+            )
+          : React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(
+                'div',
+                { style: { flex: 1, minWidth: 0 } },
+                React.createElement(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                  React.createElement(
+                    'strong',
+                    { style: { fontSize: 14, fontWeight: 600 } },
+                    activeChannel?.label ?? t('panel.title'),
+                  ),
+                  activeCoworker
+                    ? React.createElement(StatusDot, { status: activeCoworker.status })
+                    : null,
+                  activeCoworker
+                    ? React.createElement(Badge, null, activeCoworker.displayName)
+                    : null,
+                  room
+                    ? React.createElement(
+                        Badge,
+                        { tone: 'neutral' },
+                        `${room.members.length} ${t('room.members')}`,
+                      )
+                    : null,
+                  room
+                    ? React.createElement(
+                        Badge,
+                        { tone: 'brand' },
+                        `${t('room.read')} #${String(
+                          state.roomCursors[`room:${room.id}`]?.['last_read_seq'] ?? 0,
+                        )}`,
+                      )
+                    : null,
+                ),
+                activeCoworker?.detail
+                  ? React.createElement(
+                      'div',
+                      { style: { fontSize: 11, color: colors.labelSecondary, marginTop: 2 } },
+                      activeCoworker.detail,
+                    )
+                  : null,
+              ),
+              React.createElement(
+                Button,
+                { small: true, onClick: () => actions.setView('settings') },
+                `⚙ ${t('settings.open')}`,
+              ),
+              React.createElement(
+                Button,
+                { small: true, onClick: () => actions.markRead(state.activeChannelId, true) },
+                t('room.read'),
+              ),
+            ),
       ),
-      state.view === 'attention'
-        ? React.createElement(AttentionPanel, {
-            t,
-            coworker: activeCoworker,
-            detail: detail ?? null,
-            actions,
-          })
+      state.view === 'settings'
+        ? React.createElement(
+            'div',
+            { style: { flex: 1, minHeight: 0, overflow: 'hidden' } },
+            React.createElement(CoworkerSettings, { t, useCoworker, actions }),
+          )
         : React.createElement(
             React.Fragment,
             null,
@@ -1101,8 +994,8 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                       display: 'flex',
                       flexWrap: 'wrap',
                       gap: 4,
-                      padding: '6px 12px',
-                      borderBottom: `1px solid ${colors.border}`,
+                      padding: '6px 16px',
+                      borderBottom: `0.5px solid ${colors.border}`,
                       background: colors.bgSoft,
                     },
                   },
@@ -1115,7 +1008,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 3,
-                          border: `1px solid ${colors.border}`,
+                          border: `0.5px solid ${colors.border}`,
                           borderRadius: 999,
                           padding: '1px 7px',
                           fontSize: 11,
@@ -1146,27 +1039,57 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               {
                 ref: scrollRef,
                 className: 'cw-scroll',
-                style: { flex: 1, overflow: 'auto', padding: '4px 12px', minHeight: 0 },
+                style: { flex: 1, overflow: 'auto', minHeight: 0 },
               },
-              React.createElement(ErrorBanner, {
-                message: state.error,
-                onRetry: () => void actions.loadBaseline(),
-                retryLabel: t('common.retry'),
-              }),
-              messages.length === 0
-                ? React.createElement(
-                    EmptyState,
-                    null,
-                    activeCoworker ? t('chat.empty') : t('nav.empty'),
-                  )
-                : messages.map((message) =>
-                    React.createElement(MessageRow, {
-                      key: message.id,
-                      t,
-                      message,
-                      onQuote: setQuote,
-                    }),
-                  ),
+              React.createElement(
+                'div',
+                {
+                  style: {
+                    maxWidth: 820,
+                    width: '100%',
+                    margin: '0 auto',
+                    padding: '16px 24px',
+                    boxSizing: 'border-box',
+                  },
+                },
+                React.createElement(ErrorBanner, {
+                  message: state.error,
+                  onRetry: () => void actions.loadBaseline(),
+                  retryLabel: t('common.retry'),
+                }),
+                messages.length === 0
+                  ? React.createElement(
+                      EmptyState,
+                      null,
+                      React.createElement(
+                        'div',
+                        null,
+                        activeCoworker ? t('chat.empty') : t('nav.empty'),
+                      ),
+                      state.coworkers.length === 0
+                        ? React.createElement(
+                            'div',
+                            { style: { marginTop: 14 } },
+                            React.createElement(
+                              Button,
+                              {
+                                primary: true,
+                                onClick: () => actions.setView('settings'),
+                              },
+                              t('settings.openAdd'),
+                            ),
+                          )
+                        : null,
+                    )
+                  : messages.map((message) =>
+                      React.createElement(MessageRow, {
+                        key: message.id,
+                        t,
+                        message,
+                        onQuote: setQuote,
+                      }),
+                    ),
+              ),
             ),
             React.createElement(RoomComposer, {
               t,
@@ -1183,14 +1106,6 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             }),
           ),
     ),
-    state.view === 'attention'
-      ? null
-      : React.createElement(AttentionRail, {
-          t,
-          detail: detail ?? null,
-          coworker: activeCoworker,
-          actions,
-        }),
   )
 }
 

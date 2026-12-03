@@ -2,9 +2,11 @@ import type {
   ActiveView,
   ChannelView,
   ClientContext,
+  CoworkerCredentials,
   CoworkerDetail,
   CoworkerUiState,
   CoworkerView,
+  DshConversationSummary,
   RoomView,
   ToastView,
   UiAttachment,
@@ -181,6 +183,7 @@ export class CoworkerStore {
   private readonly ctx: ClientContext
   private readonly options: CoworkerStoreOptions
   private disposed = false
+  private hostRouteGone = false
 
   constructor(ctx: ClientContext, options: CoworkerStoreOptions = {}) {
     this.ctx = ctx
@@ -217,8 +220,13 @@ export class CoworkerStore {
     return coworkers.filter((coworker) => coworker.online).length
   }
 
-  async loadBaseline(): Promise<void> {
-    if (this.disposed) return
+  /** True when the last failed baseline was specifically a missing Host route. */
+  get hostUnavailable(): boolean {
+    return this.hostRouteGone
+  }
+
+  async loadBaseline(): Promise<boolean> {
+    if (this.disposed) return false
     this.set({ loading: true, error: null })
     try {
       const value = record(await this.call<Record<string, unknown>>('baseline'))
@@ -302,11 +310,14 @@ export class CoworkerStore {
         totalUnread: this.totalUnreadOf(unread),
         onlineCount: this.onlineCountOf(coworkers),
       })
+      this.hostRouteGone = false
+      return true
     } catch (error) {
-      this.set({
-        loading: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      const message = error instanceof Error ? error.message : String(error)
+      this.hostRouteGone =
+        /\bHTTP\s+404\b/i.test(message) || /\/coworker\/baseline\b.*\b404\b/i.test(message)
+      this.set({ loading: false, error: message })
+      return false
     }
   }
 
@@ -676,11 +687,71 @@ export class CoworkerStore {
     }
   }
 
-  /** Loopback admin URL and generated token of a running local teammate. */
-  async localAdmin(id: string): Promise<{ url: string; adminToken: string }> {
+  /** Loopback admin URL and generated tokens of a running local teammate. */
+  async localAdmin(id: string): Promise<{
+    url: string
+    adminToken: string
+    communicationToken: string | null
+  }> {
     try {
       const result = await this.call<Record<string, unknown>>('local.admin', { coworkerId: id })
-      return { url: text(result['url']), adminToken: text(result['adminToken']) }
+      return {
+        url: text(result['url']),
+        adminToken: text(result['adminToken']),
+        communicationToken: text(result['communicationToken']) || null,
+      }
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /**
+   * Read both credentials of a teammate on demand. Falls back to the local
+   * admin endpoint for older Hosts that predate `coworkers.credentials`.
+   */
+  async coworkerCredentials(id: string): Promise<CoworkerCredentials> {
+    try {
+      const result = await this.call<Record<string, unknown>>('coworkers.credentials', {
+        coworkerId: id,
+      })
+      return {
+        url: text(result['url']) || null,
+        adminToken: text(result['adminToken']) || null,
+        communicationToken: text(result['communicationToken']) || null,
+      }
+    } catch (error) {
+      try {
+        const local = await this.localAdmin(id)
+        return {
+          url: local.url || null,
+          adminToken: local.adminToken || null,
+          communicationToken: local.communicationToken,
+        }
+      } catch {
+        throw this.failure(error)
+      }
+    }
+  }
+
+  /** Recorded DSH coding sessions available for a fixed proactive target. */
+  async listConversations(limit = 50): Promise<DshConversationSummary[]> {
+    try {
+      const result = await this.call<Record<string, unknown>>('agents.conversations', { limit })
+      return array(result['conversations'])
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+        )
+        .map((item) => ({
+          conversation_id: text(item['conversation_id']),
+          title: text(item['title'], text(item['conversation_id'])),
+          mode: text(item['mode'], 'default'),
+          updated_at: text(item['updated_at']),
+          project_id: text(item['project_id']),
+          path: text(item['path']),
+          live: item['live'] === true,
+        }))
+        .filter((item) => item.conversation_id)
     } catch (error) {
       throw this.failure(error)
     }

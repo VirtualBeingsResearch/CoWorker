@@ -239,6 +239,15 @@ describe('launchLocalCoworker', () => {
     expect(plan.cwd).toBe(workspaceRoot)
   })
 
+  it('passes an explicit stable port through both the environment and argv', () => {
+    const plan = buildLocalCoworkerLaunchPlan({ dataDir: makeDataDir(), port: 18_760 })
+    expect(plan.env['API__PORT']).toBe('18760')
+    expect(plan.args).toEqual(expect.arrayContaining(['--port', '18760']))
+    const invalid = buildLocalCoworkerLaunchPlan({ dataDir: makeDataDir(), port: 70_000 })
+    expect(invalid.env['API__PORT']).toBe('0')
+    expect(invalid.args).toEqual(expect.arrayContaining(['--port', '0']))
+  })
+
   it('keeps a caller-supplied token and drops stale upstream variables', () => {
     withEnv({
       COWORKER_UPSTREAM_LLM_URL: 'http://127.0.0.1:9999/v1',

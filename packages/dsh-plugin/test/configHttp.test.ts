@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { isPrivateOrLoopbackHost, normalizeConfig, validateBaseUrl } from '../src/host/config.js'
+import {
+  configForRpc,
+  isPrivateOrLoopbackHost,
+  normalizeConfig,
+  validateBaseUrl,
+} from '../src/host/config.js'
 import { DirectTransport } from '../src/host/transport/direct.js'
 
 function configFor(baseUrl: string, developmentMode = false): Record<string, unknown> {
@@ -64,6 +69,36 @@ describe('HTTP remote teammate addresses', () => {
           developmentMode: true,
         }),
     ).not.toThrow()
+  })
+
+  it('normalizes proactive routing and local ports without leaking defaults', () => {
+    const legacy = normalizeConfig({
+      coworkers: [
+        { id: 'local', mode: 'local', localPort: 18_760 },
+        { id: 'invalid-port', mode: 'local', localPort: 80 },
+      ],
+      proactiveBridge: { mode: 'followup', sessionId: 'fixed-session' },
+    })
+    expect(legacy.proactiveBridge).toMatchObject({
+      mode: 'followup',
+      targetMode: 'fixed',
+      sessionId: 'fixed-session',
+    })
+    expect(legacy.coworkers[0]?.localPort).toBe(18_760)
+    expect(legacy.coworkers[1]?.localPort).toBeUndefined()
+
+    const newcomer = normalizeConfig({
+      proactiveBridge: { mode: 'followup', targetMode: 'new' },
+    })
+    expect(newcomer.proactiveBridge.targetMode).toBe('new')
+    expect(normalizeConfig({}).proactiveBridge.targetMode).toBe('coworker')
+
+    const rpc = configForRpc(legacy) as {
+      coworkers: Array<Record<string, unknown>>
+      proactiveBridge: Record<string, unknown>
+    }
+    expect(rpc.coworkers[0]?.['localPort']).toBe(18_760)
+    expect(rpc.proactiveBridge['targetMode']).toBe('fixed')
   })
 
   it.each([

@@ -110,7 +110,11 @@ function connectionTargetChanged(previous: CoworkerConfig, next: CoworkerConfig)
   if (previous.mode !== next.mode) return true
   if (previous.displayName !== next.displayName || previous.actorId !== next.actorId) return true
   if (next.mode === 'local') {
-    return previous.dataDir !== next.dataDir || previous.autoStart !== next.autoStart
+    return (
+      previous.dataDir !== next.dataDir ||
+      previous.autoStart !== next.autoStart ||
+      previous.localPort !== next.localPort
+    )
   }
   return previous.baseUrl !== next.baseUrl || previous.developmentMode !== next.developmentMode
 }
@@ -291,7 +295,8 @@ export class ConnectionPool {
       if (
         previous.mode !== config.mode ||
         previous.dataDir !== config.dataDir ||
-        previous.autoStart !== config.autoStart
+        previous.autoStart !== config.autoStart ||
+        previous.localPort !== config.localPort
       ) {
         await existing.local?.stop().catch(() => undefined)
         existing.unsubscribeLocal?.()
@@ -408,6 +413,7 @@ export class ConnectionPool {
       dataDir:
         conn.config.dataDir ??
         path.join(this.config.localDataRoot, conn.config.id.replace(/[^A-Za-z0-9._-]+/g, '-')),
+      ...(conn.config.localPort !== undefined ? { port: conn.config.localPort } : {}),
       ...(this.options.workspaceRoot ? { workspaceRoot: this.options.workspaceRoot } : {}),
       autoRestart: conn.config.autoStart,
       ...(this.options.llm ? { llm: this.options.llm } : {}),
@@ -1015,15 +1021,48 @@ export class ConnectionPool {
   }
 
   /**
-   * Loopback URL and generated admin token of a running local child.
+   * Loopback URL and generated tokens of a running local child.
    * Fetched on demand so baseline snapshots never carry the credential.
    */
-  localAdmin(id: string): { url: string; adminToken: string } | null {
+  localAdmin(id: string): {
+    url: string
+    adminToken: string
+    communicationToken: string | null
+  } | null {
     const local = this.conn(id)?.local
     const url = local?.url
     const adminToken = local?.adminToken
     if (!url || !adminToken) return null
-    return { url: url.replace(/\/+$/, ''), adminToken }
+    return {
+      url: url.replace(/\/+$/, ''),
+      adminToken,
+      communicationToken: local?.communicationToken ?? null,
+    }
+  }
+
+  /**
+   * On-demand credentials for one teammate, local or remote.
+   * Never included in baseline/list/settings payloads.
+   */
+  credentialsFor(id: string): {
+    url: string | null
+    adminToken: string | null
+    communicationToken: string | null
+  } | null {
+    const conn = this.conn(id)
+    if (!conn) return null
+    if (conn.local) {
+      return {
+        url: conn.local.url?.replace(/\/+$/, '') ?? null,
+        adminToken: conn.local.adminToken ?? null,
+        communicationToken: conn.local.communicationToken ?? null,
+      }
+    }
+    return {
+      url: conn.config.baseUrl || null,
+      adminToken: conn.adminToken ?? null,
+      communicationToken: conn.token ?? null,
+    }
   }
 
   async refreshSecrets(secrets: CoworkerSecrets): Promise<void> {

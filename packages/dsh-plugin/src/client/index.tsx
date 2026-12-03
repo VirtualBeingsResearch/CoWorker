@@ -3,7 +3,7 @@ import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import { CoworkerSettings } from './components/settings.js'
 import { CoworkerToastOverlay, CoworkerWorkbench } from './components/workbench.js'
-import { StyleSheet, sharedCss } from './components/ui.js'
+import { sharedCss } from './components/ui.js'
 import { translate } from './i18n.js'
 import { CoworkerStore } from './store.js'
 import type { ClientContext, CoworkerUiState } from './types.js'
@@ -78,7 +78,7 @@ function SidebarPanelIcon(props: {
         width: 28,
         height: 22,
         rx: 7,
-        fill: 'var(--dsw-alias-bg-layer-1, #15171c)',
+        fill: 'var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, #f7f8fa))',
         stroke: 'currentColor',
         strokeWidth: 4,
       }),
@@ -131,16 +131,11 @@ function PanelSlot(props: {
   useCoworker: <T>(selector: (state: CoworkerUiState) => T) => T
   actions: CoworkerStore
 }): React.ReactElement {
-  return React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(StyleSheet, { css: sharedCss }),
-    React.createElement(CoworkerWorkbench, {
-      t: props.t,
-      useCoworker: props.useCoworker,
-      actions: props.actions,
-    }),
-  )
+  return React.createElement(CoworkerWorkbench, {
+    t: props.t,
+    useCoworker: props.useCoworker,
+    actions: props.actions,
+  })
 }
 
 function SettingsSlot(props: {
@@ -148,16 +143,11 @@ function SettingsSlot(props: {
   useCoworker: <T>(selector: (state: CoworkerUiState) => T) => T
   actions: CoworkerStore
 }): React.ReactElement {
-  return React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(StyleSheet, { css: sharedCss }),
-    React.createElement(CoworkerSettings, {
-      t: props.t,
-      useCoworker: props.useCoworker,
-      actions: props.actions,
-    }),
-  )
+  return React.createElement(CoworkerSettings, {
+    t: props.t,
+    useCoworker: props.useCoworker,
+    actions: props.actions,
+  })
 }
 
 function OverlaySlot(props: {
@@ -166,17 +156,12 @@ function OverlaySlot(props: {
   actions: CoworkerStore
   openPanel?: () => void
 }): React.ReactElement {
-  return React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(StyleSheet, { css: sharedCss }),
-    React.createElement(CoworkerToastOverlay, {
-      t: props.t,
-      useToasts: props.useToasts,
-      actions: props.actions,
-      ...(props.openPanel ? { openPanel: props.openPanel } : {}),
-    }),
-  )
+  return React.createElement(CoworkerToastOverlay, {
+    t: props.t,
+    useToasts: props.useToasts,
+    actions: props.actions,
+    ...(props.openPanel ? { openPanel: props.openPanel } : {}),
+  })
 }
 
 function buildPlugin(ctx: ClientContext): {
@@ -218,7 +203,23 @@ function buildPlugin(ctx: ClientContext): {
           }),
         'coworker: locale',
       )
-      context.effect(() => () => store.dispose(), 'coworker: store')
+      context.effect(() => {
+        if (typeof document === 'undefined') return
+        const style = document.createElement('style')
+        style.setAttribute('data-plugin', PLUGIN_ID)
+        style.setAttribute('data-plugin-css', `${PLUGIN_ID}/styles.css`)
+        style.textContent = sharedCss
+        document.head.appendChild(style)
+        return () => {
+          style.remove()
+          // Match DSH's `removeOwnedStyles`: a stale tab may carry an older
+          // tag owned by this plugin, so remove every owned copy on dispose.
+          for (const node of document.querySelectorAll('style[data-plugin]')) {
+            if (node.getAttribute('data-plugin') === PLUGIN_ID) node.remove()
+          }
+        }
+      }, 'coworker: styles')
+
       const openPanel = (): void => {
         try {
           context.layout?.selectPanel('coworker')
@@ -226,73 +227,143 @@ function buildPlugin(ctx: ClientContext): {
           // The main panel may not be registered while another bundle reloads.
         }
       }
-      context.effect(
-        () =>
-          context.slots.inject('sidebar.panellist', () =>
-            context.slots.register(
-              {
-                name: 'sidebar.panellist',
-                id: 'coworker',
-                order: 40,
-                label: () => translate(context.locale.getLocale().active, 'panel.title'),
-                locale: 'coworker',
-                inject: () => ({ hooks: { badge: store } }),
-              },
-              SidebarPanelIcon as never,
-            ),
-          ),
-        'coworker: sidebar panel',
-      )
-      context.effect(
-        () =>
-          context.slots.inject('main', () =>
-            context.slots.register(
-              {
-                name: 'main',
-                key: 'coworker',
-                locale: 'coworker',
-                inject: () => ({ hooks: { coworker: store }, actions: store }),
-              },
-              PanelSlot as never,
-            ),
-          ),
-        'coworker: main panel',
-      )
-      context.effect(
-        () =>
-          context.slots.inject('settings.section', () =>
-            context.slots.register(
-              {
-                name: 'settings.section',
-                id: 'coworker',
-                order: 60,
-                label: () => translate(context.locale.getLocale().active, 'settings.title'),
-                locale: 'coworker',
-                inject: () => ({ hooks: { coworker: store }, actions: store }),
-              },
-              SettingsSlot as never,
-            ),
-          ),
-        'coworker: settings section',
-      )
-      context.effect(
-        () =>
-          context.slots.inject('shell.overlay', () =>
-            context.slots.register(
-              {
-                name: 'shell.overlay',
-                id: 'coworker-toast',
-                order: 500,
-                locale: 'coworker',
-                inject: () => ({ hooks: { toasts: store }, actions: store, openPanel }),
-              },
-              OverlaySlot as never,
-            ),
-          ),
-        'coworker: toast overlay',
+      const slotDisposers = new Set<() => void>()
+      const chatSlotDisposers = new Set<() => void>()
+      let chatSlotsMounted = false
+      let disposed = false
+      let source: EventSource | null = null
+
+      const registerSlot = (
+        key: string,
+        options: Record<string, unknown>,
+        component: (props: never) => unknown,
+        chatSlot: boolean,
+      ): void => {
+        const dispose = context.slots.inject(key, () =>
+          context.slots.register(options, component as never),
+        )
+        slotDisposers.add(dispose)
+        if (chatSlot) chatSlotDisposers.add(dispose)
+      }
+
+      const resetCoworkerPanel = (): void => {
+        try {
+          if (context.layout?.panelInfo?.getSnapshot().activePanelId === 'coworker') {
+            context.layout?.selectPanel(null)
+          }
+        } catch {
+          // The layout may be reloading; never let cleanup fail the plugin.
+        }
+      }
+
+      /**
+       * Register the visible Coworker surfaces directly, matching shipped DSH
+       * plugins. `slots.inject` already owns a Cordis effect, so a second
+       * `context.effect` wrapper would make disposal ordering ambiguous.
+       */
+      const mountChatSlots = (): void => {
+        if (chatSlotsMounted || disposed) return
+        chatSlotsMounted = true
+        registerSlot(
+          'sidebar.panellist',
+          {
+            name: 'sidebar.panellist',
+            id: 'coworker',
+            order: 40,
+            label: () => translate(context.locale.getLocale().active, 'panel.title'),
+            locale: 'coworker',
+            inject: () => ({ hooks: { badge: store } }),
+          },
+          SidebarPanelIcon as never,
+          true,
+        )
+        registerSlot(
+          'main',
+          {
+            name: 'main',
+            key: 'coworker',
+            locale: 'coworker',
+            inject: () => ({ hooks: { coworker: store }, actions: store }),
+          },
+          PanelSlot as never,
+          true,
+        )
+        registerSlot(
+          'shell.overlay',
+          {
+            name: 'shell.overlay',
+            id: 'coworker-toast',
+            order: 500,
+            locale: 'coworker',
+            inject: () => ({ hooks: { toasts: store }, actions: store, openPanel }),
+          },
+          OverlaySlot as never,
+          true,
+        )
+      }
+
+      const unmountChatSlots = (): void => {
+        if (!chatSlotsMounted) return
+        chatSlotsMounted = false
+        for (const dispose of [...chatSlotDisposers]) {
+          chatSlotDisposers.delete(dispose)
+          slotDisposers.delete(dispose)
+          try {
+            dispose()
+          } catch {
+            // A slot owner that already unloaded is harmless.
+          }
+        }
+        resetCoworkerPanel()
+      }
+
+      const loadAndGuard = async (): Promise<void> => {
+        const ok = await store.loadBaseline()
+        if (!ok && store.hostUnavailable) {
+          // A stale tab outlived a Host disable/uninstall: no route means the
+          // sidebar button and main pane must disappear rather than ghost.
+          unmountChatSlots()
+        }
+      }
+
+      const disposeAll = (): void => {
+        if (disposed) return
+        disposed = true
+        for (const dispose of [...slotDisposers]) {
+          slotDisposers.delete(dispose)
+          try {
+            dispose()
+          } catch {
+            // Idempotent slot disposers may already have run.
+          }
+        }
+        chatSlotDisposers.clear()
+        chatSlotsMounted = false
+        source?.close()
+        source = null
+        store.dispose()
+        resetCoworkerPanel()
+      }
+
+      context.effect(() => () => disposeAll(), 'coworker: dispose')
+
+      // The settings section survives a missing Host route so a stale tab can
+      // still re-enable or repair the plugin; the visible chat surfaces are
+      // remounted on `connection/reset` when the Host comes back.
+      registerSlot(
+        'settings.section',
+        {
+          name: 'settings.section',
+          id: 'coworker',
+          order: 60,
+          label: () => translate(context.locale.getLocale().active, 'settings.title'),
+          locale: 'coworker',
+          inject: () => ({ hooks: { coworker: store }, actions: store }),
+        },
+        SettingsSlot as never,
+        false,
       )
 
-      let source: EventSource | null = null
       const connect = (): void => {
         source?.close()
         try {
@@ -310,7 +381,7 @@ function buildPlugin(ctx: ClientContext): {
               return
             }
             if (type === 'coworker.ready') {
-              void store.loadBaseline()
+              void loadAndGuard()
               return
             }
             store.applyEvent(type, data)
@@ -320,29 +391,18 @@ function buildPlugin(ctx: ClientContext): {
           // EventSource reconnects automatically; the baseline is reloaded on ready.
         })
       }
-      context.effect(() => {
-        void store.loadBaseline()
-        connect()
-        return () => {
-          source?.close()
-          source = null
-        }
-      }, 'coworker: events')
+
+      mountChatSlots()
+      void loadAndGuard()
+      connect()
       context.effect(
         () =>
           context.on('connection/reset', (() => {
-            void store.loadBaseline()
+            mountChatSlots()
+            void loadAndGuard()
             connect()
           }) as never),
         'coworker: connection reset',
-      )
-      context.effect(
-        () =>
-          context.on('dispose', (() => {
-            source?.close()
-            source = null
-          }) as never),
-        'coworker: dispose',
       )
     },
   }

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import type { CoworkerStore } from '../store.js'
-import type { CoworkerUiState, CoworkerView } from '../types.js'
+import type { CoworkerUiState, CoworkerView, DshConversationSummary } from '../types.js'
+import { AttentionPanel } from './attention.js'
 import {
   isLoopbackHostname,
   isPlaintextHttp,
@@ -40,6 +41,7 @@ interface DraftCoworker {
   autoStart: boolean
   developmentMode: boolean
   dataDir: string
+  localPort: string
   /** True while Relay mode was inferred from the pasted URL. */
   autoRelayMode: boolean
   token: string
@@ -61,6 +63,24 @@ function text(value: unknown, fallback = ''): string {
 
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
+}
+
+type BridgeTargetMode = 'coworker' | 'latest' | 'new' | 'fixed'
+
+function bridgeTargetModeOf(bridge: Record<string, unknown>, sessionId: string): BridgeTargetMode {
+  const value = text(bridge['targetMode'])
+  if (value === 'coworker' || value === 'latest' || value === 'new' || value === 'fixed') {
+    return value
+  }
+  return sessionId ? 'fixed' : 'coworker'
+}
+
+function validLocalPort(value: string): number | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (!/^\d+$/.test(trimmed)) return null
+  const port = Number(trimmed)
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null
 }
 
 function listText(value: unknown): string {
@@ -124,6 +144,10 @@ function rawEntry(
     autoStart: bool(entry['autoStart'] ?? entry['auto_start'], true),
     developmentMode: bool(entry['developmentMode'] ?? entry['development_mode'], false),
     dataDir: text(entry['dataDir'] ?? entry['data_dir']),
+    localPort:
+      entry['localPort'] !== undefined && entry['localPort'] !== null
+        ? String(entry['localPort'])
+        : text(entry['local_port']),
     autoRelayMode: false,
     token: '',
     adminToken: '',
@@ -157,6 +181,7 @@ function draftFromConfig(
       autoStart: true,
       developmentMode: false,
       dataDir: coworker.local?.dataDir ?? '',
+      localPort: '',
       autoRelayMode: false,
       token: '',
       adminToken: '',
@@ -190,6 +215,7 @@ function newDraft(
     autoStart: true,
     developmentMode: false,
     dataDir: '',
+    localPort: '',
     autoRelayMode: false,
     token: '',
     adminToken: '',
@@ -229,8 +255,8 @@ function Hint(props: {
     'div',
     {
       style: {
-        fontSize: 11,
-        lineHeight: 1.5,
+        fontSize: 12,
+        lineHeight: '18px',
         color: props.tone === 'warning' ? colors.warning : colors.labelSecondary,
       },
     },
@@ -247,7 +273,8 @@ function CoworkerEditor(props: {
   busy: BusyAction | undefined
   cardError: string | undefined
   diagnosis: string | undefined
-  copied: boolean
+  copiedAdmin: boolean
+  copiedComm: boolean
   locked: boolean
   onChange: (draft: DraftCoworker) => void
   onRemove: () => void
@@ -255,6 +282,7 @@ function CoworkerEditor(props: {
   onStop: () => void
   onDiagnose: () => void
   onCopyAdmin: () => void
+  onCopyComm: () => void
 }): React.ReactElement {
   const {
     t,
@@ -265,7 +293,8 @@ function CoworkerEditor(props: {
     busy,
     cardError,
     diagnosis,
-    copied,
+    copiedAdmin,
+    copiedComm,
     locked,
     onChange,
     onRemove,
@@ -273,6 +302,7 @@ function CoworkerEditor(props: {
     onStop,
     onDiagnose,
     onCopyAdmin,
+    onCopyComm,
   } = props
   const update = (patch: Partial<DraftCoworker>): void =>
     onChange({ ...draft, ...patch, dirty: true })
@@ -297,14 +327,12 @@ function CoworkerEditor(props: {
   return React.createElement(
     'section',
     {
+      className: 'cw-card',
       style: {
-        border: `1px solid ${hasError ? colors.danger : colors.border}`,
-        borderRadius: 10,
-        padding: 10,
+        ...(hasError ? { border: `0.5px solid ${colors.danger}` } : {}),
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
-        background: colors.bgSoft,
       },
     },
     React.createElement(
@@ -329,7 +357,7 @@ function CoworkerEditor(props: {
         }),
         React.createElement(
           'strong',
-          { style: { fontSize: 13, flex: 1 } },
+          { style: { fontSize: 16, fontWeight: 500, flex: 1 } },
           draft.displayName || draft.id || `#${index + 1}`,
         ),
         draft.dirty ? React.createElement(Badge, { tone: 'warning' }, t('settings.unsaved')) : null,
@@ -356,7 +384,7 @@ function CoworkerEditor(props: {
               style: {
                 fontSize: 12,
                 color: colors.danger,
-                background: 'rgba(239,107,115,.08)',
+                background: 'var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.08))',
                 border: `1px solid ${colors.danger}`,
                 borderRadius: 8,
                 padding: '5px 8px',
@@ -375,6 +403,7 @@ function CoworkerEditor(props: {
             value: draft.displayName,
             onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
               update({ displayName: event.target.value }),
+            className: 'cw-input',
             style: inputStyle,
           }),
         ),
@@ -390,6 +419,7 @@ function CoworkerEditor(props: {
                   mode: event.target.value as DraftCoworker['mode'],
                   autoRelayMode: false,
                 }),
+              className: 'cw-input',
               style: inputStyle,
             },
             React.createElement('option', { value: 'direct' }, t('settings.mode.direct')),
@@ -423,9 +453,10 @@ function CoworkerEditor(props: {
                   }
                   update(next)
                 },
+                className: 'cw-input',
                 style: {
                   ...inputStyle,
-                  ...(urlError ? { border: `1px solid ${colors.danger}` } : {}),
+                  ...(urlError ? { border: `0.5px solid ${colors.danger}` } : {}),
                 },
               }),
             ),
@@ -441,7 +472,7 @@ function CoworkerEditor(props: {
                     role: 'alert',
                     style: {
                       border: `1px solid ${colors.warning}`,
-                      background: 'rgba(229,181,103,.08)',
+                      background: 'var(--dsw-alias-state-warn-tertiary, rgba(217, 119, 6, 0.08))',
                       borderRadius: 8,
                       padding: '6px 8px',
                       display: 'flex',
@@ -472,7 +503,8 @@ function CoworkerEditor(props: {
                       ...(highlightHttp
                         ? {
                             border: `1px solid ${colors.warning}`,
-                            background: 'rgba(229,181,103,.08)',
+                            background:
+                              'var(--dsw-alias-state-warn-tertiary, rgba(217, 119, 6, 0.08))',
                             borderRadius: 8,
                             padding: '6px 8px',
                           }
@@ -515,6 +547,7 @@ function CoworkerEditor(props: {
                 placeholder: configured?.tokenConfigured ? '••••••••' : '',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   update({ token: event.target.value }),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -543,6 +576,28 @@ function CoworkerEditor(props: {
                 { small: true, disabled: busy !== undefined, onClick: onDiagnose },
                 busy === 'diagnose' ? t('settings.diagnosing') : t('settings.diagnose'),
               ),
+              configured?.tokenConfigured
+                ? React.createElement(
+                    Button,
+                    { small: true, disabled: busy !== undefined, onClick: onCopyComm },
+                    copiedComm
+                      ? t('settings.copied')
+                      : busy === 'copy'
+                        ? t('settings.copying')
+                        : t('settings.copyCommunicationToken'),
+                  )
+                : null,
+              configured?.adminTokenConfigured
+                ? React.createElement(
+                    Button,
+                    { small: true, disabled: busy !== undefined, onClick: onCopyAdmin },
+                    copiedAdmin
+                      ? t('settings.copied')
+                      : busy === 'copy'
+                        ? t('settings.copying')
+                        : t('settings.copyAdminToken'),
+                  )
+                : null,
               configured?.detail
                 ? React.createElement(
                     'span',
@@ -627,11 +682,22 @@ function CoworkerEditor(props: {
                 ? React.createElement(
                     Button,
                     { small: true, disabled: busy !== undefined, onClick: onCopyAdmin },
-                    copied
+                    copiedAdmin
                       ? t('settings.copied')
                       : busy === 'copy'
                         ? t('settings.copying')
                         : t('settings.copyAdminToken'),
+                  )
+                : null,
+              running
+                ? React.createElement(
+                    Button,
+                    { small: true, disabled: busy !== undefined, onClick: onCopyComm },
+                    copiedComm
+                      ? t('settings.copied')
+                      : busy === 'copy'
+                        ? t('settings.copying')
+                        : t('settings.copyCommunicationToken'),
                   )
                 : null,
             ),
@@ -712,6 +778,7 @@ function CoworkerEditor(props: {
               disabled: Boolean(configured),
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 update({ id: sanitizeDraftId(event.target.value) }),
+              className: 'cw-input',
               style: { ...inputStyle, ...(configured ? { opacity: 0.6 } : {}) },
             }),
           ),
@@ -724,6 +791,7 @@ function CoworkerEditor(props: {
                 value: draft.enabled ? 'yes' : 'no',
                 onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                   update({ enabled: event.target.value === 'yes' }),
+                className: 'cw-input',
                 style: inputStyle,
               },
               React.createElement('option', { value: 'yes' }, t('common.yes')),
@@ -741,6 +809,7 @@ function CoworkerEditor(props: {
                   update({
                     permissionsMode: event.target.value as DraftCoworker['permissionsMode'],
                   }),
+                className: 'cw-input',
                 style: inputStyle,
               },
               React.createElement('option', { value: 'user' }, t('settings.allow')),
@@ -759,6 +828,7 @@ function CoworkerEditor(props: {
                   update({
                     approvalsReviewer: event.target.value as DraftCoworker['approvalsReviewer'],
                   }),
+                className: 'cw-input',
                 style: inputStyle,
               },
               React.createElement('option', { value: 'user' }, t('settings.user')),
@@ -775,6 +845,7 @@ function CoworkerEditor(props: {
               placeholder: configured?.adminTokenConfigured ? '••••••••' : '',
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 update({ adminToken: event.target.value }),
+              className: 'cw-input',
               style: inputStyle,
             }),
           ),
@@ -789,6 +860,7 @@ function CoworkerEditor(props: {
                   event.target.value === '__custom__'
                     ? update({ actorCustom: true })
                     : update({ agentPreset: event.target.value, actorCustom: false }),
+                className: 'cw-input',
                 style: inputStyle,
               },
               presetIds.map((id) => {
@@ -818,6 +890,7 @@ function CoworkerEditor(props: {
                       agentPreset: event.target.value.replace(/[^A-Za-z0-9._:-]/g, ''),
                       actorCustom: true,
                     }),
+                  className: 'cw-input',
                   style: inputStyle,
                 }),
               )
@@ -831,6 +904,22 @@ function CoworkerEditor(props: {
                   placeholder: '<DSH_HOME>/coworker/<id>',
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     update({ dataDir: event.target.value }),
+                  className: 'cw-input',
+                  style: inputStyle,
+                }),
+              )
+            : null,
+          draft.mode === 'local'
+            ? React.createElement(
+                Field,
+                { label: t('settings.localPort'), hint: t('settings.localPortHint') },
+                React.createElement('input', {
+                  value: draft.localPort,
+                  inputMode: 'numeric',
+                  placeholder: t('settings.localPortPlaceholder'),
+                  onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                    update({ localPort: event.target.value.replace(/[^\d]/g, '') }),
+                  className: 'cw-input',
                   style: inputStyle,
                 }),
               )
@@ -845,6 +934,7 @@ function CoworkerEditor(props: {
                     value: draft.autoStart ? 'yes' : 'no',
                     onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                       update({ autoStart: event.target.value === 'yes' }),
+                    className: 'cw-input',
                     style: inputStyle,
                   },
                   React.createElement('option', { value: 'yes' }, t('common.yes')),
@@ -890,7 +980,11 @@ export function CoworkerSettings(props: {
   const [exposeSubagents, setExposeSubagents] = React.useState('')
   const [allowLocalAgents, setAllowLocalAgents] = React.useState(true)
   const [bridgeMode, setBridgeMode] = React.useState<'none' | 'followup' | 'notice'>('none')
+  const [bridgeTargetMode, setBridgeTargetMode] = React.useState<BridgeTargetMode>('coworker')
   const [bridgeSession, setBridgeSession] = React.useState('')
+  const [sessionManual, setSessionManual] = React.useState(false)
+  const [conversations, setConversations] = React.useState<DshConversationSummary[]>([])
+  const [conversationError, setConversationError] = React.useState<string | null>(null)
   const [toastEnabled, setToastEnabled] = React.useState(true)
   const [browserEnabled, setBrowserEnabled] = React.useState(false)
   const [status, setStatus] = React.useState<string | null>(null)
@@ -898,7 +992,8 @@ export function CoworkerSettings(props: {
   const [busy, setBusy] = React.useState<Record<string, BusyAction>>({})
   const [cardErrors, setCardErrors] = React.useState<Record<string, string>>({})
   const [diagnoses, setDiagnoses] = React.useState<Record<string, string>>({})
-  const [copied, setCopied] = React.useState<Record<string, boolean>>({})
+  const [copiedAdmin, setCopiedAdmin] = React.useState<Record<string, boolean>>({})
+  const [copiedComm, setCopiedComm] = React.useState<Record<string, boolean>>({})
   const [pageError, setPageError] = React.useState<string | null>(null)
   const saveRun = React.useRef<Promise<boolean> | null>(null)
   const saving = busy['__save__'] === 'save'
@@ -913,8 +1008,13 @@ export function CoworkerSettings(props: {
     setExposeSubagents(listText(expose['subagents']))
     setAllowLocalAgents(bool(expose['allowLocalAgents'], true))
     const mode = text(bridge['mode'], 'none')
+    const session = text(bridge['sessionId'])
     setBridgeMode(mode === 'followup' || mode === 'notice' ? mode : 'none')
-    setBridgeSession(text(bridge['sessionId']))
+    setBridgeTargetMode(bridgeTargetModeOf(bridge, session))
+    setBridgeSession(session)
+    setSessionManual(false)
+    setConversations([])
+    setConversationError(null)
     setToastEnabled(bool(notifications['toast'], true))
     setBrowserEnabled(bool(notifications['browser'], false))
     setDirty(false)
@@ -923,7 +1023,8 @@ export function CoworkerSettings(props: {
     setBusy({})
     setCardErrors({})
     setDiagnoses({})
-    setCopied({})
+    setCopiedAdmin({})
+    setCopiedComm({})
     actions.clearSettingsSaved()
   }
 
@@ -932,6 +1033,20 @@ export function CoworkerSettings(props: {
     seedFromSnapshot(state)
     setInitialized(true)
   }, [initialized, state.config, state.ready])
+
+  const loadConversations = React.useCallback(async (): Promise<void> => {
+    setConversationError(null)
+    try {
+      setConversations(await actions.listConversations(50))
+    } catch (error) {
+      setConversationError(errorMessage(error))
+    }
+  }, [actions])
+
+  React.useEffect(() => {
+    if (!initialized || bridgeMode === 'none') return
+    void loadConversations()
+  }, [bridgeMode, initialized, loadConversations])
 
   const markDirty = (): void => {
     setDirty(true)
@@ -992,6 +1107,9 @@ export function CoworkerSettings(props: {
       autoStart: draft.autoStart,
       developmentMode: draft.developmentMode,
       ...(draft.dataDir.trim() ? { dataDir: draft.dataDir.trim() } : {}),
+      ...(draft.mode === 'local' && validLocalPort(draft.localPort) !== null
+        ? { localPort: validLocalPort(draft.localPort) }
+        : {}),
       ...(draft.token ? { token: draft.token } : {}),
       ...(draft.adminToken ? { adminToken: draft.adminToken } : {}),
     })),
@@ -1002,7 +1120,10 @@ export function CoworkerSettings(props: {
     },
     proactiveBridge: {
       mode: bridgeMode,
-      ...(bridgeSession.trim() ? { sessionId: bridgeSession.trim() } : {}),
+      targetMode: bridgeTargetMode,
+      ...(bridgeTargetMode === 'fixed' && bridgeSession.trim()
+        ? { sessionId: bridgeSession.trim() }
+        : {}),
     },
     notifications: { toast: toastEnabled, browser: browserEnabled },
   })
@@ -1018,7 +1139,17 @@ export function CoworkerSettings(props: {
       }
       seen.add(id)
       const issue = urlErrorForDraft(draft, t)
-      if (issue) next[draft.key] = issue
+      if (issue) {
+        next[draft.key] = issue
+        return
+      }
+      if (
+        draft.mode === 'local' &&
+        draft.localPort.trim() !== '' &&
+        validLocalPort(draft.localPort) === null
+      ) {
+        next[draft.key] = t('settings.localPortError')
+      }
     })
     setCardErrors(next)
     const first = Object.values(next)[0]
@@ -1171,17 +1302,30 @@ export function CoworkerSettings(props: {
     }
   }
 
-  const copyAdminToken = async (draft: DraftCoworker): Promise<void> => {
+  const copyCredential = async (
+    draft: DraftCoworker,
+    kind: 'admin' | 'communication',
+  ): Promise<void> => {
     setBusyAction(draft.key, 'copy')
     setCardError(draft.key, '')
     setPageError(null)
     try {
-      const admin = await actions.localAdmin(targetOf(draft))
-      if (!admin.adminToken) throw new Error(t('settings.adminTokenUnavailable'))
+      const credentials = await actions.coworkerCredentials(targetOf(draft))
+      const token = kind === 'admin' ? credentials.adminToken : credentials.communicationToken
+      if (!token) {
+        throw new Error(
+          t(
+            kind === 'admin'
+              ? 'settings.adminTokenUnavailable'
+              : 'settings.communicationTokenUnavailable',
+          ),
+        )
+      }
       if (typeof navigator === 'undefined' || !navigator.clipboard) {
         throw new Error(t('settings.clipboardUnavailable'))
       }
-      await navigator.clipboard.writeText(admin.adminToken)
+      await navigator.clipboard.writeText(token)
+      const setCopied = kind === 'admin' ? setCopiedAdmin : setCopiedComm
       setCopied((current) => ({ ...current, [draft.key]: true }))
       setTimeout(() => setCopied((current) => ({ ...current, [draft.key]: false })), 2_000)
     } catch (error) {
@@ -1202,27 +1346,53 @@ export function CoworkerSettings(props: {
     markDirty()
   }
 
+  const sessionMatches = conversations.some(
+    (conversation) => conversation.conversation_id === bridgeSession,
+  )
+  const sessionSelectValue = sessionMatches && !sessionManual ? bridgeSession : '__manual__'
+  const showSessionInput = sessionManual || !sessionMatches
+  const attentionCoworker =
+    state.coworkers.find((coworker) => coworker.id === state.activeCoworkerId) ?? null
+  const attentionDetail = state.activeCoworkerId
+    ? (state.details[state.activeCoworkerId] ?? null)
+    : null
+
   return React.createElement(
     'div',
     {
       className: 'cw-scroll',
       style: {
-        padding: 14,
+        padding: '18px 24px 28px',
         overflow: 'auto',
         color: colors.label,
+        fontFamily: 'var(--dsw-font-family)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 12,
+        gap: 14,
         maxWidth: 920,
+        boxSizing: 'border-box',
+        width: '100%',
+        margin: '0 auto',
       },
     },
     React.createElement(
       'div',
       null,
-      React.createElement('div', { style: { fontSize: 15, fontWeight: 600 } }, t('settings.title')),
       React.createElement(
         'div',
-        { style: { fontSize: 12, color: colors.labelSecondary, marginTop: 2 } },
+        { style: { fontSize: 16, fontWeight: 500, lineHeight: '24px' } },
+        t('settings.title'),
+      ),
+      React.createElement(
+        'div',
+        {
+          style: {
+            fontSize: 12,
+            lineHeight: '18px',
+            color: colors.labelSecondary,
+            marginTop: 2,
+          },
+        },
         t('settings.description'),
       ),
     ),
@@ -1239,8 +1409,8 @@ export function CoworkerSettings(props: {
           'div',
           {
             style: {
-              background: 'rgba(69,196,138,.12)',
-              border: `1px solid ${colors.success}`,
+              background: 'var(--dsw-alias-state-success-tertiary, rgba(45, 164, 78, 0.1))',
+              border: `0.5px solid ${colors.success}`,
               color: colors.success,
               borderRadius: 8,
               padding: '6px 10px',
@@ -1253,7 +1423,11 @@ export function CoworkerSettings(props: {
     React.createElement(
       'div',
       { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-      React.createElement('strong', { style: { fontSize: 13, flex: 1 } }, t('settings.list')),
+      React.createElement(
+        'strong',
+        { style: { fontSize: 16, fontWeight: 500, flex: 1 } },
+        t('settings.list'),
+      ),
       dirty ? React.createElement(Badge, { tone: 'warning' }, t('settings.unsaved')) : null,
       React.createElement(
         Button,
@@ -1292,29 +1466,33 @@ export function CoworkerSettings(props: {
               busy: busy[draft.key],
               cardError: cardErrors[draft.key] || undefined,
               diagnosis: diagnoses[draft.key],
-              copied: copied[draft.key] === true,
+              copiedAdmin: copiedAdmin[draft.key] === true,
+              copiedComm: copiedComm[draft.key] === true,
               locked: saving || busy[draft.key] !== undefined,
               onChange: (next) => updateDraft(index, next),
               onRemove: () => removeDraft(index),
               onStart: () => void start(draft),
               onStop: () => void stop(draft),
               onDiagnose: () => void diagnose(draft),
-              onCopyAdmin: () => void copyAdminToken(draft),
+              onCopyAdmin: () => void copyCredential(draft, 'admin'),
+              onCopyComm: () => void copyCredential(draft, 'communication'),
             }),
           ),
     React.createElement(
       'section',
       {
+        className: 'cw-card',
         style: {
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
         },
       },
-      React.createElement('strong', { style: { fontSize: 13 } }, t('settings.agentAccess')),
+      React.createElement(
+        'strong',
+        { style: { fontSize: 16, fontWeight: 500 } },
+        t('settings.agentAccess'),
+      ),
       React.createElement(
         'div',
         { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
@@ -1331,6 +1509,7 @@ export function CoworkerSettings(props: {
               setExposePresets(event.target.value)
               markDirty()
             },
+            className: 'cw-input',
             style: inputStyle,
           }),
         ),
@@ -1347,6 +1526,7 @@ export function CoworkerSettings(props: {
               setExposeSubagents(event.target.value)
               markDirty()
             },
+            className: 'cw-input',
             style: inputStyle,
           }),
         ),
@@ -1362,6 +1542,7 @@ export function CoworkerSettings(props: {
               setAllowLocalAgents(event.target.value === 'yes')
               markDirty()
             },
+            className: 'cw-input',
             style: inputStyle,
           },
           React.createElement('option', { value: 'yes' }, t('common.yes')),
@@ -1372,20 +1553,17 @@ export function CoworkerSettings(props: {
     React.createElement(
       'details',
       {
-        style: {
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-        },
+        className: 'cw-card',
+        style: { padding: 12 },
       },
       React.createElement(
         'summary',
-        { style: { cursor: 'pointer', fontSize: 13, fontWeight: 600 } },
+        { style: { cursor: 'pointer', fontSize: 14, fontWeight: 500, lineHeight: '22px' } },
         t('settings.proactiveBridge'),
       ),
       React.createElement(
         'div',
-        { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
+        { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
         React.createElement(Hint, null, t('settings.proactiveBridgeHint')),
         React.createElement(
           Field,
@@ -1398,6 +1576,7 @@ export function CoworkerSettings(props: {
                 setBridgeMode(event.target.value as 'none' | 'followup' | 'notice')
                 markDirty()
               },
+              className: 'cw-input',
               style: inputStyle,
             },
             React.createElement('option', { value: 'none' }, t('settings.proactiveMode.none')),
@@ -1412,35 +1591,140 @@ export function CoworkerSettings(props: {
         bridgeMode === 'none'
           ? null
           : React.createElement(
-              Field,
-              {
-                label: t('settings.proactiveSession'),
-                hint: t('settings.proactiveSessionHint'),
-              },
-              React.createElement('input', {
-                value: bridgeSession,
-                onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-                  setBridgeSession(event.target.value)
-                  markDirty()
+              React.Fragment,
+              null,
+              React.createElement(
+                Field,
+                {
+                  label: t('settings.proactiveTargetMode'),
+                  hint: t('settings.proactiveTargetModeHint'),
                 },
-                style: inputStyle,
-              }),
+                React.createElement(
+                  'select',
+                  {
+                    value: bridgeTargetMode,
+                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                      setBridgeTargetMode(event.target.value as BridgeTargetMode)
+                      markDirty()
+                    },
+                    className: 'cw-input',
+                    style: inputStyle,
+                  },
+                  React.createElement(
+                    'option',
+                    { value: 'coworker' },
+                    t('settings.proactiveTargetMode.coworker'),
+                  ),
+                  React.createElement(
+                    'option',
+                    { value: 'latest' },
+                    t('settings.proactiveTargetMode.latest'),
+                  ),
+                  React.createElement(
+                    'option',
+                    { value: 'new' },
+                    t('settings.proactiveTargetMode.new'),
+                  ),
+                  React.createElement(
+                    'option',
+                    { value: 'fixed' },
+                    t('settings.proactiveTargetMode.fixed'),
+                  ),
+                ),
+              ),
+              bridgeTargetMode === 'fixed'
+                ? React.createElement(
+                    Field,
+                    {
+                      label: t('settings.proactiveSession'),
+                      hint: t('settings.proactiveSessionHint'),
+                    },
+                    React.createElement(
+                      'select',
+                      {
+                        value: sessionSelectValue,
+                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                          const value = event.target.value
+                          if (value === '__manual__') {
+                            setSessionManual(true)
+                            setBridgeSession('')
+                            markDirty()
+                            return
+                          }
+                          setSessionManual(false)
+                          setBridgeSession(value)
+                          markDirty()
+                        },
+                        className: 'cw-input',
+                        style: inputStyle,
+                      },
+                      conversations.map((conversation) =>
+                        React.createElement(
+                          'option',
+                          {
+                            key: conversation.conversation_id,
+                            value: conversation.conversation_id,
+                          },
+                          `${conversation.title}${
+                            conversation.live === true ? ` · ${t('status.online')}` : ''
+                          }`,
+                        ),
+                      ),
+                      React.createElement(
+                        'option',
+                        { value: '__manual__' },
+                        t('settings.proactiveSessionManual'),
+                      ),
+                    ),
+                    showSessionInput
+                      ? React.createElement('input', {
+                          value: bridgeSession,
+                          placeholder: t('settings.proactiveSessionPlaceholder'),
+                          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                            setSessionManual(true)
+                            setBridgeSession(event.target.value)
+                            markDirty()
+                          },
+                          className: 'cw-input',
+                          style: { ...inputStyle, marginTop: 6 },
+                        })
+                      : null,
+                    conversationError
+                      ? React.createElement(
+                          Hint,
+                          { tone: 'warning' },
+                          `${t('settings.proactiveSessionLoadFailed')}: ${conversationError}`,
+                        )
+                      : null,
+                    React.createElement(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'cw-link-btn',
+                        onClick: () => void loadConversations(),
+                      },
+                      t('settings.proactiveSessionRefresh'),
+                    ),
+                  )
+                : null,
             ),
       ),
     ),
     React.createElement(
       'section',
       {
+        className: 'cw-card',
         style: {
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
         },
       },
-      React.createElement('strong', { style: { fontSize: 13 } }, t('settings.notifications')),
+      React.createElement(
+        'strong',
+        { style: { fontSize: 16, fontWeight: 500 } },
+        t('settings.notifications'),
+      ),
       React.createElement(
         'div',
         {
@@ -1471,6 +1755,54 @@ export function CoworkerSettings(props: {
           }),
           t('settings.browserNotifications'),
         ),
+      ),
+    ),
+    React.createElement(
+      'details',
+      {
+        className: 'cw-card',
+        style: { padding: 12 },
+      },
+      React.createElement(
+        'summary',
+        { style: { cursor: 'pointer', fontSize: 14, fontWeight: 500, lineHeight: '22px' } },
+        t('settings.attentionSection'),
+      ),
+      React.createElement(
+        'div',
+        { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
+        React.createElement(Hint, null, t('settings.attentionHint')),
+        state.coworkers.length > 1
+          ? React.createElement(
+              Field,
+              { label: t('settings.attentionTeammate') },
+              React.createElement(
+                'select',
+                {
+                  value: state.activeCoworkerId ?? '',
+                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                    actions.selectCoworker(event.target.value),
+                  className: 'cw-input',
+                  style: inputStyle,
+                },
+                state.coworkers.map((coworker) =>
+                  React.createElement(
+                    'option',
+                    { key: coworker.id, value: coworker.id },
+                    coworker.displayName,
+                  ),
+                ),
+              ),
+            )
+          : null,
+        attentionCoworker
+          ? React.createElement(AttentionPanel, {
+              t,
+              coworker: attentionCoworker,
+              detail: attentionDetail,
+              actions,
+            })
+          : React.createElement(EmptyState, null, t('settings.attentionEmpty')),
       ),
     ),
     React.createElement(

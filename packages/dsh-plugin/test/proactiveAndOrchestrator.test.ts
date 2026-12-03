@@ -192,6 +192,7 @@ function fakeContext(
         {
           header: {
             id: 'session-1',
+            title: 'Real session title',
             cwd: 'C:/work/alpha',
             createdAt: new Date('2026-01-02T03:04:05Z').getTime(),
             agentPreset: 'cordis',
@@ -359,13 +360,13 @@ describe('agent orchestrator', () => {
     const capabilities = snapshot['capabilities'] as Record<string, unknown>
     expect(capabilities['presets']).toEqual(['standard', 'ptc', 'cordis'])
     expect(capabilities['subagents']).toEqual(['codex', 'claude-code'])
+    expect(capabilities['session_routing']).toEqual(['list', 'continue', 'new'])
     const projects = snapshot['projects'] as Array<Record<string, unknown>>
     expect(projects).toHaveLength(2)
-    expect(
-      (projects[0]?.['recent_conversations'] as Array<Record<string, unknown>>)[0]?.[
-        'conversation_id'
-      ],
-    ).toBe('session-1')
+    const recent = projects[0]?.['recent_conversations'] as Array<Record<string, unknown>>
+    expect(recent[0]?.['conversation_id']).toBe('session-1')
+    expect(recent[0]?.['title']).toBe('Real session title')
+    expect(recent[0]?.['live']).toBe(true)
 
     await orchestrator.publishSnapshots(false)
     expect(pool.posted).toHaveLength(1)
@@ -410,7 +411,12 @@ describe('agent orchestrator', () => {
         prompt: 'Continue',
       },
     })
-    expect(agents.resumed).toHaveLength(1)
+    const resumeResult = pool.posted.find(
+      (entry) =>
+        entry.type === 'desktop.command.result' && entry.payload['request_id'] === 'r-resume',
+    )
+    expect(resumeResult?.payload['live_reused']).toBe(true)
+    expect(agents.resumed).toHaveLength(0)
     expect(agents.followups).toHaveLength(2)
 
     await orchestrator.handleCommand('alpha', {
@@ -423,6 +429,7 @@ describe('agent orchestrator', () => {
     const conversations = listResult?.payload['conversations'] as Array<Record<string, unknown>>
     expect(conversations).toHaveLength(1)
     expect(conversations[0]?.['conversation_id']).toBe('session-1')
+    expect(conversations[0]?.['title']).toBe('Real session title')
     orchestrator.dispose()
   })
 
@@ -688,6 +695,214 @@ describe('agent orchestrator', () => {
     expect(agents.followups).toHaveLength(1)
     expect(agents.appended).toHaveLength(1)
     noticeOrchestrator.dispose()
+  })
+
+  it('continues live sessions, resumes cold sessions, and starts new ones on command', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = new CoworkerAgentOrchestrator({
+      ctx,
+      config: normalizeConfig(rawConfig()),
+      pool: pool as unknown as ConnectionPool,
+      hub: new ProactiveHub(),
+    })
+    const result = (requestId: string): Record<string, unknown> =>
+      pool.posted.find(
+        (entry) =>
+          entry.type === 'desktop.command.result' && entry.payload['request_id'] === requestId,
+      )?.payload ?? {}
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'start_local_agent', request_id: 'r-new', prompt: 'Start' },
+    })
+    const liveSession = String(result('r-new')['session_id'])
+    expect(result('r-new')['created']).toBe(true)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'resume_local_agent',
+        request_id: 'r-live',
+        session_id: liveSession,
+        prompt: 'Continue live',
+      },
+    })
+    expect(result('r-live')).toMatchObject({ resumed: true, live_reused: true })
+    expect(agents.resumed).toHaveLength(0)
+    expect(agents.followups).toHaveLength(2)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'continue_local_agent',
+        request_id: 'r-cold',
+        conversation_id: 'cold-session',
+        prompt: 'Continue cold',
+        mode: 'notice',
+      },
+    })
+    expect(result('r-cold')).toMatchObject({ resumed: true, live_reused: false })
+    expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'cold-session' })
+    expect(agents.followups).toHaveLength(2)
+    expect(agents.appended).toHaveLength(1)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'new_local_agent', request_id: 'r-brand-new', prompt: 'Fresh' },
+    })
+    expect(result('r-brand-new')['created']).toBe(true)
+    expect(result('r-brand-new')['session_id']).not.toBe(liveSession)
+
+    const createdBeforeAssign = agents.created.length
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'assign_local_agent',
+        request_id: 'r-assign-existing',
+        session_id: liveSession,
+        prompt: 'Assign existing',
+      },
+    })
+    expect(result('r-assign-existing')).toMatchObject({ resumed: true, live_reused: true })
+    expect(agents.created).toHaveLength(createdBeforeAssign)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'assign_local_agent', request_id: 'r-assign-new', prompt: 'Assign new' },
+    })
+    expect(result('r-assign-new')['created']).toBe(true)
+    expect(agents.created).toHaveLength(createdBeforeAssign + 1)
+    orchestrator.dispose()
+  })
+
+  it('routes proactive messages by targetMode and message.extra overrides', async () => {
+    const makeMessage = (id: string, extra: Record<string, unknown> = {}): ProactiveMessage => ({
+      id,
+      coworkerId: 'alpha',
+      channelId: 'main',
+      actor: 'main',
+      text: `Bridge ${id}`,
+      attachments: [],
+      extra,
+      timestamp: new Date().toISOString(),
+      fromUser: false,
+    })
+
+    // coworker (no live agent) continues the newest recorded conversation.
+    {
+      const { ctx, agents } = fakeContext()
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: { mode: 'followup', targetMode: 'coworker' },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(makeMessage('coworker'))
+      expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'session-1' })
+      expect(agents.followups).toHaveLength(1)
+      orchestrator.dispose()
+    }
+
+    // latest prefers a live agent over any recorded session.
+    {
+      const { ctx, agents } = fakeContext()
+      const live = fakeAgent('live-latest', agents)
+      agents.agents.set('live-latest', live)
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: { mode: 'notice', targetMode: 'latest' },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(makeMessage('latest-live'))
+      expect(agents.resumed).toHaveLength(0)
+      expect(agents.followups).toHaveLength(0)
+      expect(agents.appended).toHaveLength(1)
+      orchestrator.dispose()
+    }
+
+    // new always creates a fresh DSH session.
+    {
+      const { ctx, agents } = fakeContext()
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: { mode: 'followup', targetMode: 'new' },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(makeMessage('new'))
+      expect(agents.created).toHaveLength(1)
+      expect(agents.followups).toHaveLength(1)
+      orchestrator.dispose()
+    }
+
+    // fixed resumes a configured cold session.
+    {
+      const { ctx, agents } = fakeContext()
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: {
+            mode: 'followup',
+            targetMode: 'fixed',
+            sessionId: 'fixed-session',
+          },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(makeMessage('fixed'))
+      expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'fixed-session' })
+      expect(agents.followups).toHaveLength(1)
+      orchestrator.dispose()
+    }
+
+    // A per-message target session overrides the configured policy.
+    {
+      const { ctx, agents } = fakeContext()
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: { mode: 'followup', targetMode: 'new' },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(
+        makeMessage('explicit', { target_session_id: 'chosen-session' }),
+      )
+      expect(agents.created).toHaveLength(0)
+      expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'chosen-session' })
+      orchestrator.dispose()
+    }
+
+    // A message can also force a brand-new session under a fixed policy.
+    {
+      const { ctx, agents } = fakeContext()
+      const orchestrator = new CoworkerAgentOrchestrator({
+        ctx,
+        config: normalizeConfig({
+          ...rawConfig(),
+          proactiveBridge: {
+            mode: 'followup',
+            targetMode: 'fixed',
+            sessionId: 'fixed-session',
+          },
+        }),
+        pool: new StubPool(['alpha']) as unknown as ConnectionPool,
+        hub: new ProactiveHub(),
+      })
+      await orchestrator.handleIncomingMessage(makeMessage('forced-new', { new_session: true }))
+      expect(agents.resumed).toHaveLength(0)
+      expect(agents.created).toHaveLength(1)
+      orchestrator.dispose()
+    }
   })
 })
 

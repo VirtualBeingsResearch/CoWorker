@@ -19,7 +19,9 @@ function inline(textValue: string, keyPrefix: string): React.ReactNode[] {
             href: match[3],
             target: '_blank',
             rel: 'noreferrer noopener',
-            style: { color: 'var(--dsw-alias-brand-primary, #6b8cff)' },
+            style: {
+              color: 'var(--dsw-alias-link, var(--dsw-alias-brand-primary, #4d6bfe))',
+            },
           },
           match[2],
         ),
@@ -69,7 +71,7 @@ export function Markdown(props: { text: string }): React.ReactElement {
                 fontSize: 11,
                 opacity: 0.6,
                 marginBottom: 4,
-                fontFamily: 'ui-monospace, monospace',
+                fontFamily: 'var(--ds-font-family-code)',
               },
             },
             language || 'code',
@@ -152,7 +154,11 @@ export function Markdown(props: { text: string }): React.ReactElement {
       blocks.push(
         React.createElement('hr', {
           key: `hr-${key++}`,
-          style: { border: 'none', borderTop: '1px solid rgba(140,150,170,.25)', margin: '10px 0' },
+          style: {
+            border: 'none',
+            borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16))',
+            margin: '10px 0',
+          },
         }),
       )
       index += 1

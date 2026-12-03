@@ -246,6 +246,14 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const id = connectionFor(deps, payload)
           return ok(deps.pool.statusOf(id))
         }
+        case 'coworkers.credentials': {
+          const id = connectionFor(deps, payload)
+          const credentials = deps.pool.credentialsFor(id)
+          if (!credentials) {
+            return fail('coworker/not_found', `unknown coworker ${id}`, { coworkerId: id })
+          }
+          return ok(credentials)
+        }
         case 'coworkers.connect': {
           const id = connectionFor(deps, payload)
           return ok(await deps.pool.connect(id))

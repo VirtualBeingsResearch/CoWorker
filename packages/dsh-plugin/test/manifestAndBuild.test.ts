@@ -55,8 +55,10 @@ describe('DSH plugin manifest', () => {
     expect((dsh['bundle'] as Record<string, unknown>)['patch']).toBe('./cordis.patch.yml')
     const client = dsh['client'] as Record<string, unknown>
     expect(client['platform']).toBe('web')
-    expect(client['immediately']).toBe(true)
+    expect(client['immediately']).toBeUndefined()
     expect(client['inject']).toContain('@deepseek-ai/dsh-client-ui-conversation')
+    expect(client['inject']).toContain('@deepseek-ai/dsh-client-ui-layout')
+    expect(client['inject']).toContain('@deepseek-ai/dsh-client-ui-sidebar')
     expect(Array.isArray(client['external'])).toBe(true)
     const files = manifest['files'] as string[]
     for (const entry of ['dist', 'locale', 'docs', 'icon.svg', 'cordis.patch.yml']) {

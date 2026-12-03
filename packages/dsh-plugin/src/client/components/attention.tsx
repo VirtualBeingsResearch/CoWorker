@@ -77,14 +77,15 @@ export function AttentionPanel(props: {
     {
       className: 'cw-scroll',
       style: {
-        padding: 14,
-        overflow: 'auto',
-        height: '100%',
+        padding: 0,
+        overflow: 'visible',
+        height: 'auto',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: 12,
+        gap: 10,
         color: colors.label,
+        fontFamily: 'var(--dsw-font-family)',
       },
     },
     React.createElement(
@@ -92,7 +93,7 @@ export function AttentionPanel(props: {
       { style: { display: 'flex', alignItems: 'center', gap: 8 } },
       React.createElement(
         'div',
-        { style: { fontWeight: 600, fontSize: 14 } },
+        { style: { fontWeight: 500, fontSize: 16, lineHeight: '24px' } },
         t('attention.title'),
       ),
       coworker
@@ -119,11 +120,8 @@ export function AttentionPanel(props: {
             'section',
             {
               key: id,
+              className: 'cw-card',
               style: {
-                border: `1px solid ${colors.border}`,
-                borderRadius: 10,
-                background: colors.bgSoft,
-                padding: 10,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
@@ -132,7 +130,7 @@ export function AttentionPanel(props: {
             React.createElement(
               'div',
               { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              React.createElement('strong', { style: { fontSize: 13 } }, id),
+              React.createElement('strong', { style: { fontSize: 14, fontWeight: 500 } }, id),
               React.createElement(Badge, null, `v${text(owner['version'])}`),
               ...(array(owner['history_versions']).length > 0
                 ? [
@@ -248,16 +246,18 @@ export function AttentionPanel(props: {
       ? React.createElement(
           'section',
           {
+            className: 'cw-card',
             style: {
-              border: `1px solid ${colors.border}`,
-              borderRadius: 10,
-              padding: 10,
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
             },
           },
-          React.createElement('strong', { style: { fontSize: 13 } }, t('attention.apply')),
+          React.createElement(
+            'strong',
+            { style: { fontSize: 14, fontWeight: 500 } },
+            t('attention.apply'),
+          ),
           React.createElement(
             'div',
             { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
@@ -270,6 +270,7 @@ export function AttentionPanel(props: {
                   value: ownerId,
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                     setOwnerId(event.target.value),
+                  className: 'cw-input',
                   style: inputStyle,
                 },
                 (list.length > 0 ? list.map((owner) => text(owner['owner_id'])) : ['main']).map(
@@ -286,6 +287,7 @@ export function AttentionPanel(props: {
                   value: mode,
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                     setMode(event.target.value),
+                  className: 'cw-input',
                   style: inputStyle,
                 },
                 ['immediate', 'digest', 'badge', 'mention_or_badge'].map((value) =>
@@ -301,6 +303,7 @@ export function AttentionPanel(props: {
                 placeholder: 'room:frontend',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setChannelKey(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -311,6 +314,7 @@ export function AttentionPanel(props: {
                 value: reason,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setReason(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -378,6 +382,7 @@ export function AttentionPanel(props: {
                 value: focus,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setFocus(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -391,6 +396,7 @@ export function AttentionPanel(props: {
                   value: version,
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     setVersion(event.target.value),
+                  className: 'cw-input',
                   style: inputStyle,
                 }),
                 React.createElement(
@@ -421,6 +427,7 @@ export function AttentionPanel(props: {
                   value: ruleKind,
                   onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
                     setRuleKind(event.target.value as 'keyword' | 'sender' | 'channel'),
+                  className: 'cw-input',
                   style: inputStyle,
                 },
                 ['keyword', 'sender', 'channel'].map((value) =>
@@ -432,6 +439,7 @@ export function AttentionPanel(props: {
                 placeholder: 'pattern',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setRulePattern(event.target.value),
+                className: 'cw-input',
                 style: inputStyle,
               }),
             ),
@@ -485,6 +493,7 @@ export function AttentionPanel(props: {
               value: removeRule,
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 setRemoveRule(event.target.value),
+              className: 'cw-input',
               style: inputStyle,
             }),
           ),

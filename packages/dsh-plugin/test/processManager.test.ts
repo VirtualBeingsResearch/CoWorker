@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -30,6 +31,7 @@ function mockLlm(): LlmAdapter {
 
 function fakeHandle(
   onStop: () => void,
+  port = 45_678,
 ): LocalCoworkerHandleLike & { emit(event: { type: string }): void } {
   const listeners = new Set<(event: { type: string; [key: string]: unknown }) => void>()
   let exitResolve: (code: number | null) => void = () => {}
@@ -37,8 +39,8 @@ function fakeHandle(
     exitResolve = resolve
   })
   return {
-    url: 'http://127.0.0.1:45678',
-    port: 45678,
+    url: `http://127.0.0.1:${port}`,
+    port,
     communicationToken: 'token-from-child',
     pid: 4242,
     stop: async () => {
@@ -54,6 +56,22 @@ function fakeHandle(
       for (const listener of listeners) listener(event)
     },
   }
+}
+
+function portAvailable(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.once('error', () => resolve(false))
+    server.once('listening', () => server.close(() => resolve(true)))
+    server.listen(port, '127.0.0.1')
+  })
+}
+
+async function freePort(start = 18_760): Promise<number> {
+  for (let port = start; port < start + 500; port += 1) {
+    if (await portAvailable(port)) return port
+  }
+  throw new Error('no free test port')
 }
 
 describe('local Coworker entry point discovery', () => {
@@ -123,6 +141,55 @@ describe('local Coworker manager', () => {
     expect(stop).toHaveBeenCalledTimes(1)
     expect(manager.state).toBe('stopped')
     expect(manager.diagnose().llmBridge.state).toBe('disabled')
+  })
+
+  it('reuses the persisted local port across restarts and accepts an explicit override', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-manager-port-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const dataDir = path.join(root, 'stable')
+    mkdirSync(dataDir, { recursive: true })
+    const remembered = await freePort()
+    writeFileSync(path.join(dataDir, '.local-port'), String(remembered))
+
+    const captured: LocalLauncherOptions[] = []
+    const makeManager = (port?: number): LocalCoworkerManager =>
+      new LocalCoworkerManager({
+        dshHome: root,
+        instanceId: 'stable',
+        dataDir,
+        ...(port !== undefined ? { port } : {}),
+        launcher: async (options) => {
+          captured.push(options)
+          return fakeHandle(() => {}, options.port ?? remembered)
+        },
+        startupTimeoutMs: 1_000,
+      })
+
+    const first = makeManager()
+    cleanups.push(async () => {
+      await first.stop()
+    })
+    await first.start()
+    expect(captured[0]?.port).toBe(remembered)
+    expect(readFileSync(path.join(dataDir, '.local-port'), 'utf8')).toBe(String(remembered))
+    await first.stop()
+
+    const second = makeManager()
+    cleanups.push(async () => {
+      await second.stop()
+    })
+    await second.start()
+    expect(captured[1]?.port).toBe(remembered)
+    await second.stop()
+
+    const explicit = await freePort(remembered + 1)
+    const third = makeManager(explicit)
+    cleanups.push(async () => {
+      await third.stop()
+    })
+    await third.start()
+    expect(captured[2]?.port).toBe(explicit)
+    expect(readFileSync(path.join(dataDir, '.local-port'), 'utf8')).toBe(String(explicit))
   })
 
   it('reports a child exit as an error when auto-restart is off', async () => {

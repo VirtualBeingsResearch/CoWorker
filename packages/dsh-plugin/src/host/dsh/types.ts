@@ -26,6 +26,7 @@ export interface DshMessage {
 
 export interface DshSessionHeader {
   readonly id: string
+  readonly title?: string
   readonly createdAt?: number
   readonly cwd?: string
   readonly agentPreset?: string
@@ -96,6 +97,8 @@ export interface DshSubagents {
 
 export interface DshSessionRecord {
   readonly header: DshSessionHeader
+  /** Optional display title persisted alongside a session header. */
+  readonly title?: string
   readonly live?: boolean
   readonly persisted?: boolean
 }
@@ -103,6 +106,10 @@ export interface DshSessionRecord {
 export interface DshSessionQuery {
   listSessions(): Promise<readonly DshSessionRecord[]>
   readSession?(id: string): Promise<{ header?: DshSessionHeader; events?: readonly unknown[] }>
+  /** Optional folded title read (one session). */
+  readTitle?(id: string): Promise<{ title?: string } | string | undefined>
+  /** Optional batched title observation used by newer DSH releases. */
+  readTitleSnapshots?(ids: readonly string[]): Promise<readonly unknown[]>
 }
 
 export interface DshSessionController {

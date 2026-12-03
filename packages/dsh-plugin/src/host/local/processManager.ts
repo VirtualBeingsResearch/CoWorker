@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DshLlmBridgeServer, type LlmAdapter } from './llmBridge.js'
@@ -10,6 +11,8 @@ export type LocalCoworkerState = 'stopped' | 'starting' | 'running' | 'error'
 export interface LocalLauncherOptions {
   dataDir: string
   workspaceRoot?: string
+  /** Preferred fixed loopback port; 0/omitted lets the OS choose. */
+  port?: number
   communicationToken?: string
   adminToken?: string
   upstreamLlm?: {
@@ -42,6 +45,8 @@ export interface LocalCoworkerManagerOptions {
   readonly instanceId: string
   readonly dataDir: string
   readonly workspaceRoot?: string
+  /** User-configured fixed port; omitted means a stable auto-allocated port. */
+  readonly port?: number
   readonly autoRestart?: boolean
   readonly entryPoint?: string
   readonly startupTimeoutMs?: number
@@ -75,6 +80,96 @@ export interface LocalCoworkerDiagnosis {
 
 const LOG_LIMIT = 200
 const RESTART_DELAY_MS = 1_500
+const LOCAL_PORT_START = 18_760
+const LOCAL_PORT_RANGE = 1_000
+const LOCAL_PORT_ATTEMPTS = 20
+const LOCAL_PORT_FILE = '.local-port'
+
+function validPort(value: unknown): number | undefined {
+  const port = Number(value)
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : undefined
+}
+
+/**
+ * Deterministic preferred port for an instance, used only when neither the
+ * user nor the remembered port file supplies one. FNV-1a keeps the mapping
+ * stable across processes and Node versions.
+ */
+function preferredPort(instanceId: string): number {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < instanceId.length; index += 1) {
+    hash ^= instanceId.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return LOCAL_PORT_START + (hash % LOCAL_PORT_RANGE)
+}
+
+function rememberedPort(dataDir: string): number | undefined {
+  try {
+    return validPort(readFileSync(path.join(dataDir, LOCAL_PORT_FILE), 'utf8').trim())
+  } catch {
+    return undefined
+  }
+}
+
+/** Persist the actually bound port so later restarts keep the exact same one. */
+function persistPort(dataDir: string, port: number): void {
+  if (!validPort(port)) return
+  try {
+    mkdirSync(dataDir, { recursive: true })
+    writeFileSync(path.join(dataDir, LOCAL_PORT_FILE), String(port), 'utf8')
+  } catch {
+    // A read-only data directory must not prevent the child from running.
+  }
+}
+
+/** Ask the OS whether a loopback port can be bound right now. */
+function portAvailable(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const server = createServer()
+    const settle = (available: boolean): void => {
+      server.removeAllListeners()
+      resolve(available)
+    }
+    server.once('error', () => settle(false))
+    server.once('listening', () => {
+      server.close(() => settle(true))
+    })
+    try {
+      server.listen(port, '127.0.0.1')
+    } catch {
+      settle(false)
+    }
+  })
+}
+
+/**
+ * Choose a loopback port before spawning:
+ * 1. an explicit `options.port`, else the persisted `<dataDir>/.local-port`,
+ *    else a deterministic hash of the instance id;
+ * 2. probe that port and up to 20 subsequent candidates;
+ * 3. fall back to 0 (OS-assigned) when every candidate is occupied.
+ */
+async function resolveLaunchPort(options: LocalCoworkerManagerOptions): Promise<number> {
+  const explicit = validPort(options.port)
+  const remembered = explicit === undefined ? rememberedPort(options.dataDir) : undefined
+  const direct = explicit ?? remembered
+  if (direct !== undefined) {
+    for (let offset = 0; offset <= LOCAL_PORT_ATTEMPTS; offset += 1) {
+      const candidate = direct + offset
+      if (candidate > 65535) break
+      if (await portAvailable(candidate)) return candidate
+    }
+    return 0
+  }
+  const preferred = preferredPort(options.instanceId)
+  for (let offset = 0; offset <= LOCAL_PORT_ATTEMPTS; offset += 1) {
+    const candidate =
+      LOCAL_PORT_START + ((preferred - LOCAL_PORT_START + offset) % LOCAL_PORT_RANGE)
+    if (await portAvailable(candidate)) return candidate
+  }
+  return 0
+}
 
 /**
  * Resolve the bundled CoWorker CLI entry without requiring `@coworker/server`
@@ -238,9 +333,11 @@ export class LocalCoworkerManager {
       const entryPoint = this.options.entryPoint ?? defaultEntryPoint()
       this.adminTokenValue = randomBytes(32).toString('base64url')
       const bridgeInfo = this.bridge?.info
+      const port = await resolveLaunchPort(this.options)
       const handle = await launcher({
         dataDir: this.options.dataDir,
         ...(this.options.workspaceRoot ? { workspaceRoot: this.options.workspaceRoot } : {}),
+        port,
         adminToken: this.adminTokenValue,
         ...(bridgeInfo && bridgeInfo.url
           ? {
@@ -264,6 +361,7 @@ export class LocalCoworkerManager {
         return this.diagnose()
       }
       this.handle = handle
+      persistPort(this.options.dataDir, handle.port)
       this.setState('running', `local Coworker ready at ${handle.url}`)
       this.unsubscribe = handle.onEvent((event) => {
         this.pushLog(`event ${event.type}${event['error'] ? `: ${String(event['error'])}` : ''}`)
