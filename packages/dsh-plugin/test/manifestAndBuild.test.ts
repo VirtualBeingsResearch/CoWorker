@@ -161,6 +161,9 @@ describe('DSH plugin build artifacts', () => {
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'index.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'client.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'catalogs.json'))).toBe(true)
+    expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'public', 'index.html'))).toBe(
+      true,
+    )
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'coworker-cli.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'dist', 'local-host.js'))).toBe(true)
     expect(existsSync(path.join(packageRoot, 'dist-pkg', 'locale', 'en.json'))).toBe(true)

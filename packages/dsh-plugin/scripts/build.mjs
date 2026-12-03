@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -155,6 +163,14 @@ if (!existsSync(catalogs)) {
   throw new Error('packages/i18n/dist/catalogs.json is missing; build @coworker/i18n first')
 }
 copyFileSync(catalogs, path.join(dist, 'catalogs.json'))
+
+const webPublic = path.resolve(root, '..', 'server', 'public')
+if (!existsSync(path.join(webPublic, 'index.html'))) {
+  throw new Error(
+    'packages/server/public/index.html is missing; run `npm --prefix web run build` first',
+  )
+}
+cpSync(webPublic, path.join(dist, 'public'), { recursive: true })
 
 for (const file of ['index.js', 'client.js', 'coworker-cli.js', 'local-host.js']) {
   execFileSync(process.execPath, ['--check', path.join(dist, file)], { stdio: 'inherit' })

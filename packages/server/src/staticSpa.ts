@@ -28,6 +28,7 @@ export function resolveWebDistDir(explicitDir?: string): string | null {
   }
   const here = path.dirname(fileURLToPath(import.meta.url))
   const candidates = [
+    path.resolve(here, 'public'),
     path.resolve(here, '../public'),
     path.resolve(here, '../../public'),
     path.resolve(process.cwd(), 'packages/server/public'),
