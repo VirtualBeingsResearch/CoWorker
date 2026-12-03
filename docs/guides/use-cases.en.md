@@ -26,15 +26,15 @@ Goal: let members share durable background while isolating short-term conversati
 - Use a separate `participant_id` for every member.
 - Compose project orientation, critical Skills, and memory tags in a Palace.
 - Retain important decisions only after human confirmation.
-- Transfer results through a Channel or Desktop; conversation isolation separates context and is not an authorization boundary.
+- Transfer results through a Channel or the DSH plugin; conversation isolation separates context and is not an authorization boundary.
 
-## Desktop multi-agent collaboration
+## DSH multi-agent collaboration
 
-Goal: coordinate Local, Codex, Claude Code, and Coworker in one workbench.
+Goal: coordinate local agents, Codex/Claude Code, and Coworker inside a DeepSeek Harness workbench.
 
-1. Connect the intended Coworker and inspect actor health.
+1. Install the plugin in DSH, connect the intended Coworker, and inspect actor health.
 2. Start work in the correct project and conversation.
-3. Give Codex or Claude a bounded task.
+3. Give a local agent a bounded task.
 4. Explicitly send the result to Coworker for synthesis, retention, or further work.
 5. Inspect tool activity and destination participant before delivery.
 

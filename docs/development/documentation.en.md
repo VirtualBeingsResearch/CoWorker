@@ -60,7 +60,7 @@ screenshot would expose too much unrelated UI.
 
 Never capture a personal or production instance. Use a disposable workspace, browser profile, and
 runtime data directory, then build the minimum scenario from a blank state. Do not load a personal
-`.env`, `providers.json`, `data/`, browser sync account, or real Desktop history. The entire
+`.env`, `providers.json`, `data/`, browser sync account, or real conversation history. The entire
 disposable environment should be safe to discard after capture.
 
 Synthetic content should be coherent, readable, and clearly invalid. For example:

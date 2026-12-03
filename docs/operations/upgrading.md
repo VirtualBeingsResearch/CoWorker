@@ -11,7 +11,7 @@
 
 1. 阅读 [CHANGELOG](../../CHANGELOG.md)，重点检查迁移、兼容性和已知限制。
 2. 在管理后台确认没有持续失败的任务、正在进行的记忆回溯或关键工具调用。
-3. 记录 Coworker、Desktop 和 Relay 版本以及当前运行方式。
+3. 记录 Coworker、DSH 插件和 Relay 版本以及当前运行方式。
 4. 按[备份与恢复](backup-and-restore.md)备份 `data/`、`.coworker/`、配置和外部组件。
 5. 保留当前可启动的提交或镜像标签；浮动标签会随发布移动，不能作为固定回滚点。
 
@@ -254,11 +254,10 @@ docker compose up --no-build -d
 
 ## 组件兼容
 
-- Relay v1 的 Go Relay、Coworker 服务和 Rust Desktop 使用协议版本 `1`。协议或密钥
+- Relay v1 的 Go Relay、Coworker 服务和 DSH 工作台使用协议版本 `1`。协议或密钥
   派生变化后三者需要协同升级，详见 [Relay v1 协议](relay-protocol.md)。
-- Desktop 与 Coworker 连接会协商协议版本；旧客户端可能继续本地工作，但无法连接不兼容
+- DSH 插件与 Coworker 连接会协商协议版本；旧客户端可能继续本地工作，但无法连接不兼容
   的 Coworker 或 Relay。
-- Desktop 自动更新失败不会删除当前安装版本。签名或平台资产不完整的更新会让旧版本保持安装状态。
 
 ## 升级后验证
 
@@ -266,7 +265,7 @@ docker compose up --no-build -d
 - 管理后台没有持续增长的失败任务；
 - 发送一条测试消息并确认回复路径；
 - 检查长期记忆、任务、闹钟和最近交互仍可读取；
-- 使用 Desktop 或 Relay 时分别验证本地和远程连接；
+- 使用 DSH 插件或 Relay 时分别验证本地和远程连接；
 - 记录升级时间、目标版本、备份和验证结果。
 
 ## 回滚

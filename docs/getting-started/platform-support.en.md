@@ -14,11 +14,11 @@ are the version authority.
 |---|---|---|
 | Coworker service | Node.js 24+ and pnpm 10.19+ | macOS Apple Silicon, Windows, Linux; use Dev Container or Docker on Intel macOS |
 | browser tool | Playwright Chromium | Debian/Ubuntu may require system libraries through `--with-deps` |
-| Coworker Desktop | Node.js ^24.15 or ≥26 and stable Rust to build | Windows NSIS, macOS dmg, Linux AppImage/deb targets |
+| DSH plugin | Node.js 24+ and DSH Desktop/Web | Install from npm or the prebuilt `dsh-plugin` branch |
 | Relay | Go 1.27.4+ to build, or Docker | v1 is single-node; do not share a bbolt volume |
 
-Desktop does not bundle the Coworker service, Codex CLI, or Claude Code CLI. Each is health-checked
-independently. Missing Codex or Claude does not block the local user or other available actors.
+The DSH plugin does not bundle the Coworker service, Codex CLI, or Claude Code CLI. It connects to
+a separately running Coworker service and uses local agents registered with DSH when available.
 
 ## CPU and models
 
@@ -32,22 +32,21 @@ contain architecture-specific binaries and do not work when copied between archi
 The Docker offline image preloads an embedding model; runtime configuration must match the cache.
 Conversation models normally use external Providers and do not become offline because the image is.
 
-## Desktop artifacts
+## Clients and release artifacts
 
-| System | Typical installer | Automatic-update artifact |
-|---|---|---|
-| Windows | NSIS installer | Tauri updater plus signature |
-| macOS Apple Silicon | `.dmg` | `.app.tar.gz` plus `.sig` |
-| macOS Intel | x64 `.dmg` | x64 `.app.tar.gz` plus `.sig` |
-| Linux | AppImage / deb | Matching updater plus signature |
+| Surface | Common distribution |
+|---|---|
+| DSH Desktop/Web | npm package `@virtualbeings/dsh-plugin-coworker`, or the prebuilt `dsh-plugin` branch |
+| Coworker service | Docker/GHCR container images, or running from source |
+| Relay | Platform binaries or container images published by `relay-release.yml` |
 
-Each platform normally builds on a matching runner. Desktop must reject a missing or invalid
-signature and retain the installed version.
+Each component builds on its matching platform. The DSH plugin updates with DSH; the repository no
+longer ships desktop installers or a Tauri updater.
 
 ## Protocol compatibility
 
-- Desktop registration and message envelopes currently use protocol version `1`.
-- Relay v1 requires compatible Coworker, Desktop, and Relay protocol implementations.
+- Desktop/Workbench registration and message envelopes currently use protocol version `1`.
+- Relay v1 requires compatible Coworker, DSH plugin, and Relay protocol implementations.
 - API v0.x responses may add fields; clients that ignore unknown fields stay compatible.
 - `/api/admin/*` is an implementation contract for the matching Web console, not a stable SDK.
 - Older releases do not receive security fixes by default; see the [Security Policy](../../SECURITY.en.md).

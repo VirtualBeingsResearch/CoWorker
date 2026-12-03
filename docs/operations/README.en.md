@@ -12,7 +12,7 @@ This domain contains configuration and operational guidance for deploying and ru
 - [Upgrading and Migration](upgrading.en.md): repository remotes, Coworker self-upgrade, Docker/manual upgrades, data migration, and rollback.
 - [Backup and Restore](backup-and-restore.en.md): emergency context, `data/` snapshots, and full disaster recovery.
 - [Observability and Routine Operations](observability.en.md): health, diagnostics, logs, usage, cost, and routine checks.
-- [Troubleshooting](troubleshooting.en.md): one diagnostic order for the service, console, models, memory, Desktop, Relay, and containers.
+- [Troubleshooting](troubleshooting.en.md): one diagnostic order for the service, console, models, memory, DSH plugin, Relay, and containers.
 - [Self-hosted Relay](relay.en.md): path-based public access, end-to-end encryption, pairing, bans, and operations.
 - [Public access (Cloudflare Tunnel)](tunnel.en.md): outbound tunnels, temporary versus fixed hostnames, capability limits, and security prerequisites.
 - [Relay v1 protocol](relay-protocol.en.md): key derivation, inner TLS, virtual HTTP, and compatibility boundaries.

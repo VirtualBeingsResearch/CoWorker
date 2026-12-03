@@ -9,7 +9,7 @@
 - **Multiple LLM providers**: Supports Anthropic, OpenAI, DeepSeek, Qwen, Zhipu, MiniMax, OpenCode Go, and a generic OpenAI-compatible provider with declared capabilities, with hot model switching through the API or tools. `providers.json` can define multiple named instances of the same provider type—for example, several Zhipu keys—each with its own default model. Main, summary, and vision calls each support an independent thinking effort.
 - **Layered memory**: Short-term context is compressed automatically. **mem0** manages long-term memory on top of ChromaDB and a local SentenceTransformer. mem0 extracts and semantically merges raw conversations, while explicit writes of already-distilled memories are stored directly with exact deduplication to avoid a second LLM call. When a new message arrives, the system retrieves relevant memories and injects them under the `[automatic recall]` marker; memories already recalled or written are not injected twice in the same session, even after a restart. Short-term memory is also restored automatically after a restart.
 - **Participant isolation**: Each `participant_id` has an independent conversation thread, preventing context from different users from bleeding together.
-- **Built-in interaction entries**: File inbox/outbox, REST API, and real-time SSE/WebSocket communication. External Channels connect WeCom, Weixin Claw, Telegram, and Desktop on top.
+- **Built-in interaction entries**: File inbox/outbox, REST API, and real-time SSE/WebSocket communication. External Channels connect WeCom, Weixin Claw, Telegram, and the DSH plugin on top.
 - **Tool system**: File access, code execution, web search, browser automation, memory operations, skill loading, task board operations, model switching, and more.
 - **Visual analysis**: After configuring `LLM__VISION_PROVIDER/MODEL`, a text-only model such as DeepSeek can call `visual_analyze` and delegate image or video understanding to a vision model. Video is sent as native Base64 input and requires a vision model that declares video support. If encoded input reaches 10 MiB, Coworker first tries to compress it with FFmpeg.
 - **Bubble thinking** (optional): With `AGENT__BUBBLE_THINKING=true`, the model can fork independent parallel subtasks from the current context, merge conclusions automatically, mount memory palaces, take over bound `participant_id`/`conversation_id` exchanges transparently, and act on multi-conversation concurrency hints. Bubbles provide cache-aware tool visibility and scope boundaries (`full` mode preserves the prompt prefix cache while `fresh`/`participant` modes hide blocked tools, and browser sessions close automatically on exit), internal short-term compression and large tool-output folding, versioned snapshot persistence with post-restart general `resume`, `bubble_wait`/`bubble_wait_input` orchestration and multi-dimensional budgets (`timeout_seconds`, `thinking_effort`, `max_input_tokens`), structured `artifacts`/`output_schema` handoff, paginated `bubble_inspect` drill-down, same-turn `concurrencySafe` read-only parallelism, `worktree`/`tempdir` workspace isolation, bounded nested trees (`depth <= 2` with cascade cancellation), and live `/api/admin/bubbles/events` SSE streaming. See [Bubbles and Sprites Runtime Model](bubbles-and-sprites.en.md).
@@ -144,11 +144,11 @@ coworker/
 │   ├── memory/              # Short-term memory, file/Chroma long-term backends, SQLite, indexes
 │   ├── core/                # Agent loop, multi-provider LLM, tools, identity, subconscious
 │   ├── migrate/             # Legacy persistence migration utilities
-│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and Desktop Bridge adapters
+│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and DSH Workbench adapters
 │   ├── conformance/         # TypeScript API/interop conformance harness
 │   └── server/              # Hono HTTP/WS API, admin routes, static SPA bundle, CLI
 ├── web/                     # Web admin frontend source (built into packages/server/public/)
-├── apps/                    # Coworker Desktop and Relay (Rust / Go)
+├── apps/                    # Relay (Go)
 └── data/                    # Runtime data, created or written after startup
     ├── inbox/               # Incoming file messages
     ├── outbox/              # Outgoing file messages
@@ -220,7 +220,7 @@ distills experience before short-term memory is compressed. An individual sprite
 - **Internal collaboration** reuses `communicate`: the main-line address is `main`, and each sprite's
   canonical address is `sprite:<id>`. Main↔sprite and sprite↔sprite messages reuse the existing
   inboxes, attachments, and interaction logs instead of adding duplicate communication tools.
-- **Foreground direct chat**: the Web/Desktop console talks to any sprite through
+- **Foreground direct chat**: the Web console talks to any sprite through
   `POST /messages` with `target: "sprite:<id>"`. A caretaker message wakes a sleeping sprite and is
   delivered to its inbox; participants are recorded in `web_chat_participants.json`, so replies keep
   working after a restart. This is a first-party foreground channel and is not limited by the

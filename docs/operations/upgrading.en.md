@@ -12,7 +12,7 @@ checking for data-format or protocol changes are part of the procedure.
 
 1. Read the [CHANGELOG](../../CHANGELOG.md), especially migration, compatibility, and known-limit sections.
 2. Confirm that no task is failing continuously and that no memory backfill or critical tool call is running.
-3. Record the Coworker, Desktop, and Relay versions and how each component is deployed.
+3. Record the Coworker, DSH plugin, and Relay versions and how each component is deployed.
 4. Back up `data/`, `.coworker/`, configuration, and external components using
    [Backup and Restore](backup-and-restore.en.md).
 5. Keep the currently working commit or image tag; a floating tag moves with releases and cannot
@@ -285,12 +285,10 @@ notes about specific legacy formats.
 
 ## Component compatibility
 
-- Go Relay, Coworker, and Rust Desktop use Relay protocol version `1`. Protocol or key
+- Go Relay, Coworker, and the DSH workbench use Relay protocol version `1`. Protocol or key
   derivation changes require upgrading them together; see [Relay v1 Protocol](relay-protocol.en.md).
-- Desktop negotiates a protocol version with Coworker. An old client may continue to work locally
-  while being unable to connect to an incompatible Coworker or Relay.
-- A failed Desktop update does not remove the installed version. An update with missing signatures
-  or platform assets leaves the old version in place.
+- The DSH plugin negotiates a protocol version with Coworker. An old client may continue to work
+  locally while being unable to connect to an incompatible Coworker or Relay.
 
 ## Validate after upgrading
 
@@ -298,7 +296,7 @@ notes about specific legacy formats.
 - management diagnostics has no continuously growing failures;
 - a test message completes through the intended reply path;
 - long-term memory, tasks, alarms, and recent interactions remain readable;
-- local Desktop and remote Relay connections work when applicable;
+- local DSH plugin and remote Relay connections work when applicable;
 - the upgrade time, target version, backup, and results are recorded.
 
 ## Rollback

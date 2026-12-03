@@ -27,14 +27,13 @@
 | `GET /status` | 显式设置令牌且未携带有效 Bearer 时返回基础生命周期信息；未显式设置或携带有效 Bearer 时返回完整快照 |
 | `GET /profile` | 显式设置令牌后要求 Bearer；未显式设置时不校验 |
 | `GET /logs/stream` | 显式设置令牌后要求 Bearer；未显式设置时不校验 |
-| `WebSocket /ws/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*` 要求 |
-| `SSE /sse/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*` 与 Relay 内层请求要求 |
-| Desktop participant、Desktop 注册、Relay 内层请求 | `Authorization: Bearer <API__COMMUNICATION_TOKEN>`（未显式设置时回退管理员令牌） |
+| `WebSocket /ws/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*` 与 `coworker-dsh:*` 要求 |
+| `SSE /sse/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*`、`coworker-dsh:*` 与 Relay 内层请求要求 |
+| 工作台 participant（DSH 插件）、工作台注册、Relay 内层请求 | `Authorization: Bearer <API__COMMUNICATION_TOKEN>`（未显式设置时回退管理员令牌） |
 | `/api/admin/*` | 管理员令牌 |
-| Desktop 发布管理 | Desktop update 管理令牌或管理员令牌 |
 
 只有显式设置 `API__COMMUNICATION_TOKEN` 后，普通 REST 消息、完整状态快照、身份档案、运行日志流、
-WebSocket 和 SSE 连接才启用通信 Bearer 校验；未显式设置时这些接口保持旧行为。Desktop 通信未显式设置
+WebSocket 和 SSE 连接才启用通信 Bearer 校验；未显式设置时这些接口保持旧行为。DSH 插件通信未显式设置
 令牌时回退使用管理员令牌。长期使用通常显式设置独立的 `API__COMMUNICATION_TOKEN`。
 
 ## 核心 HTTP 接口
@@ -115,7 +114,7 @@ Authorization: Bearer <API__COMMUNICATION_TOKEN>
 
 直聊是本地第一方前台通道：鉴权规则与 `/profile`、`/messages`、`/sse/:participant_id` 相同，不检查外部 IM
 白名单。目标格式无效返回 `400`，内部/`*:control`/空的 `sender_id` 返回 `400`，精灵不存在返回 `404`，
-已归档返回 `409`，运行态未加载返回 `503`；Desktop 信封不能指定精灵目标（`422`）。`GET /api/chat/sprites`
+已归档返回 `409`，运行态未加载返回 `503`；工作台信封不能指定精灵目标（`422`）。`GET /api/chat/sprites`
 列出全部非归档精灵（活跃在前、休眠在后），供网页端构建会话列表。
 
 #### 出站归属与 `extra`
@@ -160,8 +159,8 @@ curl -X POST http://127.0.0.1:8000/switch_model \
 - 同一 `participant_id` 同时只允许一个 SSE 或 WebSocket 长连接，后来的连接会被拒绝。
 - SSE 每 15 秒发送注释心跳；缓冲响应的代理会延迟事件送达。
 - 显式设置 `API__COMMUNICATION_TOKEN` 后，`/ws/{participant_id}` 和 `/sse/{participant_id}`
-  的所有连接都要求 Bearer；未显式设置时仅 `coworker-desktop:*` 与 Relay 内层请求要求。
-- `coworker-desktop:*` ID 必须携带通信 Bearer。网页聊天通过带 Authorization 的 fetch 流
+  的所有连接都要求 Bearer；未显式设置时仅 `coworker-desktop:*`、`coworker-dsh:*` 与 Relay 内层请求要求。
+- 工作台身份（`coworker-desktop:*` / `coworker-dsh:*`）必须携带通信 Bearer。网页聊天通过带 Authorization 的 fetch 流
   消费通用 SSE，不再依赖无法设置 Header 的原生 `EventSource`。
 - 运行日志流 `GET /logs/stream` 在显式设置通信令牌后也要求 Bearer；身份页使用带
   Authorization 的 fetch 流消费该接口。
@@ -187,12 +186,12 @@ FastAPI 错误通常为：
 | `409` | 当前已有任务或连接；状态可通过 `GET /status` 查询 |
 | `503` | Agent、Channel 或令牌尚未就绪；通常以退避间隔重试直到就绪 |
 
-普通 `/messages` 没有通用幂等键。只有 Desktop 协议使用 `message_id` 做有界去重；重试会在
+普通 `/messages` 没有通用幂等键。只有工作台协议使用 `message_id` 做有界去重；重试会在
 自定义集成中重复产生有副作用的用户消息。
 
-## 管理与发布接口
+## 管理接口
 
-`/api/admin/*` 和 `/api/desktop-updates/*` 会修改配置、恢复状态或发布制品，并按同版本官方
+`/api/admin/*` 会修改配置、恢复状态或发布制品，并按同版本官方
 管理端的契约设计。常规操作的入口是 Web 界面；相关背景见
 [Web 管理后台](../guides/README.md) 和[数据与信任边界](../architecture/data-boundaries.md)。
 

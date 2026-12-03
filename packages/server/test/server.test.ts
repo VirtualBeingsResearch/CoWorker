@@ -629,7 +629,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(wecomManager.status().details).toMatchObject({ accounts: 0, active: 0, instances: [] })
   })
 
-  it('hot-reloads channel_progress, bubble_max_concurrent, concurrency_hint, model_prices, mem0_llm, and weixin limits, and marks desktop_updates as requires_restart', async () => {
+  it('hot-reloads channel_progress, bubble_max_concurrent, concurrency_hint, model_prices, mem0_llm, and weixin limits', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-all-'))
     const dataDir = path.join(tmp, 'data')
     const config = loadConfig({ COWORKER_PROFILE: 'desktop', COWORKER_DATA_DIR: dataDir })
@@ -804,36 +804,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       body: JSON.stringify({ changes: { agent: { system_prompt_template: '{{UNKNOWN_VAR}}' } } }),
     })
     expect(badTpl.status).toBe(422)
-
-    // desktop_updates sync settings hot-apply, while desktop_updates.dir requires restart
-    const duPatch = await adminRequest('/api/admin/config', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ changes: { desktop_updates: { sync_interval_seconds: 1800 } } }),
-    })
-    expect(duPatch.status).toBe(200)
-    const duRes = (await duPatch.json()) as {
-      pending_restart: boolean
-      applied_now: string[]
-      requires_restart: string[]
-    }
-    expect(duRes.pending_restart).toBe(false)
-    expect(duRes.applied_now).toContain('desktop_updates')
-
-    const duDirPatch = await adminRequest('/api/admin/config', {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        changes: { desktop_updates: { dir: path.join(tmp, 'custom-desktop-updates') } },
-      }),
-    })
-    expect(duDirPatch.status).toBe(200)
-    const duDirRes = (await duDirPatch.json()) as {
-      pending_restart: boolean
-      requires_restart: string[]
-    }
-    expect(duDirRes.pending_restart).toBe(true)
-    expect(duDirRes.requires_restart).toContain('desktop_updates.dir')
   })
 
   it('honors admin_config.json overrides on startup in createRuntimeFromConfig', async () => {
@@ -2049,7 +2019,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(body.status.startup_reason).toBe('restart')
   })
 
-  it('aligns /profile, /status usage_stats, /sse/:id, /api/desktop-updates/*, communication tokens, model follow-main defaults, image preview, usage ranges, and POST /bootstrap', async () => {
+  it('aligns /profile, /status usage_stats, /sse/:id, communication tokens, model follow-main defaults, image preview, usage ranges, and POST /bootstrap', async () => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-web-parity-'))
     cleanups.push(async () => {
       rmSync(tmp, { recursive: true, force: true })
@@ -2321,22 +2291,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     )
     expect(badRange.status).toBe(422)
 
-    // 7. Desktop updates statistics shape (requires admin auth when admin token is configured)
-    const unauthStats = await app.request('/api/desktop-updates/statistics')
-    expect(unauthStats.status).toBe(401)
-    const statsRes = (await (
-      await app.request('/api/desktop-updates/statistics', { headers: adminHeaders })
-    ).json()) as Record<string, unknown>
-    expect(statsRes).toMatchObject({
-      latest_version: null,
-      total_desktops: 0,
-      active_desktops: 0,
-      outdated_desktops: 0,
-      unknown_version_desktops: 0,
-      versions: [],
-    })
-
-    // 8. POST /api/admin/bootstrap returns 409 when already initialized
+    // 7. POST /api/admin/bootstrap returns 409 when already initialized
     const alreadyBootRes = await app.request('/api/admin/bootstrap', {
       method: 'POST',
       headers: { ...adminHeaders, 'content-type': 'application/json' },

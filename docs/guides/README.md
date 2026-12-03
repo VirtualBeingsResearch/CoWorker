@@ -18,7 +18,7 @@ Palace 或潜意识模式时使用[能力内容创作](capability-authoring.md)�
 - 它进入 Git、截图或聊天即等同于泄露管理员权限；
 - 不受信任的浏览器扩展能读取页面上显示的令牌和配置；
 - `/admin` 与 Coworker 的 `8000` 端口直接暴露到公网时失去回环绑定保护；
-- Desktop 日常通信通常使用独立的 `API__COMMUNICATION_TOKEN`。
+- DSH 插件日常通信通常使用独立的 `API__COMMUNICATION_TOKEN`。
 
 页面显示的确认名称来自当前身份。完整恢复、短期记忆全量压缩、重启等破坏性或状态改变
 操作会要求输入确认名称；这是一道防误操作确认，不替代权限和备份。
@@ -218,7 +218,7 @@ OpenAI Responses 调用会将历史 `system` 消息（包括 Bubble 身份与目
 这里控制的是通信地址，不识别真实人员，也不决定谁可以唤醒 Agent。完整匹配语法、拒绝
 响应和日志行为见[信道访问列表](../channels/api-and-channels.md#信道访问列表)。
 
-Desktop development mode 对应同机本地调试，远程连接的传输安全来自 HTTPS 或 Relay 配置。
+本地 HTTP 调试只用于同机验证；远程连接的传输安全来自 HTTPS 或 Relay 配置。
 完整环境变量语义见 [配置与模型](../operations/configuration.md)。
 
 ## 关系：维护搭档身份和关系
@@ -298,21 +298,8 @@ Skill 与 Palace 会进入模型上下文；来自网页、消息或第三方资
 远程访问用于把当前 Coworker 与自托管 Relay 配对。页面可以配置 Relay、测试连接、重连和
 轮换 token。日常断线会自动重试，不需要频繁点击重连。
 
-Relay 只解决 Desktop 的安全远程入口，不是通用反向代理。部署、备份、封禁和信任边界见
+Relay 只解决 DSH 插件的安全远程入口，不是通用反向代理。部署、备份、封禁和信任边界见
 [自托管 Relay](../operations/relay.md)。
-
-### 桌面发布
-
-桌面发布是发布维护者功能，用于：
-
-- 创建本地版本草稿；
-- 上传 updater、installer 和签名；
-- 从兼容的 GitHub Release 源同步草稿；
-- 检查平台覆盖和桌面版本分布；
-- 发布或回滚 `latest.json`。
-
-创建或同步草稿不会通知客户端。只有明确 Publish 后才改变更新清单；在线推送也只是要求
-客户端检查签名更新，不会绕过用户确认安装。普通使用者不需要操作此页面。
 
 ## 日常检查建议
 

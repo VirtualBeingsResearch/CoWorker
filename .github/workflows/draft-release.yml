@@ -4,14 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Draft release tag (for example v0.3.5)"
+        description: "Release tag (for example v0.3.5)"
         required: true
         type: string
-      notarize_macos:
-        description: "Attempt macOS notarization when Apple credentials are configured"
-        required: false
-        default: true
-        type: boolean
 
 permissions:
   contents: read
@@ -21,12 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  dispatch:
-    name: Validate and start desktop candidate build
+  draft:
+    name: Validate and create a revisable release draft
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      actions: write
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout selected ref
@@ -66,6 +61,10 @@ jobs:
             echo "::error::Run this workflow from the default branch ($DEFAULT_BRANCH)."
             exit 1
           fi
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must match vX.Y.Z or vX.Y.Z-prerelease without build metadata."
+            exit 1
+          fi
 
           pnpm run version:check
 
@@ -75,34 +74,105 @@ jobs:
             exit 1
           fi
 
+          candidate_tag="release-candidate-$RELEASE_TAG"
+          release_sha="$(git rev-parse HEAD)"
+          if git show-ref --verify --quiet "refs/tags/$candidate_tag"; then
+            candidate_sha="$(git rev-parse "refs/tags/$candidate_tag^{commit}")"
+            if [[ "$candidate_sha" != "$release_sha" ]]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$candidate_tag" \
+                -f sha="$release_sha" \
+                -F force=true >/dev/null
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$candidate_tag" \
+              -f sha="$release_sha" >/dev/null
+          fi
+
           release_json="$(
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-              jq -c --arg tag "$RELEASE_TAG" '[.[] | select(.tag_name == $tag)]'
+              jq -c --arg tag "$candidate_tag" '[.[] | select(.tag_name == $tag)]'
           )"
           if [[ "$(jq 'length' <<< "$release_json")" -gt 1 ]]; then
-            echo "::error::Multiple releases use tag $RELEASE_TAG."
+            echo "::error::Multiple releases use tag $candidate_tag."
             exit 1
           fi
           if [[ "$(jq 'length' <<< "$release_json")" -eq 1 ]] &&
             [[ "$(jq -r '.[0].draft' <<< "$release_json")" != "true" ]]; then
-            echo "::error::Release $RELEASE_TAG is already published and cannot be revised."
+            echo "::error::Candidate release $candidate_tag is already published and cannot be revised."
             exit 1
           fi
 
-      - name: Start release candidate build
+          {
+            echo "candidate_tag=$candidate_tag"
+            echo "release_sha=$release_sha"
+            echo "release_tag=$RELEASE_TAG"
+            echo "version=${RELEASE_TAG#v}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or refresh release draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTARIZE_MACOS: ${{ inputs.notarize_macos }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          SOURCE_REF: ${{ github.ref_name }}
+          CANDIDATE_TAG: ${{ steps.release.outputs.candidate_tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.release_sha }}
+          RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
 
-          gh workflow run coworker-desktop-release.yml \
-            --repo "$GITHUB_REPOSITORY" \
-            --ref "$SOURCE_REF" \
-            --field notarize_macos="$NOTARIZE_MACOS" \
-            --field release_tag="$RELEASE_TAG"
+          all_releases_json="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          release_json="$(
+            jq -c --arg tag "$CANDIDATE_TAG" '[.[] | select(.tag_name == $tag)] | .[0] // empty' \
+              <<< "$all_releases_json"
+          )"
+          previous_tag="$(
+            jq -r --arg candidate "$CANDIDATE_TAG" \
+              '[.[] | select(.draft == false and .tag_name != $candidate)] | .[0].tag_name // empty' \
+              <<< "$all_releases_json"
+          )"
 
-          echo "Started a revisable desktop release candidate build for $RELEASE_TAG."
+          notes_args=(
+            api
+            --method POST
+            "repos/$GITHUB_REPOSITORY/releases/generate-notes"
+            -f tag_name="$RELEASE_TAG"
+            -f target_commitish="$RELEASE_SHA"
+          )
+          if [[ -n "$previous_tag" ]]; then
+            notes_args+=(-f previous_tag_name="$previous_tag")
+          fi
+          release_body="$(gh "${notes_args[@]}" | jq -r '.body')"
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=true
+          fi
+
+          if [[ -n "$release_json" ]]; then
+            release_id="$(jq -r '.id' <<< "$release_json")"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+              -f tag_name="$CANDIDATE_TAG" \
+              -f target_commitish="$RELEASE_SHA" \
+              -f name="CoWorker $VERSION" \
+              -f body="$release_body" \
+              -F prerelease="$prerelease" \
+              -F draft=true >/dev/null
+            echo "Refreshed release draft $CANDIDATE_TAG at $RELEASE_SHA."
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$CANDIDATE_TAG" \
+              -f target_commitish="$RELEASE_SHA" \
+              -f name="CoWorker $VERSION" \
+              -f body="$release_body" \
+              -F prerelease="$prerelease" \
+              -F draft=true >/dev/null
+            echo "Created release draft $CANDIDATE_TAG at $RELEASE_SHA."
+          fi
+
+          {
+            echo "### Release draft"
+            echo
+            echo "- Candidate tag: \`$CANDIDATE_TAG\`"
+            echo "- Final tag: \`$RELEASE_TAG\`"
+            echo "- Commit: \`$RELEASE_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"

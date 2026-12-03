@@ -335,6 +335,59 @@ describe('WS / SSE inbound security parity', () => {
     ])
   })
 
+  it('authenticates coworker-dsh HTTP registration and negotiates protocol version 1', async () => {
+    const { baseUrl } = await bootTestServer()
+    const payload = JSON.stringify({
+      kind: 'coworker-dsh',
+      client_id: 'desk-dsh:dsh:standard',
+      display_name: 'DSH Standard',
+      metadata: { protocol_versions: [1], desktop_id: 'desk-dsh' },
+    })
+
+    const unauth = await fetch(`${baseUrl}/api/communicate/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: payload,
+    })
+    expect(unauth.status).toBe(401)
+
+    const registered = await fetch(`${baseUrl}/api/communicate/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer comm-tok',
+      },
+      body: payload,
+    })
+    expect(registered.status).toBe(200)
+    const body = (await registered.json()) as {
+      registration_id: string
+      participant_id: string
+      negotiated_protocol_version: number
+      active: boolean
+    }
+    expect(body.participant_id).toMatch(/^coworker-dsh:d:dsh:[A-Za-z0-9_-]+$/)
+    expect(body.negotiated_protocol_version).toBe(1)
+    expect(body.active).toBe(false)
+
+    const listed = await fetch(`${baseUrl}/api/communicate/register`, {
+      headers: { authorization: 'Bearer comm-tok' },
+    })
+    expect(listed.status).toBe(200)
+    const list = (await listed.json()) as {
+      registrations: Array<{ registration_id: string; kind: string; active: boolean }>
+    }
+    expect(list.registrations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          registration_id: body.registration_id,
+          kind: 'coworker-dsh',
+          active: false,
+        }),
+      ]),
+    )
+  })
+
   it('guards coworker-dsh streams with the communication token and desktop policy', async () => {
     const tokens = new CommunicationTokenRegistry({
       primaryToken: 'admin-fallback',

@@ -9,7 +9,7 @@
 
 ```mermaid
 flowchart LR
-    input["REST · WS/SSE · 文件 · WeCom · Weixin · Telegram · Desktop"] --> channel["Channel System"]
+    input["REST · WS/SSE · 文件 · WeCom · Weixin · Telegram · DSH 插件"] --> channel["Channel System"]
     channel --> inbox["统一 IncomingEvent / inbox"]
     inbox --> loop["Agent 主循环"]
     identity["Identity · System Prompt"] --> loop
@@ -60,7 +60,7 @@ sequenceDiagram
     C-->>U: reply / queued outbox
 ```
 
-HTTP `POST /messages` 返回 queued 只代表完成入队。回复可能通过在线 WS/SSE、Desktop、
+HTTP `POST /messages` 返回 queued 只代表完成入队。回复可能通过在线 WS/SSE、DSH 插件、
 外部 Channel 或文件 outbox 到达。
 
 ## 并行与隔离

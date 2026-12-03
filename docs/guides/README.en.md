@@ -23,7 +23,7 @@ and modify sensitive configuration and perform restart or recovery operations:
 - untrusted browser extensions can read the token and configuration shown on the page;
 - `/admin` and Coworker's port `8000` lose their loopback-binding protection when exposed
   directly to the internet;
-- routine Desktop traffic usually uses a separate `API__COMMUNICATION_TOKEN`.
+- routine DSH plugin traffic usually uses a separate `API__COMMUNICATION_TOKEN`.
 
 The confirmation name displayed by the page comes from the current identity.
 Full restore, short-term-memory compression, restart, and other destructive or state-changing
@@ -307,7 +307,7 @@ This controls communication addresses. It neither identifies real people nor
 decides who may wake the Agent. See [Channel access lists](../channels/api-and-channels.en.md#channel-access-lists)
 for full matching, rejection-response, and logging behavior.
 
-Desktop development mode covers same-machine local debugging; transport security
+Local HTTP debugging is only for same-machine verification; transport security
 for remote connections comes from HTTPS or Relay configuration. See
 [Configuration and Models](../operations/configuration.en.md) for complete
 environment-variable semantics.
@@ -414,24 +414,9 @@ Remote Access pairs the current Coworker with a self-hosted Relay. The page can
 configure Relay, test the connection, reconnect, and rotate the token. Ordinary
 disconnects retry automatically and do not require repeated manual reconnects.
 
-Relay provides a secure Desktop entry point; it is not a general reverse proxy.
+Relay provides a secure DSH plugin entry point; it is not a general reverse proxy.
 See [Self-hosted Relay](../operations/relay.en.md) for deployment, backup,
 blocking, and trust boundaries.
-
-### Desktop Releases
-
-Desktop Releases is for release maintainers. It can:
-
-- create a local release draft;
-- upload updater artifacts, installers, and signatures;
-- synchronize drafts from a compatible GitHub Release source;
-- inspect platform coverage and Desktop version distribution;
-- publish or roll back `latest.json`.
-
-Creating or synchronizing a draft does not notify clients. Only an explicit
-Publish changes the update manifest. An online push asks a client to check a
-signed update and does not bypass user confirmation. Ordinary users do not need
-this page.
 
 ## Suggested routine checks
 

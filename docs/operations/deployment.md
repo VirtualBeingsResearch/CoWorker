@@ -89,7 +89,7 @@ Coworker 进程不需要 root 权限，也不需要工作区之外的文件权�
 
 容量没有统一固定值，主要由以下因素决定：
 
-- `data/logs`、附件、收发件箱和 Desktop 更新制品的增长；
+- `data/logs`、附件和收发件箱的增长；
 - 长期记忆数据库和 embedding 模型缓存；
 - 浏览器、视频分析和并行 Bubble 的峰值内存；
 - 模型调用速率、Token 和外部 Provider 限制。

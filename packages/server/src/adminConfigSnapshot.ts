@@ -35,7 +35,6 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
-import { validateDesktopUpdatesConfig } from './desktopUpdates.js'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -51,7 +50,6 @@ const TOP_LEVEL_SECRET_PATHS = [
   'relay.instance_private_key',
   'tunnel.token',
   'desktop_updates.admin_token',
-  'desktop_updates.feed_token',
   'wecom.secret',
   'web_search.bocha_api_key',
   'web_search.zhipu_api_key',
@@ -240,17 +238,7 @@ function parseJsonStringList(raw: string | undefined, fallback: string[]): strin
   }
 }
 
-/** A JSON list; anything that is not a list yields an empty one. */
-function parseOptionalJsonList(raw: string | undefined): unknown[] {
-  if (!raw?.trim()) return []
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
+/** A JSON object; anything that is not an object yields an empty one. */
 function parseOptionalJsonObject(raw: string | undefined): JsonObject {
   if (!raw?.trim()) return {}
   try {
@@ -520,22 +508,9 @@ export function buildInheritedConfig(
     },
     channel_access: parseOptionalJsonObject(env['CHANNEL_ACCESS']),
     desktop_updates: {
-      dir: env['DESKTOP_UPDATES__DIR']?.trim() || path.join(config.dataDir, 'desktop_updates'),
+      // Legacy administrator-token alias retained for older installations.
+      // All release/sync/feed updater settings were removed with the desktop app.
       admin_token: env['DESKTOP_UPDATES__ADMIN_TOKEN']?.trim() || '',
-      sync_sources: parseOptionalJsonList(env['DESKTOP_UPDATES__SYNC_SOURCES']),
-      sync_active_source: env['DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE']?.trim() || null,
-      feed_token: env['DESKTOP_UPDATES__FEED_TOKEN']?.trim() || '',
-      sync_interval_seconds:
-        Number(env['DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS'] || String(6 * 3600)) || 6 * 3600,
-      sync_on_start: parseBoolEnv(env['DESKTOP_UPDATES__SYNC_ON_START'], true),
-      sync_max_asset_bytes: parseByteSizeEnv(
-        env['DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES'],
-        2 * 1024 * 1024 * 1024,
-      ),
-      sync_max_run_bytes: parseByteSizeEnv(
-        env['DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES'],
-        4 * 1024 * 1024 * 1024,
-      ),
     },
     admin: {
       token: adminToken || config.admin.token,
@@ -685,18 +660,6 @@ export function buildAdminConfigSnapshot(
     apiSection['communication_tokens'] = maskedTokens
   }
 
-  const duSection = merged['desktop_updates']
-  if (isRecord(duSection) && Array.isArray(duSection['sync_sources'])) {
-    for (const src of duSection['sync_sources']) {
-      if (!isRecord(src)) continue
-      const id = String(src['id'] ?? '').trim()
-      if (id) {
-        statuses[`desktop_updates.sync_sources.${id}.token`] = secretStatus(src['token'])
-      }
-      src['token'] = ''
-    }
-  }
-
   const tgSection = merged['telegram']
   if (isRecord(tgSection) && isRecord(tgSection['bots'])) {
     for (const [instanceId, bot] of Object.entries(tgSection['bots'])) {
@@ -816,7 +779,6 @@ export interface AdminConfigHotHooks {
     uploadTimeoutSeconds: number
   }) => Promise<void> | void
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
-  onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
@@ -846,11 +808,8 @@ const MANAGED_PROVIDER_SECRET_RE = /^llm\.managed_providers\.\d+\.api_key$/
 const TELEGRAM_BOT_SECRET_RE = /^telegram\.bots\.([a-z][a-z0-9_-]{0,31})\.bot_token$/
 const WECOM_BOT_SECRET_RE = /^wecom\.bots\.([a-z][a-z0-9_-]{0,31})\.secret$/
 const COMMUNICATION_EXTRA_SECRET_RE = /^api\.communication_tokens\.([a-z][a-z0-9_-]{0,31})$/
-const SOURCE_TOKEN_SECRET_RE = /^desktop_updates\.sync_sources\.([^.]+)\.token$/i
-/** Schema fields the inherited snapshot omits while they are empty. */
-const IMPLICIT_CONFIG_FIELDS = new Set(['desktop_updates.sync_sources'])
 
-type WritableSecretKind = 'plain' | 'extra_token' | 'source_token'
+type WritableSecretKind = 'plain' | 'extra_token'
 
 /** Classify a `secrets` key; `null` means the path is not a writable secret. */
 function writableSecretKind(secretPath: string): WritableSecretKind | null {
@@ -863,7 +822,6 @@ function writableSecretKind(secretPath: string): WritableSecretKind | null {
     return 'plain'
   }
   if (COMMUNICATION_EXTRA_SECRET_RE.test(secretPath)) return 'extra_token'
-  if (SOURCE_TOKEN_SECRET_RE.test(secretPath)) return 'source_token'
   return null
 }
 
@@ -872,7 +830,6 @@ function configFieldExists(inherited: JsonObject, dotPath: string): boolean {
   const parts = dotPath.split('.')
   if (parts.length !== 2) return false
   const [section, fieldName] = parts as [string, string]
-  if (IMPLICIT_CONFIG_FIELDS.has(dotPath)) return true
   if (section === 'channel_access') return Boolean(fieldName.trim())
   const sectionData = inherited[section]
   return isRecord(sectionData) && fieldName in sectionData
@@ -887,9 +844,6 @@ function isHotPath(p: string): boolean {
     p.startsWith('channel_access.') ||
     p === 'api.communication_tokens' ||
     p.startsWith('api.communication_tokens.') ||
-    (p.startsWith('desktop_updates.') &&
-      !p.startsWith('desktop_updates.dir') &&
-      !p.startsWith('desktop_updates.admin_token')) ||
     p.startsWith('llm.managed_providers') ||
     p.startsWith('llm.model_prices') ||
     p.startsWith('telegram.') ||
@@ -990,30 +944,6 @@ function sanitizeIncomingChanges(rawChanges: JsonObject, currentOverrides: JsonO
     }
   }
 
-  // Desktop updates sync_sources tokens
-  const changedSources = getPath(safeChanges, 'desktop_updates.sync_sources')
-  const prevSources = getPath(currentOverrides, 'desktop_updates.sync_sources')
-  if (Array.isArray(changedSources)) {
-    const prevById = new Map<string, string>()
-    if (Array.isArray(prevSources)) {
-      for (const s of prevSources) {
-        if (!isRecord(s)) continue
-        const sid = String(s['id'] ?? '').toLowerCase()
-        const tok = String(s['token'] ?? '')
-        if (sid && tok) prevById.set(sid, tok)
-      }
-    }
-    for (const s of changedSources) {
-      if (!isRecord(s)) continue
-      const sid = String(s['id'] ?? '').toLowerCase()
-      const tok = typeof s['token'] === 'string' ? s['token'].trim() : ''
-      if (!tok) {
-        if (sid && prevById.has(sid)) s['token'] = prevById.get(sid)
-        else delete s['token']
-      }
-    }
-  }
-
   return safeChanges
 }
 
@@ -1049,37 +979,6 @@ export async function applyAdminConfigPatch(
       }),
     )
   }
-}
-
-/** Python `_set_source_token`: store a sync source token on the desired source list. */
-function setDesktopSourceToken(
-  overrides: JsonObject,
-  effective: JsonObject,
-  sourceId: string,
-  value: string,
-): void {
-  let list: unknown[] | undefined
-  if (Array.isArray(getPath(overrides, 'desktop_updates.sync_sources'))) {
-    list = getPath(overrides, 'desktop_updates.sync_sources') as unknown[]
-  } else {
-    const inheritedList = getPath(effective, 'desktop_updates.sync_sources')
-    list = Array.isArray(inheritedList) ? deepClone(inheritedList) : []
-    setPath(overrides, 'desktop_updates.sync_sources', list)
-  }
-  const target = list.find(
-    (item) =>
-      isRecord(item) &&
-      String(item['id'] ?? '')
-        .trim()
-        .toLowerCase() === sourceId,
-  )
-  if (!isRecord(target)) {
-    throw new AdminConfigError(
-      400,
-      tr('api.desktop.source_token_target_missing', { source: sourceId }),
-    )
-  }
-  target['token'] = value
 }
 
 /** A validated and merged configuration update that is neither applied nor written yet. */
@@ -1186,9 +1085,6 @@ export async function prepareAdminConfigPatch(
     if (kind === 'extra_token') {
       if (val) setPath(next, secretPath, val)
       else deletePath(next, secretPath)
-    } else if (kind === 'source_token') {
-      const sourceId = SOURCE_TOKEN_SECRET_RE.exec(secretPath)![1]!
-      setDesktopSourceToken(next, beforeEffective, sourceId.toLowerCase(), val)
     } else {
       setPath(next, secretPath, val)
     }
@@ -1216,13 +1112,6 @@ export async function prepareAdminConfigPatch(
   }
 
   const changedPaths = collectChangedPaths(beforeEffective, desiredEffective)
-  // The desktop update upstream is validated whenever this patch touches it, so an
-  // interval, source, or active selection that the sync service cannot honor is
-  // refused before anything is applied or persisted.
-  if ([...changedPaths].some((p) => p === 'desktop_updates' || p.startsWith('desktop_updates.'))) {
-    const issues = validateDesktopUpdatesConfig(desiredEffective['desktop_updates'])
-    if (issues.length > 0) throw new AdminConfigError(422, issues)
-  }
 
   return {
     inherited,
@@ -1573,23 +1462,12 @@ async function patchAdminConfig(
     appliedNow.push('channel_access')
   }
 
-  // 6) Web search & desktop updates hot-reload
+  // 6) Web search hot-reload
   if ([...changedPaths].some((p) => p === 'web_search' || p.startsWith('web_search.'))) {
     hooks.onWebSearchChange?.(
       webSearchConfigFromSection(desiredEffective['web_search'], desiredEffective['llm']),
     )
     appliedNow.push('web_search')
-  }
-  if (
-    [...changedPaths].some(
-      (p) =>
-        p.startsWith('desktop_updates.') &&
-        !p.startsWith('desktop_updates.dir') &&
-        !p.startsWith('desktop_updates.admin_token'),
-    )
-  ) {
-    await hooks.onDesktopUpdatesChange?.(desiredDesktopUpdates)
-    appliedNow.push('desktop_updates')
   }
 
   // 7) Channels (Weixin & Telegram)

@@ -98,7 +98,7 @@ background tasks that fail repeatedly. See
 
 Capacity depends primarily on:
 
-- growth of `data/logs`, attachments, inbox/outbox, and Desktop release assets;
+- growth of `data/logs`, attachments, and inbox/outbox;
 - long-term memory and the embedding-model cache;
 - peak browser, video-analysis, and parallel-Bubble memory;
 - model call rate, tokens, and external Provider limits.

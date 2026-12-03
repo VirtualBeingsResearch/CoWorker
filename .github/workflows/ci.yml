@@ -290,34 +290,6 @@ jobs:
             -e MEMORY_DEFAULT_BACKEND=file \
             coworker:ci /app/packages/server/dist/cli.js --check
 
-  rust:
-    name: Rust
-    needs: web_bundle
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # The main-branch warmer owns the shared baseline. Avoid uploading
-          # the large target cache to a short-lived merge queue ref.
-          save-if: ${{ github.event_name != 'merge_group' }}
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            pkg-config
-      - run: cargo test --workspace --locked
-
   go_relay:
     name: Go Relay
     needs: web_bundle
@@ -371,30 +343,3 @@ jobs:
             --env-file "$RUNNER_TEMP/relay-deployment/.env" \
             --file "$RUNNER_TEMP/relay-deployment/compose.yaml" \
             config --quiet
-
-  frontend:
-    name: Frontend (${{ matrix.name }})
-    needs: web_bundle
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Desktop
-            directory: apps/coworker-desktop/desktop
-            test: true
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
-      - run: npm ci
-        working-directory: ${{ matrix.directory }}
-      - if: ${{ matrix.test }}
-        run: npm test
-        working-directory: ${{ matrix.directory }}
-      - run: npm run build
-        working-directory: ${{ matrix.directory }}

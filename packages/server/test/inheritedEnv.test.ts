@@ -51,26 +51,18 @@ describe('documented environment variables reach the inherited configuration', (
     expect(malformed['bubble_handoff_transparency_participant_matches']).toContain('tg:*')
   })
 
-  it('reads the desktop update sync limits and sources', () => {
-    const defaults = desktopUpdatesSection({})
-    expect(defaults['sync_sources']).toEqual([])
-    expect(defaults['sync_max_asset_bytes']).toBe(2 * 1024 * 1024 * 1024)
-    expect(defaults['sync_max_run_bytes']).toBe(4 * 1024 * 1024 * 1024)
-
-    const configured = desktopUpdatesSection({
-      DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES: '1024',
-      DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES: '4096',
-      DESKTOP_UPDATES__SYNC_SOURCES: '[{"id":"demo","name":"Demo"}]',
-    })
-    expect(configured['sync_max_asset_bytes']).toBe(1024)
-    expect(configured['sync_max_run_bytes']).toBe(4096)
-    expect(configured['sync_sources']).toEqual([{ id: 'demo', name: 'Demo' }])
-
-    const malformed = desktopUpdatesSection({
-      DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES: '-5',
-      DESKTOP_UPDATES__SYNC_SOURCES: '{"id":"demo"}',
-    })
-    expect(malformed['sync_max_asset_bytes']).toBe(2 * 1024 * 1024 * 1024)
-    expect(malformed['sync_sources']).toEqual([])
+  it('keeps the legacy desktop update admin token as an inherited fallback', () => {
+    expect(desktopUpdatesSection({})).toEqual({ admin_token: '' })
+    expect(desktopUpdatesSection({ DESKTOP_UPDATES__ADMIN_TOKEN: ' legacy-admin-token ' })).toEqual(
+      { admin_token: 'legacy-admin-token' },
+    )
+    // Updater-specific settings are no longer part of the inherited configuration.
+    expect(
+      desktopUpdatesSection({
+        DESKTOP_UPDATES__DIR: '/tmp/desktop_updates',
+        DESKTOP_UPDATES__SYNC_SOURCES: '[{"id":"demo"}]',
+        DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES: '1024',
+      }),
+    ).toEqual({ admin_token: '' })
   })
 })

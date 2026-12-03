@@ -26,15 +26,15 @@
 - 为每个成员使用独立 `participant_id`；
 - 用 Palace 聚合项目心智模型、关键 Skill 和项目记忆标签；
 - 重要决策在人工确认后再写入长期记忆；
-- 用 Channel 或 Desktop 传递结果；对话隔离只分开上下文，不提供权限边界。
+- 用 Channel 或 DSH 插件传递结果；对话隔离只分开上下文，不提供权限边界。
 
-## Desktop 多 Agent 协作
+## DSH 多 Agent 协作
 
-目标：在一个工作台中协调 Local、Codex、Claude Code 与 Coworker。
+目标：在 DeepSeek Harness 工作台中协调本地智能体、Codex/Claude Code 与 Coworker。
 
-1. 连接目标 Coworker，并检查各 actor 健康；
+1. 在 DSH 中安装插件并连接目标 Coworker，检查各 actor 健康；
 2. 在正确项目和对话中发起任务；
-3. 让 Codex/Claude 完成有边界的工作；
+3. 让本地智能体完成有边界的工作；
 4. 明确“发送给 Coworker”，由她汇总、记录或继续执行；
 5. 检查 tool activity 和目标 participant，避免把结果发给错误身份。
 

@@ -56,19 +56,6 @@ export function updateUvLock(filePath: string, version: string): void {
   writeFileSync(filePath, text.replace(pattern, `$1"${version}"`), 'utf8')
 }
 
-export function updateCargoLock(filePath: string, version: string): void {
-  for (const pkg of ['coworker-desktop-app', 'coworker-desktop-core']) {
-    replaceText(
-      filePath,
-      new RegExp(
-        `(\\[\\[package\\]\\]\\r?\\nname = "${escapeRegex(pkg)}"\\r?\\nversion = )"[^"]+"`,
-        'm',
-      ),
-      `$1"${version}"`,
-    )
-  }
-}
-
 export function defaultGitOutput(root: string, args: string[]): string | null {
   try {
     return execFileSync('git', args, {
@@ -246,15 +233,6 @@ export function bumpVersion(version: string, root: string = ROOT, deps: BumpDeps
     replaceText(path.join(root, 'pyproject.toml'), /^version = "[^"]+"/m, `version = "${version}"`)
   }
   updateUvLock(path.join(root, 'uv.lock'), version)
-  replaceText(path.join(root, 'Cargo.toml'), /^version = "[^"]+"/m, `version = "${version}"`)
-  updateCargoLock(path.join(root, 'Cargo.lock'), version)
-  replaceText(
-    path.join(root, 'apps/coworker-desktop/desktop/src-tauri/tauri.conf.json'),
-    /("version": )"[^"]+"/,
-    `$1"${version}"`,
-  )
-  updatePackageJson(path.join(root, 'apps/coworker-desktop/desktop/package.json'), version)
-  updatePackageLock(path.join(root, 'apps/coworker-desktop/desktop/package-lock.json'), version)
   updatePackageJson(path.join(root, 'web/package.json'), version)
   updatePackageLock(path.join(root, 'web/package-lock.json'), version)
   ensureChangelog(version, root, deps)

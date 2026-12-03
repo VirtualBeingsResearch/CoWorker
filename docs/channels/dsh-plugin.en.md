@@ -62,4 +62,4 @@ dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin
 - `packages/core/src/relay/policy.ts` only permits communication-token-authenticated routes through the E2EE Relay (`/status`, `/profile`, `/messages`, `/sse/*`, `/api/communicate/register*`, `/api/chat/sprites`, `/api/rooms*`, `/api/mailbox/unread`, `/api/attention/snapshot`, etc.); `/api/admin/*` remains inaccessible over Relay.
 - The local LLM bridge binds strictly to `127.0.0.1` on an ephemeral port with a per-launch random 32-byte token. Heavy optional dependencies (`playwright`, `sharp`) in `packages/core` are declared under `optionalDependencies` and degrade gracefully when omitted.
 
-For build, packaging, and verification details, see [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) and [Desktop development and release](../development/desktop.en.md).
+For build, packaging, and verification details, see [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) and [Desktop/Workbench protocol](../development/desktop.en.md).

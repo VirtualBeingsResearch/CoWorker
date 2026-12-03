@@ -13,7 +13,6 @@ Requirements:
 
 - Node.js 24+ (CI and Dev Container use Node 24; runtime `node:sqlite` requires Node ≥ 24)
 - [pnpm](https://pnpm.io/) 10.19+ (`corepack enable` or `npm install -g pnpm@10.19.0`)
-- Stable Rust for bridge or Tauri changes
 - Go 1.27.4+ for Relay changes
 - Optional: Python 3.13+ and [uv](https://docs.astral.sh/uv/) if running local offline Chroma (`uv sync --extra chroma`) or editing container dependencies
 
@@ -45,7 +44,6 @@ Install only the additional frontend dependencies needed for your change:
 
 ```bash
 npm ci --prefix web
-npm ci --prefix apps/coworker-desktop/desktop
 ```
 
 Never commit `.env`, `providers.json`, credentials, logs, exported configuration, or files under
@@ -59,24 +57,20 @@ Run the checks relevant to the files you changed. Pull requests run all of these
 # TypeScript runtime & scripts
 pnpm run version:check
 pnpm run build
+pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
+pnpm test packages/dsh-plugin/test/
 pnpm run conformance
 
 # Container Python dependency lockfile (when pyproject.toml changes)
 uv lock --check
 
-# Rust
-cargo fmt --all -- --check
-cargo test --workspace --locked
-
 # Web applications
 npm --prefix web run build
 git status --short -- packages/server/public
-npm --prefix apps/coworker-desktop/desktop test
-npm --prefix apps/coworker-desktop/desktop run build
 ```
 
 ## Pull requests

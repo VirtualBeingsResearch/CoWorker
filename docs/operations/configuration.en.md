@@ -35,7 +35,7 @@ Until first-run setup is complete, Coworker starts only the management HTTP serv
 | `I18N__LOCALE` | `zh-CN` | Instance-wide model/runtime language; accepts `zh-CN`, `en`, and common aliases such as `zh`, `zh_CN`, and `en-US`, then takes effect after restart |
 | `TZ` | Follows the operating system; Docker Compose defaults to `Asia/Shanghai` | Process or container IANA timezone such as `Asia/Shanghai`; Coworker reads this system environment and never changes it at runtime |
 
-The runtime locale is independent of the Web/Desktop interface language and can also be changed
+The runtime locale is independent of the Web interface language and can also be changed
 under Runtime language in the administration page. It controls Coworker-owned system prompts,
 tool schemas and result wrappers, summarization and memory framework text, Bubbles, subconscious
 modes, vision requests, API errors and response notes, cataloged operational warnings and notices,
@@ -175,7 +175,7 @@ as codes.
 | `AGENT__CONCURRENCY_HINT_WINDOW_SECONDS` | `180.0` | Sliding window length in seconds for the multi-conversation concurrency hint; conversations heard from within the window count as active |
 | `AGENT__CONCURRENCY_HINT_THRESHOLD` | `2` | The hint to run bubbles in parallel is injected when conversations in the window that no bubble has taken over rise above this threshold; minimum 2 |
 | `AGENT__CONCURRENCY_HINT_COOLDOWN_SECONDS` | `600.0` | Minimum interval in seconds between two concurrency hints |
-| `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES` | `["wecom:*", "weixin:*", "tg:*", "coworker-desktop:*:local:*"]` | JSON array of case-sensitive, full-ID participant globs; an entry without wildcards is an exact match. Matching recipients receive a Bubble-ID takeover or resume notice on the first real exchange, and direct replies carry provenance; completion is sent only for an announced handoff. The defaults match WeCom, Weixin Claw, Telegram, and the Desktop `local` actor; set `[]` to disable every default participant match. |
+| `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES` | `["wecom:*", "weixin:*", "tg:*", "coworker-desktop:*:local:*"]` | JSON array of case-sensitive, full-ID participant globs; an entry without wildcards is an exact match. Matching recipients receive a Bubble-ID takeover or resume notice on the first real exchange, and direct replies carry provenance; completion is sent only for an announced handoff. The defaults match WeCom, Weixin Claw, Telegram, and the workbench `local` actor; set `[]` to disable every default participant match. |
 | `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS` | `["websocket", "sse"]` | JSON transport array accepting `websocket` and `sse`; both are enabled by default, so live generic streams use transparent handoff automatically. A Desktop actor that does not match a participant glob never falls through to this rule, so `claude` and `codex` remain excluded. Set `[]` to disable transport matching. |
 | `AGENT__BUBBLE_TIMEOUT_RESUME_SECONDS` | `300` | Compatibility toggle for resuming timed-out Bubbles (values `> 0` allow timeout resume; `0` disables timeout resume). Completed, errored, and restart-interrupted plain Bubbles can be resumed at any time from persisted snapshots. |
 | `AGENT__MAX_ACTIVE_SPRITES` | `5` | Maximum number of active or sleeping persistent Sprites hosted concurrently (archived Sprites do not count toward this cap). |
@@ -265,22 +265,13 @@ status codes.
 | `API__PORT` | `8000` | API listen port |
 | `API__PUBLIC_URL` | Empty | Browser-facing public HTTP(S) root URL behind a reverse proxy; it may contain only a scheme, host, and optional port, and first-run reconnect prefers it over the internal bind address |
 | `API__CORS_ORIGINS` | `["http://localhost:8000", "http://127.0.0.1:8000"]` | JSON list of browser origins allowed to access the API; an empty list disables cross-origin requests |
-| `API__COMMUNICATION_TOKEN` | Empty (administrator-token fallback) | Bearer token for production communication; when explicitly set it protects Desktop traffic, ordinary REST messages, WebSocket/SSE connections, the runtime log stream, and the full `/status` snapshot. Saving through the management console applies immediately; `.env` changes require a restart. Configure it separately to isolate permissions |
+| `API__COMMUNICATION_TOKEN` | Empty (administrator-token fallback) | Bearer token for production communication; when explicitly set it protects DSH plugin traffic, ordinary REST messages, WebSocket/SSE connections, the runtime log stream, and the full `/status` snapshot. Saving through the management console applies immediately; `.env` changes require a restart. Configure it separately to isolate permissions |
 | `API__COMMUNICATION_TOKENS` | `{}` | Extra OpenAI-channel communication tokens: JSON object of short name → secret. Short names match `[a-z][a-z0-9_-]{0,31}`; `api` and `control` are rejected. Issued through `openai:control`; the administration console can list, copy, revoke, or add. Saving refreshes auth immediately. Desktop copy and the Relay tunnel identity still use the primary token; extras authenticate direct and inner-Relay `/v1/*` the same way |
 | `API__COMPAT_TIMEOUT_SECONDS` | `180` | Seconds the OpenAI-compatible `chat/completions` waiter waits for `communicate` or client-tool results (1–3600) |
 | `API__COMPAT_TOOL_RESULT_FOLD_CHARS` | `2000` | Inline character cap for a single client tool result (1–1000000); longer results are folded to `data/openai/detail/` and the inbound message keeps only a preview plus a `read_file` path |
 | `CHANNEL_ACCESS` | `{}` | JSON object of per-channel inbound/outbound participant access lists; each entry may contain `inbound_allow`, `inbound_deny`, `outbound_allow`, and `outbound_deny` |
 | `ADMIN__TOKEN` | Generated on first startup | Bearer token for the `/admin` console and `/api/admin/*`; the generated value is saved in the administration configuration file |
 | `ADMIN__CONFIG_FILE` | `data/admin_config.json` | Typed JSON override layer saved by the administration page, with higher priority than `.env`; non-hot-reload settings take effect after a restart |
-| `DESKTOP_UPDATES__DIR` | `data/desktop_updates` | Storage directory for Desktop update releases and assets |
-| `DESKTOP_UPDATES__ADMIN_TOKEN` | Empty | Bearer token for the Desktop update administration API |
-| `DESKTOP_UPDATES__SYNC_SOURCES` | `[]` | JSON array of upstream source instances. Each item has a stable `id`, display `name`, and `type`; multiple GitHub repositories and multiple Coworker instances are supported |
-| `DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE` | Empty | UUID of the active source; empty disables synchronization. Only one active source runs at a time |
-| `DESKTOP_UPDATES__FEED_TOKEN` | Empty | Independent token that lets other Coworker instances sync from this instance's published release feed; empty means the feed endpoint is closed, and it is not the administrator token |
-| `DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS` | `21600` | Upstream check interval, from 300 to 604800 seconds |
-| `DESKTOP_UPDATES__SYNC_ON_START` | `true` | Run one upstream check when the service starts |
-| `DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES` | `2147483648` | Maximum bytes allowed for one downloaded asset |
-| `DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES` | `4294967296` | Maximum total bytes allowed for one synchronization run |
 | `WECOM__BOTS` | `{}` | JSON object of multiple WeCom Bots keyed by stable `instance_id`; each item accepts `enabled`, `bot_id`, `secret`, `ws_url` (empty uses the SDK default), and `upload_timeout_seconds` (default 60, range 1–3600). The legacy flat form (`WECOM__ENABLED` / `BOT_ID` / `SECRET` / `WS_URL`) is still accepted and folds into a `default` instance |
 | `TELEGRAM__BOTS` | `{}` | JSON object of multiple Telegram Bots keyed by stable `instance_id`; each item accepts `enabled`, `display_name`, `bot_token`, `api_base_url`, `local_mode`, `max_download_mb`, `max_upload_mb`, `upload_timeout_seconds` (default 60, range 1–3600), and `poll_timeout_seconds` |
 | `WEIXIN__ENABLED` | `true` | Enable the personal-Weixin ClawBot channel; no network polling occurs without a connection |

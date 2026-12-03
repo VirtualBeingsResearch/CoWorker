@@ -1,7 +1,7 @@
 <a id="readme-top"></a>
 
 <div align="center">
-  <img src="apps/coworker-desktop/desktop/src-tauri/icons/128x128@2x.png" width="128" alt="Coworker logo">
+  <img src="docs/assets/coworker-logo.png" width="128" alt="Coworker logo">
   <h1>Coworker（搭档）</h1>
   <p><strong>一个持续感知、记忆、行动与成长的虚拟生命体</strong></p>
   <p>
@@ -35,7 +35,7 @@
 
 <p align="center"><sub>Web 身份主页 · 查看搭档的身份、当前状态与自述。</sub></p>
 
-大多数 AI 只在你提问时出现，回答完便停下。Coworker 选择持续在场：她拥有自己的身份和记忆，能调用真实工具完成工作，也可以在后台整理经验，并通过 API、企业微信或 Coworker Desktop 出现在你已经熟悉的工作流里。
+大多数 AI 只在你提问时出现，回答完便停下。Coworker 选择持续在场：她拥有自己的身份和记忆，能调用真实工具完成工作，也可以在后台整理经验，并通过 API、企业微信或 DeepSeek Harness (DSH) 插件出现在你已经熟悉的工作流里。
 
 她不是又一个套在模型外面的聊天窗口，而是一个**可自托管、可扩展、持续运行的 Agent 运行时**。
 
@@ -62,17 +62,16 @@
 
 ## 一个运行时，多种进入方式
 
-身份、记忆、任务和工具都运行在同一个本地优先运行时中；Web、Desktop 与通信入口只是观察她、照看她或与她协作的不同方式。
+身份、记忆、任务和工具都运行在同一个本地优先运行时中；Web、DSH 插件与通信入口只是观察她、照看她或与她协作的不同方式。
 
 | 入口 | 适合做什么 |
 |---|---|
 | **Web 身份主页与照看室** | 查看身份、当前状态、记忆、Skill、模型和运行动态，并完成日常配置。 |
-| **Coworker Desktop** | 把本机用户、Codex、Claude Code 与 Coworker 放进同一工作台，同时保持身份和对话边界。 |
+| **DeepSeek Harness (DSH) 插件** | 在 DSH Desktop/Web 中使用搭档、精灵群聊、本地智能体与 E2EE Relay，并保持身份和对话边界。 |
 | **API、企业微信与文件通道** | 把持续上下文和执行能力接入已有工具、服务与自动化流程。 |
 
-![Coworker Desktop 中文对话工作台，展示本机用户、Codex、Claude Code 与 Coworker 的协作](docs/assets/screenshots/desktop-conversations-zh.png)
-
-<p align="center"><sub>Coworker Desktop · 在一个工作台中切换身份、项目与对话。</sub></p>
+> DSH 插件支持远程 E2EE Relay 与本机子进程两种连接方式；安装与使用见
+> [DSH 插件指南](docs/channels/dsh-plugin.md)。
 
 <details>
 <summary><strong>查看 Web 用量与运行明细</strong></summary>
@@ -108,7 +107,7 @@
 |---|:---:|---|
 | 任务交接、新成员加入、隔天继续问题 | **项目记忆员** | 把确认过的背景、决策和经验沉淀为长期记忆；下一次协作从已有上下文开始，不必重新口述。 |
 | 调研、排查、提醒和跨时区跟进 | **异步执行者** | 调用工具完成工作、保存中间结果、设置持久化提醒，让成员不必同时在线也能继续推进。 |
-| 产品、工程与多个 AI 工具协作 | **协作枢纽** | 通过 Coworker Desktop 连接本机成员、Codex 和 Claude Code，交换任务与结果，并用 `participant_id` 隔离各自的对话上下文。 |
+| 产品、工程与多个 AI 工具协作 | **协作枢纽** | 通过 DSH 插件连接本机成员、Codex/Claude Code 等本地智能体，交换任务与结果，并用 `participant_id` 隔离各自的对话上下文。 |
 | 重复流程和领域知识复用 | **团队工作接口** | 把做事方式写进 Skill，把领域背景组织进记忆宫殿，再通过 API、企业微信或文件入口重复调用。 |
 
 一个典型的协作链路：
@@ -245,7 +244,7 @@ curl -X POST http://127.0.0.1:8000/messages \
 </details>
 
 接下来可以进入 [Web 管理后台](docs/guides/README.md)完善配置，安装
-[Coworker Desktop](docs/channels/desktop.md) 与 Codex / Claude Code 协作，或通过
+[DeepSeek Harness (DSH) 插件](docs/channels/dsh-plugin.md) 使用搭档与本地智能体，或通过
 [API 与通信入口](docs/channels/api-and-channels.md) 接入自己的工具。
 
 > [!TIP]
@@ -280,9 +279,9 @@ curl -X POST http://127.0.0.1:8000/messages \
 | [配置与模型](docs/operations/configuration.md) | 环境变量、Provider、模型与多实例配置 |
 | [数据与信任边界](docs/architecture/data-boundaries.md) | 本地存储、外部服务、权限与数据清理 |
 | [API 与通信入口](docs/channels/api-and-channels.md) | REST、SSE、WebSocket 与文件消息 |
-| [Coworker Desktop](docs/channels/desktop.md) | 安装、首次连接、会话、权限、托盘与更新 |
-| [故障排查](docs/operations/troubleshooting.md) | 服务、模型、记忆、Desktop、Relay 与容器的检查顺序 |
-| [自托管中继（Relay）](docs/operations/relay.md) | 通过端到端加密从内网提供 Desktop通信、部署、配对、备份与运维 |
+| [DeepSeek Harness (DSH) 插件](docs/channels/dsh-plugin.md) | 在 DSH Desktop/Web 中连接搭档、群聊、本地智能体与 E2EE Relay |
+| [故障排查](docs/operations/troubleshooting.md) | 服务、模型、记忆、DSH 插件、Relay 与容器的检查顺序 |
+| [自托管中继（Relay）](docs/operations/relay.md) | 通过端到端加密从内网提供 DSH 插件通信、部署、配对、备份与运维 |
 | [核心概念与能力](docs/architecture/concepts.md) | 工具、目录、记忆树、重启恢复与记忆宫殿 |
 | [开发指南](docs/development/development.md) | 本地开发与检查 |
 

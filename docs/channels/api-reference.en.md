@@ -30,16 +30,15 @@ console and is not a long-term compatibility promise for independent clients.
 | `GET /status` | Returns basic lifecycle information when a token is explicitly set but the Bearer is missing; returns the full snapshot when no token is explicitly set or with a valid Bearer |
 | `GET /profile` | Requires a Bearer once a token is explicitly set; no check otherwise |
 | `GET /logs/stream` | Requires a Bearer once a token is explicitly set; no check otherwise |
-| `WebSocket /ws/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` IDs require one |
-| `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` IDs and inner Relay requests require one |
-| Desktop participants, Desktop registration, and inner Relay requests | `Authorization: Bearer <API__COMMUNICATION_TOKEN>` (administrator-token fallback when not explicitly set) |
+| `WebSocket /ws/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` and `coworker-dsh:*` IDs require one |
+| `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*`, `coworker-dsh:*` IDs, and inner Relay requests require one |
+| Workbench participants (DSH plugin), workbench registration, and inner Relay requests | `Authorization: Bearer <API__COMMUNICATION_TOKEN>` (administrator-token fallback when not explicitly set) |
 | `/api/admin/*` | Administrator token |
-| Desktop release management | Desktop-update administrator token or administrator token |
 
 Communication Bearer checks for ordinary REST messages, full status snapshots, the identity
 profile, the runtime log stream, WebSocket, and SSE connections apply only after
 `API__COMMUNICATION_TOKEN` is explicitly set; without it those endpoints keep their previous
-behavior. Desktop communication falls back to the administrator token when no dedicated token is
+behavior. DSH plugin communication falls back to the administrator token when no dedicated token is
 explicitly set. Long-running deployments typically set a dedicated `API__COMMUNICATION_TOKEN`.
 
 ## Core HTTP endpoints
@@ -124,7 +123,7 @@ Direct Web Chat is a local first-party foreground channel: it uses the same auth
 `/profile`, `/messages`, and `/sse/:participant_id`, and does not consult the external IM
 allow-lists. A malformed target returns `400`, an internal / `*:control` / empty `sender_id` returns
 `400`, a missing Sprite returns `404`, an archived one `409`, an unloaded runtime `503`, and a
-Desktop envelope may not target a Sprite (`422`). `GET /api/chat/sprites` lists every non-archived
+Desktop/Workbench envelope may not target a Sprite (`422`). `GET /api/chat/sprites` lists every non-archived
 Sprite (active first, then sleeping) for the Web Chat conversation list.
 
 #### Outbound attribution and `extra`
@@ -134,7 +133,7 @@ Sprite (active first, then sleeping) for the Web Chat conversation list.
 - Top-level `conversation_id` identifies the conversation (`null` for the main line,
   `sprite:<id>` for a Sprite's direct Web Chat).
 - `extra` carries only channel-level events or metadata (handoff events under `extra.bubble` /
-  `extra.sprite`, `connection_status`, Desktop `request_id`); it is no longer used for outbound
+  `extra.sprite`, `connection_status`, workbench `request_id`); it is no longer used for outbound
   Sprite provenance.
 
 ### Status and models
@@ -179,11 +178,11 @@ Coworker version.
 - Only one SSE or WebSocket connection may use a `participant_id` at a time.
 - SSE sends a comment heartbeat every 15 seconds; response buffering in a proxy delays event delivery.
 - Once `API__COMMUNICATION_TOKEN` is explicitly set, every `/ws/{participant_id}` WebSocket and
-  `/sse/{participant_id}` SSE connection requires a Bearer; otherwise only `coworker-desktop:*`
-  IDs and inner Relay requests require one.
-- `coworker-desktop:*` IDs require a communication Bearer. The web chat consumes generic SSE
-  through an authenticated fetch stream instead of the native `EventSource`, which cannot set an
-  Authorization header.
+  `/sse/{participant_id}` SSE connection requires a Bearer; otherwise only `coworker-desktop:*`,
+  `coworker-dsh:*` IDs, and inner Relay requests require one.
+- Workbench identities (`coworker-desktop:*` / `coworker-dsh:*`) require a communication Bearer.
+  The web chat consumes generic SSE through an authenticated fetch stream instead of the native
+  `EventSource`, which cannot set an Authorization header.
 - The runtime log stream `GET /logs/stream` also requires a Bearer once a communication token is
   explicitly set; the identity page consumes it through an authenticated fetch stream.
 
@@ -210,15 +209,14 @@ FastAPI errors usually have this form:
 | `409` | A task or connection already exists; `GET /status` reports the current state |
 | `503` | Agent, Channel, or token is not ready; retries after backoff typically succeed once initialization completes |
 
-Ordinary `/messages` has no general idempotency key. Only the Desktop protocol uses `message_id`
+Ordinary `/messages` has no general idempotency key. Only the workbench protocol uses `message_id`
 for bounded deduplication; retries therefore produce duplicate side-effecting user messages in
 custom integrations.
 
-## Management and release endpoints
+## Management endpoints
 
-`/api/admin/*` and `/api/desktop-updates/*` can change configuration, restore state, or publish
-artifacts, and they follow the contract of the matching official console. The Web UI is the regular
-entry point for these operations; see
+`/api/admin/*` can change configuration or restore state, and it follows the contract of the
+matching official console. The Web UI is the regular entry point for these operations; see
 [Web Management Console](../guides/README.en.md) and
 [Data and Trust Boundaries](../architecture/data-boundaries.en.md) for context.
 

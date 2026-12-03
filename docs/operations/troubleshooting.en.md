@@ -5,7 +5,7 @@
 [← Back to Configuration and Operations](README.en.md)
 
 This page provides one diagnostic order for the Coworker service, management
-console, models, Desktop, Relay, and container deployment: evidence is gathered
+console, models, DSH plugin, Relay, and container deployment: evidence is gathered
 before state changes. Deleting `data/`, configuration, Docker volumes, or
 reinstalling the application removes the state that diagnosis depends on.
 
@@ -13,10 +13,10 @@ reinstalling the application removes the state that diagnosis depends on.
 
 1. **Narrow the scope**: did the service fail to start, is the management page
    unavailable, did a model call fail, or is only one Channel or actor affected?
-2. **Record time and version**: note when it happened, Coworker/Desktop versions,
+2. **Record time and version**: note when it happened, Coworker/DSH plugin versions,
    how it is running, and the most recent change.
 3. **Inspect status**: use the terminal, Management Console Diagnostics and
-   Audit, Desktop Status, or Relay health.
+   Audit, DSH plugin connection status, or Relay health.
 4. **Align logs**: the first ERROR or WARN in the same time range marks the
    origin; later entries are cascading results.
 5. **Verify configuration source**: confirm the file, environment, and working
@@ -76,7 +76,7 @@ Memory and identity data are unrelated to a browser dependency failure.
   terminal.
 - Confirm the process reads `data/admin_config.json` from the expected working
   directory.
-- Desktop communication, Relay, and administrator tokens are three distinct,
+- DSH plugin communication, Relay, and administrator tokens are three distinct,
   non-interchangeable token types.
 - If the browser retained an old token, sign out of the management session and
   enter the current one.
@@ -151,71 +151,61 @@ The common practice is to record the current version, backup filename, and
 message count before restoring. Emergency short-term backups do not replace a
 backup of the complete runtime directory.
 
-## Desktop cannot connect
+## DSH plugin cannot connect
 
-Save all Desktop changes, select the target Coworker, and run diagnostics in
-Status.
+Save all changes in the DSH plugin connection settings, select the target Coworker, and inspect its
+connection state and plugin logs.
 
 ### Coworker diagnostic fails
 
 - Confirm the URL belongs to the selected instance.
 - A direct production address must use HTTPS.
-- The Bearer token must be the administrator token or dedicated Desktop
+- The Bearer token must be the administrator token or dedicated DSH plugin
   communication token.
 - Coworker must have completed first-time setup.
-- Its Desktop Channel runtime may still be starting or restarting.
+- Its desktop channel runtime may still be starting or restarting.
 - With Relay, the URL must contain the exact correct instance path.
 
 Identity, protocol, or end-to-end-encryption failure does not downgrade to
 plaintext. Replacing a Relay URL with a public Coworker port does not bypass the
 failure; identity and encryption checks still reject the connection.
 
-### Codex or Claude is unavailable
+### A local agent is unavailable
 
-- Confirm the CLI is installed and works in a normal terminal.
-- Confirm sign-in is complete.
-- Enter an absolute command path only when automatic discovery fails.
-- Save the command change and rerun diagnostics.
-- One failed actor does not prevent Local or another healthy actor from working.
+- Confirm the corresponding Agent Preset or Subagent Provider is installed and available in DSH.
+- Confirm the local agent is signed in and the plugin registers it as a `coworker-dsh:` actor.
+- Check whether the `permissions_mode` / `approvals_reviewer` combination permits the operation.
+- One failed local actor does not block other healthy actors or main-line chat.
 
 ### A conversation cannot continue
 
-- A lock marks read-only history.
-- A native App/CLI conversation must be verified by its app-server before
-  resuming.
-- A deleted or expired native conversation ID is rejected before writing.
-- During an active actor turn you can append input, but cannot switch mode in
-  the same message.
-- A stopped Bridge cannot create or write conversations.
+- Confirm the DSH local actor is still online and the conversation ID belongs to it.
+- An approval wait that times out fails closed; start the request again.
+- A local agent that was removed or restarted may not be able to resume an old conversation.
 
 ### A message did not reach Coworker
 
-An ordinary Codex or Claude `final` remains local. Use **Send to Coworker** or
-`send_to_coworker` explicitly. Confirm:
+Ordinary local-agent output stays in the DSH conversation. Use the plugin's
+`list_coworkers` / `send_to_coworker` explicitly. Confirm:
 
 - the correct Coworker was selected;
-- the Bridge is running;
+- the plugin SSE connection is still running;
 - the target remains a known participant;
 - attachment paths remain readable;
-- logs contain no outbox or ACK failure.
+- plugin and Coworker logs contain no outbox or ACK failure.
 
-### Update fails
+### The plugin update fails
 
-- Confirm the update URL matches the current Coworker or Relay instance.
-- Check client version and target architecture.
-- An asset with a missing signature or a signature that does not match the
-  embedded public key is rejected.
-- The temporary Relay update adapter permits only fixed paths for the current
-  instance, not arbitrary URLs or cross-instance redirects.
-
-An update failure does not prevent continued use of the installed version.
-Preserve logs before contacting a release maintainer.
+- Update through the DSH plugin manager or the
+  `@virtualbeings/dsh-plugin-coworker` npm package.
+- Confirm the DSH version satisfies the plugin's declared `engines.dsh`.
+- The repository no longer ships a Tauri desktop installer or a separate automatic updater.
 
 ## Relay connection fails
 
 First locate the failing side:
 
-`Desktop → Relay`, `Coworker → Relay`, or Relay itself.
+`DSH plugin → Relay`, `Coworker → Relay`, or Relay itself.
 
 - Run the connection test in Management Console Remote Access.
 - Check Relay health, DNS, certificates, system time, and instance state.
@@ -253,7 +243,7 @@ pnpm run cleanup -- backup-delete
 ```
 
 `backup-delete` covers only `data/`, preserves `data/_backups/`, and does not
-remove `.env`, `providers.json`, `.coworker/`, Desktop data, or Docker volumes;
+remove `.env`, `providers.json`, `.coworker/`, or Docker volumes;
 the detailed impact scope is in
 [Data and Trust Boundaries](../architecture/data-boundaries.en.md#inspection-backup-and-cleanup).
 
@@ -261,7 +251,7 @@ the detailed impact scope is in
 
 Typical diagnostic information includes:
 
-- Coworker, Desktop, and Relay versions;
+- Coworker, DSH plugin, and Relay versions;
 - operating system, CPU architecture, and run method;
 - incident time and time zone;
 - minimal reproduction;

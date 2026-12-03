@@ -24,7 +24,6 @@ Stop Coworker, then account for the locations used by the deployment:
 - `data/`: identity, memory, tasks, alarms, logs, inbox/outbox, and runtime state;
 - `.coworker/`: Skills, Palaces, subconscious modes, and their assets;
 - `.env`, `providers.json`, and configuration injected by external services;
-- the Desktop operating-system data directory containing settings, credentials, indexes, and logs;
 - anonymous workspace, state, and model volumes created by a direct Docker run, or Compose
   `coworker-workspace`, `coworker-state`, and `coworker-models` volumes and bind mounts;
 - the Relay bbolt database, signing key, `.env`, and deployment files.
@@ -48,7 +47,7 @@ pnpm run cleanup -- backup
 ```
 
 Snapshots are written to `data/_backups/<timestamp>/`. They do not include `.env`,
-`providers.json`, `.coworker/`, Desktop data, or Docker volumes.
+`providers.json`, `.coworker/`, or Docker volumes.
 
 Stop Coworker and select the intended snapshot before restoring:
 
@@ -154,7 +153,7 @@ A drill is scheduled at least before major upgrades:
 1. restore in an isolated directory or temporary host, not over the only working copy;
 2. use the same or an explicitly compatible Coworker version;
 3. verify `/status`, identity, memory, tasks, and one test message;
-4. reusing a live instance identity when testing Desktop or Relay makes the drill instance
+4. reusing a live instance identity when testing the DSH plugin or Relay makes the drill instance
    conflict with the production one;
 5. record recovery time, missing items, and improvements.
 

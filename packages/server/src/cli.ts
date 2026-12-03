@@ -126,13 +126,6 @@ import {
 import { AdminAuditStore } from './auditLog.js'
 import { createApp } from './app.js'
 import {
-  buildRuntimeSpec,
-  DesktopReleaseStore,
-  DesktopUpdateSyncService,
-  enqueueDesktopUpdateChecks,
-  parseDesktopUpdatesConfig,
-} from './desktopUpdates.js'
-import {
   clearStartupIntent,
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
@@ -599,9 +592,6 @@ export async function createRuntimeFromConfig(
   roomManager: RoomManager
   relayClient: RelayClient
   tunnelManager: TunnelManager
-  desktopReleaseStore: DesktopReleaseStore
-  desktopUpdateSync: DesktopUpdateSyncService
-  desktopUpdatesSyncOnStart: boolean
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
   memoryDbPath: string
   /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
@@ -1739,20 +1729,6 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
-  const duCfg = parseDesktopUpdatesConfig(
-    effDesktopUpdates,
-    path.join(config.dataDir, 'desktop_updates'),
-  )
-  const desktopReleaseStore = new DesktopReleaseStore(duCfg.dir)
-  const desktopUpdateSync = new DesktopUpdateSyncService(
-    desktopReleaseStore,
-    buildRuntimeSpec(duCfg),
-    {
-      onReleasePublished: (version) => {
-        enqueueDesktopUpdateChecks(streamHub, version)
-      },
-    },
-  )
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
@@ -1776,9 +1752,6 @@ export async function createRuntimeFromConfig(
     subconscious,
     relayClient,
     tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
-    desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -1837,7 +1810,6 @@ export async function createRuntimeFromConfig(
       await runTeardownStep('channels', () => channels.stopAll({ reason: closeReason }), 5_000)
       await runTeardownStep('relay', () => relayClient.stop(), 3_000)
       await runTeardownStep('tunnel', () => tunnelManager.stop(), 3_000)
-      await runTeardownStep('desktop_update_sync', () => desktopUpdateSync.stop(), 3_000)
       await runTeardownStep('sprites', () => spriteHost.stopAll(), 10_000)
       await runTeardownStep('browser', () => browserSessions.stop(), 5_000)
       await runTeardownStep('agent_loop', () => runtime.stopLoop(), 10_000)
@@ -2231,9 +2203,6 @@ async function main(): Promise<void> {
     roomManager,
     relayClient,
     tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
-    desktopUpdatesSyncOnStart,
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
@@ -2283,8 +2252,6 @@ async function main(): Promise<void> {
     rooms: roomManager,
     relayClient,
     tunnelManager,
-    desktopReleaseStore,
-    desktopUpdateSync,
     auditStore,
     trafficStore,
     interactionLogStore,
@@ -2366,7 +2333,6 @@ async function main(): Promise<void> {
 
   await startChannels()
   void tunnelManager.startFromConfig()
-  void desktopUpdateSync.start({ runImmediately: desktopUpdatesSyncOnStart })
   void relayClient.start()
   runtime.startLoop()
   // Beside the running instance, never on the path that brings it up.

@@ -152,10 +152,9 @@ Relay v1 是单节点服务：多个副本共享同一个 bbolt 数据卷、或�
   更新或业务内容。
 - Relay 日志、数据库、指标、错误响应和崩溃信息不包含原始 Token、Authorization、请求
   路径、Header、正文、消息、附件和更新内容。
-- Coworker 解密后只允许 Desktop 通信、OpenAI 兼容 `/v1/models` 与 `/v1/chat/completions`，以及只读更新路由；管理、日志、备份、发布和
-  任意 HTTP/TCP 代理路径不会开放。
+- Coworker 解密后只允许工作台（DSH 插件）通信、OpenAI 兼容 `/v1/models` 与
+  `/v1/chat/completions`；管理、日志、备份、发布和任意 HTTP/TCP 代理路径不会开放。
 - 原始 Bearer 位于密文请求中，并继续由 Coworker 现有接口认证。
-- 更新检查和制品下载同样经过端到端加密，安装包仍由 Tauri updater 验证发布签名。
 - v1 不提供 P2P、WebRTC、WireGuard、离线消息、多设备独立授权或多节点高可用。
 
 协议字节、密钥域和兼容规则见 [Relay v1 协议](relay-protocol.md)。

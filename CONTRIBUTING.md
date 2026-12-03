@@ -12,7 +12,6 @@
 
 - Node.js 24+（CI 与 Dev Container 统一使用 Node 24；运行时 `node:sqlite` 要求 Node ≥ 24）
 - [pnpm](https://pnpm.io/) 10.19+（可通过 `corepack enable` 或 `npm install -g pnpm@10.19.0` 安装）
-- 修改 Bridge 或 Tauri 时需要稳定版 Rust
 - 修改 Relay 时需要 Go 1.27.4+
 - 可选：如需本地离线 Chroma 向量记忆（`uv sync --extra chroma`）或修改容器依赖时，需要 Python 3.13+ 与 [uv](https://docs.astral.sh/uv/)
 
@@ -43,7 +42,6 @@ Debian 或 Ubuntu 缺少所需系统库时，使用 `pnpm run browser:install --
 
 ```bash
 npm ci --prefix web
-npm ci --prefix apps/coworker-desktop/desktop
 ```
 
 不要提交 `.env`、`providers.json`、凭据、日志、导出的配置或运行时数据目录中的文件。可共享配置应使用仓库内的 `*.example` 文件。
@@ -56,24 +54,20 @@ npm ci --prefix apps/coworker-desktop/desktop
 # TypeScript 运行时与维护脚本
 pnpm run version:check
 pnpm run build
+pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
+pnpm test packages/dsh-plugin/test/
 pnpm run conformance
 
 # 容器 Python 锁文件（修改 pyproject.toml 时）
 uv lock --check
 
-# Rust
-cargo fmt --all -- --check
-cargo test --workspace --locked
-
 # Web 应用
 npm --prefix web run build
 git status --short -- packages/server/public
-npm --prefix apps/coworker-desktop/desktop test
-npm --prefix apps/coworker-desktop/desktop run build
 ```
 
 ## Pull request

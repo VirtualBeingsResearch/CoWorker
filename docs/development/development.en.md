@@ -60,9 +60,9 @@ extension, then run **Dev Containers: Reopen in Container** from the repository.
 
 The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...`, `npm ...`, and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.
 
-The Dev Container is a Linux environment. It supports TypeScript, Web, and desktop frontend tests,
-but cannot build or validate macOS-specific Tauri `.app`/`.dmg` artifacts, signing, or
-notarization. Continue to perform those tasks on macOS or a matching CI runner.
+The Dev Container is a Linux environment. It supports the TypeScript runtime, Web console, Relay,
+and DSH plugin tests. The repository no longer ships a Tauri/Rust desktop client or macOS-specific
+packaging steps.
 
 ### Develop with the offline image
 

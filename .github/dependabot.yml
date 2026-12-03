@@ -12,18 +12,11 @@ updates:
       - "*"
     multi-ecosystem-group: all-dependencies
 
-  - package-ecosystem: cargo
-    directory: /
-    patterns:
-      - "*"
-    multi-ecosystem-group: all-dependencies
-
   - package-ecosystem: npm
     directories:
       # Root is the TypeScript runtime pnpm workspace.
       - /
       - /web
-      - /apps/coworker-desktop/desktop
     patterns:
       - "*"
     multi-ecosystem-group: all-dependencies

@@ -62,4 +62,4 @@ dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin
 - `packages/core/src/relay/policy.ts` 仅通过 Relay E2EE 放行通信令牌鉴权的必要端点（`/status`、`/profile`、`/messages`、`/sse/*`、`/api/communicate/register*`、`/api/chat/sprites`、`/api/rooms*`、`/api/mailbox/unread`、`/api/attention/snapshot` 等），管理面 `/api/admin/*` 仍禁止经 Relay 暴露。
 - 本地搭档模型桥接服务仅绑定 `127.0.0.1` 随机端口并校验随机一次性 Bearer Token；`packages/core` 中的 `playwright` 与 `sharp` 已拆为 `optionalDependencies`，缺失时优雅降级。
 
-更多开发、构建和验证细节见 [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) 与 [Desktop 开发与发布](../development/desktop.md)。
+更多开发、构建和验证细节见 [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) 与 [Desktop/Workbench 协议](../development/desktop.md)。

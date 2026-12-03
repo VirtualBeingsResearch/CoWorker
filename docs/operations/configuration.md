@@ -29,7 +29,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `I18N__LOCALE` | `zh-CN` | 实例级模型与运行时语言；支持 `zh-CN`、`en` 及常见别名（如 `zh`、`zh_CN`、`en-US`），规范化后重启生效 |
 | `TZ` | 跟随操作系统；Docker Compose 默认为 `Asia/Shanghai` | 进程或容器的 IANA 时区（如 `Asia/Shanghai`）；Coworker 只读取该系统环境，不会在运行时修改 |
 
-运行时 locale 独立于 Web/Desktop 界面语言，也可以在管理页「运行语言」中修改。
+运行时 locale 独立于 Web 界面语言，也可以在管理页「运行语言」中修改。
 它控制 Coworker 自有的 system prompt、工具 schema/结果包装、摘要/记忆框架、Bubble、
 潜意识、视觉请求、API 错误/响应说明、纳入 catalog 的运维警告与通知，以及参与者系统通知。Agent 对参与者的回复默认跟随当前消息语言；参与者
 明确指定语言时优先；没有当前用户消息的自主输出回退到运行时 locale。切换 locale 不会
@@ -158,7 +158,7 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `AGENT__CONCURRENCY_HINT_WINDOW_SECONDS` | `180.0` | 多会话并发提示的滑动窗口时长（秒）；窗口内出现过来信的会话视为同时活跃 |
 | `AGENT__CONCURRENCY_HINT_THRESHOLD` | `2` | 窗口内未被泡泡接管的会话数上穿该阈值时，向模型注入泡泡并行提示；最小为 2 |
 | `AGENT__CONCURRENCY_HINT_COOLDOWN_SECONDS` | `600.0` | 两次并发提示之间的最小间隔（秒） |
-| `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES` | `["wecom:*", "weixin:*", "tg:*", "coworker-desktop:*:local:*"]` | JSON glob 数组，按大小写敏感的整串 `participant_id` 匹配；不含通配符的条目表示精确匹配。命中对象在 Bubble 首次真实收发时收到带 ID 的接管或续跑提示，直接回复带来源；只有已公告的接管才发送结束提示。默认匹配企微、微信 Claw、Telegram 和 Desktop `local` actor；设为 `[]` 可关闭全部默认 participant 匹配。 |
+| `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES` | `["wecom:*", "weixin:*", "tg:*", "coworker-desktop:*:local:*"]` | JSON glob 数组，按大小写敏感的整串 `participant_id` 匹配；不含通配符的条目表示精确匹配。命中对象在 Bubble 首次真实收发时收到带 ID 的接管或续跑提示，直接回复带来源；只有已公告的接管才发送结束提示。默认匹配企微、微信 Claw、Telegram 和工作台 `local` actor；设为 `[]` 可关闭全部默认 participant 匹配。 |
 | `AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS` | `["websocket", "sse"]` | JSON 传输层数组，可填 `websocket`、`sse`；两者默认开启，因此在线通用长连接默认使用透明转交。任何未命中 participant glob 的 Desktop actor 都不会被此通用规则命中，因此仍排除 `claude` 与 `codex`。设为 `[]` 可关闭传输层匹配。 |
 | `AGENT__BUBBLE_TIMEOUT_RESUME_SECONDS` | `300` | 控制超时泡泡续跑的兼容开关（大于 `0` 允许超时续跑；设为 `0` 禁用超时续跑）。已完成、出错或重启中断的普通泡泡均可从磁盘快照随时续跑。 |
 | `AGENT__MAX_ACTIVE_SPRITES` | `5` | 同时处于活跃/休眠态的持久化精灵（Sprite）上限（已归档精灵不计入）。 |
@@ -240,22 +240,13 @@ Token 限流、探针熔断及不可信上下文截断保护。完整字段与�
 | `API__PORT` | `8000` | API 监听端口 |
 | `API__PUBLIC_URL` | 空 | 反向代理后浏览器访问的公开 HTTP(S) 根地址，只能包含 scheme、host 和可选端口；首次初始化重连优先使用它，而不是内部监听地址 |
 | `API__CORS_ORIGINS` | `["http://localhost:8000", "http://127.0.0.1:8000"]` | 允许访问 API 的浏览器来源 JSON 列表；空列表关闭跨域请求 |
-| `API__COMMUNICATION_TOKEN` | 空（回退管理员令牌） | 生产通信 Bearer 令牌；显式设置后保护 Desktop 通信、普通 REST 消息、WebSocket/SSE 连接、运行日志流与 `/status` 完整快照。管理后台保存后立即生效，`.env` 修改需重启；需要与管理权限隔离时单独配置 |
+| `API__COMMUNICATION_TOKEN` | 空（回退管理员令牌） | 生产通信 Bearer 令牌；显式设置后保护 DSH 插件通信、普通 REST 消息、WebSocket/SSE 连接、运行日志流与 `/status` 完整快照。管理后台保存后立即生效，`.env` 修改需重启；需要与管理权限隔离时单独配置 |
 | `API__COMMUNICATION_TOKENS` | `{}` | OpenAI 信道额外通信令牌：JSON 对象，短名 → 密钥。短名匹配 `[a-z][a-z0-9_-]{0,31}`；`api` 与 `control` 会被拒绝。签发路径是 `openai:control`；管理端可列出、复制、作废或新增。保存后立即刷新鉴权。Desktop 配对复制与 Relay 隧道身份仍使用主令牌；extras 可在直连与 Relay 内层 `/v1/*` 上鉴权 |
 | `API__COMPAT_TIMEOUT_SECONDS` | `180` | OpenAI 兼容 `chat/completions` 等待 `communicate` 或客户端工具结果的超时秒数（1–3600） |
 | `API__COMPAT_TOOL_RESULT_FOLD_CHARS` | `2000` | 单条客户端工具结果的内联字符上限（1–1000000）；超出后完整结果折叠到 `data/openai/detail/`，入站消息只保留预览与 `read_file` 路径 |
 | `CHANNEL_ACCESS` | `{}` | 按信道设置 participant 入站/出站访问列表的 JSON 对象；每项可含 `inbound_allow`、`inbound_deny`、`outbound_allow`、`outbound_deny` |
 | `ADMIN__TOKEN` | 首次启动自动生成 | `/admin` 管理控制台和 `/api/admin/*` 的 Bearer 令牌；自动值会保存到管理端配置文件 |
 | `ADMIN__CONFIG_FILE` | `data/admin_config.json` | 管理页保存的 typed JSON 覆盖层，优先级高于 `.env`；非热更新配置重启后生效 |
-| `DESKTOP_UPDATES__DIR` | `data/desktop_updates` | Desktop 自动更新 release 与 asset 的存储目录 |
-| `DESKTOP_UPDATES__ADMIN_TOKEN` | 空 | Desktop 更新管理 API 的 Bearer 令牌 |
-| `DESKTOP_UPDATES__SYNC_SOURCES` | `[]` | 上游来源 JSON 数组；每项都有稳定 `id`、`name` 和 `type`，支持多个 GitHub 仓库和多个 Coworker 实例 |
-| `DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE` | 空 | 当前活跃来源 UUID；空值表示关闭同步。只会运行一个活跃来源，不会并行同步多个来源 |
-| `DESKTOP_UPDATES__FEED_TOKEN` | 空 | 允许其他 Coworker 实例同步本实例 published release feed 的独立 Token；空值表示 feed endpoint 关闭，不等同于管理员令牌 |
-| `DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS` | `21600` | 上游检测间隔，范围 300～604800 秒 |
-| `DESKTOP_UPDATES__SYNC_ON_START` | `true` | 服务启动后是否立即检测一次 |
-| `DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES` | `2147483648` | 单个制品允许下载的最大字节数 |
-| `DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES` | `4294967296` | 单次同步允许下载的最大总字节数 |
 | `WECOM__BOTS` | `{}` | 按稳定 `instance_id` 配置多个企业微信 Bot 的 JSON 对象；每项支持 `enabled`、`bot_id`、`secret`、`ws_url`（留空使用 SDK 默认地址）和 `upload_timeout_seconds`（默认 60，范围 1–3600）。仍兼容旧版扁平写法（`WECOM__ENABLED` / `BOT_ID` / `SECRET` / `WS_URL`，会自动归为 `default` 实例） |
 | `TELEGRAM__BOTS` | `{}` | 按稳定 `instance_id` 配置多个 Telegram Bot 的 JSON 对象；每项支持 `enabled`、`display_name`、`bot_token`、`api_base_url`、`local_mode`、`max_download_mb`、`max_upload_mb`、`upload_timeout_seconds`（默认 60，范围 1–3600）和 `poll_timeout_seconds` |
 | `WEIXIN__ENABLED` | `true` | 是否启用个人微信 ClawBot 信道；无连接时不会产生网络轮询 |

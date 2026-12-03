@@ -5,9 +5,7 @@ __pycache__/
 .venv/
 dist/
 build/
-target/
 .cache/
-.cargo/
 .playwright-cli/
 .mypy_cache/
 .ruff_cache/

@@ -35,19 +35,6 @@ export function matchUvLockCoworkerVersion(filePath: string): string | null {
   return match?.[1] ?? null
 }
 
-export function matchCargoLockVersion(filePath: string, pkg: string): string {
-  const text = readFileSync(filePath, 'utf8')
-  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = new RegExp(
-    `^\\[\\[package\\]\\]\\r?\\nname = "${escaped}"\\r?\\nversion = "([^"]+)"`,
-    'm',
-  ).exec(text)
-  if (!match?.[1]) {
-    throw new Error(`missing ${pkg} version in ${filePath}`)
-  }
-  return match[1]
-}
-
 export function checkVersions(
   options: {
     root?: string
@@ -92,29 +79,12 @@ export function checkVersions(
     check('uv.lock', uvCoworkerVer)
   }
 
-  check('Cargo.toml', matchTomlVersion(path.join(root, 'Cargo.toml')))
-  for (const pkg of ['coworker-desktop-app', 'coworker-desktop-core']) {
-    check(`Cargo.lock ${pkg}`, matchCargoLockVersion(path.join(root, 'Cargo.lock'), pkg))
-  }
-  check(
-    'tauri.conf.json',
-    String(
-      readJson(path.join(root, 'apps/coworker-desktop/desktop/src-tauri/tauri.conf.json'))[
-        'version'
-      ] ?? '',
-    ),
-  )
-
-  for (const pkg of ['apps/coworker-desktop/desktop', 'web']) {
-    check(
-      `${pkg}/package.json`,
-      String(readJson(path.join(root, pkg, 'package.json'))['version'] ?? ''),
-    )
-    const lock = readJson(path.join(root, pkg, 'package-lock.json'))
-    check(`${pkg}/package-lock.json`, String(lock['version'] ?? ''))
-    const pkgs = lock['packages'] as Record<string, Record<string, unknown>> | undefined
-    check(`${pkg}/package-lock.json packages root`, String(pkgs?.['']?.['version'] ?? ''))
-  }
+  const webDir = path.join(root, 'web')
+  check('web/package.json', String(readJson(path.join(webDir, 'package.json'))['version'] ?? ''))
+  const webLock = readJson(path.join(webDir, 'package-lock.json'))
+  check('web/package-lock.json', String(webLock['version'] ?? ''))
+  const webLockPackages = webLock['packages'] as Record<string, Record<string, unknown>> | undefined
+  check('web/package-lock.json packages root', String(webLockPackages?.['']?.['version'] ?? ''))
 
   const refType = env['GITHUB_REF_TYPE'] ?? ''
   const refName = env['GITHUB_REF_NAME'] ?? ''

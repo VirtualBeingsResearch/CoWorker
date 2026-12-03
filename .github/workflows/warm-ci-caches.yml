@@ -11,8 +11,6 @@ permissions:
 
 concurrency:
   group: warm-ci-caches-${{ github.ref }}
-  # A rapid sequence of merges must not repeatedly cancel the expensive Rust
-  # build before its cache can be saved.
   cancel-in-progress: false
 
 jobs:
@@ -75,47 +73,19 @@ jobs:
           cache-to: type=gha,mode=max,scope=coworker-lite
 
   node:
-    name: Node cache (${{ matrix.name }})
+    name: Web npm cache
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Web
-            directory: web
-          - name: Desktop
-            directory: apps/coworker-desktop/desktop
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: Populate npm cache
         run: npm ci
-        working-directory: ${{ matrix.directory }}
-
-  rust:
-    name: Rust cache
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            pkg-config
-      - name: Populate Cargo build cache
-        run: cargo test --workspace --locked --no-run
+        working-directory: web
 
   go_relay:
     name: Go Relay and container cache

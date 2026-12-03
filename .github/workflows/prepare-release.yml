@@ -116,17 +116,13 @@ jobs:
             packages/conformance/package.json \
             packages/contracts/package.json \
             packages/core/package.json \
+            packages/dsh-plugin/package.json \
             packages/i18n/package.json \
             packages/memory/package.json \
             packages/migrate/package.json \
             packages/server/package.json \
             pyproject.toml \
             uv.lock \
-            Cargo.toml \
-            Cargo.lock \
-            apps/coworker-desktop/desktop/src-tauri/tauri.conf.json \
-            apps/coworker-desktop/desktop/package.json \
-            apps/coworker-desktop/desktop/package-lock.json \
             web/package.json \
             web/package-lock.json \
             CHANGELOG.md
@@ -176,8 +172,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          body="$(printf '## Summary\n\n- bump the product version to `%s`\n- update TypeScript workspace, Python container lock, Rust, web, desktop, Tauri, and lockfile versions\n- preserve the generic `Unreleased` notes in the `%s - Unreleased` section\n\n## Validation\n\n- `pnpm run version:check`\n- `pnpm run build && pnpm run typecheck`\n- focused bump/version tests under `scripts/test/`\n- generated path allowlist and `git diff --check`\n\n## Release follow-up\n\nAfter merging this PR, run **Build CoWorker Release Draft** with tag `%s`. Rebuild the same draft after any urgent fix, then run **Publish CoWorker Release** only after approving the final assets.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$RELEASE_TAG")"
-          pr_url="$(gh pr create \
+          body="$(printf '## Summary\n\n- bump the product version to `%s`\n- update the TypeScript workspace (including the DSH plugin), Python container lock, and web package versions\n- preserve the generic `Unreleased` notes in the `%s - Unreleased` section\n\n## Validation\n\n- `pnpm run version:check`\n- `pnpm run build && pnpm run typecheck`\n- focused bump/version tests under `scripts/test/`\n- generated path allowlist and `git diff --check`\n\n## Release follow-up\n\nAfter merging this PR, run **Build CoWorker Release Draft** with tag `%s`. Run **Publish CoWorker Release** after approving the draft to start container, Relay, and DSH plugin publishing.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$RELEASE_TAG")"          pr_url="$(gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base "$DEFAULT_BRANCH" \
             --head "$RELEASE_BRANCH" \

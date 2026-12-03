@@ -130,11 +130,11 @@ coworker/
 │   ├── memory/                # 短期记忆、文件/Chroma 长期记忆后端、SQLite 与索引
 │   ├── core/                  # Agent 主循环、多 Provider LLM、工具、身份与潜意识
 │   ├── migrate/               # 历史持久化迁移工具
-│   ├── channels/              # Telegram / WeCom / Weixin / OpenAI / Desktop Bridge 信道
+│   ├── channels/              # Telegram / WeCom / Weixin / OpenAI / DSH Workbench 信道
 │   ├── conformance/           # TypeScript 一致性测试夹具
 │   └── server/                # Hono HTTP/WS API、管理后端路由、SPA 静态产物与 CLI
 ├── web/                       # Web 管理端源码（构建至 packages/server/public/）
-├── apps/                      # Coworker Desktop 与 Relay（Rust/Go）
+├── apps/                      # Relay（Go）
 └── data/                      # 运行时数据，启动后自动创建或写入
     ├── inbox/                 # 文件消息输入
     ├── outbox/                # 文件消息输出
@@ -196,7 +196,7 @@ Palaces 共享 `.coworker/skills` 与 `.coworker/palaces` 基座。
 
 - **内部协作**复用 `communicate`：主线地址为 `main`，每个精灵的规范地址为 `sprite:<id>`。
   主线↔精灵、精灵↔精灵的消息复用现有收发件箱、附件与交互日志，不新增重复通信工具。
-- **前台直聊**：Web/Desktop 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
+- **前台直聊**：Web 控制台使用 `POST /messages` 的 `target: "sprite:<id>"` 直接与
   任意精灵对话。照看者消息会唤醒休眠精灵并投递到它的 inbox；直聊参与者记录在
   `web_chat_participants.json`，重启后仍可回复。这是第一方前台通道，不受外部 IM 白名单限制。
 - **外部 IM**：默认处于幕后模式，精灵不能直接对外发声，需经主线转达；只有主线或人类照看者

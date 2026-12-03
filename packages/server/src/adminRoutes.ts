@@ -146,13 +146,6 @@ import {
   resolveBackupSearchDirs,
   restoreEmergencyBackup,
 } from './backupHelpers.js'
-import {
-  activeSyncSource,
-  buildRuntimeSpec,
-  type DesktopUpdateSyncService,
-  parseDesktopUpdatesConfig,
-  providerMetadata,
-} from './desktopUpdates.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
 import type { StreamHub } from './streamHub.js'
@@ -870,11 +863,9 @@ export function createAdminRouter(options: {
   }
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
-  desktopUpdateSync?: DesktopUpdateSyncService
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
-  onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
 }): Hono {
   const {
     config,
@@ -943,7 +934,6 @@ export function createAdminRouter(options: {
     onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
-    onDesktopUpdatesChange: options.onDesktopUpdatesChange,
     onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
@@ -5018,66 +5008,6 @@ export function createAdminRouter(options: {
     persistTunnelSettings({ mode: 'off' })
     audit(c, 'tunnel.disconnect', 'tunnel')
     return c.body(null, 204)
-  })
-
-  app.get('/desktop-updates/providers', (c) => {
-    return c.json({ providers: providerMetadata() })
-  })
-
-  app.get('/desktop-updates/sync', async (c) => {
-    const { effective } = buildEffectiveConfig(inheritedConfig, adminToken)
-    const duCfg = parseDesktopUpdatesConfig(
-      effective['desktop_updates'],
-      path.join(config.dataDir, 'desktop_updates'),
-    )
-    const active = activeSyncSource(duCfg)
-    const statusData = options.desktopUpdateSync
-      ? await options.desktopUpdateSync.status()
-      : (() => {
-          const spec = buildRuntimeSpec(duCfg)
-          return {
-            enabled: spec.enabled,
-            ready: spec.ready,
-            readiness: spec.readiness,
-            outcome: 'idle',
-            phase: 'idle',
-            source: spec.sourceSummary,
-          }
-        })()
-    return c.json({
-      ...statusData,
-      active_source: duCfg.sync_active_source,
-      active_source_name: active ? active.name : '',
-      active_source_type: active ? active.type : '',
-      token_configured: Boolean(active?.token),
-      providers: providerMetadata(),
-    })
-  })
-
-  app.post('/desktop-updates/sync', async (c) => {
-    const { effective } = buildEffectiveConfig(inheritedConfig, adminToken)
-    const duCfg = parseDesktopUpdatesConfig(
-      effective['desktop_updates'],
-      path.join(config.dataDir, 'desktop_updates'),
-    )
-    const active = activeSyncSource(duCfg)
-    if (!active || !options.desktopUpdateSync) {
-      return c.json({ detail: tr('api.desktop.sync_disabled') }, 409)
-    }
-    try {
-      const result = await options.desktopUpdateSync.requestSync('manual')
-      audit(
-        c,
-        'desktop_updates.sync.trigger',
-        duCfg.sync_active_source || 'disabled',
-        'ok',
-        `run_id=${result.run_id}; coalesced=${result.coalesced}`,
-      )
-      return c.json({ accepted: true, ...result }, 202)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return c.json({ detail: msg }, 409)
-    }
   })
 
   app.get('/migrate/preflight', (c) => {

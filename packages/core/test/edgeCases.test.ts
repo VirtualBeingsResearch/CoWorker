@@ -102,8 +102,9 @@ describe('@coworker/core edge cases', () => {
     expect(relayRouteAllowed('POST', '/api/communicate/register')).toBe(true)
     expect(relayRouteAllowed('DELETE', '/api/communicate/register/reg_1')).toBe(true)
     expect(relayRouteAllowed('GET', '/sse/client-1')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(true)
+    // The removed desktop-update distribution API is no longer exposed through Relay.
+    expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(false)
 
     // Desktop/Workbench read and room routes.
     expect(relayRouteAllowed('GET', '/profile')).toBe(true)

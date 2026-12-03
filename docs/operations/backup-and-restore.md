@@ -23,7 +23,6 @@ Coworker 有三类不同的“备份”，分别对应三种恢复对象：短�
 - `data/`：身份、记忆、任务、闹钟、日志、收发件箱和运行状态；
 - `.coworker/`：Skill、Palace、潜意识模式和附属资源；
 - `.env`、`providers.json` 与其他外部注入配置；
-- Desktop 操作系统数据目录中的配置、凭据、对话索引和日志；
 - 直接 Docker 运行产生的匿名工作区、状态和模型卷，或 Compose 的
   `coworker-workspace`、`coworker-state`、`coworker-models` 卷及对应绑定目录；
 - Relay 的 bbolt 数据库、签名密钥、`.env` 和部署文件。
@@ -46,7 +45,7 @@ pnpm run cleanup -- backup
 ```
 
 快照写入 `data/_backups/<timestamp>/`。它不包含 `.env`、`providers.json`、
-`.coworker/`、Desktop 数据或 Docker 卷。
+`.coworker/` 或 Docker 卷。
 
 恢复前停止 Coworker，并确认目标快照：
 
@@ -140,7 +139,7 @@ coworker-relay backup --output relay-backup.db
 1. 在隔离目录或临时主机恢复，不覆盖唯一生产副本；
 2. 使用相同或明确兼容的 Coworker 版本；
 3. 验证 `/status`、身份、记忆、任务和一条测试消息；
-4. 验证 Desktop/Relay 时，复用在线实例身份会让演练实例与生产实例发生冲突；
+4. 验证 DSH 插件/Relay 时，复用在线实例身份会让演练实例与生产实例发生冲突；
 5. 记录恢复耗时、缺失项和下一次改进。
 
 [← 返回项目首页](../../README.md)

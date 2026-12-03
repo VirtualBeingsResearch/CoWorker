@@ -110,11 +110,10 @@ which the tunnel provides, so the client needs no changes. Two limits apply:
 | Web chat `/sse` | Works | Does not work |
 | Runtime log `/logs/stream` | Works | Does not work |
 | Chat WebSocket (scripts, external clients) | Works | Unverified |
-| Desktop direct connection | Works | Does not work |
+| DSH plugin direct connection | Works | Does not work |
 | `/v1` short requests (under 100 s) | Works | Works |
 | `/v1` streaming | Works | Does not work |
 | Request bodies under 100 MB | Works | Works |
-| Desktop release upload | Does not work (413) | Does not work (413) |
 | Memory compression, backfill, backup restore | Not recommended (524) | Not recommended |
 | Initial setup | Does not work | Does not work |
 

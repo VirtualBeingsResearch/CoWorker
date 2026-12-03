@@ -7,7 +7,6 @@ import {
   changelogRange,
   finalizeChangelogSection,
   normalizeChangelogSubject,
-  updateCargoLock,
   updateUvLock,
   upsertChangelogSection,
 } from '../bump_version.js'
@@ -65,20 +64,6 @@ describe('scripts/bump_version.ts', () => {
     writeFileSync(uvPkgFalse, minContent, 'utf8')
     updateUvLock(uvPkgFalse, '0.2.2')
     expect(readFileSync(uvPkgFalse, 'utf8')).toBe(minContent)
-  })
-
-  it('updates Cargo.lock workspace packages only', () => {
-    const dir = makeTmpDir()
-    const cargoLock = path.join(dir, 'Cargo.lock')
-    writeFileSync(
-      cargoLock,
-      '[[package]]\nname = "coworker-desktop-app"\nversion = "0.2.0"\n\n[[package]]\nname = "dependency"\nversion = "0.2.0"\n\n[[package]]\nname = "coworker-desktop-core"\nversion = "0.2.0"\n',
-      'utf8',
-    )
-    updateCargoLock(cargoLock, '0.2.1')
-    expect(readFileSync(cargoLock, 'utf8')).toBe(
-      '[[package]]\nname = "coworker-desktop-app"\nversion = "0.2.1"\n\n[[package]]\nname = "dependency"\nversion = "0.2.0"\n\n[[package]]\nname = "coworker-desktop-core"\nversion = "0.2.1"\n',
-    )
   })
 
   it('upserts and finalizes CHANGELOG sections cleanly', () => {
@@ -168,28 +153,6 @@ describe('scripts/bump_version.ts', () => {
       '[project]\nname = "coworker"\nversion = "0.4.9"\n',
       'utf8',
     )
-    writeFileSync(path.join(dir, 'Cargo.toml'), '[workspace.package]\nversion = "0.4.9"\n', 'utf8')
-    writeFileSync(
-      path.join(dir, 'Cargo.lock'),
-      '[[package]]\nname = "coworker-desktop-app"\nversion = "0.4.9"\n\n[[package]]\nname = "coworker-desktop-core"\nversion = "0.4.9"\n',
-      'utf8',
-    )
-    mkdirSync(path.join(dir, 'apps/coworker-desktop/desktop/src-tauri'), { recursive: true })
-    writeFileSync(
-      path.join(dir, 'apps/coworker-desktop/desktop/src-tauri/tauri.conf.json'),
-      '{"version": "0.4.9"}\n',
-      'utf8',
-    )
-    writeFileSync(
-      path.join(dir, 'apps/coworker-desktop/desktop/package.json'),
-      '{"version":"0.4.9"}\n',
-      'utf8',
-    )
-    writeFileSync(
-      path.join(dir, 'apps/coworker-desktop/desktop/package-lock.json'),
-      '{"version":"0.4.9","packages":{"":{"version":"0.4.9"}}}\n',
-      'utf8',
-    )
     mkdirSync(path.join(dir, 'web'), { recursive: true })
     writeFileSync(path.join(dir, 'web/package.json'), '{"version":"0.4.9"}\n', 'utf8')
     writeFileSync(
@@ -209,5 +172,7 @@ describe('scripts/bump_version.ts', () => {
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain(
       '- feat(ts): full parity',
     )
+    expect(readFileSync(path.join(dir, 'web/package.json'), 'utf8')).toContain('"0.5.0"')
+    expect(readFileSync(path.join(dir, 'web/package-lock.json'), 'utf8')).toContain('"0.5.0"')
   })
 })

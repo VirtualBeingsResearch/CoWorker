@@ -342,19 +342,30 @@ export function foldLegacyWeComConfig(wecom: Record<string, unknown>): Record<st
   return out
 }
 
+/**
+ * Resolve the administrator token. `legacyDesktopUpdatesAdminToken` keeps
+ * installations that predate `ADMIN__TOKEN` working after the desktop-update
+ * service was removed.
+ */
 export function effectiveAdminToken(
   adminToken: string | undefined,
-  desktopUpdatesAdminToken: string | undefined,
+  legacyDesktopUpdatesAdminToken: string | undefined,
 ): string {
-  return (adminToken ?? '').trim() || (desktopUpdatesAdminToken ?? '').trim()
+  return (adminToken ?? '').trim() || (legacyDesktopUpdatesAdminToken ?? '').trim()
 }
 
+/**
+ * Resolve the primary communication token. A dedicated `API__COMMUNICATION_TOKEN`
+ * wins; otherwise the administrator token (including its legacy fallback) is used.
+ */
 export function effectiveCommunicationToken(
   apiCommToken: string | undefined,
   adminToken: string | undefined,
-  desktopUpdatesAdminToken: string | undefined,
+  legacyDesktopUpdatesAdminToken: string | undefined,
 ): string {
-  return (apiCommToken ?? '').trim() || effectiveAdminToken(adminToken, desktopUpdatesAdminToken)
+  return (
+    (apiCommToken ?? '').trim() || effectiveAdminToken(adminToken, legacyDesktopUpdatesAdminToken)
+  )
 }
 
 function normalizeLocaleValue(raw: string | undefined): SupportedLocale {

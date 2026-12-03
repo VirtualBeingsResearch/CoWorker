@@ -65,9 +65,8 @@ Silicon 则使用原生 `linux/arm64`，不需要强制模拟 x86。
 随后可直接运行本文中的 `pnpm ...`、`npm ...` 和测试命令。依赖或锁文件发生变化后，
 执行 **Dev Containers: Rebuild Container** 以刷新缓存层。
 
-Dev Container 是 Linux 环境，适合 TypeScript 服务、Web 和桌面前端测试，但不能生成或
-验证 macOS 专属的 Tauri `.app`/`.dmg`、签名和公证；这些步骤仍需在 macOS 本机或
-对应的 CI runner 上完成。
+Dev Container 是 Linux 环境，适合 TypeScript 服务、Web、Relay 与 DSH 插件测试。仓库不再包含
+Tauri/Rust 桌面客户端或 macOS 专属打包步骤。
 
 ### 使用 offline 镜像开发
 

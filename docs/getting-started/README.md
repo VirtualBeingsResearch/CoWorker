@@ -14,17 +14,17 @@
 | 直接运行 Docker 镜像 | 最快完成首次体验 | Docker；镜像已内置源码、Node.js 24、Chroma 与运行依赖 |
 | 源码运行 | 开发和修改代码 | Node.js 24+、pnpm 10.19+；浏览器工具需要 Chromium |
 | Docker Compose + 当前 checkout | 在镜像执行环境中运行本地源码 | Docker；需要先克隆仓库并构建或使用内置卷 |
-| Desktop | 本机协作工作台 | 仍需先有独立运行的 Coworker 服务 |
+| DSH 插件 | 在 DSH Desktop/Web 中使用搭档、群聊与本地智能体 | 仍需先有独立运行的 Coworker 服务 |
 
-完整操作系统、CPU 架构、Desktop 制品和协议说明见
+完整操作系统、CPU 架构、客户端与协议说明见
 [平台支持与组件兼容](platform-support.md)。
 
-Coworker Desktop 不是 Coworker 服务的安装器。它连接已经运行的实例，并把 Local、Codex
-和 Claude Code 会话接入 Coworker。
+DSH 插件不是 Coworker 服务的安装器。它连接已经运行的实例，并把 DSH 会话与本地智能体
+接入 Coworker。
 
 容器镜像已内置 `mem0`/Chroma 与 Linux CPU PyTorch 栈；若本机源码环境需在 Intel macOS 等不提供 PyTorch wheel 的平台启用本地离线向量记忆，请通过
 [Dev Container](../development/development.md#dev-container) 或 Docker 运行。
-Desktop 本身仍可使用与 Intel macOS 匹配的安装包。
+DSH 插件运行在 DSH Desktop/Web 中，可连接任意已启动的实例。
 
 ## 2. 启动 Coworker
 
@@ -185,11 +185,11 @@ curl -X POST http://127.0.0.1:8000/messages \
 ## 7. 选择进入方式
 
 - 日常照看和配置：继续使用 Web 身份主页与管理后台。
-- 本机协作 Codex/Claude Code：安装并配置
-  [Coworker Desktop](../channels/desktop.md)。
+- 在 DSH Desktop/Web 中使用搭档、群聊与本地智能体：安装
+  [DSH 插件](../channels/dsh-plugin.md)。
 - 程序或自动化接入：使用 [API 与通信入口](../channels/api-and-channels.md)。
 - 个人微信接入：使用[微信 Claw](../channels/weixin-claw.md)。
-- 公网远程 Desktop：先部署[自托管 Relay](../operations/relay.md)。
+- 公网远程接入：先部署[自托管 Relay](../operations/relay.md)。
 
 ## 下一步与恢复
 

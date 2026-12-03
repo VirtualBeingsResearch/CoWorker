@@ -9,7 +9,7 @@ This page maps an external message to persistent state. See
 
 ```mermaid
 flowchart LR
-    input["REST · WS/SSE · files · WeCom · Weixin · Telegram · Desktop"] --> channel["Channel System"]
+    input["REST · WS/SSE · files · WeCom · Weixin · Telegram · DSH plugin"] --> channel["Channel System"]
     channel --> inbox["Normalized IncomingEvent / inbox"]
     inbox --> loop["Agent main loop"]
     identity["Identity · System Prompt"] --> loop
@@ -62,7 +62,7 @@ sequenceDiagram
 ```
 
 HTTP `POST /messages` returning queued means only that inbound acceptance completed. The reply may
-arrive through online WS/SSE, Desktop, an external Channel, or the file outbox.
+arrive through online WS/SSE, the DSH plugin, an external Channel, or the file outbox.
 
 ## Parallelism and isolation
 

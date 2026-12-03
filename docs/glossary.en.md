@@ -11,7 +11,7 @@
 | Participant | Stable communication identity used for routing and short-term isolation, not account authorization |
 | Conversation | Optional additional conversation identifier below a participant |
 | Channel | Independent inbound/outbound transport such as WeCom, Weixin, or Stream |
-| Stream | Shared runtime for WebSocket, SSE, and Desktop profile registration, connection, and outbox |
+| Stream | Shared runtime for WebSocket, SSE, and Desktop/Workbench profile registration, connection, and outbox |
 | Bubble | Parallel task with independent context and tool scope; may communicate with main or bind a participant |
 | Sprite | Persistent partner created or promoted by the main line or a human caretaker, with independent identity, model, memory domain, tasks, alarms, and bubbles; event-driven and idle by default |
 | Subconscious | MODE-scheduled background Bubble for summary, audit, exploration, gardening, or meta-reflection |
@@ -29,8 +29,8 @@
 | Fallback chain | Ordered list of backup Provider/model entries used after a main-model failure; `LLM__FALLBACKS` |
 | Takeover | A backup model replacing the main model in service; distinct from a Bubble conversation handoff |
 | Recovery probe | Background check of whether the main model recovered, using the real request input with a tiny output budget |
-| Relay | Self-hosted single-node entry point forwarding end-to-end-encrypted bytes between remote Desktop and Coworker |
-| Bridge | Rust runtime in Desktop connecting Local, Codex, Claude Code, and Coworker |
+| Relay | Self-hosted single-node entry point forwarding end-to-end-encrypted bytes between a remote DSH plugin and Coworker |
+| Workbench | Registration, Actor snapshot, and message protocol reused by the DSH plugin |
 | Emergency backup | Short-term-context snapshot after repeated Agent errors, not a full disaster backup |
 | `restart_self` | Main-line tool that validates the current code, snapshots context, and requests a safe launcher restart |
 

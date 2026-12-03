@@ -11,7 +11,7 @@
 | Participant | 一个通信对象的稳定身份；用于路由和短期对话隔离，不等同账号权限 |
 | Conversation | Participant 下可选的进一步会话标识 |
 | Channel | 企业微信、微信、Stream 等独立入站/出站传输 |
-| Stream | 为 WebSocket、SSE 和 Desktop profile 提供连接、注册与 outbox 的共享 Runtime |
+| Stream | 为 WebSocket、SSE 和 Desktop/Workbench profile 提供连接、注册与 outbox 的共享 Runtime |
 | Bubble / 泡泡 | 独立上下文和工具作用域中的并行任务，可与主线通信或绑定参与者 |
 | Sprite / 精灵 | 主线或人类照看者创建/升格的持久化搭档；拥有独立身份、模型、记忆域、任务、闹钟与泡泡，默认事件驱动休眠 |
 | 潜意识 | 由 MODE 调度的后台 Bubble，用于总结、审计、探索、园艺或元反思 |
@@ -29,8 +29,8 @@
 | 降级链 | 主模型失败时按顺序尝试的备用 Provider/模型列表，对应 `LLM__FALLBACKS` |
 | 接管 | 备用模型接替主模型继续提供服务；与 Bubble 的会话接管不是同一个概念 |
 | 恢复探测 | 降级稳定后，用真实请求输入和极小输出预算在后台检查主模型是否恢复 |
-| Relay | 为远程 Desktop 和 Coworker 转发端到端加密字节流的自托管单节点入口 |
-| Bridge | Desktop 中连接 Local、Codex、Claude Code 与 Coworker 的 Rust 运行层 |
+| Relay | 为远程 DSH 插件和 Coworker 转发端到端加密字节流的自托管单节点入口 |
+| Workbench | DSH 插件复用的工作台注册、Actor 快照与消息协议 |
 | 应急备份 | 连续 Agent 错误时保存的短期上下文快照，不是整实例灾难备份 |
 | `restart_self` | 校验当前代码环境、保存短期快照并请求平台启动器安全重启的主线工具 |
 

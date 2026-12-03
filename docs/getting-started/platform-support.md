@@ -13,11 +13,11 @@
 |---|---|---|
 | Coworker 服务 | Node.js 24+、pnpm 10.19+ | macOS Apple Silicon、Windows、Linux；Intel macOS 使用 Dev Container 或 Docker |
 | browser 工具 | Playwright Chromium | Debian/Ubuntu 可能需要 `--with-deps` 安装系统库 |
-| Coworker Desktop | Node.js ^24.15 或 ≥26、稳定版 Rust（构建） | Windows NSIS、macOS dmg、Linux AppImage/deb 构建目标 |
+| DSH 插件 | Node.js 24+ 与 DSH Desktop/Web | 通过 npm 或预构建 `dsh-plugin` 分支安装 |
 | Relay | Go 1.27.4+（构建）或 Docker | 当前 v1 为单节点，不共享 bbolt 卷 |
 
-Desktop 不包含 Coworker 服务、Codex CLI 或 Claude Code CLI；它们分别进行健康检查。缺少
-Codex 或 Claude 不会阻止本地用户和其他可用 actor 工作。
+DSH 插件不包含 Coworker 服务、Codex CLI 或 Claude Code CLI；它连接独立运行的 Coworker
+服务，并按需使用 DSH 已注册的本地智能体。
 
 ## CPU 与模型
 
@@ -29,21 +29,20 @@ Codex 或 Claude 不会阻止本地用户和其他可用 actor 工作。
 Docker offline 镜像预置 embedding 模型；配置的 embedding 模型必须与缓存一致。对话模型
 通常来自外部 Provider，不因镜像“offline”而自动离线。
 
-## Desktop 制品
+## 客户端与发布制品
 
-| 系统 | 常用安装制品 | 自动更新制品 |
-|---|---|---|
-| Windows | NSIS installer | Tauri updater + 签名 |
-| macOS Apple Silicon | `.dmg` | `.app.tar.gz` + `.sig` |
-| macOS Intel | x64 `.dmg` | x64 `.app.tar.gz` + `.sig` |
-| Linux | AppImage / deb | 对应平台 updater + 签名 |
+| 入口 | 常用方式 |
+|---|---|
+| DSH Desktop/Web | npm 包 `@virtualbeings/dsh-plugin-coworker`，或预构建 `dsh-plugin` 分支 |
+| Coworker 服务 | Docker/GHCR 容器镜像，或源码运行 |
+| Relay | `relay-release.yml` 发布的平台二进制或容器镜像 |
 
-各平台通常要在对应 runner 构建。签名缺失或不匹配时 Desktop 必须拒绝更新并保留当前版本。
+各组件在对应平台构建；DSH 插件随 DSH 自身更新，仓库不再提供桌面安装包或 Tauri 更新器。
 
 ## 协议兼容
 
-- Desktop 注册协议和消息信封当前使用版本 `1`；
-- Relay v1 需要 Coworker、Desktop 和 Relay 使用兼容协议；
+- 工作台（Desktop/Workbench）注册协议和消息信封当前使用版本 `1`；
+- Relay v1 需要 Coworker、DSH 插件和 Relay 使用兼容协议；
 - API v0.x 允许响应增加字段，忽略未知字段的客户端保持兼容；
 - `/api/admin/*` 属于同版本 Web 管理端实现契约，不作为独立稳定 SDK；
 - 旧版本默认不持续获得安全修复，见[安全策略](../../SECURITY.md)。

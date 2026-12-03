@@ -73,7 +73,7 @@ main line's `<tick>`; it wakes only for a message from the main line, a peer spr
 authorized external participant, or one of its own alarms, then returns to sleep after the
 transaction. A persistent partner therefore expands the relationships and memory scope available to
 the lifeform rather than replicating an autonomously reproducing identity system. Internal
-collaboration uses the `communicate` addresses `main` and `sprite:<id>`; the Web/Desktop console
+collaboration uses the `communicate` addresses `main` and `sprite:<id>`; the Web console
 handles foreground direct chat. Direct speech into external IM still requires an explicit
 allow-list grant and always carries the sprite's identity signature.
 
@@ -134,7 +134,7 @@ permissions, evidence, and responsibilities remain distinct.
 - **A sprite is not a second self.** It is a persistent partner, not a copy of main-line awareness;
   it cannot create second-level sprites or take over host control channels or global administrator
   configuration.
-- **Foreground direct chat is not external authorization.** A caretaker's Web/Desktop conversation
+- **Foreground direct chat is not external authorization.** A caretaker's Web conversation
   with a sprite belongs to the first-party foreground channel; speaking into external IM still
   requires an allow-list and always identifies the sprite instead of impersonating the main line.
 - **A task is not a command by itself.** It preserves a future commitment; action remains constrained

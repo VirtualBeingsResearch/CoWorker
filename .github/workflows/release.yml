@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Draft release tag to publish (for example v0.3.5)"
+        description: "Release tag to publish (for example v0.3.5)"
         required: true
         type: string
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish draft and start immutable release workflows
+    name: Publish the reviewed draft and start release workflows
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -73,6 +73,7 @@ jobs:
           commit_sha="$(git rev-parse HEAD)"
           candidate_tag="release-candidate-$RELEASE_TAG"
 
+          git fetch --force --tags origin
           stable_releases_json="$(
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
               jq -c --arg tag "$RELEASE_TAG" '[.[] | select(.tag_name == $tag)]'
@@ -107,28 +108,27 @@ jobs:
               echo "::error::Publish a release draft from the default branch."
               exit 1
             fi
-            git fetch --force --tags origin
-            if ! git show-ref --verify --quiet "refs/tags/$source_tag"; then
-              echo "::error::Draft source tag $source_tag is missing."
-              exit 1
-            fi
-            source_sha="$(git rev-parse "refs/tags/$source_tag^{commit}")"
-            if [[ "$source_sha" != "$commit_sha" ]]; then
-              echo "::error::Draft $source_tag targets $source_sha, not current main commit $commit_sha. Rebuild the draft after the latest merge."
-              exit 1
-            fi
-            asset_count="$(jq '.assets | length' <<< "$release_json")"
-            if [[ "$asset_count" -ne 12 ]]; then
-              echo "::error::Draft $source_tag has $asset_count assets; expected 12."
-              exit 1
-            fi
             if [[ "$source_tag" == "$candidate_tag" ]]; then
-              ready_marker="<!-- coworker-release-candidate-sha:$commit_sha -->"
-              release_body="$(jq -r '.body // ""' <<< "$release_json")"
-              if [[ "$release_body" != *"$ready_marker"* ]]; then
-                echo "::error::Draft $source_tag is not marked ready for commit $commit_sha."
+              if ! git show-ref --verify --quiet "refs/tags/$candidate_tag"; then
+                echo "::error::Draft source tag $candidate_tag is missing."
                 exit 1
               fi
+              source_sha="$(git rev-parse "refs/tags/$candidate_tag^{commit}")"
+              if [[ "$source_sha" != "$commit_sha" ]]; then
+                echo "::error::Draft $candidate_tag targets $source_sha, not current main commit $commit_sha. Rebuild the draft after the latest merge."
+                exit 1
+              fi
+            elif git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+              tagged_sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+              if [[ "$tagged_sha" != "$commit_sha" ]]; then
+                echo "::error::Draft $RELEASE_TAG targets $tagged_sha, not current main commit $commit_sha."
+                exit 1
+              fi
+            fi
+            if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG" &&
+              [[ "$source_tag" == "$candidate_tag" ]]; then
+              echo "::error::Final tag $RELEASE_TAG already exists while its candidate draft is unpublished."
+              exit 1
             fi
           elif [[ "$source_tag" != "$RELEASE_TAG" ]]; then
             echo "::error::Candidate release $source_tag is already published and cannot become $RELEASE_TAG."
@@ -278,3 +278,16 @@ jobs:
             --field version="$VERSION"
 
           echo "Started Relay binary publishing for $RELEASE_TAG."
+
+      - name: Record release hand-off
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          {
+            echo "### Release hand-off"
+            echo
+            echo "- Published GitHub release \`$RELEASE_TAG\`."
+            echo "- The tag push starts \`dsh-plugin-release.yml\` for npm and the prebuilt \`dsh-plugin\` branch."
+            echo "- Container images and Relay binaries are started explicitly by this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"

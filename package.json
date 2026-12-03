@@ -24,9 +24,7 @@
     "version:check": "tsx scripts/check_version.ts",
     "version:bump": "tsx scripts/bump_version.ts",
     "changelog:finalize": "tsx scripts/finalize_changelog.ts",
-    "cleanup": "tsx scripts/cleanup.ts",
-    "desktop:configure-updater": "tsx scripts/configure_tauri_updater.ts",
-    "desktop:prepare-release": "tsx scripts/prepare_desktop_release.ts"
+    "cleanup": "tsx scripts/cleanup.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

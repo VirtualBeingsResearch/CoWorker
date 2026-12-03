@@ -10,29 +10,41 @@ function workflowText(name: string): string {
   return readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8')
 }
 
+const WORKFLOWS = [
+  'ci.yml',
+  'container-release.yml',
+  'draft-release.yml',
+  'dsh-plugin-release.yml',
+  'prepare-release.yml',
+  'relay-release.yml',
+  'release.yml',
+  'warm-ci-caches.yml',
+]
+
 describe('CI and Release GitHub Workflows', () => {
-  it('validates all workflow YAML syntax and removes deleted Python runtime/test invocations', () => {
-    const files = [
-      'ci.yml',
-      'container-release.yml',
-      'coworker-desktop-release.yml',
-      'draft-release.yml',
-      'prepare-release.yml',
-      'release.yml',
-      'warm-ci-caches.yml',
-    ]
-    for (const file of files) {
+  it('validates all workflow YAML syntax and removes deleted runtime/test invocations', () => {
+    for (const file of WORKFLOWS) {
       const content = workflowText(file)
-      expect(() => YAML.parse(content)).not.toThrow()
-      expect(content).not.toContain('scripts/bump_version.py')
-      expect(content).not.toContain('scripts/check_version.py')
-      expect(content).not.toContain('scripts/finalize_changelog.py')
-      expect(content).not.toContain('scripts/configure_tauri_updater.py')
-      expect(content).not.toContain('scripts/prepare_desktop_release.py')
-      expect(content).not.toContain('src/coworker/web')
-      expect(content).not.toContain('pytest')
-      expect(content).not.toContain('mypy')
-      expect(content).not.toContain('ruff')
+      expect(() => YAML.parse(content), file).not.toThrow()
+      expect(content, file).not.toContain('scripts/bump_version.py')
+      expect(content, file).not.toContain('scripts/check_version.py')
+      expect(content, file).not.toContain('scripts/finalize_changelog.py')
+      expect(content, file).not.toContain('scripts/configure_tauri_updater.py')
+      expect(content, file).not.toContain('scripts/prepare_desktop_release.py')
+      expect(content, file).not.toContain('src/coworker/web')
+      expect(content, file).not.toContain('pytest')
+      expect(content, file).not.toContain('mypy')
+      expect(content, file).not.toContain('ruff')
+    }
+  })
+
+  it('removes the legacy desktop release workflow and Rust/desktop jobs', () => {
+    for (const file of WORKFLOWS) {
+      const content = workflowText(file)
+      expect(content, file).not.toContain('coworker-desktop-release.yml')
+      expect(content, file).not.toContain('apps/coworker-desktop')
+      expect(content, file).not.toContain('cargo ')
+      expect(content, file).not.toContain('dtolnay/rust-toolchain')
     }
   })
 
@@ -41,10 +53,14 @@ describe('CI and Release GitHub Workflows', () => {
     expect(ci).toContain('packages/server/public')
     expect(ci).toContain('pnpm run version:check')
     expect(ci).toContain('pnpm run build')
+    expect(ci).toContain('pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist')
     expect(ci).toContain('pnpm run typecheck')
     expect(ci).toContain('pnpm test')
     expect(ci).toContain('pnpm run conformance')
     expect(ci).toContain('uv lock --check')
+    expect(ci).toContain('go_relay:')
+    expect(ci).not.toContain('name: Rust')
+    expect(ci).not.toContain('Frontend (${{ matrix.name }})')
   })
 
   it('prepare-release.yml bumps versions with TS scripts and restricts generated diff allowlist', () => {
@@ -59,28 +75,35 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
     expect(workflow).toContain('packages/server/package.json')
+    expect(workflow).toContain('packages/dsh-plugin/package.json')
+    expect(workflow).not.toContain('Cargo.toml')
+    expect(workflow).not.toContain('apps/coworker-desktop')
     expect(workflow).toContain('Build CoWorker Release Draft')
     expect(workflow).toContain('Publish CoWorker Release')
   })
 
-  it('draft-release.yml rejects existing tags and dispatches candidate build', () => {
+  it('draft-release.yml creates a revisable candidate draft without desktop artifacts', () => {
     const workflow = workflowText('draft-release.yml')
     expect(workflow).toContain('Run this workflow from the default branch')
     expect(workflow).toContain('already exists and is immutable')
     expect(workflow).toContain('is already published and cannot be revised')
-    expect(workflow).toContain('gh workflow run coworker-desktop-release.yml')
-    expect(workflow).toContain('--field release_tag="$RELEASE_TAG"')
+    expect(workflow).toContain('candidate_tag="release-candidate-$RELEASE_TAG"')
+    expect(workflow).toContain('gh api --method POST "repos/$GITHUB_REPOSITORY/releases"')
+    expect(workflow).toContain('-F draft=true')
+    expect(workflow).toContain('releases/generate-notes')
     expect(workflow).not.toContain('gh workflow run container-release.yml')
+    expect(workflow).not.toContain('coworker-desktop-release.yml')
+    expect(workflow).not.toContain('notarize_macos')
   })
 
-  it('release.yml publishes reviewed draft and triggers container + relay releases', () => {
+  it('release.yml publishes the reviewed draft and triggers container, Relay, and DSH plugin releases', () => {
     const workflow = workflowText('release.yml')
-    expect(workflow).toContain('description: "Draft release tag to publish')
+    expect(workflow).toContain('description: "Release tag to publish')
     expect(workflow).toContain('Expected a release draft for')
     expect(workflow).toContain('Rebuild the draft after the latest merge')
     expect(workflow).toContain('Publish a release draft from the default branch')
-    expect(workflow).toContain('expected 12')
-    expect(workflow).toContain('coworker-release-candidate-sha:$commit_sha')
+    expect(workflow).not.toContain('expected 12')
+    expect(workflow).not.toContain('coworker-release-candidate-sha')
     expect(workflow).toContain('git tag --annotate "$RELEASE_TAG"')
     expect(workflow).toContain('-f tag_name="$RELEASE_TAG"')
     expect(workflow).toContain('-F draft=false')
@@ -89,18 +112,11 @@ describe('CI and Release GitHub Workflows', () => {
     )
     expect(workflow).toContain('pnpm exec tsx scripts/finalize_changelog.ts')
     expect(workflow).toContain('gh workflow run container-release.yml')
+    expect(workflow).toContain('gh workflow run relay-release.yml')
+    expect(workflow).toContain('dsh-plugin-release.yml')
     expect(workflow).toContain('--ref "$RELEASE_TAG"')
     expect(workflow.indexOf('-F draft=false')).toBeLessThan(
       workflow.indexOf('gh workflow run container-release.yml'),
     )
-  })
-
-  it('coworker-desktop-release.yml uses TypeScript release helpers cleanly', () => {
-    const workflow = workflowText('coworker-desktop-release.yml')
-    expect(workflow).toContain('pnpm run version:check')
-    expect(workflow).toContain('pnpm exec tsx scripts/configure_tauri_updater.ts')
-    expect(workflow).toContain('pnpm exec tsx scripts/prepare_desktop_release.ts')
-    expect(workflow).toContain('Mark release candidate ready')
-    expect(workflow).toContain('coworker-release-candidate-sha:$RELEASE_SHA')
   })
 })

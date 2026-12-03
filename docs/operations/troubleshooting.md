@@ -4,7 +4,7 @@
 
 [← 返回配置与运维](README.md)
 
-本页提供 Coworker 服务、管理后台、模型、Desktop、Relay 和容器部署的统一排查顺序：先收集
+本页提供 Coworker 服务、管理后台、模型、DSH 插件、Relay 和容器部署的统一排查顺序：先收集
 证据，再改变状态。删除 `data/`、配置文件、Docker 卷或重装应用属于破坏性动作，会让待排查
 的状态在取证前消失。
 
@@ -12,8 +12,8 @@
 
 1. **缩小范围**：服务没启动、管理页不可用、模型调用失败，还是只有某个 Channel/actor
    失败？
-2. **记录时间和版本**：记下问题发生时间、Coworker/Desktop 版本、运行方式和最近改动。
-3. **检查状态**：查看终端、管理后台“诊断与审计”、Desktop“状态”或 Relay 健康信息。
+2. **记录时间和版本**：记下问题发生时间、Coworker/DSH 插件版本、运行方式和最近改动。
+3. **检查状态**：查看终端、管理后台“诊断与审计”、DSH 插件连接状态或 Relay 健康信息。
 4. **对齐日志**：同一时间段最早出现的 ERROR/WARN 标记问题起点，其后的条目是连锁结果。
 5. **验证配置来源**：确认当前进程实际读取的配置文件、环境和工作目录。
 6. **做最小恢复**：重试单个连接或安全重启；恢复、清理或迁移会改写运行数据，通常以
@@ -67,7 +67,7 @@ pnpm run browser:install --with-deps chromium
 
 - 有效管理员令牌由当前启动终端显示；
 - 检查进程是否读取预期工作目录下的 `data/admin_config.json`；
-- Desktop 通信 token、Relay token 和管理员 token 是三种互不通用的令牌；
+- DSH 插件通信 token、Relay token 和管理员 token 是三种互不通用的令牌；
 - 浏览器保存了旧 token 时，退出管理会话后重新输入。
 
 首次设置未完成时，普通页面和 API 会被引导到 `/admin`，Agent 主循环和外部 Channel 不会
@@ -121,63 +121,57 @@ pnpm run browser:install --with-deps chromium
 常见做法是在恢复前记录当前版本、备份文件名和消息数量。应急短期备份不能替代整个运行
 目录的备份。
 
-## Desktop 无法连接
+## DSH 插件无法连接
 
-在 Desktop 中保存所有修改，选择目标 Coworker，然后在“状态”运行诊断。
+在 DSH 插件的连接设置中保存所有修改，选择目标 Coworker，然后查看连接状态与插件日志。
 
 ### Coworker 诊断失败
 
 - 地址是否属于当前目标实例；
 - 直连生产地址是否使用 HTTPS；
-- Bearer token 是否是管理员或独立 Desktop 通信 token；
+- Bearer token 是否是管理员或独立 DSH 插件通信 token；
 - Coworker 是否已经完成首次设置；
-- Coworker 的 Desktop Channel runtime 是否正在启动或重启；
+- Coworker 的 desktop 信道 runtime 是否正在启动或重启；
 - 使用 Relay 时，地址是否精确包含正确实例路径。
 
 身份、协议或端到端加密失败不会降级为明文直连。把 Relay URL 改成公开的 Coworker 端口
 规避不了这类失败，身份与加密校验依旧不通过。
 
-### Codex 或 Claude 不可用
+### 本地智能体不可用
 
-- 确认对应 CLI 已安装并能在普通终端运行；
-- 确认已经完成登录；
-- 仅在自动发现失败时填写绝对命令路径；
-- 修改命令后保存配置并重新运行诊断；
-- 一个 actor 失败不会阻止 Local 或另一个健康 actor。
+- 在 DSH 中确认对应的 Agent Preset 或 Subagent Provider 已安装并可用；
+- 确认本地智能体已登录，且插件能把它注册为 `coworker-dsh:` actor；
+- 检查审批模式与 `permissions_mode` / `approvals_reviewer` 组合是否允许当前操作；
+- 一个本地 actor 失败不会阻止其他健康 actor 或主线聊天。
 
 ### 会话无法继续
 
-- 锁图标表示只读历史；
-- 原生 App/CLI 会话要先由相应 app-server 验证才能恢复；
-- 已删除或过期的原生会话 ID 会在写入前被拒绝；
-- actor 活跃 turn 中可以追加输入，但不能在同一消息中切换模式；
-- Bridge 停止时不能新建或写入会话。
+- 确认 DSH 本地 actor 仍在线，且会话 ID 属于该 actor；
+- 审批等待超时会 fail closed，需要重新发起请求；
+- 本地智能体被移除或重启后，旧会话可能无法恢复。
 
 ### 消息没有发送给 Coworker
 
-普通 Codex/Claude `final` 只留在本机会话。需要显式使用“发送给 Coworker”或
-`send_to_coworker`。确认：
+DSH 本地智能体的普通输出只留在对应会话。需要显式使用插件提供的
+`list_coworkers` / `send_to_coworker`。确认：
 
 - 选择了正确 Coworker；
-- Bridge 正在运行；
+- 插件的 SSE 连接仍在运行；
 - 目标仍是已知 participant；
 - 附件路径仍可读取；
-- 日志中没有 outbox/ACK 错误。
+- 插件与 Coworker 日志中没有 outbox/ACK 错误。
 
-### 更新失败
+### 插件更新失败
 
-- 确认更新 URL 与当前 Coworker/Relay 实例一致；
-- 检查客户端版本与目标架构；
-- 签名缺失或与内置公钥不匹配的安装包会被拒绝；
-- Relay 临时更新适配器只允许当前实例固定路径，不接受任意 URL 或跨实例重定向。
-
-更新失败不影响继续使用当前已安装版本。保留日志后再联系发布维护者。
+- 通过 DSH 插件管理器或 npm 包 `@virtualbeings/dsh-plugin-coworker` 更新；
+- 确认 DSH 版本满足插件声明的 `engines.dsh`；
+- 仓库不再提供 Tauri 桌面安装包或独立自动更新器。
 
 ## Relay 连接失败
 
 先判断故障位于：
 
-`Desktop → Relay`、`Coworker → Relay`，还是 Relay 自身。
+`DSH 插件 → Relay`、`Coworker → Relay`，还是 Relay 自身。
 
 - 在 Coworker 管理后台“远程访问”运行连接测试；
 - 检查 Relay 服务健康、DNS、证书、系统时间和实例状态；
@@ -210,14 +204,14 @@ pnpm run cleanup -- backup-delete
 ```
 
 `backup-delete` 只处理 `data/` 范围，仍保留 `data/_backups/`，也不会删除 `.env`、
-`providers.json`、`.coworker/`、Desktop 数据或 Docker 卷；详细影响范围见
+`providers.json`、`.coworker/` 或 Docker 卷；详细影响范围见
 [数据与信任边界](../architecture/data-boundaries.md#查看备份与清理)。
 
 ## 收集可共享的诊断信息
 
 典型的诊断信息包括：
 
-- Coworker/Desktop/Relay 版本；
+- Coworker/DSH 插件/Relay 版本；
 - 操作系统、CPU 架构和运行方式；
 - 问题发生时间与时区；
 - 最小复现步骤；
