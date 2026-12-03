@@ -101,6 +101,40 @@ describe('HTTP remote teammate addresses', () => {
     expect(rpc.proactiveBridge['targetMode']).toBe('fixed')
   })
 
+  it('normalizes and preserves a local DSH model override', () => {
+    const config = normalizeConfig({
+      coworkers: [
+        { id: 'local-model', mode: 'local', localModel: ' opencode-go/glm-5.3 ' },
+        { id: 'local-default', mode: 'local', localModel: 'dsh-default' },
+        { id: 'local-empty', mode: 'local', localModel: '   ' },
+        { id: 'local-snake', mode: 'local', local_model: 'deepseek/deepseek-v4' },
+        {
+          id: 'remote-model',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          localModel: 'deepseek/deepseek-v4',
+        },
+      ],
+    })
+    const byId = new Map(config.coworkers.map((coworker) => [coworker.id, coworker]))
+    expect(byId.get('local-model')?.localModel).toBe('opencode-go/glm-5.3')
+    expect(byId.get('local-default')?.localModel).toBe('dsh-default')
+    expect(byId.get('local-empty')?.localModel).toBeUndefined()
+    expect(byId.get('local-snake')?.localModel).toBe('deepseek/deepseek-v4')
+    // A remote teammate has no local child, so its model is not persisted.
+    expect(byId.get('remote-model')?.localModel).toBeUndefined()
+
+    const rpc = configForRpc(config) as {
+      coworkers: Array<Record<string, unknown>>
+    }
+    const rpcById = new Map(rpc.coworkers.map((coworker) => [coworker['id'], coworker]))
+    expect(rpcById.get('local-model')?.['localModel']).toBe('opencode-go/glm-5.3')
+    expect(rpcById.get('local-default')?.['localModel']).toBe('dsh-default')
+    expect(rpcById.get('local-empty')?.['localModel']).toBeUndefined()
+    expect(rpcById.get('local-snake')?.['localModel']).toBe('deepseek/deepseek-v4')
+    expect(rpcById.get('remote-model')?.['localModel']).toBeUndefined()
+  })
+
   it.each([
     ['10.0.0.1', true],
     ['10.255.255.255', true],

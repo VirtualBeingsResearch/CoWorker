@@ -10,19 +10,28 @@ import {
   IconSendOutlineRegular,
   IconSettingsOutlineRegular,
   IconSparkleRegular,
+  IconTrashOutlineRegular,
   IconUserOutlineRegular,
   IconUsersOutlineRegular,
   ReferenceIconRegular,
   type MarkdownLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../store.js'
-import type { ChannelView, CoworkerUiState, RoomView, UiAttachment, UiMessage } from '../types.js'
+import type {
+  ChannelView,
+  CoworkerUiState,
+  RoomMemberInput,
+  RoomView,
+  UiAttachment,
+  UiMessage,
+} from '../types.js'
 import { roleLabel } from '../i18n.js'
 import { Markdown, markdownLabels } from './markdown.js'
 import { CoworkerSettings } from './settings.js'
 import {
   Badge,
   Button,
+  CheckboxControl,
   EmptyState,
   ErrorBanner,
   Field,
@@ -35,6 +44,26 @@ import {
 } from './ui.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
+type RoomAttentionMode = NonNullable<RoomMemberInput['attention_mode']>
+type RoomPolicy = 'main_only' | 'member_modes'
+
+const ATTENTION_MODES: readonly RoomAttentionMode[] = [
+  'immediate',
+  'mention_only',
+  'mention_or_badge',
+  'digest',
+  'badge',
+]
+
+interface AvailableRoomMember {
+  /** Stable selection key; also used to match an existing room member. */
+  key: string
+  id: string
+  kind: RoomMemberInput['kind']
+  display_name: string
+  attention_mode: RoomAttentionMode
+  participant_id?: string
+}
 
 export interface WorkbenchProps {
   t: Translate
@@ -70,6 +99,46 @@ function memberName(member: Record<string, unknown>): string {
 
 function memberId(member: Record<string, unknown>): string {
   return (typeof member['id'] === 'string' && member['id']) || memberName(member)
+}
+
+function memberKindLabel(t: Translate, kind: RoomMemberInput['kind']): string {
+  if (kind === 'main') return t('roles.main')
+  if (kind === 'sprite') return t('roles.sprite')
+  if (kind === 'user') return t('roles.user')
+  return t('roles.localAgent')
+}
+
+/** Match an available member against a server-shaped room member. */
+function roomMemberMatches(
+  available: AvailableRoomMember,
+  member: Record<string, unknown>,
+): boolean {
+  const kind = typeof member['kind'] === 'string' ? member['kind'] : ''
+  const id = typeof member['id'] === 'string' ? member['id'] : ''
+  const participant = typeof member['participant_id'] === 'string' ? member['participant_id'] : ''
+  if (available.kind === 'main') return kind === 'main' || id === 'main'
+  if (available.kind === 'sprite') {
+    return (
+      kind === 'sprite' &&
+      (id === available.id || participant === available.id || `sprite:${id}` === available.id)
+    )
+  }
+  return kind === available.kind && id === available.id
+}
+
+function attentionModeOf(
+  member: Record<string, unknown> | undefined,
+  fallback: RoomAttentionMode,
+): RoomAttentionMode {
+  const mode =
+    member && typeof member['attention_mode'] === 'string' ? member['attention_mode'] : ''
+  return (ATTENTION_MODES as readonly string[]).includes(mode)
+    ? (mode as RoomAttentionMode)
+    : fallback
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function readFileAsAttachment(file: File): Promise<UiAttachment> {
@@ -576,12 +645,85 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   const [newRoomOpen, setNewRoomOpen] = React.useState(false)
   const [newRoomName, setNewRoomName] = React.useState('')
   const [newRoomDescription, setNewRoomDescription] = React.useState('')
-  const [newRoomPolicy, setNewRoomPolicy] = React.useState<'main_only' | 'member_modes'>(
-    'main_only',
-  )
+  const [newRoomPolicy, setNewRoomPolicy] = React.useState<RoomPolicy>('main_only')
+  const [newRoomMembers, setNewRoomMembers] = React.useState<string[]>(['main'])
+  const [creatingRoom, setCreatingRoom] = React.useState(false)
   const [roomError, setRoomError] = React.useState<string | null>(null)
+  const [membersOpen, setMembersOpen] = React.useState(false)
+  const [memberSelections, setMemberSelections] = React.useState<
+    Record<string, { selected: boolean; mode: RoomAttentionMode }>
+  >({})
+  const [memberPolicy, setMemberPolicy] = React.useState<RoomPolicy>('main_only')
+  const [membersSaving, setMembersSaving] = React.useState(false)
+  const [deletingRoom, setDeletingRoom] = React.useState(false)
+  const [roomActionError, setRoomActionError] = React.useState<string | null>(null)
+  const [roomActionNotice, setRoomActionNotice] = React.useState<string | null>(null)
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
   const markdownChrome = React.useMemo(() => markdownLabels(t), [t])
+
+  const availableMembers = React.useMemo<AvailableRoomMember[]>(() => {
+    const list: AvailableRoomMember[] = [
+      {
+        key: 'main',
+        id: 'main',
+        kind: 'main',
+        display_name: t('roles.main'),
+        attention_mode: 'immediate',
+      },
+    ]
+    const seen = new Set(['main'])
+    for (const channel of channels) {
+      if (channel.kind !== 'sprite' || seen.has(channel.id)) continue
+      seen.add(channel.id)
+      list.push({
+        key: channel.id,
+        id: channel.id,
+        kind: 'sprite',
+        display_name: channel.label,
+        attention_mode: 'mention_only',
+        participant_id: channel.id,
+      })
+    }
+    // Keep every existing member visible when editing, even when its channel is
+    // no longer listed (for example an offline sprite or a local agent).
+    for (const member of room?.members ?? []) {
+      if (typeof member !== 'object' || member === null) continue
+      const kind =
+        member['kind'] === 'user' ||
+        member['kind'] === 'main' ||
+        member['kind'] === 'sprite' ||
+        member['kind'] === 'local_agent'
+          ? (member['kind'] as RoomMemberInput['kind'])
+          : null
+      if (!kind) continue
+      if (list.some((available) => roomMemberMatches(available, member))) continue
+      const rawId = memberId(member)
+      if (!rawId) continue
+      const participant =
+        typeof member['participant_id'] === 'string' ? member['participant_id'] : ''
+      const id =
+        kind === 'sprite'
+          ? participant.startsWith('sprite:')
+            ? participant
+            : `sprite:${rawId}`
+          : rawId
+      if (seen.has(id)) continue
+      seen.add(id)
+      list.push({
+        key: id,
+        id,
+        kind,
+        display_name: memberName(member),
+        attention_mode: attentionModeOf(member, kind === 'main' ? 'immediate' : 'mention_only'),
+        ...(participant
+          ? { participant_id: participant }
+          : kind === 'sprite'
+            ? { participant_id: `sprite:${rawId}` }
+            : {}),
+      })
+    }
+    return list
+  }, [channels, room, t])
 
   React.useEffect(() => {
     const node = scrollRef.current
@@ -592,6 +734,9 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     setDraft('')
     setAttachments([])
     setQuote(null)
+    setMembersOpen(false)
+    setRoomActionError(null)
+    setRoomActionNotice(null)
   }, [state.activeCoworkerId, state.activeChannelId])
 
   const send = (): void => {
@@ -606,6 +751,119 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     setAttachments([])
     setQuote(null)
     void actions.sendMessage(payload)
+  }
+
+  const createRoomNow = (): void => {
+    if (!newRoomName.trim() || creatingRoom) return
+    const members: RoomMemberInput[] = availableMembers
+      .filter((member) => newRoomMembers.includes(member.key))
+      .map((member) => ({
+        id: member.id,
+        kind: member.kind,
+        display_name: member.display_name,
+        attention_mode: member.kind === 'main' ? 'immediate' : 'mention_only',
+        ...(member.participant_id ? { participant_id: member.participant_id } : {}),
+      }))
+    setRoomError(null)
+    setCreatingRoom(true)
+    void actions
+      .createRoom({
+        name: newRoomName.trim(),
+        ...(newRoomDescription.trim() ? { description: newRoomDescription.trim() } : {}),
+        defaultUnmentionedPolicy: newRoomPolicy,
+        members,
+      })
+      .then((created) => {
+        if (!created) return
+        setNewRoomName('')
+        setNewRoomDescription('')
+        setNewRoomMembers(['main'])
+        setNewRoomPolicy('main_only')
+        setNewRoomOpen(false)
+        actions.selectChannel(`room:${created.id}`)
+      })
+      .catch((error: unknown) => {
+        setRoomError(errorText(error))
+      })
+      .finally(() => setCreatingRoom(false))
+  }
+
+  const openMembers = (): void => {
+    if (!room) return
+    const next: Record<string, { selected: boolean; mode: RoomAttentionMode }> = {}
+    for (const available of availableMembers) {
+      const existing = room.members.find((member) => roomMemberMatches(available, member))
+      next[available.key] = {
+        selected: Boolean(existing),
+        mode: attentionModeOf(existing, available.attention_mode),
+      }
+    }
+    setMemberSelections(next)
+    setMemberPolicy(
+      (room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy) === 'member_modes'
+        ? 'member_modes'
+        : 'main_only',
+    )
+    setRoomActionError(null)
+    setRoomActionNotice(null)
+    setMembersOpen(true)
+  }
+
+  const saveMembers = async (): Promise<void> => {
+    if (!room || membersSaving) return
+    setMembersSaving(true)
+    setRoomActionError(null)
+    setRoomActionNotice(null)
+    try {
+      const members: RoomMemberInput[] = []
+      for (const available of availableMembers) {
+        const selection = memberSelections[available.key]
+        if (!selection?.selected) continue
+        members.push({
+          id: available.id,
+          kind: available.kind,
+          display_name: available.display_name,
+          attention_mode: selection.mode,
+          ...(available.participant_id ? { participant_id: available.participant_id } : {}),
+        })
+      }
+      const updated = await actions.updateRoom(room.id, {
+        members,
+        defaultUnmentionedPolicy: memberPolicy,
+      })
+      if (!updated) throw new Error(t('common.error'))
+      setRoomActionNotice(t('room.membersSaved'))
+      setMembersOpen(false)
+    } catch (error) {
+      setRoomActionError(t('room.updateFailed', { message: errorText(error) }))
+    } finally {
+      setMembersSaving(false)
+    }
+  }
+
+  const deleteCurrentRoom = async (): Promise<void> => {
+    if (!room || deletingRoom) return
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm(t('room.deleteConfirm', { name: room.name }))
+    ) {
+      return
+    }
+    setDeletingRoom(true)
+    setRoomActionError(null)
+    setRoomActionNotice(null)
+    try {
+      const deleted = await actions.deleteRoom(room.id)
+      if (!deleted) {
+        throw new Error(actions.getSnapshot().error ?? t('common.error'))
+      }
+      setMembersOpen(false)
+    } catch (error) {
+      setRoomActionError(t('room.deleteFailed', { message: errorText(error) }))
+    } finally {
+      setDeletingRoom(false)
+    }
   }
 
   const directChannels = channels.filter((channel) => channel.kind !== 'room')
@@ -811,12 +1069,39 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               React.createElement(Select, {
                 value: newRoomPolicy,
                 ariaLabel: t('room.policy'),
-                onChange: (value) => setNewRoomPolicy(value as 'main_only' | 'member_modes'),
+                onChange: (value) => setNewRoomPolicy(value as RoomPolicy),
                 options: [
                   { value: 'main_only', label: t('room.policy.main_only') },
                   { value: 'member_modes', label: t('room.policy.member_modes') },
                 ],
               }),
+            ),
+            React.createElement(
+              Field,
+              { label: t('room.selectMembers'), hint: t('room.selectMembersHint') },
+              React.createElement(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                availableMembers.length === 0
+                  ? React.createElement(
+                      'span',
+                      { style: { fontSize: 11, color: colors.labelSecondary } },
+                      t('room.noMembers'),
+                    )
+                  : availableMembers.map((member) =>
+                      React.createElement(CheckboxControl, {
+                        key: member.key,
+                        checked: newRoomMembers.includes(member.key),
+                        label: `${member.display_name} · ${memberKindLabel(t, member.kind)}`,
+                        onChange: (next: boolean) =>
+                          setNewRoomMembers((current) =>
+                            next
+                              ? [...new Set([...current, member.key])]
+                              : current.filter((key) => key !== member.key),
+                          ),
+                      }),
+                    ),
+              ),
             ),
             roomError
               ? React.createElement(
@@ -833,31 +1118,10 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 {
                   small: true,
                   primary: true,
-                  disabled: !newRoomName.trim(),
-                  onClick: () => {
-                    setRoomError(null)
-                    void actions
-                      .createRoom({
-                        name: newRoomName.trim(),
-                        ...(newRoomDescription.trim()
-                          ? { description: newRoomDescription.trim() }
-                          : {}),
-                        defaultUnmentionedPolicy: newRoomPolicy,
-                      })
-                      .then((created) => {
-                        if (created) {
-                          setNewRoomName('')
-                          setNewRoomDescription('')
-                          setNewRoomOpen(false)
-                          actions.selectChannel(`room:${created.id}`)
-                        }
-                      })
-                      .catch((error: unknown) => {
-                        setRoomError(error instanceof Error ? error.message : String(error))
-                      })
-                  },
+                  disabled: !newRoomName.trim() || creatingRoom,
+                  onClick: createRoomNow,
                 },
-                t('room.createAction'),
+                creatingRoom ? t('room.membersSaving') : t('room.createAction'),
               ),
               React.createElement(
                 Button,
@@ -979,6 +1243,32 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                     )
                   : null,
               ),
+              room
+                ? React.createElement(
+                    React.Fragment,
+                    null,
+                    React.createElement(
+                      Button,
+                      {
+                        small: true,
+                        icon: React.createElement(IconUsersOutlineRegular, { size: 14 }),
+                        onClick: openMembers,
+                      },
+                      t('room.manageMembers'),
+                    ),
+                    React.createElement(
+                      Button,
+                      {
+                        small: true,
+                        danger: true,
+                        disabled: deletingRoom,
+                        icon: React.createElement(IconTrashOutlineRegular, { size: 14 }),
+                        onClick: () => void deleteCurrentRoom(),
+                      },
+                      deletingRoom ? t('room.deleting') : t('room.delete'),
+                    ),
+                  )
+                : null,
               React.createElement(
                 Button,
                 {
@@ -1008,6 +1298,139 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         : React.createElement(
             React.Fragment,
             null,
+            room && (roomActionError || roomActionNotice)
+              ? React.createElement(
+                  'div',
+                  {
+                    role: roomActionError ? 'alert' : 'status',
+                    style: {
+                      padding: '6px 16px',
+                      fontSize: 12,
+                      color: roomActionError ? colors.danger : colors.success,
+                      background: colors.bgSoft,
+                      borderBottom: `0.5px solid ${colors.border}`,
+                    },
+                  },
+                  roomActionError ?? roomActionNotice,
+                )
+              : null,
+            room && membersOpen
+              ? React.createElement(
+                  'section',
+                  {
+                    style: {
+                      padding: '10px 16px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      background: colors.bgSoft,
+                      borderBottom: `0.5px solid ${colors.border}`,
+                    },
+                  },
+                  React.createElement(
+                    'div',
+                    { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    React.createElement(
+                      'strong',
+                      { style: { fontSize: 13, flex: 1 } },
+                      t('room.memberList'),
+                    ),
+                    React.createElement(
+                      Button,
+                      { small: true, onClick: () => setMembersOpen(false) },
+                      t('common.close'),
+                    ),
+                  ),
+                  availableMembers.length === 0
+                    ? React.createElement(EmptyState, null, t('room.noMembers'))
+                    : availableMembers.map((member) => {
+                        const selection = memberSelections[member.key] ?? {
+                          selected: false,
+                          mode: member.attention_mode,
+                        }
+                        return React.createElement(
+                          'div',
+                          {
+                            key: member.key,
+                            style: {
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                            },
+                          },
+                          React.createElement(
+                            'div',
+                            { style: { flex: 1, minWidth: 180 } },
+                            React.createElement(CheckboxControl, {
+                              checked: selection.selected,
+                              label: `${member.display_name} · ${memberKindLabel(t, member.kind)}`,
+                              onChange: (next: boolean) =>
+                                setMemberSelections((current) => ({
+                                  ...current,
+                                  [member.key]: { ...selection, selected: next },
+                                })),
+                            }),
+                          ),
+                          selection.selected
+                            ? React.createElement(
+                                'div',
+                                { style: { width: 210 } },
+                                React.createElement(Select, {
+                                  value: selection.mode,
+                                  size: 'sm',
+                                  ariaLabel: t('room.attentionMode'),
+                                  onChange: (value) =>
+                                    setMemberSelections((current) => ({
+                                      ...current,
+                                      [member.key]: {
+                                        ...selection,
+                                        mode: value as RoomAttentionMode,
+                                      },
+                                    })),
+                                  options: ATTENTION_MODES.map((mode) => ({
+                                    value: mode,
+                                    label: t(`room.attention.${mode}`),
+                                  })),
+                                }),
+                              )
+                            : null,
+                        )
+                      }),
+                  React.createElement(
+                    Field,
+                    { label: t('room.policy') },
+                    React.createElement(Select, {
+                      value: memberPolicy,
+                      ariaLabel: t('room.policy'),
+                      onChange: (value) => setMemberPolicy(value as RoomPolicy),
+                      options: [
+                        { value: 'main_only', label: t('room.policy.main_only') },
+                        { value: 'member_modes', label: t('room.policy.member_modes') },
+                      ],
+                    }),
+                  ),
+                  React.createElement(
+                    'div',
+                    { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    React.createElement(
+                      Button,
+                      {
+                        small: true,
+                        primary: true,
+                        disabled: membersSaving || deletingRoom,
+                        onClick: () => void saveMembers(),
+                      },
+                      membersSaving ? t('room.membersSaving') : t('room.saveMembers'),
+                    ),
+                    React.createElement(
+                      Button,
+                      { small: true, onClick: () => setMembersOpen(false) },
+                      t('room.cancel'),
+                    ),
+                  ),
+                )
+              : null,
             room
               ? React.createElement(
                   'div',
@@ -1029,13 +1452,29 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                         tone: 'neutral',
                         className: 'cw-tag-gap',
                       },
-                      React.createElement(Badge, null, String(member['kind'] ?? 'member')),
+                      React.createElement(
+                        Badge,
+                        null,
+                        memberKindLabel(
+                          t,
+                          member['kind'] === 'user' ||
+                            member['kind'] === 'main' ||
+                            member['kind'] === 'sprite' ||
+                            member['kind'] === 'local_agent'
+                            ? (member['kind'] as RoomMemberInput['kind'])
+                            : 'local_agent',
+                        ),
+                      ),
                       memberName(member),
                       typeof member['attention_mode'] === 'string'
                         ? React.createElement(
                             'span',
                             { style: { opacity: 0.7 } },
-                            member['attention_mode'],
+                            (ATTENTION_MODES as readonly string[]).includes(
+                              member['attention_mode'],
+                            )
+                              ? t(`room.attention.${member['attention_mode']}`)
+                              : member['attention_mode'],
                           )
                         : null,
                     ),
@@ -1044,7 +1483,10 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                   React.createElement(
                     Badge,
                     { tone: 'brand' },
-                    room.default_unmentioned_policy ?? 'main_only',
+                    (room.default_unmentioned_policy ?? room.defaultUnmentionedPolicy) ===
+                      'member_modes'
+                      ? t('room.policy.member_modes')
+                      : t('room.policy.main_only'),
                   ),
                 )
               : null,

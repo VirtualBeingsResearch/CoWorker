@@ -16,6 +16,7 @@ const EVENT_TYPES = [
   'coworker.notify',
   'coworker.room.message',
   'coworker.room.read_cursor',
+  'coworker.room.deleted',
   'coworker.attention.updated',
   'coworker.status',
   'coworker.unread',

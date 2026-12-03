@@ -1,6 +1,11 @@
 import * as React from 'react'
 import type { CoworkerStore } from '../store.js'
-import type { CoworkerUiState, CoworkerView, DshConversationSummary } from '../types.js'
+import type {
+  CoworkerUiState,
+  CoworkerView,
+  DshConversationSummary,
+  DshModelsCatalog,
+} from '../types.js'
 import { AttentionPanel } from './attention.js'
 import {
   isLoopbackHostname,
@@ -34,6 +39,7 @@ import {
   EmptyState,
   ErrorBanner,
   Field,
+  IconButton,
   Select,
   StatusDot,
   SwitchRow,
@@ -62,6 +68,8 @@ interface DraftCoworker {
   developmentMode: boolean
   dataDir: string
   localPort: string
+  /** `<provider>/<model>` DSH model for a local child; empty follows DSH. */
+  localModel: string
   /** True while Relay mode was inferred from the pasted URL. */
   autoRelayMode: boolean
   token: string
@@ -101,6 +109,26 @@ function validLocalPort(value: string): number | null {
   if (!/^\d+$/.test(trimmed)) return null
   const port = Number(trimmed)
   return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null
+}
+
+const DSH_DEFAULT_MODEL = '__dsh_default__'
+const CUSTOM_MODEL = '__custom__'
+
+/** Split `<provider>/<model>`; empty, malformed, and `dsh-default` mean default. */
+function splitLocalModel(value: string): { provider: string; model: string } | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'dsh-default') return null
+  const slash = trimmed.indexOf('/')
+  if (slash <= 0) return null
+  return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) }
+}
+
+/** A savable model override needs both a provider and a model segment. */
+function validLocalModel(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'dsh-default') return false
+  const slash = trimmed.indexOf('/')
+  return slash > 0 && slash < trimmed.length - 1
 }
 
 function listText(value: unknown): string {
@@ -168,6 +196,7 @@ function rawEntry(
       entry['localPort'] !== undefined && entry['localPort'] !== null
         ? String(entry['localPort'])
         : text(entry['local_port']),
+    localModel: text(entry['localModel'] ?? entry['local_model']),
     autoRelayMode: false,
     token: '',
     adminToken: '',
@@ -202,6 +231,7 @@ function draftFromConfig(
       developmentMode: false,
       dataDir: coworker.local?.dataDir ?? '',
       localPort: '',
+      localModel: '',
       autoRelayMode: false,
       token: '',
       adminToken: '',
@@ -236,6 +266,7 @@ function newDraft(
     developmentMode: false,
     dataDir: '',
     localPort: '',
+    localModel: '',
     autoRelayMode: false,
     token: '',
     adminToken: '',
@@ -290,6 +321,8 @@ function CoworkerEditor(props: {
   index: number
   configured: CoworkerView | undefined
   presets: readonly Record<string, unknown>[]
+  dshModels: DshModelsCatalog
+  modelsLoading: boolean
   busy: BusyAction | undefined
   cardError: string | undefined
   diagnosis: string | undefined
@@ -303,6 +336,7 @@ function CoworkerEditor(props: {
   onDiagnose: () => void
   onCopyAdmin: () => void
   onCopyComm: () => void
+  onRefreshModels: () => void
 }): React.ReactElement {
   const {
     t,
@@ -310,6 +344,8 @@ function CoworkerEditor(props: {
     index,
     configured,
     presets,
+    dshModels,
+    modelsLoading,
     busy,
     cardError,
     diagnosis,
@@ -323,6 +359,7 @@ function CoworkerEditor(props: {
     onDiagnose,
     onCopyAdmin,
     onCopyComm,
+    onRefreshModels,
   } = props
   const update = (patch: Partial<DraftCoworker>): void =>
     onChange({ ...draft, ...patch, dirty: true })
@@ -343,6 +380,39 @@ function CoworkerEditor(props: {
   const adminUrl = localAdminUrl(local?.url)
   const urlError = urlErrorForDraft(draft, t)
   const hasError = Boolean(cardError) || configured?.status === 'error'
+  const parsedLocalModel = splitLocalModel(draft.localModel)
+  const selectedProvider = parsedLocalModel
+    ? (dshModels.providers.find((provider) => provider.id === parsedLocalModel.provider) ?? null)
+    : null
+  const providerSelectValue = !parsedLocalModel
+    ? DSH_DEFAULT_MODEL
+    : selectedProvider
+      ? selectedProvider.id
+      : CUSTOM_MODEL
+  const providerModels = selectedProvider?.models ?? []
+  const currentModelId = parsedLocalModel?.model ?? ''
+  const modelOptions = [
+    ...providerModels.map((model) => ({
+      value: model.id,
+      label: model.name === model.id ? model.id : `${model.name} (${model.id})`,
+    })),
+    ...(currentModelId && !providerModels.some((model) => model.id === currentModelId)
+      ? [{ value: currentModelId, label: currentModelId }]
+      : []),
+  ]
+  const defaultModelLabel = dshModels.defaultModel
+    ? `${dshModels.defaultModel.provider} / ${dshModels.defaultModel.model}`
+    : t('settings.localModel.defaultUnknown')
+
+  // A provider picked before its models were listed keeps the first model once
+  // the catalog arrives, instead of saving an incomplete `provider/` value.
+  React.useEffect(() => {
+    if (draft.mode !== 'local' || !parsedLocalModel || parsedLocalModel.model) return
+    const provider = dshModels.providers.find((item) => item.id === parsedLocalModel.provider)
+    const first = provider?.models[0]?.id
+    if (!first) return
+    update({ localModel: `${provider!.id}/${first}` })
+  }, [draft.mode, draft.localModel, dshModels])
 
   return React.createElement(
     'section',
@@ -640,6 +710,125 @@ function CoworkerEditor(props: {
         : React.createElement(
             React.Fragment,
             null,
+            React.createElement(
+              'div',
+              {
+                style: {
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: 8,
+                  alignItems: 'start',
+                },
+              },
+              React.createElement(
+                'div',
+                {
+                  style: {
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    gap: 6,
+                    minWidth: 0,
+                  },
+                },
+                React.createElement(
+                  'div',
+                  { style: { flex: 1, minWidth: 0 } },
+                  React.createElement(
+                    Field,
+                    { label: t('settings.localModel.provider') },
+                    React.createElement(Select, {
+                      value: providerSelectValue,
+                      ariaLabel: t('settings.localModel.provider'),
+                      onChange: (value) => {
+                        if (value === DSH_DEFAULT_MODEL) {
+                          update({ localModel: '' })
+                          return
+                        }
+                        if (value === CUSTOM_MODEL) {
+                          const keepCustom = parsedLocalModel !== null && selectedProvider === null
+                          update({ localModel: keepCustom ? draft.localModel : '' })
+                          return
+                        }
+                        const provider = dshModels.providers.find((item) => item.id === value)
+                        const first = provider?.models[0]?.id
+                        update({ localModel: first ? `${value}/${first}` : `${value}/` })
+                      },
+                      options: [
+                        {
+                          value: DSH_DEFAULT_MODEL,
+                          label: t('settings.localModel.followDefault'),
+                        },
+                        ...dshModels.providers.map((provider) => ({
+                          value: provider.id,
+                          label:
+                            provider.name === provider.id
+                              ? provider.id
+                              : `${provider.name} (${provider.id})`,
+                        })),
+                        { value: CUSTOM_MODEL, label: t('settings.localModel.custom') },
+                      ],
+                    }),
+                  ),
+                ),
+                React.createElement(
+                  IconButton,
+                  {
+                    title: t('settings.localModel.refresh'),
+                    disabled: locked || modelsLoading,
+                    onClick: onRefreshModels,
+                  },
+                  React.createElement(IconRefreshOutlineRegular, { size: 14 }),
+                ),
+              ),
+              providerSelectValue === DSH_DEFAULT_MODEL
+                ? React.createElement(
+                    Field,
+                    { label: t('settings.localModel.model') },
+                    React.createElement(
+                      Hint,
+                      null,
+                      `${t('settings.localModel.defaultResolved')}: ${defaultModelLabel}`,
+                    ),
+                  )
+                : providerSelectValue === CUSTOM_MODEL
+                  ? React.createElement(
+                      Field,
+                      { label: t('settings.localModel.model') },
+                      React.createElement(TextInput, {
+                        value: draft.localModel,
+                        placeholder: 'provider/model',
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                          update({ localModel: event.target.value }),
+                      }),
+                    )
+                  : React.createElement(
+                      Field,
+                      {
+                        label: t('settings.localModel.model'),
+                        ...(modelOptions.length === 0
+                          ? { hint: t('settings.localModel.noModels') }
+                          : {}),
+                      },
+                      modelOptions.length > 0
+                        ? React.createElement(Select, {
+                            value: currentModelId || (modelOptions[0]?.value ?? ''),
+                            ariaLabel: t('settings.localModel.model'),
+                            onChange: (value) =>
+                              update({
+                                localModel: `${parsedLocalModel?.provider ?? providerSelectValue}/${value}`,
+                              }),
+                            options: modelOptions,
+                          })
+                        : React.createElement(TextInput, {
+                            value: currentModelId,
+                            placeholder: 'model',
+                            onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                              update({
+                                localModel: `${parsedLocalModel?.provider ?? providerSelectValue}/${event.target.value}`,
+                              }),
+                          }),
+                    ),
+            ),
             actionRow(
               !running
                 ? React.createElement(
@@ -986,6 +1175,7 @@ export function CoworkerSettings(props: {
   const [copiedAdmin, setCopiedAdmin] = React.useState<Record<string, boolean>>({})
   const [copiedComm, setCopiedComm] = React.useState<Record<string, boolean>>({})
   const [pageError, setPageError] = React.useState<string | null>(null)
+  const [modelsLoading, setModelsLoading] = React.useState(false)
   const saveRun = React.useRef<Promise<boolean> | null>(null)
   const saving = busy['__save__'] === 'save'
   const busyAny = Object.keys(busy).length > 0
@@ -1033,6 +1223,27 @@ export function CoworkerSettings(props: {
       setConversationError(errorMessage(error))
     }
   }, [actions])
+
+  const refreshModels = React.useCallback(async (): Promise<void> => {
+    setModelsLoading(true)
+    try {
+      await actions.refreshDshModels()
+    } catch (error) {
+      setPageError(
+        t('settings.localModel.loadFailed', {
+          message: errorMessage(error),
+        }),
+      )
+    } finally {
+      setModelsLoading(false)
+    }
+  }, [actions, t])
+
+  React.useEffect(() => {
+    if (!initialized || state.dshModels.providers.length > 0) return
+    void refreshModels()
+    // Reload once after the first snapshot when the Host did not inline models.
+  }, [initialized, state.dshModels.providers.length])
 
   React.useEffect(() => {
     if (!initialized || bridgeMode === 'none') return
@@ -1100,6 +1311,9 @@ export function CoworkerSettings(props: {
       ...(draft.dataDir.trim() ? { dataDir: draft.dataDir.trim() } : {}),
       ...(draft.mode === 'local' && validLocalPort(draft.localPort) !== null
         ? { localPort: validLocalPort(draft.localPort) }
+        : {}),
+      ...(draft.mode === 'local' && validLocalModel(draft.localModel)
+        ? { localModel: draft.localModel.trim() }
         : {}),
       ...(draft.token ? { token: draft.token } : {}),
       ...(draft.adminToken ? { adminToken: draft.adminToken } : {}),
@@ -1455,6 +1669,8 @@ export function CoworkerSettings(props: {
                 (coworker) => coworker.id === effectiveId(draft, index),
               ),
               presets: state.capabilities.presets,
+              dshModels: state.dshModels,
+              modelsLoading,
               busy: busy[draft.key],
               cardError: cardErrors[draft.key] || undefined,
               diagnosis: diagnoses[draft.key],
@@ -1468,6 +1684,7 @@ export function CoworkerSettings(props: {
               onDiagnose: () => void diagnose(draft),
               onCopyAdmin: () => void copyCredential(draft, 'admin'),
               onCopyComm: () => void copyCredential(draft, 'communication'),
+              onRefreshModels: () => void refreshModels(),
             }),
           ),
     React.createElement(

@@ -730,15 +730,19 @@ export function buildAdminConfigSnapshot(
   for (const name of runtime.brain.listProviders()) {
     if (seenEffective.has(name)) continue
     seenEffective.add(name)
+    // Providers registered directly on the live brain (notably the DSH plugin's
+    // loopback `dsh-bridge`) carry their endpoint, model, and key on the instance;
+    // the generic `config.llm.*` fields describe the primary provider instead.
+    const prov = runtime.brain.getProvider(name)
     statuses[`effective_providers.${effectiveProviders.length}.api_key`] = secretStatus(
-      config.llm.apiKey,
+      prov?.apiKey || config.llm.apiKey,
     )
     effectiveProviders.push({
       name,
-      type: name,
+      type: prov?.type || 'openai-completions',
       api_key: '',
-      base_url: config.llm.baseUrl || '',
-      default_model: config.llm.defaultModel || '',
+      base_url: prov?.baseUrl || config.llm.baseUrl || '',
+      default_model: prov?.defaultModel || config.llm.defaultModel || '',
       model_capabilities: [],
       managed: false,
     })

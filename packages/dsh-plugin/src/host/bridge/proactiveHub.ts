@@ -57,6 +57,13 @@ export type HubEvent =
       readonly data: Record<string, unknown>
     }
   | {
+      readonly type: 'coworker.room.deleted'
+      readonly data: {
+        readonly coworkerId: string
+        readonly roomId: string
+      }
+    }
+  | {
       readonly type: 'coworker.attention.updated'
       readonly data: Record<string, unknown>
     }
@@ -312,6 +319,35 @@ export class ProactiveHub {
   rooms(coworkerId: string): readonly ProactiveRoom[] {
     const state = this.states.get(coworkerId)
     return state ? [...state.rooms.values()] : []
+  }
+
+  /**
+   * Drop a deleted room from every Host cache and tell all open tabs.
+   * Unread counts and read cursors disappear with it, so no stale badge or
+   * cursor can survive the server-side delete.
+   */
+  removeRoom(coworkerId: string, roomId: string): void {
+    const state = this.states.get(coworkerId)
+    const channelId = `room:${roomId}`
+    if (state) {
+      state.rooms.delete(roomId)
+      state.roomMessages.delete(roomId)
+      state.unread.delete(channelId)
+      state.readCursors.delete(channelId)
+      for (const [key, cursor] of [...state.readCursors]) {
+        if (text(cursor['channel_key']) === channelId) state.readCursors.delete(key)
+      }
+    }
+    this.emit({
+      type: 'coworker.unread',
+      data: {
+        coworkerId,
+        channelId,
+        unread: 0,
+        total: this.unreadFor(coworkerId),
+      },
+    })
+    this.emit({ type: 'coworker.room.deleted', data: { coworkerId, roomId } })
   }
 
   attention(coworkerId: string): Record<string, unknown> | undefined {

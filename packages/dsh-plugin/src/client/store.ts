@@ -7,6 +7,10 @@ import type {
   CoworkerUiState,
   CoworkerView,
   DshConversationSummary,
+  DshModelProvider,
+  DshModelsCatalog,
+  RoomMemberInput,
+  RoomUpdatePatch,
   RoomView,
   ToastView,
   UiAttachment,
@@ -21,6 +25,7 @@ const EMPTY_STATE: CoworkerUiState = {
   coworkers: [],
   details: {},
   capabilities: { presets: [], subagents: [] },
+  dshModels: { defaultModel: null, providers: [] },
   activeCoworkerId: null,
   activeChannelId: 'main',
   view: 'chat',
@@ -130,6 +135,35 @@ function asRoom(raw: unknown): RoomView | null {
         ? { maxAutoHops: item['maxAutoHops'] }
         : {}),
     ...(text(item['updated_at']) ? { updated_at: text(item['updated_at']) } : {}),
+  }
+}
+
+function asDshModels(raw: unknown): DshModelsCatalog {
+  const item = record(raw)
+  const providers: DshModelProvider[] = array(item['providers'])
+    .map((entry) => record(entry))
+    .map((provider) => {
+      const id = text(provider['id'] ?? provider['name']).trim()
+      if (!id) return null
+      return {
+        id,
+        name: text(provider['name'], id),
+        models: array(provider['models'])
+          .map((model) => record(model))
+          .map((model) => {
+            const modelId = text(model['id']).trim()
+            return modelId ? { id: modelId, name: text(model['name'], modelId) } : null
+          })
+          .filter((model): model is { id: string; name: string } => model !== null),
+      }
+    })
+    .filter((provider): provider is DshModelProvider => provider !== null)
+  const rawDefault = record(item['defaultModel'])
+  const provider = text(rawDefault['provider']).trim()
+  const model = text(rawDefault['model']).trim()
+  return {
+    defaultModel: provider && model ? { provider, model } : null,
+    providers,
   }
 }
 
@@ -278,6 +312,7 @@ export class CoworkerStore {
         }
       }
       const capabilities = record(value['capabilities'])
+      const dshModels = asDshModels(value['models'])
       const activeExists = coworkers.some((coworker) => coworker.id === this.state.activeCoworkerId)
       const active =
         (activeExists ? this.state.activeCoworkerId : null) ??
@@ -303,6 +338,7 @@ export class CoworkerStore {
           ),
           subagents: array(capabilities['subagents']).map(String),
         },
+        dshModels,
         activeCoworkerId: active,
         activeChannelId,
         messages,
@@ -544,7 +580,21 @@ export class CoworkerStore {
       : [...detail.rooms, room]
     const channelId = `room:${room.id}`
     const channels = detail.channels.some((channel) => channel.id === channelId)
-      ? detail.channels
+      ? detail.channels.map((channel) =>
+          channel.id === channelId
+            ? {
+                ...channel,
+                kind: 'room' as const,
+                label: room.name,
+                members: room.members,
+                defaultUnmentionedPolicy:
+                  room.default_unmentioned_policy ??
+                  room.defaultUnmentionedPolicy ??
+                  channel.defaultUnmentionedPolicy ??
+                  'main_only',
+              }
+            : channel,
+        )
       : [
           ...detail.channels,
           {
@@ -567,6 +617,7 @@ export class CoworkerStore {
   async createRoom(input: {
     name: string
     description?: string
+    members?: RoomMemberInput[]
     defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
   }): Promise<RoomView | null> {
     const coworkerId = this.state.activeCoworkerId
@@ -578,6 +629,93 @@ export class CoworkerStore {
     const room = asRoom(result['room'])
     if (room) this.upsertRoom(coworkerId, room)
     return room
+  }
+
+  /** Reload the live DSH provider/model catalog (`models.list`). */
+  async refreshDshModels(): Promise<DshModelsCatalog> {
+    try {
+      const result = await this.call<Record<string, unknown>>('models.list')
+      const dshModels = asDshModels(result)
+      this.set({ dshModels })
+      return dshModels
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Update room metadata or membership and reflect it locally right away. */
+  async updateRoom(roomId: string, patch: RoomUpdatePatch): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.update', {
+        coworkerId,
+        roomId,
+        patch,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      void this.loadBaseline()
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Delete a room on the teammate and drop every local trace of it. */
+  async deleteRoom(roomId: string): Promise<boolean> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return false
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.delete', {
+        coworkerId,
+        roomId,
+      })
+      if (result['deleted'] === false) throw new Error('the room was not deleted')
+      this.dropRoom(coworkerId, roomId)
+      return true
+    } catch (error) {
+      this.failure(error)
+      return false
+    }
+  }
+
+  /** Remove one room's channel, messages, unread badge, and cursor locally. */
+  private dropRoom(coworkerId: string, roomId: string): void {
+    const channelId = `room:${roomId}`
+    const detail = this.state.details[coworkerId]
+    const messages = { ...this.state.messages }
+    delete messages[messageKey(coworkerId, channelId)]
+    const unread = { ...this.state.unread }
+    if (unread[coworkerId]) {
+      unread[coworkerId] = { ...unread[coworkerId] }
+      delete unread[coworkerId][channelId]
+    }
+    const roomCursors = { ...this.state.roomCursors }
+    delete roomCursors[channelId]
+    const activeCoworkerId = this.state.activeCoworkerId
+    const activeChannelId = this.state.activeChannelId
+    this.set({
+      ...(detail
+        ? {
+            details: {
+              ...this.state.details,
+              [coworkerId]: {
+                ...detail,
+                rooms: detail.rooms.filter((room) => room.id !== roomId),
+                channels: detail.channels.filter((channel) => channel.id !== channelId),
+              },
+            },
+          }
+        : {}),
+      messages,
+      unread,
+      totalUnread: this.totalUnreadOf(unread),
+      roomCursors,
+      ...(activeCoworkerId === coworkerId && activeChannelId === channelId
+        ? { activeChannelId: 'main' }
+        : {}),
+    })
   }
 
   async refreshAttention(): Promise<void> {
@@ -899,6 +1037,13 @@ export class CoworkerStore {
           [coworkerId]: { ...detail, attention: snapshot },
         },
       })
+      return
+    }
+    if (type === 'coworker.room.deleted') {
+      const coworkerId = text(data['coworkerId'])
+      const roomId = text(data['roomId'] ?? data['room_id'])
+      if (!coworkerId || !roomId) return
+      this.dropRoom(coworkerId, roomId)
       return
     }
     if (type === 'coworker.room.read_cursor') {

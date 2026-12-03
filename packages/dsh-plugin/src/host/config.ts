@@ -28,6 +28,12 @@ export interface CoworkerConfig {
   readonly dataDir?: string
   /** Preferred loopback port for a local child; omitted means stable auto. */
   readonly localPort?: number
+  /**
+   * DSH model for a local child in `<provider>/<model>` form (for example
+   * `opencode-go/glm-5.3`). Empty, omitted, or `dsh-default` follows DSH's
+   * global default model.
+   */
+  readonly localModel?: string
 }
 
 export interface AgentExposureConfig {
@@ -227,6 +233,16 @@ function localPortOf(raw: Record<string, unknown>): number | undefined {
   return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : undefined
 }
 
+/**
+ * Optional DSH model of a local child. Empty means "follow the global default";
+ * non-empty values are preserved verbatim so a future DSH provider can be used
+ * before this process has listed it.
+ */
+function localModelOf(raw: Record<string, unknown>): string | undefined {
+  const value = text(raw['localModel'] ?? raw['local_model'])
+  return value ? value : undefined
+}
+
 function proactiveTargetModeOf(
   raw: Record<string, unknown>,
   sessionId: string,
@@ -301,6 +317,7 @@ function normalizeCoworker(
   const agentPreset = PRESET_ID_PATTERN.test(rawPreset) ? rawPreset : 'standard'
   const exposed = textList(raw['exposedActors'] ?? raw['exposed_actors']) ?? ['main', 'sprites']
   const localPort = localPortOf(raw)
+  const localModel = localModelOf(raw)
   return {
     id,
     displayName: text(raw['displayName'] ?? raw['display_name'], id),
@@ -318,6 +335,8 @@ function normalizeCoworker(
       ? { dataDir: text(raw['dataDir'] ?? raw['data_dir']) }
       : {}),
     ...(localPort !== undefined ? { localPort } : {}),
+    // A remote teammate does not run a local child, so its model is dropped.
+    ...(mode === 'local' && localModel !== undefined ? { localModel } : {}),
   }
 }
 
@@ -400,6 +419,7 @@ export function configForRpc(config: CoworkerPluginConfig): Record<string, unkno
       developmentMode: item.developmentMode,
       ...(item.dataDir ? { dataDir: item.dataDir } : {}),
       ...(item.localPort !== undefined ? { localPort: item.localPort } : {}),
+      ...(item.localModel ? { localModel: item.localModel } : {}),
     })),
     exposeAgents: { ...config.exposeAgents },
     proactiveBridge: {

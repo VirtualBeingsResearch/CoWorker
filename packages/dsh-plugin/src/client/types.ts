@@ -136,6 +136,39 @@ export interface CoworkerDetail {
   attention: Record<string, unknown> | null
 }
 
+export interface DshModelEntry {
+  id: string
+  name: string
+}
+
+export interface DshModelProvider {
+  id: string
+  name: string
+  models: DshModelEntry[]
+}
+
+/** Live DSH provider/model catalog returned by the `models.list` RPC. */
+export interface DshModelsCatalog {
+  defaultModel: { provider: string; model: string } | null
+  providers: DshModelProvider[]
+}
+
+export interface RoomMemberInput {
+  id: string
+  kind: 'user' | 'main' | 'sprite' | 'local_agent'
+  display_name?: string
+  attention_mode?: 'immediate' | 'mention_only' | 'mention_or_badge' | 'digest' | 'badge'
+  participant_id?: string
+}
+
+export interface RoomUpdatePatch {
+  name?: string
+  description?: string
+  members?: RoomMemberInput[]
+  defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
+  maxAutoHops?: number
+}
+
 export interface DshConversationSummary {
   conversation_id: string
   title: string
@@ -162,6 +195,7 @@ export interface CoworkerUiState {
   coworkers: CoworkerView[]
   details: Record<string, CoworkerDetail>
   capabilities: { presets: Array<Record<string, unknown>>; subagents: string[] }
+  dshModels: DshModelsCatalog
   activeCoworkerId: string | null
   activeChannelId: string
   view: ActiveView

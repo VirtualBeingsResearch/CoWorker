@@ -46,6 +46,23 @@ export interface CoworkerAttachment {
   readonly data: string
 }
 
+export interface DshModelEntry {
+  readonly id: string
+  readonly name: string
+}
+
+export interface DshProviderCatalog {
+  readonly id: string
+  readonly name: string
+  readonly models: readonly DshModelEntry[]
+}
+
+/** Live provider/model catalog used by Settings to pick a local child's model. */
+export interface DshModelsCatalog {
+  readonly defaultModel: { readonly provider: string; readonly model: string } | null
+  readonly providers: readonly DshProviderCatalog[]
+}
+
 export interface SendTextInput {
   readonly text: string
   readonly channelId: string
@@ -261,11 +278,23 @@ export class ConnectionPool {
 
       const previous = existing.config
       const targetChanged = connectionTargetChanged(previous, config)
-      const tokenChanged = existing.token !== token || existing.adminToken !== adminToken
+      // A local child generates its own admin token at launch; it is never part
+      // of the saved secret record, so comparing it would reconnect every save.
+      const tokenChanged =
+        existing.token !== token || (config.mode !== 'local' && existing.adminToken !== adminToken)
       const enabledChanged = previous.enabled !== config.enabled
+      const localModelChanged =
+        previous.mode === 'local' &&
+        config.mode === 'local' &&
+        (previous.localModel ?? 'dsh-default') !== (config.localModel ?? 'dsh-default')
+      const localStructureChanged =
+        previous.mode !== config.mode ||
+        previous.dataDir !== config.dataDir ||
+        previous.autoStart !== config.autoStart ||
+        previous.localPort !== config.localPort
       existing.config = config
       existing.token = token
-      existing.adminToken = adminToken
+      if (config.mode !== 'local') existing.adminToken = adminToken
 
       if (!config.enabled) {
         this.enabled.delete(config.id)
@@ -279,6 +308,14 @@ export class ConnectionPool {
           this.hub.setStatus(config.id, 'offline', existing.detail)
         }
         continue
+      }
+
+      // A model edit on an otherwise unchanged local teammate must take effect
+      // immediately: hot-switch the running child and restart only when the
+      // loopback admin call is unavailable or fails. Structural changes below
+      // already restart the child, so they only need the stored option updated.
+      if (localModelChanged && !localStructureChanged) {
+        await this.applyLocalModelChange(existing, config.localModel ?? 'dsh-default')
       }
 
       if (!targetChanged && !tokenChanged && !enabledChanged) {
@@ -406,7 +443,12 @@ export class ConnectionPool {
 
   /** Create the child-process manager for a local teammate without spawning it. */
   private ensureLocal(conn: RuntimeConnection): LocalCoworkerManager {
-    if (conn.local) return conn.local
+    if (conn.local) {
+      // A model edit may arrive together with a change that restarts the child;
+      // keep the stored launch option current either way.
+      conn.local.setModel(conn.config.localModel ?? 'dsh-default')
+      return conn.local
+    }
     const manager = new LocalCoworkerManager({
       dshHome: this.config.dshHome,
       instanceId: conn.config.id,
@@ -414,6 +456,7 @@ export class ConnectionPool {
         conn.config.dataDir ??
         path.join(this.config.localDataRoot, conn.config.id.replace(/[^A-Za-z0-9._-]+/g, '-')),
       ...(conn.config.localPort !== undefined ? { port: conn.config.localPort } : {}),
+      ...(conn.config.localModel ? { model: conn.config.localModel } : {}),
       ...(this.options.workspaceRoot ? { workspaceRoot: this.options.workspaceRoot } : {}),
       autoRestart: conn.config.autoStart,
       ...(this.options.llm ? { llm: this.options.llm } : {}),
@@ -434,6 +477,100 @@ export class ConnectionPool {
       }
     })
     return manager
+  }
+
+  /**
+   * Apply a new model to a running local child.
+   *
+   * Preferred path: `POST /api/admin/model/switch` on the loopback child with
+   * its generated admin token, which updates the child's `dsh-bridge` model
+   * without dropping the stream. If that call is unavailable or fails, the
+   * child is restarted so the new launch option takes effect.
+   */
+  private async applyLocalModelChange(conn: RuntimeConnection, nextModel: string): Promise<void> {
+    const manager = conn.local
+    const model = nextModel.trim() || 'dsh-default'
+    manager?.setModel(model)
+    if (!manager || manager.state !== 'running') return
+    if (await this.hotSwitchLocalModel(conn, model)) {
+      this.options.logger?.info(`Coworker ${conn.config.id} switched its local model to ${model}`)
+      return
+    }
+    this.options.logger?.warn(
+      `Coworker ${conn.config.id} could not hot-switch to ${model}; restarting its local child`,
+    )
+    const shouldReconnect = this.enabled.has(conn.config.id) && !this.stopped
+    await this.closeConnection(conn)
+    await manager.stop().catch(() => undefined)
+    // Force a spawn: `autoStart` controls eager starts, but this child was
+    // already running and must come back on the new model.
+    if (shouldReconnect) await this.connect(conn.config.id, { startLocal: true })
+  }
+
+  private async hotSwitchLocalModel(conn: RuntimeConnection, model: string): Promise<boolean> {
+    const adminToken = conn.local?.adminToken ?? conn.adminToken
+    const transport = conn.transport
+    if (!adminToken || !transport) return false
+    try {
+      const response = await transport.fetch('/api/admin/model/switch', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ provider: 'dsh-bridge', model_id: model }),
+      })
+      return response.status >= 200 && response.status <= 299
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Live DSH provider/model catalog for Settings. A failing provider is kept in
+   * the result with an empty model list so the UI can still show its name.
+   */
+  async listDshModels(): Promise<DshModelsCatalog> {
+    const llm = this.options.llm
+    if (!llm) return { defaultModel: null, providers: [] }
+    const providers = await Promise.all(
+      llm.listProviders().map(async (provider) => {
+        const id = provider.id
+        const name = provider.name || id
+        try {
+          const models = await llm.listModels(id)
+          return {
+            id,
+            name,
+            models: models.map((model) => ({
+              id: model.id,
+              name: model.name || model.id,
+            })),
+          }
+        } catch (error) {
+          this.options.logger?.warn(
+            `DSH listModels(${id}) failed for the Settings catalog: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          )
+          return { id, name, models: [] }
+        }
+      }),
+    )
+    let defaultModel: { provider: string; model: string } | null = null
+    try {
+      defaultModel = (await llm.defaultModel?.()) ?? null
+    } catch {
+      // The catalog is still useful without a resolved default.
+    }
+    if (!defaultModel) {
+      const first = providers.find((provider) => provider.models.length > 0)
+      if (first) {
+        const model = first.models[0]
+        if (model) defaultModel = { provider: first.id, model: model.id }
+      }
+    }
+    return { defaultModel, providers }
   }
 
   private async connectLocal(conn: RuntimeConnection, forceStart: boolean): Promise<void> {
@@ -832,6 +969,20 @@ export class ConnectionPool {
     return room
   }
 
+  /** Delete one room on the teammate and drop it from the Host cache. */
+  async deleteRoom(id: string, roomId: string): Promise<{ deleted: boolean; id: string }> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+      method: 'DELETE',
+    })
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'delete room failed')
+    }
+    const body = response.json<Record<string, unknown>>()
+    this.hub.removeRoom(id, roomId)
+    return { deleted: body['deleted'] !== false, id: String(body['id'] ?? roomId) }
+  }
+
   async roomMessages(
     id: string,
     roomId: string,
@@ -1069,6 +1220,9 @@ export class ConnectionPool {
     this.options.secrets.tokens = { ...secrets.tokens }
     this.options.secrets.adminTokens = { ...secrets.adminTokens }
     for (const [id, conn] of this.connections) {
+      // A local child owns its generated credentials; the saved record never
+      // contains them and must not trigger a reconnect on every RPC.
+      if (conn.config.mode === 'local') continue
       const nextToken = secrets.tokens[id] ?? null
       const nextAdmin = adminTokenOf(secrets, id)
       if (nextToken !== conn.token || nextAdmin !== conn.adminToken) {

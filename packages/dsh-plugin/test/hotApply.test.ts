@@ -2,8 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { settingsFilePath } from '../src/host/config.js'
+import { settingsFilePath, normalizeConfig } from '../src/host/config.js'
 import { CoworkerHost } from '../src/host/plugin.js'
+import { ConnectionPool } from '../src/host/bridge/connectionPool.js'
+import { ProactiveHub, type HubEvent } from '../src/host/bridge/proactiveHub.js'
 import type { DshContext, RpcHandler, RpcResult } from '../src/host/dsh/types.js'
 import {
   transportResponse,
@@ -39,11 +41,42 @@ class FakeTransport implements CoworkerTransport {
   readonly mode = 'direct' as const
   closes = 0
   readonly requests: string[] = []
+  readonly bodies: Array<{ pathname: string; method: string; body: string | null }> = []
+  switchStatus = 200
 
   constructor(readonly baseUrl: string) {}
 
-  async fetch(pathname: string, _init?: TransportRequest): Promise<TransportResponse> {
+  private bodyOf(init: TransportRequest): Record<string, unknown> {
+    if (typeof init.body !== 'string') return {}
+    try {
+      return JSON.parse(init.body) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+
+  private roomFrom(body: Record<string, unknown>, fallback: Record<string, unknown> = {}) {
+    return {
+      id: String(fallback['id'] ?? 'room-1'),
+      name: String(body['name'] ?? fallback['name'] ?? 'room'),
+      description: String(body['description'] ?? fallback['description'] ?? ''),
+      members: Array.isArray(body['members']) ? body['members'] : [],
+      default_unmentioned_policy: String(
+        body['default_unmentioned_policy'] ?? fallback['default_unmentioned_policy'] ?? 'main_only',
+      ),
+      max_auto_hops: Number(body['max_auto_hops'] ?? fallback['max_auto_hops'] ?? 4),
+      updated_at: new Date().toISOString(),
+    }
+  }
+
+  async fetch(pathname: string, init: TransportRequest = {}): Promise<TransportResponse> {
     this.requests.push(pathname)
+    const method = init.method ?? 'GET'
+    this.bodies.push({
+      pathname,
+      method,
+      body: typeof init.body === 'string' ? init.body : null,
+    })
     if (pathname === '/api/communicate/register') {
       return jsonResponse(200, {
         participant_id: `participant:${this.baseUrl}`,
@@ -52,6 +85,25 @@ class FakeTransport implements CoworkerTransport {
     }
     if (pathname.startsWith('/api/communicate/register/')) {
       return jsonResponse(204, {})
+    }
+    if (pathname === '/api/rooms' && method === 'POST') {
+      return jsonResponse(201, this.roomFrom(this.bodyOf(init)))
+    }
+    if (pathname === '/api/rooms' && method === 'GET') {
+      return jsonResponse(200, { rooms: [] })
+    }
+    if (pathname === '/api/admin/model/switch' && method === 'POST') {
+      return this.switchStatus >= 200 && this.switchStatus <= 299
+        ? jsonResponse(this.switchStatus, { status: 'switched' })
+        : jsonResponse(this.switchStatus, { detail: 'model switch failed' })
+    }
+    if (/^\/api\/rooms\/[^/]+$/.test(pathname) && method === 'PATCH') {
+      const roomId = decodeURIComponent(pathname.slice('/api/rooms/'.length))
+      return jsonResponse(200, this.roomFrom(this.bodyOf(init), { id: roomId, name: 'Room' }))
+    }
+    if (/^\/api\/rooms\/[^/]+$/.test(pathname) && method === 'DELETE') {
+      const roomId = decodeURIComponent(pathname.slice('/api/rooms/'.length))
+      return jsonResponse(200, { deleted: true, id: roomId })
     }
     return jsonResponse(200, {})
   }
@@ -83,14 +135,16 @@ interface Harness {
     launcher: (options: LocalLauncherOptions) => Promise<LocalCoworkerHandleLike>
     starts: string[]
     stops: string[]
+    models: string[]
   }
   readonly persisted: Array<Record<string, unknown>>
 }
 
-function fakeContext(): Harness {
+function fakeContext(options: { llm?: unknown } = {}): Harness {
   const transports: FakeTransport[] = []
   const starts: string[] = []
   const stops: string[] = []
+  const models: string[] = []
   const persisted: Array<Record<string, unknown>> = []
   const secrets = new Map<string, unknown>()
   const generated: string[] = []
@@ -139,9 +193,11 @@ function fakeContext(): Harness {
     },
   }
   services['webServer'] = { register: () => () => {} }
+  if (options.llm) services['llm'] = options.llm
 
   const launcher = async (options: LocalLauncherOptions): Promise<LocalCoworkerHandleLike> => {
     starts.push(options.dataDir)
+    models.push(options.upstreamLlm?.model ?? '')
     let resolveExit: (code: number | null) => void = () => {}
     const exit = new Promise<number | null>((resolve) => {
       resolveExit = resolve
@@ -170,7 +226,7 @@ function fakeContext(): Harness {
       return rpcHandler
     },
     transports,
-    launcher: { launcher, starts, stops },
+    launcher: { launcher, starts, stops, models },
     persisted,
   }
 }
@@ -561,5 +617,321 @@ describe('hot config apply', () => {
     await disposing
     // After the old host finishes stopping its child, the replacement's route must remain live.
     expect(activeRoutes.has('/coworker')).toBe(true)
+  })
+
+  it('hot-switches a running local child on a model change and restarts when the switch fails', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-local-model-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext({
+      llm: {
+        listProviders: () => [],
+        listModels: async () => [],
+        async *stream() {
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+    })
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        launcher: harness.launcher.launcher,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    const entry = {
+      id: 'local-model',
+      displayName: 'Local Model',
+      mode: 'local',
+      enabled: true,
+      autoStart: true,
+      dataDir: path.join(root, 'local-model'),
+    }
+    const saved = await call(handler, 'coworkers.upsert', { coworkers: [entry] })
+    expect(saved.ok).toBe(true)
+    const started = await call(handler, 'local.start', { coworkerId: 'local-model' })
+    expect(started.ok).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(1)
+    expect(harness.launcher.models).toEqual(['dsh-default'])
+
+    const transport = harness.transports[0]!
+    const switched = await call(handler, 'coworkers.upsert', {
+      coworkers: [{ ...entry, localModel: 'opencode-go/glm-5.3' }],
+    })
+    expect(switched.ok).toBe(true)
+    const snapshot = await host.snapshot()
+    expect(
+      (snapshot['config'] as { coworkers: Array<Record<string, unknown>> }).coworkers[0]?.[
+        'localModel'
+      ],
+    ).toBe('opencode-go/glm-5.3')
+    const switchRequest = transport.bodies.find(
+      (request) => request.pathname === '/api/admin/model/switch',
+    )
+    expect(switchRequest?.method).toBe('POST')
+    expect(JSON.parse(switchRequest?.body ?? '{}')).toEqual({
+      provider: 'dsh-bridge',
+      model_id: 'opencode-go/glm-5.3',
+    })
+    // A working admin switch keeps the child and its stream alive.
+    expect(harness.launcher.starts).toHaveLength(1)
+    const status = await call(handler, 'local.diagnose', { coworkerId: 'local-model' })
+    expect(status.ok).toBe(true)
+    if (!status.ok) throw new Error(status.error.message)
+    expect((status.value as { llmBridge?: { model?: string } }).llmBridge?.model).toBe(
+      'opencode-go/glm-5.3',
+    )
+
+    // A failing switch falls back to a child restart with the stored model.
+    transport.switchStatus = 500
+    const restarted = await call(handler, 'coworkers.upsert', {
+      coworkers: [{ ...entry, localModel: 'deepseek/deepseek-v4' }],
+    })
+    expect(restarted.ok).toBe(true)
+    expect(harness.launcher.starts).toHaveLength(2)
+    expect(harness.launcher.models.at(-1)).toBe('deepseek/deepseek-v4')
+
+    const stopped = await call(handler, 'local.stop', { coworkerId: 'local-model' })
+    expect(stopped.ok).toBe(true)
+  })
+
+  it('exposes the live DSH model catalog from models.list and the baseline', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-models-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const llm = {
+      listProviders: () => [
+        { id: 'opencode-go', name: 'OpenCode Go' },
+        { id: 'deepseek', name: 'DeepSeek' },
+        { id: 'broken', name: 'Broken provider' },
+      ],
+      listModels: async (provider: string) => {
+        if (provider === 'broken') throw new Error('catalog is offline')
+        if (provider === 'deepseek') {
+          return [{ provider, id: 'deepseek-v4', name: 'DeepSeek V4' }]
+        }
+        return [{ provider, id: 'glm-5.3', name: 'GLM 5.3' }]
+      },
+      async *stream() {
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+      defaultModel: async () => ({ provider: 'opencode-go', model: 'glm-5.3' }),
+    }
+    const harness = fakeContext({ llm })
+    const host = new CoworkerHost(harness.ctx, { coworkers: [], dshHome: root })
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+
+    const models = await call(handler, 'models.list')
+    expect(models.ok).toBe(true)
+    if (!models.ok) throw new Error(models.error.message)
+    const catalog = models.value as {
+      defaultModel: { provider: string; model: string } | null
+      providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }>
+    }
+    expect(catalog.defaultModel).toEqual({ provider: 'opencode-go', model: 'glm-5.3' })
+    expect(catalog.providers.find((provider) => provider.id === 'opencode-go')).toMatchObject({
+      name: 'OpenCode Go',
+      models: [{ id: 'glm-5.3', name: 'GLM 5.3' }],
+    })
+    expect(catalog.providers.find((provider) => provider.id === 'deepseek')?.models).toEqual([
+      { id: 'deepseek-v4', name: 'DeepSeek V4' },
+    ])
+    // A provider whose model listing fails is still visible with no models.
+    expect(catalog.providers.find((provider) => provider.id === 'broken')?.models).toEqual([])
+
+    const baseline = await call(handler, 'baseline')
+    expect(baseline.ok).toBe(true)
+    if (!baseline.ok) throw new Error(baseline.error.message)
+    expect((baseline.value as Record<string, unknown>)['models']).toEqual(catalog)
+  })
+
+  it('creates and updates rooms with members, then deletes them end to end', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-rooms-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    const saved = await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    expect(saved.ok).toBe(true)
+
+    const members = [
+      { id: 'main', kind: 'main', display_name: 'Main line', attention_mode: 'immediate' },
+      {
+        id: 'sprite:writer',
+        kind: 'sprite',
+        display_name: 'Writer',
+        attention_mode: 'mention_only',
+        participant_id: 'sprite:writer',
+      },
+    ]
+    const created = await call(handler, 'rooms.create', {
+      coworkerId: 'lan',
+      name: 'Doomed',
+      members,
+      defaultUnmentionedPolicy: 'member_modes',
+    })
+    expect(created.ok).toBe(true)
+    if (!created.ok) throw new Error(created.error.message)
+    const room = (created.value as Record<string, unknown>)['room'] as Record<string, unknown>
+    const roomId = String(room['id'])
+    expect(roomId).toBe('room-1')
+
+    const createRequest = harness.transports[0]?.bodies.find(
+      (entry) => entry.pathname === '/api/rooms' && entry.method === 'POST',
+    )
+    expect(JSON.parse(createRequest?.body ?? '{}')).toMatchObject({
+      name: 'Doomed',
+      members,
+      default_unmentioned_policy: 'member_modes',
+    })
+
+    const updated = await call(handler, 'rooms.update', {
+      coworkerId: 'lan',
+      roomId,
+      patch: { members: [members[0]], default_unmentioned_policy: 'main_only' },
+    })
+    expect(updated.ok).toBe(true)
+    const updateRequest = harness.transports[0]?.bodies.find(
+      (entry) => entry.pathname === `/api/rooms/${roomId}` && entry.method === 'PATCH',
+    )
+    expect(JSON.parse(updateRequest?.body ?? '{}')).toMatchObject({
+      members: [members[0]],
+      default_unmentioned_policy: 'main_only',
+    })
+
+    const before = await call(handler, 'baseline')
+    expect(before.ok).toBe(true)
+    if (!before.ok) throw new Error(before.error.message)
+    expect(JSON.stringify(before.value)).toContain(roomId)
+
+    const deleted = await call(handler, 'rooms.delete', { coworkerId: 'lan', roomId })
+    expect(deleted.ok).toBe(true)
+    if (!deleted.ok) throw new Error(deleted.error.message)
+    expect(deleted.value).toEqual({ deleted: true, id: roomId })
+
+    const after = await call(handler, 'baseline')
+    expect(after.ok).toBe(true)
+    if (!after.ok) throw new Error(after.error.message)
+    expect(JSON.stringify(after.value)).not.toContain(roomId)
+    // The deleted room no longer reaches the channel list either.
+    expect(JSON.stringify((after.value as Record<string, unknown>)['details'] ?? {})).not.toContain(
+      roomId,
+    )
+
+    const missing = await call(handler, 'rooms.delete', { coworkerId: 'lan' })
+    expect(missing.ok).toBe(false)
+    if (missing.ok) throw new Error('expected a validation failure')
+    expect(missing.error.code).toBe('coworker/room_required')
+  })
+
+  it('removes a deleted room from the hub caches and broadcasts the SSE event', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-hub-delete-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const hub = new ProactiveHub()
+    const events: HubEvent[] = []
+    hub.subscribe((event) => events.push(event))
+    const config = normalizeConfig({
+      dshHome: root,
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+        },
+      ],
+    })
+    const pool = new ConnectionPool({
+      config,
+      ctx: harness.ctx,
+      hub,
+      secrets: { tokens: { lan: 'lan-token' }, adminTokens: {} },
+      createTransport: ({ baseUrl }) => new FakeTransport(baseUrl),
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('lan')
+
+    await hub.ingest('lan', {
+      type: 'room.message',
+      data: {
+        room: {
+          id: 'room-1',
+          name: 'Room',
+          description: '',
+          members: [{ id: 'main', kind: 'main', display_name: 'Main' }],
+          default_unmentioned_policy: 'main_only',
+          max_auto_hops: 4,
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+        message: {
+          message_id: 'm1',
+          speaker_kind: 'sprite',
+          speaker_id: 'writer',
+          speaker_name: 'Writer',
+          content: 'hi',
+          created_at: '2026-01-01T00:00:00.000Z',
+          attachments: [],
+          extra: {},
+        },
+        mentions: [],
+      },
+    })
+    await hub.ingest('lan', {
+      type: 'room.read_cursor',
+      data: { cursor: { channel_key: 'room:room-1' } },
+    })
+    expect(hub.rooms('lan')).toHaveLength(1)
+    expect(hub.roomMessages('lan', 'room-1')).toHaveLength(1)
+    expect(hub.unreadByChannel('lan')['room:room-1']).toBe(1)
+
+    events.length = 0
+    const result = await pool.deleteRoom('lan', 'room-1')
+    expect(result).toEqual({ deleted: true, id: 'room-1' })
+    expect(hub.rooms('lan')).toHaveLength(0)
+    expect(hub.roomMessages('lan', 'room-1')).toHaveLength(0)
+    expect(hub.unreadByChannel('lan')['room:room-1']).toBeUndefined()
+    expect(hub.unreadFor('lan')).toBe(0)
+
+    const deletion = events.find((event) => event.type === 'coworker.room.deleted')
+    expect(deletion).toEqual({
+      type: 'coworker.room.deleted',
+      data: { coworkerId: 'lan', roomId: 'room-1' },
+    })
+    const unread = events.filter((event) => event.type === 'coworker.unread')
+    expect(unread.at(-1)).toMatchObject({
+      data: { coworkerId: 'lan', channelId: 'room:room-1', unread: 0, total: 0 },
+    })
   })
 })

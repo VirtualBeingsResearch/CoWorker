@@ -126,6 +126,13 @@ describe('DSH plugin manifest', () => {
       }
     }
     walk(en, zh)
+    // Every UI string is localized in both catalogs rather than left empty.
+    const enUi = (en as { ui: Record<string, string> }).ui
+    const zhUi = (zh as { ui: Record<string, string> }).ui
+    for (const [key, value] of Object.entries(enUi)) {
+      expect(value.trim(), `en ${key}`).not.toBe('')
+      expect(zhUi[key]?.trim(), `zh ${key}`).not.toBe('')
+    }
     expect((en as Record<string, unknown>)['meta']).toMatchObject({
       title: 'Coworker',
       detail: 'docs/DETAIL.md',

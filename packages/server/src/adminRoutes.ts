@@ -913,6 +913,89 @@ export function createAdminRouter(options: {
     string,
     { models: string[]; fetchedAt: string | null; error: string | null }
   >()
+  const loopbackCatalogAttempts = new Set<string>()
+  const LOOPBACK_CATALOG_TIMEOUT_MS = 2_000
+
+  /** The admin catalog eagerly probes loopback providers such as `dsh-bridge`. */
+  const isLoopbackCatalogUrl = (value: string | undefined): boolean => {
+    const raw = value?.trim() ?? ''
+    if (!raw) return false
+    try {
+      const host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+      return (
+        host === '127.0.0.1' ||
+        host === 'localhost' ||
+        host === '::1' ||
+        host === '0:0:0:0:0:0:0:1' ||
+        host.endsWith('.localhost')
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /** A 2s fetch wrapper so opening the Models page never waits for a dead endpoint. */
+  const fastCatalogFetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const controller = new AbortController()
+    const timer = setTimeout(
+      () => controller.abort(new Error('model catalog request timed out')),
+      LOOPBACK_CATALOG_TIMEOUT_MS,
+    )
+    timer.unref?.()
+    const abort = (): void => controller.abort()
+    init?.signal?.addEventListener('abort', abort, { once: true })
+    try {
+      return await fetch(input, { ...init, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+      init?.signal?.removeEventListener('abort', abort)
+    }
+  }) as typeof fetch
+
+  /**
+   * Best-effort first load for loopback providers whose remote catalog has not
+   * been fetched yet. `dsh-bridge` exposes `/v1/models`, so a single catalog
+   * request lists every DSH provider and model without a manual refresh.
+   */
+  const ensureLoopbackCatalogs = async (): Promise<void> => {
+    const jobs = runtime.brain.listProviders().map(async (name) => {
+      const prov = runtime.brain.getProvider(name)
+      if (!prov || remoteCatalogCache.has(name) || loopbackCatalogAttempts.has(name)) return
+      if (!isLoopbackCatalogUrl(prov.baseUrl)) return
+      loopbackCatalogAttempts.add(name)
+      // Reserve the entry before awaiting so concurrent catalog requests share
+      // one fetch instead of racing each other.
+      remoteCatalogCache.set(name, {
+        models: [],
+        fetchedAt: new Date().toISOString(),
+        error: null,
+      })
+      try {
+        const detailed = await fetchProviderRemoteModelsDetailed({
+          providerType: prov.type ?? name,
+          apiKey: prov.apiKey ?? '',
+          baseUrl: prov.baseUrl,
+          fetchImpl: fastCatalogFetch,
+        })
+        prov.mergeRemoteModelCapabilities?.(detailed.capabilities)
+        remoteCatalogCache.set(name, {
+          models: detailed.models,
+          fetchedAt: new Date().toISOString(),
+          error: null,
+        })
+      } catch (err) {
+        remoteCatalogCache.set(name, {
+          models: [],
+          fetchedAt: new Date().toISOString(),
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    })
+    await Promise.all(jobs)
+  }
 
   const isRestartPending = (): boolean =>
     runtime.state.restart_requested || pendingRestartReasons.size > 0
@@ -2506,7 +2589,10 @@ export function createAdminRouter(options: {
     return c.json(buildModelResponse())
   })
 
-  app.get('/model/catalog', (c) => c.json(buildCatalogPayload()))
+  app.get('/model/catalog', async (c) => {
+    await ensureLoopbackCatalogs()
+    return c.json(buildCatalogPayload())
+  })
 
   app.post('/model/catalog/refresh', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { provider?: string } | null

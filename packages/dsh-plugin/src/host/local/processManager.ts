@@ -47,6 +47,11 @@ export interface LocalCoworkerManagerOptions {
   readonly workspaceRoot?: string
   /** User-configured fixed port; omitted means a stable auto-allocated port. */
   readonly port?: number
+  /**
+   * DSH model (`<provider>/<model>` or `dsh-default`) the child should use for
+   * its `dsh-bridge` provider. Omitted follows DSH's global default model.
+   */
+  readonly model?: string
   readonly autoRestart?: boolean
   readonly entryPoint?: string
   readonly startupTimeoutMs?: number
@@ -266,14 +271,29 @@ export class LocalCoworkerManager {
   private exitHook: (() => void) | null = null
   private adminTokenValue = ''
   private statusListener: ((state: LocalCoworkerState) => void) | null = null
+  private modelValue: string
 
   constructor(options: LocalCoworkerManagerOptions) {
     this.options = options
     this.bridge = options.bridge ?? null
+    this.modelValue = options.model?.trim() || 'dsh-default'
   }
 
   get state(): LocalCoworkerState {
     return this.stateValue
+  }
+
+  /** Model passed to the next child start (`dsh-default` means follow DSH). */
+  get model(): string {
+    return this.modelValue
+  }
+
+  /**
+   * Update the model used by future launches. A running child keeps its current
+   * model until the caller hot-switches or restarts it.
+   */
+  setModel(model: string): void {
+    this.modelValue = model.trim() || 'dsh-default'
   }
 
   get url(): string | null {
@@ -344,7 +364,7 @@ export class LocalCoworkerManager {
               upstreamLlm: {
                 url: bridgeInfo.url,
                 token: bridgeInfo.token,
-                model: 'dsh-default',
+                model: this.modelValue,
                 providerName: 'dsh-bridge',
               },
             }
@@ -469,7 +489,7 @@ export class LocalCoworkerManager {
       llmBridge: {
         state: bridgeInfo?.state ?? 'disabled',
         url: bridgeInfo?.url || null,
-        model: bridgeInfo?.model ?? 'dsh-default',
+        model: this.modelValue,
         providerName: bridgeInfo?.providerName ?? 'dsh-bridge',
       },
       logs: [...this.logs],

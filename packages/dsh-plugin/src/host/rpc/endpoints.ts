@@ -160,6 +160,10 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
       }
     }),
   )
+  const [capabilities, models] = await Promise.all([
+    deps.orchestrator.capabilities().catch(() => ({ presets: [], subagents: [] })),
+    deps.pool.listDshModels().catch(() => ({ defaultModel: null, providers: [] })),
+  ])
   return {
     config: configForRpc(deps.getConfig()),
     coworkers: coworkers.map((coworker) => ({
@@ -169,9 +173,8 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
     })),
     details,
     hub: deps.hub.baseline(),
-    capabilities: await deps.orchestrator
-      .capabilities()
-      .catch(() => ({ presets: [], subagents: [] })),
+    capabilities,
+    models,
     generatedAt: new Date().toISOString(),
   }
 }
@@ -351,6 +354,8 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           }
           return ok(admin)
         }
+        case 'models.list':
+          return ok(await deps.pool.listDshModels())
         case 'messages.send': {
           const id = connectionFor(deps, payload)
           const text = str(payload['text'] ?? payload['message'])
@@ -457,6 +462,12 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
               : {}),
           })
           return ok({ messages: messages.map(roomMessageSummary) })
+        }
+        case 'rooms.delete': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          return ok(await deps.pool.deleteRoom(id, roomId))
         }
         case 'rooms.send': {
           const id = connectionFor(deps, payload)
@@ -565,6 +576,9 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
               presets: [],
               subagents: [],
             })),
+            models: await deps.pool
+              .listDshModels()
+              .catch(() => ({ defaultModel: null, providers: [] })),
             coworkers: deps.pool.list().map((coworker) => ({
               ...coworker,
               tokenConfigured: deps.tokenConfigured(coworker.id),

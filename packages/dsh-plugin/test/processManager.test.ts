@@ -192,6 +192,38 @@ describe('local Coworker manager', () => {
     expect(readFileSync(path.join(dataDir, '.local-port'), 'utf8')).toBe(String(explicit))
   })
 
+  it('passes the configured DSH model into upstreamLlm and updates it for later launches', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-manager-model-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const captured: LocalLauncherOptions[] = []
+    const manager = new LocalCoworkerManager({
+      dshHome: root,
+      instanceId: 'model',
+      dataDir: path.join(root, 'model'),
+      llm: mockLlm(),
+      model: 'opencode-go/glm-5.3',
+      launcher: async (options) => {
+        captured.push(options)
+        return fakeHandle(() => {})
+      },
+      startupTimeoutMs: 1_000,
+    })
+    cleanups.push(async () => {
+      await manager.stop()
+    })
+    await manager.start()
+    expect(captured[0]?.upstreamLlm?.model).toBe('opencode-go/glm-5.3')
+    expect(captured[0]?.upstreamLlm?.providerName).toBe('dsh-bridge')
+    expect(manager.diagnose().llmBridge.model).toBe('opencode-go/glm-5.3')
+
+    await manager.stop()
+    manager.setModel('deepseek/deepseek-v4')
+    await manager.start()
+    expect(captured[1]?.upstreamLlm?.model).toBe('deepseek/deepseek-v4')
+    expect(manager.diagnose().llmBridge.model).toBe('deepseek/deepseek-v4')
+    await manager.stop()
+  })
+
   it('reports a child exit as an error when auto-restart is off', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-manager-exit-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))

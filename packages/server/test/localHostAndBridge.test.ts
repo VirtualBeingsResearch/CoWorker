@@ -1,8 +1,12 @@
+import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig } from '@coworker/core'
+import { createLLMProvider, loadConfig } from '@coworker/core'
+import { buildAdminConfigSnapshot } from '../src/adminConfigSnapshot.js'
+import { createHarness, mountApp } from './helpers/runtimeHarness.js'
 import {
   buildLocalCoworkerLaunchPlan,
   createRuntimeFromConfig,
@@ -195,6 +199,118 @@ describe('upstream LLM bridge registration at start-up', () => {
 
     expect(rt.runtime.brain.listProviders()).not.toContain('dsh-bridge')
     expect(rt.runtime.brain.currentProvider).toBe('')
+  })
+})
+
+describe('DSH bridge admin metadata', () => {
+  it('describes the live dsh-bridge instance instead of empty config defaults', async () => {
+    withEnv({})
+    const config = configFor(makeDataDir())
+    const rt = await createRuntimeFromConfig(config)
+    cleanups.push(() => rt.close())
+    rt.runtime.brain.registerProvider(
+      createLLMProvider({
+        name: 'dsh-bridge',
+        type: 'openai-completions',
+        apiKey: 'bridge-token',
+        baseUrl: 'http://127.0.0.1:9100/v1',
+        defaultModel: 'dsh-default',
+      }),
+    )
+
+    const snapshot = buildAdminConfigSnapshot(config, rt.runtime, 'adm-token')
+    const providers = snapshot['effective_providers'] as Array<Record<string, unknown>>
+    const bridge = providers.find((provider) => provider['name'] === 'dsh-bridge')
+    expect(bridge).toBeDefined()
+    expect(bridge).toMatchObject({
+      name: 'dsh-bridge',
+      type: 'openai-completions',
+      base_url: 'http://127.0.0.1:9100/v1',
+      default_model: 'dsh-default',
+      managed: false,
+    })
+    const statuses = snapshot['secret_status'] as Record<
+      string,
+      { configured: boolean; last4: string }
+    >
+    expect(statuses[`effective_providers.${providers.indexOf(bridge!)}.api_key`]).toEqual({
+      configured: true,
+      last4: 'oken',
+    })
+  })
+
+  it('auto-fetches the loopback dsh-bridge model catalog for the admin Models page', async () => {
+    let catalogRequests = 0
+    const bridgeServer = createServer((req, res) => {
+      if (req.url?.startsWith('/v1/models')) {
+        catalogRequests += 1
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            object: 'list',
+            data: [
+              { id: 'dsh-default', object: 'model', owned_by: 'dsh' },
+              { id: 'opencode-go/glm-5.3', object: 'model', owned_by: 'opencode-go' },
+              { id: 'deepseek/deepseek-v4', object: 'model', owned_by: 'deepseek' },
+            ],
+          }),
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => bridgeServer.listen(0, '127.0.0.1', resolve))
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          bridgeServer.close(() => resolve())
+        }),
+    )
+    const port = (bridgeServer.address() as AddressInfo).port
+
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    cleanups.push(() => harness.close())
+    harness.brain.registerProvider(
+      createLLMProvider({
+        name: 'dsh-bridge',
+        type: 'openai-completions',
+        apiKey: 'bridge-token',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        defaultModel: 'dsh-default',
+      }),
+    )
+    const app = mountApp(harness)
+    const headers = { authorization: 'Bearer adm-tok' }
+
+    const first = await app.request('/api/admin/model/catalog', { headers })
+    expect(first.status).toBe(200)
+    const body = (await first.json()) as {
+      providers: Array<{
+        name: string
+        type: string
+        static_models: string[]
+        remote_models: string[]
+        models: string[]
+        error: string | null
+      }>
+    }
+    const bridge = body.providers.find((provider) => provider.name === 'dsh-bridge')
+    expect(bridge).toBeDefined()
+    expect(bridge?.type).toBe('openai-completions')
+    expect(bridge?.remote_models).toEqual(
+      expect.arrayContaining(['dsh-default', 'opencode-go/glm-5.3', 'deepseek/deepseek-v4']),
+    )
+    expect(bridge?.models).toEqual(
+      expect.arrayContaining(['dsh-default', 'opencode-go/glm-5.3', 'deepseek/deepseek-v4']),
+    )
+    expect(bridge?.error).toBeNull()
+    expect(catalogRequests).toBe(1)
+
+    // The result is cached, so reopening the Models page does not probe again.
+    const second = await app.request('/api/admin/model/catalog', { headers })
+    expect(second.status).toBe(200)
+    expect(catalogRequests).toBe(1)
   })
 })
 
