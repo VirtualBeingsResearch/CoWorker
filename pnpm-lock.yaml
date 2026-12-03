@@ -133,6 +133,9 @@ importers:
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
+      croner:
+        specifier: ^11.0.1
+        version: 11.0.1
       grammy:
         specifier: ^1.35.0
         version: 1.48.0

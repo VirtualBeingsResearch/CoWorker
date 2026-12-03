@@ -25,7 +25,7 @@ import {
 import { generateWebhookToken, webhookTriggerUrl } from '../triggers/webhookSource.js'
 import type { Tool } from './registry.js'
 
-export { TriggerStore as AlarmStore } from '../triggers/store.js'
+export { AlarmStore } from '../triggers/store.js'
 export type { AlarmRecord } from '../triggers/types.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
