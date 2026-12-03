@@ -16,6 +16,7 @@ import {
   loadSecrets,
   normalizeConfig,
   persistConfig,
+  resolveInitialConfig,
   setCoworkerToken,
   type CoworkerPluginConfig,
   type CoworkerSecrets,
@@ -81,7 +82,7 @@ export class CoworkerHost {
   constructor(ctx: DshContext, rawConfig: unknown, runtime: CoworkerHostRuntimeOptions = {}) {
     this.ctx = ctx
     this.logger = loggerOf(ctx)
-    this.configValue = normalizeConfig(rawConfig)
+    this.configValue = resolveInitialConfig(rawConfig)
     const workspaceRoot = process.cwd()
     const llm = createDshLlmAdapter({
       get llm() {
@@ -135,8 +136,8 @@ export class CoworkerHost {
   private async saveConfig(
     next: Record<string, unknown>,
   ): Promise<{ persisted: boolean; restartRequired: boolean }> {
-    const normalized = normalizeConfig(next)
-    const result = await persistConfig(this.ctx, configForRpc(normalized))
+    const normalized = normalizeConfig({ ...next, dshHome: this.configValue.dshHome })
+    const result = await persistConfig(this.ctx, configForRpc(normalized), this.configValue.dshHome)
     await this.applyConfig(normalized)
     return { persisted: result.persisted, restartRequired: false }
   }
@@ -402,19 +403,26 @@ export class CoworkerHost {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    // Release HTTP/RPC routes, hooks, and Cordis scopes synchronously BEFORE
+    // awaiting async child teardown so a Cordis hot-reload never collides on
+    // duplicate `/coworker` routes or tears down the replacement instance's routes.
     for (const client of [...this.clients]) {
       if (!client.writableEnded) client.end()
     }
     this.clients.clear()
     this.orchestrator.dispose()
-    await this.pool.stopAll().catch(() => undefined)
+    const pendingAsyncDisposers: Array<Promise<unknown>> = []
     for (const dispose of this.disposers.splice(0)) {
       try {
-        await dispose()
+        const result = dispose()
+        if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+          pendingAsyncDisposers.push(Promise.resolve(result).catch(() => undefined))
+        }
       } catch {
         // A disposer that already ran is harmless.
       }
     }
+    await Promise.all([this.pool.stopAll().catch(() => undefined), ...pendingAsyncDisposers])
   }
 }
 

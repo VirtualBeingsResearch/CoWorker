@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { settingsFilePath } from '../src/host/config.js'
 import { CoworkerHost } from '../src/host/plugin.js'
 import type { DshContext, RpcHandler, RpcResult } from '../src/host/dsh/types.js'
 import {
@@ -189,7 +190,7 @@ describe('hot config apply', () => {
     const harness = fakeContext()
     const host = new CoworkerHost(
       harness.ctx,
-      { coworkers: [] },
+      { coworkers: [], dshHome: root },
       {
         createTransport: ({ baseUrl }) => {
           const transport = new FakeTransport(baseUrl)
@@ -216,6 +217,11 @@ describe('hot config apply', () => {
       ],
     })
     expect(upserted.ok).toBe(true)
+    // Saving runtime settings must persist to settings.json without invoking
+    // configEditor.edit (which triggers a Cordis fiber reload and drops routes).
+    expect(harness.persisted).toHaveLength(0)
+    expect(existsSync(settingsFilePath(root))).toBe(true)
+    expect(readFileSync(settingsFilePath(root), 'utf8')).toContain('"local-one"')
     expect(harness.launcher.starts).toHaveLength(0)
 
     const started = await call(handler, 'local.start', { coworkerId: 'local-one' })
@@ -243,7 +249,7 @@ describe('hot config apply', () => {
     const harness = fakeContext()
     const host = new CoworkerHost(
       harness.ctx,
-      { coworkers: [] },
+      { coworkers: [], dshHome: root },
       {
         createTransport: ({ baseUrl }) => {
           const transport = new FakeTransport(baseUrl)
@@ -278,10 +284,12 @@ describe('hot config apply', () => {
   })
 
   it('reconnects a changed remote teammate and leaves an unchanged one online', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-remote-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
     const harness = fakeContext()
     const host = new CoworkerHost(
       harness.ctx,
-      { coworkers: [] },
+      { coworkers: [], dshHome: root },
       {
         createTransport: ({ baseUrl }) => {
           const transport = new FakeTransport(baseUrl)
@@ -332,8 +340,10 @@ describe('hot config apply', () => {
   })
 
   it('reports a useful validation error for public plaintext HTTP', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-http-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
     const harness = fakeContext()
-    const host = new CoworkerHost(harness.ctx, { coworkers: [] })
+    const host = new CoworkerHost(harness.ctx, { coworkers: [], dshHome: root })
     cleanups.push(() => host.dispose())
     await host.snapshot()
     const handler = harness.rpc()
@@ -352,5 +362,94 @@ describe('hot config apply', () => {
     expect(result.error.code).toBe('coworker/config_invalid')
     expect(result.error.message).toContain('plaintext_remote_forbidden')
     expect(JSON.stringify(result.error.details)).toContain('public')
+  })
+
+  it('releases webServer routes synchronously on dispose so reload never leaves /coworker returning 405', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-reload-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const activeRoutes = new Map<string, unknown>()
+    const services: Record<string, unknown> = {
+      connection: {
+        requestRejection: () => undefined,
+        rpc: {
+          handle: () => {
+            throw new Error('cannot get property webServer without inject')
+          },
+        },
+      },
+      webServer: {
+        register: (route: { path: string; handler: unknown }) => {
+          if (activeRoutes.has(route.path)) {
+            throw new Error(`duplicate route ${route.path}`)
+          }
+          activeRoutes.set(route.path, route.handler)
+          return () => {
+            if (activeRoutes.get(route.path) === route.handler) {
+              activeRoutes.delete(route.path)
+            }
+          }
+        },
+      },
+    }
+    const ctx = {
+      effect: () => () => {},
+      inject: (names: string[], cb: (scope: DshContext) => void) => {
+        if (names.every((n) => services[n] !== undefined)) cb(ctx as unknown as DshContext)
+        return () => {}
+      },
+      on: () => () => {},
+      get: <T = unknown>(name: string): T | undefined => services[name] as T | undefined,
+    } as unknown as DshContext
+
+    let releaseStop!: () => void
+    const stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve
+    })
+    const slowLauncher = async (): Promise<LocalCoworkerHandleLike> => ({
+      url: 'http://127.0.0.1:46001',
+      port: 46001,
+      communicationToken: 'tok',
+      pid: 9999,
+      stop: () => stopGate,
+      waitUntilExit: () => new Promise<number | null>(() => {}),
+      onEvent: () => () => {},
+    })
+
+    const first = new CoworkerHost(
+      ctx,
+      {
+        dshHome: root,
+        coworkers: [
+          {
+            id: 'local-slow',
+            displayName: 'Local Slow',
+            mode: 'local',
+            enabled: true,
+            autoStart: true,
+            dataDir: path.join(root, 'local-slow'),
+          },
+        ],
+      },
+      {
+        createTransport: ({ baseUrl }) => new FakeTransport(baseUrl),
+        launcher: slowLauncher,
+      },
+    )
+    await first.snapshot()
+    expect(activeRoutes.has('/coworker')).toBe(true)
+
+    // Simulate Cordis hot-reload: dispose() is invoked without awaiting its
+    // async child stop, and the replacement host mounts immediately.
+    const disposing = first.dispose()
+    expect(activeRoutes.has('/coworker')).toBe(false)
+
+    const second = new CoworkerHost(ctx, { coworkers: [], dshHome: root })
+    cleanups.push(() => second.dispose())
+    expect(activeRoutes.has('/coworker')).toBe(true)
+
+    releaseStop?.()
+    await disposing
+    // After the old host finishes stopping its child, the replacement's route must remain live.
+    expect(activeRoutes.has('/coworker')).toBe(true)
   })
 })

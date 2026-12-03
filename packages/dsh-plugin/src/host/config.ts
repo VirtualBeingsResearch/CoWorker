@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { DshConfigEditor, DshContext, DshCredentials } from './dsh/types.js'
+import type { DshContext, DshCredentials } from './dsh/types.js'
 import { serviceOf } from './dsh/service.js'
 
 export type CoworkerMode = 'direct' | 'relay' | 'local'
@@ -293,7 +295,8 @@ export function normalizeConfig(
 ): CoworkerPluginConfig {
   const raw = record(input)
   const developmentMode = bool(raw['developmentMode'] ?? raw['development_mode'], false)
-  const dshHome = envDshHome(env)
+  const explicitHome = text(raw['dshHome'] ?? raw['dsh_home'])
+  const dshHome = explicitHome ? path.resolve(explicitHome) : envDshHome(env)
   const actor = text(raw['actorId'] ?? raw['actor_id'], 'standard')
   const coworkersRaw = Array.isArray(raw['coworkers']) ? raw['coworkers'] : []
   const coworkers: CoworkerConfig[] = []
@@ -438,20 +441,91 @@ export interface PersistConfigResult {
   restartRequired: boolean
 }
 
+/** Path of the plugin's own runtime settings file under `<dshHome>/coworker/`. */
+export function settingsFilePath(dshHome: string): string {
+  return path.join(path.resolve(dshHome), 'coworker', 'settings.json')
+}
+
 /**
- * Persist non-sensitive configuration through the profile config editor.
- * Credentials of the entry live in `ctx.credentials`; this only writes the
- * plugin row's config and therefore keeps tokens out of the YAML patch.
+ * Strip secret fields defensively before writing settings to disk.
+ * Tokens belong exclusively in `ctx.credentials`.
+ */
+function sanitizePersistedPayload(next: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...next }
+  if (Array.isArray(copy['coworkers'])) {
+    copy['coworkers'] = (copy['coworkers'] as unknown[]).map((entry) => {
+      const item = { ...record(entry) }
+      delete item['token']
+      delete item['adminToken']
+      delete item['admin_token']
+      return item
+    })
+  }
+  return copy
+}
+
+/** Load previously persisted UI settings from `<dshHome>/coworker/settings.json`. */
+export function loadPersistedConfig(dshHome: string): Record<string, unknown> | null {
+  const filePath = settingsFilePath(dshHome)
+  if (!existsSync(filePath)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve startup config by merging static profile patch values with runtime
+ * settings persisted in `<dshHome>/coworker/settings.json`.
+ */
+export function resolveInitialConfig(
+  rawConfig: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): CoworkerPluginConfig {
+  const raw = record(rawConfig)
+  const explicitHome = text(raw['dshHome'] ?? raw['dsh_home'])
+  const dshHome = explicitHome ? path.resolve(explicitHome) : envDshHome(env)
+  const persisted = loadPersistedConfig(dshHome)
+  if (!persisted) return normalizeConfig(raw, env)
+  return normalizeConfig(
+    {
+      ...raw,
+      ...persisted,
+      ...(explicitHome ? { dshHome: explicitHome } : {}),
+    },
+    env,
+  )
+}
+
+/**
+ * Persist non-sensitive runtime settings atomically to `<dshHome>/coworker/settings.json`.
+ *
+ * Unlike `configEditor.edit()`, writing to the plugin's own state file never
+ * triggers a Cordis fiber reload, so live SSE streams, `/coworker/*` routes,
+ * and running local Coworker child processes stay uninterrupted while settings
+ * still survive full DSH restarts.
  */
 export async function persistConfig(
-  ctx: DshContext,
+  _ctx: DshContext,
   next: Record<string, unknown>,
+  dshHome?: string,
 ): Promise<PersistConfigResult> {
-  const editor = serviceOf<DshConfigEditor>(ctx, 'configEditor')
-  const entry = ctx.fiber?.entry
-  if (!editor || entry === undefined) return { persisted: false, restartRequired: false }
-  await editor.edit(entry, () => next)
-  // Callers hot-apply the same normalized config immediately; the persisted
-  // patch only ensures the next process boot starts from the same state.
+  const targetHome = dshHome?.trim() ? path.resolve(dshHome) : envDshHome(process.env)
+  const filePath = settingsFilePath(targetHome)
+  const dir = path.dirname(filePath)
+  mkdirSync(dir, { recursive: true })
+  const sanitized = sanitizePersistedPayload(next)
+  const tmpPath = path.join(dir, `.settings.${randomBytes(6).toString('hex')}.tmp`)
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(sanitized, null, 2)}\n`, 'utf8')
+    renameSync(tmpPath, filePath)
+  } catch (error) {
+    rmSync(tmpPath, { force: true })
+    throw error
+  }
   return { persisted: true, restartRequired: false }
 }
