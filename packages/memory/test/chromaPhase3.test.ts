@@ -86,11 +86,13 @@ function fakeChroma(primarySpace: DistanceSpace = 'l2') {
     memories: 'col-primary',
     memories_lexical: 'col-fallback',
     graph_edges: 'col-graph',
+    graph_edges_lexical: 'col-graph-fallback',
   }
   const spaces: Record<string, DistanceSpace> = {
     memories: primarySpace,
     memories_lexical: 'l2',
     graph_edges: 'cosine',
+    graph_edges_lexical: 'cosine',
   }
   const items: Stored[] = []
   const calls: Array<{
@@ -120,7 +122,7 @@ function fakeChroma(primarySpace: DistanceSpace = 'l2') {
       return json({
         id,
         name,
-        dimension: first ? first.embedding.length : DIM,
+        dimension: first ? first.embedding.length : name.endsWith('_lexical') ? 128 : DIM,
         configuration_json: { hnsw_configuration: { space: spaces[name] } },
       })
     }

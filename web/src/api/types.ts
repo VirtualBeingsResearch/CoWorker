@@ -626,6 +626,100 @@ export type PatchAlarmRequest = {
   tags?: string[];
 };
 
+// ── Long-term memory vector-index migration ────────────────────────────────
+// These payloads come from `/api/admin/memory/reembed*` and keep the server's
+// snake_case field names so the admin console renders the contract as-is.
+
+/** The embedder the runtime is configured to use for new vectors. */
+export type EmbedderDescriptorInfo = {
+  kind: string;
+  model: string | null;
+  dimension: number | null;
+  fingerprint: string;
+};
+
+/** How one collection relates to the current embedder. */
+export type EmbedderCompatibilityState =
+  | 'compatible'
+  | 'dimension_mismatch'
+  | 'model_mismatch'
+  | 'legacy_unverified'
+  | 'pending_lexical'
+  | 'embedder_unavailable';
+
+/** Stored vector metadata and pending lexical rows for one collection. */
+export type CollectionEmbedderStatusInfo = {
+  name: string;
+  record_count: number;
+  staged_lexical_count: number;
+  dimension: number | null;
+  embedder_kind: string | null;
+  embedder_model: string | null;
+  embedder_fingerprint: string | null;
+  status: EmbedderCompatibilityState;
+};
+
+/** A pre-swap collection kept aside until the operator confirms cleanup. */
+export type BackupCollectionInfo = {
+  name: string;
+  source_collection: 'memories' | 'graph_edges';
+  id: string;
+  record_count: number;
+  dimension: number | null;
+  embedder_model: string | null;
+  created_at: string | null;
+};
+
+export type ReembedPhase =
+  | 'idle'
+  | 'probing'
+  | 'reembedding_memories'
+  | 'reembedding_graph'
+  | 'reconciling_delta'
+  | 'swapping'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type ReembedJobState = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+/** Live progress for the online migration coordinator. */
+export type ReembedProgressInfo = {
+  state: ReembedJobState;
+  run_id: string | null;
+  phase: ReembedPhase;
+  started_at: string | null;
+  finished_at: string | null;
+  total_records: number;
+  processed_records: number;
+  memories_total: number;
+  memories_processed: number;
+  graph_total: number;
+  graph_processed: number;
+  delta_reconciled: number;
+  backups_created: string[];
+  error: string | null;
+};
+
+/** Complete snapshot returned by `GET /api/admin/memory/reembed`. */
+export type MemoryReembedStatus = {
+  supported: boolean;
+  store_name: string;
+  current_embedder: EmbedderDescriptorInfo;
+  needs_migration: boolean;
+  can_start: boolean;
+  collections: CollectionEmbedderStatusInfo[];
+  backups: BackupCollectionInfo[];
+  staging_leftovers: string[];
+  job: ReembedProgressInfo;
+};
+
+/** Result of the explicitly confirmed backup cleanup. */
+export type MemoryReembedCleanupResult = {
+  deleted: string[];
+  failed: Array<{ name: string; error: string }>;
+};
+
 // 运行日志事件 —— 契约跟随后端 interactions.jsonl 的结构（经 RuntimeEventCollector 初级处理：
 // 脱敏、截断、丢弃噪声类型）。字段名直接对齐后端日志条目，不再做前端侧的重命名。
 export type RuntimeLogEvent = {

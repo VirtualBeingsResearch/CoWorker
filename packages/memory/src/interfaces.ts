@@ -18,11 +18,134 @@ export interface MemoryLogger {
 
 export interface Embedder {
   readonly name: string
+  /** The model id behind the vectors, when the embedder has one. */
+  readonly model?: string | null
   readonly dimension: number | null
   embed(text: string, signal?: AbortSignal): Promise<number[] | null>
   embedBatch(texts: string[], signal?: AbortSignal): Promise<Array<number[] | null>>
   /** Releases any background runtime the embedder owns. */
   close?(): Promise<void>
+}
+
+/**
+ * The identity of the embedder a collection's vectors were built with. The
+ * fingerprint is what a later process compares against, so a same-dimension
+ * model switch is detected as well as a dimension change.
+ */
+export interface EmbedderDescriptor {
+  kind: string
+  model: string | null
+  dimension: number | null
+  fingerprint: string
+}
+
+/** How one collection's stored vectors relate to the embedder in use. */
+export type EmbedderCompatibilityState =
+  /** Stored vectors, metadata, and the configured embedder all agree. */
+  | 'compatible'
+  /** The collection's vector size differs from the embedder's. */
+  | 'dimension_mismatch'
+  /** Same vector size, but the stored fingerprint names another model. */
+  | 'model_mismatch'
+  /** Records predate embedder fingerprinting and need a manual verification. */
+  | 'legacy_unverified'
+  /** New records were staged in the lexical fallback and await a re-embed. */
+  | 'pending_lexical'
+  /** No usable embedder, so records cannot be re-embedded right now. */
+  | 'embedder_unavailable'
+
+export interface CollectionEmbedderStatus {
+  name: string
+  recordCount: number
+  stagedLexicalCount: number
+  dimension: number | null
+  embedderKind: string | null
+  embedderModel: string | null
+  embedderFingerprint: string | null
+  status: EmbedderCompatibilityState
+}
+
+/** A backup collection kept after a blue-green re-embed, until the user removes it. */
+export interface BackupCollectionInfo {
+  name: string
+  sourceCollection: 'memories' | 'graph_edges'
+  id: string
+  recordCount: number
+  dimension: number | null
+  embedderModel: string | null
+  createdAt: string | null
+}
+
+export type ReembedPhase =
+  | 'idle'
+  | 'probing'
+  | 'reembedding_memories'
+  | 'reembedding_graph'
+  | 'reconciling_delta'
+  | 'swapping'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+/** The state one online re-embed run reports to the caller. */
+export interface ReembedProgress {
+  state: 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
+  runId: string | null
+  phase: ReembedPhase
+  startedAt: string | null
+  finishedAt: string | null
+  totalRecords: number
+  processedRecords: number
+  memoriesTotal: number
+  memoriesProcessed: number
+  graphTotal: number
+  graphProcessed: number
+  deltaReconciled: number
+  backupsCreated: string[]
+  error: string | null
+}
+
+export interface ReembedStatusSnapshot {
+  supported: boolean
+  currentEmbedder: EmbedderDescriptor
+  needsMigration: boolean
+  canStart: boolean
+  collections: CollectionEmbedderStatus[]
+  backups: BackupCollectionInfo[]
+  stagingLeftovers: string[]
+  job: ReembedProgress
+}
+
+export interface ReembedRunOptions {
+  embedder: EmbedderDescriptor
+  embed: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+  signal?: AbortSignal
+  onProgress?: (progress: ReembedProgress) => void
+}
+
+export interface ReembedBackupCleanupResult {
+  deleted: string[]
+  failed: Array<{ name: string; error: string }>
+}
+
+/** The progress of a store that has never run an online re-embed. */
+export function idleReembedProgress(): ReembedProgress {
+  return {
+    state: 'idle',
+    runId: null,
+    phase: 'idle',
+    startedAt: null,
+    finishedAt: null,
+    totalRecords: 0,
+    processedRecords: 0,
+    memoriesTotal: 0,
+    memoriesProcessed: 0,
+    graphTotal: 0,
+    graphProcessed: 0,
+    deltaReconciled: 0,
+    backupsCreated: [],
+    error: null,
+  }
 }
 
 /** Stores accept a raw query; defaults for `top_k` and `threshold` are applied by each store. */
@@ -147,6 +270,31 @@ export interface MemoryStore {
    * failing on them. Absent when the store keeps no vector index.
    */
   repairIndex?(options: MemoryIndexRepairOptions): Promise<MemoryIndexRepairReport[]>
+  /** Tells the store which embedder writes are built with, for metadata stamping. */
+  setEmbedderDescriptor?(embedder: EmbedderDescriptor): void
+  /**
+   * Reports how each vector collection relates to `embedder`, and how many
+   * records are staged in the lexical fallback. Absent for stores without
+   * embedder-aware collections.
+   */
+  inspectEmbedderStatus?(options: {
+    embedder: EmbedderDescriptor
+    probeDimension?: () => Promise<number | null>
+    signal?: AbortSignal
+  }): Promise<ReembedStatusSnapshot>
+  /** Re-embeds every record into new collections and swaps them in online. */
+  reembedOnline?(options: ReembedRunOptions): Promise<ReembedProgress>
+  /** The progress of the latest or running online re-embed. */
+  getReembedProgress?(): ReembedProgress
+  /**
+   * Deletes backup collections the user confirmed removing, and optionally
+   * staging collections left behind by a failed run.
+   */
+  cleanupReembedBackups?(options?: {
+    names?: string[]
+    includeStagingLeftovers?: boolean
+    signal?: AbortSignal
+  }): Promise<ReembedBackupCleanupResult>
   close(): Promise<void>
 }
 
@@ -261,4 +409,24 @@ export interface MemoryAccess {
   delete(id: string, options?: MemoryDeleteOptions): Promise<boolean>
   /** Returns an archived or superseded record to `active`, or null when absent. */
   restore(id: string): Promise<MemoryRecord | null>
+  /** Identity of the embedder that writes and searches this scope. */
+  getEmbedderDescriptor?(): EmbedderDescriptor
+  /** Reports embedder/collection compatibility, when the backing store knows. */
+  inspectEmbedderStatus?(options?: {
+    probe?: boolean
+    signal?: AbortSignal
+  }): Promise<ReembedStatusSnapshot>
+  /** Re-embeds all records online; absent for stores without vector collections. */
+  reembedOnline?(options?: {
+    signal?: AbortSignal
+    onProgress?: (progress: ReembedProgress) => void
+  }): Promise<ReembedProgress>
+  /** The progress of the latest or running online re-embed. */
+  getReembedProgress?(): ReembedProgress
+  /** Deletes user-confirmed backup collections of earlier re-embeds. */
+  cleanupReembedBackups?(options?: {
+    names?: string[]
+    includeStagingLeftovers?: boolean
+    signal?: AbortSignal
+  }): Promise<ReembedBackupCleanupResult>
 }

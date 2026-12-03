@@ -64,6 +64,9 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 条新消息等你查看': '{{count}} new message is waiting',
   '已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。': '{{count}} message saved; it remains in this browser after renaming.',
   '{{count}} 条新日志': '{{count}} new log',
+  '清理完成：已删除 {{count}} 项': 'Cleanup complete: deleted {{count}} item',
+  '{{count}} 项清理失败：{{names}}': '{{count}} cleanup failure: {{names}}',
+  '增量追平 {{count}} 条': '{{count}} incremental record reconciled',
 };
 
 /** Own-property check that also works with older TypeScript library targets. */

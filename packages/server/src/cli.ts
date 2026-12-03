@@ -107,6 +107,7 @@ import {
   createMemoryStore,
   describeMemorySetupIssue,
   MemoryIndexRepairJob,
+  MemoryReembedJob,
   pinLegacyMemoryBackend,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
@@ -118,6 +119,7 @@ import {
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
+import { serializeReembedProgress, serializeReembedSnapshot } from './adminRoutes.js'
 import { createApp } from './app.js'
 import {
   buildRuntimeSpec,
@@ -493,6 +495,8 @@ export async function createRuntimeFromConfig(
   memoryDbPath: string
   /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
   memoryIndexRepair: MemoryIndexRepairJob
+  /** Online vector re-embed coordinator; runs only when the admin API or an explicit CLI flag starts it. */
+  memoryReembed: MemoryReembedJob
   /** Present only on the first start after first-run setup completed. */
   startupIntent: BootstrapStartupIntent | null
   auditStore: AdminAuditStore
@@ -689,11 +693,41 @@ export async function createRuntimeFromConfig(
     .info(
       `Long-term memory initialized at ${memoryDbPath}, store=${store.name}, embedder=${embedder.name}, relevance_threshold=${config.memory.autoRecallRelevanceThreshold}`,
     )
+  // Diagnostic only: tell the operator what the collections need without
+  // starting any work. The run stays explicit through the console or `--reembed`.
+  if (store.name === 'chroma') {
+    void memory
+      .inspectEmbedderStatus({ probe: false })
+      .then((status) => {
+        if (status.needsMigration) {
+          log.child('memory').warn(
+            tr('system.chroma_reembed_needed', {
+              fingerprint: status.currentEmbedder.fingerprint,
+            }),
+          )
+        }
+        if (status.backups.length > 0) {
+          log
+            .child('memory')
+            .info(tr('system.chroma_reembed_backups_present', { count: status.backups.length }))
+        }
+      })
+      .catch(() => {
+        // A diagnostic must never keep the instance from starting.
+      })
+  }
   // Chroma may have lost records its vector index never saw. Repairing them
   // reads every memory and may embed some, so the job is started by the entry
   // point once the instance is up instead of being awaited here.
   const memoryIndexRepair = new MemoryIndexRepairJob((signal) => memory.repairIndex(signal), {
     enabled: config.memory.chromaAutofix,
+  })
+  // Re-embedding is explicit only: this coordinator is started by the admin
+  // console or `--reembed`, never while the instance is coming up.
+  const memoryReembed = new MemoryReembedJob(({ signal }) => memory.reembedOnline({ signal }), {
+    beforeStart: () => memoryIndexRepair.stop(),
+    logger: log.child('memory'),
+    embedderFingerprint: () => memory.getEmbedderDescriptor().fingerprint,
   })
 
   const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'), {
@@ -1569,6 +1603,7 @@ export async function createRuntimeFromConfig(
     desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     memoryDbPath,
     memoryIndexRepair,
+    memoryReembed,
     startupIntent,
     auditStore,
     browserSessions,
@@ -1634,7 +1669,8 @@ export async function createRuntimeFromConfig(
       log
         .child('teardown')
         .info(`Short-term memory snapshot saved (${runtime.shortTerm.all().length} messages)`)
-      // Before the store and Chroma go away underneath a repair that is still running.
+      // Before the store and Chroma go away underneath work that is still running.
+      await runTeardownStep('memory_reembed', () => memoryReembed.stop(), 5_000)
       await runTeardownStep('memory_index_repair', () => memoryIndexRepair.stop(), 5_000)
       await runTeardownStep('memory', () => memory.close(), 5_000)
       if (managedChroma) {
@@ -1717,6 +1753,8 @@ export function resolveRestartStrategy(
   const skipSupervisor =
     rawArgs.includes('--check') ||
     rawArgs.includes('--migrate-check') ||
+    rawArgs.includes('--reembed-check') ||
+    rawArgs.includes('--reembed') ||
     rawArgs.includes('--no-supervisor') ||
     Boolean(workerEnv) ||
     hasParentPort ||
@@ -1929,6 +1967,58 @@ async function runSupervisor(): Promise<void> {
   }
 }
 
+/**
+ * Explicit `--reembed-check` / `--reembed` run: builds the configured memory
+ * stack, reports or migrates once, and tears the stack down. It never runs
+ * during a normal server start.
+ */
+export async function runMemoryReembedCli(
+  config: RuntimeConfig,
+  options: { check: boolean; reembed: boolean; cleanupBackups: boolean },
+): Promise<void> {
+  if (!options.check && !options.reembed) return
+  const effMemory = asRec(buildEffectiveConfig(config, '').effective['memory'])
+  const { store, managedChroma } = await createMemoryStore(config, effMemory, {
+    onWarning: (warning) =>
+      log
+        .child('memory')
+        .warn(
+          tr(
+            warning.code === 'embedding_dimension_mismatch'
+              ? 'system.chroma_dimension_mismatch'
+              : warning.code === 'vector_index_incomplete'
+                ? 'system.chroma_vector_index_incomplete'
+                : 'system.memory_backend_warning',
+            { detail: warning.detail },
+          ),
+        ),
+  })
+  const embedder = createEmbedder(config, effMemory)
+  const memory = new MemoryEngine({ store, embedder, logger: getLogger('memory') })
+  try {
+    await memory.init()
+    if (options.check) {
+      const status = await memory.inspectEmbedderStatus({ probe: true })
+      process.stdout.write(
+        `${JSON.stringify(serializeReembedSnapshot(status, store.name), null, 2)}\n`,
+      )
+      return
+    }
+    const progress = await memory.reembedOnline()
+    const payload: Record<string, unknown> = serializeReembedProgress(progress)
+    // Backups are kept unless the operator explicitly asked for cleanup with
+    // this run; a failed run never removes what the originals still rely on.
+    if (options.cleanupBackups && progress.state === 'completed') {
+      payload['cleanup'] = await memory.cleanupReembedBackups({ includeStagingLeftovers: true })
+    }
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    if (progress.state !== 'completed') process.exitCode = 1
+  } finally {
+    await memory.close()
+    await managedChroma?.stop()
+  }
+}
+
 async function main(): Promise<void> {
   const workerRole = process.env[WORKER_ENV]
   const isSupervisedWorker = workerRole === '1'
@@ -1945,6 +2035,8 @@ async function main(): Promise<void> {
   const migrateCheckOnly = args.includes('--migrate-check')
   // Backs up the files inherited from a Python instance.
   const migrateApply = args.includes('--migrate')
+  const reembedCheckOnly = args.includes('--reembed-check')
+  const reembedApply = args.includes('--reembed')
   const profileIdx = args.indexOf('--profile')
   if (profileIdx >= 0 && args[profileIdx + 1]) {
     process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
@@ -1987,6 +2079,17 @@ async function main(): Promise<void> {
     return
   }
 
+  if (reembedCheckOnly || reembedApply) {
+    // Keep human-readable logs on stderr; stdout carries only the JSON answer.
+    configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
+    await runMemoryReembedCli(config, {
+      check: reembedCheckOnly,
+      reembed: reembedApply,
+      cleanupBackups: args.includes('--cleanup-backups'),
+    })
+    return
+  }
+
   // Logs from here on reach the file, whatever happens while the runtime is built.
   configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
   // Read once at start-up: the build does not change under a running process.
@@ -2015,6 +2118,7 @@ async function main(): Promise<void> {
     desktopUpdatesSyncOnStart,
     memoryDbPath,
     memoryIndexRepair,
+    memoryReembed,
     startupIntent,
     auditStore,
     trafficStore,
@@ -2056,6 +2160,7 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     sprites: spriteManager,
+    memoryReembed,
     relayClient,
     tunnelManager,
     desktopReleaseStore,

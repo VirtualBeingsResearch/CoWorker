@@ -24,6 +24,7 @@ import {
   type LocalEmbedderStatus,
   type MemoryIndexRepairReport,
   type MemoryStore,
+  type ReembedProgress,
 } from '@coworker/memory'
 
 export type MemoryBackendSource = 'env' | 'admin' | 'legacy-upgrade' | 'default'
@@ -224,6 +225,90 @@ export class MemoryIndexRepairJob {
         if (this.current === current) this.current = null
       })
     this.current = current
+    return true
+  }
+
+  async stop(): Promise<void> {
+    const current = this.current
+    if (!current) return
+    current.controller.abort()
+    await current.done
+  }
+}
+
+/**
+ * Runs one online re-embed beside the instance: `start()` returns before any
+ * work happens, the store itself reports progress, and `stop()` cancels a run
+ * in flight so teardown never closes the store underneath it. The run is
+ * explicit only; nothing here starts a migration on its own.
+ */
+export class MemoryReembedJob {
+  private current: { controller: AbortController; done: Promise<void> } | null = null
+
+  constructor(
+    private readonly run: (options: { signal: AbortSignal }) => Promise<ReembedProgress>,
+    private readonly options: {
+      /** Runs before the migration; used to stop work that competes for the store. */
+      beforeStart?: () => Promise<void>
+      logger?: Pick<ScopedLogger, 'info' | 'warn'>
+      embedderFingerprint?: () => string
+    } = {},
+  ) {}
+
+  get running(): boolean {
+    return this.current !== null
+  }
+
+  /** Starts one migration unless one is already running. */
+  start(): { started: boolean } {
+    if (this.current) return { started: false }
+    const fingerprint = this.options.embedderFingerprint?.() ?? ''
+    const controller = new AbortController()
+    const current = { controller, done: Promise.resolve() }
+    this.current = current
+    this.options.logger?.info(tr('system.chroma_reembed_started', { fingerprint }))
+    current.done = Promise.resolve()
+      .then(() => this.options.beforeStart?.())
+      .then(() => this.run({ signal: controller.signal }))
+      .then((progress) => {
+        if (progress.state === 'completed') {
+          this.options.logger?.info(
+            tr('system.chroma_reembed_completed', {
+              memories: progress.memoriesProcessed,
+              graph: progress.graphProcessed,
+              delta: progress.deltaReconciled,
+              backups: progress.backupsCreated.length,
+            }),
+          )
+        } else if (progress.state === 'cancelled') {
+          this.options.logger?.info(tr('system.chroma_reembed_cancelled'))
+        } else if (progress.state === 'failed') {
+          this.options.logger?.warn(
+            tr('system.chroma_reembed_failed', {
+              error: progress.error ?? progress.state,
+            }),
+          )
+        }
+      })
+      .catch((err: unknown) => {
+        // A rejected run must not become an unhandled rejection.
+        this.options.logger?.warn(
+          tr('system.chroma_reembed_failed', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        )
+      })
+      .finally(() => {
+        if (this.current === current) this.current = null
+      })
+    return { started: true }
+  }
+
+  /** Cancels a running migration; the run itself settles through `done`. */
+  cancel(): boolean {
+    const current = this.current
+    if (!current) return false
+    current.controller.abort()
     return true
   }
 

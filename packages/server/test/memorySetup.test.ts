@@ -5,13 +5,14 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, loadConfig, resetLogging } from '@coworker/core'
 import { tr, withLocale } from '@coworker/i18n'
-import type { MemoryIndexRepairReport } from '@coworker/memory'
+import { idleReembedProgress, type MemoryIndexRepairReport } from '@coworker/memory'
 import {
   createEmbedder,
   createMemoryStore,
   createRuntimeFromConfig,
   legacyChromaDbPath,
   MemoryIndexRepairJob,
+  MemoryReembedJob,
   pinLegacyMemoryBackend,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
@@ -369,6 +370,166 @@ describe('memory index repair job', () => {
     expect(job.running).toBe(false)
     await job.stop()
     expect(runs).toBe(0)
+  })
+})
+
+describe('memory re-embed job', () => {
+  function captureLog() {
+    const lines: Array<{ level: 'info' | 'warn'; message: string }> = []
+    return {
+      lines,
+      log: {
+        info: (message: string) => lines.push({ level: 'info', message }),
+        warn: (message: string) => lines.push({ level: 'warn', message }),
+      },
+    }
+  }
+
+  function completedProgress() {
+    return {
+      ...idleReembedProgress(),
+      state: 'completed' as const,
+      phase: 'completed' as const,
+      finishedAt: new Date().toISOString(),
+      totalRecords: 3,
+      processedRecords: 3,
+      memoriesTotal: 2,
+      memoriesProcessed: 2,
+      graphTotal: 1,
+      graphProcessed: 1,
+      deltaReconciled: 3,
+      backupsCreated: ['memories__backup_run', 'graph_edges__backup_run'],
+    }
+  }
+
+  function cancelledProgress() {
+    return {
+      ...idleReembedProgress(),
+      state: 'cancelled' as const,
+      phase: 'cancelled' as const,
+      finishedAt: new Date().toISOString(),
+      error: 'Re-embed cancelled',
+    }
+  }
+
+  it('runs beforeStart first, prevents a double start, and reports completion', async () => {
+    const order: string[] = []
+    const { lines, log } = captureLog()
+    let release!: () => void
+    const job = new MemoryReembedJob(
+      async () => {
+        order.push('run')
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+        return completedProgress()
+      },
+      {
+        beforeStart: async () => {
+          order.push('beforeStart')
+        },
+        logger: log,
+        embedderFingerprint: () => 'local:model-b',
+      },
+    )
+
+    expect(job.start()).toEqual({ started: true })
+    expect(job.running).toBe(true)
+    // A migration already going is not started a second time.
+    expect(job.start()).toEqual({ started: false })
+    await settle(() => order.includes('run'))
+    expect(order).toEqual(['beforeStart', 'run'])
+    expect(lines[0]).toEqual({
+      level: 'info',
+      message: tr('system.chroma_reembed_started', { fingerprint: 'local:model-b' }),
+    })
+
+    release()
+    await settle(() => !job.running)
+    expect(lines.at(-1)).toEqual({
+      level: 'info',
+      message: tr('system.chroma_reembed_completed', {
+        memories: 2,
+        graph: 1,
+        delta: 3,
+        backups: 2,
+      }),
+    })
+    await job.stop()
+  })
+
+  it('cancels an in-flight run and stop waits for it', async () => {
+    const { lines, log } = captureLog()
+    const signals: AbortSignal[] = []
+    let began!: () => void
+    const job = new MemoryReembedJob(
+      async ({ signal }) => {
+        signals.push(signal)
+        began()
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) {
+            resolve()
+            return
+          }
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+        return cancelledProgress()
+      },
+      { logger: log },
+    )
+
+    expect(job.start()).toEqual({ started: true })
+    await new Promise<void>((resolve) => {
+      began = resolve
+    })
+    expect(job.cancel()).toBe(true)
+    await settle(() => !job.running)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(lines.at(-1)).toEqual({
+      level: 'info',
+      message: tr('system.chroma_reembed_cancelled'),
+    })
+    // Nothing is running any more, so there is nothing to cancel.
+    expect(job.cancel()).toBe(false)
+
+    let stopBegan!: () => void
+    const stopJob = new MemoryReembedJob(async ({ signal }) => {
+      stopBegan()
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve()
+          return
+        }
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      return cancelledProgress()
+    })
+    expect(stopJob.start()).toEqual({ started: true })
+    await new Promise<void>((resolve) => {
+      stopBegan = resolve
+    })
+    await stopJob.stop()
+    expect(stopJob.running).toBe(false)
+  })
+
+  it('logs a rejected run instead of letting it become an unhandled rejection', async () => {
+    const { lines, log } = captureLog()
+    const job = new MemoryReembedJob(
+      async () => {
+        throw new Error('embedder endpoint is down')
+      },
+      { logger: log },
+    )
+
+    expect(job.start()).toEqual({ started: true })
+    await settle(() => !job.running)
+    expect(lines).toEqual([
+      { level: 'info', message: tr('system.chroma_reembed_started', { fingerprint: '' }) },
+      {
+        level: 'warn',
+        message: tr('system.chroma_reembed_failed', { error: 'embedder endpoint is down' }),
+      },
+    ])
   })
 })
 

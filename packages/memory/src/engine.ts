@@ -5,18 +5,23 @@ import {
   type MemoryQuery,
   type MemoryRecord,
 } from '@coworker/contracts'
-import type {
-  Embedder,
-  MemoryAccess,
-  MemoryDeleteOptions,
-  MemoryFactExtractor,
-  MemoryIndexRepairReport,
-  MemoryListFilter,
-  MemoryLogger,
-  MemoryStore,
-  MemoryUpdateOptions,
-  MemoryWriteOptions,
-  MemoryWriteResult,
+import {
+  idleReembedProgress,
+  type Embedder,
+  type EmbedderDescriptor,
+  type MemoryAccess,
+  type MemoryDeleteOptions,
+  type MemoryFactExtractor,
+  type MemoryIndexRepairReport,
+  type MemoryListFilter,
+  type MemoryLogger,
+  type MemoryStore,
+  type MemoryUpdateOptions,
+  type MemoryWriteOptions,
+  type MemoryWriteResult,
+  type ReembedBackupCleanupResult,
+  type ReembedProgress,
+  type ReembedStatusSnapshot,
 } from './interfaces.js'
 import {
   ScopedMemoryView,
@@ -30,6 +35,7 @@ import {
   type MemoryRelationInput,
   type ResolvedMemoryRelation,
 } from './graph.js'
+import { describeEmbedder } from './embedders.js'
 import { SHARED_MEMORY_OWNER } from './namespaces.js'
 import { canonicalUserId, isSameMemoryUser } from './users.js'
 import { normalizeVector } from './vectors.js'
@@ -100,6 +106,9 @@ export class MemoryEngine implements MemoryAccess {
     this.defaultUserId = options.defaultUserId ?? AGENT_USER_ID
     this.defaultInfer = options.defaultInfer ?? false
     this.logger = options.logger
+    // The store stamps this identity into the collections it creates, so a
+    // later process can tell which embedder produced their vectors.
+    this.store.setEmbedderDescriptor?.(describeEmbedder(this.embedder))
   }
 
   get storeName(): string {
@@ -129,6 +138,95 @@ export class MemoryEngine implements MemoryAccess {
       embed: (texts, embedSignal) => this.embedder.embedBatch(texts, embedSignal),
       signal,
     })
+  }
+
+  /** The identity of the embedder this engine writes and searches with. */
+  getEmbedderDescriptor(): EmbedderDescriptor {
+    return describeEmbedder(this.embedder)
+  }
+
+  /**
+   * Reports how the store's vector collections relate to the configured
+   * embedder. With `probe`, an embedder that has not discovered its vector size
+   * yet (an OpenAI-compatible endpoint or a local sidecar) embeds one probe
+   * text first. Stores without embedder-aware collections report
+   * `supported: false` instead of pretending to be migratable.
+   */
+  async inspectEmbedderStatus(
+    options: { probe?: boolean; signal?: AbortSignal } = {},
+  ): Promise<ReembedStatusSnapshot> {
+    const descriptor = this.getEmbedderDescriptor()
+    if (!this.store.inspectEmbedderStatus) {
+      return {
+        supported: false,
+        currentEmbedder: descriptor,
+        needsMigration: false,
+        canStart: false,
+        collections: [],
+        backups: [],
+        stagingLeftovers: [],
+        job: idleReembedProgress(),
+      }
+    }
+    let probeDimension: (() => Promise<number | null>) | undefined
+    if (
+      options.probe === true &&
+      this.embedder.name !== 'noop' &&
+      this.embedder.dimension === null
+    ) {
+      probeDimension = async (): Promise<number | null> => {
+        try {
+          const vector = await this.embed('coworker embedder probe', options.signal)
+          return vector && vector.length > 0 ? vector.length : null
+        } catch {
+          return null
+        }
+      }
+    }
+    return this.store.inspectEmbedderStatus({
+      embedder: descriptor,
+      ...(probeDimension ? { probeDimension } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+  }
+
+  /**
+   * Re-embeds every record with the configured embedder into new collections
+   * and swaps them in without stopping the server. Concurrent writes are
+   * staged and reconciled before the swap, and the old collections are kept as
+   * backups until the user removes them.
+   */
+  async reembedOnline(
+    options: { signal?: AbortSignal; onProgress?: (progress: ReembedProgress) => void } = {},
+  ): Promise<ReembedProgress> {
+    if (!this.store.reembedOnline) {
+      return {
+        ...idleReembedProgress(),
+        state: 'failed',
+        phase: 'failed',
+        finishedAt: new Date().toISOString(),
+        error: 'This memory store does not support online re-embedding',
+      }
+    }
+    return this.store.reembedOnline({
+      embedder: this.getEmbedderDescriptor(),
+      embed: (texts, embedSignal) => this.embedBatchNormalized(texts, embedSignal),
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+    })
+  }
+
+  /** The progress of the latest or running online re-embed. */
+  getReembedProgress(): ReembedProgress {
+    return this.store.getReembedProgress?.() ?? idleReembedProgress()
+  }
+
+  /** Deletes backup collections of earlier re-embeds after user confirmation. */
+  async cleanupReembedBackups(
+    options: { names?: string[]; includeStagingLeftovers?: boolean; signal?: AbortSignal } = {},
+  ): Promise<ReembedBackupCleanupResult> {
+    if (!this.store.cleanupReembedBackups) return { deleted: [], failed: [] }
+    return this.store.cleanupReembedBackups(options)
   }
 
   async write(content: string, options: MemoryWriteOptions = {}): Promise<MemoryWriteResult> {
@@ -598,7 +696,18 @@ export class MemoryEngine implements MemoryAccess {
       named.length > 0
         ? named
         : [...new Set([this.defaultUserId, SHARED_MEMORY_OWNER].map(canonicalUserId))]
-    return this.store.queryGraph({ ...options, owners }, signal)
+    // Callers such as automatic recall do not embed the query themselves; the
+    // engine must, or the store would send a 128-dim lexical vector to a
+    // real-embedding collection and Chroma would reject the request.
+    let queryVector = options.queryVector
+    if (queryVector === undefined && this.store.usesVectors) {
+      try {
+        queryVector = await this.embed(options.query, signal)
+      } catch {
+        queryVector = null
+      }
+    }
+    return this.store.queryGraph({ ...options, owners, queryVector }, signal)
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {

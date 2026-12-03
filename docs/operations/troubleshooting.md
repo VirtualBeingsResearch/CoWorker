@@ -90,8 +90,7 @@ pnpm run browser:install --with-deps chromium
 如果长时间停在备用模型，检查第 6 项和 `LLM__FALLBACK_RECOVERY_SECONDS`（负数会关闭自动恢复），
 或直接手动切换回去。
 
-刚更换长期记忆 embedding 模型后，新写入会立即使用新模型；已有 Chroma 数据不能假定与
-另一个 embedding 模型兼容，需先确认迁移要求。
+刚更换长期记忆 embedding 模型后，Coworker 默认不会自动重写已有 Chroma 向量（避免误改配置产生意外开销）：维度或模型指纹不匹配时，长期记忆与关系图检索会自动降级为词法匹配，新写入会暂存到辅助集合（`memories_lexical` / `graph_edges_lexical`）保证不丢数据。确认新模型配置无误后，在管理后台“记忆中心 → 长期记忆”面板中点击“开始在线迁移”（或执行 `node packages/server/dist/cli.js --reembed-check` / `--reembed`），服务运行期间即可完成蓝绿重算并追平迁移期间的新增写入；切换完成后旧集合会以备份形式保留，待确认召回正常后再由你确认清理。
 
 ## 记忆、任务或上下文异常
 

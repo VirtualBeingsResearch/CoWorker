@@ -24,7 +24,12 @@ import {
   type TriggerPolicyInput,
   type TriggerRecord,
 } from '@coworker/contracts'
-import { spriteMemoryOwner } from '@coworker/memory'
+import {
+  idleReembedProgress,
+  spriteMemoryOwner,
+  type ReembedProgress,
+  type ReembedStatusSnapshot,
+} from '@coworker/memory'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -153,6 +158,7 @@ import {
   parseDesktopUpdatesConfig,
   providerMetadata,
 } from './desktopUpdates.js'
+import { MemoryReembedJob } from './memorySetup.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
 import type { StreamHub } from './streamHub.js'
@@ -838,7 +844,67 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
   }
 }
 
-export function createAdminRouter(options: {
+/** The snake_case progress shape shared by the admin API and the re-embed CLI. */
+export function serializeReembedProgress(job: ReembedProgress): Record<string, unknown> {
+  return {
+    state: job.state,
+    run_id: job.runId,
+    phase: job.phase,
+    started_at: job.startedAt,
+    finished_at: job.finishedAt,
+    total_records: job.totalRecords,
+    processed_records: job.processedRecords,
+    memories_total: job.memoriesTotal,
+    memories_processed: job.memoriesProcessed,
+    graph_total: job.graphTotal,
+    graph_processed: job.graphProcessed,
+    delta_reconciled: job.deltaReconciled,
+    backups_created: job.backupsCreated,
+    error: job.error,
+  }
+}
+
+/** The snake_case status shape shared by the admin API and `--reembed-check`. */
+export function serializeReembedSnapshot(
+  status: ReembedStatusSnapshot,
+  storeName: string,
+): Record<string, unknown> {
+  return {
+    supported: status.supported,
+    store_name: storeName,
+    current_embedder: {
+      kind: status.currentEmbedder.kind,
+      model: status.currentEmbedder.model,
+      dimension: status.currentEmbedder.dimension,
+      fingerprint: status.currentEmbedder.fingerprint,
+    },
+    needs_migration: status.needsMigration,
+    can_start: status.canStart,
+    collections: status.collections.map((collection) => ({
+      name: collection.name,
+      record_count: collection.recordCount,
+      staged_lexical_count: collection.stagedLexicalCount,
+      dimension: collection.dimension,
+      embedder_kind: collection.embedderKind,
+      embedder_model: collection.embedderModel,
+      embedder_fingerprint: collection.embedderFingerprint,
+      status: collection.status,
+    })),
+    backups: status.backups.map((backup) => ({
+      name: backup.name,
+      source_collection: backup.sourceCollection,
+      id: backup.id,
+      record_count: backup.recordCount,
+      dimension: backup.dimension,
+      embedder_model: backup.embedderModel,
+      created_at: backup.createdAt,
+    })),
+    staging_leftovers: status.stagingLeftovers,
+    job: serializeReembedProgress(status.job),
+  }
+}
+
+export interface AdminRoutesOptions {
   config: RuntimeConfig
   inheritedConfig?: RuntimeConfig
   runtime: AgentRuntime
@@ -875,7 +941,11 @@ export function createAdminRouter(options: {
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
-}): Hono {
+  /** Online re-embed coordinator; a store-backed default is created when omitted. */
+  memoryReembed?: MemoryReembedJob
+}
+
+export function createAdminRouter(options: AdminRoutesOptions): Hono {
   const {
     config,
     runtime,
@@ -922,6 +992,43 @@ export function createAdminRouter(options: {
     string,
     { models: string[]; fetchedAt: string | null; error: string | null }
   >()
+
+  // The runtime normally supplies the coordinator so teardown can stop it;
+  // direct `createApp` callers get a store-backed default on first use.
+  let defaultReembedJob: MemoryReembedJob | null = null
+  const reembedJob = (): MemoryReembedJob => {
+    if (options.memoryReembed) return options.memoryReembed
+    defaultReembedJob ??= new MemoryReembedJob(async ({ signal }) => {
+      const reembedOnline = runtime.memory.reembedOnline
+      if (typeof reembedOnline !== 'function') {
+        return {
+          ...idleReembedProgress(),
+          state: 'failed',
+          phase: 'failed',
+          finishedAt: new Date().toISOString(),
+          error: tr('api.admin.reembed_unsupported'),
+        }
+      }
+      return reembedOnline.call(runtime.memory, { signal })
+    })
+    return defaultReembedJob
+  }
+
+  const unsupportedReembedSnapshot = (): ReembedStatusSnapshot => ({
+    supported: false,
+    currentEmbedder: runtime.memory.getEmbedderDescriptor?.() ?? {
+      kind: 'unknown',
+      model: null,
+      dimension: null,
+      fingerprint: 'unknown',
+    },
+    needsMigration: false,
+    canStart: false,
+    collections: [],
+    backups: [],
+    stagingLeftovers: [],
+    job: runtime.memory.getReembedProgress?.() ?? idleReembedProgress(),
+  })
 
   const isRestartPending = (): boolean =>
     runtime.state.restart_requested || pendingRestartReasons.size > 0
@@ -2967,6 +3074,110 @@ export function createAdminRouter(options: {
       })
     audit(c, 'memory.backfill', subject.spriteId ?? 'memory_tree', 'ok', `max_leaves=${maxLeaves}`)
     return c.json({ started: true }, 202)
+  })
+
+  app.get('/memory/reembed', async (c) => {
+    const reembed = reembedJob()
+    const probe = c.req.query('probe') === '1' || c.req.query('probe') === 'true'
+    const inspect = runtime.memory.inspectEmbedderStatus
+    if (typeof inspect !== 'function') {
+      return c.json(
+        serializeReembedSnapshot(unsupportedReembedSnapshot(), runtime.memory.storeName),
+      )
+    }
+    const status = await inspect.call(runtime.memory, { probe })
+    // The coordinator is running while `beforeStart` awaits, before the store
+    // has entered its own `probing` phase; report that window as running too.
+    const job =
+      reembed.running && status.job.state !== 'running'
+        ? { ...status.job, state: 'running' as const }
+        : status.job
+    return c.json(serializeReembedSnapshot({ ...status, job }, runtime.memory.storeName))
+  })
+
+  app.post('/memory/reembed/start', async (c) => {
+    const reembed = reembedJob()
+    if (reembed.running) {
+      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+    }
+    const inspect = runtime.memory.inspectEmbedderStatus
+    const reembedOnline = runtime.memory.reembedOnline
+    if (typeof inspect !== 'function' || typeof reembedOnline !== 'function') {
+      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    }
+    const status = await inspect.call(runtime.memory, { probe: true })
+    if (!status.supported) {
+      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    }
+    if (status.job.state === 'running') {
+      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+    }
+    if (!status.canStart) {
+      return c.json({ detail: tr('api.admin.reembed_unavailable') }, 400)
+    }
+    const { started } = reembed.start()
+    if (!started) {
+      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+    }
+    audit(c, 'memory.reembed.start', runtime.memory.storeName)
+    return c.json(
+      {
+        started: true,
+        job: serializeReembedProgress(
+          runtime.memory.getReembedProgress?.() ?? idleReembedProgress(),
+        ),
+      },
+      202,
+    )
+  })
+
+  app.post('/memory/reembed/cancel', (c) => {
+    const reembed = reembedJob()
+    if (!reembed.cancel()) {
+      return c.json({ detail: tr('api.admin.reembed_not_running') }, 409)
+    }
+    audit(c, 'memory.reembed.cancel', runtime.memory.storeName)
+    return c.json({
+      cancelled: true,
+      job: serializeReembedProgress(runtime.memory.getReembedProgress?.() ?? idleReembedProgress()),
+    })
+  })
+
+  app.post('/memory/reembed/backups/cleanup', async (c) => {
+    const reembed = reembedJob()
+    const body = (await c.req.json().catch(() => null)) as {
+      confirm_name?: unknown
+      names?: unknown
+      include_staging_leftovers?: unknown
+    } | null
+    const errDetail = checkConfirmName(body?.confirm_name)
+    if (errDetail) return c.json({ detail: errDetail }, 400)
+    if (reembed.running || runtime.memory.getReembedProgress?.().state === 'running') {
+      return c.json({ detail: tr('api.admin.reembed_cleanup_while_running') }, 409)
+    }
+    const cleanup = runtime.memory.cleanupReembedBackups
+    if (typeof cleanup !== 'function') {
+      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    }
+    const names = Array.isArray(body?.names)
+      ? body.names
+          .filter((name): name is string => typeof name === 'string')
+          .map((name) => name.trim())
+          .filter(Boolean)
+      : undefined
+    const includeStagingLeftovers = body?.include_staging_leftovers === true
+    const result = await cleanup.call(runtime.memory, {
+      ...(names ? { names } : {}),
+      includeStagingLeftovers,
+    })
+    audit(
+      c,
+      'memory.reembed.cleanup_backups',
+      runtime.memory.storeName,
+      'ok',
+      `deleted=${result.deleted.length},failed=${result.failed.length}`,
+    )
+    return c.json({ deleted: result.deleted, failed: result.failed })
   })
 
   app.get('/memory/short-term', (c) => {

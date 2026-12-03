@@ -723,6 +723,12 @@ chroma_index_repair_embed_unavailable = "no embedding is available to vectorize 
 chroma_index_repair_dimension_mismatch = "the current embedding does not match the vector dimension of the collection"
 chroma_index_repair_write_ignored = "the vector index did not take in the records written to it"
 chroma_index_repair_failed = "a request while writing them again failed{{detail}}"
+chroma_reembed_started = "Online vector re-embedding started (embedder={{fingerprint}})"
+chroma_reembed_completed = "Online vector re-embedding completed: {{memories}} memories and {{graph}} graph relations migrated (delta={{delta}}, backups={{backups}})"
+chroma_reembed_failed = "Online vector re-embedding failed: {{error}}"
+chroma_reembed_cancelled = "Online vector re-embedding was cancelled; original collections remain intact"
+chroma_reembed_needed = "Chroma collections do not match the configured embedder ({{fingerprint}}); reads fall back to lexical search and new writes are staged safely until you run vector re-embedding from the Admin Console or with --reembed"
+chroma_reembed_backups_present = "Found {{count}} Chroma re-embed backup collection(s) waiting for confirmation cleanup in the Admin Console"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL is not a valid URL"
