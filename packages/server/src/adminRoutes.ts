@@ -24,12 +24,7 @@ import {
   type TriggerPolicyInput,
   type TriggerRecord,
 } from '@coworker/contracts'
-import {
-  idleReembedProgress,
-  spriteMemoryOwner,
-  type ReembedProgress,
-  type ReembedStatusSnapshot,
-} from '@coworker/memory'
+import { spriteMemoryOwner, type MemoryMigrationProgress } from '@coworker/memory'
 import type {
   ChannelProgressCoordinator,
   ChannelRegistry,
@@ -158,7 +153,12 @@ import {
   parseDesktopUpdatesConfig,
   providerMetadata,
 } from './desktopUpdates.js'
-import { MemoryReembedJob } from './memorySetup.js'
+import {
+  MemoryMigrationCoordinator,
+  type MemoryMigrationInspection,
+  type MemoryMigrationStartReason,
+  type MemoryMigrationTargetRequest,
+} from './memorySetup.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
 import type { StreamHub } from './streamHub.js'
@@ -259,6 +259,10 @@ function requestSourceIp(c: { env?: unknown }): string {
   } catch {
     return 'unknown'
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Trimmed string from a JSON body; empty for any non-string value. */
@@ -844,11 +848,24 @@ function buildLiveUsageWindow(runtime: AgentRuntime, modelPrices: readonly Model
   }
 }
 
-/** The snake_case progress shape shared by the admin API and the re-embed CLI. */
-export function serializeReembedProgress(job: ReembedProgress): Record<string, unknown> {
+/** The snake_case progress shape shared by the admin API and the migration CLI. */
+export function serializeMemoryMigrationProgress(
+  job: MemoryMigrationProgress,
+): Record<string, unknown> {
   return {
     state: job.state,
     run_id: job.runId,
+    mode: job.mode,
+    source_backend: job.sourceBackend,
+    target_backend: job.targetBackend,
+    target_embedder: job.targetEmbedder
+      ? {
+          kind: job.targetEmbedder.kind,
+          model: job.targetEmbedder.model,
+          dimension: job.targetEmbedder.dimension,
+          fingerprint: job.targetEmbedder.fingerprint,
+        }
+      : null,
     phase: job.phase,
     started_at: job.startedAt,
     finished_at: job.finishedAt,
@@ -859,27 +876,35 @@ export function serializeReembedProgress(job: ReembedProgress): Record<string, u
     graph_total: job.graphTotal,
     graph_processed: job.graphProcessed,
     delta_reconciled: job.deltaReconciled,
-    backups_created: job.backupsCreated,
+    backups_created: job.backupsCreated.map((backup) => backup.name),
+    hot_swapped: job.hotSwapped,
     error: job.error,
   }
 }
 
-/** The snake_case status shape shared by the admin API and `--reembed-check`. */
-export function serializeReembedSnapshot(
-  status: ReembedStatusSnapshot,
-  storeName: string,
+/** The snake_case status shape shared by the admin API and `--memory-migrate-check`. */
+export function serializeMemoryMigrationSnapshot(
+  status: MemoryMigrationInspection,
 ): Record<string, unknown> {
   return {
-    supported: status.supported,
-    store_name: storeName,
+    current_backend: status.currentBackend,
+    store_name: status.storeName,
     current_embedder: {
       kind: status.currentEmbedder.kind,
       model: status.currentEmbedder.model,
       dimension: status.currentEmbedder.dimension,
       fingerprint: status.currentEmbedder.fingerprint,
     },
-    needs_migration: status.needsMigration,
-    can_start: status.canStart,
+    available_backends: [
+      { backend: 'file', available: true, reason: null },
+      {
+        backend: 'mem0',
+        available: status.chromaAvailable,
+        reason: status.chromaUnavailableReason,
+      },
+    ],
+    needs_reembed: status.needsReembed,
+    can_reembed: status.canReembed,
     collections: status.collections.map((collection) => ({
       name: collection.name,
       record_count: collection.recordCount,
@@ -891,16 +916,17 @@ export function serializeReembedSnapshot(
       status: collection.status,
     })),
     backups: status.backups.map((backup) => ({
-      name: backup.name,
-      source_collection: backup.sourceCollection,
       id: backup.id,
+      kind: backup.kind,
+      name: backup.name,
+      source: backup.source,
       record_count: backup.recordCount,
       dimension: backup.dimension,
       embedder_model: backup.embedderModel,
       created_at: backup.createdAt,
     })),
     staging_leftovers: status.stagingLeftovers,
-    job: serializeReembedProgress(status.job),
+    job: serializeMemoryMigrationProgress(status.job),
   }
 }
 
@@ -941,8 +967,8 @@ export interface AdminRoutesOptions {
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
   onDesktopUpdatesChange?: (section: Record<string, unknown>) => Promise<void> | void
-  /** Online re-embed coordinator; a store-backed default is created when omitted. */
-  memoryReembed?: MemoryReembedJob
+  /** Online memory migration coordinator; a store-backed default is created when omitted. */
+  memoryMigration?: MemoryMigrationCoordinator
 }
 
 export function createAdminRouter(options: AdminRoutesOptions): Hono {
@@ -995,40 +1021,30 @@ export function createAdminRouter(options: AdminRoutesOptions): Hono {
 
   // The runtime normally supplies the coordinator so teardown can stop it;
   // direct `createApp` callers get a store-backed default on first use.
-  let defaultReembedJob: MemoryReembedJob | null = null
-  const reembedJob = (): MemoryReembedJob => {
-    if (options.memoryReembed) return options.memoryReembed
-    defaultReembedJob ??= new MemoryReembedJob(async ({ signal }) => {
-      const reembedOnline = runtime.memory.reembedOnline
-      if (typeof reembedOnline !== 'function') {
-        return {
-          ...idleReembedProgress(),
-          state: 'failed',
-          phase: 'failed',
-          finishedAt: new Date().toISOString(),
-          error: tr('api.admin.reembed_unsupported'),
-        }
-      }
-      return reembedOnline.call(runtime.memory, { signal })
-    })
-    return defaultReembedJob
+  let defaultMemoryMigration: MemoryMigrationCoordinator | null = null
+  const memoryMigration = (): MemoryMigrationCoordinator => {
+    if (options.memoryMigration) return options.memoryMigration
+    if (!defaultMemoryMigration) {
+      const effective = buildEffectiveConfig(options.inheritedConfig ?? inheritedConfig, adminToken)
+        .effective['memory']
+      defaultMemoryMigration = new MemoryMigrationCoordinator({
+        memory: runtime.memory,
+        config,
+        memoryDbPath: memoryDbDirOf({
+          config,
+          inheritedConfig: options.inheritedConfig ?? inheritedConfig,
+          adminToken,
+          workspaceRoot,
+        }),
+        managedChromaHolder: { current: null },
+        effMemory:
+          effective && typeof effective === 'object' && !Array.isArray(effective)
+            ? (effective as Record<string, unknown>)
+            : {},
+      })
+    }
+    return defaultMemoryMigration
   }
-
-  const unsupportedReembedSnapshot = (): ReembedStatusSnapshot => ({
-    supported: false,
-    currentEmbedder: runtime.memory.getEmbedderDescriptor?.() ?? {
-      kind: 'unknown',
-      model: null,
-      dimension: null,
-      fingerprint: 'unknown',
-    },
-    needsMigration: false,
-    canStart: false,
-    collections: [],
-    backups: [],
-    stagingLeftovers: [],
-    job: runtime.memory.getReembedProgress?.() ?? idleReembedProgress(),
-  })
 
   const isRestartPending = (): boolean =>
     runtime.state.restart_requested || pendingRestartReasons.size > 0
@@ -3076,75 +3092,122 @@ export function createAdminRouter(options: AdminRoutesOptions): Hono {
     return c.json({ started: true }, 202)
   })
 
-  app.get('/memory/reembed', async (c) => {
-    const reembed = reembedJob()
-    const probe = c.req.query('probe') === '1' || c.req.query('probe') === 'true'
-    const inspect = runtime.memory.inspectEmbedderStatus
-    if (typeof inspect !== 'function') {
-      return c.json(
-        serializeReembedSnapshot(unsupportedReembedSnapshot(), runtime.memory.storeName),
-      )
+  const memoryMigrationStartFailure = (
+    reason: MemoryMigrationStartReason,
+    detail?: string,
+  ): { status: 400 | 409; body: { detail: string } } => {
+    if (reason === 'running') {
+      return { status: 409, body: { detail: tr('api.admin.memory_migration_running') } }
     }
-    const status = await inspect.call(runtime.memory, { probe })
-    // The coordinator is running while `beforeStart` awaits, before the store
-    // has entered its own `probing` phase; report that window as running too.
-    const job =
-      reembed.running && status.job.state !== 'running'
-        ? { ...status.job, state: 'running' as const }
-        : status.job
-    return c.json(serializeReembedSnapshot({ ...status, job }, runtime.memory.storeName))
+    if (reason === 'unavailable') {
+      return { status: 400, body: { detail: tr('api.admin.memory_migration_unavailable') } }
+    }
+    if (reason === 'invalid_target') {
+      return {
+        status: 400,
+        body: {
+          detail: tr('api.admin.memory_migration_invalid_target', {
+            detail: detail ?? '',
+          }),
+        },
+      }
+    }
+    return { status: 400, body: { detail: tr('api.admin.memory_migration_unsupported') } }
+  }
+
+  app.get('/memory/migration', async (c) => {
+    const probe = c.req.query('probe') === '1' || c.req.query('probe') === 'true'
+    const status = await memoryMigration().inspect({ probe })
+    return c.json(serializeMemoryMigrationSnapshot(status))
   })
 
-  app.post('/memory/reembed/start', async (c) => {
-    const reembed = reembedJob()
-    if (reembed.running) {
-      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+  app.post('/memory/migration/start', async (c) => {
+    const migration = memoryMigration()
+    if (migration.running) {
+      return c.json({ detail: tr('api.admin.memory_migration_running') }, 409)
     }
-    const inspect = runtime.memory.inspectEmbedderStatus
-    const reembedOnline = runtime.memory.reembedOnline
-    if (typeof inspect !== 'function' || typeof reembedOnline !== 'function') {
-      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    const rawBody = (await c.req.json().catch(() => null)) as unknown
+    if (rawBody !== null && rawBody !== undefined && !isRecord(rawBody)) {
+      const failure = memoryMigrationStartFailure('invalid_target', 'body')
+      return c.json(failure.body, failure.status)
     }
-    const status = await inspect.call(runtime.memory, { probe: true })
-    if (!status.supported) {
-      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    const body = isRecord(rawBody) ? rawBody : {}
+    const rawTarget = body['target_backend']
+    if (rawTarget !== undefined && rawTarget !== 'file' && rawTarget !== 'mem0') {
+      const failure = memoryMigrationStartFailure(
+        'invalid_target',
+        `target_backend=${String(rawTarget)}`,
+      )
+      return c.json(failure.body, failure.status)
     }
-    if (status.job.state === 'running') {
-      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+    let embedder: MemoryMigrationTargetRequest['embedder']
+    const rawEmbedder = body['embedder']
+    if (rawEmbedder !== undefined && rawEmbedder !== null) {
+      if (!isRecord(rawEmbedder)) {
+        const failure = memoryMigrationStartFailure('invalid_target', 'embedder')
+        return c.json(failure.body, failure.status)
+      }
+      const kind = rawEmbedder['kind']
+      if (kind !== undefined && kind !== 'local' && kind !== 'openai_compat' && kind !== 'noop') {
+        const failure = memoryMigrationStartFailure(
+          'invalid_target',
+          `embedder.kind=${String(kind)}`,
+        )
+        return c.json(failure.body, failure.status)
+      }
+      for (const field of ['model', 'base_url', 'api_key'] as const) {
+        const value = rawEmbedder[field]
+        if (value !== undefined && typeof value !== 'string') {
+          const failure = memoryMigrationStartFailure('invalid_target', `embedder.${field}`)
+          return c.json(failure.body, failure.status)
+        }
+      }
+      embedder = {
+        ...(kind !== undefined
+          ? { kind: kind as NonNullable<MemoryMigrationTargetRequest['embedder']>['kind'] }
+          : {}),
+        ...(typeof rawEmbedder['model'] === 'string' ? { model: rawEmbedder['model'] } : {}),
+        ...(typeof rawEmbedder['base_url'] === 'string'
+          ? { baseUrl: rawEmbedder['base_url'] }
+          : {}),
+        ...(typeof rawEmbedder['api_key'] === 'string' ? { apiKey: rawEmbedder['api_key'] } : {}),
+      }
     }
-    if (!status.canStart) {
-      return c.json({ detail: tr('api.admin.reembed_unavailable') }, 400)
+    const request: MemoryMigrationTargetRequest = {
+      ...(typeof rawTarget === 'string'
+        ? { targetBackend: rawTarget as MemoryMigrationTargetRequest['targetBackend'] }
+        : {}),
+      ...(embedder ? { embedder } : {}),
     }
-    const { started } = reembed.start()
-    if (!started) {
-      return c.json({ detail: tr('api.admin.reembed_running') }, 409)
+    const result = migration.start(request)
+    if (!result.started) {
+      const failure = memoryMigrationStartFailure(result.reason ?? 'unsupported', result.detail)
+      return c.json(failure.body, failure.status)
     }
-    audit(c, 'memory.reembed.start', runtime.memory.storeName)
+    audit(c, 'memory.migration.start', result.job.targetBackend ?? runtime.memory.storeName)
     return c.json(
       {
         started: true,
-        job: serializeReembedProgress(
-          runtime.memory.getReembedProgress?.() ?? idleReembedProgress(),
-        ),
+        job: serializeMemoryMigrationProgress(result.job),
       },
       202,
     )
   })
 
-  app.post('/memory/reembed/cancel', (c) => {
-    const reembed = reembedJob()
-    if (!reembed.cancel()) {
-      return c.json({ detail: tr('api.admin.reembed_not_running') }, 409)
+  app.post('/memory/migration/cancel', (c) => {
+    const migration = memoryMigration()
+    if (!migration.cancel()) {
+      return c.json({ detail: tr('api.admin.memory_migration_not_running') }, 409)
     }
-    audit(c, 'memory.reembed.cancel', runtime.memory.storeName)
+    audit(c, 'memory.migration.cancel', runtime.memory.storeName)
     return c.json({
       cancelled: true,
-      job: serializeReembedProgress(runtime.memory.getReembedProgress?.() ?? idleReembedProgress()),
+      job: serializeMemoryMigrationProgress(migration.job),
     })
   })
 
-  app.post('/memory/reembed/backups/cleanup', async (c) => {
-    const reembed = reembedJob()
+  app.post('/memory/migration/backups/cleanup', async (c) => {
+    const migration = memoryMigration()
     const body = (await c.req.json().catch(() => null)) as {
       confirm_name?: unknown
       names?: unknown
@@ -3152,12 +3215,8 @@ export function createAdminRouter(options: AdminRoutesOptions): Hono {
     } | null
     const errDetail = checkConfirmName(body?.confirm_name)
     if (errDetail) return c.json({ detail: errDetail }, 400)
-    if (reembed.running || runtime.memory.getReembedProgress?.().state === 'running') {
-      return c.json({ detail: tr('api.admin.reembed_cleanup_while_running') }, 409)
-    }
-    const cleanup = runtime.memory.cleanupReembedBackups
-    if (typeof cleanup !== 'function') {
-      return c.json({ detail: tr('api.admin.reembed_unsupported') }, 400)
+    if (migration.running || migration.job.state === 'running') {
+      return c.json({ detail: tr('api.admin.memory_migration_cleanup_while_running') }, 409)
     }
     const names = Array.isArray(body?.names)
       ? body.names
@@ -3166,13 +3225,16 @@ export function createAdminRouter(options: AdminRoutesOptions): Hono {
           .filter(Boolean)
       : undefined
     const includeStagingLeftovers = body?.include_staging_leftovers === true
-    const result = await cleanup.call(runtime.memory, {
+    const result = await migration.cleanupBackups({
       ...(names ? { names } : {}),
       includeStagingLeftovers,
     })
+    if (result.refused) {
+      return c.json({ detail: tr('api.admin.memory_migration_cleanup_while_running') }, 409)
+    }
     audit(
       c,
-      'memory.reembed.cleanup_backups',
+      'memory.migration.cleanup_backups',
       runtime.memory.storeName,
       'ok',
       `deleted=${result.deleted.length},failed=${result.failed.length}`,

@@ -626,8 +626,8 @@ export type PatchAlarmRequest = {
   tags?: string[];
 };
 
-// ── Long-term memory vector-index migration ────────────────────────────────
-// These payloads come from `/api/admin/memory/reembed*` and keep the server's
+// ── Unified long-term memory migration ──────────────────────────────────────
+// These payloads come from `/api/admin/memory/migration*` and keep the server's
 // snake_case field names so the admin console renders the contract as-is.
 
 /** The embedder the runtime is configured to use for new vectors. */
@@ -659,35 +659,58 @@ export type CollectionEmbedderStatusInfo = {
   status: EmbedderCompatibilityState;
 };
 
-/** A pre-swap collection kept aside until the operator confirms cleanup. */
-export type BackupCollectionInfo = {
-  name: string;
-  source_collection: 'memories' | 'graph_edges';
+/** One backend the coordinator can switch to, plus why it cannot be used. */
+export type MemoryBackendOptionInfo = {
+  backend: 'file' | 'mem0';
+  available: boolean;
+  reason: string | null;
+};
+
+/** Where one migration backup lives. */
+export type MemoryBackupKind = 'chroma_collection' | 'file_directory' | 'chroma_directory';
+
+/** A pre-swap collection or directory kept until the operator confirms cleanup. */
+export type MemoryMigrationBackupInfo = {
   id: string;
-  record_count: number;
+  kind: MemoryBackupKind;
+  name: string;
+  source: 'memories' | 'graph_edges' | 'long_term' | 'entities' | 'chroma';
+  record_count: number | null;
   dimension: number | null;
   embedder_model: string | null;
   created_at: string | null;
 };
 
-export type ReembedPhase =
+/** A same-backend re-embed or a cross-backend hot swap. */
+export type MemoryMigrationMode = 'reembed' | 'backend_switch';
+
+export type MemoryMigrationPhase =
   | 'idle'
   | 'probing'
-  | 'reembedding_memories'
-  | 'reembedding_graph'
+  | 'migrating_memories'
+  | 'migrating_graph'
   | 'reconciling_delta'
   | 'swapping'
   | 'completed'
   | 'failed'
   | 'cancelled';
 
-export type ReembedJobState = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type MemoryMigrationJobState =
+  | 'idle'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
 
 /** Live progress for the online migration coordinator. */
-export type ReembedProgressInfo = {
-  state: ReembedJobState;
+export type MemoryMigrationProgressInfo = {
+  state: MemoryMigrationJobState;
   run_id: string | null;
-  phase: ReembedPhase;
+  mode: MemoryMigrationMode | null;
+  source_backend: string | null;
+  target_backend: string | null;
+  target_embedder: EmbedderDescriptorInfo | null;
+  phase: MemoryMigrationPhase;
   started_at: string | null;
   finished_at: string | null;
   total_records: number;
@@ -698,24 +721,26 @@ export type ReembedProgressInfo = {
   graph_processed: number;
   delta_reconciled: number;
   backups_created: string[];
+  hot_swapped: boolean;
   error: string | null;
 };
 
-/** Complete snapshot returned by `GET /api/admin/memory/reembed`. */
-export type MemoryReembedStatus = {
-  supported: boolean;
+/** Complete snapshot returned by `GET /api/admin/memory/migration`. */
+export type MemoryMigrationStatus = {
+  current_backend: 'mem0' | 'file';
   store_name: string;
   current_embedder: EmbedderDescriptorInfo;
-  needs_migration: boolean;
-  can_start: boolean;
+  available_backends: MemoryBackendOptionInfo[];
+  needs_reembed: boolean;
+  can_reembed: boolean;
   collections: CollectionEmbedderStatusInfo[];
-  backups: BackupCollectionInfo[];
+  backups: MemoryMigrationBackupInfo[];
   staging_leftovers: string[];
-  job: ReembedProgressInfo;
+  job: MemoryMigrationProgressInfo;
 };
 
 /** Result of the explicitly confirmed backup cleanup. */
-export type MemoryReembedCleanupResult = {
+export type MemoryMigrationCleanupResult = {
   deleted: string[];
   failed: Array<{ name: string; error: string }>;
 };

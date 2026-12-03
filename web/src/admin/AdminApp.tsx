@@ -40,7 +40,7 @@ import type { BubbleLifecycleEvent, UsageStats } from '../api/types';
 import { SpritesPage } from './SpriteAdmin';
 import { spriteIsPromotable, sortSprites, type SpriteListItem } from './sprites';
 import { TriggerPanel } from './TriggerPanel';
-import { MemoryReembedPanel } from './MemoryReembedPanel';
+import { MemoryMigrationPanel } from './MemoryMigrationPanel';
 import { SpriteIdentitySubject } from './SpriteIdentity';
 import { PromptTemplateEditor, type PromptTemplateData } from './PromptTemplateEditor';
 import { SubjectBar, useAdminSubject, withSpriteQuery } from './SubjectBar';
@@ -2061,7 +2061,7 @@ function MemoryCenter({ coworkerName, confirmationName }: { coworkerName: string
       : tab === 'long'
         ? <div className="page-stack memory-long-page">
           <Memories key={subject.subjectId || 'main'} spriteId={subject.subjectId} subjectName={activeName} />
-          <MemoryReembedPanel confirmationName={confirmationName} spriteId={subject.subjectId} />
+          <MemoryMigrationPanel confirmationName={confirmationName} spriteId={subject.subjectId} />
         </div>
         : <Bubbles key={subject.subjectId || 'main'} coworkerName={activeName} spriteId={subject.subjectId} archived={subject.archived} />}
   </div>;

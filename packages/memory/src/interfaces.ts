@@ -1,5 +1,10 @@
 import type { MemoryQuery, MemoryRecord } from '@coworker/contracts'
-import type { GraphQueryOptions, GraphQueryResult, MemoryRelationInput } from './graph.js'
+import type {
+  GraphEdge,
+  GraphQueryOptions,
+  GraphQueryResult,
+  MemoryRelationInput,
+} from './graph.js'
 
 /**
  * Where this package reports its diagnostic lines. It is the shape of a scoped
@@ -65,33 +70,49 @@ export interface CollectionEmbedderStatus {
   status: EmbedderCompatibilityState
 }
 
-/** A backup collection kept after a blue-green re-embed, until the user removes it. */
-export interface BackupCollectionInfo {
-  name: string
-  sourceCollection: 'memories' | 'graph_edges'
+/** Where one migration backup lives. */
+export type MemoryBackupKind = 'chroma_collection' | 'file_directory' | 'chroma_directory'
+
+/**
+ * One artifact a migration left behind. Backups are never removed implicitly:
+ * the caller lists them, asks the user, and passes the confirmed names to a
+ * cleanup call.
+ */
+export interface MemoryMigrationBackup {
+  /** Stable identifier used for selective cleanup, e.g. `chroma_collection:memories__backup_...` */
   id: string
-  recordCount: number
+  kind: MemoryBackupKind
+  name: string
+  source: 'memories' | 'graph_edges' | 'long_term' | 'entities' | 'chroma'
+  recordCount: number | null
   dimension: number | null
   embedderModel: string | null
   createdAt: string | null
 }
 
-export type ReembedPhase =
+/** A same-backend re-embed or a cross-backend switch. */
+export type MemoryMigrationMode = 'reembed' | 'backend_switch'
+
+export type MemoryMigrationPhase =
   | 'idle'
   | 'probing'
-  | 'reembedding_memories'
-  | 'reembedding_graph'
+  | 'migrating_memories'
+  | 'migrating_graph'
   | 'reconciling_delta'
   | 'swapping'
   | 'completed'
   | 'failed'
   | 'cancelled'
 
-/** The state one online re-embed run reports to the caller. */
-export interface ReembedProgress {
+/** The state one online migration run reports to the caller. */
+export interface MemoryMigrationProgress {
   state: 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
   runId: string | null
-  phase: ReembedPhase
+  mode: MemoryMigrationMode | null
+  sourceBackend: string | null
+  targetBackend: string | null
+  targetEmbedder: EmbedderDescriptor | null
+  phase: MemoryMigrationPhase
   startedAt: string | null
   finishedAt: string | null
   totalRecords: number
@@ -101,38 +122,20 @@ export interface ReembedProgress {
   graphTotal: number
   graphProcessed: number
   deltaReconciled: number
-  backupsCreated: string[]
+  backupsCreated: MemoryMigrationBackup[]
+  hotSwapped: boolean
   error: string | null
 }
 
-export interface ReembedStatusSnapshot {
-  supported: boolean
-  currentEmbedder: EmbedderDescriptor
-  needsMigration: boolean
-  canStart: boolean
-  collections: CollectionEmbedderStatus[]
-  backups: BackupCollectionInfo[]
-  stagingLeftovers: string[]
-  job: ReembedProgress
-}
-
-export interface ReembedRunOptions {
-  embedder: EmbedderDescriptor
-  embed: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
-  signal?: AbortSignal
-  onProgress?: (progress: ReembedProgress) => void
-}
-
-export interface ReembedBackupCleanupResult {
-  deleted: string[]
-  failed: Array<{ name: string; error: string }>
-}
-
-/** The progress of a store that has never run an online re-embed. */
-export function idleReembedProgress(): ReembedProgress {
+/** The progress of an engine that has never run an online migration. */
+export function idleMemoryMigrationProgress(): MemoryMigrationProgress {
   return {
     state: 'idle',
     runId: null,
+    mode: null,
+    sourceBackend: null,
+    targetBackend: null,
+    targetEmbedder: null,
     phase: 'idle',
     startedAt: null,
     finishedAt: null,
@@ -144,8 +147,53 @@ export function idleReembedProgress(): ReembedProgress {
     graphProcessed: 0,
     deltaReconciled: 0,
     backupsCreated: [],
+    hotSwapped: false,
     error: null,
   }
+}
+
+export interface MemoryMigrationStatusSnapshot {
+  storeName: string
+  currentEmbedder: EmbedderDescriptor
+  needsReembed: boolean
+  canReembed: boolean
+  collections: CollectionEmbedderStatus[]
+  backups: MemoryMigrationBackup[]
+  stagingLeftovers: string[]
+  job: MemoryMigrationProgress
+}
+
+export interface MemoryBackupCleanupResult {
+  deleted: string[]
+  failed: Array<{ name: string; error: string }>
+}
+
+/**
+ * A store-owned staging area for one migration run. Records are written there
+ * instead of the live location; `commit` performs the atomic blue-green swap.
+ */
+export interface MemoryMigrationStagingSession {
+  readonly runId: string
+  writeMemories(
+    batch: Array<{ record: MemoryRecord; vector?: number[] | null }>,
+    signal?: AbortSignal,
+  ): Promise<void>
+  deleteMemories(ids: string[], signal?: AbortSignal): Promise<void>
+  writeGraphEdges(
+    batch: Array<{ edge: GraphEdge; vector?: number[] | null }>,
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Atomically swaps staged data into the live store location.
+   * Existing non-empty data at the target is renamed to a backup and returned in `backupsCreated`.
+   */
+  commit(options?: {
+    migratedMemoryIds?: string[]
+    migratedGraphIds?: string[]
+    signal?: AbortSignal
+  }): Promise<{ backupsCreated: MemoryMigrationBackup[] }>
+  /** Cleans up staging artifacts without touching live data. */
+  abort(): Promise<void>
 }
 
 /** Stores accept a raw query; defaults for `top_k` and `threshold` are applied by each store. */
@@ -273,28 +321,57 @@ export interface MemoryStore {
   /** Tells the store which embedder writes are built with, for metadata stamping. */
   setEmbedderDescriptor?(embedder: EmbedderDescriptor): void
   /**
-   * Reports how each vector collection relates to `embedder`, and how many
-   * records are staged in the lexical fallback. Absent for stores without
+   * Routes concurrent writes into the lexical sibling while an online
+   * same-store migration stages its replacement. Cross-backend migrations do
+   * not need this: the old store keeps answering normally until the swap.
+   */
+  setMigrationStagingActive?(active: boolean): void
+  /** Streams every record, including archived and superseded ones. */
+  exportMemories?(options?: { signal?: AbortSignal }): AsyncIterable<MemoryRecord[]>
+  /** Streams every temporal entity relation the store holds. */
+  exportGraphEdges?(options?: { signal?: AbortSignal }): AsyncIterable<GraphEdge[]>
+  /** Counts live and lexical-staged records without materializing them. */
+  countAllRecords?(signal?: AbortSignal): Promise<{
+    memories: number
+    graphEdges: number
+    stagedMemories: number
+    stagedGraphEdges: number
+  }>
+  /** Writes exported relations into this store's graph representation. */
+  importGraphEdges?(
+    edges: GraphEdge[],
+    options?: {
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    },
+  ): Promise<number>
+  /** Opens a staging area that `commit` swaps into the live location. */
+  beginMigrationStaging?(options: {
+    runId: string
+    embedder?: EmbedderDescriptor
+    signal?: AbortSignal
+  }): Promise<MemoryMigrationStagingSession>
+  /**
+   * Reports how each collection relates to `embedder`, and how many records
+   * are staged in the lexical fallback. Absent for stores without
    * embedder-aware collections.
    */
-  inspectEmbedderStatus?(options: {
+  inspectMigrationStatus?(options: {
     embedder: EmbedderDescriptor
     probeDimension?: () => Promise<number | null>
     signal?: AbortSignal
-  }): Promise<ReembedStatusSnapshot>
-  /** Re-embeds every record into new collections and swaps them in online. */
-  reembedOnline?(options: ReembedRunOptions): Promise<ReembedProgress>
-  /** The progress of the latest or running online re-embed. */
-  getReembedProgress?(): ReembedProgress
-  /**
-   * Deletes backup collections the user confirmed removing, and optionally
-   * staging collections left behind by a failed run.
-   */
-  cleanupReembedBackups?(options?: {
+  }): Promise<Omit<MemoryMigrationStatusSnapshot, 'job'>>
+  /** Lists migration backups and leftover staging artifacts. */
+  listBackups?(signal?: AbortSignal): Promise<{
+    backups: MemoryMigrationBackup[]
+    stagingLeftovers: string[]
+  }>
+  /** Deletes user-confirmed backups, and optionally failed-run staging leftovers. */
+  cleanupBackups?(options?: {
     names?: string[]
     includeStagingLeftovers?: boolean
     signal?: AbortSignal
-  }): Promise<ReembedBackupCleanupResult>
+  }): Promise<MemoryBackupCleanupResult>
   close(): Promise<void>
 }
 
@@ -411,22 +488,23 @@ export interface MemoryAccess {
   restore(id: string): Promise<MemoryRecord | null>
   /** Identity of the embedder that writes and searches this scope. */
   getEmbedderDescriptor?(): EmbedderDescriptor
-  /** Reports embedder/collection compatibility, when the backing store knows. */
-  inspectEmbedderStatus?(options?: {
+  /** Reports backend/collection compatibility, when the backing store knows. */
+  inspectMigrationStatus?(options?: {
     probe?: boolean
+    extraBackups?: MemoryMigrationBackup[]
     signal?: AbortSignal
-  }): Promise<ReembedStatusSnapshot>
-  /** Re-embeds all records online; absent for stores without vector collections. */
-  reembedOnline?(options?: {
+  }): Promise<MemoryMigrationStatusSnapshot>
+  /** Migrates all records online; absent for stores without migration support. */
+  migrateOnline?(options?: {
     signal?: AbortSignal
-    onProgress?: (progress: ReembedProgress) => void
-  }): Promise<ReembedProgress>
-  /** The progress of the latest or running online re-embed. */
-  getReembedProgress?(): ReembedProgress
-  /** Deletes user-confirmed backup collections of earlier re-embeds. */
-  cleanupReembedBackups?(options?: {
+    onProgress?: (progress: MemoryMigrationProgress) => void
+  }): Promise<MemoryMigrationProgress>
+  /** The progress of the latest or running online migration. */
+  getMigrationProgress?(): MemoryMigrationProgress
+  /** Deletes user-confirmed backups of earlier migrations. */
+  cleanupBackups?(options?: {
     names?: string[]
     includeStagingLeftovers?: boolean
     signal?: AbortSignal
-  }): Promise<ReembedBackupCleanupResult>
+  }): Promise<MemoryBackupCleanupResult>
 }

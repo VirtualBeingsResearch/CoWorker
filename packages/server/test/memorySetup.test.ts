@@ -5,14 +5,18 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configureLogging, loadConfig, resetLogging } from '@coworker/core'
 import { tr, withLocale } from '@coworker/i18n'
-import { idleReembedProgress, type MemoryIndexRepairReport } from '@coworker/memory'
+import {
+  idleMemoryMigrationProgress,
+  type MemoryIndexRepairReport,
+  type MemoryMigrationProgress,
+} from '@coworker/memory'
 import {
   createEmbedder,
   createMemoryStore,
   createRuntimeFromConfig,
   legacyChromaDbPath,
   MemoryIndexRepairJob,
-  MemoryReembedJob,
+  MemoryMigrationCoordinator,
   pinLegacyMemoryBackend,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
@@ -373,7 +377,12 @@ describe('memory index repair job', () => {
   })
 })
 
-describe('memory re-embed job', () => {
+describe('memory migration coordinator', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
+  })
+
   function captureLog() {
     const lines: Array<{ level: 'info' | 'warn'; message: string }> = []
     return {
@@ -385,11 +394,11 @@ describe('memory re-embed job', () => {
     }
   }
 
-  function completedProgress() {
+  function completedProgress(): MemoryMigrationProgress {
     return {
-      ...idleReembedProgress(),
-      state: 'completed' as const,
-      phase: 'completed' as const,
+      ...idleMemoryMigrationProgress(),
+      state: 'completed',
+      phase: 'completed',
       finishedAt: new Date().toISOString(),
       totalRecords: 3,
       processedRecords: 3,
@@ -398,61 +407,89 @@ describe('memory re-embed job', () => {
       graphTotal: 1,
       graphProcessed: 1,
       deltaReconciled: 3,
-      backupsCreated: ['memories__backup_run', 'graph_edges__backup_run'],
     }
   }
 
-  function cancelledProgress() {
+  function cancelledProgress(): MemoryMigrationProgress {
     return {
-      ...idleReembedProgress(),
-      state: 'cancelled' as const,
-      phase: 'cancelled' as const,
+      ...idleMemoryMigrationProgress(),
+      state: 'cancelled',
+      phase: 'cancelled',
       finishedAt: new Date().toISOString(),
-      error: 'Re-embed cancelled',
+      error: 'Memory migration cancelled',
     }
+  }
+
+  function coordinator(memory: object, extra: Record<string, unknown> = {}) {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-migration-'))
+    dirs.push(dataDir)
+    return new MemoryMigrationCoordinator({
+      // The coordinator only needs the engine surface, not a live store.
+      memory: memory as never,
+      config: loadConfig({ COWORKER_DATA_DIR: dataDir }),
+      memoryDbPath: dataDir,
+      managedChromaHolder: { current: null },
+      ...extra,
+    })
   }
 
   it('runs beforeStart first, prevents a double start, and reports completion', async () => {
     const order: string[] = []
     const { lines, log } = captureLog()
     let release!: () => void
-    const job = new MemoryReembedJob(
-      async () => {
+    let progress = idleMemoryMigrationProgress()
+    const memory = {
+      storeName: 'chroma',
+      embedderName: 'local',
+      getEmbedderDescriptor: () => ({
+        kind: 'local',
+        model: 'model-b',
+        dimension: 4,
+        fingerprint: 'local:model-b',
+      }),
+      getMigrationProgress: () => progress,
+      migrateOnline: async () => {
         order.push('run')
         await new Promise<void>((resolve) => {
           release = resolve
         })
-        return completedProgress()
+        progress = completedProgress()
+        return progress
       },
-      {
-        beforeStart: async () => {
-          order.push('beforeStart')
-        },
-        logger: log,
-        embedderFingerprint: () => 'local:model-b',
+    }
+    const job = coordinator(memory, {
+      beforeStart: async () => {
+        order.push('beforeStart')
       },
-    )
+      logger: log,
+    })
 
-    expect(job.start()).toEqual({ started: true })
+    expect(job.start()).toMatchObject({ started: true })
     expect(job.running).toBe(true)
     // A migration already going is not started a second time.
-    expect(job.start()).toEqual({ started: false })
+    expect(job.start()).toMatchObject({ started: false, reason: 'running' })
     await settle(() => order.includes('run'))
     expect(order).toEqual(['beforeStart', 'run'])
     expect(lines[0]).toEqual({
       level: 'info',
-      message: tr('system.chroma_reembed_started', { fingerprint: 'local:model-b' }),
+      message: tr('system.memory_migration_started', {
+        source: 'mem0',
+        target: 'mem0',
+        fingerprint: 'local:model-b',
+      }),
     })
 
     release()
-    await settle(() => !job.running)
+    await job.wait()
     expect(lines.at(-1)).toEqual({
       level: 'info',
-      message: tr('system.chroma_reembed_completed', {
+      message: tr('system.memory_migration_completed', {
+        source: 'mem0',
+        target: 'mem0',
         memories: 2,
         graph: 1,
         delta: 3,
-        backups: 2,
+        backups: 0,
       }),
     })
     await job.stop()
@@ -462,8 +499,17 @@ describe('memory re-embed job', () => {
     const { lines, log } = captureLog()
     const signals: AbortSignal[] = []
     let began!: () => void
-    const job = new MemoryReembedJob(
-      async ({ signal }) => {
+    const memory = {
+      storeName: 'chroma',
+      embedderName: 'local',
+      getEmbedderDescriptor: () => ({
+        kind: 'local',
+        model: 'model-b',
+        dimension: 4,
+        fingerprint: 'local:model-b',
+      }),
+      getMigrationProgress: cancelProgress,
+      migrateOnline: async ({ signal }: { signal: AbortSignal }) => {
         signals.push(signal)
         began()
         await new Promise<void>((resolve) => {
@@ -475,36 +521,53 @@ describe('memory re-embed job', () => {
         })
         return cancelledProgress()
       },
-      { logger: log },
-    )
+    }
+    function cancelProgress(): MemoryMigrationProgress {
+      return cancelledProgress()
+    }
+    const job = coordinator(memory, { logger: log })
 
-    expect(job.start()).toEqual({ started: true })
+    expect(job.start()).toMatchObject({ started: true })
     await new Promise<void>((resolve) => {
       began = resolve
     })
     expect(job.cancel()).toBe(true)
-    await settle(() => !job.running)
+    await job.wait()
     expect(signals[0]?.aborted).toBe(true)
     expect(lines.at(-1)).toEqual({
       level: 'info',
-      message: tr('system.chroma_reembed_cancelled'),
+      message: tr('system.memory_migration_cancelled'),
     })
     // Nothing is running any more, so there is nothing to cancel.
     expect(job.cancel()).toBe(false)
 
     let stopBegan!: () => void
-    const stopJob = new MemoryReembedJob(async ({ signal }) => {
-      stopBegan()
-      await new Promise<void>((resolve) => {
-        if (signal.aborted) {
-          resolve()
-          return
-        }
-        signal.addEventListener('abort', () => resolve(), { once: true })
-      })
-      return cancelledProgress()
-    })
-    expect(stopJob.start()).toEqual({ started: true })
+    const stopJob = coordinator(
+      {
+        storeName: 'chroma',
+        embedderName: 'local',
+        getEmbedderDescriptor: () => ({
+          kind: 'local',
+          model: 'model-b',
+          dimension: 4,
+          fingerprint: 'local:model-b',
+        }),
+        getMigrationProgress: cancelProgress,
+        migrateOnline: async ({ signal }: { signal: AbortSignal }) => {
+          stopBegan()
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) {
+              resolve()
+              return
+            }
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+          return cancelledProgress()
+        },
+      },
+      { logger: log },
+    )
+    expect(stopJob.start()).toMatchObject({ started: true })
     await new Promise<void>((resolve) => {
       stopBegan = resolve
     })
@@ -514,22 +577,192 @@ describe('memory re-embed job', () => {
 
   it('logs a rejected run instead of letting it become an unhandled rejection', async () => {
     const { lines, log } = captureLog()
-    const job = new MemoryReembedJob(
-      async () => {
-        throw new Error('embedder endpoint is down')
+    const job = coordinator(
+      {
+        storeName: 'chroma',
+        embedderName: 'local',
+        getEmbedderDescriptor: () => ({
+          kind: 'local',
+          model: 'model-b',
+          dimension: 4,
+          fingerprint: 'local:model-b',
+        }),
+        getMigrationProgress: () => idleMemoryMigrationProgress(),
+        migrateOnline: async () => {
+          throw new Error('embedder endpoint is down')
+        },
       },
       { logger: log },
     )
 
-    expect(job.start()).toEqual({ started: true })
-    await settle(() => !job.running)
+    expect(job.start()).toMatchObject({ started: true })
+    await job.wait()
     expect(lines).toEqual([
-      { level: 'info', message: tr('system.chroma_reembed_started', { fingerprint: '' }) },
+      {
+        level: 'info',
+        message: tr('system.memory_migration_started', {
+          source: 'mem0',
+          target: 'mem0',
+          fingerprint: 'local:model-b',
+        }),
+      },
       {
         level: 'warn',
-        message: tr('system.chroma_reembed_failed', { error: 'embedder endpoint is down' }),
+        message: tr('system.memory_migration_failed', { error: 'embedder endpoint is down' }),
       },
     ])
+  })
+
+  it('refuses unsupported and invalid targets without starting a run', () => {
+    const unsupportedSame = coordinator({
+      storeName: 'file',
+      embedderName: 'noop',
+      migrateOnline: async () => idleMemoryMigrationProgress(),
+    })
+    expect(unsupportedSame.start({ targetBackend: 'file' })).toMatchObject({
+      started: false,
+      reason: 'unsupported',
+    })
+
+    const unsupportedCapability = coordinator({ storeName: 'memory', embedderName: 'noop' })
+    expect(unsupportedCapability.start({ targetBackend: 'mem0' })).toMatchObject({
+      started: false,
+      reason: 'unsupported',
+    })
+
+    const invalid = coordinator({
+      storeName: 'chroma',
+      embedderName: 'local',
+      migrateOnline: async () => idleMemoryMigrationProgress(),
+    })
+    expect(invalid.start({ targetBackend: 'disk' as never })).toMatchObject({
+      started: false,
+      reason: 'invalid_target',
+    })
+    expect(invalid.start({ embedder: { kind: 'remote' as never } })).toMatchObject({
+      started: false,
+      reason: 'invalid_target',
+    })
+    expect(invalid.running).toBe(false)
+  })
+
+  it('inspects the store and always lists directory backups beside it', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-migration-inspect-'))
+    dirs.push(dataDir)
+    mkdirSync(path.join(dataDir, 'long_term__backup_old'))
+    mkdirSync(path.join(dataDir, 'chroma__backup_old'))
+    let probed = false
+    const config = loadConfig({ COWORKER_DATA_DIR: dataDir })
+    config.memory.chromaUrl = 'http://chroma.test'
+    const job = new MemoryMigrationCoordinator({
+      memory: {
+        storeName: 'file',
+        embedderName: 'noop',
+        getEmbedderDescriptor: () => ({
+          kind: 'noop',
+          model: null,
+          dimension: null,
+          fingerprint: 'noop',
+        }),
+        inspectMigrationStatus: async ({ probe }: { probe?: boolean } = {}) => {
+          probed = probe === true
+          return {
+            storeName: 'file',
+            currentEmbedder: {
+              kind: 'noop',
+              model: null,
+              dimension: null,
+              fingerprint: 'noop',
+            },
+            needsReembed: false,
+            canReembed: false,
+            collections: [],
+            backups: [],
+            stagingLeftovers: ['long_term__migrate_old'],
+            job: idleMemoryMigrationProgress(),
+          }
+        },
+        getMigrationProgress: () => idleMemoryMigrationProgress(),
+      },
+      config,
+      memoryDbPath: dataDir,
+      managedChromaHolder: { current: null },
+    })
+
+    const status = await job.inspect({ probe: true })
+    expect(probed).toBe(true)
+    expect(status.currentBackend).toBe('file')
+    expect(status.chromaAvailable).toBe(true)
+    expect(status.stagingLeftovers).toEqual(['long_term__migrate_old'])
+    expect(status.backups.map((backup) => backup.name).sort()).toEqual([
+      'chroma__backup_old',
+      'long_term__backup_old',
+    ])
+  })
+
+  it('cleans directory backups and refuses cleanup while a run is in flight', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-memory-migration-cleanup-'))
+    dirs.push(dataDir)
+    mkdirSync(path.join(dataDir, 'long_term__backup_a'))
+    mkdirSync(path.join(dataDir, 'entities__backup_a'))
+    mkdirSync(path.join(dataDir, 'chroma__backup_b'))
+    let release!: () => void
+    let began!: () => void
+    let progress = idleMemoryMigrationProgress()
+    const memory = {
+      storeName: 'chroma',
+      embedderName: 'local',
+      getEmbedderDescriptor: () => ({
+        kind: 'local',
+        model: 'model-b',
+        dimension: 4,
+        fingerprint: 'local:model-b',
+      }),
+      getMigrationProgress: () => progress,
+      migrateOnline: async () => {
+        began()
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+        progress = completedProgress()
+        return progress
+      },
+      cleanupBackups: async ({ names }: { names?: string[] } = {}) =>
+        names && !names.includes('chroma_collection:memories__backup_c')
+          ? { deleted: [], failed: [] }
+          : { deleted: ['chroma_collection:memories__backup_c'], failed: [] },
+    }
+    const job = new MemoryMigrationCoordinator({
+      memory,
+      config: loadConfig({ COWORKER_DATA_DIR: dataDir }),
+      memoryDbPath: dataDir,
+      managedChromaHolder: { current: null },
+    })
+
+    expect(job.start()).toMatchObject({ started: true })
+    await new Promise<void>((resolve) => {
+      began = resolve
+    })
+    expect(await job.cleanupBackups()).toMatchObject({ refused: 'running', deleted: [] })
+    release()
+    await job.wait()
+
+    const result = await job.cleanupBackups({
+      names: ['long_term__backup_a', 'chroma__backup_b'],
+    })
+    expect(result.refused).toBeUndefined()
+    expect(result.deleted.sort()).toEqual(['chroma__backup_b', 'long_term__backup_a'])
+    expect(result.failed).toEqual([])
+    expect(existsSync(path.join(dataDir, 'entities__backup_a'))).toBe(true)
+    expect(existsSync(path.join(dataDir, 'long_term__backup_a'))).toBe(false)
+
+    // Without a selection, every known kind is removed once, without duplicates.
+    const all = await job.cleanupBackups()
+    expect(all.deleted.sort()).toEqual([
+      'chroma_collection:memories__backup_c',
+      'entities__backup_a',
+    ])
+    expect(new Set(all.deleted).size).toBe(all.deleted.length)
   })
 })
 
