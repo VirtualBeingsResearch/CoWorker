@@ -1,4 +1,25 @@
 import * as React from 'react'
+import {
+  Button as DshButton,
+  Checkbox as DshCheckbox,
+  DisclosureRow as DshDisclosureRow,
+  IconCheckOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSlidersTwoOutlineRegular,
+  Input as DshInput,
+  Menu as DshMenu,
+  MenuItemButton as DshMenuItemButton,
+  StateDot as DshStateDot,
+  Switch as DshSwitch,
+  Tag as DshTag,
+  Tooltip as DshTooltip,
+  writeClipboard,
+  type ButtonVariant,
+  type StateDotState,
+  type TagTone,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 
 /**
  * DSH design-token aliases used by the Coworker surfaces.
@@ -33,10 +54,6 @@ export const colors = {
   danger: 'var(--dsw-alias-state-error-primary, #e5484d)',
   success: 'var(--dsw-alias-state-success-primary, #2da44e)',
   warning: 'var(--dsw-alias-state-warn-primary, #d97706)',
-  codeBg:
-    'var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08)))',
-  inlineCodeBg:
-    'var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.12)))',
 } as const
 
 export const radii = {
@@ -45,119 +62,330 @@ export const radii = {
   lg: 'var(--dsw-radius-lg, 16px)',
 } as const
 
-export function Button(props: {
-  children?: React.ReactNode
-  onClick?: () => void
-  disabled?: boolean
+/** Copy text through DSH's clipboard primitive, with the native API as a fallback. */
+export async function copyText(value: string): Promise<boolean> {
+  try {
+    if (await writeClipboard(value)) return true
+  } catch {
+    // Fall through to the direct Clipboard API below.
+  }
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+export type ButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className'> & {
   primary?: boolean
   danger?: boolean
   small?: boolean
-  title?: string
-  type?: 'button' | 'submit'
-  style?: React.CSSProperties
-}): React.ReactElement {
-  const {
-    children,
-    onClick,
-    disabled,
-    primary,
-    danger,
-    small,
-    title,
-    type = 'button',
-    style,
-  } = props
-  const className = `cw-btn${primary ? ' cw-btn-primary' : ''}${danger ? ' cw-btn-danger' : ''}${
-    small ? ' cw-btn-sm' : ''
-  }`
-  return React.createElement(
-    'button',
-    {
-      type,
-      onClick,
-      disabled,
-      title,
-      className,
-      style,
-    },
-    children,
+  variant?: ButtonVariant
+  icon?: React.ReactNode
+  className?: string
+}
+
+/** DSH-native button: `primary`/`danger` and `small` map onto the primitive's variants. */
+export function Button({
+  primary,
+  danger,
+  small,
+  variant,
+  className,
+  icon,
+  ...rest
+}: ButtonProps): React.ReactElement {
+  const resolved: ButtonVariant = variant ?? (primary ? 'primary' : 'outline')
+  return (
+    <DshButton
+      {...rest}
+      variant={resolved}
+      size={small ? 'sm' : 'md'}
+      icon={icon}
+      className={[danger ? 'cw-button-danger' : '', className ?? ''].filter(Boolean).join(' ')}
+    />
   )
 }
 
 export function IconButton(props: {
   children?: React.ReactNode
-  onClick?: () => void
-  title?: string
+  onClick?: React.MouseEventHandler<HTMLButtonElement>
+  title: string
   disabled?: boolean
   active?: boolean
+  className?: string
 }): React.ReactElement {
-  return React.createElement(
-    'button',
-    {
-      type: 'button',
-      title: props.title,
-      onClick: props.onClick,
-      disabled: props.disabled,
-      className: `cw-icon-btn${props.active ? ' is-active' : ''}`,
-    },
-    props.children,
+  return (
+    <DshTooltip label={props.title} side="bottom" portal>
+      <DshButton
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={props.title}
+        disabled={props.disabled}
+        onClick={props.onClick}
+        className={['cw-icon-button', props.active ? 'is-active' : '', props.className ?? '']
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {props.children}
+      </DshButton>
+    </DshTooltip>
   )
 }
 
-export function StatusDot(props: { status: string; title?: string }): React.ReactElement {
-  const color =
-    props.status === 'online' || props.status === 'running'
-      ? colors.success
-      : props.status === 'connecting' || props.status === 'starting'
-        ? colors.warning
-        : props.status === 'error'
-          ? colors.danger
-          : colors.labelSecondary
-  return React.createElement('span', {
-    title: props.title,
-    style: {
-      width: 8,
-      height: 8,
-      borderRadius: '50%',
-      background: color,
-      display: 'inline-block',
-      flex: '0 0 auto',
-    },
-  })
+export type TextInputProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'className'> & {
+  invalid?: boolean
+  icon?: React.ReactNode
+  className?: string
 }
 
+/** DSH-native single-line input with an optional invalid (error) treatment. */
+export const TextInput = React.forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
+  { invalid, icon, className, ...rest },
+  ref,
+) {
+  return (
+    <DshInput
+      {...rest}
+      ref={ref}
+      icon={icon}
+      aria-invalid={invalid || undefined}
+      className={['cw-text-input', invalid ? 'is-invalid' : '', className ?? '']
+        .filter(Boolean)
+        .join(' ')}
+    />
+  )
+})
+
+export interface SelectOption {
+  value: string
+  label: string
+  disabled?: boolean
+}
+
+/**
+ * DSH-native settings dropdown: a DSH button trigger plus a portaled
+ * `Menu`/`MenuItemButton` list, so it never clips inside a settings card or
+ * modal. The data-row checkmark, keyboard walk, Escape/Tab dismissal, and
+ * focus return all come from the primitive.
+ */
+export function Select(props: {
+  value: string
+  options: readonly SelectOption[]
+  onChange: (value: string) => void
+  disabled?: boolean
+  placeholder?: string
+  ariaLabel?: string
+  size?: 'md' | 'sm'
+  align?: 'start' | 'end'
+  className?: string
+  style?: React.CSSProperties
+}): React.ReactElement {
+  const [open, setOpen] = React.useState(false)
+  const selected = props.options.find((option) => option.value === props.value)
+  const label = selected?.label ?? props.placeholder ?? props.value
+  const size = props.size ?? 'md'
+  React.useEffect(() => {
+    if (props.disabled) setOpen(false)
+  }, [props.disabled])
+  return (
+    <DshMenu
+      open={open && !props.disabled}
+      onClose={() => setOpen(false)}
+      align={props.align ?? 'end'}
+      portal
+      minWidthFromAnchor
+      className="cw-select"
+      anchor={
+        <DshButton
+          type="button"
+          variant="ghost"
+          size={size}
+          disabled={props.disabled}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={props.ariaLabel}
+          className={[
+            'cw-select-trigger',
+            size === 'sm' ? 'cw-select-trigger-sm' : '',
+            props.className ?? '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={props.style}
+          onClick={() => setOpen((value) => !value)}
+          onKeyDown={(event) => {
+            if (
+              !open &&
+              (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter')
+            ) {
+              event.preventDefault()
+              setOpen(true)
+            }
+          }}
+        >
+          <span className="cw-select-label">{label}</span>
+          <IconChevronDownOutlineRegular size={12} className="cw-select-chevron" />
+        </DshButton>
+      }
+    >
+      {props.options.map((option) => (
+        <DshMenuItemButton
+          key={option.value}
+          disabled={option.disabled}
+          current={option.value === props.value}
+          onSelect={() => {
+            setOpen(false)
+            if (option.value !== props.value) props.onChange(option.value)
+          }}
+        >
+          <span className="cw-select-option">
+            <span className="cw-select-option-label">{option.label}</span>
+            {option.value === props.value ? (
+              <IconCheckOutlineRegular size={14} className="cw-select-check" />
+            ) : null}
+          </span>
+        </DshMenuItemButton>
+      ))}
+    </DshMenu>
+  )
+}
+
+/** DSH-native boolean toggle, usable directly in custom rows. */
+export function ToggleSwitch(props: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: string
+  disabled?: boolean
+  title?: string
+  className?: string
+}): React.ReactElement {
+  return (
+    <DshSwitch
+      checked={props.checked}
+      onChange={props.onChange}
+      label={props.label}
+      disabled={props.disabled}
+      title={props.title}
+      className={props.className}
+    />
+  )
+}
+
+/** DSH Settings-style row: title and description on the left, switch on the right. */
+export function SwitchRow(props: {
+  label: string
+  description?: string
+  checked: boolean
+  onChange: (next: boolean) => void
+  disabled?: boolean
+  title?: string
+  bordered?: boolean
+  compact?: boolean
+  className?: string
+}): React.ReactElement {
+  return (
+    <div
+      className={[
+        'cw-settings-row',
+        props.bordered === false ? '' : 'is-bordered',
+        props.compact ? 'is-compact' : '',
+        props.className ?? '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <div className="cw-settings-row-text">
+        <div className="cw-settings-row-title">{props.label}</div>
+        {props.description ? <div className="cw-settings-row-desc">{props.description}</div> : null}
+      </div>
+      <ToggleSwitch
+        checked={props.checked}
+        onChange={props.onChange}
+        label={props.label}
+        disabled={props.disabled}
+        title={props.title}
+      />
+    </div>
+  )
+}
+
+/** DSH-native labeled checkbox for consent-style form choices. */
+export function CheckboxControl(props: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: string
+  disabled?: boolean
+  title?: string
+  className?: string
+}): React.ReactElement {
+  return (
+    <DshCheckbox
+      checked={props.checked}
+      onChange={props.onChange}
+      label={props.label}
+      disabled={props.disabled}
+      title={props.title}
+      className={props.className}
+    />
+  )
+}
+
+function dotState(status: string): StateDotState {
+  switch (status) {
+    case 'online':
+    case 'running':
+      return 'done'
+    case 'connecting':
+    case 'starting':
+    case 'thinking':
+      return 'ongoing'
+    case 'warning':
+      return 'warning'
+    case 'error':
+      return 'error'
+    default:
+      return 'idle'
+  }
+}
+
+/** DSH `StateDot` wrapper that keeps the accessible status title at the call site. */
+export function StatusDot(props: { status: string; title?: string }): React.ReactElement {
+  return (
+    <span
+      className="cw-status-dot"
+      title={props.title}
+      role={props.title ? 'img' : undefined}
+      aria-label={props.title}
+    >
+      <DshStateDot state={dotState(props.status)} size={8} />
+    </span>
+  )
+}
+
+const tagTones: Record<'neutral' | 'brand' | 'success' | 'warning' | 'danger', TagTone> = {
+  neutral: 'neutral',
+  brand: 'info',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
+}
+
+/** DSH `Tag` with the Coworker surface's small semantic tone vocabulary. */
 export function Badge(props: {
   children?: React.ReactNode
   tone?: 'neutral' | 'brand' | 'success' | 'warning' | 'danger'
+  className?: string
 }): React.ReactElement {
-  const tone = props.tone ?? 'neutral'
-  const color =
-    tone === 'brand'
-      ? colors.brand
-      : tone === 'success'
-        ? colors.success
-        : tone === 'warning'
-          ? colors.warning
-          : tone === 'danger'
-            ? colors.danger
-            : colors.labelSecondary
-  return React.createElement(
-    'span',
-    {
-      style: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 3,
-        border: `0.5px solid ${color}`,
-        color,
-        borderRadius: 999,
-        padding: '0 6px',
-        fontSize: 11,
-        lineHeight: '17px',
-        whiteSpace: 'nowrap',
-      },
-    },
-    props.children,
+  return (
+    <DshTag tone={tagTones[props.tone ?? 'neutral']} className={props.className}>
+      {props.children}
+    </DshTag>
   )
 }
 
@@ -166,50 +394,89 @@ export function Field(props: {
   children?: React.ReactNode
   hint?: string
 }): React.ReactElement {
-  return React.createElement(
-    'label',
-    {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 5,
-        fontSize: 14,
-        lineHeight: '22px',
-        fontWeight: 500,
-        color: colors.label,
-      },
-    },
-    props.label,
-    props.children,
-    props.hint
-      ? React.createElement(
-          'span',
-          {
-            style: {
-              fontSize: 12,
-              lineHeight: '18px',
-              fontWeight: 400,
-              color: colors.labelSecondary,
-            },
-          },
-          props.hint,
-        )
-      : null,
+  return (
+    <label className="cw-field">
+      <span className="cw-field-label">{props.label}</span>
+      {props.children}
+      {props.hint ? <span className="cw-field-hint">{props.hint}</span> : null}
+    </label>
   )
 }
 
-export const inputStyle: React.CSSProperties = {
-  background: colors.bg,
-  color: colors.label,
-  border: `0.5px solid ${colors.border}`,
-  borderRadius: radii.sm,
-  padding: '6px 10px',
-  fontSize: 13,
-  lineHeight: '20px',
-  fontFamily: 'var(--dsw-font-family)',
-  outline: 'none',
-  width: '100%',
-  boxSizing: 'border-box',
+/**
+ * DSH-native disclosure. `card` builds a settings-card header with DSH
+ * `Button` and chevrons; `row` uses the same 24px `DisclosureRow` process row
+ * DSH uses for expandable detail. Neither relies on the browser's native
+ * disclosure element.
+ */
+export function CollapsibleSection(props: {
+  title: string
+  description?: string
+  icon?: React.ReactNode
+  children?: React.ReactNode
+  defaultOpen?: boolean
+  variant?: 'card' | 'row'
+  plain?: boolean
+  className?: string
+}): React.ReactElement {
+  const [open, setOpen] = React.useState(props.defaultOpen ?? false)
+  const contentId = React.useId()
+  if (props.variant === 'row') {
+    return (
+      <DshDisclosureRow
+        icon={props.icon ?? <IconSlidersTwoOutlineRegular size={16} />}
+        title={props.title}
+        open={open}
+        expandable
+        expandOnRowClick
+        onToggle={() => setOpen((value) => !value)}
+        {...(props.description
+          ? { collapsedContent: <span className="cw-disclosure-desc">{props.description}</span> }
+          : {})}
+        className={props.className}
+      >
+        <div className="cw-disclosure-content" id={contentId}>
+          {props.children}
+        </div>
+      </DshDisclosureRow>
+    )
+  }
+  return (
+    <section
+      className={['cw-collapsible', props.plain ? 'is-plain' : '', props.className ?? '']
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <DshButton
+        type="button"
+        variant="ghost"
+        className="cw-collapsible-header"
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="cw-collapsible-icon">
+          {props.icon ?? <IconSlidersTwoOutlineRegular size={16} />}
+        </span>
+        <span className="cw-collapsible-text">
+          <span className="cw-collapsible-title">{props.title}</span>
+          {props.description ? (
+            <span className="cw-collapsible-desc">{props.description}</span>
+          ) : null}
+        </span>
+        {open ? (
+          <IconChevronDownOutlineRegular size={14} className="cw-collapsible-chevron" />
+        ) : (
+          <IconChevronRightOutlineRegular size={14} className="cw-collapsible-chevron" />
+        )}
+      </DshButton>
+      {open ? (
+        <div className="cw-collapsible-body" id={contentId}>
+          {props.children}
+        </div>
+      ) : null}
+    </section>
+  )
 }
 
 export function ErrorBanner(props: {
@@ -218,74 +485,36 @@ export function ErrorBanner(props: {
   retryLabel?: string
 }): React.ReactElement | null {
   if (!props.message) return null
-  return React.createElement(
-    'div',
-    {
-      role: 'alert',
-      style: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        background: 'var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.08))',
-        border: `0.5px solid ${colors.danger}`,
-        color: colors.danger,
-        borderRadius: radii.sm,
-        padding: '6px 10px',
-        fontSize: 12,
-        lineHeight: '18px',
-      },
-    },
-    React.createElement('span', { style: { flex: 1 } }, props.message),
-    props.onRetry
-      ? React.createElement(
-          Button,
-          { small: true, onClick: props.onRetry },
-          props.retryLabel ?? 'Retry',
-        )
-      : null,
+  return (
+    <div role="alert" className="cw-error-banner">
+      <span className="cw-error-banner-message">{props.message}</span>
+      {props.onRetry ? (
+        <Button
+          small
+          onClick={props.onRetry}
+          icon={<IconRefreshOutlineRegular size={14} />}
+          className="cw-error-banner-retry"
+        >
+          {props.retryLabel ?? 'Retry'}
+        </Button>
+      ) : null}
+    </div>
   )
 }
 
 export function EmptyState(props: { children?: React.ReactNode }): React.ReactElement {
-  return React.createElement(
-    'div',
-    {
-      style: {
-        padding: 24,
-        textAlign: 'center',
-        color: colors.labelSecondary,
-        fontSize: 13,
-        lineHeight: 1.6,
-      },
-    },
-    props.children,
-  )
+  return <div className="cw-empty-state">{props.children}</div>
 }
 
 export function Spinner(): React.ReactElement {
-  return React.createElement(
-    'span',
-    {
-      style: {
-        display: 'inline-block',
-        width: 12,
-        height: 12,
-        borderRadius: '50%',
-        border: `2px solid ${colors.border}`,
-        borderTopColor: colors.brand,
-        animation: 'cw-spin 0.8s linear infinite',
-      },
-    },
-    null,
-  )
+  return <DshStateDot state="ongoing" size={14} />
 }
 
 export function StyleSheet(props: { css: string }): React.ReactElement {
-  return React.createElement('style', null, props.css)
+  return <style>{props.css}</style>
 }
 
 export const sharedCss = `
-@keyframes cw-spin { to { transform: rotate(360deg); } }
 @keyframes cw-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 .cw-scroll { scrollbar-width: thin; scrollbar-color: var(--dsw-alias-scrollbar-bg-l2, rgba(128, 128, 128, 0.28)) transparent; }
@@ -293,101 +522,273 @@ export const sharedCss = `
 .cw-scroll::-webkit-scrollbar-thumb { background: var(--dsw-alias-scrollbar-bg-l2, rgba(128, 128, 128, 0.28)); border-radius: 8px; }
 .cw-scroll::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-scrollbar-hover-l2, rgba(128, 128, 128, 0.4)); }
 
-.cw-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.cw-button-danger.cw-button-danger {
+  --dsh-button-outline-color: var(--dsw-alias-state-error-primary, #e5484d);
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+}
+.cw-button-danger.cw-button-danger:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.08));
+}
+
+.cw-icon-button.cw-icon-button {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-icon-button.cw-icon-button:hover:not(:disabled),
+.cw-icon-button.cw-icon-button.is-active {
+  color: var(--dsw-alias-label-primary);
+}
+
+.cw-field {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  border: 0.5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.24));
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-button-elevated-fill, var(--dsw-alias-bg-layer-2, #eef0f4));
-  color: var(--dsw-alias-label-primary, #1f2329);
-  padding: 5px 12px;
-  min-height: 28px;
-  box-sizing: border-box;
-  font-family: var(--dsw-font-family);
+  min-width: 0;
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms var(--ds-ease-in-out, ease), border-color 120ms var(--ds-ease-in-out, ease);
+  color: var(--dsw-alias-label-primary);
 }
-.cw-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)); }
-.cw-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 1px; }
-.cw-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.cw-btn-primary { border-color: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4d6bfe)); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #4d6bfe)); color: var(--dsw-alias-label-primary-foreground, #fff); }
-.cw-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, #3b58e8)); border-color: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, #3b58e8)); }
-.cw-btn-danger { border-color: var(--dsw-alias-state-error-primary, #e5484d); background: transparent; color: var(--dsw-alias-state-error-primary, #e5484d); }
-.cw-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.08)); }
-.cw-btn-sm { min-height: 24px; padding: 2px 8px; font-size: 12px; line-height: 18px; }
+.cw-field-label { font-weight: 500; }
+.cw-field-hint {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-secondary);
+}
 
-.cw-icon-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
+.cw-text-input.cw-text-input {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.cw-text-input.cw-text-input > input { width: 100%; }
+.cw-text-input.cw-text-input.is-invalid { border-color: var(--dsw-alias-state-error-primary, #e5484d); }
+.cw-text-input.cw-text-input.is-invalid:focus-within { border-color: var(--dsw-alias-state-error-primary, #e5484d); }
+
+.cw-select.cw-select {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+.cw-select-trigger.cw-select-trigger {
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+}
+.cw-select-trigger.cw-select-trigger:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.cw-select-trigger.cw-select-trigger-sm.cw-select-trigger-sm {
   height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary, #646a73);
-  cursor: pointer;
-  flex: 0 0 auto;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 12px;
+  line-height: 18px;
 }
-.cw-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)); color: var(--dsw-alias-label-primary, #1f2329); }
-.cw-icon-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 1px; }
-.cw-icon-btn.is-active { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)); color: var(--dsw-alias-label-primary, #1f2329); }
-.cw-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.cw-nav-row {
-  appearance: none;
+.cw-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-select-chevron { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-select-option {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 36px;
+  min-width: 0;
+}
+.cw-select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-select-check { flex: none; color: var(--dsw-alias-label-primary); }
+
+.cw-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+  min-width: 0;
+}
+.cw-settings-row.is-bordered { border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.cw-settings-row.is-bordered:last-child { border-bottom: none; }
+.cw-settings-row.is-compact { padding: 4px 0; }
+.cw-settings-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding-right: 24px;
+}
+.cw-settings-row-title {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-settings-row-desc {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.cw-collapsible {
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4, rgba(128, 128, 128, 0.22)));
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #f2f4f7));
   box-sizing: border-box;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--dsw-radius-md, 12px);
+  overflow: hidden;
+}
+.cw-collapsible.is-plain {
+  border: none;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 0;
   background: transparent;
-  color: var(--dsw-alias-label-primary, #1f2329);
+}
+.cw-collapsible-header.cw-collapsible-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 0;
+  color: var(--dsw-alias-label-primary);
+  text-align: left;
+}
+.cw-collapsible.is-plain .cw-collapsible-header.cw-collapsible-header {
+  min-height: 36px;
+  padding: 4px 0;
+}
+.cw-collapsible-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-collapsible-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.cw-collapsible-title {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.cw-collapsible-desc {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-collapsible-chevron { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+.cw-collapsible.is-plain .cw-collapsible-body { padding: 0 0 4px; }
+.cw-disclosure-desc { margin-left: 6px; font-size: 11px; color: var(--dsw-alias-label-caption); }
+.cw-disclosure-content { padding: 4px 0 6px 22px; }
+
+.cw-status-dot {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+}
+
+.cw-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.08));
+  border: 0.5px solid var(--dsw-alias-state-error-primary, #e5484d);
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+  border-radius: var(--dsw-radius-sm);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.cw-error-banner-message { flex: 1; min-width: 0; }
+.cw-error-banner-retry.cw-error-banner-retry {
+  --dsh-button-outline-color: var(--dsw-alias-state-error-primary, #e5484d);
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+}
+
+.cw-empty-state {
+  padding: 24px;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.cw-nav-row.cw-nav-row {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
   font-family: var(--dsw-font-family);
   font-size: 14px;
   line-height: 22px;
   text-align: left;
-  cursor: pointer;
 }
-.cw-nav-row:hover { background: var(--dsw-specific-sidebar-nav-item-hover, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08))); }
-.cw-nav-row.is-active { background: var(--dsw-specific-sidebar-nav-item-active, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14))); }
-.cw-nav-row:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: -2px; }
+.cw-nav-row.cw-nav-row:hover:not(:disabled) {
+  background: var(--dsw-specific-sidebar-nav-item-hover, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)));
+}
+.cw-nav-row.cw-nav-row.is-active.is-active {
+  background: var(--dsw-specific-sidebar-nav-item-active, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14)));
+}
 
-.cw-input {
-  background: var(--dsw-alias-bg-base, #fff);
-  color: var(--dsw-alias-label-primary, #1f2329);
-  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
-  border-radius: var(--dsw-radius-sm, 8px);
-  padding: 6px 10px;
-  font-family: var(--dsw-font-family);
-  font-size: 13px;
-  line-height: 20px;
+.cw-mention-option.cw-mention-option {
+  justify-content: flex-start;
   width: 100%;
-  box-sizing: border-box;
-  outline: none;
-  transition: border-color 120ms var(--ds-ease-in-out, ease), background-color 120ms var(--ds-ease-in-out, ease);
+  height: auto;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
 }
-.cw-input:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.04)); }
-.cw-input:focus, .cw-input:focus-visible { border-color: var(--dsw-alias-state-business-primary, #4d6bfe); outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 0; }
-.cw-input:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .cw-card {
   background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, #f2f4f7));
   border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4, rgba(128, 128, 128, 0.22)));
-  border-radius: var(--dsw-radius-md, 12px);
+  border-radius: var(--dsw-radius-md);
   padding: 12px;
   box-sizing: border-box;
 }
@@ -421,31 +822,12 @@ export const sharedCss = `
 }
 .cw-composer textarea::placeholder { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, #8f959e)); }
 
-.cw-link-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--dsw-alias-link, var(--dsw-alias-brand-primary, #4d6bfe));
+.cw-tag-gap.cw-tag-gap { gap: 4px; }
+.cw-attachment-remove.cw-attachment-remove {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
   padding: 0;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  border-radius: 999px;
 }
-.cw-link-btn:hover { text-decoration: underline; }
-.cw-link-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 2px; }
-
-.cw-markdown p { margin: 0 0 8px; }
-.cw-markdown p:last-child { margin-bottom: 0; }
-.cw-markdown pre {
-  background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-1, rgba(128, 128, 128, 0.08)));
-  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
-  border-radius: var(--dsw-radius-sm, 8px);
-  padding: 8px 10px;
-  overflow: auto;
-}
-.cw-markdown code { background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.12))); border-radius: 4px; padding: 1px 4px; font-family: var(--ds-font-family-code); font-size: 0.92em; }
-.cw-markdown pre code { background: transparent; padding: 0; font-size: inherit; }
-.cw-markdown blockquote { margin: 0 0 8px; padding: 2px 10px; border-left: 3px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2)); color: var(--dsw-alias-label-secondary, #646a73); }
-.cw-markdown ul, .cw-markdown ol { margin: 0 0 8px; padding-left: 22px; }
-.cw-markdown a { color: var(--dsw-alias-link, var(--dsw-alias-brand-primary, #4d6bfe)); }
 `

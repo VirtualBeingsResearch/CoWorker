@@ -12,14 +12,34 @@ import {
   validateBaseUrl,
 } from '../address.js'
 import {
+  IconCheckOutlineRegular,
+  IconCopyOutlineRegular,
+  IconInspectOutlineRegular,
+  IconListPenOutlineRegular,
+  IconPlayOutlineRegular,
+  IconPlusOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconRightUpOutlineRegular,
+  IconSendOutlineRegular,
+  IconShieldOutlineRegular,
+  IconSlidersTwoOutlineRegular,
+  IconStopFillRegular,
+  IconTrashOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import {
   Badge,
   Button,
+  CheckboxControl,
+  CollapsibleSection,
   EmptyState,
   ErrorBanner,
   Field,
+  Select,
   StatusDot,
+  SwitchRow,
+  TextInput,
   colors,
-  inputStyle,
+  copyText,
 } from './ui.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -370,6 +390,7 @@ function CoworkerEditor(props: {
           {
             small: true,
             danger: true,
+            icon: React.createElement(IconTrashOutlineRegular, { size: 14 }),
             onClick: onRemove,
             title: `${t('settings.remove')} ${draft.displayName || draft.id}`,
           },
@@ -399,33 +420,29 @@ function CoworkerEditor(props: {
         React.createElement(
           Field,
           { label: t('settings.name') },
-          React.createElement('input', {
+          React.createElement(TextInput, {
             value: draft.displayName,
             onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
               update({ displayName: event.target.value }),
-            className: 'cw-input',
-            style: inputStyle,
           }),
         ),
         React.createElement(
           Field,
           { label: t('settings.connectionMode') },
-          React.createElement(
-            'select',
-            {
-              value: draft.mode,
-              onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                update({
-                  mode: event.target.value as DraftCoworker['mode'],
-                  autoRelayMode: false,
-                }),
-              className: 'cw-input',
-              style: inputStyle,
-            },
-            React.createElement('option', { value: 'direct' }, t('settings.mode.direct')),
-            React.createElement('option', { value: 'relay' }, t('settings.mode.relay')),
-            React.createElement('option', { value: 'local' }, t('settings.mode.local')),
-          ),
+          React.createElement(Select, {
+            value: draft.mode,
+            ariaLabel: t('settings.connectionMode'),
+            onChange: (value) =>
+              update({
+                mode: value as DraftCoworker['mode'],
+                autoRelayMode: false,
+              }),
+            options: [
+              { value: 'direct', label: t('settings.mode.direct') },
+              { value: 'relay', label: t('settings.mode.relay') },
+              { value: 'local', label: t('settings.mode.local') },
+            ],
+          }),
         ),
       ),
       draft.mode !== 'local'
@@ -435,10 +452,10 @@ function CoworkerEditor(props: {
             React.createElement(
               Field,
               { label: t('settings.baseUrl') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: draft.baseUrl,
                 placeholder: t('settings.baseUrlPlaceholder'),
-                'aria-invalid': Boolean(urlError),
+                invalid: Boolean(urlError),
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
                   const value = event.target.value
                   const next: Partial<DraftCoworker> = { baseUrl: value }
@@ -452,11 +469,6 @@ function CoworkerEditor(props: {
                     next.autoRelayMode = false
                   }
                   update(next)
-                },
-                className: 'cw-input',
-                style: {
-                  ...inputStyle,
-                  ...(urlError ? { border: `0.5px solid ${colors.danger}` } : {}),
                 },
               }),
             ),
@@ -481,17 +493,11 @@ function CoworkerEditor(props: {
                     },
                   },
                   React.createElement(Hint, { tone: 'warning' }, t('settings.httpConsentHint')),
-                  React.createElement(
-                    'label',
-                    { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 } },
-                    React.createElement('input', {
-                      type: 'checkbox',
-                      checked: draft.developmentMode,
-                      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-                        update({ developmentMode: event.target.checked }),
-                    }),
-                    t('settings.httpAllowed'),
-                  ),
+                  React.createElement(CheckboxControl, {
+                    checked: draft.developmentMode,
+                    onChange: (next) => update({ developmentMode: next }),
+                    label: t('settings.httpAllowed'),
+                  }),
                 )
               : React.createElement(
                   'div',
@@ -520,17 +526,11 @@ function CoworkerEditor(props: {
                     : plainHttp
                       ? React.createElement(Hint, null, t('settings.httpHint'))
                       : null,
-                  React.createElement(
-                    'label',
-                    { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 } },
-                    React.createElement('input', {
-                      type: 'checkbox',
-                      checked: draft.developmentMode,
-                      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-                        update({ developmentMode: event.target.checked }),
-                    }),
-                    t('settings.httpAllowed'),
-                  ),
+                  React.createElement(CheckboxControl, {
+                    checked: draft.developmentMode,
+                    onChange: (next) => update({ developmentMode: next }),
+                    label: t('settings.httpAllowed'),
+                  }),
                 ),
             React.createElement(
               Field,
@@ -541,14 +541,12 @@ function CoworkerEditor(props: {
                     ? `${t('settings.mode.relay')} · ${t('settings.tokenPlaceholder')}`
                     : t('settings.tokenPlaceholder'),
               },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 type: 'password',
                 value: draft.token,
                 placeholder: configured?.tokenConfigured ? '••••••••' : '',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   update({ token: event.target.value }),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
             actionRow(
@@ -558,6 +556,7 @@ function CoworkerEditor(props: {
                     {
                       small: true,
                       primary: true,
+                      icon: React.createElement(IconPlayOutlineRegular, { size: 14 }),
                       disabled: busy !== undefined,
                       onClick: onStart,
                     },
@@ -567,19 +566,36 @@ function CoworkerEditor(props: {
               online
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onStop },
+                    {
+                      small: true,
+                      icon: React.createElement(IconStopFillRegular, { size: 14 }),
+                      disabled: busy !== undefined,
+                      onClick: onStop,
+                    },
                     busyDisconnect ? t('settings.disconnecting') : t('settings.disconnect'),
                   )
                 : null,
               React.createElement(
                 Button,
-                { small: true, disabled: busy !== undefined, onClick: onDiagnose },
+                {
+                  small: true,
+                  icon: React.createElement(IconInspectOutlineRegular, { size: 14 }),
+                  disabled: busy !== undefined,
+                  onClick: onDiagnose,
+                },
                 busy === 'diagnose' ? t('settings.diagnosing') : t('settings.diagnose'),
               ),
               configured?.tokenConfigured
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onCopyComm },
+                    {
+                      small: true,
+                      disabled: busy !== undefined,
+                      onClick: onCopyComm,
+                      icon: copiedComm
+                        ? React.createElement(IconCheckOutlineRegular, { size: 14 })
+                        : React.createElement(IconCopyOutlineRegular, { size: 14 }),
+                    },
                     copiedComm
                       ? t('settings.copied')
                       : busy === 'copy'
@@ -590,7 +606,14 @@ function CoworkerEditor(props: {
               configured?.adminTokenConfigured
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onCopyAdmin },
+                    {
+                      small: true,
+                      disabled: busy !== undefined,
+                      onClick: onCopyAdmin,
+                      icon: copiedAdmin
+                        ? React.createElement(IconCheckOutlineRegular, { size: 14 })
+                        : React.createElement(IconCopyOutlineRegular, { size: 14 }),
+                    },
                     copiedAdmin
                       ? t('settings.copied')
                       : busy === 'copy'
@@ -624,6 +647,7 @@ function CoworkerEditor(props: {
                     {
                       small: true,
                       primary: true,
+                      icon: React.createElement(IconPlayOutlineRegular, { size: 14 }),
                       disabled: busy !== undefined,
                       onClick: onStart,
                     },
@@ -633,7 +657,12 @@ function CoworkerEditor(props: {
               running
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onStop },
+                    {
+                      small: true,
+                      icon: React.createElement(IconStopFillRegular, { size: 14 }),
+                      disabled: busy !== undefined,
+                      onClick: onStop,
+                    },
                     busyStop ? t('settings.stopping') : t('settings.localStop'),
                   )
                 : null,
@@ -660,19 +689,12 @@ function CoworkerEditor(props: {
                 : null,
               running && adminUrl
                 ? React.createElement(
-                    'a',
+                    Button,
                     {
-                      href: adminUrl,
-                      target: '_blank',
-                      rel: 'noopener noreferrer',
-                      style: {
-                        fontSize: 12,
-                        color: colors.brand,
-                        border: `1px solid ${colors.brand}`,
-                        borderRadius: 8,
-                        padding: '3px 8px',
-                        textDecoration: 'none',
-                        whiteSpace: 'nowrap',
+                      small: true,
+                      icon: React.createElement(IconRightUpOutlineRegular, { size: 14 }),
+                      onClick: () => {
+                        window.open(adminUrl, '_blank', 'noopener,noreferrer')
                       },
                     },
                     t('settings.openAdmin'),
@@ -681,7 +703,14 @@ function CoworkerEditor(props: {
               running
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onCopyAdmin },
+                    {
+                      small: true,
+                      disabled: busy !== undefined,
+                      onClick: onCopyAdmin,
+                      icon: copiedAdmin
+                        ? React.createElement(IconCheckOutlineRegular, { size: 14 })
+                        : React.createElement(IconCopyOutlineRegular, { size: 14 }),
+                    },
                     copiedAdmin
                       ? t('settings.copied')
                       : busy === 'copy'
@@ -692,7 +721,14 @@ function CoworkerEditor(props: {
               running
                 ? React.createElement(
                     Button,
-                    { small: true, disabled: busy !== undefined, onClick: onCopyComm },
+                    {
+                      small: true,
+                      disabled: busy !== undefined,
+                      onClick: onCopyComm,
+                      icon: copiedComm
+                        ? React.createElement(IconCheckOutlineRegular, { size: 14 })
+                        : React.createElement(IconCopyOutlineRegular, { size: 14 }),
+                    },
                     copiedComm
                       ? t('settings.copied')
                       : busy === 'copy'
@@ -723,9 +759,12 @@ function CoworkerEditor(props: {
                 : null,
             React.createElement(Hint, null, t('settings.startHint')),
             React.createElement(
-              'details',
-              { style: { fontSize: 11, color: colors.labelSecondary } },
-              React.createElement('summary', { style: { cursor: 'pointer' } }, t('settings.logs')),
+              CollapsibleSection,
+              {
+                variant: 'row',
+                title: t('settings.logs'),
+                icon: React.createElement(IconListPenOutlineRegular, { size: 16 }),
+              },
               local && local.logs.length > 0
                 ? React.createElement(
                     'pre',
@@ -747,19 +786,19 @@ function CoworkerEditor(props: {
             ),
           ),
       React.createElement(
-        'details',
+        CollapsibleSection,
         {
-          style: {
-            borderTop: `1px solid ${colors.border}`,
-            paddingTop: 6,
-            fontSize: 12,
-          },
+          title: t('settings.advanced'),
+          description: t('settings.advancedHint'),
+          icon: React.createElement(IconSlidersTwoOutlineRegular, { size: 16 }),
+          plain: true,
         },
-        React.createElement(
-          'summary',
-          { style: { cursor: 'pointer', color: colors.labelSecondary } },
-          t('settings.advanced'),
-        ),
+        React.createElement(SwitchRow, {
+          label: t('settings.enabled'),
+          checked: draft.enabled,
+          onChange: (next) => update({ enabled: next }),
+          bordered: false,
+        }),
         React.createElement(
           'div',
           {
@@ -767,131 +806,97 @@ function CoworkerEditor(props: {
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
               gap: 8,
-              marginTop: 8,
             },
           },
           React.createElement(
             Field,
             { label: t('settings.id'), hint: t('settings.idHint') },
-            React.createElement('input', {
+            React.createElement(TextInput, {
               value: draft.id,
               disabled: Boolean(configured),
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 update({ id: sanitizeDraftId(event.target.value) }),
-              className: 'cw-input',
-              style: { ...inputStyle, ...(configured ? { opacity: 0.6 } : {}) },
             }),
           ),
           React.createElement(
             Field,
-            { label: t('settings.enabled') },
-            React.createElement(
-              'select',
-              {
-                value: draft.enabled ? 'yes' : 'no',
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                  update({ enabled: event.target.value === 'yes' }),
-                className: 'cw-input',
-                style: inputStyle,
-              },
-              React.createElement('option', { value: 'yes' }, t('common.yes')),
-              React.createElement('option', { value: 'no' }, t('common.no')),
-            ),
-          ),
-          React.createElement(
-            Field,
             { label: t('settings.permissionsMode'), hint: t('settings.permissionsModeHint') },
-            React.createElement(
-              'select',
-              {
-                value: draft.permissionsMode,
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                  update({
-                    permissionsMode: event.target.value as DraftCoworker['permissionsMode'],
-                  }),
-                className: 'cw-input',
-                style: inputStyle,
-              },
-              React.createElement('option', { value: 'user' }, t('settings.allow')),
-              React.createElement('option', { value: 'deny' }, t('settings.deny')),
-              React.createElement('option', { value: 'delegate' }, t('settings.delegate')),
-            ),
+            React.createElement(Select, {
+              value: draft.permissionsMode,
+              ariaLabel: t('settings.permissionsMode'),
+              onChange: (value) =>
+                update({
+                  permissionsMode: value as DraftCoworker['permissionsMode'],
+                }),
+              options: [
+                { value: 'user', label: t('settings.allow') },
+                { value: 'deny', label: t('settings.deny') },
+                { value: 'delegate', label: t('settings.delegate') },
+              ],
+            }),
           ),
           React.createElement(
             Field,
             { label: t('settings.approvalsReviewer') },
-            React.createElement(
-              'select',
-              {
-                value: draft.approvalsReviewer,
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                  update({
-                    approvalsReviewer: event.target.value as DraftCoworker['approvalsReviewer'],
-                  }),
-                className: 'cw-input',
-                style: inputStyle,
-              },
-              React.createElement('option', { value: 'user' }, t('settings.user')),
-              React.createElement('option', { value: 'coworker' }, t('settings.coworker')),
-              React.createElement('option', { value: 'none' }, t('settings.none')),
-            ),
+            React.createElement(Select, {
+              value: draft.approvalsReviewer,
+              ariaLabel: t('settings.approvalsReviewer'),
+              onChange: (value) =>
+                update({
+                  approvalsReviewer: value as DraftCoworker['approvalsReviewer'],
+                }),
+              options: [
+                { value: 'user', label: t('settings.user') },
+                { value: 'coworker', label: t('settings.coworker') },
+                { value: 'none', label: t('settings.none') },
+              ],
+            }),
           ),
           React.createElement(
             Field,
             { label: t('settings.adminToken'), hint: t('settings.adminTokenHint') },
-            React.createElement('input', {
+            React.createElement(TextInput, {
               type: 'password',
               value: draft.adminToken,
               placeholder: configured?.adminTokenConfigured ? '••••••••' : '',
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 update({ adminToken: event.target.value }),
-              className: 'cw-input',
-              style: inputStyle,
             }),
           ),
           React.createElement(
             Field,
             { label: t('settings.agentPreset'), hint: t('settings.agentPresetHint') },
-            React.createElement(
-              'select',
-              {
-                value: draft.actorCustom ? '__custom__' : draft.agentPreset,
-                onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                  event.target.value === '__custom__'
-                    ? update({ actorCustom: true })
-                    : update({ agentPreset: event.target.value, actorCustom: false }),
-                className: 'cw-input',
-                style: inputStyle,
-              },
-              presetIds.map((id) => {
-                const preset = presets.find((item) => String(item['id']) === id)
-                const name = text(preset?.['name'], id)
-                return React.createElement(
-                  'option',
-                  { value: id, key: id },
-                  name === id ? id : `${name} (${id})`,
-                )
-              }),
-              React.createElement(
-                'option',
-                { value: '__custom__' },
-                t('settings.agentPresetCustom'),
-              ),
-            ),
+            React.createElement(Select, {
+              value: draft.actorCustom ? '__custom__' : draft.agentPreset,
+              ariaLabel: t('settings.agentPreset'),
+              onChange: (value) =>
+                value === '__custom__'
+                  ? update({ actorCustom: true })
+                  : update({ agentPreset: value, actorCustom: false }),
+              options: [
+                ...presetIds.map((id) => {
+                  const preset = presets.find((item) => String(item['id']) === id)
+                  const name = text(preset?.['name'], id)
+                  return {
+                    value: id,
+                    label: name === id ? id : `${name} (${id})`,
+                  }
+                }),
+                { value: '__custom__', label: t('settings.agentPresetCustom') },
+              ],
+            }),
           ),
           draft.actorCustom
             ? React.createElement(
                 Field,
                 { label: t('settings.agentPreset') },
-                React.createElement('input', {
+                React.createElement(TextInput, {
                   value: draft.agentPreset,
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     update({
                       agentPreset: event.target.value.replace(/[^A-Za-z0-9._:-]/g, ''),
                       actorCustom: true,
                     }),
-                  className: 'cw-input',
-                  style: inputStyle,
                 }),
               )
             : null,
@@ -899,13 +904,11 @@ function CoworkerEditor(props: {
             ? React.createElement(
                 Field,
                 { label: t('settings.localDataDir'), hint: t('settings.localDataDirHint') },
-                React.createElement('input', {
+                React.createElement(TextInput, {
                   value: draft.dataDir,
                   placeholder: '<DSH_HOME>/coworker/<id>',
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     update({ dataDir: event.target.value }),
-                  className: 'cw-input',
-                  style: inputStyle,
                 }),
               )
             : null,
@@ -913,37 +916,25 @@ function CoworkerEditor(props: {
             ? React.createElement(
                 Field,
                 { label: t('settings.localPort'), hint: t('settings.localPortHint') },
-                React.createElement('input', {
+                React.createElement(TextInput, {
                   value: draft.localPort,
                   inputMode: 'numeric',
                   placeholder: t('settings.localPortPlaceholder'),
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     update({ localPort: event.target.value.replace(/[^\d]/g, '') }),
-                  className: 'cw-input',
-                  style: inputStyle,
                 }),
               )
             : null,
-          draft.mode === 'local'
-            ? React.createElement(
-                Field,
-                { label: t('settings.autoStart'), hint: t('settings.autoStartHint') },
-                React.createElement(
-                  'select',
-                  {
-                    value: draft.autoStart ? 'yes' : 'no',
-                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                      update({ autoStart: event.target.value === 'yes' }),
-                    className: 'cw-input',
-                    style: inputStyle,
-                  },
-                  React.createElement('option', { value: 'yes' }, t('common.yes')),
-                  React.createElement('option', { value: 'no' }, t('common.no')),
-                ),
-              )
-            : null,
         ),
-        React.createElement(Hint, null, t('settings.advancedHint')),
+        draft.mode === 'local'
+          ? React.createElement(SwitchRow, {
+              label: t('settings.autoStart'),
+              description: t('settings.autoStartHint'),
+              checked: draft.autoStart,
+              onChange: (next) => update({ autoStart: next }),
+              bordered: false,
+            })
+          : null,
       ),
       diagnosis
         ? React.createElement(
@@ -1321,10 +1312,9 @@ export function CoworkerSettings(props: {
           ),
         )
       }
-      if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      if (!(await copyText(token))) {
         throw new Error(t('settings.clipboardUnavailable'))
       }
-      await navigator.clipboard.writeText(token)
       const setCopied = kind === 'admin' ? setCopiedAdmin : setCopiedComm
       setCopied((current) => ({ ...current, [draft.key]: true }))
       setTimeout(() => setCopied((current) => ({ ...current, [draft.key]: false })), 2_000)
@@ -1434,19 +1424,21 @@ export function CoworkerSettings(props: {
         {
           small: true,
           primary: true,
+          icon: React.createElement(IconPlusOutlineRegular, { size: 14 }),
           disabled: !initialized || saving,
           onClick: () => addDraft('direct'),
         },
-        `+ ${t('settings.addRemote')}`,
+        t('settings.addRemote'),
       ),
       React.createElement(
         Button,
         {
           small: true,
+          icon: React.createElement(IconPlusOutlineRegular, { size: 14 }),
           disabled: !initialized || saving,
           onClick: () => addDraft('local'),
         },
-        `+ ${t('settings.addLocal')}`,
+        t('settings.addLocal'),
       ),
     ),
     !initialized
@@ -1502,15 +1494,13 @@ export function CoworkerSettings(props: {
             label: t('settings.presets'),
             hint: `${state.capabilities.presets.map((preset) => String(preset['id'])).join(', ') || '—'} · ${t('common.none')} = all`,
           },
-          React.createElement('input', {
+          React.createElement(TextInput, {
             value: exposePresets,
             placeholder: 'standard, cordis',
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
               setExposePresets(event.target.value)
               markDirty()
             },
-            className: 'cw-input',
-            style: inputStyle,
           }),
         ),
         React.createElement(
@@ -1519,196 +1509,140 @@ export function CoworkerSettings(props: {
             label: t('settings.subagents'),
             hint: state.capabilities.subagents.join(', ') || '—',
           },
-          React.createElement('input', {
+          React.createElement(TextInput, {
             value: exposeSubagents,
             placeholder: 'codex, claude-code',
             onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
               setExposeSubagents(event.target.value)
               markDirty()
             },
-            className: 'cw-input',
-            style: inputStyle,
           }),
         ),
       ),
-      React.createElement(
-        Field,
-        { label: t('settings.allow') },
-        React.createElement(
-          'select',
-          {
-            value: allowLocalAgents ? 'yes' : 'no',
-            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-              setAllowLocalAgents(event.target.value === 'yes')
-              markDirty()
-            },
-            className: 'cw-input',
-            style: inputStyle,
-          },
-          React.createElement('option', { value: 'yes' }, t('common.yes')),
-          React.createElement('option', { value: 'no' }, t('common.no')),
-        ),
-      ),
+      React.createElement(SwitchRow, {
+        label: t('settings.allow'),
+        checked: allowLocalAgents,
+        onChange: (next) => {
+          setAllowLocalAgents(next)
+          markDirty()
+        },
+        bordered: false,
+      }),
     ),
     React.createElement(
-      'details',
+      CollapsibleSection,
       {
-        className: 'cw-card',
-        style: { padding: 12 },
+        title: t('settings.proactiveBridge'),
+        description: t('settings.proactiveBridgeHint'),
+        icon: React.createElement(IconSendOutlineRegular, { size: 16 }),
       },
       React.createElement(
-        'summary',
-        { style: { cursor: 'pointer', fontSize: 14, fontWeight: 500, lineHeight: '22px' } },
-        t('settings.proactiveBridge'),
+        Field,
+        { label: t('settings.proactiveMode') },
+        React.createElement(Select, {
+          value: bridgeMode,
+          ariaLabel: t('settings.proactiveMode'),
+          onChange: (value) => {
+            setBridgeMode(value as 'none' | 'followup' | 'notice')
+            markDirty()
+          },
+          options: [
+            { value: 'none', label: t('settings.proactiveMode.none') },
+            { value: 'notice', label: t('settings.proactiveMode.notice') },
+            { value: 'followup', label: t('settings.proactiveMode.followup') },
+          ],
+        }),
       ),
-      React.createElement(
-        'div',
-        { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
-        React.createElement(Hint, null, t('settings.proactiveBridgeHint')),
-        React.createElement(
-          Field,
-          { label: t('settings.proactiveMode') },
-          React.createElement(
-            'select',
-            {
-              value: bridgeMode,
-              onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-                setBridgeMode(event.target.value as 'none' | 'followup' | 'notice')
-                markDirty()
-              },
-              className: 'cw-input',
-              style: inputStyle,
-            },
-            React.createElement('option', { value: 'none' }, t('settings.proactiveMode.none')),
-            React.createElement('option', { value: 'notice' }, t('settings.proactiveMode.notice')),
+      bridgeMode === 'none'
+        ? null
+        : React.createElement(
+            React.Fragment,
+            null,
             React.createElement(
-              'option',
-              { value: 'followup' },
-              t('settings.proactiveMode.followup'),
-            ),
-          ),
-        ),
-        bridgeMode === 'none'
-          ? null
-          : React.createElement(
-              React.Fragment,
-              null,
-              React.createElement(
-                Field,
-                {
-                  label: t('settings.proactiveTargetMode'),
-                  hint: t('settings.proactiveTargetModeHint'),
+              Field,
+              {
+                label: t('settings.proactiveTargetMode'),
+                hint: t('settings.proactiveTargetModeHint'),
+              },
+              React.createElement(Select, {
+                value: bridgeTargetMode,
+                ariaLabel: t('settings.proactiveTargetMode'),
+                onChange: (value) => {
+                  setBridgeTargetMode(value as BridgeTargetMode)
+                  markDirty()
                 },
-                React.createElement(
-                  'select',
+                options: [
                   {
-                    value: bridgeTargetMode,
-                    onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-                      setBridgeTargetMode(event.target.value as BridgeTargetMode)
+                    value: 'coworker',
+                    label: t('settings.proactiveTargetMode.coworker'),
+                  },
+                  { value: 'latest', label: t('settings.proactiveTargetMode.latest') },
+                  { value: 'new', label: t('settings.proactiveTargetMode.new') },
+                  { value: 'fixed', label: t('settings.proactiveTargetMode.fixed') },
+                ],
+              }),
+            ),
+            bridgeTargetMode === 'fixed'
+              ? React.createElement(
+                  Field,
+                  {
+                    label: t('settings.proactiveSession'),
+                    hint: t('settings.proactiveSessionHint'),
+                  },
+                  React.createElement(Select, {
+                    value: sessionSelectValue,
+                    ariaLabel: t('settings.proactiveSession'),
+                    onChange: (value) => {
+                      if (value === '__manual__') {
+                        setSessionManual(true)
+                        setBridgeSession('')
+                        markDirty()
+                        return
+                      }
+                      setSessionManual(false)
+                      setBridgeSession(value)
                       markDirty()
                     },
-                    className: 'cw-input',
-                    style: inputStyle,
-                  },
-                  React.createElement(
-                    'option',
-                    { value: 'coworker' },
-                    t('settings.proactiveTargetMode.coworker'),
-                  ),
-                  React.createElement(
-                    'option',
-                    { value: 'latest' },
-                    t('settings.proactiveTargetMode.latest'),
-                  ),
-                  React.createElement(
-                    'option',
-                    { value: 'new' },
-                    t('settings.proactiveTargetMode.new'),
-                  ),
-                  React.createElement(
-                    'option',
-                    { value: 'fixed' },
-                    t('settings.proactiveTargetMode.fixed'),
-                  ),
-                ),
-              ),
-              bridgeTargetMode === 'fixed'
-                ? React.createElement(
-                    Field,
-                    {
-                      label: t('settings.proactiveSession'),
-                      hint: t('settings.proactiveSessionHint'),
-                    },
-                    React.createElement(
-                      'select',
-                      {
-                        value: sessionSelectValue,
-                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-                          const value = event.target.value
-                          if (value === '__manual__') {
-                            setSessionManual(true)
-                            setBridgeSession('')
-                            markDirty()
-                            return
-                          }
-                          setSessionManual(false)
-                          setBridgeSession(value)
+                    options: [
+                      ...conversations.map((conversation) => ({
+                        value: conversation.conversation_id,
+                        label: `${conversation.title}${
+                          conversation.live === true ? ` · ${t('status.online')}` : ''
+                        }`,
+                      })),
+                      { value: '__manual__', label: t('settings.proactiveSessionManual') },
+                    ],
+                  }),
+                  showSessionInput
+                    ? React.createElement(TextInput, {
+                        value: bridgeSession,
+                        placeholder: t('settings.proactiveSessionPlaceholder'),
+                        onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                          setSessionManual(true)
+                          setBridgeSession(event.target.value)
                           markDirty()
                         },
-                        className: 'cw-input',
-                        style: inputStyle,
-                      },
-                      conversations.map((conversation) =>
-                        React.createElement(
-                          'option',
-                          {
-                            key: conversation.conversation_id,
-                            value: conversation.conversation_id,
-                          },
-                          `${conversation.title}${
-                            conversation.live === true ? ` · ${t('status.online')}` : ''
-                          }`,
-                        ),
-                      ),
-                      React.createElement(
-                        'option',
-                        { value: '__manual__' },
-                        t('settings.proactiveSessionManual'),
-                      ),
-                    ),
-                    showSessionInput
-                      ? React.createElement('input', {
-                          value: bridgeSession,
-                          placeholder: t('settings.proactiveSessionPlaceholder'),
-                          onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-                            setSessionManual(true)
-                            setBridgeSession(event.target.value)
-                            markDirty()
-                          },
-                          className: 'cw-input',
-                          style: { ...inputStyle, marginTop: 6 },
-                        })
-                      : null,
-                    conversationError
-                      ? React.createElement(
-                          Hint,
-                          { tone: 'warning' },
-                          `${t('settings.proactiveSessionLoadFailed')}: ${conversationError}`,
-                        )
-                      : null,
-                    React.createElement(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'cw-link-btn',
-                        onClick: () => void loadConversations(),
-                      },
-                      t('settings.proactiveSessionRefresh'),
-                    ),
-                  )
-                : null,
-            ),
-      ),
+                      })
+                    : null,
+                  conversationError
+                    ? React.createElement(
+                        Hint,
+                        { tone: 'warning' },
+                        `${t('settings.proactiveSessionLoadFailed')}: ${conversationError}`,
+                      )
+                    : null,
+                  React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      icon: React.createElement(IconRefreshOutlineRegular, { size: 14 }),
+                      onClick: () => void loadConversations(),
+                    },
+                    t('settings.proactiveSessionRefresh'),
+                  ),
+                )
+              : null,
+          ),
     ),
     React.createElement(
       'section',
@@ -1725,97 +1659,75 @@ export function CoworkerSettings(props: {
         { style: { fontSize: 16, fontWeight: 500 } },
         t('settings.notifications'),
       ),
-      React.createElement(
-        'div',
-        {
-          style: { display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 },
+      React.createElement(SwitchRow, {
+        label: t('settings.toastNotifications'),
+        checked: toastEnabled,
+        onChange: (next) => {
+          setToastEnabled(next)
+          markDirty()
         },
-        React.createElement(
-          'label',
-          { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-          React.createElement('input', {
-            type: 'checkbox',
-            checked: toastEnabled,
-            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-              setToastEnabled(event.target.checked)
-              markDirty()
-            },
-          }),
-          t('settings.toastNotifications'),
-        ),
-        React.createElement(
-          'label',
-          { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-          React.createElement('input', {
-            type: 'checkbox',
-            checked: browserEnabled,
-            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-              void toggleBrowser(event.target.checked)
-            },
-          }),
-          t('settings.browserNotifications'),
-        ),
-      ),
+        bordered: false,
+      }),
+      React.createElement(SwitchRow, {
+        label: t('settings.browserNotifications'),
+        checked: browserEnabled,
+        onChange: (next) => {
+          void toggleBrowser(next)
+        },
+        bordered: false,
+      }),
     ),
     React.createElement(
-      'details',
+      CollapsibleSection,
       {
-        className: 'cw-card',
-        style: { padding: 12 },
+        title: t('settings.attentionSection'),
+        description: t('settings.attentionHint'),
+        icon: React.createElement(IconShieldOutlineRegular, { size: 16 }),
       },
-      React.createElement(
-        'summary',
-        { style: { cursor: 'pointer', fontSize: 14, fontWeight: 500, lineHeight: '22px' } },
-        t('settings.attentionSection'),
-      ),
-      React.createElement(
-        'div',
-        { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
-        React.createElement(Hint, null, t('settings.attentionHint')),
-        state.coworkers.length > 1
-          ? React.createElement(
-              Field,
-              { label: t('settings.attentionTeammate') },
-              React.createElement(
-                'select',
-                {
-                  value: state.activeCoworkerId ?? '',
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                    actions.selectCoworker(event.target.value),
-                  className: 'cw-input',
-                  style: inputStyle,
-                },
-                state.coworkers.map((coworker) =>
-                  React.createElement(
-                    'option',
-                    { key: coworker.id, value: coworker.id },
-                    coworker.displayName,
-                  ),
-                ),
-              ),
-            )
-          : null,
-        attentionCoworker
-          ? React.createElement(AttentionPanel, {
-              t,
-              coworker: attentionCoworker,
-              detail: attentionDetail,
-              actions,
-            })
-          : React.createElement(EmptyState, null, t('settings.attentionEmpty')),
-      ),
+      state.coworkers.length > 1
+        ? React.createElement(
+            Field,
+            { label: t('settings.attentionTeammate') },
+            React.createElement(Select, {
+              value: state.activeCoworkerId ?? '',
+              ariaLabel: t('settings.attentionTeammate'),
+              onChange: (value) => actions.selectCoworker(value),
+              options: state.coworkers.map((coworker) => ({
+                value: coworker.id,
+                label: coworker.displayName,
+              })),
+            }),
+          )
+        : null,
+      attentionCoworker
+        ? React.createElement(AttentionPanel, {
+            t,
+            coworker: attentionCoworker,
+            detail: attentionDetail,
+            actions,
+          })
+        : React.createElement(EmptyState, null, t('settings.attentionEmpty')),
     ),
     React.createElement(
       'div',
       { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
       React.createElement(
         Button,
-        { primary: true, disabled: saving, onClick: () => void save() },
+        {
+          primary: true,
+          icon: React.createElement(IconCheckOutlineRegular, { size: 14 }),
+          disabled: saving,
+          onClick: () => void save(),
+        },
         saving ? t('settings.saving') : t('settings.save'),
       ),
       React.createElement(
         Button,
-        { disabled: busyAny, onClick: () => void refresh() },
+        {
+          icon: React.createElement(IconRefreshOutlineRegular, { size: 14 }),
+          disabled: busyAny,
+          onClick: () => void refresh(),
+        },
         t('common.refresh'),
       ),
       status === 'saved'

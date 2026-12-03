@@ -1,8 +1,24 @@
 import * as React from 'react'
+import {
+  IconCheckOutlineRegular,
+  IconChevronLeftOutlineRegular,
+  IconCloseOutlineRegular,
+  IconNewChatOutlineRegular,
+  IconPaperclipOutlineRegular,
+  IconPlusOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSendOutlineRegular,
+  IconSettingsOutlineRegular,
+  IconSparkleRegular,
+  IconUserOutlineRegular,
+  IconUsersOutlineRegular,
+  ReferenceIconRegular,
+  type MarkdownLabels,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../store.js'
 import type { ChannelView, CoworkerUiState, RoomView, UiAttachment, UiMessage } from '../types.js'
 import { roleLabel } from '../i18n.js'
-import { Markdown } from './markdown.js'
+import { Markdown, markdownLabels } from './markdown.js'
 import { CoworkerSettings } from './settings.js'
 import {
   Badge,
@@ -11,9 +27,10 @@ import {
   ErrorBanner,
   Field,
   IconButton,
+  Select,
   StatusDot,
+  TextInput,
   colors,
-  inputStyle,
   radii,
 } from './ui.js'
 
@@ -123,7 +140,7 @@ function ToastStack(props: {
               title: t('toast.dismiss'),
               onClick: () => actions.dismissToast(toast.id),
             },
-            '×',
+            React.createElement(IconCloseOutlineRegular, { size: 14 }),
           ),
         ),
         React.createElement(
@@ -156,9 +173,10 @@ function ToastStack(props: {
 function MessageRow(props: {
   t: Translate
   message: UiMessage
+  labels: MarkdownLabels
   onQuote: (message: UiMessage) => void
 }): React.ReactElement {
-  const { t, message, onQuote } = props
+  const { t, message, labels, onQuote } = props
   const color = actorColor(message.actor)
   const display = message.actorName || roleLabel(t, message.actor)
   const user = message.fromUser
@@ -245,21 +263,18 @@ function MessageRow(props: {
         React.createElement(
           IconButton,
           { title: t('chat.quote'), onClick: () => onQuote(message) },
-          '❝',
+          React.createElement(ReferenceIconRegular, { kind: 'session', size: 14 }),
         ),
       ),
       React.createElement(
         'div',
         {
-          className: 'cw-markdown',
           style: {
-            fontSize: user ? 14 : 15,
-            lineHeight: user ? 1.55 : 1.7,
             color: message.failed ? colors.danger : colors.label,
             overflowWrap: 'anywhere',
           },
         },
-        React.createElement(Markdown, { text: message.text }),
+        React.createElement(Markdown, { text: message.text, labels }),
       ),
       message.attachments && message.attachments.length > 0
         ? React.createElement(
@@ -274,7 +289,12 @@ function MessageRow(props: {
                 (typeof item['filename'] === 'string' && item['filename']) ||
                 (typeof item['name'] === 'string' && item['name']) ||
                 `attachment ${index + 1}`
-              return React.createElement(Badge, { key: index }, `📎 ${name}`)
+              return React.createElement(
+                Badge,
+                { key: index, className: 'cw-tag-gap' },
+                React.createElement(IconPaperclipOutlineRegular, { size: 12 }),
+                React.createElement('span', null, name),
+              )
             }),
           )
         : null,
@@ -383,7 +403,7 @@ function RoomComposer(props: {
             React.createElement(
               IconButton,
               { title: t('common.close'), onClick: () => setQuote(null) },
-              '×',
+              React.createElement(IconCloseOutlineRegular, { size: 14 }),
             ),
           )
         : null,
@@ -393,28 +413,21 @@ function RoomComposer(props: {
             { style: { display: 'flex', flexWrap: 'wrap', gap: 4, padding: '8px 14px 0' } },
             attachments.map((attachment, index) =>
               React.createElement(
-                'span',
+                Badge,
                 {
                   key: `${attachment.filename}-${index}`,
-                  style: {
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontSize: 11,
-                    color: colors.labelSecondary,
-                    border: `0.5px solid ${colors.border}`,
-                    borderRadius: 999,
-                    padding: '1px 6px',
-                  },
+                  className: 'cw-tag-gap',
                 },
-                `📎 ${attachment.filename}`,
+                React.createElement(IconPaperclipOutlineRegular, { size: 12 }),
+                React.createElement('span', null, attachment.filename),
                 React.createElement(
                   IconButton,
                   {
                     title: t('chat.removeAttachment'),
+                    className: 'cw-attachment-remove',
                     onClick: () => setAttachments(attachments.filter((_, i) => i !== index)),
                   },
-                  '×',
+                  React.createElement(IconCloseOutlineRegular, { size: 12 }),
                 ),
               ),
             ),
@@ -436,19 +449,12 @@ function RoomComposer(props: {
             },
             filtered.slice(0, 8).map((member) =>
               React.createElement(
-                'div',
+                Button,
                 {
                   key: memberId(member),
+                  variant: 'ghost',
+                  className: 'cw-mention-option',
                   onClick: () => insertMention(member),
-                  style: {
-                    padding: '4px 6px',
-                    borderRadius: 5,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    gap: 6,
-                    alignItems: 'center',
-                    fontSize: 12,
-                  },
                 },
                 React.createElement(Badge, null, String(member['kind'] ?? 'member')),
                 React.createElement('span', null, memberName(member)),
@@ -500,7 +506,7 @@ function RoomComposer(props: {
             title: t('chat.attach'),
             onClick: () => inputRef.current?.click(),
           },
-          '📎',
+          React.createElement(IconPaperclipOutlineRegular, { size: 14 }),
         ),
         React.createElement(
           'span',
@@ -523,6 +529,7 @@ function RoomComposer(props: {
           Button,
           {
             primary: true,
+            icon: React.createElement(IconSendOutlineRegular, { size: 14 }),
             onClick: onSend,
             disabled: !draft.trim() && attachments.length === 0,
             style: { borderRadius: 999, padding: '4px 16px' },
@@ -574,6 +581,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   )
   const [roomError, setRoomError] = React.useState<string | null>(null)
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
+  const markdownChrome = React.useMemo(() => markdownLabels(t), [t])
 
   React.useEffect(() => {
     const node = scrollRef.current
@@ -605,10 +613,10 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
 
   const coworkerSwitch = state.coworkers.map((coworker) =>
     React.createElement(
-      'button',
+      Button,
       {
         key: coworker.id,
-        type: 'button',
+        variant: 'ghost',
         title: `${coworker.displayName} · ${coworker.status}`,
         onClick: () => actions.selectCoworker(coworker.id),
         className: `cw-nav-row${coworker.id === state.activeCoworkerId ? ' is-active' : ''}`,
@@ -624,15 +632,15 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     ),
   )
 
-  const channelRow = (channel: ChannelView, icon: string): React.ReactElement => {
+  const channelRow = (channel: ChannelView, icon: React.ReactNode): React.ReactElement => {
     const unread = state.activeCoworkerId
       ? (state.unread[state.activeCoworkerId]?.[channel.id] ?? 0)
       : 0
     return React.createElement(
-      'button',
+      Button,
       {
         key: channel.id,
-        type: 'button',
+        variant: 'ghost',
         onClick: () => actions.selectChannel(channel.id),
         className: `cw-nav-row${state.activeChannelId === channel.id ? ' is-active' : ''}`,
         style: { minHeight: 32, fontSize: 13 },
@@ -703,7 +711,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         React.createElement(
           IconButton,
           { title: t('common.refresh'), onClick: () => void actions.loadBaseline() },
-          '↻',
+          React.createElement(IconRefreshOutlineRegular, { size: 14 }),
         ),
       ),
       coworkerSwitch.length === 0
@@ -726,7 +734,14 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         t('nav.direct'),
       ),
       directChannels.map((channel) =>
-        channelRow(channel, channel.kind === 'main' ? '◆' : channel.kind === 'sprite' ? '✦' : '•'),
+        channelRow(
+          channel,
+          channel.kind === 'main'
+            ? React.createElement(IconNewChatOutlineRegular, { size: 14 })
+            : channel.kind === 'sprite'
+              ? React.createElement(IconSparkleRegular, { size: 14 })
+              : React.createElement(IconUserOutlineRegular, { size: 14 }),
+        ),
       ),
       React.createElement(
         'div',
@@ -746,7 +761,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         React.createElement(
           IconButton,
           { title: t('nav.newRoom'), onClick: () => setNewRoomOpen((open) => !open) },
-          '+',
+          React.createElement(IconPlusOutlineRegular, { size: 14 }),
         ),
       ),
       roomChannels.length === 0
@@ -755,7 +770,9 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             { style: { fontSize: 11, color: colors.labelSecondary } },
             t('room.empty'),
           )
-        : roomChannels.map((channel) => channelRow(channel, '#')),
+        : roomChannels.map((channel) =>
+            channelRow(channel, React.createElement(IconUsersOutlineRegular, { size: 14 })),
+          ),
       newRoomOpen
         ? React.createElement(
             'div',
@@ -773,44 +790,33 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             React.createElement(
               Field,
               { label: t('room.name') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: newRoomName,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setNewRoomName(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
             React.createElement(
               Field,
               { label: t('room.description') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: newRoomDescription,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setNewRoomDescription(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
             React.createElement(
               Field,
               { label: t('room.policy') },
-              React.createElement(
-                'select',
-                {
-                  value: newRoomPolicy,
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                    setNewRoomPolicy(event.target.value as 'main_only' | 'member_modes'),
-                  className: 'cw-input',
-                  style: inputStyle,
-                },
-                React.createElement('option', { value: 'main_only' }, t('room.policy.main_only')),
-                React.createElement(
-                  'option',
-                  { value: 'member_modes' },
-                  t('room.policy.member_modes'),
-                ),
-              ),
+              React.createElement(Select, {
+                value: newRoomPolicy,
+                ariaLabel: t('room.policy'),
+                onChange: (value) => setNewRoomPolicy(value as 'main_only' | 'member_modes'),
+                options: [
+                  { value: 'main_only', label: t('room.policy.main_only') },
+                  { value: 'member_modes', label: t('room.policy.member_modes') },
+                ],
+              }),
             ),
             roomError
               ? React.createElement(
@@ -863,14 +869,18 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         : null,
       React.createElement('div', { style: { flex: 1 } }),
       React.createElement(
-        'button',
+        Button,
         {
-          type: 'button',
+          variant: 'ghost',
           className: `cw-nav-row${state.view === 'settings' ? ' is-active' : ''}`,
           onClick: () => actions.setView('settings'),
           style: { marginTop: 4 },
         },
-        React.createElement('span', { style: { opacity: 0.8 } }, '⚙'),
+        React.createElement(
+          'span',
+          { style: { opacity: 0.8 } },
+          React.createElement(IconSettingsOutlineRegular, { size: 14 }),
+        ),
         t('settings.open'),
       ),
     ),
@@ -907,8 +917,12 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               null,
               React.createElement(
                 Button,
-                { small: true, onClick: () => actions.setView('chat') },
-                `← ${t('settings.backToChat')}`,
+                {
+                  small: true,
+                  icon: React.createElement(IconChevronLeftOutlineRegular, { size: 14 }),
+                  onClick: () => actions.setView('chat'),
+                },
+                t('settings.backToChat'),
               ),
               React.createElement(
                 'div',
@@ -967,12 +981,20 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               ),
               React.createElement(
                 Button,
-                { small: true, onClick: () => actions.setView('settings') },
-                `⚙ ${t('settings.open')}`,
+                {
+                  small: true,
+                  icon: React.createElement(IconSettingsOutlineRegular, { size: 14 }),
+                  onClick: () => actions.setView('settings'),
+                },
+                t('settings.open'),
               ),
               React.createElement(
                 Button,
-                { small: true, onClick: () => actions.markRead(state.activeChannelId, true) },
+                {
+                  small: true,
+                  icon: React.createElement(IconCheckOutlineRegular, { size: 14 }),
+                  onClick: () => actions.markRead(state.activeChannelId, true),
+                },
                 t('room.read'),
               ),
             ),
@@ -1001,19 +1023,11 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                   },
                   room.members.map((member) =>
                     React.createElement(
-                      'span',
+                      Badge,
                       {
                         key: memberId(member),
-                        style: {
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          border: `0.5px solid ${colors.border}`,
-                          borderRadius: 999,
-                          padding: '1px 7px',
-                          fontSize: 11,
-                          color: colors.labelSecondary,
-                        },
+                        tone: 'neutral',
+                        className: 'cw-tag-gap',
                       },
                       React.createElement(Badge, null, String(member['kind'] ?? 'member')),
                       memberName(member),
@@ -1086,6 +1100,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                         key: message.id,
                         t,
                         message,
+                        labels: markdownChrome,
                         onQuote: setQuote,
                       }),
                     ),

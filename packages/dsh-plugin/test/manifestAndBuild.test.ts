@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -12,6 +12,21 @@ const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'),
   string,
   unknown
 >
+
+/** The eleven baseline browser modules DSH exposes to every Client module. */
+const BASELINE_MODULES = new Set([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  'zod',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+])
 
 function ensureDist(): void {
   if (!existsSync(path.join(packageRoot, 'dist', 'index.js'))) {
@@ -26,6 +41,14 @@ function ensureDist(): void {
       stdio: 'inherit',
     })
   }
+}
+
+function clientSourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) return clientSourceFiles(full)
+    return /\.(ts|tsx)$/.test(entry.name) ? [full] : []
+  })
 }
 
 function localeKeys(value: unknown, prefix = ''): string[] {
@@ -130,6 +153,25 @@ describe('DSH plugin build artifacts', () => {
     // The baseline UI packages are external; their implementation is not inlined.
     expect(client).not.toContain('function createSlotRegistry')
     expect(client.toLowerCase()).not.toContain('react-dom.development')
+  })
+
+  it('keeps the Client bundle on DSH baseline modules and primitives', () => {
+    ensureDist()
+    const client = readFileSync(path.join(packageRoot, 'dist', 'client.js'), 'utf8')
+    expect(client).toContain('require("@deepseek-ai/dsh-client-ui-primitives")')
+    const required = [...client.matchAll(/require\("([^"]+)"\)/g)].map((match) => match[1]!)
+    for (const specifier of new Set(required)) {
+      expect(BASELINE_MODULES.has(specifier), specifier).toBe(true)
+    }
+
+    const source = clientSourceFiles(path.join(packageRoot, 'src', 'client'))
+      .map((file) => readFileSync(file, 'utf8'))
+      .join('\n')
+    expect(source).not.toMatch(/<select\b/)
+    expect(source).not.toMatch(/createElement\(\s*['"]select['"]/)
+    expect(source).not.toMatch(/<details\b/)
+    expect(source).not.toMatch(/createElement\(\s*['"]details['"]/)
+    expect(source).not.toMatch(/type:\s*['"]checkbox['"]/)
   })
 
   it('emits a standalone Host module with workspace packages inlined', () => {

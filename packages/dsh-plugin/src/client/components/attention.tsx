@@ -1,7 +1,15 @@
 import * as React from 'react'
+import {
+  IconCheckOutlineRegular,
+  IconClockOutlineRegular,
+  IconCloseOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconTrashOutlineRegular,
+  IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerDetail, CoworkerView } from '../types.js'
 import type { CoworkerStore } from '../store.js'
-import { Badge, Button, EmptyState, Field, colors, inputStyle } from './ui.js'
+import { Badge, Button, EmptyState, Field, Select, TextInput, colors } from './ui.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -232,6 +240,7 @@ export function AttentionPanel(props: {
                     Button,
                     {
                       small: true,
+                      icon: React.createElement(IconUsersOutlineRegular, { size: 14 }),
                       onClick: () => {
                         setOwnerId(id)
                       },
@@ -264,58 +273,46 @@ export function AttentionPanel(props: {
             React.createElement(
               Field,
               { label: t('attention.owner') },
-              React.createElement(
-                'select',
-                {
-                  value: ownerId,
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                    setOwnerId(event.target.value),
-                  className: 'cw-input',
-                  style: inputStyle,
-                },
-                (list.length > 0 ? list.map((owner) => text(owner['owner_id'])) : ['main']).map(
-                  (id) => React.createElement('option', { key: id, value: id }, id),
-                ),
-              ),
+              React.createElement(Select, {
+                value: ownerId,
+                ariaLabel: t('attention.owner'),
+                onChange: (value) => setOwnerId(value),
+                options: (list.length > 0
+                  ? list.map((owner) => text(owner['owner_id']))
+                  : ['main']
+                ).map((id) => ({ value: id, label: id })),
+              }),
             ),
             React.createElement(
               Field,
               { label: t('attention.mode') },
-              React.createElement(
-                'select',
-                {
-                  value: mode,
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                    setMode(event.target.value),
-                  className: 'cw-input',
-                  style: inputStyle,
-                },
-                ['immediate', 'digest', 'badge', 'mention_or_badge'].map((value) =>
-                  React.createElement('option', { key: value, value }, value),
-                ),
-              ),
+              React.createElement(Select, {
+                value: mode,
+                ariaLabel: t('attention.mode'),
+                onChange: (value) => setMode(value),
+                options: ['immediate', 'digest', 'badge', 'mention_or_badge'].map((value) => ({
+                  value,
+                  label: value,
+                })),
+              }),
             ),
             React.createElement(
               Field,
               { label: t('attention.channel') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: channelKey,
                 placeholder: 'room:frontend',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setChannelKey(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
             React.createElement(
               Field,
               { label: t('attention.reason') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: reason,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setReason(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
           ),
@@ -327,6 +324,7 @@ export function AttentionPanel(props: {
               {
                 small: true,
                 primary: true,
+                icon: React.createElement(IconCheckOutlineRegular, { size: 14 }),
                 disabled: busy || !channelKey.trim(),
                 onClick: () => {
                   void run(async () => {
@@ -345,6 +343,7 @@ export function AttentionPanel(props: {
               Button,
               {
                 small: true,
+                icon: React.createElement(IconCloseOutlineRegular, { size: 14 }),
                 disabled: busy || !channelKey.trim(),
                 onClick: () => {
                   void run(async () => {
@@ -363,6 +362,7 @@ export function AttentionPanel(props: {
               Button,
               {
                 small: true,
+                icon: React.createElement(IconRefreshOutlineRegular, { size: 14 }),
                 onClick: () => {
                   void run(async () => {
                     await actions.refreshAttention()
@@ -378,12 +378,10 @@ export function AttentionPanel(props: {
             React.createElement(
               Field,
               { label: t('attention.focus') },
-              React.createElement('input', {
+              React.createElement(TextInput, {
                 value: focus,
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setFocus(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
             React.createElement(
@@ -392,17 +390,16 @@ export function AttentionPanel(props: {
               React.createElement(
                 'div',
                 { style: { display: 'flex', gap: 6 } },
-                React.createElement('input', {
+                React.createElement(TextInput, {
                   value: version,
                   onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                     setVersion(event.target.value),
-                  className: 'cw-input',
-                  style: inputStyle,
                 }),
                 React.createElement(
                   Button,
                   {
                     small: true,
+                    icon: React.createElement(IconClockOutlineRegular, { size: 14 }),
                     disabled: busy,
                     onClick: () => {
                       void run(async () => {
@@ -421,26 +418,22 @@ export function AttentionPanel(props: {
             React.createElement(
               'div',
               { style: { display: 'grid', gridTemplateColumns: '110px 1fr', gap: 6 } },
-              React.createElement(
-                'select',
-                {
-                  value: ruleKind,
-                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
-                    setRuleKind(event.target.value as 'keyword' | 'sender' | 'channel'),
-                  className: 'cw-input',
-                  style: inputStyle,
-                },
-                ['keyword', 'sender', 'channel'].map((value) =>
-                  React.createElement('option', { key: value, value }, value),
-                ),
-              ),
-              React.createElement('input', {
+              React.createElement(Select, {
+                value: ruleKind,
+                ariaLabel: t('attention.policy'),
+                size: 'sm',
+                style: { width: 110 },
+                onChange: (value) => setRuleKind(value as 'keyword' | 'sender' | 'channel'),
+                options: ['keyword', 'sender', 'channel'].map((value) => ({
+                  value,
+                  label: value,
+                })),
+              }),
+              React.createElement(TextInput, {
                 value: rulePattern,
                 placeholder: 'pattern',
                 onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                   setRulePattern(event.target.value),
-                className: 'cw-input',
-                style: inputStyle,
               }),
             ),
           ),
@@ -451,6 +444,7 @@ export function AttentionPanel(props: {
               Button,
               {
                 small: true,
+                icon: React.createElement(IconCheckOutlineRegular, { size: 14 }),
                 disabled: busy || (!focus.trim() && !rulePattern.trim()),
                 onClick: () => {
                   void run(async () => {
@@ -474,6 +468,7 @@ export function AttentionPanel(props: {
               Button,
               {
                 small: true,
+                icon: React.createElement(IconTrashOutlineRegular, { size: 14 }),
                 disabled: busy || !removeRule.trim(),
                 onClick: () => {
                   void run(async () => {
@@ -489,12 +484,10 @@ export function AttentionPanel(props: {
           React.createElement(
             Field,
             { label: 'Rule id' },
-            React.createElement('input', {
+            React.createElement(TextInput, {
               value: removeRule,
               onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
                 setRemoveRule(event.target.value),
-              className: 'cw-input',
-              style: inputStyle,
             }),
           ),
         )
