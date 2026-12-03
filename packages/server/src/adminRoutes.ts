@@ -1660,7 +1660,9 @@ export function createAdminRouter(options: {
     return c.json({
       ok: true,
       name,
-      confirmation_name: name,
+      // The console sends this name back to the dangerous routes, so it has to be
+      // the exact name `checkConfirmName` compares against.
+      confirmation_name: expectedConfirmationName(),
       setup_required: runtime.state.setup_mode,
     })
   })
