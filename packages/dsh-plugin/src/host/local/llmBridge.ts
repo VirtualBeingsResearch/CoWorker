@@ -26,6 +26,7 @@ export interface LlmAdapter {
     tools?: readonly unknown[]
     temperature?: number
     maxTokens?: number
+    sessionId?: string
     signal?: AbortSignal
   }): AsyncIterable<DshStreamChunk>
   defaultModel?(): Promise<{ provider: string; model: string } | null>
@@ -35,6 +36,13 @@ export interface LlmAdapter {
 export interface DshLlmBridgeOptions {
   readonly llm: LlmAdapter
   readonly token?: string
+  /**
+   * Stable session identity passed to `ctx.llm.stream({ sessionId })` when an
+   * incoming OpenAI request does not supply one. DSH adapters and `llm/stream`
+   * middleware (such as `dsh-opencode-session` and built-in OpenCode/DeepSeek
+   * routing headers) require `sessionId` for sticky routing and prompt cache.
+   */
+  readonly sessionId?: string
   readonly logger?: {
     info(...args: unknown[]): void
     warn(...args: unknown[]): void
@@ -85,6 +93,8 @@ interface OpenAIRequest {
   readonly max_tokens?: number
   readonly max_completion_tokens?: number
   readonly stream_options?: { readonly include_usage?: boolean }
+  readonly prompt_cache_key?: string
+  readonly user?: string
 }
 
 interface ParsedModel {
@@ -95,6 +105,24 @@ interface ParsedModel {
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 const IMAGE_DATA_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i
 const DEFAULT_MODEL_ID = 'dsh-default'
+const SESSION_HEADERS = [
+  'x-opencode-session',
+  'x-deepseek-harness-session-id',
+  'x-session-id',
+  'x-session-affinity',
+  'x-coworker-session-id',
+] as const
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const trimmed = item.trim()
+      if (trimmed) return trimmed
+    }
+  }
+  return ''
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -242,6 +270,7 @@ function finishReasonOf(kind: string): 'stop' | 'tool_calls' | 'length' {
  */
 export class DshLlmBridgeServer {
   private readonly token: string
+  private readonly defaultSessionId: string
   private readonly llm: LlmAdapter
   private readonly logger: DshLlmBridgeOptions['logger']
   private server: Server | null = null
@@ -254,6 +283,8 @@ export class DshLlmBridgeServer {
     this.llm = options.llm
     this.logger = options.logger
     this.token = options.token?.trim() || randomBytes(32).toString('base64url')
+    this.defaultSessionId =
+      options.sessionId?.trim() || `coworker-bridge-${randomBytes(8).toString('hex')}`
   }
 
   get info(): BridgeInfo {
@@ -526,6 +557,18 @@ export class DshLlmBridgeServer {
     return { system: systemParts.join('\n\n'), messages: converted }
   }
 
+  private resolveSessionId(req: IncomingMessage, body: OpenAIRequest): string {
+    for (const header of SESSION_HEADERS) {
+      const value = firstHeaderValue(req.headers[header])
+      if (value) return value
+    }
+    const cacheKey = asString(body.prompt_cache_key).trim()
+    if (cacheKey) return cacheKey
+    const user = asString(body.user).trim()
+    if (user) return user
+    return this.defaultSessionId
+  }
+
   private async handleCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let body: OpenAIRequest
     try {
@@ -557,6 +600,7 @@ export class DshLlmBridgeServer {
       return
     }
     const { system, messages } = built
+    const sessionId = this.resolveSessionId(req, body)
     const options = {
       provider: resolved.provider,
       model: resolved.model,
@@ -569,6 +613,7 @@ export class DshLlmBridgeServer {
         : typeof body.max_completion_tokens === 'number'
           ? { maxTokens: body.max_completion_tokens }
           : {}),
+      sessionId,
       signal: abort.signal,
     }
     const completionId = `chatcmpl-${randomBytes(8).toString('hex')}`

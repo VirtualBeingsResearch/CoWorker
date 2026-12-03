@@ -227,6 +227,7 @@ export class LocalCoworkerManager {
       if (!this.bridge && this.options.llm) {
         this.bridge = new DshLlmBridgeServer({
           llm: this.options.llm,
+          sessionId: `coworker-local:${this.options.instanceId}`,
           ...(this.options.logger ? { logger: this.options.logger } : {}),
         })
       }

@@ -205,6 +205,7 @@ export interface DshLlm {
     tools?: readonly unknown[]
     temperature?: number
     maxTokens?: number
+    sessionId?: string
     signal?: AbortSignal
   }): AsyncIterable<DshStreamChunk>
 }

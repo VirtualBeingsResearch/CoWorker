@@ -255,4 +255,51 @@ describe('DSH LLM bridge', () => {
     const payload = (await response.json()) as Record<string, unknown>
     expect((payload['error'] as Record<string, unknown>)['message']).toContain('messages')
   })
+
+  it('always forwards a stable sessionId for DSH llm/stream plugins and provider routing', async () => {
+    const adapter = new MockAdapter()
+    const bridge = new DshLlmBridgeServer({
+      llm: adapter,
+      sessionId: 'coworker-local:local-1',
+    })
+    await bridge.start()
+    cleanups.push(() => bridge.close())
+    const base = bridge.info.url
+    const token = bridge.info.token
+
+    // Default bridge sessionId when caller sends no session header or cache key.
+    await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: auth(token),
+      body: JSON.stringify({
+        model: 'dsh-default',
+        messages: [{ role: 'user', content: 'Turn 1' }],
+      }),
+    })
+    expect(adapter.calls[0]?.sessionId).toBe('coworker-local:local-1')
+
+    // Body prompt_cache_key overrides default when present.
+    await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: auth(token),
+      body: JSON.stringify({
+        model: 'dsh-default',
+        prompt_cache_key: 'coworker:openai:abc123',
+        messages: [{ role: 'user', content: 'Turn 2' }],
+      }),
+    })
+    expect(adapter.calls[1]?.sessionId).toBe('coworker:openai:abc123')
+
+    // Explicit header takes highest precedence (e.g. x-opencode-session).
+    await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { ...auth(token), 'x-opencode-session': 'sess-explicit-99' },
+      body: JSON.stringify({
+        model: 'dsh-default',
+        prompt_cache_key: 'coworker:openai:abc123',
+        messages: [{ role: 'user', content: 'Turn 3' }],
+      }),
+    })
+    expect(adapter.calls[2]?.sessionId).toBe('sess-explicit-99')
+  })
 })
