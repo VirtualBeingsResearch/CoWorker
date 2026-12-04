@@ -397,6 +397,11 @@ describe('RoomManager', () => {
     await expect(
       spriteAdapter.send({ participant_id: 'openai:control', message: 'nope' }),
     ).rejects.toThrow()
+    // A bubble address must fail loudly here, not fall through to the
+    // external channel bus and silently vanish.
+    await expect(
+      spriteAdapter.send({ participant_id: 'bubble:bbl_missing', message: 'nope' }),
+    ).rejects.toThrow('bubble:bbl_missing')
   })
 
   it('serves attention:control list, read, mode, feedback, inspect, and rollback actions', async () => {

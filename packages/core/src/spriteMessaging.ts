@@ -756,6 +756,12 @@ export function createSpriteCommunicateAdapter(options: {
         })
         return reply
       }
+      // A bubble is not a sprite's correspondent: without this branch the
+      // address would fall through to the external channel bus and silently
+      // vanish instead of failing loudly here.
+      if (parseBubbleParticipantId(participant)) {
+        throw new Error(tr('sprite.messaging.bubble_forbidden', { participant }))
+      }
       return deliverSpriteToExternal(
         manifest,
         options.host,
