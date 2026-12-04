@@ -471,6 +471,13 @@ export interface BubbleMiniLoopOptions {
    * to `bubble:<parent>` regardless.
    */
   ownerAddress?: string
+  /**
+   * Communicate targets a subconscious mode bubble may reach, on top of the
+   * sealed default: today the owning runtime line (`main`). The owner,
+   * everything else internal, and all external channels stay refused for mode
+   * bubbles unless opened here.
+   */
+  allowedCommunicateAddresses?: readonly string[]
 }
 
 /**
@@ -560,6 +567,7 @@ export class BubbleMiniLoop {
             sendToOwner: (message, conversationId) => this.sendToOwner(message, conversationId),
             sendToDescendant: (bubbleId, message) => this.sendToDescendant(bubbleId, message),
             isOwnDescendant: (bubbleId) => this.isOwnDescendant(bubbleId),
+            allowedServiceAddresses: options.allowedCommunicateAddresses,
           },
           this.communicateAdapter,
           this.handoffNotifier,

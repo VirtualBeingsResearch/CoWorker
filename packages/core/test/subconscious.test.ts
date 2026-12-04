@@ -371,6 +371,17 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     expect(customLoader.get('old')).toBeUndefined()
     expect(customLoader.get('custom')?.goal).toBe('English goal')
     expect(customLoader.get('custom')?.body).toContain('English identity')
+
+    // `allow_communicate` keeps only openable targets (the owning runtime
+    // line today); anything else is dropped so the wall stays sealed.
+    mkdirSync(path.join(tmpModes, 'relay'), { recursive: true })
+    writeFileSync(
+      path.join(tmpModes, 'relay', 'MODE.md'),
+      `---\nname: relay\ntrigger: manual\nallow_communicate:\n  - main\n  - attention:control\n  - weixin:boss\n---\nbody`,
+      'utf8',
+    )
+    customLoader.loadAll()
+    expect(customLoader.get('relay')?.allow_communicate).toEqual(['main'])
   })
 
   it('reports a problem in a MODE file once, and again once it changes', () => {
@@ -406,6 +417,138 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
       ),
     ])
     expect(loader.get('odd')).toBeUndefined()
+  })
+
+  it('opens only the declared communicate targets for a mode bubble and seals the rest', async () => {
+    const tmp = makeTempDir('subconscious-allow')
+    const logsDir = path.join(tmp, 'logs')
+    const modesDir = path.join(tmp, 'modes')
+    mkdirSync(path.join(modesDir, 'relay'), { recursive: true })
+    writeFileSync(
+      path.join(modesDir, 'relay', 'MODE.md'),
+      `---\nname: relay\ntrigger: manual\nmax_cycles: 4\nallow_communicate:\n  - main\n---\nRelay {bubble_id}`,
+      'utf8',
+    )
+    const modeLoader = new SubconsciousModeLoader(modesDir, 'zh-CN')
+    modeLoader.loadAll()
+
+    const bubbleStore = new BubbleStore({ maxConcurrent: 5 })
+    const ilog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+    const inbox = new InboxWatcher()
+    const observed: Array<{ participant_id: string; content: string }> = []
+    inbox.addObserver((event) => {
+      observed.push({ participant_id: event.participant_id, content: String(event.content) })
+    })
+    const identity = new Identity(path.join(tmp, 'identity'))
+    const promptBuilder = new SystemPromptBuilder({ identity })
+    const tools = new ToolRegistry()
+    const dispatched: Array<Record<string, unknown>> = []
+    tools.register({
+      definition: {
+        name: 'communicate',
+        description: 'communicate',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute(args) {
+        dispatched.push(args)
+        return `dispatch:${String(args['participant_id'])}`
+      },
+    })
+    tools.register({
+      definition: {
+        name: 'bubble_done',
+        description: 'done',
+        parameters: { type: 'object', properties: { result: { type: 'string' } } },
+      },
+      async execute() {
+        return 'done'
+      },
+    })
+
+    // The mode may report to its owning runtime; the external channel stays
+    // sealed and answers with the wall text. Neither call may reach the
+    // inherited communicate tool, which owns external dispatch.
+    const wall = tr('subconscious.intercept_communicate')
+    const reportText = tr('bubble.sent_main', { owner: 'main' })
+    let sawWall = false
+    let sawReport = false
+    const brain = new Brain('mock', 'm1')
+    let callIdx = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        callIdx += 1
+        if (!req.tools?.some((t) => t.name === 'bubble_done')) return 'main reply'
+        const inMode = req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes('Relay '),
+        )
+        if (!inMode) return 'main ok'
+        sawWall ||= req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes(wall),
+        )
+        sawReport ||= req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes(reportText),
+        )
+        if (callIdx === 1) {
+          return {
+            content: '',
+            toolCalls: [
+              {
+                id: 'c_main',
+                name: 'communicate',
+                arguments: { participant_id: 'main', message: 'mid-run status' },
+              },
+              {
+                id: 'c_ext',
+                name: 'communicate',
+                arguments: { participant_id: 'weixin:boss', message: 'nope' },
+              },
+            ],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 8 },
+            reasoningContent: null,
+          }
+        }
+        expect(sawWall).toBe(true)
+        expect(sawReport).toBe(true)
+        return {
+          content: '',
+          toolCalls: [{ id: 'c_done', name: 'bubble_done', arguments: { result: 'reported' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 10, output_tokens: 8 },
+          reasoningContent: null,
+        }
+      }),
+    )
+
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore,
+      brain,
+      toolRegistry: tools,
+      promptBuilder,
+      inbox,
+      logsDir,
+      interactionLog: ilog,
+      modeLoader,
+    })
+    const mode = modeLoader.get('relay')
+    expect(mode?.allow_communicate).toEqual(['main'])
+    expect(await scheduler.spawn(mode!, [])).toBe(true)
+    const bubbleId = scheduler.getActiveByMode()['relay']
+    expect(bubbleId).toBeTruthy()
+    await bubbleStore.get(bubbleId!)!.promise
+
+    // The opened owner line reached the runtime inbox; the external target
+    // was refused with the wall text and never reached the inherited tool.
+    expect(dispatched).toEqual([])
+    expect(sawWall).toBe(true)
+    expect(sawReport).toBe(true)
+    expect(
+      observed.some((event) => event.participant_id.startsWith('bubble:') && event.content),
+    ).toBe(true)
   })
 
   it('triggers pre_compress + periodic subconscious silently and saves/loads state', async () => {

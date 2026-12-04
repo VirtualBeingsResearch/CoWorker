@@ -6,6 +6,7 @@ import { tr } from '@coworker/i18n'
 import { asStringList } from './assets.js'
 import type { Bubble } from './bubble.js'
 import { getLogger } from './logger.js'
+import { MAIN_PARTICIPANT_ID } from './spriteMessaging.js'
 
 const log = getLogger('core.subconsciousMode')
 
@@ -16,6 +17,16 @@ export type SubconsciousPreCompressContext = 'full' | 'slice'
 const VALID_TRIGGERS = new Set<SubconsciousTrigger>(['periodic', 'garden', 'cold_floor', 'manual'])
 const VALID_CONTEXT_BUILDERS = new Set<SubconsciousContextBuilder>(['short_term', 'garden'])
 const VALID_PRE_COMPRESS_CONTEXTS = new Set<SubconsciousPreCompressContext>(['full', 'slice'])
+
+/**
+ * Targets a mode may open through `allow_communicate`. Deliberately narrow:
+ * today only the owning runtime line (`main`), so a silent mode can report
+ * mid-run like an ordinary bubble; per-owner internal service addresses join
+ * this set deliberately as the runtime grows them. Sprites, rooms, other
+ * bubbles, and external channels stay behind the wall no matter what a MODE
+ * file asks for.
+ */
+const OPENABLE_COMMUNICATE_TARGETS = new Set<string>([MAIN_PARTICIPANT_ID])
 
 export interface SubconsciousModeOptions {
   name: string
@@ -33,6 +44,8 @@ export interface SubconsciousModeOptions {
   maxCycles?: number
   goal?: string
   extraIntercepts?: string[]
+  /** Communicate targets this mode's bubble may reach (owner line, vetted services). */
+  allowCommunicate?: string[]
   grantsTaskStore?: boolean
   injectSkillAnomalies?: boolean
   injectTelemetry?: boolean
@@ -60,6 +73,7 @@ export class SubconsciousMode {
   readonly max_cycles: number
   readonly goal: string
   readonly extra_intercepts: string[]
+  readonly allow_communicate: string[]
   readonly grants_task_store: boolean
   readonly inject_skill_anomalies: boolean
   readonly inject_telemetry: boolean
@@ -86,6 +100,7 @@ export class SubconsciousMode {
     this.max_cycles = opts.maxCycles ?? 0
     this.goal = opts.goal ?? ''
     this.extra_intercepts = opts.extraIntercepts ?? []
+    this.allow_communicate = opts.allowCommunicate ?? []
     this.grants_task_store = opts.grantsTaskStore ?? false
     this.inject_skill_anomalies = opts.injectSkillAnomalies ?? false
     this.inject_telemetry = opts.injectTelemetry ?? false
@@ -333,6 +348,19 @@ export class SubconsciousModeLoader {
       return Number.isFinite(n) ? Math.trunc(n) : 0
     }
 
+    // Only the owning runtime line and vetted service addresses may be
+    // opened; anything else (sprites, rooms, other bubbles, external
+    // channels) is dropped with a warning instead of silently weakening the
+    // wall.
+    const allowCommunicate = asStringList(fm['allow_communicate']).filter((entry) => {
+      if (OPENABLE_COMMUNICATE_TARGETS.has(entry)) return true
+      this.warn(
+        warnings,
+        tr('log.mode_invalid_allow_communicate', { path: filePath, value: entry }),
+      )
+      return false
+    })
+
     return new SubconsciousMode({
       name,
       body,
@@ -349,6 +377,7 @@ export class SubconsciousModeLoader {
       maxCycles: intField('max_cycles'),
       goal,
       extraIntercepts: asStringList(fm['extra_intercepts']),
+      allowCommunicate,
       grantsTaskStore: Boolean(fm['grants_task_store']),
       injectSkillAnomalies: Boolean(fm['inject_skill_anomalies']),
       injectTelemetry: Boolean(fm['inject_telemetry']),
