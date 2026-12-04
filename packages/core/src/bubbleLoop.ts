@@ -471,6 +471,13 @@ export interface BubbleMiniLoopOptions {
    * to `bubble:<parent>` regardless.
    */
   ownerAddress?: string
+  /**
+   * Vetted internal service addresses (e.g. `attention:control`) a
+   * subconscious mode bubble may address through `communicate`, on top of the
+   * sealed default. The owner, the mainline, and every other internal or
+   * external target stay refused for mode bubbles regardless.
+   */
+  allowedCommunicateAddresses?: readonly string[]
 }
 
 /**
@@ -560,6 +567,7 @@ export class BubbleMiniLoop {
             sendToOwner: (message, conversationId) => this.sendToOwner(message, conversationId),
             sendToDescendant: (bubbleId, message) => this.sendToDescendant(bubbleId, message),
             isOwnDescendant: (bubbleId) => this.isOwnDescendant(bubbleId),
+            allowedServiceAddresses: options.allowedCommunicateAddresses,
           },
           this.communicateAdapter,
           this.handoffNotifier,

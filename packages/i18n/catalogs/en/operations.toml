@@ -9,6 +9,7 @@ shutdown_tasks_stuck = "Background tasks did not stop within 10s; force-cancelli
 mode_invalid_trigger = "MODE file {{path}} has invalid trigger='{{value}}'; falling back to 'periodic'."
 mode_invalid_context_builder = "MODE file {{path}} has invalid context_builder='{{value}}'; falling back to 'short_term'."
 mode_invalid_pre_compress_context = "MODE file {{path}} has invalid pre_compress_context='{{value}}'; falling back to 'full'."
+mode_invalid_allow_communicate = "MODE file {{path}} has invalid allow_communicate entry '{{value}}'; only vetted internal service addresses can be opened, so it was dropped."
 inbox_file_failed = "Failed to process inbox file {{path}}: {{error}}"
 file_write_failed = "The log file could not be written; log lines stay on the console until it recovers"
 file_write_resumed = "The log file is writable again; {{batches}} batch(es) of log lines were dropped while it was not"

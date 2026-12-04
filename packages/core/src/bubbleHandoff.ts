@@ -212,6 +212,13 @@ export interface BubbleCommunicateRouting {
   sendToDescendant: (bubbleId: string, message: string) => string
   /** Whether `bubbleId` names a bubble of this bubble's own subtree. */
   isOwnDescendant: (bubbleId: string) => boolean
+  /**
+   * Vetted internal service addresses (e.g. `attention:control`) a subconscious
+   * mode bubble may additionally address. Only these are dispatched through the
+   * inherited main communicate tool; the owner, the mainline, and every other
+   * internal or external target stay refused for mode bubbles.
+   */
+  allowedServiceAddresses?: readonly string[]
 }
 
 /**
@@ -246,7 +253,7 @@ export function createBubbleCommunicateTool(
     prepareBatch(calls) {
       base.prepareBatch?.(calls)
     },
-    async execute(args) {
+    async execute(args, context) {
       const participantId =
         typeof args['participant_id'] === 'string' ? args['participant_id'].trim() : ''
       const message = typeof args['message'] === 'string' ? args['message'] : ''
@@ -256,9 +263,14 @@ export function createBubbleCommunicateTool(
           : null
       if (!participantId) throw new Error(tr('tool_result.communicate.participant_required'))
 
+      // A subconscious mode bubble keeps the wall between the silent thread
+      // and its runtime: even the owner address stays refused, whatever the
+      // mode opened.
+      const modeSealed = Boolean(bubble.mode)
       // A nested bubble reports to its parent while the parent is active.
       const parentAddress = bubble.parent_id ? bubbleParticipantId(bubble.parent_id) : null
       if (participantId === routing.ownerAddress || participantId === parentAddress) {
+        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
         return routing.sendToOwner(message, conversationId)
       }
       const descendantId = parseBubbleParticipantId(participantId)
@@ -274,6 +286,13 @@ export function createBubbleCommunicateTool(
         return routing.sendToDescendant(descendantId, message)
       }
       if (parseInternalAddress(participantId)) {
+        if (modeSealed && (routing.allowedServiceAddresses ?? []).includes(participantId)) {
+          // The mode opened this vetted service address; the inherited main
+          // communicate tool owns the per-owner dispatch (e.g. the main
+          // line's attention policy for `attention:control`).
+          return base.execute(args, context)
+        }
+        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
         throw new Error(
           tr('tool_result.communicate.internal_forbidden', {
             participant: participantId,
@@ -282,6 +301,7 @@ export function createBubbleCommunicateTool(
         )
       }
       if (!bubble.participant_id || participantId !== bubble.participant_id) {
+        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
         throw new Error(
           tr('tool_result.communicate.bubble_external_forbidden', {
             participant: participantId,
