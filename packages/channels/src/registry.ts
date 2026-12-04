@@ -6,7 +6,7 @@ import {
   type ConnectionSummary,
 } from '@coworker/core'
 import { ChannelAccessDeniedError, ChannelAccessPolicy, type AccessDirection } from './access.js'
-import { isDesktopProtocolParticipant } from './desktopRegistry.js'
+import { isDesktopProtocolParticipant } from './workbenchProtocol.js'
 import { CHANNEL_UPLOAD_SOURCE } from './outboundUpload.js'
 import type { ChannelProgressCoordinator, ClosePlaceholdersOptions } from './progress.js'
 import { ChannelTrafficStore, type ChannelTrafficActor } from './traffic.js'

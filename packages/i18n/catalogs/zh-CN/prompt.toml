@@ -77,9 +77,11 @@ wecom = '''企业微信：
 - `wecom:single:{userid}` 是一个人；`wecom:group:{chatid}` 是群聊。群消息会在内容前标注发送者（`[发送者 userid=...]`）——userid 是企微原始 ID，仅作提示，本身不是可回复的地址。
 - 联系真人使用完整 `wecom:single:{userid}`（群则用 `wecom:group:{chatid}`）；回复群消息即回复整个群。群消息的 `conversation_id` 只在**首次使用**时有效：带上它，消息会以**引用**对应入站消息的形式发出（接收方看到它挂在原消息之下）；此后同一 `conversation_id` 不再生效，退化为普通消息。
 - 支持纯文本以及 `image`、`file` 附件。正文会立刻发出。附件在后台上传，`communicate` 返回时文件尚未送达。你之后会收到上传结果；不要把成功状态转述成新的企业微信消息。上传失败时，聊天里会有一条失败说明，只在需要重试时补发失败的文件。'''
-stream = '''Stream / 桌面：
-- participant_id 是注册客户端或桌面 actor 的地址（如 `coworker-desktop:d:{actor}:{random}`），也可能是客户端自选的 id。
-- 存在 `conversation_id` 时表示该 participant 下的某个会话。一个人可能跨多个会话使用多个地址。'''
+stream = '''Stream / 工作台（Workbench）：
+- participant_id 是注册客户端或 DSH 工作台的地址（如 `coworker-dsh:d:{actor}:{random}`），也可能是客户端自选的 id。已连接的 `coworker-dsh:*` 会直接出现在 `list_connections` 中；不再有固定的注册表 pin。
+- 存在 `conversation_id` 时表示该 participant 下的某个会话。一个人可能跨多个会话使用多个地址。
+- 需要工作台信息时按需查询：`communicate(participant_id="coworker-dsh:...", extra={"operation": "list_projects" | "list_conversations" | "get_capabilities" | "read_conversation" | "status", ...})`。2 秒内完成的结果会直接返回；更慢的结果会异步送达收件箱。
+- 操作本地 DSH 会话：`extra={"operation": "start_local_agent" | "resume_local_agent" | "cancel_local_agent", ...}`；也可以直接用 `communicate(participant_id, conversation_id="<session_id>", message="...")` 继续对话。'''
 openai = '''OpenAI 兼容 HTTP：
 - `openai:control` 是额外通信令牌的控制地址，不是人，不要 persona bind。只从主线用 `communicate(participant_id="openai:control", extra={...})` 签发、轮换、作废或列出 extras；泡泡不要向 control 发令。
 - 额外令牌操作：`{"action":"issue","name":"<短名>"}`（可用 `person_id` 或 `person` 当场 bind）、`{"action":"rotate","name":"<短名>"}`、`{"action":"revoke","name":"<短名>"}`、`{"action":"list"}`。短名匹配 `[a-z][a-z0-9_-]{0,31}`，不能叫 `api` 或 `control`。不能在这里签发、轮换或作废 Desktop/Relay 主令牌。
@@ -91,6 +93,9 @@ progress = '''处理中占位：
 - 对该会话的第一次 `communicate` 会覆盖占位。不要再单独发送「已收到」或「正在思考」；直接回复实质内容。
 - 对方又来新消息时，系统会把旧占位换成「收到后续消息」并结束。
 - 长时间没回复的占位会被系统换成一句中性说明并结束。之后你仍可以用 `communicate` 回复，但那会作为一条新消息发出，不再覆盖占位。'''
+
+[prompt.coworker_bridge]
+collab_hint = '''[CoWorker 协作消息 · 来自 {{coworker_name}} (id={{coworker_id}})：途中可随时调用 send_to_coworker(coworker="{{coworker_id}}", message=...) 回复；本轮结束后的最终回答也会自动回传。]'''
 
 [sprite.prompt]
 main_unnamed = "主线"

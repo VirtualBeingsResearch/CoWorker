@@ -156,7 +156,7 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
         authorization: `Bearer ${TEST_TOKEN}`,
       },
       body: JSON.stringify({
-        sender_id: 'coworker-desktop:client-1',
+        sender_id: 'coworker-dsh:client-1',
         protocol_version: 2,
         message_id: 'msg-bad',
         type: 'desktop.chat',
@@ -167,7 +167,7 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
 
     // Valid desktop message -> accepted, duplicate: false
     const desktopBody = JSON.stringify({
-      sender_id: 'coworker-desktop:client-1',
+      sender_id: 'coworker-dsh:client-1',
       protocol_version: 1,
       message_id: 'msg-dedup-1',
       type: 'desktop.chat',

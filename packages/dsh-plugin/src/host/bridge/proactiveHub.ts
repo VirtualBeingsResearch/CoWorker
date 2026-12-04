@@ -96,6 +96,11 @@ export interface ProactiveHubOptions {
     coworkerId: string,
     payload: Record<string, unknown>,
   ) => void | Promise<void>
+  /** Route a `conversation_id=<local session>` chat frame straight to that session. */
+  readonly onSessionMessage?: (
+    coworkerId: string,
+    payload: Record<string, unknown>,
+  ) => boolean | Promise<boolean>
   readonly displayName?: (coworkerId: string) => string
   readonly toast?: boolean
   readonly now?: () => Date
@@ -594,11 +599,23 @@ export class ProactiveHub {
   private async ingestChat(state: CoworkerState, payload: Record<string, unknown>): Promise<void> {
     const extra = record(payload['extra'])
     if (text(extra['operation'])) {
+      // A command may carry `message` as its prompt; returning unconditionally
+      // keeps it out of human chat tabs, unread counts, and toasts.
       await this.options.onCommand?.(state.coworkerId, payload)
-      if (!text(payload['message'] ?? payload['content'])) return
+      return
     }
     const actor = text(payload['actor']) || 'main'
     const conversationId = text(payload['conversation_id'])
+    if (
+      conversationId &&
+      conversationId !== 'main' &&
+      !conversationId.startsWith('sprite:') &&
+      !conversationId.startsWith('bubble:') &&
+      !conversationId.startsWith('room:')
+    ) {
+      const handled = await this.options.onSessionMessage?.(state.coworkerId, payload)
+      if (handled) return
+    }
     const spriteId = text(record(extra['sprite'])['id'])
     const bubbleId = text(record(extra['bubble'])['id'])
     let channelId = conversationId || actor

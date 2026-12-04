@@ -132,7 +132,7 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     const res = await postMessage(
       app,
       {
-        sender_id: 'coworker-desktop:desk-1',
+        sender_id: 'coworker-dsh:desk-1',
         protocol_version: 1,
         message_id: 'msg-empty-thread',
         type: 'desktop.thread.event',
@@ -217,7 +217,7 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
       writeConsole: (line) => consoleLines.push(line),
     })
     const desktopMessage = {
-      sender_id: 'coworker-desktop:desk-1',
+      sender_id: 'coworker-dsh:desk-1',
       protocol_version: 1,
       message_id: 'msg-retried-by-bridge',
       type: 'desktop.thread.event',
@@ -242,7 +242,7 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     expect(consoleLines.filter((line) => line.includes('Duplicate desktop message_id'))).toEqual([])
     await flushLogging()
     expect(readFileSync(logFile, 'utf8')).toContain(
-      `${'DEBUG'.padEnd(8)} | server.app | Duplicate desktop message_id msg-retried-by-bridge ignored {"sender_id":"coworker-desktop:desk-1","type":"desktop.thread.event"}`,
+      `${'DEBUG'.padEnd(8)} | server.app | Duplicate desktop message_id msg-retried-by-bridge ignored {"sender_id":"coworker-dsh:desk-1","type":"desktop.thread.event"}`,
     )
   })
 })

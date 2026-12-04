@@ -11,7 +11,7 @@
 - **远程搭档连接（直连与 E2EE Relay）**：支持 HTTPS 生产直连与 `coworker-relay` 端到端加密隧道（`http(s)://<relay>/i/{instance_id}`，内层固定公钥 TLS 1.3 + Ed25519 客户端证明，验证失败绝不降级明文）。
 - **本地搭档子进程 + DSH 模型桥接**：可在插件设置中一键启用本机独立子进程托管的 `@coworker/server`（数据隔离在 `$DSH_HOME/coworker/<id>`），并通过仅监听 `127.0.0.1`、带随机 32 字节一次性 Token 的回环代理复用 DSH 已配置的 `ctx.llm` 模型与账号，无需重复填写 API Key；也保留 CoWorker 独立覆盖 Provider 的能力。
 - **主动发起对话与非阻塞交互**：Host 侧维持到各搭档的常驻 SSE 长连接；当搭档因闹钟、任务完成、潜意识反思或泡泡回复而主动发起消息时，插件立即更新侧边栏未读角标并通过 `shell.overlay` Toast 与可选桌面通知提醒，点击直达会话。思考或泡泡接管期间输入框保持可随时追发。
-- **本地多智能体与 Subagent 协同**：自动发现 DSH 已注册的 Agent Presets（如 `standard`、`ptc`、`minimal`、`cordis`）及按需安装的 Subagent Providers（如 Codex、Claude Code 插件），作为动态 `coworker-dsh:` Actor 上报快照给搭档；向本地智能体注入 `list_coworkers` / `send_to_coworker` 工具，并桥接 `approval/request` 与 `user-questions/request`（支持按 `permissions_mode` × `approvals_reviewer` 控制本机审批或搭档代审，超时 fail-closed）。
+- **本地多智能体与 Subagent 协同**：自动发现 DSH 已注册的 Agent Presets（如 `standard`、`ptc`、`minimal`、`cordis`）及按需安装的 Subagent Providers（如 Codex、Claude Code 插件），作为动态 `coworker-dsh:` Actor 出现在搭档的 `list_connections()` 中；按需响应 `communicate(..., extra={"operation": ...})` 的工作台命令（项目/会话查询、能力与状态、本地会话创建/续跑/取消），并支持 `conversation_id=<session_id>` 的双向本地会话对话。向本地智能体注入 `list_coworkers` / `send_to_coworker` 工具，并桥接 `approval/request` 与 `user-questions/request`（支持按 `permissions_mode` × `approvals_reviewer` 控制本机审批或搭档代审，超时 fail-closed）。
 - **精灵群聊（Rooms）与自进化注意力**：在 DSH 中创建包含用户、主线搭档、多个精灵及按需挂载本地智能体的群聊，支持 `@成员` 补全、多角色气泡、已读游标回执与 `max_auto_hops` 防循环保护；配套统一有序 `Mailbox`、4 级注意力投递（`immediate` / `digest` / `badge` / `mention_or_badge`）、`[未读消息托盘]` Pin、压缩感知的 `attention:control` 负反馈闭环与注意力可视化面板。
 
 ## 安装方式

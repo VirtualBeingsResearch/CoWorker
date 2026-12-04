@@ -13,14 +13,18 @@
 ## Protocol overview
 
 The workbench protocol is still implemented by `packages/channels` and `packages/server`. The DSH
-plugin reuses the same registration, Actor snapshots, SSE/WebSocket, and approval semantics. Two
-identity prefixes remain:
+plugin reuses the same registration, command RPC, SSE/WebSocket, and approval semantics. Only one
+identity prefix remains:
 
-- `coworker-desktop:<desktop_id>:<actor>:<rand>`: the historical Desktop/Bridge actor address;
 - `coworker-dsh:<desktop_id>:<actor>:<rand>`: the dynamic Actor address used by the DSH plugin.
 
-Both are governed by the `desktop` channel policy and the communication Bearer token, and neither
-falls back to anonymous participant rules. `actor_id` must match
+The legacy `coworker-desktop:` prefix and its Actor snapshot registry were retired with the Desktop
+client. Identities carrying that prefix are no longer treated as workbench participants, and
+`desktop.actor.snapshot` is no longer part of the protocol (it is forwarded to the model as an
+unknown event).
+
+`coworker-dsh:*` is governed by the `desktop` channel policy and the communication Bearer token, and
+never falls back to anonymous participant rules. `actor_id` must match
 `^[a-z0-9][a-z0-9._:-]{0,63}$` and must not contain `..`, `/`, or `\`.
 
 ## Registration and authentication
@@ -35,42 +39,43 @@ Register through `POST /api/communicate/register`:
   "metadata": {
     "protocol_versions": [1],
     "desktop_id": "desk-dsh",
-    "client_kind": "dsh",
-    "display_label": "DSH Desktop",
-    "capabilities": ["actor_snapshot", "approval_review"]
+    "actor_id": "dsh:standard"
   }
 }
 ```
 
-- `kind` accepts only `coworker-desktop` or `coworker-dsh`;
+- `kind` accepts only `coworker-dsh`; the legacy `coworker-desktop` kind returns 422;
 - `metadata.protocol_versions` must include `1`; the response returns
   `negotiated_protocol_version: 1`;
 - registration, listing, and deletion use `POST /api/communicate/register`,
   `GET /api/communicate/register`, and `DELETE /api/communicate/register/{registration_id}`;
-- every registration endpoint, plus `/messages`, `/sse/*`, and `/ws/*` for `coworker-desktop:*`
-  and `coworker-dsh:*` identities, requires
-  `Authorization: Bearer <communication token>`. The server falls back to the administrator token
-  when no communication token is explicitly configured, and returns `503` when neither exists.
+- every registration endpoint, plus `/messages`, `/sse/*`, and `/ws/*` for `coworker-dsh:*`
+  identities, requires `Authorization: Bearer <communication token>`. The server falls back to the
+  administrator token when no communication token is explicitly configured, and returns `503` when
+  neither exists.
 
 One SSE or WebSocket connection is allowed per `participant_id`; later connections are rejected.
 Raw text sent by a desktop identity over WebSocket is consumed as a protocol frame and never enters
 the ordinary chat inbox.
 
-## Messages, SSE, and Actor snapshots
+## Messages, command RPC, and SSE
 
 - `POST /messages` accepts ordinary chat messages; workbench protocol messages use `message_id`
   for bounded deduplication.
 - `GET /sse/{participant_id}` carries outbound events only; inbound messages still use
   `POST /messages`.
-- `desktop.actor.snapshot` describes the actors, projects, and recent conversations of one
-  workbench. Snapshots actively expose only `projects[].recent_conversations`; there is no flat,
-  complete conversation array. Query the full list through
-  `communicate(..., extra={"operation": "list_conversations"})`.
-- Coworker writes a compact index into model-visible context: identities from the same workbench
-  are grouped, exact `participant_id`, project, and conversation identifiers are retained, and at
-  most the four newest conversations are shown per identity.
-- Snapshots may carry `client_kind`, `display_label`, and `capabilities`. Identical snapshots are
-  not republished, and a recovery heartbeat is sent at most once every five minutes.
+- Workbench connections appear directly in `list_connections()` (`channel: "desktop"`, and
+  `kind: "desktop:actor:<actor_id>"` when `metadata.actor_id` was registered). There is no pinned
+  registry anymore, and no `desktop.actor.snapshot` is needed to make a connection visible.
+- Query on demand with `communicate(participant_id="coworker-dsh:...", extra={"operation": ...})`:
+  - `list_projects`, `list_conversations`, `get_capabilities`, `read_conversation`, `status`;
+  - `start_local_agent`, `resume_local_agent`, `cancel_local_agent`;
+  - `resolve_request`.
+  `StreamChannelAdapter` registers a request_id waiter for commands carrying `operation`. A
+  `desktop.command.result` that finishes within 2 seconds returns directly from `communicate`; the
+  timeout path returns a pending notice and later delivers the result to the inbox as
+  `channel.desktop.command_async_result`. A dropped connection fails the waiter immediately instead
+  of waiting out the 2 seconds.
 
 ## Approvals and user input
 
@@ -80,12 +85,13 @@ A workbench requests approval or additional input through events:
 - `desktop.user_input.requested`: `item/tool/requestUserInput` or MCP elicitation.
 
 Reply with `communicate(..., extra={"operation": "resolve_request", ...})`. The request field is
-declared through `request_id_field`, which accepts only `request_id`, `server_request_id`, or
-`approval_id`. `permissions_mode` describes the boundary (`read-only`, `workspace-write`,
-`danger-full-access`) and `approvals_reviewer` selects the reviewer (`none` or `coworker`). With
-`approvals_reviewer=none`, read-only and workspace-write requests are denied immediately while
-full access is approved directly. With `approvals_reviewer=coworker`, the request waits for a reply
-and fails closed on timeout.
+declared through `request_id_field`, which accepts only `request_id`, `server_request_id`,
+`approval_id`, or `user_input_request_id`; any other name falls back to `request_id`.
+`permissions_mode` describes the boundary (`read-only`, `workspace-write`, `danger-full-access`)
+and `approvals_reviewer` selects the reviewer (`none` or `coworker`). With
+`approvals_reviewer=none`, read-only and workspace-write requests are denied immediately while full
+access is approved directly. With `approvals_reviewer=coworker`, the request waits for a reply and
+fails closed on timeout.
 
 ## DSH local hosting
 
@@ -119,7 +125,7 @@ pnpm test packages/dsh-plugin/test/
 
 Related implementation and guides:
 
-- [`packages/channels/src/desktopRegistry.ts`](../../packages/channels/src/desktopRegistry.ts)
+- [`packages/channels/src/workbenchProtocol.ts`](../../packages/channels/src/workbenchProtocol.ts)
 - [`packages/channels/src/desktopDispatcher.ts`](../../packages/channels/src/desktopDispatcher.ts)
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
 - [DSH Plugin guide](../channels/dsh-plugin.en.md)

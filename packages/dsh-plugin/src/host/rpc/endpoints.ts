@@ -127,7 +127,6 @@ function configInvalid(rawCoworkers: readonly unknown[], developmentMode: boolea
 
 async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>> {
   const coworkers = deps.pool.list()
-  await deps.orchestrator.publishSnapshots(false).catch(() => {})
   const details = await Promise.all(
     coworkers.map(async (coworker) => {
       if (!coworker.online) {

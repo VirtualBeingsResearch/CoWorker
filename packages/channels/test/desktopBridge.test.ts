@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync, existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ShortTermMemory, configureLocale, withLocale } from '@coworker/core'
+import { configureLocale, withLocale } from '@coworker/core'
 import {
   DesktopDispatcher,
-  DesktopRegistry,
+  DetailStore,
   isDesktopProtocolParticipant,
   isValidDesktopActorId,
   parseDesktopEnvelope,
@@ -13,10 +13,10 @@ import {
   type DesktopEnvelope,
 } from '../src/index.js'
 
-const PARTICIPANT = 'coworker-desktop:desk-a:claude:cw:p1'
+const PARTICIPANT = 'coworker-dsh:d:alpha:abc123'
 const tempDirs: string[] = []
 
-function makeTmpDir(prefix = 'coworker-desktop-bridge-'): string {
+function makeTmpDir(prefix = 'coworker-workbench-bridge-'): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
   tempDirs.push(dir)
   return dir
@@ -30,40 +30,12 @@ afterEach(() => {
   }
 })
 
-function makeSnapshot(actor = 'claude'): Record<string, unknown> {
-  return {
-    desktop_id: 'desk-a',
-    display_name: 'Alice Desktop',
-    actor_id: actor,
-    available: true,
-    required_skill: 'coworker-desktop',
-    projects: [
-      {
-        project_id: 'd:/projects/coworker',
-        name: 'coworker',
-        path: 'D:\\Projects\\coworker',
-        matched_conversation_count: 2,
-        shown_conversation_count: 1,
-        complete: false,
-        truncated: true,
-        recent_conversations: [
-          {
-            conversation_id: 'thread-1',
-            title: '修复项目快照标题过长测试内容',
-            writable: true,
-            updated_at: '2026-07-14T00:00:00Z',
-            mode: 'default',
-          },
-        ],
-      },
-      {
-        project_id: 'no-project',
-        name: '对话',
-        scope: 'conversation',
-        recent_conversations: [{ conversation_id: 'chat-1', title: '普通对话' }],
-      },
-    ],
-  }
+function makeDispatcher(
+  dir = makeTmpDir(),
+  options: ConstructorParameters<typeof DesktopDispatcher>[1] = {},
+): { dispatcher: DesktopDispatcher; details: DetailStore; dir: string } {
+  const details = new DetailStore(dir)
+  return { dispatcher: new DesktopDispatcher(details, options), details, dir }
 }
 
 function envelope(
@@ -90,82 +62,48 @@ function detailPathFrom(content: string): string {
   return m[1]
 }
 
-describe('DesktopRegistry & DesktopDispatcher parity', () => {
-  it('consumes actor snapshot, persists latest.json, creates system-managed pin, and cleans up on disconnect', () => {
-    const dir = makeTmpDir()
-    const stm = new ShortTermMemory()
-    const registry = new DesktopRegistry(stm, dir)
-    const dispatcher = new DesktopDispatcher(registry)
-    const participant = 'coworker-desktop:desk-a:claude:cw:123'
-    registry.updateConnections([participant])
+describe('workbench protocol helpers', () => {
+  it('recognizes only coworker-dsh participants', () => {
+    expect(isDesktopProtocolParticipant('coworker-dsh:d:dsh:x')).toBe(true)
+    expect(isDesktopProtocolParticipant('coworker-desktop:d:local:x')).toBe(false)
+    expect(isDesktopProtocolParticipant('ws-client-1')).toBe(false)
+  })
 
-    const result = dispatcher.route(
-      envelope('desktop.actor.snapshot', makeSnapshot('claude')),
-      participant,
+  it('validates actor IDs and rejects traversal, separators, and over-long values', () => {
+    for (const invalid of [
+      '../escape',
+      'dsh/escape',
+      'dsh\\escape',
+      'dsh..escape',
+      '',
+      'Upper-Case',
+      '.hidden',
+      '-leading-dash',
+      'a'.repeat(65),
+    ]) {
+      expect(isValidDesktopActorId(invalid)).toBe(false)
+    }
+    for (const valid of ['a', 'local', 'codex', 'claude', 'dsh:standard', 'dsh:custom-agent']) {
+      expect(isValidDesktopActorId(valid)).toBe(true)
+    }
+    expect(isValidDesktopActorId('a'.repeat(64))).toBe(true)
+  })
+})
+
+describe('DesktopDispatcher routing', () => {
+  it('treats the retired snapshot event as unknown and passes malformed frames through', () => {
+    const { dispatcher } = makeDispatcher()
+    const snapshot = dispatcher.route(
+      envelope('desktop.actor.snapshot', { desktop_id: 'dsh', actor_id: 'local' }),
+      PARTICIPANT,
     )
-    expect(result).toBeNull()
-    expect(registry.actors['desk-a:claude']?.participant_id).toBe(participant)
+    expect(snapshot).toContain('desktop.actor.snapshot')
 
-    const persisted = path.join(dir, 'desk-a', 'claude', 'latest.json')
-    expect(existsSync(persisted)).toBe(true)
-
-    const pin = stm.listPinned().find((item) => item.pin_id === 'coworker_desktop_registry')
-    expect(pin).toBeDefined()
-    expect(pin?.system_managed).toBe(true)
-    expect(pin?.content).toContain('coworker-desktop` Skill')
-    expect(pin?.content).toContain(participant)
-    expect(pin?.content).toContain('- Alice Desktop')
-    expect(pin?.content).toContain('claude → participant_id=')
-    expect(pin?.content).toContain('coworker · project_id=d:/projects/coworker')
-    expect(pin?.content).not.toContain('D:\\Projects\\coworker')
-    expect(pin?.content).toContain('近期仅展示 1/2')
-    expect(pin?.content).toContain('thread-1 · 修复项目快照标题过长测试内容（2026-07-14）')
-    expect(pin?.content).toContain('- 对话')
-    expect(pin?.content).toContain('chat-1 · 普通对话')
-
-    registry.updateConnections([])
-    expect(registry.actors).toEqual({})
-    expect(stm.listPinned().some((item) => item.pin_id === 'coworker_desktop_registry')).toBe(false)
-  })
-
-  it('ignores flat legacy conversations and limits recent conversations per actor to 4', () => {
-    const dir = makeTmpDir()
-    const stm = new ShortTermMemory()
-    const registry = new DesktopRegistry(stm, dir)
-
-    const legacy = makeSnapshot('claude')
-    delete legacy['projects']
-    legacy['conversations'] = [{ conversation_id: 'legacy-thread', title: 'Legacy' }]
-    expect(registry.ingestSnapshot(legacy, 'desktop')).toBe(true)
-    const pinLegacy = stm.listPinned().find((i) => i.pin_id === 'coworker_desktop_registry')
-    expect(pinLegacy?.content).toContain('无近期会话')
-    expect(pinLegacy?.content).not.toContain('legacy-thread')
-
-    const many = makeSnapshot('claude')
-    const projects = many['projects'] as Array<Record<string, unknown>>
-    projects[0]!['matched_conversation_count'] = 6
-    projects[0]!['complete'] = true
-    projects[0]!['truncated'] = false
-    projects[0]!['recent_conversations'] = Array.from({ length: 6 }, (_, i) => ({
-      conversation_id: `claude-thread-${i}`,
-      title: `会话 ${i}`,
-      updated_at: `2026-07-1${i}T00:00:00Z`,
-    }))
-    registry.ingestSnapshot(many, PARTICIPANT)
-    const pinMany = stm.listPinned().find((i) => i.pin_id === 'coworker_desktop_registry')
-    expect(pinMany?.content).toContain('claude-thread-5')
-    expect(pinMany?.content).toContain('claude-thread-2')
-    expect(pinMany?.content).not.toContain('claude-thread-1')
-    expect(pinMany?.content).toContain('近期仅展示 4/6')
-  })
-
-  it('suppresses ack/resolved/unsupported protocol and renders command/error/unknown events', () => {
-    const dir = makeTmpDir()
-    const dispatcher = new DesktopDispatcher(new DesktopRegistry(new ShortTermMemory(), dir))
-
+    expect(renderDesktopInbound({ not: 'an-envelope' }, PARTICIPANT, dispatcher)).toBeNull()
+    expect(parseDesktopEnvelope({ type: 'desktop.error', protocol_version: 'bad' })).toBeNull()
     expect(
       dispatcher.route(
-        envelope('desktop.command.result', { request_id: 'r-1', ok: true }),
+        envelope('desktop.command.result', { ok: true }, { protocolVersion: 99 }),
         PARTICIPANT,
       ),
     ).toBeNull()
@@ -175,40 +113,410 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
         PARTICIPANT,
       ),
     ).toBeNull()
-    expect(
-      dispatcher.route(
-        envelope('desktop.command.result', { ok: true }, { protocolVersion: 99 }),
-        PARTICIPANT,
-      ),
-    ).toBeNull()
-    expect(renderDesktopInbound({ not: 'an-envelope' }, PARTICIPANT, dispatcher)).toBeNull()
-    expect(parseDesktopEnvelope({ type: 'desktop.error', protocol_version: 'bad' })).toBeNull()
+  })
 
-    const rejected = dispatcher.route(
-      envelope('desktop.command.result', { request_id: 'r-1', ok: false }),
-      PARTICIPANT,
-    )
-    expect(rejected).toContain('错误')
-
+  it('renders errors and unknown events', () => {
+    const { dispatcher } = makeDispatcher()
     const shortErr = dispatcher.route(
       envelope('desktop.error', { message: 'boom' }, { requestId: 'err-2' }),
       PARTICIPANT,
     )
     expect(shortErr).toBe('[CoWorker Desktop 错误]\n内容：boom')
 
+    const rejected = dispatcher.route(
+      envelope('desktop.command.result', { request_id: 'r-1', ok: false, error: 'denied' }),
+      PARTICIPANT,
+    )
+    expect(rejected).toBe('[CoWorker Desktop 错误]\n内容：denied')
+
     const unknown = dispatcher.route(envelope('desktop.something.new', { foo: 'bar' }), PARTICIPANT)
     expect(unknown).toContain('desktop.something.new')
   })
 
-  it('renders Codex & Claude approval and AskUserQuestion templates accurately (including English locale)', () => {
-    const dir = makeTmpDir()
-    const dispatcher = new DesktopDispatcher(new DesktopRegistry(new ShortTermMemory(), dir))
+  it('prefixes automatically returned thread events', () => {
+    const { dispatcher } = makeDispatcher()
+    const manual = dispatcher.route(
+      envelope('desktop.thread.event', { message: 'manual reply' }),
+      PARTICIPANT,
+    )
+    expect(manual).toBe('manual reply')
 
-    const codexApproval = dispatcher.route(
+    const auto = dispatcher.route(
+      envelope('desktop.thread.event', { message: 'final answer', auto_reply: true }),
+      PARTICIPANT,
+    )
+    expect(auto).toBe('[本地会话自动回复]\nfinal answer')
+  })
+})
+
+describe('desktop.command.result rendering', () => {
+  it('renders project lists and folds only beyond the command threshold', () => {
+    const { dispatcher } = makeDispatcher()
+    const rendered = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-projects',
+        total: 2,
+        projects: [
+          {
+            project_id: 'coworker',
+            name: 'coworker',
+            path: 'D:\\Projects\\coworker',
+            conversation_count: 2,
+            live_count: 1,
+            latest_updated_at: '2026-07-15T00:00:00Z',
+          },
+          {
+            project_id: 'd:/projects/other',
+            name: 'other',
+            conversation_count: 0,
+            live_count: 0,
+            latest_updated_at: '2026-07-14T00:00:00Z',
+          },
+        ],
+      }),
+      PARTICIPANT,
+    )!
+    expect(rendered).toContain('CoWorker 工作台项目（2 个）：')
+    expect(rendered).toContain(
+      '- coworker · project_id=coworker · path=D:\\Projects\\coworker · 会话 2（活跃 1） · 更新于 2026-07-15T00:00:00Z',
+    )
+    expect(rendered).toContain('- other · project_id=d:/projects/other · 会话 0（活跃 0）')
+    expect(rendered).toContain('[CoWorker 工作台异步结果] request_id=r-projects')
+
+    const empty = dispatcher.route(
+      envelope('desktop.command.result', { ok: true, request_id: 'r-empty', projects: [] }),
+      PARTICIPANT,
+    )!
+    expect(empty).toContain('CoWorker 工作台暂无项目。')
+
+    // A result longer than the generic 600-char fold threshold still stays inline.
+    const manyProjects = Array.from({ length: 12 }, (_, index) => ({
+      project_id: `project-${index}`,
+      name: `project-${index}`,
+      conversation_count: index,
+      live_count: 0,
+      latest_updated_at: `2026-07-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
+    }))
+    const inline = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-inline',
+        projects: manyProjects,
+      }),
+      PARTICIPANT,
+    )!
+    expect(inline.length).toBeGreaterThan(600)
+    expect(inline.length).toBeLessThan(4_000)
+    expect(inline).not.toContain('read_file')
+
+    const hugeProjects = Array.from({ length: 80 }, (_, index) => ({
+      project_id: `project-${index}`,
+      name: `project-${index}`,
+      path: `D:/Projects/project-${index}`,
+      conversation_count: index,
+      live_count: 0,
+      latest_updated_at: `2026-07-15T00:00:00Z`,
+    }))
+    const folded = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-fold',
+        projects: hugeProjects,
+      }),
+      PARTICIPANT,
+    )!
+    expect(folded).toContain('read_file')
+    expect(readFileSync(detailPathFrom(folded), 'utf8')).toContain('project-79')
+  })
+
+  it('renders conversation lists, conversation reads, capabilities, agents, and status', () => {
+    const { dispatcher } = makeDispatcher()
+    const conversations = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-list',
+        total: 3,
+        conversations: [
+          {
+            conversation_id: 'session-1',
+            title: 'Real session title',
+            project_id: 'alpha',
+            path: 'C:/work/alpha',
+            mode: 'cordis',
+            live: true,
+            updated_at: '2026-01-02T03:04:05.000Z',
+          },
+        ],
+      }),
+      PARTICIPANT,
+    )!
+    expect(conversations).toContain('CoWorker 工作台会话（1/3）：')
+    expect(conversations).toContain(
+      '- session-1 · Real session title · project_id=alpha · path=C:/work/alpha · 模式=cordis · 活跃 · 更新于 2026-01-02T03:04:05.000Z',
+    )
+
+    const emptyConversations = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-list-empty',
+        total: 0,
+        conversations: [],
+      }),
+      PARTICIPANT,
+    )!
+    expect(emptyConversations).toContain('没有匹配的会话。')
+
+    const read = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-read',
+        conversation_id: 'session-1',
+        title: 'T',
+        project_id: 'alpha',
+        path: 'C:/work/alpha',
+        mode: 'cordis',
+        live: true,
+        message_count: 2,
+        messages: [
+          { role: 'user', text: 'hi' },
+          { role: 'assistant', text: 'hello', timestamp: '2026-01-02T03:04:05.000Z' },
+        ],
+      }),
+      PARTICIPANT,
+    )!
+    expect(read).toContain('会话 session-1 · T')
+    expect(read).toContain('project_id=alpha · path=C:/work/alpha · 模式=cordis · 活跃 · 消息数=2')
+    expect(read).toContain('[user] hi')
+    expect(read).toContain('[assistant]（2026-01-02T03:04:05.000Z） hello')
+
+    const capabilities = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-cap',
+        capabilities: {
+          actor_id: 'standard',
+          display_name: 'Test DSH',
+          local_agents: true,
+          presets: [{ id: 'cordis', name: 'Cordis', description: 'cordis preset' }],
+          subagents: ['codex'],
+          permissions_mode: 'delegate',
+          approvals_reviewer: 'coworker',
+          operations: ['list_projects', 'status'],
+        },
+      }),
+      PARTICIPANT,
+    )!
+    expect(capabilities).toContain('CoWorker 工作台能力：Test DSH（actor_id=standard）')
+    expect(capabilities).toContain('本地代理=true · 权限模式=delegate · 审批审查者=coworker')
+    expect(capabilities).toContain('预设：cordis — Cordis：cordis preset')
+    expect(capabilities).toContain('子代理：codex')
+    expect(capabilities).toContain('支持操作：list_projects, status')
+
+    const started = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-start',
+        session_id: 'session-9',
+        agent_id: 'agent-9',
+        preset: 'cordis',
+        created: true,
+      }),
+      PARTICIPANT,
+    )!
+    expect(started).toContain(
+      '本地会话已创建：session_id=session-9 · agent_id=agent-9 · preset=cordis',
+    )
+
+    const resumed = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-resume',
+        session_id: 'session-9',
+        agent_id: 'agent-9',
+        resumed: true,
+        live_reused: true,
+      }),
+      PARTICIPANT,
+    )!
+    expect(resumed).toContain('本地会话已继续：session_id=session-9 · agent_id=agent-9')
+    expect(resumed).toContain('live_reused=true')
+
+    const cancelled = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-cancel',
+        session_id: 'session-9',
+        cancelled: true,
+      }),
+      PARTICIPANT,
+    )!
+    expect(cancelled).toContain('本地会话已取消：session_id=session-9 · cancelled=true')
+
+    const status = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-status',
+        status: { online: true, live_session_count: 2 },
+      }),
+      PARTICIPANT,
+    )!
+    expect(status).toContain('CoWorker 工作台状态：')
+    expect(status).toContain('"live_session_count": 2')
+  })
+
+  it('renders generic substantive payloads and hides pure acknowledgements', () => {
+    const { dispatcher } = makeDispatcher()
+    const generic = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: true,
+        request_id: 'r-generic',
+        answer: 'forty-two',
+      }),
+      PARTICIPANT,
+    )!
+    expect(generic).toContain('[CoWorker 工作台异步结果] request_id=r-generic')
+    expect(generic).toContain('"answer": "forty-two"')
+
+    expect(
+      dispatcher.route(
+        envelope('desktop.command.result', { ok: true, request_id: 'r-ack' }),
+        PARTICIPANT,
+      ),
+    ).toBeNull()
+    expect(
+      dispatcher.route(
+        envelope('desktop.command.result', {
+          ok: true,
+          request_id: 'r-decision',
+          decision: 'accept',
+        }),
+        PARTICIPANT,
+      ),
+    ).toBeNull()
+    expect(
+      dispatcher.route(
+        envelope('desktop.command.result', {
+          ok: true,
+          request_id: 'r-answered',
+          answered: true,
+        }),
+        PARTICIPANT,
+      ),
+    ).toBeNull()
+  })
+
+  it('returns the rendered result to a synchronous waiter and hides it from the inbox', () => {
+    const seen: Array<Record<string, unknown>> = []
+    const { dispatcher } = makeDispatcher(makeTmpDir(), {
+      onCommandResult: (event) => {
+        seen.push({ ...event })
+        return event.request_id === 'r-sync'
+      },
+    })
+    const result = dispatcher.route(
+      envelope(
+        'desktop.command.result',
+        { ok: true, request_id: 'r-sync', conversations: [] },
+        { conversationId: 'session-3' },
+      ),
+      PARTICIPANT,
+    )
+    expect(result).toBeNull()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      request_id: 'r-sync',
+      participant_id: PARTICIPANT,
+      conversation_id: 'session-3',
+      ok: true,
+    })
+    expect(String(seen[0]!['rendered'])).toContain('没有匹配的会话。')
+
+    // A rejected command also reaches the waiter with ok=false.
+    const rejected = dispatcher.route(
+      envelope('desktop.command.result', {
+        ok: false,
+        request_id: 'r-sync-fail',
+        error: 'nope',
+      }),
+      PARTICIPANT,
+    )
+    expect(rejected).toContain('nope')
+    expect(seen[1]).toMatchObject({ ok: false })
+  })
+
+  it('renders the English locale with the same semantics', () => {
+    const { dispatcher } = makeDispatcher()
+    withLocale('en', () => {
+      const rendered = dispatcher.route(
+        envelope('desktop.command.result', {
+          ok: true,
+          request_id: 'r-en',
+          projects: [
+            {
+              project_id: 'coworker',
+              name: 'coworker',
+              conversation_count: 1,
+              live_count: 1,
+              latest_updated_at: '2026-07-15T00:00:00Z',
+            },
+          ],
+        }),
+        PARTICIPANT,
+      )!
+      expect(rendered).toContain('CoWorker workbench projects (1):')
+      expect(rendered).toContain('conversations 1 (live 1)')
+      expect(rendered).toContain('[CoWorker workbench async result] request_id=r-en')
+
+      const approval = dispatcher.route(
+        envelope(
+          'desktop.approval.requested',
+          {
+            actor_id: 'dsh:standard',
+            actor_label: 'Standard Agent',
+            request_id: 'req-en',
+            tool_name: 'Bash',
+            input: { command: 'ls' },
+          },
+          { conversationId: 'sess-en' },
+        ),
+        PARTICIPANT,
+      )!
+      expect(approval).toContain('[CoWorker Desktop approval request]')
+      expect(approval).toContain('Source: Standard Agent')
+    })
+  })
+})
+
+describe('approval and user-input templates', () => {
+  it('resolves every actor uniformly through the declared reply field', () => {
+    const { dispatcher } = makeDispatcher()
+    const approval = dispatcher.route(
       envelope(
         'desktop.approval.requested',
         {
-          codex_id: 'codex-local',
+          actor_id: 'dsh:standard',
+          actor_label: 'Standard Agent',
+          request_id: 'req-dsh',
+          request_id_field: 'approval_id',
+          approval_id: 'appr-1',
+          tool_name: 'Bash',
+          input: { command: 'git status' },
+        },
+        { conversationId: 'dsh-thread-1' },
+      ),
+      PARTICIPANT,
+    )!
+    expect(approval).toContain('Standard Agent')
+    expect(approval).toContain('"approval_id":"appr-1"')
+    expect(approval).toContain('"decision":"accept"')
+    expect(approval).toContain('dsh-thread-1')
+
+    // Without actor metadata the label falls back to DSH and request_id is used.
+    const fallback = dispatcher.route(
+      envelope(
+        'desktop.approval.requested',
+        {
           server_request_id: 'srv-123',
           method: 'item/permissions/requestApproval',
           params: { command: 'git push' },
@@ -216,39 +524,19 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
         { conversationId: 'thread-1' },
       ),
       PARTICIPANT,
-    )
-    expect(codexApproval).toContain('审批请求')
-    expect(codexApproval).toContain('Codex')
-    expect(codexApproval).toContain('"server_request_id":"srv-123"')
-    expect(codexApproval).toContain('"decision":"accept"')
-    expect(codexApproval).toContain('thread-1')
-    expect(codexApproval).toContain('permissions response')
+    )!
+    expect(fallback).toContain('DSH')
+    expect(fallback).toContain('"request_id":"srv-123"')
+    expect(fallback).toContain('permissions response')
 
-    const claudeApproval = dispatcher.route(
-      envelope(
-        'desktop.approval.requested',
-        {
-          actor_id: 'claude',
-          request_id: 'req-abc',
-          session_id: 'session-1',
-          tool_name: 'Bash',
-          input: { command: 'rm -rf /' },
-        },
-        { conversationId: 'session-1' },
-      ),
-      PARTICIPANT,
-    )
-    expect(claudeApproval).toContain('Claude')
-    expect(claudeApproval).toContain('"request_id":"req-abc"')
-
-    const askUser = dispatcher.route(
+    const userInput = dispatcher.route(
       envelope(
         'desktop.user_input.requested',
         {
-          actor_id: 'claude',
-          request_id: 'q-1',
+          actor_id: 'dsh:custom-agent',
+          request_id_field: 'user_input_request_id',
+          user_input_request_id: 'q-1',
           session_id: 'session-1',
-          tool_name: 'AskUserQuestion',
           input: {
             questions: [
               {
@@ -261,40 +549,31 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
         { conversationId: 'session-1' },
       ),
       PARTICIPANT,
-    )
-    expect(askUser).toContain('提问请求')
-    expect(askUser).toContain('Which database should we use?')
-    expect(askUser).toContain('JSON')
-    expect(askUser).toContain('user_input_request_id')
-    expect(askUser).toContain('"q-1"')
-    expect(askUser).toContain('answers')
+    )!
+    expect(userInput).toContain('提问请求')
+    expect(userInput).toContain('Which database should we use?')
+    expect(userInput).toContain('JSON')
+    expect(userInput).toContain('"user_input_request_id":"q-1"')
+    expect(userInput).toContain('answers')
 
-    withLocale('en', () => {
-      const enApproval = dispatcher.route(
-        envelope(
-          'desktop.approval.requested',
-          {
-            actor_id: 'claude',
-            request_id: 'req-en',
-            tool_name: 'Bash',
-            input: { command: 'ls' },
-          },
-          { conversationId: 'sess-en' },
-        ),
-        PARTICIPANT,
-      )
-      expect(enApproval).toContain('[CoWorker Desktop approval request]')
-    })
+    // An unknown field name is ignored instead of becoming an arbitrary JSON key.
+    const unsafeField = dispatcher.route(
+      envelope('desktop.approval.requested', {
+        actor_id: 'dsh:standard',
+        request_id: 'req-safe',
+        request_id_field: '__proto__',
+        tool_name: 'Read',
+      }),
+      PARTICIPANT,
+    )!
+    expect(unsafeField).toContain('"request_id":"req-safe"')
+    expect(unsafeField).not.toContain('__proto__')
   })
+})
 
-  it('folds long errors, AskUserQuestion descriptions, and thread events and prunes old/excess details', () => {
-    const dir = makeTmpDir()
-    const registry = new DesktopRegistry(new ShortTermMemory(), dir, {
-      maxFiles: 10,
-      maxAgeMs: 7 * 24 * 3600 * 1000,
-    })
-    const dispatcher = new DesktopDispatcher(registry)
-
+describe('detail folding', () => {
+  it('folds long errors, question descriptions, and thread events, then prunes old/excess files', () => {
+    const { dispatcher } = makeDispatcher()
     const longErrMsg = 'boom-'.repeat(200)
     const foldedErr = dispatcher.route(
       envelope('desktop.error', { message: longErrMsg }, { requestId: 'err-1' }),
@@ -302,8 +581,7 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
     )!
     expect(foldedErr).toContain('read_file')
     expect(foldedErr).not.toContain(longErrMsg)
-    const errFile = detailPathFrom(foldedErr)
-    expect(readFileSync(errFile, 'utf8')).toContain(longErrMsg)
+    expect(readFileSync(detailPathFrom(foldedErr), 'utf8')).toContain(longErrMsg)
 
     const longDesc = '选项说明-'.repeat(60)
     const questions = Array.from({ length: 4 }, (_, i) => ({
@@ -317,7 +595,7 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
       envelope(
         'desktop.user_input.requested',
         {
-          actor_id: 'claude',
+          actor_id: 'dsh:standard',
           request_id: 'q-long',
           session_id: 'session-1',
           input: { questions },
@@ -339,167 +617,30 @@ describe('DesktopRegistry & DesktopDispatcher parity', () => {
     )!
     expect(foldedThread).toContain('read_file')
     expect(readFileSync(detailPathFrom(foldedThread), 'utf8')).toBe(longThreadMsg)
+  })
 
-    // Age pruning
+  it('keeps the detail store layout and pruning behavior', () => {
     const dirAge = makeTmpDir('coworker-detail-age-')
-    const regAge = new DesktopRegistry(new ShortTermMemory(), dirAge)
-    const fresh = regAge.writeDetail('fresh', 'fresh content')
-    const stale = regAge.writeDetail('stale', 'stale content')
+    const storeAge = new DetailStore(dirAge)
+    const fresh = storeAge.writeDetail('fresh', 'fresh content')
+    const stale = storeAge.writeDetail('stale', 'stale content')
+    expect(fresh).toBe(path.join(dirAge, 'detail', 'fresh.txt'))
     const oldSec = Math.floor((Date.now() - 8 * 24 * 3600 * 1000) / 1000)
     utimesSync(stale, oldSec, oldSec)
-    regAge.pruneDetails()
+    storeAge.prune()
     expect(existsSync(fresh)).toBe(true)
     expect(existsSync(stale)).toBe(false)
 
-    // Count pruning with deterministic tie-breaking
     const dirCount = makeTmpDir('coworker-detail-count-')
-    const regWriter = new DesktopRegistry(new ShortTermMemory(), dirCount, { maxFiles: 10 })
-    const paths = ['k0', 'k1', 'k2', 'k3'].map((k) => regWriter.writeDetail(k, k))
+    const writer = new DetailStore(dirCount, { maxFiles: 10 })
+    const paths = ['k0', 'k1', 'k2', 'k3'].map((k) => writer.writeDetail(k, k))
     const sameSec = Math.floor(Date.now() / 1000) - 5
     for (const p of paths) {
       utimesSync(p, sameSec, sameSec)
     }
-    const regCount = new DesktopRegistry(new ShortTermMemory(), dirCount, { maxFiles: 2 })
-    regCount.pruneDetails()
+    const counter = new DetailStore(dirCount, { maxFiles: 2 })
+    counter.prune()
     const surviving = paths.filter((p) => existsSync(p)).map((p) => path.basename(p))
     expect(surviving).toEqual(['k2.txt', 'k3.txt'])
-  })
-})
-
-describe('dynamic Desktop/DSH actor protocol', () => {
-  it('accepts dynamic actor IDs and keeps client metadata from the snapshot', () => {
-    const dir = makeTmpDir()
-    const stm = new ShortTermMemory()
-    const registry = new DesktopRegistry(stm, dir)
-    const dispatcher = new DesktopDispatcher(registry)
-    const participant = 'coworker-dsh:d:dsh:abc123'
-
-    const snapshot = {
-      ...makeSnapshot('dsh:standard'),
-      desktop_id: 'desk-dsh',
-      display_name: 'DSH Workbench',
-      client_kind: 'dsh',
-      display_label: 'Standard Agent',
-      capabilities: { approvals: true, workbench: true },
-    }
-    expect(dispatcher.route(envelope('desktop.actor.snapshot', snapshot), participant)).toBeNull()
-
-    const state = registry.actors['desk-dsh:dsh:standard']
-    expect(state).toBeDefined()
-    expect(state?.actor_id).toBe('dsh:standard')
-    expect(state?.client_kind).toBe('dsh')
-    expect(state?.display_label).toBe('Standard Agent')
-    expect(state?.capabilities).toEqual({ approvals: true, workbench: true })
-    expect(state?.participant_id).toBe(participant)
-
-    // `:` is not a filename character on Windows; the path segment is sanitized.
-    expect(existsSync(path.join(dir, 'desk-dsh', 'dsh-standard', 'latest.json'))).toBe(true)
-
-    const pin = stm.listPinned().find((item) => item.pin_id === 'coworker_desktop_registry')
-    expect(pin?.content).toContain('dsh:standard（Standard Agent）')
-    expect(pin?.content).toContain(`participant_id=${participant}`)
-    // Without a label the legacy rendering is unchanged.
-    expect(pin?.content).not.toContain('claude →')
-  })
-
-  it('falls back to the plain actor line when the label matches the actor ID', () => {
-    const dir = makeTmpDir()
-    const stm = new ShortTermMemory()
-    const registry = new DesktopRegistry(stm, dir)
-
-    const snapshot = makeSnapshot('dsh:custom-agent')
-    snapshot['desktop_id'] = 'desk-dsh'
-    snapshot['display_label'] = 'dsh:custom-agent'
-    registry.ingestSnapshot(snapshot, 'coworker-dsh:d:dsh:def456')
-
-    const pin = stm.listPinned().find((item) => item.pin_id === 'coworker_desktop_registry')
-    expect(pin?.content).toContain('dsh:custom-agent → participant_id=')
-    expect(pin?.content).not.toContain('dsh:custom-agent（dsh:custom-agent）')
-  })
-
-  it('rejects traversal, separators, malformed, and over-long actor IDs', () => {
-    for (const invalid of [
-      '../escape',
-      'dsh/escape',
-      'dsh\\escape',
-      'dsh..escape',
-      '',
-      'Upper-Case',
-      '.hidden',
-      '-leading-dash',
-      'a'.repeat(65),
-    ]) {
-      expect(isValidDesktopActorId(invalid)).toBe(false)
-      const dir = makeTmpDir()
-      const stm = new ShortTermMemory()
-      const registry = new DesktopRegistry(stm, dir)
-      registry.ingestSnapshot(makeSnapshot(invalid), 'coworker-dsh:d:dsh:bad')
-      expect(registry.listActors()).toEqual([])
-      expect(stm.listPinned()).toEqual([])
-    }
-
-    for (const valid of ['a', 'local', 'codex', 'claude', 'dsh:standard', 'dsh:custom-agent']) {
-      expect(isValidDesktopActorId(valid)).toBe(true)
-    }
-    expect(isValidDesktopActorId('a'.repeat(64))).toBe(true)
-    expect(isDesktopProtocolParticipant('coworker-dsh:d:dsh:x')).toBe(true)
-    expect(isDesktopProtocolParticipant('coworker-desktop:d:local:x')).toBe(true)
-    expect(isDesktopProtocolParticipant('ws-client-1')).toBe(false)
-  })
-
-  it('routes dynamic actor approvals and user input through the declared reply field', () => {
-    const dir = makeTmpDir()
-    const dispatcher = new DesktopDispatcher(new DesktopRegistry(new ShortTermMemory(), dir))
-    const participant = 'coworker-dsh:d:dsh:abc123'
-
-    const approval = dispatcher.route(
-      envelope(
-        'desktop.approval.requested',
-        {
-          actor_id: 'dsh:standard',
-          actor_label: 'Standard Agent',
-          request_id: 'req-dsh',
-          request_id_field: 'approval_id',
-          approval_id: 'appr-1',
-          tool_name: 'Bash',
-          input: { command: 'git status' },
-        },
-        { conversationId: 'dsh-thread-1' },
-      ),
-      participant,
-    )
-    expect(approval).toContain('Standard Agent')
-    expect(approval).toContain('"approval_id":"appr-1"')
-    expect(approval).toContain('"decision":"accept"')
-
-    const dynamicUserInput = dispatcher.route(
-      envelope(
-        'desktop.user_input.requested',
-        {
-          actor_id: 'dsh:custom-agent',
-          request_id_field: 'server_request_id',
-          server_request_id: 'srv-dsh',
-          tool_name: 'SomeTool',
-          input: { command: 'choose' },
-        },
-        { conversationId: 'dsh-thread-2' },
-      ),
-      participant,
-    )
-    expect(dynamicUserInput).toContain('dsh:custom-agent')
-    expect(dynamicUserInput).toContain('"server_request_id":"srv-dsh"')
-
-    // An unknown field name is ignored instead of becoming an arbitrary JSON key.
-    const unsafeField = dispatcher.route(
-      envelope('desktop.approval.requested', {
-        actor_id: 'dsh:standard',
-        request_id: 'req-safe',
-        request_id_field: '__proto__',
-        tool_name: 'Read',
-      }),
-      participant,
-    )
-    expect(unsafeField).toContain('"request_id":"req-safe"')
-    expect(unsafeField).not.toContain('__proto__')
   })
 })

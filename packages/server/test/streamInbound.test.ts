@@ -309,7 +309,7 @@ describe('WS / SSE inbound security parity', () => {
 
   it('consumes raw frames from Desktop identities instead of enqueueing them', async () => {
     const { port, inbound, streamHub, traffic } = await bootTestServer()
-    const participantId = 'coworker-desktop:d:claude:x1'
+    const participantId = 'coworker-dsh:d:claude:x1'
     const client = new TestClient(
       `ws://127.0.0.1:${port}/ws/${encodeURIComponent(participantId)}?token=comm-tok`,
     )
@@ -425,20 +425,20 @@ describe('WS / SSE inbound security parity', () => {
     expect(streamHub.hasWebsocket('alice')).toBe(true)
     generic.socket.close()
 
-    const desktopUrl = `ws://127.0.0.1:${port}/ws/${encodeURIComponent('coworker-desktop:d:claude:x1')}`
+    const desktopUrl = `ws://127.0.0.1:${port}/ws/${encodeURIComponent('coworker-dsh:d:claude:x1')}`
     expect(await handshakeStatus(desktopUrl)).toBe(401)
     expect(await handshakeStatus(desktopUrl, { authorization: 'Bearer wrong' })).toBe(401)
-    expect(streamHub.hasWebsocket('coworker-desktop:d:claude:x1')).toBe(false)
+    expect(streamHub.hasWebsocket('coworker-dsh:d:claude:x1')).toBe(false)
 
     const desktop = new TestClient(desktopUrl, { authorization: 'Bearer admin-fallback' })
     await desktop.opened()
-    expect(streamHub.hasWebsocket('coworker-desktop:d:claude:x1')).toBe(true)
+    expect(streamHub.hasWebsocket('coworker-dsh:d:claude:x1')).toBe(true)
     desktop.socket.close()
   })
 
   it('answers 503 for a Desktop identity when no token is configured at all', async () => {
     const { port } = await bootTestServer({ tokens: new CommunicationTokenRegistry() })
-    const desktopUrl = `ws://127.0.0.1:${port}/ws/${encodeURIComponent('coworker-desktop:d:a:x')}`
+    const desktopUrl = `ws://127.0.0.1:${port}/ws/${encodeURIComponent('coworker-dsh:d:a:x')}`
     // Missing credentials are reported before the unconfigured state, as in Python.
     expect(await handshakeStatus(desktopUrl)).toBe(401)
     expect(await handshakeStatus(desktopUrl, { authorization: 'Bearer anything' })).toBe(503)

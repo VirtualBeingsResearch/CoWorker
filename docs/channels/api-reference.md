@@ -27,8 +27,8 @@
 | `GET /status` | 显式设置令牌且未携带有效 Bearer 时返回基础生命周期信息；未显式设置或携带有效 Bearer 时返回完整快照 |
 | `GET /profile` | 显式设置令牌后要求 Bearer；未显式设置时不校验 |
 | `GET /logs/stream` | 显式设置令牌后要求 Bearer；未显式设置时不校验 |
-| `WebSocket /ws/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*` 与 `coworker-dsh:*` 要求 |
-| `SSE /sse/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-desktop:*`、`coworker-dsh:*` 与 Relay 内层请求要求 |
+| `WebSocket /ws/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-dsh:*` 要求 |
+| `SSE /sse/{participant_id}` | 显式设置令牌后所有连接要求 Bearer；未显式设置时仅 `coworker-dsh:*` 与 Relay 内层请求要求 |
 | 工作台 participant（DSH 插件）、工作台注册、Relay 内层请求 | `Authorization: Bearer <API__COMMUNICATION_TOKEN>`（未显式设置时回退管理员令牌） |
 | `/api/admin/*` | 管理员令牌 |
 
@@ -159,8 +159,8 @@ curl -X POST http://127.0.0.1:8000/switch_model \
 - 同一 `participant_id` 同时只允许一个 SSE 或 WebSocket 长连接，后来的连接会被拒绝。
 - SSE 每 15 秒发送注释心跳；缓冲响应的代理会延迟事件送达。
 - 显式设置 `API__COMMUNICATION_TOKEN` 后，`/ws/{participant_id}` 和 `/sse/{participant_id}`
-  的所有连接都要求 Bearer；未显式设置时仅 `coworker-desktop:*`、`coworker-dsh:*` 与 Relay 内层请求要求。
-- 工作台身份（`coworker-desktop:*` / `coworker-dsh:*`）必须携带通信 Bearer。网页聊天通过带 Authorization 的 fetch 流
+  的所有连接都要求 Bearer；未显式设置时仅 `coworker-dsh:*` 与 Relay 内层请求要求。
+- 工作台身份（`coworker-dsh:*`）必须携带通信 Bearer。网页聊天通过带 Authorization 的 fetch 流
   消费通用 SSE，不再依赖无法设置 Header 的原生 `EventSource`。
 - 运行日志流 `GET /logs/stream` 在显式设置通信令牌后也要求 Bearer；身份页使用带
   Authorization 的 fetch 流消费该接口。

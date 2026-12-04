@@ -12,7 +12,7 @@ import {
 import type { IncomingMessage, Server } from 'node:http'
 import path from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
-import { isDesktopProtocolParticipant, type DesktopRegistry } from '@coworker/channels'
+import { isDesktopProtocolParticipant } from '@coworker/channels'
 import {
   ATTACHMENT_EXT_TO_MIME,
   resolveAttachmentMeta,
@@ -37,12 +37,24 @@ const DUPLICATE_CLOSE_CODE = 1008
 const ACCESS_DENIED_CLOSE_CODE = 1008
 const MAX_STREAM_ATTACHMENT_COUNT = 5
 const MAX_STREAM_ATTACHMENT_BYTES = 20 * 1024 * 1024
-/** Registration kinds that generate Desktop-style participant IDs. */
-const DESKTOP_REGISTRATION_KINDS = new Set(['coworker-desktop', 'coworker-dsh'])
+/** Registration kinds that generate Workbench-style participant IDs. */
+const DESKTOP_REGISTRATION_KINDS = new Set(['coworker-dsh'])
 
 export function isDesktopRegistrationKind(kind: string): boolean {
   return DESKTOP_REGISTRATION_KINDS.has(kind.trim())
 }
+
+/**
+ * How long a `communicate` workbench command waits inline for its
+ * `desktop.command.result`, matching `execute_code`'s quick-wait window.
+ */
+export const WORKBENCH_COMMAND_QUICK_WAIT_MS = 2_000
+
+/** Outcome of one inline Workbench command wait. */
+export type CommandWaitResult =
+  | { status: 'resolved'; rendered: string; ok: boolean }
+  | { status: 'timeout' }
+  | { status: 'disconnected' }
 /** Matches uvicorn `ws_ping_interval=60` on the Python runtime. */
 const DEFAULT_WS_HEARTBEAT_MS = 60_000
 /** RFC 6455 limits a close reason to 123 bytes. */
@@ -197,6 +209,14 @@ export class StreamHub {
   private readonly sseConnections = new Map<string, Set<(payload: StreamOutboundPayload) => void>>()
   private readonly activity = new Map<string, { sent: string | null; received: string | null }>()
   private readonly connectionListeners = new Set<(connectedIds: Set<string>) => void>()
+  private readonly commandWaiters = new Map<
+    string,
+    {
+      participantId: string
+      timer: NodeJS.Timeout
+      resolve: (result: CommandWaitResult) => void
+    }
+  >()
   private readonly registrationsPath: string | null
   private registrationsCache: CommunicateRegistration[] = []
   private registrationsLoaded = false
@@ -572,6 +592,7 @@ export class StreamHub {
   }
 
   private notifyConnectionsChange(): void {
+    this.failDisconnectedCommandWaiters()
     if (this.connectionListeners.size === 0) return
     const snapshot = new Set(this.connectedParticipants())
     for (const listener of [...this.connectionListeners]) {
@@ -581,6 +602,75 @@ export class StreamHub {
         log.warn('Stream connection listener raised, ignored:', err)
       }
     }
+  }
+
+  /**
+   * Resolve every pending Workbench command waiter whose participant has
+   * dropped, so a dead connection fails fast instead of waiting out the timer.
+   */
+  private failDisconnectedCommandWaiters(): void {
+    if (this.commandWaiters.size === 0) return
+    const live = new Set(this.connectedParticipants())
+    for (const [requestId, waiter] of [...this.commandWaiters]) {
+      if (live.has(waiter.participantId)) continue
+      clearTimeout(waiter.timer)
+      this.commandWaiters.delete(requestId)
+      waiter.resolve({ status: 'disconnected' })
+    }
+  }
+
+  /**
+   * Wait inline for one `desktop.command.result`, bounded by `timeoutMs`.
+   *
+   * Callers register the waiter BEFORE sending the command so a fast result
+   * cannot race past them.
+   */
+  registerCommandWaiter(
+    requestId: string,
+    participantId: string,
+    timeoutMs = WORKBENCH_COMMAND_QUICK_WAIT_MS,
+  ): { promise: Promise<CommandWaitResult>; cancel: () => void } {
+    const previous = this.commandWaiters.get(requestId)
+    if (previous) {
+      // A duplicate request_id supersedes the earlier wait instead of leaking
+      // its timer; the older promise settles immediately.
+      clearTimeout(previous.timer)
+      this.commandWaiters.delete(requestId)
+      previous.resolve({ status: 'timeout' })
+    }
+    let resolve!: (result: CommandWaitResult) => void
+    const promise = new Promise<CommandWaitResult>((settle) => {
+      resolve = settle
+    })
+    const timer = setTimeout(() => {
+      if (!this.commandWaiters.has(requestId)) return
+      this.commandWaiters.delete(requestId)
+      resolve({ status: 'timeout' })
+    }, timeoutMs)
+    timer.unref?.()
+    this.commandWaiters.set(requestId, { participantId, timer, resolve })
+    const cancel = (): void => {
+      const waiter = this.commandWaiters.get(requestId)
+      if (!waiter) return
+      clearTimeout(waiter.timer)
+      this.commandWaiters.delete(requestId)
+    }
+    return { promise, cancel }
+  }
+
+  /** Resolve a pending waiter for the same participant; `false` means no waiter claimed it. */
+  resolveCommandWaiter(
+    requestId: string,
+    participantId: string,
+    rendered: string,
+    ok: boolean,
+  ): boolean {
+    const waiter = this.commandWaiters.get(requestId)
+    if (!waiter || waiter.participantId !== participantId) return false
+    clearTimeout(waiter.timer)
+    this.commandWaiters.delete(requestId)
+    waiter.resolve({ status: 'resolved', rendered, ok })
+    return true
   }
 
   /**
@@ -709,6 +799,11 @@ export class StreamHub {
     }
     this.connections.clear()
     this.sseConnections.clear()
+    for (const [requestId, waiter] of [...this.commandWaiters]) {
+      clearTimeout(waiter.timer)
+      this.commandWaiters.delete(requestId)
+      waiter.resolve({ status: 'disconnected' })
+    }
     this.notifyConnectionsChange()
     this.wss?.close()
     this.wss = null
@@ -815,6 +910,11 @@ export function encodeStreamAttachments(
   return encoded
 }
 
+export interface StreamChannelAdapterOptions {
+  /** Inline Workbench command wait; tests shorten it to prove the timeout path fast. */
+  quickWaitMs?: number
+}
+
 /**
  * Fallback `ChannelAdapter` backed by `StreamHub`, preserving `conversation_id`,
  * base64-encoded `attachments`, and `extra` over the WebSocket/SSE wire envelope.
@@ -824,18 +924,14 @@ export class StreamChannelAdapter implements ChannelAdapter {
   readonly participantPrefix = ''
   readonly requiresKnownParticipant = false
 
-  private desktopRegistry?: DesktopRegistry
+  private readonly quickWaitMs: number
 
   constructor(
     private readonly hub: StreamHub,
     private readonly workspaceRoot?: string,
-    desktopRegistry?: DesktopRegistry,
+    options: StreamChannelAdapterOptions = {},
   ) {
-    this.desktopRegistry = desktopRegistry
-  }
-
-  setDesktopRegistry(desktopRegistry: DesktopRegistry | undefined): void {
-    this.desktopRegistry = desktopRegistry
+    this.quickWaitMs = options.quickWaitMs ?? WORKBENCH_COMMAND_QUICK_WAIT_MS
   }
 
   capabilitiesFor(): ChannelCapabilities {
@@ -866,11 +962,22 @@ export class StreamChannelAdapter implements ChannelAdapter {
     }
     const connections: ConnectionSummary[] = []
     for (const pid of orderedIds) {
-      if (this.desktopRegistry && isDesktopProtocolParticipant(pid)) {
-        continue
-      }
       const reg = regByPid.get(pid)
       const act = this.hub.activityFor(pid)
+      if (isDesktopProtocolParticipant(pid)) {
+        const actorId =
+          typeof reg?.metadata?.['actor_id'] === 'string' ? reg.metadata['actor_id'].trim() : ''
+        connections.push({
+          participant_id: pid,
+          channel: 'desktop',
+          kind: actorId ? `desktop:actor:${actorId}` : reg?.kind || 'coworker-dsh',
+          ...(reg?.display_name ? { display_name: reg.display_name } : {}),
+          active: liveIds.has(pid),
+          last_sent_at: act.sent,
+          last_received_at: act.received,
+        })
+        continue
+      }
       connections.push({
         participant_id: pid,
         channel: this.name,
@@ -880,20 +987,6 @@ export class StreamChannelAdapter implements ChannelAdapter {
         last_sent_at: act.sent,
         last_received_at: act.received,
       })
-    }
-    if (this.desktopRegistry) {
-      for (const state of this.desktopRegistry.listActors()) {
-        const act = this.hub.activityFor(state.participant_id)
-        connections.push({
-          participant_id: state.participant_id,
-          channel: 'desktop',
-          kind: `desktop:actor:${state.actor_id}`,
-          display_name: state.display_name,
-          active: true,
-          last_sent_at: act.sent,
-          last_received_at: act.received,
-        })
-      }
     }
     return connections
   }
@@ -908,29 +1001,48 @@ export class StreamChannelAdapter implements ChannelAdapter {
         : undefined
     const isDesktopTarget = isDesktopProtocolParticipant(message.participant_id)
     const extra: Record<string, unknown> = { ...(message.extra ?? {}) }
+    const operation = typeof extra['operation'] === 'string' ? extra['operation'].trim() : ''
     let requestId = ''
     if (isDesktopTarget) {
       requestId = String(extra['request_id'] || `req_${randomBytes(6).toString('hex')}`)
       extra['request_id'] = requestId
     }
-    const ok = this.hub.send(message.participant_id, {
-      type: 'chat.reply',
-      conversation_id: message.conversation_id ?? null,
-      content: message.content,
-      ...(message.actor ? { actor: message.actor } : {}),
-      ...(message.actor_name ? { actor_name: message.actor_name } : {}),
-      ...(encodedAttachments && encodedAttachments.length > 0
-        ? { attachments: encodedAttachments }
-        : {}),
-      ...(Object.keys(extra).length > 0 ? { extra } : {}),
-    })
-    if (!ok) {
-      throw new Error(
+    const hubSend = (): boolean =>
+      this.hub.send(message.participant_id, {
+        type: 'chat.reply',
+        conversation_id: message.conversation_id ?? null,
+        content: message.content,
+        ...(message.actor ? { actor: message.actor } : {}),
+        ...(message.actor_name ? { actor_name: message.actor_name } : {}),
+        ...(encodedAttachments && encodedAttachments.length > 0
+          ? { attachments: encodedAttachments }
+          : {}),
+        ...(Object.keys(extra).length > 0 ? { extra } : {}),
+      })
+    const disconnectedError = (): Error =>
+      new Error(
         tr('tool_result.communicate.desktop_disconnected', {
           participant: message.participant_id,
         }),
       )
+
+    if (isDesktopTarget && operation) {
+      const waiter = this.hub.registerCommandWaiter(
+        requestId,
+        message.participant_id,
+        this.quickWaitMs,
+      )
+      if (!hubSend()) {
+        waiter.cancel()
+        throw disconnectedError()
+      }
+      const result = await waiter.promise
+      if (result.status === 'resolved') return result.rendered
+      if (result.status === 'disconnected') throw disconnectedError()
+      return tr('tool_result.communicate.workbench_pending', { request_id: requestId, operation })
     }
+
+    if (!hubSend()) throw disconnectedError()
     if (isDesktopTarget) {
       const conversation = message.conversation_id
         ? tr('tool_result.communicate.desktop_conversation', {

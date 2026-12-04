@@ -2910,12 +2910,10 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     const streamHub = new StreamHub({
       registrationsPath: path.join(tmp, 'communicate_registrations.json'),
     })
-    const { DesktopRegistry, DesktopDispatcher } = await import('@coworker/channels')
-    const desktopRegistry = new DesktopRegistry(runtime.shortTerm, path.join(tmp, 'desktop'))
-    const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
-    streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
+    const { DesktopDispatcher, DetailStore } = await import('@coworker/channels')
+    const desktopDispatcher = new DesktopDispatcher(new DetailStore(path.join(tmp, 'workbench')))
     const channels = new ChannelRegistry()
-    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, desktopRegistry)
+    const streamAdapter = new StreamChannelAdapter(streamHub, tmp, { quickWaitMs: 50 })
     channels.register(streamAdapter)
 
     const app = createApp({
@@ -2923,7 +2921,6 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       runtime,
       tokens,
       streamHub,
-      desktopRegistry,
       desktopDispatcher,
       channels,
       interactionLogStore: logStore,
@@ -2947,13 +2944,20 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       return origEnqueue(evt)
     }
 
-    const desktopPid = 'coworker-desktop:desk-1:claude:cw:s1'
+    const registration = streamHub.registerParticipant({
+      kind: 'coworker-dsh',
+      client_id: 'desk-1:dsh:standard',
+      display_name: 'Desk One',
+      metadata: { actor_id: 'dsh:standard' },
+    })
+    const desktopPid = registration.participant_id
     const authHeaders = {
       authorization: 'Bearer comm-secret-1',
       'content-type': 'application/json',
     }
 
-    // 1. Desktop actor snapshot -> consumed (no agent wake), populates system_managed pin
+    // 1. The retired desktop.actor.snapshot is an unknown event now: it reaches
+    // the agent as a protocol notice instead of being consumed by a registry.
     const snapRes = await app.request('/messages', {
       method: 'POST',
       headers: authHeaders,
@@ -2976,19 +2980,18 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       accepted: true,
       duplicate: false,
     })
-    expect(enqueued).toHaveLength(0)
-    expect(
-      runtime.shortTerm.listPinned().some((p) => p.pin_id === 'coworker_desktop_registry'),
-    ).toBe(true)
+    expect(enqueued).toHaveLength(1)
+    expect(enqueued[0]!.content).toContain('desktop.actor.snapshot')
+    enqueued.length = 0
 
-    // StreamChannelAdapter lists desktop actor under channel='desktop'
+    // StreamChannelAdapter lists the workbench participant under channel='desktop'
     const listed = streamAdapter.listConnections()
     expect(
       listed.some(
         (c) =>
           c.participant_id === desktopPid &&
           c.channel === 'desktop' &&
-          c.kind === 'desktop:actor:claude',
+          c.kind === 'desktop:actor:dsh:standard',
       ),
     ).toBe(true)
 
@@ -3040,20 +3043,30 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
     expect(enqueued[1]!.content).toBe('check log')
     expect(enqueued[1]!.attachments).toHaveLength(1)
 
-    // 4. Outbound StreamChannelAdapter.send to desktop injects request_id and returns desktop_sent
+    // 4. A workbench command without an inline result reports the pending fallback
     const sentFrames: string[] = []
     const closeSse = streamHub.registerSse(desktopPid, (p) => sentFrames.push(JSON.stringify(p)))!
     try {
-      const sendMsg = await streamAdapter.send({
+      const pendingMsg = await streamAdapter.send({
         participant_id: desktopPid,
         conversation_id: 'conv-1',
         content: 'approve',
         extra: { operation: 'resolve_request' },
       })
-      expect(sendMsg).toContain('request_id=req_')
-      expect(sendMsg).toContain('conv-1')
+      expect(pendingMsg).toContain('request_id=req_')
+      expect(pendingMsg).toContain('operation=resolve_request')
       expect(sentFrames).toHaveLength(1)
       expect(sentFrames[0]).toContain('"request_id":"req_')
+
+      // A plain message returns immediately with the request id and conversation.
+      const sentMsg = await streamAdapter.send({
+        participant_id: desktopPid,
+        conversation_id: 'conv-2',
+        content: 'hello human',
+      })
+      expect(sentMsg).toContain('request_id=req_')
+      expect(sentMsg).toContain('conv-2')
+      expect(sentFrames).toHaveLength(2)
     } finally {
       closeSse()
     }

@@ -45,21 +45,21 @@ describe('@coworker/channels edge cases', () => {
   it('evaluates ChannelAccessPolicy denylist priority, direction overrides, and snapshot normalization', () => {
     const policy = new ChannelAccessPolicy({
       desktop: {
-        allowlist: ['coworker-desktop:desk-*'],
-        denylist: ['coworker-desktop:desk-banned:*'],
-        outbound_allow: ['coworker-desktop:desk-special:*'],
-        inbound_deny: ['coworker-desktop:desk-muted:*'],
+        allowlist: ['coworker-dsh:desk-*'],
+        denylist: ['coworker-dsh:desk-banned:*'],
+        outbound_allow: ['coworker-dsh:desk-special:*'],
+        inbound_deny: ['coworker-dsh:desk-muted:*'],
       },
     })
-    expect(policy.allows('desktop', 'inbound', 'coworker-desktop:desk-1:claude')).toBe(true)
-    expect(policy.allows('desktop', 'inbound', 'coworker-desktop:desk-banned:claude')).toBe(false)
-    expect(policy.allows('desktop', 'inbound', 'coworker-desktop:desk-muted:claude')).toBe(false)
-    expect(policy.allows('desktop', 'outbound', 'coworker-desktop:desk-1:claude')).toBe(false)
-    expect(policy.allows('desktop', 'outbound', 'coworker-desktop:desk-special:claude')).toBe(true)
-    expect(() =>
-      policy.assertAllowed('desktop', 'coworker-desktop:desk-banned:x', 'inbound'),
-    ).toThrow(ChannelAccessDeniedError)
-    expect(policy.snapshot()['desktop']?.allowlist).toEqual(['coworker-desktop:desk-*'])
+    expect(policy.allows('desktop', 'inbound', 'coworker-dsh:desk-1:claude')).toBe(true)
+    expect(policy.allows('desktop', 'inbound', 'coworker-dsh:desk-banned:claude')).toBe(false)
+    expect(policy.allows('desktop', 'inbound', 'coworker-dsh:desk-muted:claude')).toBe(false)
+    expect(policy.allows('desktop', 'outbound', 'coworker-dsh:desk-1:claude')).toBe(false)
+    expect(policy.allows('desktop', 'outbound', 'coworker-dsh:desk-special:claude')).toBe(true)
+    expect(() => policy.assertAllowed('desktop', 'coworker-dsh:desk-banned:x', 'inbound')).toThrow(
+      ChannelAccessDeniedError,
+    )
+    expect(policy.snapshot()['desktop']?.allowlist).toEqual(['coworker-dsh:desk-*'])
   })
 
   it('rotates, persists, and filters ChannelTrafficStore entries across JSONL files', () => {

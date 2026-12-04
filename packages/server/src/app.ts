@@ -10,7 +10,7 @@ import {
 } from '@coworker/contracts'
 import {
   DesktopDispatcher,
-  DesktopRegistry,
+  DetailStore,
   isDesktopProtocolParticipant,
   renderDesktopInbound,
   resolveAttachmentMeta,
@@ -63,7 +63,7 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
-import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
+import { defaultWorkbenchDetailDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
@@ -146,7 +146,6 @@ export interface ServerAppOptions {
   runtime: AgentRuntime
   tokens: CommunicationTokenRegistry
   streamHub?: StreamHub
-  desktopRegistry?: DesktopRegistry
   desktopDispatcher?: DesktopDispatcher
   channels?: ChannelRegistry
   progressCoordinator?: ChannelProgressCoordinator
@@ -259,16 +258,12 @@ export function createApp(options: ServerAppOptions): Hono {
     new StreamHub({
       registrationsPath: path.join(config.dataDir, 'communicate_registrations.json'),
     })
-  const desktopRegistry =
-    options.desktopRegistry ??
-    new DesktopRegistry(
-      runtime.shortTerm,
-      resolveDesktopRegistryDir({ dataDir: config.dataDir, workspaceRoot: options.workspaceRoot }),
-    )
-  const desktopDispatcher = options.desktopDispatcher ?? new DesktopDispatcher(desktopRegistry)
-  if (!options.desktopRegistry) {
-    streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
-  }
+  const desktopDispatcher =
+    options.desktopDispatcher ??
+    new DesktopDispatcher(new DetailStore(defaultWorkbenchDetailDir(config.dataDir)), {
+      onCommandResult: (evt) =>
+        streamHub.resolveCommandWaiter(evt.request_id, evt.participant_id, evt.rendered, evt.ok),
+    })
   // Emergency backups live next to the short-term snapshot (Python layout) and, for
   // installations that ran earlier TypeScript versions, in `<dataDir>/backups`.
   const backupDirs = resolveBackupSearchDirs({

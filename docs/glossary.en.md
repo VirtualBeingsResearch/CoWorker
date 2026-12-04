@@ -30,7 +30,7 @@
 | Takeover | A backup model replacing the main model in service; distinct from a Bubble conversation handoff |
 | Recovery probe | Background check of whether the main model recovered, using the real request input with a tiny output budget |
 | Relay | Self-hosted single-node entry point forwarding end-to-end-encrypted bytes between a remote DSH plugin and Coworker |
-| Workbench | Registration, Actor snapshot, and message protocol reused by the DSH plugin |
+| Workbench | Registration, command RPC, and message protocol reused by the DSH plugin |
 | Emergency backup | Short-term-context snapshot after repeated Agent errors, not a full disaster backup |
 | `restart_self` | Main-line tool that validates the current code, snapshots context, and requests a safe launcher restart |
 

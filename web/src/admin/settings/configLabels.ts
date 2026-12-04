@@ -42,7 +42,6 @@ export const CONFIG_LABELS: Record<string, string> = {
   'agent.channel_progress_timeout_seconds': '处理提示超时秒数',
   'agent.inbox_dir': '收件箱目录',
   'agent.outbox_dir': '发件箱目录',
-  'agent.desktop_registry_dir': '桌面连接注册目录',
   'agent.identity_dir': '身份数据目录',
   'agent.logs_dir': '运行日志目录',
   'agent.interaction_log_rotation_bytes': '交互日志轮换大小',

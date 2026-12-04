@@ -1261,16 +1261,17 @@ export class ConnectionPool {
     type: string,
     payload: Record<string, unknown>,
     conversationId?: string,
-  ): Promise<void> {
+  ): Promise<string> {
     await this.ensureOnline(id)
     const participantId = this.participantOf(id)
+    const messageId = `dsh_${randomUUID()}`
     const response = await this.transportOf(id).fetch('/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         protocol_version: 1,
         sender_id: participantId,
-        message_id: `dsh_${randomUUID()}`,
+        message_id: messageId,
         type,
         ...(conversationId ? { conversation_id: conversationId } : {}),
         payload,
@@ -1283,6 +1284,7 @@ export class ConnectionPool {
         `desktop event ${type} failed`,
       )
     }
+    return messageId
   }
 
   async diagnose(id: string): Promise<TransportDiagnosis> {

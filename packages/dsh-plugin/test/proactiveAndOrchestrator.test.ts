@@ -44,10 +44,9 @@ class StubPool {
   readonly posted: Array<{ id: string; type: string; payload: Record<string, unknown> }> = []
   readonly sent: Array<{ id: string; channelId: string; text: string }> = []
   readonly statuses = new Map<string, CoworkerConnectionStatus>()
-  readonly online = true
 
   constructor(ids: readonly string[]) {
-    for (const id of ids) this.statuses.set(id, status(id, this.online))
+    for (const id of ids) this.statuses.set(id, status(id, true))
   }
 
   list(): CoworkerConnectionStatus[] {
@@ -63,8 +62,9 @@ class StubPool {
     type: string,
     payload: Record<string, unknown>,
     _conversationId?: string,
-  ): Promise<void> {
+  ): Promise<string> {
     this.posted.push({ id, type, payload })
+    return `dsh_msg_${this.posted.length}`
   }
 
   async sendText(
@@ -100,6 +100,15 @@ interface FakeAgentState {
   readonly appended: Array<Record<string, unknown>>
   readonly created: Array<Record<string, unknown>>
   readonly resumed: Array<Record<string, unknown>>
+  readonly sessionEvents: Map<string, unknown[]>
+  /** Session id -> assistant reply appended right after a followup is accepted. */
+  readonly autoReplies: Map<string, string>
+  readonly idleResolvers: Array<() => void>
+  whenIdleCalls: number
+}
+
+function resolveIdleAgents(state: FakeAgentState): void {
+  for (const resolve of state.idleResolvers.splice(0)) resolve()
 }
 
 function fakeAgent(id: string, state: FakeAgentState): Record<string, unknown> {
@@ -115,6 +124,30 @@ function fakeAgent(id: string, state: FakeAgentState): Record<string, unknown> {
     },
     followup(message: Record<string, unknown>) {
       state.followups.push(message)
+      const reply = state.autoReplies.get(id)
+      if (reply) {
+        const events = state.sessionEvents.get(id) ?? []
+        events.push({
+          type: 'user/message',
+          data: {
+            role: 'user',
+            content: (message['content'] as unknown[]) ?? [],
+            source: message['source'],
+          },
+        })
+        events.push({
+          type: 'assistant/message',
+          data: { role: 'assistant', content: [{ type: 'text', text: reply }] },
+          timestamp: '2026-01-02T03:04:05.000Z',
+        })
+        state.sessionEvents.set(id, events)
+      }
+    },
+    whenIdle: () => {
+      state.whenIdleCalls += 1
+      return new Promise<void>((resolve) => {
+        state.idleResolvers.push(resolve)
+      })
     },
   }
 }
@@ -127,6 +160,7 @@ function fakeContext(
   tools: Map<string, Record<string, unknown>>
   agents: FakeAgentState
   presets: { list: DshAgentPresetRow[] }
+  sessionEvents: Map<string, unknown[]>
 } {
   const listeners = new Map<string, (...args: unknown[]) => unknown>()
   const tools = new Map<string, Record<string, unknown>>()
@@ -137,10 +171,42 @@ function fakeContext(
     appended: [],
     created: [],
     resumed: [],
+    sessionEvents: new Map(),
+    autoReplies: new Map(),
+    idleResolvers: [],
+    whenIdleCalls: 0,
   }
   const presetRows: DshAgentPresetRow[] = (options.presets ?? ['standard', 'cordis']).map(
     (id, index) => ({ id, name: id, isDefault: index === 0, description: `${id} preset` }),
   )
+  const sessionRecords = () => [
+    {
+      header: {
+        id: 'session-1',
+        title: 'Real session title',
+        cwd: 'C:/work/alpha',
+        createdAt: new Date('2026-01-02T03:04:05Z').getTime(),
+        agentPreset: 'cordis',
+      },
+      live: true,
+    },
+    {
+      header: {
+        id: 'session-2',
+        cwd: 'C:/work/beta',
+        createdAt: new Date('2026-01-01T03:04:05Z').getTime(),
+      },
+      live: false,
+    },
+    {
+      header: {
+        id: 'session-3',
+        cwd: 'C:/work/alpha',
+        createdAt: new Date('2026-01-03T03:04:05Z').getTime(),
+      },
+      live: false,
+    },
+  ]
   const ctxObject = {
     effect: () => () => {},
     on: (event: string, listener: (...args: unknown[]) => unknown) => {
@@ -188,26 +254,19 @@ function fakeContext(
       get: (id: string) => agents.agents.get(id),
     },
     sessionQuery: {
-      listSessions: async () => [
-        {
-          header: {
-            id: 'session-1',
-            title: 'Real session title',
-            cwd: 'C:/work/alpha',
-            createdAt: new Date('2026-01-02T03:04:05Z').getTime(),
-            agentPreset: 'cordis',
-          },
-          live: true,
-        },
-        {
-          header: {
-            id: 'session-2',
-            cwd: 'C:/work/beta',
-            createdAt: new Date('2026-01-01T03:04:05Z').getTime(),
-          },
-          live: false,
-        },
-      ],
+      listSessions: async () => sessionRecords(),
+      readSession: async (id: string) => {
+        const events = agents.sessionEvents.get(id)
+        const record = sessionRecords().find((item) => item.header.id === id)
+        const agent = agents.agents.get(id) as
+          { session?: { header?: Record<string, unknown> } } | undefined
+        const header = record?.header ?? agent?.session?.header
+        if (!header && events === undefined) return undefined
+        return {
+          ...(header ? { header } : {}),
+          events: events ?? [],
+        }
+      },
     },
   }
   const ctx = ctxObject as unknown as DshContext
@@ -217,7 +276,14 @@ function fakeContext(
   services['subagents'] = ctxObject.subagents
   services['sessions'] = ctxObject.sessions
   services['sessionQuery'] = ctxObject.sessionQuery
-  return { ctx, listeners, tools, agents, presets: { list: presetRows } }
+  return {
+    ctx,
+    listeners,
+    tools,
+    agents,
+    presets: { list: presetRows },
+    sessionEvents: agents.sessionEvents,
+  }
 }
 
 function rawConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -234,9 +300,32 @@ function rawConfig(overrides: Record<string, unknown> = {}): Record<string, unkn
         permissionsMode: 'delegate',
         approvalsReviewer: 'coworker',
       },
+      {
+        id: 'beta',
+        displayName: 'Beta',
+        mode: 'direct',
+        baseUrl: 'https://beta.example.com',
+        enabled: true,
+        permissionsMode: 'user',
+        approvalsReviewer: 'none',
+      },
     ],
     exposeAgents: { presets: null, subagents: null, allowLocalAgents: true },
     ...overrides,
+  }
+}
+
+function messageFor(id: string, extra: Record<string, unknown> = {}): ProactiveMessage {
+  return {
+    id,
+    coworkerId: 'alpha',
+    channelId: 'main',
+    actor: 'main',
+    text: `Bridge ${id}`,
+    attachments: [],
+    extra,
+    timestamp: new Date().toISOString(),
+    fromUser: false,
   }
 }
 
@@ -334,6 +423,68 @@ describe('proactive hub', () => {
     expect(hub.attention('alpha')?.['version']).toBe(3)
     expect(hub.baseline()['totalUnread']).toBe(3)
   })
+
+  it('never leaks command prompts into chat tabs or toasts', async () => {
+    const events: HubEvent[] = []
+    const commands: Array<Record<string, unknown>> = []
+    const hub = new ProactiveHub({
+      toast: true,
+      broadcast: (event) => events.push(event),
+      onCommand: (_id, payload) => {
+        commands.push(payload)
+      },
+    })
+    await hub.ingest('alpha', {
+      type: 'chat.reply',
+      actor: 'main',
+      conversation_id: 'main',
+      content: 'Please start a local agent',
+      extra: {
+        operation: 'start_local_agent',
+        request_id: 'r1',
+        prompt: 'Please start a local agent',
+      },
+    })
+    expect(commands).toHaveLength(1)
+    expect(hub.messages('alpha', 'main')).toHaveLength(0)
+    expect(hub.unreadFor('alpha')).toBe(0)
+    expect(events.some((event) => event.type === 'coworker.message')).toBe(false)
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+  })
+
+  it('routes a direct local-session conversation to onSessionMessage instead of human chat', async () => {
+    const events: HubEvent[] = []
+    const routed: Array<{ coworkerId: string; payload: Record<string, unknown> }> = []
+    const hub = new ProactiveHub({
+      toast: true,
+      broadcast: (event) => events.push(event),
+      onSessionMessage: (coworkerId, payload) => {
+        routed.push({ coworkerId, payload })
+        return true
+      },
+    })
+    await hub.ingest('alpha', {
+      type: 'chat.reply',
+      actor: 'main',
+      conversation_id: 'session-42',
+      content: 'status?',
+    })
+    expect(routed).toHaveLength(1)
+    expect(routed[0]!.payload['conversation_id']).toBe('session-42')
+    expect(hub.messages('alpha', 'session-42')).toHaveLength(0)
+    expect(events.some((event) => event.type === 'coworker.message')).toBe(false)
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+
+    // A frame the session handler declines still becomes an ordinary chat message.
+    const fallbackHub = new ProactiveHub({ toast: true, onSessionMessage: () => false })
+    await fallbackHub.ingest('alpha', {
+      type: 'chat.reply',
+      actor: 'main',
+      conversation_id: 'session-42',
+      content: 'hello',
+    })
+    expect(fallbackHub.messages('alpha', 'session-42')).toHaveLength(1)
+  })
 })
 
 describe('proactive hub mute', () => {
@@ -412,7 +563,6 @@ describe('proactive hub mute', () => {
       userName: 'Alice',
       broadcast: (event) => events.push(event),
     })
-    // The server lists every member for `@all`, including the human seat.
     await hub.ingest(
       'alpha',
       roomFrame('@所有人 please read', ['user'], { mention_all: true }, 'm1'),
@@ -453,55 +603,270 @@ describe('proactive hub mute', () => {
   })
 })
 
-describe('agent orchestrator', () => {
-  it('publishes snapshots with capabilities and deduplicates them', async () => {
-    const { ctx } = fakeContext({
-      presets: ['standard', 'ptc', 'cordis'],
-      subagents: ['codex', 'claude-code'],
-    })
-    const pool = new StubPool(['alpha'])
-    const hub = new ProactiveHub()
-    const config = normalizeConfig(rawConfig())
-    const orchestrator = new CoworkerAgentOrchestrator({
+describe('agent orchestrator workbench operations', () => {
+  function makeOrchestrator(
+    ctx: DshContext,
+    pool: StubPool,
+    config: Record<string, unknown> = rawConfig(),
+  ): CoworkerAgentOrchestrator {
+    return new CoworkerAgentOrchestrator({
       ctx,
-      config,
-      pool: pool as unknown as ConnectionPool,
-      hub,
-    })
-    await orchestrator.publishSnapshots(true)
-    expect(pool.posted).toHaveLength(1)
-    const snapshot = pool.posted[0]!.payload
-    expect(snapshot['client_kind']).toBe('dsh')
-    expect(snapshot['actor_id']).toBe('standard')
-    expect(snapshot['display_label']).toBe('Test DSH')
-    const capabilities = snapshot['capabilities'] as Record<string, unknown>
-    expect(capabilities['presets']).toEqual(['standard', 'ptc', 'cordis'])
-    expect(capabilities['subagents']).toEqual(['codex', 'claude-code'])
-    expect(capabilities['session_routing']).toEqual(['list', 'continue', 'new'])
-    const projects = snapshot['projects'] as Array<Record<string, unknown>>
-    expect(projects).toHaveLength(2)
-    const recent = projects[0]?.['recent_conversations'] as Array<Record<string, unknown>>
-    expect(recent[0]?.['conversation_id']).toBe('session-1')
-    expect(recent[0]?.['title']).toBe('Real session title')
-    expect(recent[0]?.['live']).toBe(true)
-
-    await orchestrator.publishSnapshots(false)
-    expect(pool.posted).toHaveLength(1)
-    await orchestrator.publishSnapshots(true)
-    expect(pool.posted).toHaveLength(2)
-    orchestrator.dispose()
-  })
-
-  it('lists and continues local agents, then answers list_conversations', async () => {
-    const { ctx, agents } = fakeContext()
-    const pool = new StubPool(['alpha'])
-    const config = normalizeConfig(rawConfig())
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config,
+      config: normalizeConfig(config),
       pool: pool as unknown as ConnectionPool,
       hub: new ProactiveHub(),
     })
+  }
+
+  function resultOf(pool: StubPool, requestId: string): Record<string, unknown> {
+    return (
+      pool.posted.find(
+        (entry) =>
+          entry.type === 'desktop.command.result' && entry.payload['request_id'] === requestId,
+      )?.payload ?? {}
+    )
+  }
+
+  it('no longer publishes actor snapshots', async () => {
+    const { ctx } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    expect('publishSnapshots' in orchestrator).toBe(false)
+    expect('startSnapshots' in orchestrator).toBe(false)
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'status', request_id: 'r-snapshot-check' },
+    })
+    expect(pool.posted.some((entry) => entry.type === 'desktop.actor.snapshot')).toBe(false)
+    orchestrator.dispose()
+  })
+
+  it('lists projects with query, live_only, and limit filters', async () => {
+    const { ctx } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'list_projects', request_id: 'r-projects' },
+    })
+    const all = resultOf(pool, 'r-projects')
+    expect(all['ok']).toBe(true)
+    expect(all['total']).toBe(2)
+    const projects = all['projects'] as Array<Record<string, unknown>>
+    expect(projects.map((project) => project['project_id'])).toEqual(['alpha', 'beta'])
+    expect(projects[0]).toMatchObject({
+      project_id: 'alpha',
+      name: 'alpha',
+      path: 'C:/work/alpha',
+      conversation_count: 2,
+      live_count: 1,
+    })
+    expect(projects[1]).toMatchObject({ project_id: 'beta', conversation_count: 1, live_count: 0 })
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'list_projects',
+        request_id: 'r-projects-filter',
+        filter: { query: 'BET', live_only: false, limit: 1 },
+      },
+    })
+    const filtered = resultOf(pool, 'r-projects-filter')
+    expect(filtered['total']).toBe(1)
+    expect((filtered['projects'] as Array<Record<string, unknown>>)[0]?.['project_id']).toBe('beta')
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'list_projects', request_id: 'r-projects-live', live_only: true },
+    })
+    const liveOnly = resultOf(pool, 'r-projects-live')
+    expect(
+      (liveOnly['projects'] as Array<Record<string, unknown>>).map((p) => p['project_id']),
+    ).toEqual(['alpha'])
+    orchestrator.dispose()
+  })
+
+  it('lists conversations with project, cwd, query, live, and limit filters', async () => {
+    const { ctx } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'list_conversations', request_id: 'r-list-all' },
+    })
+    const all = resultOf(pool, 'r-list-all')
+    expect(all['total']).toBe(3)
+    expect((all['conversations'] as Array<Record<string, unknown>>)[0]?.['conversation_id']).toBe(
+      'session-3',
+    )
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'list_conversations',
+        request_id: 'r-list-project',
+        filter: { project_id: 'ALPHA' },
+      },
+    })
+    const byProject = resultOf(pool, 'r-list-project')
+    expect(
+      (byProject['conversations'] as Array<Record<string, unknown>>).map(
+        (c) => c['conversation_id'],
+      ),
+    ).toEqual(['session-3', 'session-1'])
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'list_conversations',
+        request_id: 'r-list-cwd',
+        cwd: 'C:\\Work\\Alpha\\',
+      },
+    })
+    expect(resultOf(pool, 'r-list-cwd')['total']).toBe(2)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'list_conversations',
+        request_id: 'r-list-live',
+        filter: { live_only: true },
+      },
+    })
+    expect(
+      (resultOf(pool, 'r-list-live')['conversations'] as Array<Record<string, unknown>>).map(
+        (c) => c['conversation_id'],
+      ),
+    ).toEqual(['session-1'])
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'list_conversations',
+        request_id: 'r-list-query',
+        filter: { query: 'REAL', limit: 1 },
+      },
+    })
+    const byQuery = resultOf(pool, 'r-list-query')
+    expect(byQuery['total']).toBe(1)
+    expect(
+      (byQuery['conversations'] as Array<Record<string, unknown>>)[0]?.['conversation_id'],
+    ).toBe('session-1')
+    orchestrator.dispose()
+  })
+
+  it('reports live capabilities for the calling coworker', async () => {
+    const { ctx } = fakeContext({ presets: ['standard', 'ptc', 'cordis'], subagents: ['codex'] })
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'get_capabilities', request_id: 'r-cap' },
+    })
+    const capabilities = resultOf(pool, 'r-cap')['capabilities'] as Record<string, unknown>
+    expect(capabilities['actor_id']).toBe('standard')
+    expect(capabilities['display_name']).toBe('Test DSH')
+    expect(capabilities['local_agents']).toBe(true)
+    expect(capabilities['permissions_mode']).toBe('delegate')
+    expect(capabilities['approvals_reviewer']).toBe('coworker')
+    expect((capabilities['presets'] as Array<Record<string, unknown>>).map((p) => p['id'])).toEqual(
+      ['standard', 'ptc', 'cordis'],
+    )
+    expect(capabilities['subagents']).toEqual(['codex'])
+    expect(capabilities['operations']).toContain('read_conversation')
+    expect(capabilities['operations']).toContain('cancel_local_agent')
+    orchestrator.dispose()
+  })
+
+  it('reads a conversation defensively from wrapped and direct events', async () => {
+    const { ctx, sessionEvents } = fakeContext()
+    const longText = 'x'.repeat(120)
+    sessionEvents.set('session-1', [
+      { type: 'user/message', data: { role: 'user', content: 'plain user string' } },
+      {
+        type: 'assistant/message',
+        data: {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'first assistant block' },
+            { type: 'text', text: 'second assistant block' },
+          ],
+          source: { kind: 'coworker', coworkerId: 'alpha' },
+        },
+        timestamp: '2026-01-02T03:04:05.000Z',
+      },
+      { role: 'user', content: longText },
+      { type: 'assistant/message', data: { role: 'assistant', content: [] } },
+      { type: 'tool/result', data: { role: 'tool', content: 'ignored' } },
+    ])
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'read_conversation',
+        request_id: 'r-read',
+        session_id: 'session-1',
+        limit: 2,
+        max_chars: 50,
+      },
+    })
+    const read = resultOf(pool, 'r-read')
+    expect(read['ok']).toBe(true)
+    expect(read['conversation_id']).toBe('session-1')
+    expect(read['title']).toBe('Real session title')
+    expect(read['project_id']).toBe('alpha')
+    expect(read['mode']).toBe('cordis')
+    expect(read['live']).toBe(true)
+    expect(read['message_count']).toBe(3)
+    const messages = read['messages'] as Array<Record<string, unknown>>
+    expect(messages).toHaveLength(2)
+    expect(messages[0]?.['role']).toBe('assistant')
+    expect(messages[0]?.['text']).toBe('first assistant block\nsecond assistant block')
+    expect(messages[1]?.['role']).toBe('user')
+    expect(String(messages[1]?.['text'])).toHaveLength(50)
+    expect(String(messages[1]?.['text'])).toMatch(/…$/)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'read_conversation',
+        request_id: 'r-read-alias',
+        conversation_id: 'session-1',
+      },
+    })
+    expect(resultOf(pool, 'r-read-alias')['ok']).toBe(true)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'get_conversation_summary',
+        request_id: 'r-read-missing',
+        session_id: 'nope',
+      },
+    })
+    expect(resultOf(pool, 'r-read-missing')).toMatchObject({
+      ok: false,
+      error: 'conversation not found: nope',
+    })
+    orchestrator.dispose()
+  })
+
+  it('reports workbench status and ping', async () => {
+    const { ctx, agents } = fakeContext()
+    agents.agents.set('live-1', fakeAgent('live-1', agents))
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'status', request_id: 'r-status' },
+    })
+    const statusPayload = resultOf(pool, 'r-status')['status'] as Record<string, unknown>
+    expect(statusPayload['actor_id']).toBe('standard')
+    expect(statusPayload['display_name']).toBe('Test DSH')
+    expect(statusPayload['local_agents']).toBe(true)
+    expect(statusPayload['live_session_count']).toBe(1)
+    expect(statusPayload['id']).toBe('alpha')
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'ping', request_id: 'r-ping' },
+    })
+    expect(resultOf(pool, 'r-ping')['ok']).toBe(true)
+    orchestrator.dispose()
+  })
+
+  it('starts, resumes, and cancels local agents', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+
     await orchestrator.handleCommand('alpha', {
       extra: {
         operation: 'start_local_agent',
@@ -510,16 +875,14 @@ describe('agent orchestrator', () => {
         prompt: 'Do the thing',
       },
     })
-    const createResult = pool.posted.find(
-      (entry) =>
-        entry.type === 'desktop.command.result' && entry.payload['request_id'] === 'r-create',
-    )
-    expect(createResult?.payload['ok']).toBe(true)
-    expect(typeof createResult?.payload['session_id']).toBe('string')
+    const createResult = resultOf(pool, 'r-create')
+    expect(createResult['ok']).toBe(true)
+    expect(typeof createResult['session_id']).toBe('string')
+    expect(createResult['created']).toBe(true)
     expect(agents.followups).toHaveLength(1)
     expect(agents.created[0]?.['meta']).toMatchObject({ agentPreset: 'cordis' })
 
-    const sessionId = String(createResult?.payload['session_id'])
+    const sessionId = String(createResult['session_id'])
     await orchestrator.handleCommand('alpha', {
       extra: {
         operation: 'resume_local_agent',
@@ -528,72 +891,362 @@ describe('agent orchestrator', () => {
         prompt: 'Continue',
       },
     })
-    const resumeResult = pool.posted.find(
-      (entry) =>
-        entry.type === 'desktop.command.result' && entry.payload['request_id'] === 'r-resume',
-    )
-    expect(resumeResult?.payload['live_reused']).toBe(true)
+    expect(resultOf(pool, 'r-resume')).toMatchObject({ resumed: true, live_reused: true })
     expect(agents.resumed).toHaveLength(0)
     expect(agents.followups).toHaveLength(2)
 
+    // Cancelling a live agent reports whether a cancel hook actually ran.
+    ;(agents.agents.get(sessionId) as Record<string, unknown>)['cancel'] = () => {}
     await orchestrator.handleCommand('alpha', {
-      extra: { operation: 'list_conversations', request_id: 'r-list', filter: { limit: 1 } },
+      extra: {
+        operation: 'cancel_local_agent',
+        request_id: 'r-cancel',
+        conversation_id: sessionId,
+      },
     })
-    const listResult = pool.posted.find(
-      (entry) =>
-        entry.type === 'desktop.command.result' && entry.payload['request_id'] === 'r-list',
-    )
-    const conversations = listResult?.payload['conversations'] as Array<Record<string, unknown>>
-    expect(conversations).toHaveLength(1)
-    expect(conversations[0]?.['conversation_id']).toBe('session-1')
-    expect(conversations[0]?.['title']).toBe('Real session title')
+    expect(resultOf(pool, 'r-cancel')).toMatchObject({
+      ok: true,
+      session_id: sessionId,
+      cancelled: true,
+    })
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'cancel_local_agent', request_id: 'r-cancel-cold', session_id: 'cold' },
+    })
+    expect(resultOf(pool, 'r-cancel-cold')).toMatchObject({ session_id: 'cold', cancelled: false })
     orchestrator.dispose()
   })
 
-  it('uses the teammate default agent preset when a command omits one', async () => {
+  it('uses the teammate default agent preset and assign_local_agent semantics', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool, {
+      ...rawConfig(),
+      coworkers: [
+        {
+          id: 'alpha',
+          displayName: 'Alpha',
+          mode: 'direct',
+          baseUrl: 'https://coworker.example.com',
+          enabled: true,
+          agentPreset: 'cordis',
+        },
+      ],
+    })
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'start_local_agent', request_id: 'r-default-preset', prompt: 'Go' },
+    })
+    expect(agents.created[0]?.['meta']).toMatchObject({ agentPreset: 'cordis' })
+    expect(resultOf(pool, 'r-default-preset')['preset']).toBe('cordis')
+    const liveSession = String(resultOf(pool, 'r-default-preset')['session_id'])
+
+    const createdBefore = agents.created.length
+    await orchestrator.handleCommand('alpha', {
+      extra: {
+        operation: 'assign_local_agent',
+        request_id: 'r-assign-existing',
+        session_id: liveSession,
+        prompt: 'Assign existing',
+      },
+    })
+    expect(resultOf(pool, 'r-assign-existing')).toMatchObject({ resumed: true, live_reused: true })
+    expect(agents.created).toHaveLength(createdBefore)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'assign_local_agent', request_id: 'r-assign-new', prompt: 'Assign new' },
+    })
+    expect(resultOf(pool, 'r-assign-new')['created']).toBe(true)
+    expect(agents.created).toHaveLength(createdBefore + 1)
+    orchestrator.dispose()
+  })
+
+  it('rejects unsupported operations without throwing', async () => {
+    const { ctx } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'explode', request_id: 'r-bad' },
+    })
+    expect(resultOf(pool, 'r-bad')).toMatchObject({
+      ok: false,
+      error: 'unsupported operation: explode',
+    })
+    orchestrator.dispose()
+  })
+})
+
+describe('bidirectional local-session dialogue', () => {
+  function makeOrchestrator(
+    ctx: DshContext,
+    pool: StubPool,
+    config: Record<string, unknown> = rawConfig(),
+  ): CoworkerAgentOrchestrator {
+    return new CoworkerAgentOrchestrator({
+      ctx,
+      config: normalizeConfig(config),
+      pool: pool as unknown as ConnectionPool,
+      hub: new ProactiveHub(),
+    })
+  }
+
+  function deliveredText(message: Record<string, unknown> | undefined): string {
+    const content = (message?.['content'] as Array<{ type: string; text: string }>) ?? []
+    return content.map((block) => block.text).join('\n')
+  }
+
+  it('injects the collaboration hint once per (session, coworker)', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha', 'beta'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    agents.agents.set('session-a', fakeAgent('session-a', agents))
+    agents.agents.set('session-b', fakeAgent('session-b', agents))
+
+    expect(
+      await orchestrator.handleSessionMessage('alpha', {
+        conversation_id: 'session-a',
+        content: 'first',
+        actor: 'main',
+      }),
+    ).toBe(true)
+    const first = deliveredText(agents.followups[0])
+    expect(first).toContain('CoWorker 协作消息')
+    expect(first).toContain('Alpha')
+    expect(first).toContain('id=alpha')
+    expect(first).toContain('first')
+    const source = (agents.followups[0]?.['source'] as Record<string, unknown>) ?? {}
+    expect(source).toMatchObject({ kind: 'coworker', coworkerId: 'alpha', coworkerName: 'Alpha' })
+
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'session-a',
+      content: 'second',
+    })
+    expect(deliveredText(agents.followups[1])).toBe('second')
+    expect(agents.followups[1]?.['source']).toMatchObject({ coworkerId: 'alpha' })
+
+    // A different coworker gets its own hint in the same session.
+    await orchestrator.handleSessionMessage('beta', {
+      conversation_id: 'session-a',
+      content: 'third',
+    })
+    expect(deliveredText(agents.followups[2])).toContain('CoWorker 协作消息')
+    expect(deliveredText(agents.followups[2])).toContain('id=beta')
+
+    // The same coworker gets a fresh hint in a different session.
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'session-b',
+      content: 'fourth',
+    })
+    expect(deliveredText(agents.followups[3])).toContain('CoWorker 协作消息')
+    orchestrator.dispose()
+  })
+
+  it('does not repeat the hint when the persisted session already has that coworker', async () => {
+    const { ctx, agents, sessionEvents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    agents.agents.set('resumed-session', fakeAgent('resumed-session', agents))
+    sessionEvents.set('resumed-session', [
+      {
+        type: 'user/message',
+        data: {
+          role: 'user',
+          content: [{ type: 'text', text: 'earlier message' }],
+          source: { kind: 'coworker', coworkerId: 'alpha' },
+        },
+      },
+    ])
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'resumed-session',
+      content: 'after restart',
+    })
+    expect(deliveredText(agents.followups[0])).toBe('after restart')
+    orchestrator.dispose()
+  })
+
+  it('declines unknown sessions and warns when local agents are disabled', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    expect(
+      await orchestrator.handleSessionMessage('alpha', {
+        conversation_id: 'unknown-session',
+        content: 'hello',
+      }),
+    ).toBe(false)
+
+    const disabled = makeOrchestrator(ctx, pool, {
+      ...rawConfig(),
+      exposeAgents: { presets: null, subagents: null, allowLocalAgents: false },
+    })
+    agents.agents.set('session-disabled', fakeAgent('session-disabled', agents))
+    expect(
+      await disabled.handleSessionMessage('alpha', {
+        conversation_id: 'session-disabled',
+        content: 'hello',
+      }),
+    ).toBe(true)
+    const error = pool.posted.find((entry) => entry.type === 'desktop.error')
+    expect(error?.payload['conversation_id']).toBe('session-disabled')
+    expect(String(error?.payload['message'])).toContain('本地代理')
+    expect(agents.followups).toHaveLength(0)
+    disabled.dispose()
+    orchestrator.dispose()
+  })
+
+  it('sends send_to_coworker events with the session id and never impersonates main', async () => {
+    const { ctx, tools, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    orchestrator.registerTools()
+    const agent = fakeAgent('session-1', agents)
+    agents.agents.set('session-1', agent)
+    const send = tools.get('send_to_coworker')!
+    const result = (await (send['execute'] as (args: unknown, exec: unknown) => Promise<unknown>)(
+      { coworker: 'alpha', message: 'Progress update' },
+      { signal: new AbortController().signal, agent },
+    )) as Record<string, unknown>
+    expect(result['delivered']).toBe(true)
+    expect(result['messageId']).toBe('dsh_msg_1')
+    expect(pool.sent).toEqual([])
+    const posted = pool.posted.find((entry) => entry.type === 'desktop.thread.event')
+    expect(posted?.payload).toMatchObject({
+      message: 'Progress update',
+      session_id: 'session-1',
+      source_kind: 'local_agent',
+      actor_id: 'standard',
+    })
+
+    // The fallback for a non-session caller keeps working without a session id.
+    await (send['execute'] as (args: unknown, exec: unknown) => Promise<unknown>)(
+      { coworker: 'alpha', message: 'No session' },
+      { signal: new AbortController().signal },
+    )
+    const fallback = pool.posted.filter((entry) => entry.type === 'desktop.thread.event')[1]
+    expect(fallback?.payload['session_id']).toBeUndefined()
+    orchestrator.dispose()
+  })
+
+  it('isolates awaitReply by session id', async () => {
+    const { ctx, tools, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    orchestrator.registerTools()
+    const agent = fakeAgent('session-1', agents)
+    agents.agents.set('session-1', agent)
+    const send = tools.get('send_to_coworker')!
+    const promise = (send['execute'] as (args: unknown, exec: unknown) => Promise<unknown>)(
+      { coworker: 'alpha', message: 'Ping', awaitReply: true },
+      { signal: new AbortController().signal, agent },
+    ) as Promise<Record<string, unknown>>
+
+    // A human main-chat reply must not satisfy a session-scoped waiter.
+    await orchestrator.handleIncomingMessage({
+      ...messageFor('main-reply'),
+      channelId: 'main',
+      text: 'from the human chat',
+    })
+    // A reply on the right session resolves it.
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'session-1',
+      content: 'from the session',
+    })
+    const result = await promise
+    expect(result['reply']).toBe('from the session')
+    orchestrator.dispose()
+  })
+
+  it('auto-replies with the final assistant answer when send_to_coworker was not used', async () => {
+    const { ctx, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    agents.autoReplies.set('session-auto', 'the final answer')
+    agents.agents.set('session-auto', fakeAgent('session-auto', agents))
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'session-auto',
+      content: 'work on it',
+    })
+    expect(agents.followups).toHaveLength(1)
+    expect(pool.posted.some((entry) => entry.payload['auto_reply'] === true)).toBe(false)
+    resolveIdleAgents(agents)
+    await vi.waitFor(() => {
+      expect(pool.posted.some((entry) => entry.payload['auto_reply'] === true)).toBe(true)
+    })
+    const auto = pool.posted.find((entry) => entry.payload['auto_reply'] === true)
+    expect(auto?.type).toBe('desktop.thread.event')
+    expect(auto?.payload).toMatchObject({
+      message: 'the final answer',
+      session_id: 'session-auto',
+      source_kind: 'local_agent',
+    })
+    orchestrator.dispose()
+  })
+
+  it('suppresses the whenIdle auto-reply when send_to_coworker answered the turn', async () => {
+    const { ctx, tools, agents } = fakeContext()
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+    orchestrator.registerTools()
+    agents.autoReplies.set('session-explicit', 'duplicated final answer')
+    const agent = fakeAgent('session-explicit', agents)
+    agents.agents.set('session-explicit', agent)
+    await orchestrator.handleSessionMessage('alpha', {
+      conversation_id: 'session-explicit',
+      content: 'work on it',
+    })
+    const send = tools.get('send_to_coworker')!
+    await (send['execute'] as (args: unknown, exec: unknown) => Promise<unknown>)(
+      { coworker: 'alpha', message: 'explicit reply' },
+      { signal: new AbortController().signal, agent },
+    )
+    resolveIdleAgents(agents)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(pool.posted.some((entry) => entry.payload['auto_reply'] === true)).toBe(false)
+    orchestrator.dispose()
+  })
+
+  it('never auto-forwards human-initiated turns', async () => {
     const { ctx, agents } = fakeContext()
     const pool = new StubPool(['alpha'])
     const orchestrator = new CoworkerAgentOrchestrator({
       ctx,
       config: normalizeConfig({
         ...rawConfig(),
-        coworkers: [
-          {
-            id: 'alpha',
-            displayName: 'Alpha',
-            mode: 'direct',
-            baseUrl: 'https://coworker.example.com',
-            enabled: true,
-            agentPreset: 'cordis',
-          },
-        ],
+        proactiveBridge: { mode: 'followup', targetMode: 'coworker' },
       }),
       pool: pool as unknown as ConnectionPool,
       hub: new ProactiveHub(),
     })
-    await orchestrator.handleCommand('alpha', {
-      extra: { operation: 'start_local_agent', request_id: 'r-default-preset', prompt: 'Go' },
+    agents.agents.set('bridge-session', fakeAgent('bridge-session', agents))
+    await orchestrator.handleIncomingMessage({
+      ...messageFor('human'),
+      extra: { target_session_id: 'bridge-session' },
     })
-    expect(agents.created[0]?.['meta']).toMatchObject({ agentPreset: 'cordis' })
-    const result = pool.posted.find(
-      (entry) =>
-        entry.type === 'desktop.command.result' &&
-        entry.payload['request_id'] === 'r-default-preset',
-    )
-    expect(result?.payload['preset']).toBe('cordis')
+    expect(agents.followups).toHaveLength(1)
+    expect(agents.whenIdleCalls).toBe(0)
+    expect(pool.posted.some((entry) => entry.payload['auto_reply'] === true)).toBe(false)
     orchestrator.dispose()
   })
+})
+
+describe('agent orchestrator tools and approvals', () => {
+  function makeOrchestrator(
+    ctx: DshContext,
+    pool: StubPool,
+    extra: Record<string, unknown> = {},
+  ): CoworkerAgentOrchestrator {
+    return new CoworkerAgentOrchestrator({
+      ctx,
+      config: normalizeConfig(rawConfig()),
+      pool: pool as unknown as ConnectionPool,
+      hub: new ProactiveHub(),
+      ...extra,
+    })
+  }
 
   it('registers list_coworkers and send_to_coworker tools', async () => {
     const { ctx, tools } = fakeContext()
     const pool = new StubPool(['alpha'])
-    const config = normalizeConfig(rawConfig())
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config,
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-    })
+    const orchestrator = makeOrchestrator(ctx, pool)
     orchestrator.registerTools()
     expect(tools.has('list_coworkers')).toBe(true)
     expect(tools.has('send_to_coworker')).toBe(true)
@@ -608,20 +1261,15 @@ describe('agent orchestrator', () => {
       { signal: new AbortController().signal },
     )) as Record<string, unknown>
     expect(result['delivered']).toBe(true)
-    expect(pool.sent[0]?.text).toBe('Hello')
+    expect(pool.posted[0]?.type).toBe('desktop.thread.event')
+    expect(pool.sent).toEqual([])
     orchestrator.dispose()
   })
 
   it('waits for a reply when send_to_coworker requests one', async () => {
     const { ctx, tools } = fakeContext()
     const pool = new StubPool(['alpha'])
-    const config = normalizeConfig(rawConfig())
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config,
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-    })
+    const orchestrator = makeOrchestrator(ctx, pool)
     orchestrator.registerTools()
     const send = tools.get('send_to_coworker')!
     const promise = (send['execute'] as (args: unknown, exec: unknown) => Promise<unknown>)(
@@ -650,14 +1298,7 @@ describe('agent orchestrator', () => {
   it('delegates approvals to a teammate and resolves them through resolve_request', async () => {
     const { ctx, listeners } = fakeContext()
     const pool = new StubPool(['alpha'])
-    const config = normalizeConfig(rawConfig())
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config,
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-      approvalTimeoutMs: 1_000,
-    })
+    const orchestrator = makeOrchestrator(ctx, pool, { approvalTimeoutMs: 1_000 })
     orchestrator.attachHooks()
     const handler = listeners.get('approval/request') as unknown as ApprovalWaterfall
     expect(handler).toBeDefined()
@@ -684,7 +1325,6 @@ describe('agent orchestrator', () => {
   it('fails closed when a delegated approval times out or is denied', async () => {
     const { ctx, listeners } = fakeContext()
     const pool = new StubPool(['alpha'])
-    const config = normalizeConfig(rawConfig())
     const denied = new CoworkerAgentOrchestrator({
       ctx,
       config: normalizeConfig({
@@ -710,13 +1350,7 @@ describe('agent orchestrator', () => {
     denied.dispose()
 
     listeners.clear()
-    const timeout = new CoworkerAgentOrchestrator({
-      ctx,
-      config,
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-      approvalTimeoutMs: 20,
-    })
+    const timeout = makeOrchestrator(ctx, pool, { approvalTimeoutMs: 20 })
     timeout.attachHooks()
     const timeoutHandler = listeners.get('approval/request') as unknown as ApprovalWaterfall
     await expect(timeoutHandler({ toolName: 'bash' }, async () => 'unavailable')).resolves.toBe(
@@ -728,13 +1362,7 @@ describe('agent orchestrator', () => {
   it('forwards user questions and returns answers from resolve_request', async () => {
     const { ctx, listeners } = fakeContext()
     const pool = new StubPool(['alpha'])
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config: normalizeConfig(rawConfig()),
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-      approvalTimeoutMs: 1_000,
-    })
+    const orchestrator = makeOrchestrator(ctx, pool, { approvalTimeoutMs: 1_000 })
     orchestrator.attachHooks()
     const handler = listeners.get('user-questions/request') as unknown as UserQuestionWaterfall
     const answerPromise = handler(
@@ -760,144 +1388,9 @@ describe('agent orchestrator', () => {
     orchestrator.dispose()
   })
 
-  it('uses exactly one write path when bridging proactive messages', async () => {
-    const { ctx, agents } = fakeContext()
-    const pool = new StubPool(['alpha'])
-    const followupOrchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config: normalizeConfig({
-        ...rawConfig(),
-        proactiveBridge: { mode: 'followup', sessionId: 'bridge-session' },
-      }),
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-    })
-    const agent = fakeAgent('bridge-session', agents)
-    agents.agents.set('bridge-session', agent)
-    await followupOrchestrator.handleIncomingMessage({
-      id: 'm1',
-      coworkerId: 'alpha',
-      channelId: 'main',
-      actor: 'main',
-      text: 'Proactive hello',
-      attachments: [],
-      extra: {},
-      timestamp: new Date().toISOString(),
-      fromUser: false,
-    })
-    expect(agents.followups).toHaveLength(1)
-    expect(agents.appended).toHaveLength(0)
-    followupOrchestrator.dispose()
-
-    const noticeOrchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config: normalizeConfig({
-        ...rawConfig(),
-        proactiveBridge: { mode: 'notice', sessionId: 'bridge-session' },
-      }),
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-    })
-    await noticeOrchestrator.handleIncomingMessage({
-      id: 'm2',
-      coworkerId: 'alpha',
-      channelId: 'main',
-      actor: 'main',
-      text: 'Notice hello',
-      attachments: [],
-      extra: {},
-      timestamp: new Date().toISOString(),
-      fromUser: false,
-    })
-    expect(agents.followups).toHaveLength(1)
-    expect(agents.appended).toHaveLength(1)
-    noticeOrchestrator.dispose()
-  })
-
-  it('continues live sessions, resumes cold sessions, and starts new ones on command', async () => {
-    const { ctx, agents } = fakeContext()
-    const pool = new StubPool(['alpha'])
-    const orchestrator = new CoworkerAgentOrchestrator({
-      ctx,
-      config: normalizeConfig(rawConfig()),
-      pool: pool as unknown as ConnectionPool,
-      hub: new ProactiveHub(),
-    })
-    const result = (requestId: string): Record<string, unknown> =>
-      pool.posted.find(
-        (entry) =>
-          entry.type === 'desktop.command.result' && entry.payload['request_id'] === requestId,
-      )?.payload ?? {}
-
-    await orchestrator.handleCommand('alpha', {
-      extra: { operation: 'start_local_agent', request_id: 'r-new', prompt: 'Start' },
-    })
-    const liveSession = String(result('r-new')['session_id'])
-    expect(result('r-new')['created']).toBe(true)
-
-    await orchestrator.handleCommand('alpha', {
-      extra: {
-        operation: 'resume_local_agent',
-        request_id: 'r-live',
-        session_id: liveSession,
-        prompt: 'Continue live',
-      },
-    })
-    expect(result('r-live')).toMatchObject({ resumed: true, live_reused: true })
-    expect(agents.resumed).toHaveLength(0)
-    expect(agents.followups).toHaveLength(2)
-
-    await orchestrator.handleCommand('alpha', {
-      extra: {
-        operation: 'continue_local_agent',
-        request_id: 'r-cold',
-        conversation_id: 'cold-session',
-        prompt: 'Continue cold',
-        mode: 'notice',
-      },
-    })
-    expect(result('r-cold')).toMatchObject({ resumed: true, live_reused: false })
-    expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'cold-session' })
-    expect(agents.followups).toHaveLength(2)
-    expect(agents.appended).toHaveLength(1)
-
-    await orchestrator.handleCommand('alpha', {
-      extra: { operation: 'new_local_agent', request_id: 'r-brand-new', prompt: 'Fresh' },
-    })
-    expect(result('r-brand-new')['created']).toBe(true)
-    expect(result('r-brand-new')['session_id']).not.toBe(liveSession)
-
-    const createdBeforeAssign = agents.created.length
-    await orchestrator.handleCommand('alpha', {
-      extra: {
-        operation: 'assign_local_agent',
-        request_id: 'r-assign-existing',
-        session_id: liveSession,
-        prompt: 'Assign existing',
-      },
-    })
-    expect(result('r-assign-existing')).toMatchObject({ resumed: true, live_reused: true })
-    expect(agents.created).toHaveLength(createdBeforeAssign)
-
-    await orchestrator.handleCommand('alpha', {
-      extra: { operation: 'assign_local_agent', request_id: 'r-assign-new', prompt: 'Assign new' },
-    })
-    expect(result('r-assign-new')['created']).toBe(true)
-    expect(agents.created).toHaveLength(createdBeforeAssign + 1)
-    orchestrator.dispose()
-  })
-
   it('routes proactive messages by targetMode and message.extra overrides', async () => {
     const makeMessage = (id: string, extra: Record<string, unknown> = {}): ProactiveMessage => ({
-      id,
-      coworkerId: 'alpha',
-      channelId: 'main',
-      actor: 'main',
-      text: `Bridge ${id}`,
-      attachments: [],
-      extra,
-      timestamp: new Date().toISOString(),
-      fromUser: false,
+      ...messageFor(id, extra),
     })
 
     // coworker (no live agent) continues the newest recorded conversation.
@@ -913,7 +1406,7 @@ describe('agent orchestrator', () => {
         hub: new ProactiveHub(),
       })
       await orchestrator.handleIncomingMessage(makeMessage('coworker'))
-      expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'session-1' })
+      expect(agents.resumed[0]).toMatchObject({ resumeSessionId: 'session-3' })
       expect(agents.followups).toHaveLength(1)
       orchestrator.dispose()
     }
@@ -1020,6 +1513,61 @@ describe('agent orchestrator', () => {
       expect(agents.created).toHaveLength(1)
       orchestrator.dispose()
     }
+  })
+
+  it('reads payload content/actor provenance in commands and matches cwd on path boundaries', async () => {
+    const { ctx, agents } = fakeContext()
+    ;(ctx.sessionQuery as { listSessions: () => Promise<unknown[]> }).listSessions = async () => [
+      {
+        header: {
+          id: 'sess-alpha',
+          title: 'Alpha app',
+          cwd: 'C:/work/alpha',
+          createdAt: new Date('2026-01-03T00:00:00Z').getTime(),
+        },
+        live: true,
+      },
+      {
+        header: {
+          id: 'sess-alpha-v2',
+          title: 'Alpha v2 sibling',
+          cwd: 'C:/work/alpha-v2',
+          createdAt: new Date('2026-01-04T00:00:00Z').getTime(),
+        },
+        live: true,
+      },
+    ]
+    const pool = new StubPool(['alpha'])
+    const orchestrator = makeOrchestrator(ctx, pool)
+
+    await orchestrator.handleCommand('alpha', {
+      extra: { operation: 'list_conversations', request_id: 'r-cwd', cwd: 'C:/work/alpha' },
+    })
+    const listed = pool.posted.find((entry) => entry.payload['request_id'] === 'r-cwd')!
+    const ids = (listed.payload['conversations'] as Array<Record<string, unknown>>).map(
+      (item) => item['conversation_id'],
+    )
+    expect(ids).toEqual(['sess-alpha'])
+
+    await orchestrator.handleCommand('alpha', {
+      content: 'Start from StreamHub content field',
+      actor: 'sprite:changgeng',
+      actor_name: 'Changgeng',
+      extra: { operation: 'start_local_agent', request_id: 'r-start' },
+    })
+    expect(agents.followups).toHaveLength(1)
+    const delivered = agents.followups[0]!
+    const deliveredText = (delivered['content'] as Array<{ text?: string }>)
+      .map((block) => block.text ?? '')
+      .join('\n')
+    expect(deliveredText).toContain('Start from StreamHub content field')
+    expect(delivered['source']).toMatchObject({
+      kind: 'coworker',
+      coworkerId: 'alpha',
+      actor: 'sprite:changgeng',
+      actorName: 'Changgeng',
+    })
+    orchestrator.dispose()
   })
 })
 

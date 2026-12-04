@@ -30,7 +30,7 @@ export function inferChannelFromParticipantId(participantId: string): string {
   if (id.startsWith('wecom:')) return 'wecom'
   if (id.startsWith('weixin:')) return 'weixin'
   if (id.startsWith('openai:')) return 'openai'
-  if (id.startsWith('coworker-desktop:')) return 'coworker_desktop'
+  if (id.startsWith('coworker-dsh:')) return 'coworker_dsh'
   const idx = id.indexOf(':')
   return idx > 0 ? id.slice(0, idx) : ''
 }

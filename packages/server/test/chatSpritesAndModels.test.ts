@@ -177,7 +177,7 @@ describe('Web Chat sprite directory and direct messages', () => {
       'POST',
       '/messages',
       {
-        sender_id: 'coworker-desktop:d:alice:abc',
+        sender_id: 'coworker-dsh:d:alice:abc',
         content: 'x',
         target: spriteParticipantId(live.manifest.id),
         protocol_version: 1,

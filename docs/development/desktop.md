@@ -11,14 +11,17 @@
 
 ## 协议概览
 
-工作台协议仍由 `packages/channels` 与 `packages/server` 提供，DSH 插件复用同一套注册、Actor
-快照、SSE/WebSocket 与审批语义。身份前缀仍然有两种：
+工作台协议仍由 `packages/channels` 与 `packages/server` 提供，DSH 插件复用同一套注册、命令
+RPC、SSE/WebSocket 与审批语义。唯一保留的身份前缀是：
 
-- `coworker-desktop:<desktop_id>:<actor>:<rand>`：历史 Desktop/Bridge actor 的地址格式；
 - `coworker-dsh:<desktop_id>:<actor>:<rand>`：DSH 插件使用的动态 Actor 地址格式。
 
-两者都按 `desktop` 信道访问策略和通信 Bearer 鉴权，不会回退到普通 participant 的匿名规则。
-`actor_id` 必须匹配 `^[a-z0-9][a-z0-9._:-]{0,63}$`，且不能包含 `..`、`/` 或 `\`。
+旧版 `coworker-desktop:` 前缀及其 Actor 快照注册表已随 Desktop 客户端一并停用；带此前缀的
+身份不再被当作工作台 participant，`desktop.actor.snapshot` 也不再是协议的一部分（会作为
+未知事件转交给模型）。
+
+`coworker-dsh:*` 按 `desktop` 信道访问策略和通信 Bearer 鉴权，不会回退到普通 participant 的
+匿名规则。`actor_id` 必须匹配 `^[a-z0-9][a-z0-9._:-]{0,63}$`，且不能包含 `..`、`/` 或 `\`。
 
 ## 注册与认证
 
@@ -32,35 +35,37 @@
   "metadata": {
     "protocol_versions": [1],
     "desktop_id": "desk-dsh",
-    "client_kind": "dsh",
-    "display_label": "DSH Desktop",
-    "capabilities": ["actor_snapshot", "approval_review"]
+    "actor_id": "dsh:standard"
   }
 }
 ```
 
-- `kind` 只接受 `coworker-desktop` 或 `coworker-dsh`；
+- `kind` 只接受 `coworker-dsh`；旧版 `coworker-desktop` 注册返回 422；
 - `metadata.protocol_versions` 必须包含 `1`，响应会返回 `negotiated_protocol_version: 1`；
 - 注册、列表和删除分别使用 `POST /api/communicate/register`、`GET /api/communicate/register`
   与 `DELETE /api/communicate/register/{registration_id}`；
-- 所有注册接口以及 `coworker-desktop:*` / `coworker-dsh:*` 的 `/messages`、`/sse/*`、
-  `/ws/*` 都要求 `Authorization: Bearer <communication token>`。未显式配置通信令牌时回退
-  管理员令牌；两者都没有时返回 `503`。
+- 所有注册接口以及 `coworker-dsh:*` 的 `/messages`、`/sse/*`、`/ws/*` 都要求
+  `Authorization: Bearer <communication token>`。未显式配置通信令牌时回退管理员令牌；
+  两者都没有时返回 `503`。
 
 同一 `participant_id` 同时只允许一个 SSE 或 WebSocket 长连接，后来的连接会被拒绝。桌面身份
 通过 WebSocket 发送的原始文本会作为协议帧消费，不会进入普通聊天收件队列。
 
-## 消息、SSE 与 Actor 快照
+## 消息、命令 RPC 与 SSE
 
 - `POST /messages` 接收普通聊天消息；工作台协议消息使用 `message_id` 做有界去重。
 - `GET /sse/{participant_id}` 只承载出站事件；入站仍通过 `POST /messages` 提交。
-- `desktop.actor.snapshot` 描述某个工作台的 Actor、项目与近期会话。快照只主动展示
-  `projects[].recent_conversations`，不提供扁平的完整会话数组；完整列表通过
-  `communicate(..., extra={"operation": "list_conversations"})` 查询。
-- Coworker 把紧凑索引写入模型可见上下文：同一工作台的身份会合并，精确的
-  `participant_id`、项目与会话标识会保留，每个身份最多展示最新四个会话。
-- 快照可以携带 `client_kind`、`display_label` 与 `capabilities`；相同快照不会重复发布，
-  恢复心跳最多五分钟一次。
+- 工作台连接会直接出现在 `list_connections()` 中（`channel: "desktop"`，注册了
+  `metadata.actor_id` 时 `kind: "desktop:actor:<actor_id>"`）。不再有固定注册表 pin，也不再
+  需要 `desktop.actor.snapshot` 来让连接可见。
+- 按需查询使用 `communicate(participant_id="coworker-dsh:...", extra={"operation": ...})`：
+  - `list_projects`、`list_conversations`、`get_capabilities`、`read_conversation`、`status`；
+  - `start_local_agent`、`resume_local_agent`、`cancel_local_agent`；
+  - `resolve_request`。
+  `StreamChannelAdapter` 为带 `operation` 的命令注册 request_id waiter，2 秒内完成的
+  `desktop.command.result` 直接作为 `communicate` 结果返回；超时后返回 pending 提示，迟到的
+  结果以 `channel.desktop.command_async_result` 异步送入收件箱。连接断开时 waiter 立即失败，
+  不会空等 2 秒。
 
 ## 审批与用户输入
 
@@ -70,7 +75,8 @@
 - `desktop.user_input.requested`：`item/tool/requestUserInput` 或 MCP elicitation。
 
 回复使用 `communicate(..., extra={"operation": "resolve_request", ...})`。请求字段通过
-`request_id_field` 声明，只接受 `request_id`、`server_request_id` 或 `approval_id`。
+`request_id_field` 声明，只接受 `request_id`、`server_request_id`、`approval_id` 或
+`user_input_request_id`，其余字段名会回退到 `request_id`。
 `permissions_mode` 描述权限边界（`read-only`、`workspace-write`、`danger-full-access`），
 `approvals_reviewer` 描述审批者（`none` 或 `coworker`）。`approvals_reviewer=none` 时，
 只读/工作区模式立即拒绝，完全访问模式直接批准；`approvals_reviewer=coworker` 时等待回复，
@@ -105,7 +111,7 @@ pnpm test packages/dsh-plugin/test/
 
 相关实现与说明：
 
-- [`packages/channels/src/desktopRegistry.ts`](../../packages/channels/src/desktopRegistry.ts)
+- [`packages/channels/src/workbenchProtocol.ts`](../../packages/channels/src/workbenchProtocol.ts)
 - [`packages/channels/src/desktopDispatcher.ts`](../../packages/channels/src/desktopDispatcher.ts)
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
 - [DSH 插件使用说明](../channels/dsh-plugin.md)

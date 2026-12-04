@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { tr } from '@coworker/core'
 import type {
   ApprovalOutcome,
   ApprovalRequest,
@@ -9,6 +10,7 @@ import type {
   DshAgentPresetRow,
   DshContext,
   DshMessage,
+  DshSessionHeader,
   DshSessionQuery,
   DshSessionRecord,
   DshSession,
@@ -23,11 +25,21 @@ import type { CoworkerPluginConfig, ProactiveBridgeMode } from '../config.js'
 import type { ConnectionPool, CoworkerConnectionStatus } from './connectionPool.js'
 import type { ProactiveHub, ProactiveMessage } from './proactiveHub.js'
 
-const SNAPSHOT_HEARTBEAT_MS = 5 * 60_000
-const SNAPSHOT_INTERVAL_MS = 60_000
 const DEFAULT_APPROVAL_TIMEOUT_MS = 5 * 60_000
 const DEFAULT_REPLY_TIMEOUT_MS = 2 * 60_000
 const KNOWN_SUBAGENTS = ['codex', 'claude-code', 'claude', 'spawn', 'fork', 'acp'] as const
+/** Operations the Workbench exposes through `communicate(..., extra={operation})`. */
+const WORKBENCH_OPERATIONS = [
+  'list_projects',
+  'list_conversations',
+  'get_capabilities',
+  'read_conversation',
+  'status',
+  'start_local_agent',
+  'resume_local_agent',
+  'cancel_local_agent',
+  'resolve_request',
+] as const
 
 export interface ConversationSummary {
   readonly conversation_id: string
@@ -69,10 +81,19 @@ interface PendingQuestion {
 
 interface ReplyWaiter {
   readonly coworkerId: string
+  /** When set, only a reply on this local session may resolve the waiter. */
+  readonly sessionId?: string
   readonly resolve: (message: ProactiveMessage) => void
   readonly timer: NodeJS.Timeout
   readonly signal?: AbortSignal
   readonly onAbort?: () => void
+}
+
+/** One extracted user/assistant message from a DSH session event stream. */
+interface ExtractedSessionMessage {
+  readonly role: string
+  readonly text: string
+  readonly timestamp?: string
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -94,6 +115,77 @@ function titleFromObservation(value: unknown): string {
     return text(title['title'])
   }
   return text(item['title'])
+}
+
+function activeTurnKey(sessionId: string, coworkerId: string): string {
+  return `${sessionId}::${coworkerId}`
+}
+
+function normalizePathForMatch(value: string): string {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function pathBasename(value: string): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  const idx = normalized.lastIndexOf('/')
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized
+}
+
+/** Plain text of one message `content` value: a string or text blocks. */
+function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    if (typeof block === 'string') {
+      parts.push(block)
+      continue
+    }
+    const rec = record(block)
+    if (rec['type'] === 'text' && typeof rec['text'] === 'string') parts.push(rec['text'])
+  }
+  return parts.join('\n')
+}
+
+/**
+ * Defensive extractor for a DSH session event stream.
+ *
+ * Handles wrapped events (`{ type: 'user/message', data: { role, content } }`)
+ * and direct message objects (`{ role, content }`), ignores tool-only/empty
+ * events, and keeps user/assistant text only.
+ */
+function extractSessionMessages(events: readonly unknown[]): ExtractedSessionMessage[] {
+  const messages: ExtractedSessionMessage[] = []
+  for (const raw of events) {
+    const event = record(raw)
+    if (Object.keys(event).length === 0) continue
+    const eventType = text(event['type'])
+    const data = record(event['data'])
+    const candidate = Object.keys(data).length > 0 ? data : event
+    const roleFromType = eventType.includes('/') ? eventType.slice(0, eventType.indexOf('/')) : ''
+    const role = text(candidate['role']) || roleFromType
+    if (role !== 'user' && role !== 'assistant') continue
+    // A tool-result or internal event may still carry a role; only real turns count.
+    if (eventType && roleFromType && roleFromType !== role) continue
+    const textValue = extractMessageText(candidate['content']).trim()
+    if (!textValue) continue
+    const source = record(candidate['source'])
+    if (source['kind'] === 'tool') continue
+    const rawTimestamp = candidate['timestamp'] ?? event['timestamp']
+    const timestamp =
+      typeof rawTimestamp === 'string'
+        ? rawTimestamp
+        : typeof rawTimestamp === 'number'
+          ? new Date(rawTimestamp).toISOString()
+          : ''
+    messages.push({ role, text: textValue, ...(timestamp ? { timestamp } : {}) })
+  }
+  return messages
+}
+
+function truncateMessageText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value
+  return `${value.slice(0, Math.max(0, maxChars - 1))}…`
 }
 
 function textBlocks(textValue: string, quote?: string): Array<{ type: 'text'; text: string }> {
@@ -139,10 +231,12 @@ export class CoworkerAgentOrchestrator {
   private readonly questionWaiters = new Map<string, PendingQuestion>()
   private readonly replyWaiters = new Set<ReplyWaiter>()
   private readonly subagentNames = new Set<string>()
-  private snapshotTimer: NodeJS.Timeout | null = null
-  private heartbeatTimer: NodeJS.Timeout | null = null
-  private lastSnapshot = ''
-  private lastPublishedAt = 0
+  /** `sessionId` -> coworker ids that already received the collaboration hint. */
+  private readonly hintedPeers = new Map<string, Set<string>>()
+  private readonly knownLocalSessions = new Set<string>()
+  /** `${sessionId}::${coworkerId}` -> the CoWorker-initiated turn awaiting completion. */
+  private readonly activeTurns = new Map<string, { seq: number; explicitlySent: boolean }>()
+  private turnSeq = 0
   private disposed = false
   private readonly disposers: Array<() => void> = []
 
@@ -285,13 +379,32 @@ export class CoworkerAgentOrchestrator {
         const messageText = text(input['message'])
         if (!coworkerId) throw new Error('coworker is required')
         if (!messageText.trim()) throw new Error('message is required')
-        const sent = await this.options.pool.sendText(coworkerId, {
-          text: messageText,
-          channelId: 'main',
-        })
-        const result: Record<string, unknown> = { delivered: true, messageId: sent.id }
+        const sessionId = text(exec.agent?.id) || text(exec.agent?.session?.id)
+        if (sessionId) {
+          // A local agent answered explicitly: its own turn must not be
+          // auto-forwarded again when the turn finishes.
+          this.markTurnExplicitReply(sessionId, coworkerId)
+          this.knownLocalSessions.add(sessionId)
+        }
+        const messageId = await this.options.pool.postDesktopEvent(
+          coworkerId,
+          'desktop.thread.event',
+          {
+            message: messageText,
+            actor_id: this.options.config.actorId,
+            source_kind: 'local_agent',
+            ...(sessionId ? { session_id: sessionId } : {}),
+          },
+          sessionId || undefined,
+        )
+        const result: Record<string, unknown> = { delivered: true, messageId }
         if (input['awaitReply'] === true) {
-          const reply = await this.waitForReply(coworkerId, exec.signal, this.replyTimeoutMs())
+          const reply = await this.waitForReply(
+            coworkerId,
+            sessionId || undefined,
+            exec.signal,
+            this.replyTimeoutMs(),
+          )
           if (reply) result['reply'] = reply.text
           else result['timedOut'] = true
         }
@@ -321,12 +434,14 @@ export class CoworkerAgentOrchestrator {
 
   private waitForReply(
     coworkerId: string,
+    sessionId: string | undefined,
     signal: AbortSignal | undefined,
     timeoutMs: number,
   ): Promise<ProactiveMessage | null> {
     return new Promise<ProactiveMessage | null>((resolve) => {
       const waiter: ReplyWaiter = {
         coworkerId,
+        ...(sessionId ? { sessionId } : {}),
         resolve: (message) => {
           cleanup()
           resolve(message)
@@ -363,10 +478,275 @@ export class CoworkerAgentOrchestrator {
   async handleIncomingMessage(message: ProactiveMessage): Promise<void> {
     for (const waiter of [...this.replyWaiters]) {
       if (waiter.coworkerId !== message.coworkerId) continue
+      // A session-scoped wait must never steal a human `main` chat reply.
+      if (waiter.sessionId && waiter.sessionId !== message.channelId) continue
       waiter.resolve(message)
     }
     if (message.fromUser) return
     await this.bridgeToSession(message)
+  }
+
+  /**
+   * Deliver one teammate message straight into its local DSH session.
+   *
+   * Returns `false` when `sessionId` is not a known local session so the caller
+   * can fall back to ordinary channel handling.
+   */
+  async handleSessionMessage(coworkerId: string, payloadValue: unknown): Promise<boolean> {
+    const payload = record(payloadValue)
+    const sessionId = text(payload['conversation_id']).trim()
+    if (!sessionId) return false
+    const textValue = text(payload['content'] ?? payload['message'])
+    const actor = text(payload['actor']) || 'main'
+    const actorName = text(payload['actor_name']) || undefined
+
+    const waiters = [...this.replyWaiters].filter(
+      (waiter) =>
+        waiter.coworkerId === coworkerId && (!waiter.sessionId || waiter.sessionId === sessionId),
+    )
+    if (waiters.length > 0) {
+      const message: ProactiveMessage = {
+        id: text(payload['id']) || randomUUID(),
+        coworkerId,
+        channelId: sessionId,
+        actor,
+        ...(actorName ? { actorName } : {}),
+        text: textValue,
+        attachments: Array.isArray(payload['attachments']) ? payload['attachments'] : [],
+        extra: record(payload['extra']),
+        timestamp: text(payload['timestamp']) || this.now().toISOString(),
+        fromUser: false,
+      }
+      for (const waiter of waiters) waiter.resolve(message)
+    }
+
+    if (!(await this.isKnownLocalSession(sessionId))) return false
+
+    if (!this.options.config.exposeAgents.allowLocalAgents) {
+      try {
+        await this.options.pool.postDesktopEvent(
+          coworkerId,
+          'desktop.error',
+          {
+            message: tr('channel.desktop.local_agents_disabled'),
+            conversation_id: sessionId,
+          },
+          sessionId,
+        )
+      } catch (error) {
+        this.options.logger?.warn(
+          `local_agents_disabled notice failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        )
+      }
+      return true
+    }
+
+    const { agent } = await this.resumeAgent(sessionId)
+    this.knownLocalSessions.add(sessionId)
+    await this.deliverFromCoworker(agent, sessionId, coworkerId, textValue, {
+      mode: 'followup',
+      actor,
+      ...(actorName ? { actorName } : {}),
+    })
+    return true
+  }
+
+  private async isKnownLocalSession(sessionId: string): Promise<boolean> {
+    if (this.knownLocalSessions.has(sessionId)) return true
+    const ctx = this.options.ctx
+    if (serviceOf<DshAgents>(ctx, 'agents')?.get(sessionId)) return true
+    if (
+      serviceOf<{ list(): DshSession[]; get(id: string): DshSession | undefined }>(
+        ctx,
+        'sessions',
+      )?.get(sessionId)
+    ) {
+      return true
+    }
+    const sessionQuery = serviceOf<DshSessionQuery>(ctx, 'sessionQuery')
+    if (!sessionQuery) return false
+    try {
+      const records = await sessionQuery.listSessions()
+      return records.some((item) => item.header.id === sessionId)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Deliver a prompt from a teammate with the first-time collaboration hint,
+   * real coworker provenance, and a `whenIdle` auto-reply fallback.
+   */
+  private async deliverFromCoworker(
+    agent: DshAgent,
+    sessionId: string,
+    coworkerId: string,
+    prompt: string,
+    options: { mode?: 'followup' | 'notice'; actor?: string; actorName?: string } = {},
+  ): Promise<void> {
+    if (!prompt.trim()) return
+    this.knownLocalSessions.add(sessionId)
+    const coworkerName = this.coworkerDisplayName(coworkerId)
+    const includeHint = await this.shouldIncludeCollabHint(sessionId, coworkerId)
+    const hint = tr('prompt.coworker_bridge.collab_hint', {
+      coworker_name: coworkerName,
+      coworker_id: coworkerId,
+    })
+    const body = includeHint ? `${hint}\n\n${prompt}` : prompt
+    const message = {
+      id: randomUUID(),
+      role: 'user' as const,
+      content: textBlocks(body),
+      source: {
+        kind: 'coworker',
+        coworkerId,
+        coworkerName,
+        actor: options.actor || 'main',
+        ...(options.actorName ? { actorName: options.actorName } : {}),
+      },
+    }
+    const mode = options.mode ?? 'followup'
+    if (mode !== 'followup') {
+      await this.deliver(agent, message as never, mode)
+      return
+    }
+    const key = activeTurnKey(sessionId, coworkerId)
+    const seq = ++this.turnSeq
+    this.activeTurns.set(key, { seq, explicitlySent: false })
+    // Count existing events first so the fallback only reads this turn's reply.
+    const baselineCount = await this.countSessionEvents(sessionId)
+    await this.deliver(agent, message as never, mode)
+    if (typeof agent.whenIdle === 'function') {
+      void this.watchTurnCompletion(agent, sessionId, coworkerId, seq, baselineCount)
+    }
+  }
+
+  private coworkerDisplayName(coworkerId: string): string {
+    return (
+      this.options.config.coworkers.find((coworker) => coworker.id === coworkerId)?.displayName ??
+      coworkerId
+    )
+  }
+
+  /**
+   * Whether this session has not yet told this teammate how to answer.
+   *
+   * Resuming a session that already contains a message from the same coworker
+   * must not repeat the hint, so the persisted events are inspected once.
+   */
+  private async shouldIncludeCollabHint(sessionId: string, coworkerId: string): Promise<boolean> {
+    if (this.hintedPeers.get(sessionId)?.has(coworkerId)) return false
+    const sessionQuery = serviceOf<DshSessionQuery>(this.options.ctx, 'sessionQuery')
+    if (sessionQuery?.readSession) {
+      try {
+        const session = await sessionQuery.readSession(sessionId)
+        const events = Array.isArray(session?.events) ? session.events : []
+        const alreadyHinted = events.some((event) => {
+          const rec = record(event)
+          const source = record(rec['source'])
+          const nestedSource = record(record(rec['data'])['source'])
+          const candidate = Object.keys(source).length > 0 ? source : nestedSource
+          return candidate['kind'] === 'coworker' && candidate['coworkerId'] === coworkerId
+        })
+        if (alreadyHinted) {
+          this.rememberHintedPeer(sessionId, coworkerId)
+          return false
+        }
+      } catch {
+        // A failed read falls through to the in-memory deduplication only.
+      }
+    }
+    this.rememberHintedPeer(sessionId, coworkerId)
+    return true
+  }
+
+  private rememberHintedPeer(sessionId: string, coworkerId: string): void {
+    const peers = this.hintedPeers.get(sessionId) ?? new Set<string>()
+    peers.add(coworkerId)
+    this.hintedPeers.set(sessionId, peers)
+  }
+
+  private async countSessionEvents(sessionId: string): Promise<number> {
+    const sessionQuery = serviceOf<DshSessionQuery>(this.options.ctx, 'sessionQuery')
+    if (!sessionQuery?.readSession) return 0
+    try {
+      const session = await sessionQuery.readSession(sessionId)
+      return Array.isArray(session?.events) ? session.events.length : 0
+    } catch {
+      return 0
+    }
+  }
+
+  /** Whether this local turn already answered through `send_to_coworker`. */
+  private markTurnExplicitReply(sessionId: string, coworkerId: string): void {
+    const key = activeTurnKey(sessionId, coworkerId)
+    const turn = this.activeTurns.get(key)
+    if (!turn) return
+    this.activeTurns.set(key, { seq: turn.seq, explicitlySent: true })
+  }
+
+  /**
+   * Wait for the CoWorker-initiated turn to finish and forward its final
+   * assistant reply when the agent did not call `send_to_coworker` itself.
+   */
+  private async watchTurnCompletion(
+    agent: DshAgent,
+    sessionId: string,
+    coworkerId: string,
+    seq: number,
+    baselineCount: number,
+  ): Promise<void> {
+    try {
+      await agent.whenIdle?.()
+    } catch {
+      return
+    }
+    if (this.disposed) return
+    const key = activeTurnKey(sessionId, coworkerId)
+    const turn = this.activeTurns.get(key)
+    if (!turn || turn.seq !== seq || turn.explicitlySent) return
+    this.activeTurns.delete(key)
+    const replyText = await this.latestAssistantText(sessionId, baselineCount)
+    if (!replyText) return
+    try {
+      await this.options.pool.postDesktopEvent(
+        coworkerId,
+        'desktop.thread.event',
+        {
+          message: replyText,
+          session_id: sessionId,
+          actor_id: this.options.config.actorId,
+          source_kind: 'local_agent',
+          auto_reply: true,
+        },
+        sessionId,
+      )
+    } catch (error) {
+      this.options.logger?.warn(
+        `auto reply to ${coworkerId} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    }
+  }
+
+  private async latestAssistantText(sessionId: string, baselineCount: number): Promise<string> {
+    const sessionQuery = serviceOf<DshSessionQuery>(this.options.ctx, 'sessionQuery')
+    if (!sessionQuery?.readSession) return ''
+    try {
+      const session = await sessionQuery.readSession(sessionId)
+      const events = Array.isArray(session?.events) ? session.events : []
+      const produced = extractSessionMessages(events.slice(Math.max(0, baselineCount)))
+      for (let index = produced.length - 1; index >= 0; index -= 1) {
+        const message = produced[index]!
+        if (message.role === 'assistant' && message.text.trim()) return message.text
+      }
+    } catch {
+      // A failed read leaves nothing to forward.
+    }
+    return ''
   }
 
   /**
@@ -476,10 +856,10 @@ export class CoworkerAgentOrchestrator {
 
   private async deliver(
     agent: DshAgent,
-    prompt: string | DshMessage,
+    prompt: DshMessage,
     mode: 'followup' | 'notice',
   ): Promise<void> {
-    const message = typeof prompt === 'string' ? userPrompt(prompt) : prompt
+    const message = prompt
     const hasText = message.content.some((block) => {
       const candidate = block as { type?: string; text?: unknown }
       return (
@@ -515,22 +895,46 @@ export class CoworkerAgentOrchestrator {
     requestId: string,
   ): Promise<void> {
     try {
-      if (operation === 'list_conversations') {
-        const filter = record(extra['filter'])
-        const limit = Number(filter['limit'] ?? extra['limit'] ?? 50)
-        const conversations = await this.listConversations(Number.isFinite(limit) ? limit : 50)
-        await this.replyCommand(coworkerId, requestId, {
-          ok: true,
-          conversations,
-        })
-        return
-      }
-      const prompt = text(extra['prompt']) || text(payload['message'])
+      const prompt = text(extra['prompt']) || text(payload['content']) || text(payload['message'])
       const mode: 'followup' | 'notice' = text(extra['mode']) === 'notice' ? 'notice' : 'followup'
       const requestedSessionId =
         text(extra['session_id']) ||
         text(extra['conversation_id']) ||
         text(payload['conversation_id'])
+      const actor = text(extra['actor']) || text(payload['actor']) || 'main'
+      const actorName = text(extra['actor_name']) || text(payload['actor_name']) || undefined
+
+      if (operation === 'list_projects') {
+        const result = await this.listProjects(extra)
+        await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
+        return
+      }
+      if (operation === 'list_conversations') {
+        const result = await this.listConversationsForCommand(extra)
+        await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
+        return
+      }
+      if (
+        operation === 'get_capabilities' ||
+        operation === 'capabilities' ||
+        operation === 'inspect_workbench'
+      ) {
+        const result = await this.getCapabilitiesFor(coworkerId)
+        await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
+        return
+      }
+      if (operation === 'read_conversation' || operation === 'get_conversation_summary') {
+        const result = await this.readConversation(extra, payload)
+        await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
+        return
+      }
+      if (operation === 'status' || operation === 'ping') {
+        await this.replyCommand(coworkerId, requestId, {
+          ok: true,
+          status: this.workbenchStatus(coworkerId),
+        })
+        return
+      }
       if (
         operation === 'start_local_agent' ||
         operation === 'new_local_agent' ||
@@ -543,6 +947,8 @@ export class CoworkerAgentOrchestrator {
           model: text(extra['model']) || undefined,
           prompt,
           mode,
+          actor,
+          ...(actorName ? { actorName } : {}),
         })
         await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
         return
@@ -553,11 +959,34 @@ export class CoworkerAgentOrchestrator {
         operation === 'assign_local_agent'
       ) {
         const result = await this.resumeLocalAgent({
+          coworkerId,
           sessionId: requestedSessionId,
           prompt,
           mode,
+          actor,
+          ...(actorName ? { actorName } : {}),
         })
         await this.replyCommand(coworkerId, requestId, { ok: true, ...result })
+        return
+      }
+      if (operation === 'cancel_local_agent') {
+        const sessionId = requestedSessionId
+        const agent = sessionId
+          ? serviceOf<DshAgents>(this.options.ctx, 'agents')?.get(sessionId)
+          : undefined
+        let cancelled = false
+        if (agent && 'cancel' in agent) {
+          const cancel = (agent as unknown as { cancel?: (cause: string) => void }).cancel
+          if (cancel) {
+            cancel.call(agent, 'user-cancel')
+            cancelled = true
+          }
+        }
+        await this.replyCommand(coworkerId, requestId, {
+          ok: true,
+          session_id: sessionId,
+          cancelled,
+        })
         return
       }
       if (operation === 'resolve_request') {
@@ -576,25 +1005,6 @@ export class CoworkerAgentOrchestrator {
         }
         return
       }
-      if (operation === 'cancel_local_agent') {
-        const agentId = text(extra['session_id'])
-        const agent = agentId
-          ? serviceOf<DshAgents>(this.options.ctx, 'agents')?.get(agentId)
-          : undefined
-        if (agent && 'cancel' in agent) {
-          const cancel = (agent as unknown as { cancel?: (cause: string) => void }).cancel
-          cancel?.call(agent, 'user-cancel')
-        }
-        await this.replyCommand(coworkerId, requestId, { ok: true })
-        return
-      }
-      if (operation === 'ping' || operation === 'status') {
-        await this.replyCommand(coworkerId, requestId, {
-          ok: true,
-          status: this.options.pool.statusOf(coworkerId),
-        })
-        return
-      }
       await this.replyCommand(coworkerId, requestId, {
         ok: false,
         error: `unsupported operation: ${operation}`,
@@ -604,6 +1014,216 @@ export class CoworkerAgentOrchestrator {
       this.options.logger?.warn(`coworker command ${operation} failed: ${message}`)
       await this.replyCommand(coworkerId, requestId, { ok: false, error: message }).catch(() => {})
     }
+  }
+
+  /** Aggregate sessions into project rows, newest project first. */
+  private async listProjects(extra: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const filter = { ...extra, ...record(extra['filter']) }
+    const query = text(filter['query']).trim().toLowerCase()
+    const liveOnly = filter['live_only'] === true
+    const rawLimit = Number(filter['limit'])
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50
+    const conversations = await this.listConversations(200)
+    const projects = new Map<
+      string,
+      {
+        project_id: string
+        name: string
+        path?: string
+        conversation_count: number
+        live_count: number
+        latest_updated_at: string
+      }
+    >()
+    for (const conversation of conversations) {
+      const key = `${conversation.project_id}\u0000${conversation.path ?? ''}`
+      const existing = projects.get(key)
+      if (existing) {
+        existing.conversation_count += 1
+        if (conversation.live) existing.live_count += 1
+        if (conversation.updated_at > existing.latest_updated_at) {
+          existing.latest_updated_at = conversation.updated_at
+        }
+        continue
+      }
+      projects.set(key, {
+        project_id: conversation.project_id,
+        name: conversation.project_id,
+        ...(conversation.path ? { path: conversation.path } : {}),
+        conversation_count: 1,
+        live_count: conversation.live ? 1 : 0,
+        latest_updated_at: conversation.updated_at,
+      })
+    }
+    let rows = [...projects.values()]
+    if (query) {
+      rows = rows.filter((row) =>
+        [row.project_id, row.name, row.path ?? ''].some((value) =>
+          value.toLowerCase().includes(query),
+        ),
+      )
+    }
+    if (liveOnly) rows = rows.filter((row) => row.live_count > 0)
+    rows.sort((left, right) => right.latest_updated_at.localeCompare(left.latest_updated_at))
+    return { total: rows.length, projects: rows.slice(0, limit) }
+  }
+
+  /** Filter the session index for `list_conversations`. */
+  private async listConversationsForCommand(
+    extra: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const filter = { ...extra, ...record(extra['filter']) }
+    const projectId = text(filter['project_id']).trim().toLowerCase()
+    const cwd = (text(filter['cwd']) || text(filter['path'])).trim()
+    const normalizedCwd = cwd ? normalizePathForMatch(cwd) : ''
+    const liveOnly = filter['live_only'] === true
+    const query = text(filter['query']).trim().toLowerCase()
+    const rawLimit = Number(filter['limit'])
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100) : 20
+    const conversations = await this.listConversations(200)
+    let filtered = [...conversations]
+    if (projectId) {
+      filtered = filtered.filter(
+        (conversation) =>
+          conversation.project_id.toLowerCase() === projectId ||
+          (conversation.path ? pathBasename(conversation.path).toLowerCase() === projectId : false),
+      )
+    }
+    if (normalizedCwd) {
+      const cwdPrefix = normalizedCwd.endsWith('/') ? normalizedCwd : `${normalizedCwd}/`
+      filtered = filtered.filter((conversation) => {
+        if (!conversation.path) return false
+        const candidate = normalizePathForMatch(conversation.path)
+        return candidate === normalizedCwd || candidate.startsWith(cwdPrefix)
+      })
+    }
+    if (liveOnly) filtered = filtered.filter((conversation) => conversation.live)
+    if (query) {
+      filtered = filtered.filter((conversation) =>
+        [
+          conversation.title,
+          conversation.project_id,
+          conversation.path ?? '',
+          conversation.conversation_id,
+        ].some((value) => value.toLowerCase().includes(query)),
+      )
+    }
+    return { total: filtered.length, conversations: filtered.slice(0, limit) }
+  }
+
+  private async getCapabilitiesFor(coworkerId: string): Promise<Record<string, unknown>> {
+    // Read live so hot config changes (new presets/subagents) show immediately.
+    const capabilities = await this.capabilities()
+    const coworkerCfg = this.options.config.coworkers.find((item) => item.id === coworkerId)
+    return {
+      capabilities: {
+        actor_id: this.options.config.actorId,
+        display_name: this.options.config.displayName,
+        local_agents: this.options.config.exposeAgents.allowLocalAgents,
+        presets: capabilities.presets,
+        subagents: capabilities.subagents,
+        permissions_mode: coworkerCfg?.permissionsMode ?? 'delegate',
+        approvals_reviewer: coworkerCfg?.approvalsReviewer ?? 'none',
+        operations: [...WORKBENCH_OPERATIONS],
+      },
+    }
+  }
+
+  private workbenchStatus(coworkerId: string): Record<string, unknown> {
+    const poolStatus = this.options.pool.statusOf(coworkerId)
+    const liveSessionCount = serviceOf<DshAgents>(this.options.ctx, 'agents')?.list().length ?? 0
+    return {
+      ...(poolStatus && typeof poolStatus === 'object' ? poolStatus : {}),
+      actor_id: this.options.config.actorId,
+      display_name: this.options.config.displayName,
+      local_agents: this.options.config.exposeAgents.allowLocalAgents,
+      live_session_count: liveSessionCount,
+    }
+  }
+
+  /** Read one session's most recent user/assistant messages. */
+  private async readConversation(
+    extra: Record<string, unknown>,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const sessionId =
+      text(extra['session_id']) ||
+      text(extra['conversation_id']) ||
+      text(payload['conversation_id'])
+    if (!sessionId.trim()) throw new Error('conversation_id is required')
+    const filter = { ...extra, ...record(extra['filter']) }
+    const rawLimit = Number(filter['limit'])
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 50) : 10
+    const rawMaxChars = Number(filter['max_chars'])
+    const maxChars = Number.isFinite(rawMaxChars)
+      ? Math.min(Math.max(Math.trunc(rawMaxChars), 50), 2000)
+      : 400
+
+    const loaded = await this.loadSessionForRead(sessionId)
+    if (!loaded) throw new Error(`conversation not found: ${sessionId}`)
+    const allMessages = extractSessionMessages(loaded.events)
+    const summaries = await this.listConversations(200).catch(() => [])
+    const summary = summaries.find((item) => item.conversation_id === sessionId)
+    const header = loaded.header
+    const cwd = text(header?.cwd)
+    const projectId =
+      summary?.project_id ?? (cwd ? path.basename(cwd.replace(/[\\/]+$/, '')) : 'conversations')
+    const title = summary?.title || text(header?.title) || `${projectId} · ${sessionId.slice(0, 8)}`
+    const mode = summary?.mode || text(header?.agentPreset) || 'default'
+    const live =
+      summary?.live === true ||
+      serviceOf<DshAgents>(this.options.ctx, 'agents')?.get(sessionId) !== undefined
+    const recent = allMessages.slice(Math.max(0, allMessages.length - limit))
+    return {
+      conversation_id: sessionId,
+      title,
+      project_id: projectId,
+      ...(cwd ? { path: cwd } : {}),
+      mode,
+      live,
+      message_count: allMessages.length,
+      messages: recent.map((message) => ({
+        role: message.role,
+        text: truncateMessageText(message.text, maxChars),
+        ...(message.timestamp ? { timestamp: message.timestamp } : {}),
+      })),
+    }
+  }
+
+  private async loadSessionForRead(
+    sessionId: string,
+  ): Promise<{ header?: DshSessionHeader; events: readonly unknown[] } | null> {
+    const sessionQuery = serviceOf<DshSessionQuery>(this.options.ctx, 'sessionQuery')
+    if (sessionQuery?.readSession) {
+      try {
+        const session = await sessionQuery.readSession(sessionId)
+        if (session && (session.header || Array.isArray(session.events))) {
+          return {
+            ...(session.header ? { header: session.header } : {}),
+            events: Array.isArray(session.events) ? session.events : [],
+          }
+        }
+      } catch {
+        // Fall through to the live registry.
+      }
+    }
+    const live = serviceOf<{ list(): DshSession[]; get(id: string): DshSession | undefined }>(
+      this.options.ctx,
+      'sessions',
+    )?.get(sessionId)
+    if (live) return { header: live.header, events: [] }
+    const agent = serviceOf<DshAgents>(this.options.ctx, 'agents')?.get(sessionId)
+    if (agent?.session) return { header: agent.session.header, events: [] }
+    if (sessionQuery) {
+      try {
+        const records = await sessionQuery.listSessions()
+        const found = records.find((item) => item.header.id === sessionId)
+        if (found) return { header: found.header, events: [] }
+      } catch {
+        // No readable index either.
+      }
+    }
+    return null
   }
 
   private async replyCommand(
@@ -933,11 +1553,18 @@ export class CoworkerAgentOrchestrator {
       model?: string
       prompt: string
       mode?: 'followup' | 'notice'
+      actor?: string
+      actorName?: string
     },
   ): Promise<Record<string, unknown>> {
     const created = await this.createAgent(coworkerId, input)
+    this.knownLocalSessions.add(created.sessionId)
     if (input.prompt.trim()) {
-      await this.deliver(created.agent, input.prompt, input.mode ?? 'followup')
+      await this.deliverFromCoworker(created.agent, created.sessionId, coworkerId, input.prompt, {
+        mode: input.mode ?? 'followup',
+        ...(input.actor ? { actor: input.actor } : {}),
+        ...(input.actorName ? { actorName: input.actorName } : {}),
+      })
     }
     return {
       session_id: created.sessionId,
@@ -948,17 +1575,25 @@ export class CoworkerAgentOrchestrator {
   }
 
   private async resumeLocalAgent(input: {
+    coworkerId: string
     sessionId: string
     prompt: string
     mode?: 'followup' | 'notice'
+    actor?: string
+    actorName?: string
   }): Promise<Record<string, unknown>> {
     if (!this.options.config.exposeAgents.allowLocalAgents) {
       throw new Error('local agents are not exposed to teammates')
     }
     if (!input.sessionId) throw new Error('session_id is required')
     const { agent, liveReused } = await this.resumeAgent(input.sessionId)
+    this.knownLocalSessions.add(input.sessionId)
     if (input.prompt.trim()) {
-      await this.deliver(agent, input.prompt, input.mode ?? 'followup')
+      await this.deliverFromCoworker(agent, input.sessionId, input.coworkerId, input.prompt, {
+        mode: input.mode ?? 'followup',
+        ...(input.actor ? { actor: input.actor } : {}),
+        ...(input.actorName ? { actorName: input.actorName } : {}),
+      })
     }
     return {
       session_id: input.sessionId,
@@ -1002,104 +1637,10 @@ export class CoworkerAgentOrchestrator {
     }
   }
 
-  /** Publish one `desktop.actor.snapshot` per online teammate (deduplicated, 5m heartbeat). */
-  async publishSnapshots(force = false): Promise<void> {
-    if (this.disposed) return
-    const capabilities = await this.capabilities()
-    const conversations = await this.listConversations(50)
-    const projects = new Map<string, Record<string, unknown>>()
-    for (const conversation of conversations) {
-      const key = conversation.project_id
-      const project = projects.get(key) ?? {
-        project_id: key,
-        name: key,
-        ...(conversation.path ? { path: conversation.path } : {}),
-        recent_conversations: [],
-        matched_conversation_count: 0,
-        complete: true,
-      }
-      const list = project['recent_conversations'] as unknown[]
-      if (list.length < 20) {
-        list.push({
-          conversation_id: conversation.conversation_id,
-          title: conversation.title,
-          mode: conversation.mode,
-          updated_at: conversation.updated_at,
-          live: conversation.live,
-        })
-      }
-      project['matched_conversation_count'] = Number(project['matched_conversation_count']) + 1
-      projects.set(key, project)
-    }
-    const payload = {
-      desktop_id: 'dsh',
-      display_name: this.options.config.displayName,
-      actor_id: this.options.config.actorId,
-      client_kind: 'dsh',
-      display_label: this.options.config.displayName,
-      protocol_version: 1,
-      capabilities: {
-        presets: capabilities.presets.map((preset) => preset['id']),
-        subagents: capabilities.subagents,
-        exposed_actors: [
-          ...new Set(
-            this.options.config.coworkers.flatMap((coworker) => [...coworker.exposedActors]),
-          ),
-        ],
-        permissions: this.options.config.coworkers.map((coworker) => ({
-          coworker_id: coworker.id,
-          permissions_mode: coworker.permissionsMode,
-          approvals_reviewer: coworker.approvalsReviewer,
-        })),
-        local_agents: this.options.config.exposeAgents.allowLocalAgents,
-        session_routing: ['list', 'continue', 'new'],
-        rooms: true,
-        attention: true,
-        proactive_chat: true,
-      },
-      projects: [...projects.values()],
-    }
-    const serialized = JSON.stringify(payload)
-    const due = Date.now() - this.lastPublishedAt >= SNAPSHOT_HEARTBEAT_MS
-    if (!force && serialized === this.lastSnapshot && !due) return
-    const online = this.options.pool.list().filter((item) => item.online)
-    if (online.length === 0) return
-    let published = false
-    for (const coworker of online) {
-      try {
-        await this.options.pool.postDesktopEvent(coworker.id, 'desktop.actor.snapshot', payload)
-        published = true
-      } catch (error) {
-        this.options.logger?.warn(
-          `actor snapshot to ${coworker.id} failed: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-    }
-    if (published) {
-      this.lastSnapshot = serialized
-      this.lastPublishedAt = Date.now()
-    }
-  }
-
-  startSnapshots(): void {
-    if (this.snapshotTimer) return
-    void this.publishSnapshots(true)
-    this.snapshotTimer = setInterval(() => {
-      void this.publishSnapshots(false)
-    }, SNAPSHOT_INTERVAL_MS)
-    this.snapshotTimer.unref?.()
-    this.heartbeatTimer = setInterval(() => {
-      void this.publishSnapshots(true)
-    }, SNAPSHOT_HEARTBEAT_MS)
-    this.heartbeatTimer.unref?.()
-  }
-
   dispose(): void {
     this.disposed = true
-    if (this.snapshotTimer) clearInterval(this.snapshotTimer)
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
-    this.snapshotTimer = null
-    this.heartbeatTimer = null
+    this.activeTurns.clear()
+    this.hintedPeers.clear()
     for (const pending of this.approvalWaiters.values()) {
       clearTimeout(pending.timer)
       pending.resolve('cancelled')
@@ -1136,20 +1677,6 @@ function isAnswersObject(value: unknown): value is { answers: unknown[] } {
     typeof value === 'object' &&
     Array.isArray((value as { answers?: unknown }).answers)
   )
-}
-
-function userPrompt(prompt: string): {
-  id: string
-  role: 'user'
-  content: Array<{ type: 'text'; text: string }>
-  source: { kind: string; [key: string]: unknown }
-} {
-  return {
-    id: randomUUID(),
-    role: 'user',
-    content: textBlocks(prompt),
-    source: { kind: 'coworker', coworkerId: 'dsh', actor: 'teammate' },
-  }
 }
 
 export type { ProactiveBridgeMode }

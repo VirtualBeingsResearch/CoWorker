@@ -67,7 +67,7 @@ A Channel declares support for `conversation_id`, `attachments`, `extra`, and in
 `CHANNEL_ACCESS` configures inbound and outbound participant allowlists and denylists by channel. The same settings can be changed in **Channel Access** in the administration console and take effect immediately. The console supports both one-at-a-time additions and multiline paste in each list; enter one rule per line, and duplicates are ignored and appended to the current list without replacing existing rules:
 
 ```env
-CHANNEL_ACCESS={"wecom":{"inbound_allow":["wecom:trusted:*"],"inbound_deny":["wecom:trusted:blocked"],"outbound_allow":[],"outbound_deny":["wecom:external:*"]},"desktop":{"inbound_allow":[],"inbound_deny":[],"outbound_allow":["coworker-desktop:*:local:*"],"outbound_deny":[]}}
+CHANNEL_ACCESS={"wecom":{"inbound_allow":["wecom:trusted:*"],"inbound_deny":["wecom:trusted:blocked"],"outbound_allow":[],"outbound_deny":["wecom:external:*"]},"desktop":{"inbound_allow":[],"inbound_deny":[],"outbound_allow":["coworker-dsh:*"],"outbound_deny":[]}}
 ```
 
 Each channel has four lists: `inbound_allow`, `inbound_deny`, `outbound_allow`, and `outbound_deny`. Patterns match the complete participant ID case-sensitively and support `*`, `?`, and `[...]`; a value without wildcards is exact. Evaluation is: a matching deny rejects; otherwise a non-empty allow requires a match; otherwise access is allowed. An unconfigured channel, `{}`, or four empty lists therefore preserves the compatible allow-all behavior.
@@ -163,10 +163,10 @@ An active Bubble bound to the same `participant_id` (and optional `conversation_
 To enable transparent handoff by communication participant, configure case-sensitive full-ID globs:
 
 ```env
-AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES=["wecom:*","weixin:*","tg:*","coworker-desktop:*:local:*"]
+AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES=["wecom:*","weixin:*","tg:*","coworker-dsh:*"]
 ```
 
-`*`, `?`, and `[...]` are glob wildcards; an entry without wildcards is an exact `participant_id`. These defaults make WeCom, Weixin Claw, Telegram, and the Desktop `local` actor transparent. Historical saved copies of the old default list evolve with the product defaults; custom lists, including an explicit `[]`, remain unchanged.
+`*`, `?`, and `[...]` are glob wildcards; an entry without wildcards is an exact `participant_id`. These defaults make WeCom, Weixin Claw, Telegram, and DSH workbench participants transparent. Historical saved copies of the old default list evolve with the product defaults; custom lists, including an explicit `[]`, remain unchanged.
 
 Every live generic WebSocket/SSE session enables a transparent Bubble lifecycle by default. The takeover notice is delayed until the Bubble first receives a new message from that conversation or is about to reply directly. A matching completion notice is sent only after takeover was announced successfully; merely creating or binding a Bubble emits nothing externally. The corresponding default is:
 
@@ -174,7 +174,7 @@ Every live generic WebSocket/SSE session enables a transparent Bubble lifecycle 
 AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS=["websocket","sse"]
 ```
 
-List only one value to enable transparency for that transport alone, or set `[]` to disable both. Desktop identities never fall through to this generic rule: they must explicitly match a participant glob, so the defaults make only `coworker-desktop:d:local:…` transparent, never the `claude` or `codex` actors.
+List only one value to enable transparency for that transport alone, or set `[]` to disable both. Workbench identities never fall through to this generic rule: they must explicitly match a participant glob, so the defaults make only `coworker-dsh:*` transparent, never identities under another prefix.
 
 Outbound channels that support structured `extra` (generic WebSocket/SSE and Desktop) also carry provenance for transparent handoff messages under `extra.bubble`. Handoff state is read from `extra.bubble`; display copy is not a stable interface:
 
@@ -197,7 +197,7 @@ An announced handoff uses `phase: "end"` when it completes. Direct Bubble replie
 When `API__COMMUNICATION_TOKEN` is explicitly set, `POST /messages` (including ordinary REST
 messages), `GET /profile`, `GET /logs/stream`, every `/ws/{participant_id}` WebSocket connection,
 every `/sse/{participant_id}` SSE connection, and all messages, registration, SSE, and WebSocket
-operations for `coworker-desktop:*` and `coworker-dsh:*` participants require `Authorization: Bearer
+operations for `coworker-dsh:*` participants require `Authorization: Bearer
 <API__COMMUNICATION_TOKEN>`. The web chat consumes generic SSE through an authenticated fetch
 stream instead of the native `EventSource`, which cannot set an Authorization header. In that case
 `GET /status` without a valid token returns only basic lifecycle information; with a valid token it

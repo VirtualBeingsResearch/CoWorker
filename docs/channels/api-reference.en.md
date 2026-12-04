@@ -30,8 +30,8 @@ console and is not a long-term compatibility promise for independent clients.
 | `GET /status` | Returns basic lifecycle information when a token is explicitly set but the Bearer is missing; returns the full snapshot when no token is explicitly set or with a valid Bearer |
 | `GET /profile` | Requires a Bearer once a token is explicitly set; no check otherwise |
 | `GET /logs/stream` | Requires a Bearer once a token is explicitly set; no check otherwise |
-| `WebSocket /ws/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` and `coworker-dsh:*` IDs require one |
-| `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*`, `coworker-dsh:*` IDs, and inner Relay requests require one |
+| `WebSocket /ws/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-dsh:*` IDs require one |
+| `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-dsh:*` IDs and inner Relay requests require one |
 | Workbench participants (DSH plugin), workbench registration, and inner Relay requests | `Authorization: Bearer <API__COMMUNICATION_TOKEN>` (administrator-token fallback when not explicitly set) |
 | `/api/admin/*` | Administrator token |
 
@@ -178,9 +178,9 @@ Coworker version.
 - Only one SSE or WebSocket connection may use a `participant_id` at a time.
 - SSE sends a comment heartbeat every 15 seconds; response buffering in a proxy delays event delivery.
 - Once `API__COMMUNICATION_TOKEN` is explicitly set, every `/ws/{participant_id}` WebSocket and
-  `/sse/{participant_id}` SSE connection requires a Bearer; otherwise only `coworker-desktop:*`,
-  `coworker-dsh:*` IDs, and inner Relay requests require one.
-- Workbench identities (`coworker-desktop:*` / `coworker-dsh:*`) require a communication Bearer.
+  `/sse/{participant_id}` SSE connection requires a Bearer; otherwise only `coworker-dsh:*` IDs
+  and inner Relay requests require one.
+- Workbench identities (`coworker-dsh:*`) require a communication Bearer.
   The web chat consumes generic SSE through an authenticated fetch stream instead of the native
   `EventSource`, which cannot set an Authorization header.
 - The runtime log stream `GET /logs/stream` also requires a Bearer once a communication token is

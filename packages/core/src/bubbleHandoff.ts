@@ -16,11 +16,11 @@ export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES = [
   'wecom:*',
   'weixin:*',
   'tg:*',
-  'coworker-desktop:*:local:*',
+  'coworker-dsh:*',
 ] as const
 export const DEFAULT_BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS = ['websocket', 'sse'] as const
 
-const DESKTOP_PARTICIPANT_PREFIX = 'coworker-desktop:'
+const DESKTOP_PARTICIPANT_PREFIX = 'coworker-dsh:'
 const SUPPORTED_STREAM_TRANSPORTS = new Set(['websocket', 'sse'])
 
 function fnmatchRegex(pattern: string): RegExp {

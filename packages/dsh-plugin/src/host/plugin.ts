@@ -103,6 +103,8 @@ export class CoworkerHost {
       silentMentionAll: this.configValue.silentMentionAll,
       userName: this.configValue.userProfile.name,
       onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
+      onSessionMessage: (coworkerId, payload) =>
+        this.orchestrator.handleSessionMessage(coworkerId, payload),
       onMessage: (message) => this.orchestrator.handleIncomingMessage(message),
     })
     this.pool = new ConnectionPool({
@@ -373,7 +375,6 @@ export class CoworkerHost {
       this.secrets = await loadSecrets(this.ctx)
       await this.pool.refreshSecrets(this.secrets)
       await this.pool.start()
-      this.orchestrator.startSnapshots()
       // Credentials may be mounted after this plugin (activation order); adopt
       // the record as soon as the service becomes available.
       this.withService('credentials', () => {

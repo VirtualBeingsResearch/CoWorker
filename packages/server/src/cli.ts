@@ -14,7 +14,7 @@ import {
   createClientTool,
   createRegistryExtraTokenStore,
   DesktopDispatcher,
-  DesktopRegistry,
+  DetailStore,
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
@@ -120,7 +120,7 @@ import {
 } from './memorySetup.js'
 import {
   buildEffectiveConfig,
-  resolveDesktopRegistryDir,
+  defaultWorkbenchDetailDir,
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
@@ -578,7 +578,6 @@ export async function createRuntimeFromConfig(
   wecomManager: WeComChannelManager
   weixinManager: WeixinChannelManager
   streamHub: StreamHub
-  desktopRegistry: DesktopRegistry
   desktopDispatcher: DesktopDispatcher
   alarms: AlarmStore
   bubbles: BubbleManager
@@ -1284,19 +1283,15 @@ export async function createRuntimeFromConfig(
     },
   })
 
-  // Folded Desktop prompts and actor snapshots live in the configured registry
-  // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
-  const desktopRegistry = new DesktopRegistry(
-    runtime.shortTerm,
-    resolveDesktopRegistryDir({
-      configured: effAgent['desktop_registry_dir'],
-      dataDir: config.dataDir,
-      workspaceRoot,
-    }),
+  // Folded Workbench prompts and command results live under
+  // `<dataDir>/workbench/detail`; no registry directory/config knob remains.
+  const desktopDispatcher = new DesktopDispatcher(
+    new DetailStore(defaultWorkbenchDetailDir(config.dataDir)),
+    {
+      onCommandResult: (evt) =>
+        streamHub.resolveCommandWaiter(evt.request_id, evt.participant_id, evt.rendered, evt.ok),
+    },
   )
-  const desktopDispatcher = new DesktopDispatcher(desktopRegistry)
-  streamAdapter.setDesktopRegistry(desktopRegistry)
-  streamHub.onConnectionsChange((ids) => desktopRegistry.updateConnections(ids))
 
   const progressCoordinator = new ChannelProgressCoordinator({
     registry: channels,
@@ -1749,7 +1744,6 @@ export async function createRuntimeFromConfig(
     wecomManager,
     weixinManager,
     streamHub,
-    desktopRegistry,
     desktopDispatcher,
     alarms,
     bubbles,
@@ -2195,7 +2189,6 @@ async function main(): Promise<void> {
     wecomManager,
     weixinManager,
     streamHub,
-    desktopRegistry,
     desktopDispatcher,
     alarms,
     bubbles,
@@ -2238,7 +2231,6 @@ async function main(): Promise<void> {
     runtime,
     tokens,
     streamHub,
-    desktopRegistry,
     desktopDispatcher,
     channels,
     progressCoordinator,

@@ -77,9 +77,11 @@ wecom = '''WeCom:
 - `wecom:single:{userid}` is a person; `wecom:group:{chatid}` is a group chat. Group messages prefix the sender in the content as `[sender userid=...]` — the raw WeCom user id, which is informational only and not a replyable address by itself.
 - Reach a person with the full `wecom:single:{userid}` (a group with `wecom:group:{chatid}`); replying to a group reaches the whole group. A group `conversation_id` works only on its **first use**: the message is sent as a **quote** of the corresponding inbound message (the recipient sees it attached to the original); afterwards the same `conversation_id` is no longer effective and the message falls back to a normal message.
 - Plain text plus `image` and `file` attachments are supported. Text goes out immediately. Attachments upload in the background, so a returned `communicate` result does not mean the file has arrived. You will receive the upload result later; do not turn a success status into another WeCom message. When an upload fails, the chat receives a failure notice; resend only a failed file when a retry is needed.'''
-stream = '''Stream / desktop:
-- participant_id is a registered client or desktop actor address (e.g. `coworker-desktop:d:{actor}:{random}`) or a client-chosen id.
-- `conversation_id`, when present, names a specific conversation under that participant. A person may use several participant_ids across sessions.'''
+stream = '''Stream / Workbench:
+- participant_id is a registered client or DSH workbench address (e.g. `coworker-dsh:d:{actor}:{random}`) or a client-chosen id. Connected `coworker-dsh:*` participants appear directly in `list_connections`; there is no pinned registry anymore.
+- `conversation_id`, when present, names a specific conversation under that participant. A person may use several participant_ids across sessions.
+- Query workbench information on demand: `communicate(participant_id="coworker-dsh:...", extra={"operation": "list_projects" | "list_conversations" | "get_capabilities" | "read_conversation" | "status", ...})`. Results that finish within 2 seconds return inline; slower results arrive asynchronously in the inbox.
+- Operate local DSH sessions with `extra={"operation": "start_local_agent" | "resume_local_agent" | "cancel_local_agent", ...}`, or continue a conversation directly with `communicate(participant_id, conversation_id="<session_id>", message="...")`.'''
 openai = '''OpenAI-compatible HTTP:
 - `openai:control` is the extra-token control address. It is not a person; do not persona-bind it. Issue, rotate, revoke, or list extras only from the main thread with `communicate(participant_id="openai:control", extra={...})`. Do not send control actions from a bubble.
 - Extra-token actions: `{"action":"issue","name":"<short>"}` (optional `person_id` or `person` to bind immediately), `{"action":"rotate","name":"<short>"}`, `{"action":"revoke","name":"<short>"}`, `{"action":"list"}`. Short names match `[a-z][a-z0-9_-]{0,31}` and cannot be `api` or `control`. The primary Desktop/Relay token cannot be issued, rotated, or revoked here.
@@ -91,6 +93,9 @@ progress = '''Processing placeholders:
 - The first `communicate` to that chat overwrites the placeholder. Do not send a separate "got it" or "thinking" notice; reply with the substance directly.
 - If they send again, the system replaces the old placeholder with a short "got a follow-up message" notice and ends it.
 - A placeholder left unanswered for long enough is replaced by the system with a neutral notice and ends. You can still reply with `communicate` afterwards, but it arrives as a new message instead of overwriting the placeholder.'''
+
+[prompt.coworker_bridge]
+collab_hint = '''[CoWorker collaboration message · from {{coworker_name}} (id={{coworker_id}}): reply any time with send_to_coworker(coworker="{{coworker_id}}", message=...); the final answer of this turn is also sent back automatically.]'''
 
 [sprite.prompt]
 main_unnamed = "the main line"

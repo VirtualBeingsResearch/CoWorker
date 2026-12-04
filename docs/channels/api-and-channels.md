@@ -66,7 +66,7 @@ Channel 通过 `ChannelCapabilities` 声明是否支持 `conversation_id`、`att
 `CHANNEL_ACCESS` 按信道配置 participant 的入站和出站白名单/黑名单；也可以在管理端“信道访问”中修改并立即生效。管理端既可逐条添加，也可在每个列表的批量输入框中粘贴多行规则；每行一条，重复项会自动忽略并追加到当前列表，不会覆盖已有规则：
 
 ```env
-CHANNEL_ACCESS={"wecom":{"inbound_allow":["wecom:trusted:*"],"inbound_deny":["wecom:trusted:blocked"],"outbound_allow":[],"outbound_deny":["wecom:external:*"]},"desktop":{"inbound_allow":[],"inbound_deny":[],"outbound_allow":["coworker-desktop:*:local:*"],"outbound_deny":[]}}
+CHANNEL_ACCESS={"wecom":{"inbound_allow":["wecom:trusted:*"],"inbound_deny":["wecom:trusted:blocked"],"outbound_allow":[],"outbound_deny":["wecom:external:*"]},"desktop":{"inbound_allow":[],"inbound_deny":[],"outbound_allow":["coworker-dsh:*"],"outbound_deny":[]}}
 ```
 
 每个信道都有 `inbound_allow`、`inbound_deny`、`outbound_allow`、`outbound_deny` 四个列表。规则按大小写敏感的完整 participant ID 匹配，支持 `*`、`?` 和 `[...]`；没有通配符的值是精确匹配。判定顺序为：命中 deny 时拒绝；否则 allow 非空时必须命中 allow；否则允许。因此未配置某个信道、配置 `{}`，或四个列表都为空时均保持“全部允许”的兼容行为。
@@ -169,10 +169,10 @@ ws.send("你好！");
 按通信对象启用透明转交时，配置大小写敏感的整串 glob：
 
 ```env
-AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES=["wecom:*","weixin:*","tg:*","coworker-desktop:*:local:*"]
+AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES=["wecom:*","weixin:*","tg:*","coworker-dsh:*"]
 ```
 
-`*`、`?` 和 `[...]` 是 glob 通配符；不含通配符的条目表示精确 `participant_id`。上述默认值透明企微、微信 Claw、Telegram 和 Desktop `local` actor，设为 `[]` 可关闭这些默认匹配。历史版本保存的旧默认列表会随默认值演进；任何自定义列表（包括显式 `[]`）保持原样。
+`*`、`?` 和 `[...]` 是 glob 通配符；不含通配符的条目表示精确 `participant_id`。上述默认值透明企微、微信 Claw、Telegram 与 DSH 工作台 participant，设为 `[]` 可关闭这些默认匹配。历史版本保存的旧默认列表会随默认值演进；任何自定义列表（包括显式 `[]`）保持原样。
 
 所有在线通用 WebSocket/SSE 会话默认启用透明 Bubble 生命周期：Bubble 首次收到该会话的新消息，或首次准备直接回复时，才会发送接管提示；只有接管提示成功发送后，Bubble 结束时才会发送对应的结束提示。仅创建或绑定 Bubble 不会产生外部通知。对应默认配置为：
 
@@ -180,7 +180,7 @@ AGENT__BUBBLE_HANDOFF_TRANSPARENCY_PARTICIPANT_MATCHES=["wecom:*","weixin:*","tg
 AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS=["websocket","sse"]
 ```
 
-只填写其中一项即可只启用该传输层，设为 `[]` 可全部关闭。Desktop 身份不会回退到这条通用规则：它必须显式命中 participant glob，因此默认只透明 `coworker-desktop:d:local:…`，不会透明 `claude` 或 `codex` actor。
+只填写其中一项即可只启用该传输层，设为 `[]` 可全部关闭。工作台身份不会回退到这条通用规则：它必须显式命中 participant glob，因此默认只透明 `coworker-dsh:*`，不会透明其他前缀的身份。
 
 支持结构化 `extra` 的出站信道（通用 WebSocket/SSE 与 Desktop）还会在透明转交消息的 `extra.bubble` 中携带来源，接管状态以 `extra.bubble` 为准，提示文案不是稳定接口：
 
@@ -202,7 +202,7 @@ AGENT__BUBBLE_HANDOFF_TRANSPARENCY_STREAM_TRANSPORTS=["websocket","sse"]
 
 显式设置了 `API__COMMUNICATION_TOKEN` 时，`POST /messages`（包括普通 REST 消息）、
 `GET /profile`、`GET /logs/stream`、所有 `/ws/{participant_id}` WebSocket 连接、所有
-`/sse/{participant_id}` SSE 连接，以及 `coworker-desktop:*`、`coworker-dsh:*` participant 的消息、注册、SSE
+`/sse/{participant_id}` SSE 连接，以及 `coworker-dsh:*` participant 的消息、注册、SSE
 和 WebSocket 都要求 `Authorization: Bearer <API__COMMUNICATION_TOKEN>`。网页聊天使用带
 Authorization 的 fetch 流消费通用 SSE，不再依赖无法设置 Header 的原生 `EventSource`。此时
 `GET /status` 未携带有效令牌只返回基础生命周期信息，携带令牌后才返回模型配置与用量；未显式

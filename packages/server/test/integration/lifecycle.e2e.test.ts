@@ -60,7 +60,6 @@ describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON pers
       runtime: booted.runtime,
       tokens: booted.tokens,
       streamHub: booted.streamHub,
-      desktopRegistry: booted.desktopRegistry,
       desktopDispatcher: booted.desktopDispatcher,
       channels: booted.channels,
       progressCoordinator: booted.progressCoordinator,

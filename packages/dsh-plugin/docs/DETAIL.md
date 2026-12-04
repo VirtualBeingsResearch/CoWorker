@@ -13,12 +13,16 @@ process.
 - Starts a local Coworker child with `launchLocalCoworker()` in
   `<DSH_HOME>/coworker/<instanceId>`, and lends DSH models to it through a
   loopback OpenAI-compatible bridge protected by a one-time 32-byte token.
-- Registers a `coworker-dsh` participant, publishes `desktop.actor.snapshot`
-  with DSH agent presets and subagent providers, and handles
-  `list_conversations`, local agent assignment, and `resolve_request`.
+- Registers a `coworker-dsh` participant and answers on-demand workbench
+  commands (`list_projects`, `list_conversations`, `get_capabilities`,
+  `read_conversation`, `status`, local session start/resume/cancel, and
+  `resolve_request`). No actor snapshot is published; connected workbenches
+  appear in `list_connections()`, and local sessions accept direct
+  `conversation_id=<session_id>` messages in both directions.
 - Adds two Host tools to local DSH agents: `list_coworkers` and
   `send_to_coworker`. A normal agent answer stays local; only an explicit tool
-  call reaches a teammate.
+  call reaches a teammate, and a turn that did not answer explicitly is
+  auto-forwarded when it finishes.
 - Follows `permissions_mode × approvals_reviewer`: local user, deny, or
   teammate review with fail-closed timeouts.
 - Renders a three-column workbench (teammates, conversations/rooms, attention),
@@ -71,10 +75,13 @@ communication token, and records the child URL at runtime.
 - 本地搭档使用 `launchLocalCoworker()` 启动，数据目录隔离在
   `<DSH_HOME>/coworker/<instanceId>`；DSH 模型通过仅监听 `127.0.0.1:0`、使用一次性
   32 字节令牌的 OpenAI 兼容桥接提供给子进程。
-- 以 `coworker-dsh` 身份注册，定期上报 `desktop.actor.snapshot`（含 Preset 与
-  Subagent 能力），并处理 `list_conversations`、本地智能体派单与 `resolve_request`。
+- 以 `coworker-dsh` 身份注册，按需响应工作台命令（`list_projects`、
+  `list_conversations`、`get_capabilities`、`read_conversation`、`status`、本地会话
+  创建/续跑/取消与 `resolve_request`）。不再上报 `desktop.actor.snapshot`；已连接工作台
+  直接出现在 `list_connections()` 中，本地会话可通过
+  `conversation_id=<session_id>` 双向收发。
 - 为本地 DSH 智能体注册 `list_coworkers` 与 `send_to_coworker` 工具；普通回复只留
-  本地，显式调用工具才上报搭档。
+  本地，显式调用工具才上报搭档；未显式回复的轮次在结束时自动回传最终回答。
 - 审批遵循 `permissions_mode × approvals_reviewer`：本机用户、直接拒绝或搭档代审，
   超时 fail-closed。
 - 打开群聊房间时通过 `messages.history` 回补服务端最近一页已持久化的历史，DSH 重启后
