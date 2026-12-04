@@ -1443,12 +1443,26 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     const afterSeq = parseCount(c.req.query('after_seq'), 0)
     const limit = parseCount(c.req.query('limit'), 100)
-    if (afterSeq === null || limit === null || limit < 1 || limit > 500) {
+    // `tail=N` selects the newest N messages, the page a chat opens with;
+    // without it the route keeps paging forward from `after_seq`.
+    const tail = parseCount(c.req.query('tail'), 0)
+    if (
+      afterSeq === null ||
+      limit === null ||
+      tail === null ||
+      limit < 1 ||
+      limit > 500 ||
+      tail > 500
+    ) {
       return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
     }
+    const window =
+      tail > 0
+        ? { afterSeq: Math.max(0, options.rooms.latestSeq(room.id) - tail), limit: tail }
+        : { afterSeq, limit }
     return c.json({
       room_id: room.id,
-      messages: options.rooms.listMessages(room.id, { afterSeq, limit }),
+      messages: options.rooms.listMessages(room.id, window),
     })
   })
 

@@ -186,6 +186,42 @@ describe('rooms, mailbox, and attention HTTP API', () => {
     expect((await app.request('/api/rooms/frontend', { headers: COMM })).status).toBe(404)
   })
 
+  it('pages a room transcript from the newest end with tail', async () => {
+    const { app } = await boot()
+    await app.request('/api/rooms', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify(roomBody()),
+    })
+    for (const content of ['m1', 'm2', 'm3', 'm4', 'm5']) {
+      const posted = await app.request('/api/rooms/frontend/messages', {
+        method: 'POST',
+        headers: COMM,
+        body: JSON.stringify({ content, sender_id: 'alice' }),
+      })
+      expect(posted.status).toBe(201)
+    }
+
+    const tail = await app.request('/api/rooms/frontend/messages?tail=2', { headers: COMM })
+    expect(tail.status).toBe(200)
+    const tailPage = (await tail.json()) as { messages: Array<Record<string, unknown>> }
+    expect(tailPage.messages.map((message) => message['content'])).toEqual(['m4', 'm5'])
+
+    // Without `tail` the route still pages forward from `after_seq`.
+    const forward = await app.request('/api/rooms/frontend/messages?after_seq=0&limit=2', {
+      headers: COMM,
+    })
+    const forwardPage = (await forward.json()) as { messages: Array<Record<string, unknown>> }
+    expect(forwardPage.messages.map((message) => message['content'])).toEqual(['m1', 'm2'])
+
+    expect(
+      (await app.request('/api/rooms/frontend/messages?tail=501', { headers: COMM })).status,
+    ).toBe(422)
+    expect(
+      (await app.request('/api/rooms/frontend/messages?tail=nope', { headers: COMM })).status,
+    ).toBe(422)
+  })
+
   it('reports mailbox unread summaries and an attention snapshot', async () => {
     const { app, mailbox } = await boot()
     const message = mailbox.appendMessage({

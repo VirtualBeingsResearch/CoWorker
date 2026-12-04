@@ -514,6 +514,18 @@ export class RoomManager implements RoomDirectory {
     return this.mailbox.listMessages(roomChannelKey(id), options)
   }
 
+  /**
+   * Highest sequence number stored for a room, or `0` for an empty room.
+   *
+   * A chat wants the newest page of a transcript, while `listMessages` pages
+   * forward from `after_seq`; callers use this to turn "last N" into a window.
+   */
+  latestSeq(roomId: string): number {
+    const id = roomId.trim()
+    if (!this.rooms.has(id)) throw new Error(tr('room.missing', { id }))
+    return this.mailbox.latestSeq(roomChannelKey(id))
+  }
+
   private findSender(room: RoomRecord, input: RoomPostInput): RoomMember {
     const speakerId = input.speaker_id.trim()
     if (input.speaker_kind === 'user') {
