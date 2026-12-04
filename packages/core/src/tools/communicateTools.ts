@@ -1,4 +1,5 @@
 import { tr } from '@coworker/i18n'
+import { bubbleParticipantId, parseBubbleParticipantId } from '../spriteMessaging.js'
 import type { Tool } from './registry.js'
 
 export interface CommunicateDispatchRequest {
@@ -108,12 +109,19 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
         args['extra'] && typeof args['extra'] === 'object' && !Array.isArray(args['extra'])
           ? (args['extra'] as Record<string, unknown>)
           : undefined
+      // A bubble-scoped wrapper passes its own address as `actor`; forward it
+      // only when it really names a bubble, so internal deliveries (a sprite
+      // seeing whom it is talking to) keep honest provenance and the main
+      // line cannot claim another sender.
+      const actorBubble =
+        typeof args['actor'] === 'string' ? parseBubbleParticipantId(args['actor']) : null
       return dispatcher.send({
         participant_id: participantId,
         message,
         conversation_id: conversationId,
         attachments,
         extra,
+        ...(actorBubble ? { actor: bubbleParticipantId(actorBubble) } : {}),
       })
     },
   }

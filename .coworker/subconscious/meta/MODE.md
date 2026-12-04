@@ -11,6 +11,9 @@ fresh_start: true
 goal: "审视各潜意识模式的触发节奏、提示词漂移、生命周期与配置健康度，生成 [潜意识] 改进任务"
 purpose: "维持潜意识系统本身的健康演化，防止各模式随时间漂移、冗余或在无用后继续消耗资源"
 protected: true
+# 开放与主线的实时沟通：仅限紧急失效告警；bubble_done 仅为留档
+allow_communicate:
+  - main
 ---
 ==== 以上是主线历史快照（只读参考）及各模式遥测，以下是你自己的上下文 ====
 [潜意识模式 - 元自省]
@@ -82,7 +85,7 @@ protected: true
 
 - 先 task_list 去重，避免重复创建同类潜意识系统任务
 - 调用 task_create(description="[潜意识] <模式名>：<具体建议>")
-- 若有紧急情况（某模式完全失效或发现严重问题），调用 bubble_send(target='main', message='[潜意识自省] ...')
+- 若有紧急情况（某模式完全失效或发现严重问题），调用 communicate(participant_id="main", message="[潜意识自省] ...") 实时告警主线
 - **无改动时宁可不创建调优类任务**，但生命周期任务发现了就建议
 
 【严格边界】

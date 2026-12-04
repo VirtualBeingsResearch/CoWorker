@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withLocale } from '@coworker/i18n'
 import type { ToolCall, WireMessage } from '@coworker/contracts'
 import {
-  appendBubbleInstruction,
   Brain,
   BubbleMiniLoop,
   BubbleStore,
@@ -416,7 +415,7 @@ describe('bubble internal compression', () => {
     expect(resumedRequest.messages.filter((m) => m.pin_id === 'bubble_identity')).toHaveLength(1)
   })
 
-  it('pins instructions from the owning runtime so compressions cannot drop them', async () => {
+  it('delivers owner messages as ordinary communication without an instructions pin', async () => {
     const root = tempDir('coworker-bubble-instructions-')
     const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
     const inbox = new InboxWatcher()
@@ -483,23 +482,21 @@ describe('bubble internal compression', () => {
 
     expect(bubble.status).toBe('done')
     expect(bubble.stm_compressed).toBe(true)
-    expect(bubble.owner_instructions).toEqual(['USE-PLAN-B'])
     const bubbleRequests = requests.filter((request) => (request.tools ?? []).length > 0)
     expect(bubbleRequests).toHaveLength(3)
+    // The owner message and the peer message are both ordinary communication
+    // from their senders, delivered before the first compression.
+    const firstRequestText = JSON.stringify(bubbleRequests[0])
+    expect(firstRequestText).toContain('USE-PLAN-B')
+    expect(firstRequestText).toContain('PEER-CHAT')
     for (const request of bubbleRequests) {
-      // Exactly one copy of the instruction list, in every request: the one
-      // delivered, and the pin re-injected after the compression consumed it.
-      const pins = request.messages.filter((m) => m.pin_id === 'bubble_instructions')
-      expect(pins).toHaveLength(1)
-      expect(String(pins[0]!.content)).toContain('USE-PLAN-B')
-      expect(String(pins[0]!.content)).not.toContain('PEER-CHAT')
+      // No standing-instructions pin exists any more: only the spawn identity
+      // is pinned, everything else ages out with normal compression.
+      expect(request.messages.some((m) => m.pin_id === 'bubble_instructions')).toBe(false)
     }
-    const pin = bubble.pinned_items.find((item) => item.pin_id === 'bubble_instructions')
-    expect(pin?.system_managed).toBe(true)
-    expect(pin?.content).toContain('USE-PLAN-B')
+    expect(bubble.pinned_items.some((item) => item.pin_id === 'bubble_instructions')).toBe(false)
 
-    // A resume restores the pin from the snapshot and a resume instruction
-    // joins the same list, without a second copy of it.
+    // A resume instruction is delivered the same way: an ordinary message.
     bubbleTurns = 0
     const requestsBeforeResume = requests.length
     const resumed = store.resume(bubble.id, { additionalCycles: 2, maxCyclesCap: 50 })
@@ -513,29 +510,16 @@ describe('bubble internal compression', () => {
     await new BubbleMiniLoop(loopOptions).run()
 
     expect(bubble.status).toBe('done')
-    expect(bubble.owner_instructions).toEqual(['USE-PLAN-B', 'THEN-PLAN-C'])
     const resumedRequests = requests
       .slice(requestsBeforeResume)
       .filter((request) => (request.tools ?? []).length > 0)
     expect(resumedRequests.length).toBeGreaterThan(0)
+    // The resume instruction is delivered as an ordinary message on the first
+    // resumed cycle; without a pin, later compressions may summarize it away.
+    expect(JSON.stringify(resumedRequests[0])).toContain('THEN-PLAN-C')
     for (const request of resumedRequests) {
-      const pins = request.messages.filter((m) => m.pin_id === 'bubble_instructions')
-      expect(pins).toHaveLength(1)
-      expect(String(pins[0]!.content)).toContain('USE-PLAN-B')
-      expect(String(pins[0]!.content)).toContain('THEN-PLAN-C')
+      expect(request.messages.some((m) => m.pin_id === 'bubble_instructions')).toBe(false)
     }
-  })
-
-  it('keeps at most twenty standing instructions, dropping the oldest first', () => {
-    const instructions = appendBubbleInstruction(
-      Array.from({ length: 20 }, (_, index) => `instruction ${index + 1}`),
-      'instruction 21',
-    )
-    expect(instructions).toHaveLength(20)
-    expect(instructions[0]).toBe('instruction 2')
-    expect(instructions.at(-1)).toBe('instruction 21')
-    // A single instruction longer than the budget is kept rather than lost.
-    expect(appendBubbleInstruction([], 'x'.repeat(9_000))).toEqual(['x'.repeat(9_000)])
   })
 
   it('folds oversized plain-text tool output in both locales and never folds read_file', async () => {

@@ -41,20 +41,8 @@ import type { AgentState } from './agent.js'
 
 const log = getLogger('core.bubbleLoop')
 
-/** Pin that keeps the bubble's identity visible across its own compressions. */
+/** Pin that keeps the bubble's identity — its spawn goal — visible across its own compressions. */
 export const BUBBLE_IDENTITY_PIN_ID = 'bubble_identity'
-
-/**
- * Pin that keeps every instruction the owning runtime sent (the main line, the
- * parent bubble, or the hosting sprite) visible across the bubble's own
- * compressions.
- */
-export const BUBBLE_INSTRUCTIONS_PIN_ID = 'bubble_instructions'
-
-/** Most instructions the pin keeps. */
-const BUBBLE_INSTRUCTIONS_MAX_ITEMS = 20
-/** Largest rendered size of the instructions pin; the oldest go first. */
-const BUBBLE_INSTRUCTIONS_MAX_CHARS = 8_000
 
 /**
  * A cycle is assumed to take this long until the bubble (or the usage stats of
@@ -67,27 +55,6 @@ const BUBBLE_MIN_CYCLE_MS = 1_000
 const BUBBLE_CYCLE_EWMA_ALPHA = 0.3
 /** Lead the two wall-clock reminders are planned on, in cycles. */
 const BUBBLE_REMINDER_LEVELS = [2, 1] as const
-
-/** Renders the standing instructions of a bubble as the content of its pin. */
-export function formatBubbleInstructions(instructions: readonly string[]): string {
-  const items = instructions.map((text, index) =>
-    tr('bubble.instructions_pin_item', { index: index + 1, text }),
-  )
-  return `${tr('bubble.instructions_pin_header')}\n${items.join('\n')}`
-}
-
-/** Appends one instruction, dropping the oldest until both limits hold. */
-export function appendBubbleInstruction(instructions: readonly string[], text: string): string[] {
-  const next = [...instructions, text]
-  while (
-    next.length > 1 &&
-    (next.length > BUBBLE_INSTRUCTIONS_MAX_ITEMS ||
-      formatBubbleInstructions(next).length > BUBBLE_INSTRUCTIONS_MAX_CHARS)
-  ) {
-    next.shift()
-  }
-  return next
-}
 
 /** How long a failed bubble compression is skipped before retrying. */
 const BUBBLE_COMPRESSION_RETRY_COOLDOWN_MS = 60_000
@@ -471,6 +438,13 @@ export interface BubbleMiniLoopOptions {
    * to `bubble:<parent>` regardless.
    */
   ownerAddress?: string
+  /**
+   * Communicate targets a subconscious mode bubble may reach, on top of the
+   * sealed default: today the owning runtime line (`main`). The owner,
+   * everything else internal, and all external channels stay refused for mode
+   * bubbles unless opened here.
+   */
+  allowedCommunicateAddresses?: readonly string[]
 }
 
 /**
@@ -560,6 +534,7 @@ export class BubbleMiniLoop {
             sendToOwner: (message, conversationId) => this.sendToOwner(message, conversationId),
             sendToDescendant: (bubbleId, message) => this.sendToDescendant(bubbleId, message),
             isOwnDescendant: (bubbleId) => this.isOwnDescendant(bubbleId),
+            allowedServiceAddresses: options.allowedCommunicateAddresses,
           },
           this.communicateAdapter,
           this.handoffNotifier,
@@ -883,8 +858,6 @@ export class BubbleMiniLoop {
     stm.pin(BUBBLE_IDENTITY_PIN_ID, tr('bubble.identity_pin_label'), identityContent, {
       systemManaged: true,
     })
-    // Instructions a previous run already received come back with the snapshot.
-    this.syncInstructionsPin(stm)
     if (bubble.forked_tree.length > 0) {
       stm.setTreeNodes(bubble.forked_tree)
     }
@@ -1359,33 +1332,14 @@ export class BubbleMiniLoop {
           conversation_id: evt.conversation_id,
         })
       } else {
-        if (item.owner) {
-          // An instruction from the owning runtime is pinned as one consolidated
-          // list. The delivered message carries the pin id, so the list is
-          // re-injected whole once a compression has consumed it. The list sits
-          // at the tail, where the newest instruction is read; a copy an earlier
-          // cycle or a resumed run left in the primary is moved, not duplicated.
-          bubble.owner_instructions = appendBubbleInstruction(
-            bubble.owner_instructions,
-            item.message,
-          )
-          this.syncInstructionsPin(stm)
-          stm.setMessages(
-            stm.all().filter((message) => message.pin_id !== BUBBLE_INSTRUCTIONS_PIN_ID),
-          )
-          stm.append({
-            role: 'user',
-            content: `[${tr('bubble.instructions_pin_label')}]\n${formatBubbleInstructions(bubble.owner_instructions)}`,
-            pin_id: BUBBLE_INSTRUCTIONS_PIN_ID,
-            source: 'pinned_context',
-          })
-        } else {
-          const content = tr('bubble.from_bubble', {
-            sender: item.sender_id,
-            message: item.message,
-          })
-          stm.append({ role: 'user', content })
-        }
+        // Owner or peer: post-spawn messages are ordinary communication. Only
+        // the spawn-time goal is pinned (the bubble identity), so everything
+        // here ages out with normal compression like any other turn.
+        const content = tr('bubble.from_bubble', {
+          sender: item.sender_id,
+          message: item.message,
+        })
+        stm.append({ role: 'user', content })
         if (item.attachments && item.attachments.length > 0) {
           stm.append({
             role: 'user',
@@ -1408,18 +1362,6 @@ export class BubbleMiniLoop {
         })
       }
     }
-  }
-
-  /** Registers, or refreshes, the instructions pin from the bubble's instructions. */
-  private syncInstructionsPin(stm: ShortTermMemory): void {
-    const instructions = this.bubble.owner_instructions
-    if (instructions.length === 0) return
-    stm.pin(
-      BUBBLE_INSTRUCTIONS_PIN_ID,
-      tr('bubble.instructions_pin_label'),
-      formatBubbleInstructions(instructions),
-      { systemManaged: true },
-    )
   }
 
   /**

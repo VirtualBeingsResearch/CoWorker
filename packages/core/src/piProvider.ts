@@ -43,6 +43,7 @@ import type {
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
 import { classifyProviderResponseError, LLMRequestError, parseRetryAfterMs } from './errors.js'
 import { getLogger } from './logger.js'
+import { coworkerVersion } from './version.js'
 
 const log = getLogger('core.piProvider')
 
@@ -1181,7 +1182,7 @@ export class PiAIProvider implements LLMProvider {
     }
 
     const headers: Record<string, string> = {
-      'User-Agent': 'Coworker/0.4.9',
+      'User-Agent': `Coworker/${coworkerVersion()}`,
       ...this.defaultHeaders,
       ...(this.type === 'opencode-go' || this.type === 'opencode'
         ? { 'x-opencode-session': this.sessionId }
