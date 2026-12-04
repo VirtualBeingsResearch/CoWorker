@@ -11,6 +11,9 @@ export type ApprovalsReviewer = 'user' | 'coworker' | 'none'
 export type ProactiveBridgeMode = 'none' | 'followup' | 'notice'
 export type ProactiveBridgeTargetMode = 'coworker' | 'latest' | 'new' | 'fixed'
 
+/** How much a channel may interrupt the human: everything, mentions only, or nothing. */
+export type ChannelNotificationLevel = 'all' | 'mentions' | 'off'
+
 export interface CoworkerConfig {
   readonly id: string
   readonly displayName: string
@@ -80,8 +83,10 @@ export interface CoworkerPluginConfig {
   readonly notifications: NotificationConfig
   /** Human display name shared by every room and chat surface. */
   readonly userProfile: UserProfileConfig
-  /** `${coworkerId}::${channelId}` keys whose notifications are muted. */
-  readonly mutedChannels: readonly string[]
+  /** `${coworkerId}::${channelId}` -> notification level for human-facing alerts. */
+  readonly channelNotifications: Readonly<Record<string, ChannelNotificationLevel>>
+  /** `${coworkerId}::${channelId}` keys where `@所有人` is not treated as a mention. */
+  readonly silentMentionAll: readonly string[]
   /** `${coworkerId}::${channelId}` -> user-defined remark. */
   readonly channelAliases: Readonly<Record<string, string>>
 }
@@ -132,6 +137,37 @@ function userProfileOf(raw: Record<string, unknown>): UserProfileConfig {
 
 function mutedChannelsOf(raw: Record<string, unknown>): readonly string[] {
   const list = raw['mutedChannels'] ?? raw['muted_channels']
+  if (!Array.isArray(list)) return []
+  const keys = list.map((item) => String(item).trim()).filter(Boolean)
+  return [...new Set(keys)]
+}
+
+function notificationLevelOf(value: unknown): ChannelNotificationLevel | null {
+  return value === 'all' || value === 'mentions' || value === 'off' ? value : null
+}
+
+/**
+ * Per-channel notification levels. A pre-existing `mutedChannels` list is the
+ * legacy boolean mute, which now means "mentions only".
+ */
+function channelNotificationsOf(
+  raw: Record<string, unknown>,
+): Readonly<Record<string, ChannelNotificationLevel>> {
+  const source = record(raw['channelNotifications'] ?? raw['channel_notifications'])
+  const levels: Record<string, ChannelNotificationLevel> = {}
+  for (const [rawKey, rawValue] of Object.entries(source)) {
+    const key = rawKey.trim()
+    const level = notificationLevelOf(rawValue)
+    if (key && level) levels[key] = level
+  }
+  for (const key of mutedChannelsOf(raw)) {
+    if (!(key in levels)) levels[key] = 'mentions'
+  }
+  return levels
+}
+
+function silentMentionAllOf(raw: Record<string, unknown>): readonly string[] {
+  const list = raw['silentMentionAll'] ?? raw['silent_mention_all']
   if (!Array.isArray(list)) return []
   const keys = list.map((item) => String(item).trim()).filter(Boolean)
   return [...new Set(keys)]
@@ -427,7 +463,8 @@ export function normalizeConfig(
       browser: bool(notifications['browser'], false),
     },
     userProfile: userProfileOf(raw),
-    mutedChannels: mutedChannelsOf(raw),
+    channelNotifications: channelNotificationsOf(raw),
+    silentMentionAll: silentMentionAllOf(raw),
     channelAliases: channelAliasesOf(raw),
   }
 }
@@ -469,7 +506,8 @@ export function configForRpc(config: CoworkerPluginConfig): Record<string, unkno
     },
     notifications: { ...config.notifications },
     userProfile: { ...config.userProfile },
-    mutedChannels: [...config.mutedChannels],
+    channelNotifications: { ...config.channelNotifications },
+    silentMentionAll: [...config.silentMentionAll],
     channelAliases: { ...config.channelAliases },
   }
 }

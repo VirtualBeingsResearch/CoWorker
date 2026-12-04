@@ -373,10 +373,10 @@ describe('proactive hub mute', () => {
     }
   }
 
-  it('suppresses muted room notifications while always delivering the message', async () => {
+  it('keeps a mentions-only room quiet while still delivering the message', async () => {
     const events: HubEvent[] = []
     const hub = new ProactiveHub({
-      mutedChannels: ['alpha::room:frontend'],
+      channelNotifications: { 'alpha::room:frontend': 'mentions' },
       userName: 'Alice',
       broadcast: (event) => events.push(event),
     })
@@ -404,17 +404,50 @@ describe('proactive hub mute', () => {
     expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
   })
 
+  it('downgrades @all to an ordinary message when the room ignores it', async () => {
+    const events: HubEvent[] = []
+    const hub = new ProactiveHub({
+      channelNotifications: { 'alpha::room:frontend': 'mentions' },
+      silentMentionAll: ['alpha::room:frontend'],
+      userName: 'Alice',
+      broadcast: (event) => events.push(event),
+    })
+    // The server lists every member for `@all`, including the human seat.
+    await hub.ingest(
+      'alpha',
+      roomFrame('@所有人 please read', ['user'], { mention_all: true }, 'm1'),
+    )
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+
+    await hub.ingest('alpha', roomFrame('@Alice direct', ['user'], {}, 'm2'))
+    expect(
+      events.some((event) => event.type === 'coworker.notify' && event.data.mentioned === true),
+    ).toBe(true)
+  })
+
+  it('silences a room entirely at the off level', async () => {
+    const events: HubEvent[] = []
+    const hub = new ProactiveHub({
+      channelNotifications: { 'alpha::room:frontend': 'off' },
+      userName: 'Alice',
+      broadcast: (event) => events.push(event),
+    })
+    await hub.ingest('alpha', roomFrame('@Alice can you look?', ['user'], {}, 'm1'))
+    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
+    expect(hub.roomMessages('alpha', 'frontend')).toHaveLength(1)
+  })
+
   it('mutes chat notifications but re-enables them after applyConfig', async () => {
     const events: HubEvent[] = []
     const hub = new ProactiveHub({
-      mutedChannels: ['alpha::main'],
+      channelNotifications: { 'alpha::main': 'mentions' },
       broadcast: (event) => events.push(event),
     })
     await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'quiet hello' })
     expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
     expect(hub.messages('alpha', 'main')).toHaveLength(1)
 
-    hub.applyConfig({ mutedChannels: [] })
+    hub.applyConfig({ channelNotifications: {} })
     await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'audible hello' })
     expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
   })

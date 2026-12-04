@@ -99,7 +99,8 @@ export class CoworkerHost {
       displayName: (id) =>
         this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
       toast: this.configValue.notifications.toast,
-      mutedChannels: this.configValue.mutedChannels,
+      channelNotifications: this.configValue.channelNotifications,
+      silentMentionAll: this.configValue.silentMentionAll,
       userName: this.configValue.userProfile.name,
       onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
       onMessage: (message) => this.orchestrator.handleIncomingMessage(message),
@@ -150,7 +151,8 @@ export class CoworkerHost {
       displayName: (id) =>
         this.configValue.coworkers.find((coworker) => coworker.id === id)?.displayName ?? id,
       toast: next.notifications.toast,
-      mutedChannels: next.mutedChannels,
+      channelNotifications: next.channelNotifications,
+      silentMentionAll: next.silentMentionAll,
       userName: next.userProfile.name,
     })
     try {

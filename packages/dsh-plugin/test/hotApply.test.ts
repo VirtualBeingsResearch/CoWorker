@@ -1020,14 +1020,18 @@ describe('hot config apply', () => {
     if (!profile.ok) throw new Error(profile.error.message)
     expect(profile.value).toEqual({ userProfile: { name: 'Alice', prompted: true } })
 
-    const muted = await call(handler, 'channels.setMute', {
+    const notified = await call(handler, 'channels.setNotify', {
       coworkerId: 'lan',
       channelId: 'room:frontend',
-      muted: true,
+      level: 'mentions',
+      silentMentionAll: true,
     })
-    expect(muted.ok).toBe(true)
-    if (!muted.ok) throw new Error(muted.error.message)
-    expect((muted.value as Record<string, unknown>)['mutedChannels']).toEqual([
+    expect(notified.ok).toBe(true)
+    if (!notified.ok) throw new Error(notified.error.message)
+    expect((notified.value as Record<string, unknown>)['channelNotifications']).toEqual({
+      'lan::room:frontend': 'mentions',
+    })
+    expect((notified.value as Record<string, unknown>)['silentMentionAll']).toEqual([
       'lan::room:frontend',
     ])
 
@@ -1048,7 +1052,8 @@ describe('hot config apply', () => {
     const baselineValue = baseline.value as Record<string, unknown>
     const config = baselineValue['config'] as Record<string, unknown>
     expect(config['userProfile']).toEqual({ name: 'Alice', prompted: true })
-    expect(config['mutedChannels']).toEqual(['lan::room:frontend'])
+    expect(config['channelNotifications']).toEqual({ 'lan::room:frontend': 'mentions' })
+    expect(config['silentMentionAll']).toEqual(['lan::room:frontend'])
     expect(config['channelAliases']).toEqual({ 'lan::main': 'Front desk' })
     const mainChannel = (
       (baselineValue['details'] as Array<Record<string, unknown>>)[0]?.['channels'] as Array<
@@ -1073,7 +1078,8 @@ describe('hot config apply', () => {
       unknown
     >
     expect(persisted['userProfile']).toEqual({ name: 'Alice', prompted: true })
-    expect(persisted['mutedChannels']).toEqual(['lan::room:frontend'])
+    expect(persisted['channelNotifications']).toEqual({ 'lan::room:frontend': 'mentions' })
+    expect(persisted['silentMentionAll']).toEqual(['lan::room:frontend'])
     expect(persisted['channelAliases']).toEqual({ 'lan::main': 'Front desk' })
   })
 

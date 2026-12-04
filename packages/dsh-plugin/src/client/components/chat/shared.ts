@@ -1,4 +1,5 @@
 import type {
+  ChannelNotificationLevel,
   ChannelView,
   CoworkerDetail,
   CoworkerUiState,
@@ -139,7 +140,25 @@ export function secondaryRoleLabel(
 }
 
 export function isMuted(state: CoworkerUiState, coworkerId: string, channelId: string): boolean {
-  return state.mutedChannels[channelKey(coworkerId, channelId)] === true
+  return notificationLevelOf(state, coworkerId, channelId) !== 'all'
+}
+
+/** Notification level of one channel; unset channels notify everything. */
+export function notificationLevelOf(
+  state: CoworkerUiState,
+  coworkerId: string,
+  channelId: string,
+): ChannelNotificationLevel {
+  return state.notificationLevels[channelKey(coworkerId, channelId)] ?? 'all'
+}
+
+/** Whether `@所有人` is downgraded to an ordinary message on this channel. */
+export function silencesMentionAll(
+  state: CoworkerUiState,
+  coworkerId: string,
+  channelId: string,
+): boolean {
+  return state.silentMentionAll[channelKey(coworkerId, channelId)] === true
 }
 
 export function isMentioned(

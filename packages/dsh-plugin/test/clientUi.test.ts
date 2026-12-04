@@ -175,7 +175,8 @@ describe('aggregated chat UI', () => {
     expect(roomSettings).toContain('room.youInRoom')
     expect(roomSettings).toContain('SwitchControl')
     expect(roomSettings).not.toContain("t('room.muteHint')")
-    expect(roomSettings).toContain("t('chat.muteHint')")
+    expect(roomSettings).toContain("t('chat.notifications')")
+    expect(roomSettings).toContain("t('chat.silenceMentionAll')")
     expect(roomSettings).not.toContain('room.attentionMode')
     expect(roomSettings).not.toContain('defaultUnmentionedPolicy')
     expect(roomSettings).toContain('attention_mode')
@@ -239,7 +240,11 @@ describe('forbidden native controls and locale parity', () => {
       'room.mentionAllToken',
       'room.youInRoom',
       'chat.mute',
-      'chat.muteHint',
+      'chat.notifications',
+      'chat.notificationLevel.all',
+      'chat.notificationLevel.mentions',
+      'chat.notificationLevel.off',
+      'chat.silenceMentionAll',
       'chat.editRemark',
       'chat.sendFailed',
       'chat.onlineCount',

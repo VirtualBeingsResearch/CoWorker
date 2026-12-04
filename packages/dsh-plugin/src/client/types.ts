@@ -200,6 +200,9 @@ export interface CoworkerCredentials {
 
 export type ActiveView = 'chat' | 'settings'
 
+/** How much one channel may notify the human: everything, mentions only, or nothing. */
+export type ChannelNotificationLevel = 'all' | 'mentions' | 'off'
+
 export interface CoworkerUiState {
   ready: boolean
   loading: boolean
@@ -223,8 +226,10 @@ export interface CoworkerUiState {
   settingsSaved: boolean
   pendingSends: number
   userProfile: { name: string; prompted: boolean }
-  /** `${coworkerId}::${channelId}` -> muted. */
-  mutedChannels: Record<string, boolean>
+  /** `${coworkerId}::${channelId}` -> how much the channel may notify. */
+  notificationLevels: Record<string, ChannelNotificationLevel>
+  /** `${coworkerId}::${channelId}` -> `@所有人` counts as an ordinary message. */
+  silentMentionAll: Record<string, boolean>
   /** `${coworkerId}::${channelId}` -> alias. */
   channelAliases: Record<string, string>
   /** `${coworkerId}::${channelId}` -> a mention arrived on an inactive channel. */

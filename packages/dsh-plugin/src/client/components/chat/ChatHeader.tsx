@@ -84,7 +84,10 @@ export function ChatHeader(props: {
 
   const toggleMute = (): void => {
     if (!coworker || !channel) return
-    void actions.setChannelMute(coworker.id, channel.id, !muted).catch(() => undefined)
+    // The bell is the quick switch between "everything" and "mentions only";
+    // the room settings panel exposes the third level and the `@all` switch.
+    const next = muted ? 'all' : 'mentions'
+    void actions.setChannelNotify(coworker.id, channel.id, { level: next }).catch(() => undefined)
   }
 
   const markRead = (): void => {

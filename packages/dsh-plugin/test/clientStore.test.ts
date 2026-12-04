@@ -89,7 +89,8 @@ function baseline(overrides: Record<string, unknown> = {}): Record<string, unkno
   return {
     config: {
       userProfile: { name: 'Alice', prompted: true },
-      mutedChannels: [],
+      channelNotifications: {},
+      silentMentionAll: [],
       channelAliases: {},
     },
     coworkers: [coworker('a', 'Alpha'), coworker('b', 'Beta')],
@@ -182,20 +183,22 @@ describe('CoworkerStore aggregated navigation', () => {
   })
 })
 
-describe('CoworkerStore mute and mention badges', () => {
-  it('excludes muted channels unless a room mention arrives', async () => {
+describe('CoworkerStore notification levels and mention badges', () => {
+  it('keeps a mentions-only room out of the total until it mentions the user', async () => {
     const harness = fakeStore(
       {
         'messages.markRead': () => ok({}),
-        'channels.setMute': (payload) =>
+        'channels.setNotify': (payload) =>
           ok({
-            mutedChannels: payload['muted'] === true ? ['a::main'] : [],
+            channelNotifications: payload['level'] === 'mentions' ? { 'a::main': 'mentions' } : {},
+            silentMentionAll: [],
           }),
       },
       baseline({
         config: {
           userProfile: { name: 'Alice', prompted: true },
-          mutedChannels: ['a::room:lobby'],
+          channelNotifications: { 'a::room:lobby': 'mentions' },
+          silentMentionAll: [],
           channelAliases: {},
         },
       }),
@@ -227,9 +230,79 @@ describe('CoworkerStore mute and mention badges', () => {
     expect(harness.store.getSnapshot().mentionedChannels['a::room:lobby']).toBeUndefined()
     expect(harness.store.getSnapshot().totalUnread).toBe(2)
 
-    await harness.store.setChannelMute('a', 'main', true)
-    expect(harness.store.getSnapshot().mutedChannels['a::main']).toBe(true)
+    await harness.store.setChannelNotify('a', 'main', { level: 'mentions' })
+    expect(harness.store.getSnapshot().notificationLevels['a::main']).toBe('mentions')
     expect(harness.store.getSnapshot().totalUnread).toBe(0)
+  })
+
+  it('drops @all from the badge and the total when a room ignores it', async () => {
+    const harness = fakeStore(
+      { 'messages.markRead': () => ok({}) },
+      baseline({
+        config: {
+          userProfile: { name: 'Alice', prompted: true },
+          channelNotifications: { 'a::room:lobby': 'mentions' },
+          silentMentionAll: ['a::room:lobby'],
+          channelAliases: {},
+        },
+      }),
+    )
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id: 'incoming-all',
+        coworkerId: 'a',
+        channelId: 'room:lobby',
+        actor: 'main',
+        actorName: 'Main',
+        text: '@所有人 please read',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        mentions: ['user'],
+        extra: { mention_all: true },
+      },
+      mentions: ['user'],
+    })
+    expect(harness.store.getSnapshot().mentionedChannels['a::room:lobby']).toBeUndefined()
+    expect(harness.store.getSnapshot().totalUnread).toBe(2)
+
+    // A direct mention still pierces the quiet room.
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id: 'incoming-direct',
+        coworkerId: 'a',
+        channelId: 'room:lobby',
+        actor: 'main',
+        actorName: 'Main',
+        text: '@Alice look',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        mentions: ['user'],
+      },
+      mentions: ['user'],
+    })
+    expect(harness.store.getSnapshot().mentionedChannels['a::room:lobby']).toBe(true)
+  })
+
+  it('keeps an off channel out of the badge total entirely', async () => {
+    const harness = fakeStore(
+      { 'messages.markRead': () => ok({}) },
+      baseline({
+        config: {
+          userProfile: { name: 'Alice', prompted: true },
+          channelNotifications: { 'a::main': 'off' },
+          silentMentionAll: [],
+          channelAliases: {},
+        },
+      }),
+    )
+    await harness.store.loadBaseline()
+    // main (2 unread, off) is excluded; the lobby still counts.
+    expect(harness.store.getSnapshot().totalUnread).toBe(3)
   })
 })
 
@@ -313,7 +386,7 @@ describe('CoworkerStore room attachments and quiet channels', () => {
 })
 
 describe('CoworkerStore profile and remark actions', () => {
-  it('updates profile, alias, mute, and failed-message error state', async () => {
+  it('updates profile, alias, notifications, and failed-message error state', async () => {
     const harness = fakeStore({
       'channels.setAlias': (payload) =>
         ok({
@@ -323,7 +396,8 @@ describe('CoworkerStore profile and remark actions', () => {
               : {},
         }),
       'profile.setUserName': () => ok({ userProfile: { name: 'Bob', prompted: true } }),
-      'channels.setMute': () => ok({ mutedChannels: ['a::main'] }),
+      'channels.setNotify': () =>
+        ok({ channelNotifications: { 'a::main': 'off' }, silentMentionAll: ['a::main'] }),
       'messages.send': () => fail('boom'),
     })
     await harness.store.loadBaseline()
@@ -346,8 +420,9 @@ describe('CoworkerStore profile and remark actions', () => {
     await harness.store.setUserProfileName('Bob')
     expect(harness.store.getSnapshot().userProfile).toEqual({ name: 'Bob', prompted: true })
 
-    await harness.store.setChannelMute('a', 'main', true)
-    expect(harness.store.getSnapshot().mutedChannels['a::main']).toBe(true)
+    await harness.store.setChannelNotify('a', 'main', { level: 'off', silentMentionAll: true })
+    expect(harness.store.getSnapshot().notificationLevels['a::main']).toBe('off')
+    expect(harness.store.getSnapshot().silentMentionAll['a::main']).toBe(true)
 
     harness.store.selectConversation('a', 'main')
     await harness.store.sendMessage({ text: 'fails' })

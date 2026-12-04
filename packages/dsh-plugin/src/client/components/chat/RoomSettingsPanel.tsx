@@ -2,20 +2,22 @@ import * as React from 'react'
 import { IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
 import type {
+  ChannelNotificationLevel,
   ChannelView,
   CoworkerUiState,
   CoworkerView,
   RoomMemberInput,
   RoomView,
 } from '../../types.js'
-import { Button, CheckboxControl, Field, SwitchControl, TextInput, colors } from '../ui.js'
+import { Button, CheckboxControl, Field, Select, SwitchControl, TextInput, colors } from '../ui.js'
 import {
   availableAiMembers,
-  isMuted,
+  notificationLevelOf,
   memberId,
   memberRole,
   roleTag,
   roomMemberMatches,
+  silencesMentionAll,
   type AvailableRoomMember,
   type RoomMemberRole,
   type Translate,
@@ -55,7 +57,10 @@ export function RoomSettingsPanel(props: {
   const existingUser = room.members.find((member) => member['kind'] === 'user')
   const userRole: RoomMemberRole = existingUser ? memberRole(existingUser) : 'owner'
   const profileName = state.userProfile.name.trim()
-  const muted = coworker ? isMuted(state, coworker.id, channel.id) : false
+  const level: ChannelNotificationLevel = coworker
+    ? notificationLevelOf(state, coworker.id, channel.id)
+    : 'all'
+  const silentAll = coworker ? silencesMentionAll(state, coworker.id, channel.id) : false
 
   React.useEffect(() => {
     setName(room.name)
@@ -88,11 +93,24 @@ export function RoomSettingsPanel(props: {
     }))
   }
 
-  const toggleMute = (next: boolean): void => {
+  const reportFailure = (failure: unknown): void => {
+    setError(failure instanceof Error ? failure.message : String(failure))
+  }
+
+  const setLevel = (next: string): void => {
     if (!coworker) return
-    void actions.setChannelMute(coworker.id, channel.id, next).catch((failure: unknown) => {
-      setError(failure instanceof Error ? failure.message : String(failure))
-    })
+    void actions
+      .setChannelNotify(coworker.id, channel.id, {
+        level: next as ChannelNotificationLevel,
+      })
+      .catch(reportFailure)
+  }
+
+  const toggleSilentMentionAll = (next: boolean): void => {
+    if (!coworker) return
+    void actions
+      .setChannelNotify(coworker.id, channel.id, { silentMentionAll: next })
+      .catch(reportFailure)
   }
 
   const save = async (): Promise<void> => {
@@ -232,12 +250,27 @@ export function RoomSettingsPanel(props: {
             ),
       ),
     ),
+    React.createElement(
+      Field,
+      { label: t('chat.notifications'), hint: t('chat.notificationsHint') },
+      React.createElement(Select, {
+        value: level,
+        ariaLabel: t('chat.notifications'),
+        disabled: !coworker,
+        options: [
+          { value: 'all', label: t('chat.notificationLevel.all') },
+          { value: 'mentions', label: t('chat.notificationLevel.mentions') },
+          { value: 'off', label: t('chat.notificationLevel.off') },
+        ],
+        onChange: setLevel,
+      }),
+    ),
     React.createElement(SwitchControl, {
-      label: t('chat.mute'),
-      description: t('chat.muteHint'),
-      checked: muted,
+      label: t('chat.silenceMentionAll'),
+      description: t('chat.silenceMentionAllHint'),
+      checked: silentAll,
       disabled: !coworker,
-      onChange: toggleMute,
+      onChange: toggleSilentMentionAll,
     }),
     error
       ? React.createElement(

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { ChannelNotificationLevel } from '../config.js'
 
 export type HubStatus = 'online' | 'offline' | 'connecting' | 'error'
 
@@ -98,8 +99,10 @@ export interface ProactiveHubOptions {
   readonly displayName?: (coworkerId: string) => string
   readonly toast?: boolean
   readonly now?: () => Date
-  /** `${coworkerId}::${channelId}` keys whose proactive notifications are muted. */
-  readonly mutedChannels?: readonly string[]
+  /** `${coworkerId}::${channelId}` -> how much that channel may interrupt. */
+  readonly channelNotifications?: Readonly<Record<string, ChannelNotificationLevel>>
+  /** `${coworkerId}::${channelId}` keys where `@所有人` does not count as a mention. */
+  readonly silentMentionAll?: readonly string[]
   /** Human display name used to recognize `@Name` room mentions. */
   readonly userName?: string
 }
@@ -160,15 +163,14 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
  * Shared mention predicate: explicit metadata, the room's human seats, and a
  * textual fallback for older servers that never populated `mention_all`.
  */
-export function isMentioningUser(
+export function mentionKindOf(
   room: ProactiveRoom | null,
   mentions: readonly string[],
   textValue: string,
   participantId?: string,
   extra: Record<string, unknown> = {},
   userName = '',
-): boolean {
-  if (extra['mention_all'] === true) return true
+): { direct: boolean; all: boolean } {
   const normalized = new Set<string>()
   for (const raw of mentions) {
     const token = String(raw).trim().toLowerCase().replace(/^@/, '')
@@ -186,16 +188,45 @@ export function isMentioningUser(
     addToken(member['participant_id'])
   }
   addToken(userName)
-  const aliases = new Set(['all', 'everyone', '所有人', 'user'])
+
+  const allAliases = new Set(['all', 'everyone', '所有人'])
+  let all = extra['mention_all'] === true
   for (const token of normalized) {
-    if (aliases.has(token) || humanTokens.has(token)) return true
+    if (allAliases.has(token)) all = true
   }
-  const text = textValue.toLowerCase()
-  if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) return true
-  for (const token of humanTokens) {
-    if (token && text.includes(`@${token}`)) return true
+  if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) all = true
+
+  // A `@all` broadcast mentions every member, so the human seat in `mentions`
+  // says nothing about a direct call; only an `@Name` in the text still does.
+  let direct = false
+  if (!all) {
+    for (const token of normalized) {
+      if (allAliases.has(token)) continue
+      // `user` is the generic human seat older servers wrote; it is always direct.
+      if (token === 'user' || humanTokens.has(token)) {
+        direct = true
+        break
+      }
+    }
   }
-  return false
+  if (!direct && userName && textValue.toLowerCase().includes(`@${userName.toLowerCase()}`)) {
+    direct = true
+  }
+  // Old servers only wrote the generic human seat, never the display name.
+  if (!direct && !all && /@user(?![A-Za-z0-9_:-])/iu.test(textValue)) direct = true
+  return { direct, all }
+}
+
+export function isMentioningUser(
+  room: ProactiveRoom | null,
+  mentions: readonly string[],
+  textValue: string,
+  participantId?: string,
+  extra: Record<string, unknown> = {},
+  userName = '',
+): boolean {
+  const kind = mentionKindOf(room, mentions, textValue, participantId, extra, userName)
+  return kind.direct || kind.all
 }
 
 function actorLabel(actor: string): string {
@@ -221,7 +252,8 @@ export class ProactiveHub {
   private readonly listeners = new Set<(event: HubEvent) => void>()
   private displayNameOf: ((coworkerId: string) => string) | undefined
   private toastsEnabled: boolean
-  private mutedChannels: Set<string>
+  private channelNotifications: Map<string, ChannelNotificationLevel>
+  private silentMentionAll: Set<string>
   private userName: string
 
   constructor(options: ProactiveHubOptions = {}) {
@@ -229,8 +261,11 @@ export class ProactiveHub {
     this.now = options.now ?? (() => new Date())
     this.displayNameOf = options.displayName
     this.toastsEnabled = options.toast !== false
-    this.mutedChannels = new Set(
-      (options.mutedChannels ?? []).map((key) => String(key).trim()).filter(Boolean),
+    this.channelNotifications = new Map(
+      Object.entries(options.channelNotifications ?? {}).map(([key, level]) => [key, level]),
+    )
+    this.silentMentionAll = new Set(
+      (options.silentMentionAll ?? []).map((key) => String(key).trim()).filter(Boolean),
     )
     this.userName = (options.userName ?? '').trim()
   }
@@ -239,21 +274,31 @@ export class ProactiveHub {
   applyConfig(options: {
     displayName?: (coworkerId: string) => string
     toast?: boolean
-    mutedChannels?: readonly string[]
+    channelNotifications?: Readonly<Record<string, ChannelNotificationLevel>>
+    silentMentionAll?: readonly string[]
     userName?: string
   }): void {
     if (options.displayName) this.displayNameOf = options.displayName
     if (options.toast !== undefined) this.toastsEnabled = options.toast
-    if (options.mutedChannels !== undefined) {
-      this.mutedChannels = new Set(
-        options.mutedChannels.map((key) => String(key).trim()).filter(Boolean),
+    if (options.channelNotifications !== undefined) {
+      this.channelNotifications = new Map(Object.entries(options.channelNotifications))
+    }
+    if (options.silentMentionAll !== undefined) {
+      this.silentMentionAll = new Set(
+        options.silentMentionAll.map((key) => String(key).trim()).filter(Boolean),
       )
     }
     if (options.userName !== undefined) this.userName = String(options.userName).trim()
   }
 
-  private isMuted(coworkerId: string, channelId: string): boolean {
-    return this.mutedChannels.has(`${coworkerId}::${channelId}`)
+  /** Notification level of one channel; everything notifies until configured otherwise. */
+  notificationLevelOf(coworkerId: string, channelId: string): ChannelNotificationLevel {
+    return this.channelNotifications.get(`${coworkerId}::${channelId}`) ?? 'all'
+  }
+
+  /** Whether `@所有人` is downgraded to an ordinary message on this channel. */
+  private silencesMentionAll(coworkerId: string, channelId: string): boolean {
+    return this.silentMentionAll.has(`${coworkerId}::${channelId}`)
   }
 
   /**
@@ -580,7 +625,11 @@ export class ProactiveHub {
     this.appendChannel(state, channelId, message)
     this.addUnread(state, channelId)
     this.emit({ type: 'coworker.message', data: message })
-    if (this.toastsEnabled && textValue && !this.isMuted(state.coworkerId, channelId)) {
+    if (
+      this.toastsEnabled &&
+      textValue &&
+      this.notificationLevelOf(state.coworkerId, channelId) === 'all'
+    ) {
       this.emit({
         type: 'coworker.notify',
         data: {
@@ -629,13 +678,22 @@ export class ProactiveHub {
       type: 'coworker.room.message',
       data: { coworkerId: state.coworkerId, room, message, mentions },
     })
-    const muted = this.isMuted(state.coworkerId, `room:${room.id}`)
-    const mentioned =
+    const level = this.notificationLevelOf(state.coworkerId, `room:${room.id}`)
+    const kind = mentionKindOf(
+      room,
+      mentions,
+      message.text,
+      state.participantId,
+      message.extra,
+      this.userName,
+    )
+    // `@所有人` can be downgraded to an ordinary message per room; a direct
+    // mention always addresses the human.
+    const announced =
       !message.fromUser &&
-      this.isMentioningUser(room, mentions, message.text, state.participantId, message.extra)
-    // Muting silences the popup, not the room itself. A direct mention always
-    // pierces the mute so the user cannot miss `@me` / `@所有人`.
-    if (!message.fromUser && this.toastsEnabled && message.text && (!muted || mentioned)) {
+      (kind.direct || (kind.all && !this.silencesMentionAll(state.coworkerId, `room:${room.id}`)))
+    const shouldNotify = level === 'all' ? true : level === 'mentions' ? announced : false
+    if (!message.fromUser && this.toastsEnabled && message.text && shouldNotify) {
       this.emit({
         type: 'coworker.notify',
         data: {
@@ -647,7 +705,7 @@ export class ProactiveHub {
           actorName: message.actorName,
           text: `${room.name}: ${message.text}`.slice(0, 280),
           timestamp: message.timestamp,
-          ...(mentioned ? { mentioned: true } : {}),
+          ...(announced ? { mentioned: true } : {}),
         },
       })
     }

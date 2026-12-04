@@ -1,5 +1,6 @@
 import type {
   ActiveView,
+  ChannelNotificationLevel,
   ChannelView,
   ClientContext,
   CoworkerCredentials,
@@ -39,7 +40,8 @@ const EMPTY_STATE: CoworkerUiState = {
   settingsSaved: false,
   pendingSends: 0,
   userProfile: { name: '', prompted: false },
-  mutedChannels: {},
+  notificationLevels: {},
+  silentMentionAll: {},
   channelAliases: {},
   mentionedChannels: {},
 }
@@ -89,7 +91,17 @@ function asUserProfile(raw: unknown): { name: string; prompted: boolean } {
   }
 }
 
-function mutedChannelsOf(raw: unknown): Record<string, boolean> {
+function notificationLevelsOf(raw: unknown): Record<string, ChannelNotificationLevel> {
+  const out: Record<string, ChannelNotificationLevel> = {}
+  for (const [key, value] of Object.entries(record(raw))) {
+    const normalizedKey = key.trim()
+    if (!normalizedKey) continue
+    if (value === 'all' || value === 'mentions' || value === 'off') out[normalizedKey] = value
+  }
+  return out
+}
+
+function silentMentionAllOf(raw: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {}
   for (const key of array(raw)) {
     const value = String(key).trim()
@@ -301,12 +313,12 @@ export class CoworkerStore {
   /**
    * Global sidebar badge total.
    *
-   * A muted channel stays quiet unless it explicitly mentions the user, in
-   * which case its unread count is allowed through again.
+   * `off` channels stay out of the total entirely; `mentions` channels only
+   * count once they explicitly mention the user.
    */
   private totalUnreadOf(
     unread: Record<string, Record<string, number>>,
-    muted: Record<string, boolean> = this.state.mutedChannels,
+    levels: Record<string, ChannelNotificationLevel> = this.state.notificationLevels,
     mentioned: Record<string, boolean> = this.state.mentionedChannels,
   ): number {
     let total = 0
@@ -315,7 +327,9 @@ export class CoworkerStore {
         const value = Number(count)
         if (!Number.isFinite(value) || value <= 0) continue
         const key = messageKey(coworkerId, channelId)
-        if (muted[key] === true && mentioned[key] !== true) continue
+        const level = levels[key] ?? 'all'
+        if (level === 'off') continue
+        if (level === 'mentions' && mentioned[key] !== true) continue
         total += value
       }
     }
@@ -338,7 +352,8 @@ export class CoworkerStore {
       const value = record(await this.call<Record<string, unknown>>('baseline'))
       const configValue = record(value['config'])
       const userProfile = asUserProfile(configValue['userProfile'])
-      const mutedChannels = mutedChannelsOf(configValue['mutedChannels'])
+      const notificationLevels = notificationLevelsOf(configValue['channelNotifications'])
+      const silentMentionAll = silentMentionAllOf(configValue['silentMentionAll'])
       const channelAliases = channelAliasesOf(configValue['channelAliases'])
       const coworkers = array(value['coworkers'])
         .map(asCoworker)
@@ -405,7 +420,8 @@ export class CoworkerStore {
         error: null,
         config: configValue,
         userProfile,
-        mutedChannels,
+        notificationLevels,
+        silentMentionAll,
         channelAliases,
         coworkers,
         details,
@@ -421,7 +437,7 @@ export class CoworkerStore {
         activeChannelId,
         messages,
         unread,
-        totalUnread: this.totalUnreadOf(unread, mutedChannels, this.state.mentionedChannels),
+        totalUnread: this.totalUnreadOf(unread, notificationLevels, this.state.mentionedChannels),
         onlineCount: this.onlineCountOf(coworkers),
       })
       this.hostRouteGone = false
@@ -572,7 +588,7 @@ export class CoworkerStore {
     this.set({
       unread,
       mentionedChannels,
-      totalUnread: this.totalUnreadOf(unread, this.state.mutedChannels, mentionedChannels),
+      totalUnread: this.totalUnreadOf(unread, this.state.notificationLevels, mentionedChannels),
     })
     void this.call('messages.markRead', { coworkerId, channelId, all }).catch(() => undefined)
   }
@@ -818,44 +834,63 @@ export class CoworkerStore {
     }
   }
 
-  private withMutedChannels(mutedChannels: Record<string, boolean>): void {
+  private withChannelNotifications(
+    levels: Record<string, ChannelNotificationLevel>,
+    silentMentionAll: Record<string, boolean>,
+  ): void {
     this.set({
-      mutedChannels,
+      notificationLevels: levels,
+      silentMentionAll,
       config: {
         ...record(this.state.config),
-        mutedChannels: Object.keys(mutedChannels).filter((key) => mutedChannels[key] === true),
+        channelNotifications: levels,
+        silentMentionAll: Object.keys(silentMentionAll).filter((key) => silentMentionAll[key]),
       },
-      totalUnread: this.totalUnreadOf(
-        this.state.unread,
-        mutedChannels,
-        this.state.mentionedChannels,
-      ),
+      totalUnread: this.totalUnreadOf(this.state.unread, levels, this.state.mentionedChannels),
     })
   }
 
-  private mutedChannelsFrom(raw: unknown): Record<string, boolean> {
-    return mutedChannelsOf(raw)
-  }
-
-  /** Toggle one channel mute with an optimistic update. */
-  async setChannelMute(coworkerId: string, channelId: string, muted: boolean): Promise<void> {
+  /**
+   * Update one channel's notification level and/or `@所有人` handling with an
+   * optimistic state change; the Host echoes the saved maps back.
+   */
+  async setChannelNotify(
+    coworkerId: string,
+    channelId: string,
+    change: {
+      level?: ChannelNotificationLevel
+      silentMentionAll?: boolean
+    },
+  ): Promise<void> {
     const key = messageKey(coworkerId, channelId)
-    const previous = this.state.mutedChannels
-    const next = { ...previous }
-    if (muted) next[key] = true
-    else delete next[key]
-    this.withMutedChannels(next)
+    const previousLevels = this.state.notificationLevels
+    const previousSilent = this.state.silentMentionAll
+    const levels = { ...previousLevels }
+    if (change.level !== undefined) {
+      if (change.level === 'all') delete levels[key]
+      else levels[key] = change.level
+    }
+    const silent = { ...previousSilent }
+    if (change.silentMentionAll !== undefined) {
+      if (change.silentMentionAll) silent[key] = true
+      else delete silent[key]
+    }
+    this.withChannelNotifications(levels, silent)
     try {
-      const result = await this.call<Record<string, unknown>>('channels.setMute', {
+      const result = await this.call<Record<string, unknown>>('channels.setNotify', {
         coworkerId,
         channelId,
-        muted,
+        ...(change.level !== undefined ? { level: change.level } : {}),
+        ...(change.silentMentionAll !== undefined
+          ? { silentMentionAll: change.silentMentionAll }
+          : {}),
       })
-      if (Array.isArray(result['mutedChannels'])) {
-        this.withMutedChannels(this.mutedChannelsFrom(result['mutedChannels']))
-      }
+      this.withChannelNotifications(
+        notificationLevelsOf(result['channelNotifications']),
+        silentMentionAllOf(result['silentMentionAll']),
+      )
     } catch (error) {
-      this.withMutedChannels(previous)
+      this.withChannelNotifications(previousLevels, previousSilent)
       throw this.failure(error)
     }
   }
@@ -992,7 +1027,7 @@ export class CoworkerStore {
       messages,
       unread,
       mentionedChannels,
-      totalUnread: this.totalUnreadOf(unread, this.state.mutedChannels, mentionedChannels),
+      totalUnread: this.totalUnreadOf(unread, this.state.notificationLevels, mentionedChannels),
       roomCursors,
       ...(activeCoworkerId === coworkerId && activeChannelId === channelId
         ? { activeChannelId: 'main' }
@@ -1222,21 +1257,25 @@ export class CoworkerStore {
     this.dismissToast(toast.id)
   }
 
-  /** Whether one incoming room message addresses the human or everyone. */
-  private messageMentionsUser(
+  /**
+   * Whether one incoming room message addresses the human directly, the whole
+   * room, or neither. The two are separate so a room can silence `@所有人`
+   * while still surfacing direct mentions.
+   */
+  private mentionKindOf(
     coworkerId: string,
     room: RoomView | null,
     mentions: readonly string[],
     textValue: string,
     extra: Record<string, unknown>,
-  ): boolean {
-    if (extra['mention_all'] === true) return true
+  ): { direct: boolean; all: boolean } {
     const tokens = new Set<string>()
     for (const raw of mentions) {
       const token = String(raw).trim().toLowerCase().replace(/^@/, '')
       if (token) tokens.add(token)
     }
-    const humanTokens = new Set<string>(['all', 'everyone', '所有人', 'user'])
+    const allAliases = new Set(['all', 'everyone', '所有人'])
+    const humanTokens = new Set<string>(['user'])
     const userName = this.state.userProfile.name.trim().toLowerCase()
     if (userName) humanTokens.add(userName)
     const coworker = this.state.coworkers.find((item) => item.id === coworkerId)
@@ -1249,13 +1288,26 @@ export class CoworkerStore {
         }
       }
     }
+    let all = extra['mention_all'] === true
     for (const token of tokens) {
-      if (humanTokens.has(token)) return true
+      if (allAliases.has(token)) all = true
     }
     const lower = textValue.toLowerCase()
-    if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) return true
-    if (userName && lower.includes(`@${userName}`)) return true
-    return false
+    if (/@(?:all|everyone|所有人)(?![a-z0-9_:-])/iu.test(textValue)) all = true
+    // A `@all` broadcast mentions every member, so the human seat in `mentions`
+    // says nothing about a direct call; only an `@Name` in the text still does.
+    let direct = false
+    if (!all) {
+      for (const token of tokens) {
+        if (allAliases.has(token)) continue
+        if (humanTokens.has(token)) {
+          direct = true
+          break
+        }
+      }
+    }
+    if (!direct && userName && lower.includes(`@${userName}`)) direct = true
+    return { direct, all }
   }
 
   applyEvent(type: string, rawData: unknown): void {
@@ -1295,23 +1347,22 @@ export class CoworkerStore {
       const channelId = `room:${room.id}`
       const inactive =
         this.state.activeCoworkerId !== coworkerId || this.state.activeChannelId !== channelId
-      if (
-        inactive &&
-        !message.fromUser &&
-        this.messageMentionsUser(coworkerId, room, mentions, message.text, extra)
-      ) {
-        const mentionedChannels = {
-          ...this.state.mentionedChannels,
-          [messageKey(coworkerId, channelId)]: true,
-        }
-        this.set({
-          mentionedChannels,
-          totalUnread: this.totalUnreadOf(
-            this.state.unread,
-            this.state.mutedChannels,
+      const key = messageKey(coworkerId, channelId)
+      const level = this.state.notificationLevels[key] ?? 'all'
+      if (inactive && !message.fromUser && level === 'mentions') {
+        const kind = this.mentionKindOf(coworkerId, room, mentions, message.text, extra)
+        const announced = kind.direct || (kind.all && this.state.silentMentionAll[key] !== true)
+        if (announced) {
+          const mentionedChannels = { ...this.state.mentionedChannels, [key]: true }
+          this.set({
             mentionedChannels,
-          ),
-        })
+            totalUnread: this.totalUnreadOf(
+              this.state.unread,
+              this.state.notificationLevels,
+              mentionedChannels,
+            ),
+          })
+        }
       }
       return
     }
@@ -1384,7 +1435,7 @@ export class CoworkerStore {
           ? {
               totalUnread: this.totalUnreadOf(
                 this.state.unread,
-                this.state.mutedChannels,
+                this.state.notificationLevels,
                 mentionedChannels,
               ),
             }

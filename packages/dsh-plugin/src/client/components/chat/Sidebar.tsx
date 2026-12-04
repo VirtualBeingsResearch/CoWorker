@@ -24,7 +24,7 @@ import {
   availableAiMembers,
   channelKey,
   isMentioned,
-  isMuted,
+  notificationLevelOf,
   unreadOf,
   type AvailableRoomMember,
   type Translate,
@@ -210,7 +210,8 @@ export function Sidebar(props: {
     status?: string,
   ): React.ReactElement => {
     const key = channelKey(coworkerId, channel.id)
-    const muted = isMuted(state, coworkerId, channel.id)
+    const level = notificationLevelOf(state, coworkerId, channel.id)
+    const quiet = level !== 'all'
     const unread = unreadOf(state, coworkerId, channel.id)
     const mentioned = isMentioned(state, coworkerId, channel.id)
     const active = state.activeCoworkerId === coworkerId && state.activeChannelId === channel.id
@@ -256,14 +257,18 @@ export function Sidebar(props: {
             sourceTag,
           )
         : null,
-      muted ? React.createElement(MutedIndicator, null) : null,
-      muted && unread > 0
-        ? mentioned
-          ? mentionPill()
-          : quietDot()
-        : !muted && unread > 0
-          ? unreadPill(unread)
-          : null,
+      quiet ? React.createElement(MutedIndicator, null) : null,
+      level === 'off'
+        ? null
+        : level === 'mentions'
+          ? unread > 0
+            ? mentioned
+              ? mentionPill()
+              : quietDot()
+            : null
+          : unread > 0
+            ? unreadPill(unread)
+            : null,
     )
   }
 

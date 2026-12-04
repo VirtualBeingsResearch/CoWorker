@@ -1,4 +1,4 @@
-import type { CoworkerPluginConfig } from '../config.js'
+import type { ChannelNotificationLevel, CoworkerPluginConfig } from '../config.js'
 import { configForRpc, normalizeConfig, validateCoworkerEntry } from '../config.js'
 import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
 import type { ConnectionPool, CoworkerAttachment } from '../bridge/connectionPool.js'
@@ -654,7 +654,7 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           await deps.saveConfig({ ...current, userProfile })
           return ok({ userProfile })
         }
-        case 'channels.setMute': {
+        case 'channels.setNotify': {
           const coworkerId = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
           const channelId = str(payload['channelId'] ?? payload['channel_id']).trim()
           if (!coworkerId || !channelId) {
@@ -662,19 +662,39 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           }
           const key = `${coworkerId}::${channelId}`
           const current = configForRpc(deps.getConfig())
-          const mutedChannels = new Set(
-            arrayOfText(current['mutedChannels'])
-              .map((item) => item.trim())
-              .filter(Boolean),
-          )
-          if (payload['muted'] === true) mutedChannels.add(key)
-          else mutedChannels.delete(key)
-          const nextChannels = [...mutedChannels]
-          await deps.saveConfig({ ...current, mutedChannels: nextChannels })
+          const levels: Record<string, ChannelNotificationLevel> = {}
+          for (const [entryKey, entryValue] of Object.entries(
+            record(current['channelNotifications']),
+          )) {
+            if (entryValue === 'all' || entryValue === 'mentions' || entryValue === 'off') {
+              levels[entryKey] = entryValue
+            }
+          }
+          const silentMentionAll = new Set(arrayOfText(current['silentMentionAll']))
+          const rawLevel = payload['level']
+          if (rawLevel !== undefined) {
+            const level = str(rawLevel)
+            if (level !== 'all' && level !== 'mentions' && level !== 'off') {
+              return fail('coworker/notification_invalid', 'level must be all, mentions, or off')
+            }
+            if (level === 'all') delete levels[key]
+            else levels[key] = level
+          }
+          const rawSilent = payload['silentMentionAll'] ?? payload['silent_mention_all']
+          if (rawSilent !== undefined) {
+            if (rawSilent === true) silentMentionAll.add(key)
+            else silentMentionAll.delete(key)
+          }
+          const silent = [...silentMentionAll]
+          await deps.saveConfig({
+            ...current,
+            channelNotifications: levels,
+            silentMentionAll: silent,
+          })
           // Update the fan-in immediately so the current Host process applies the
-          // mute without waiting for another save or a reconnect.
-          deps.hub.applyConfig({ mutedChannels: nextChannels })
-          return ok({ mutedChannels: nextChannels })
+          // change without waiting for another save or a reconnect.
+          deps.hub.applyConfig({ channelNotifications: levels, silentMentionAll: silent })
+          return ok({ channelNotifications: levels, silentMentionAll: silent })
         }
         case 'channels.setAlias': {
           const coworkerId = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
