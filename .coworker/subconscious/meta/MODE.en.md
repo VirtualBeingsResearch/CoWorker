@@ -9,7 +9,7 @@ Goal: {goal}
 Maximum: {max_cycles} cycles.
 
 IMPORTANT MODEL
-- The main thread cannot see this bubble's reasoning, tool calls, or interim conclusions. The bubble_done result is never delivered; it is archival only.
+- The main thread cannot see this bubble's reasoning, tool calls, interim conclusions, or bubble_done result.
 - Persist recommendations through task_create with the `[subconscious]` prefix. The main thread applies changes to MODE.md with write_file.
 - Telemetry above includes current configuration, recent runs, purpose, retire_after, and a change summary.
 - Earlier messages are copies of main-thread history; their tools and outputs are read-only reference.

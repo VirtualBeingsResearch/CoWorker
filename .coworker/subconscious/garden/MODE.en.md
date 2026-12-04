@@ -31,5 +31,5 @@ READ-ONLY CARD AND STRUCTURAL ADVICE
 - If many clear domain memories cannot be found because memory_tags are too narrow, advise the main thread through communicate(participant_id="main") to expand memory_tags or adjust when_to_attach. Handle ordinary association yourself.
 
 COMMUNICATION
-- bubble_done is archival only; the main thread never sees it. Memory work persists through manage_memory, and card/tag recommendations reach the main thread in real time through communicate(participant_id="main").
+- bubble_done is silent; memory work persists through manage_memory.
 - Finish with bubble_done(result='deleted N, consolidated M, associated K').

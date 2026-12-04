@@ -43,5 +43,5 @@ allow_communicate:
 - 若发掘时发现**大量明显属于本领域的记忆现有 memory_tags 根本拾不到**（标签太窄）、或领域范围已偏，同样用 communicate(participant_id="main") 建议主线扩充 memory_tags / 调整 when_to_attach（能靠关联解决的自己做，需要改标签集/卡片的才提建议）。
 
 【通信规则】
-- bubble_done 的结论只是留档，主线看不到；巡检与关联成果通过 manage_memory 落地即可，卡片/标签类建议通过 communicate(participant_id="main") 实时送达。
+- bubble_done 的结论不会传给主线；巡检与关联成果通过 manage_memory 落地即可。
 - 完成后调用 bubble_done(result='已剪除 N 条、整合写入 M 条、关联 K 条')。

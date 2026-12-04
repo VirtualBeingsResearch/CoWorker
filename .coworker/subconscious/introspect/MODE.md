@@ -70,6 +70,6 @@ allow_communicate:
 - 拿不准、或并无实质问题就不要为凑数而提——技能很少变，宁缺毋滥。
 
 【通信规则】
-- bubble_done 的结论只是留档，主线看不到；成长/维护目标通过 task_create 落地即可。
-- 默认静默运行，不要 communicate(participant_id="main") 打扰主线，除非有需要主线立即处理的紧急事项（本模式已开放该通道，仅供急用）。
+- 你的 bubble_done 结论不会传递给主线，成长/维护目标通过 task_create 落地即可。
+- 默认静默运行，不要 communicate(participant_id="main") 打扰主线，除非有需要主线立即处理的紧急事项。
 - 完成后调用 bubble_done(result='已生成 N 个成长目标、M 个维护目标') 结束。

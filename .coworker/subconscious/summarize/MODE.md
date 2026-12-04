@@ -65,6 +65,6 @@ purpose: "将短期对话中有价值的内容蒸馏为长期记忆，防止经�
 Subject / Predicate / Object 使用源消息语言原文，不要翻译；只在确有持久关系时传入，普通事实无需填写。
 
 【通信规则】
-- 你的 bubble_done 结论不会传递给主线——它只是留档，主线完全不可见；写入长期记忆就是你唯一的输出。
-- 本模式未开放与主线的实时通道（无 allow_communicate），communicate 不可用；静默运行，不打扰主线。
+- 你的 bubble_done 结论不会传递给主线。
+- 本模式未开放与主线的实时通道，communicate 不可用；静默运行，不打扰主线。
 - 完成后调用 bubble_done(result='已存储 N 条记忆（经验X条 / 事实Y条 / 用户偏好Z条）') 结束。
