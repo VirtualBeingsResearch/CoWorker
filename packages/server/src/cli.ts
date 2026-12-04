@@ -108,6 +108,7 @@ import {
   describeMemorySetupIssue,
   MemoryIndexRepairJob,
   pinLegacyMemoryBackend,
+  reportChromaWarning,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
@@ -647,19 +648,7 @@ export async function createRuntimeFromConfig(
   }
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
-    onWarning: (warning) =>
-      log
-        .child('memory')
-        .warn(
-          tr(
-            warning.code === 'embedding_dimension_mismatch'
-              ? 'system.chroma_dimension_mismatch'
-              : warning.code === 'vector_index_incomplete'
-                ? 'system.chroma_vector_index_incomplete'
-                : 'system.memory_backend_warning',
-            { detail: warning.detail },
-          ),
-        ),
+    onWarning: (warning) => reportChromaWarning(log.child('memory'), warning),
     onIndexRepair: (report) => reportMemoryIndexRepair(log.child('memory'), report),
   })
   const embedder = createEmbedder(config, effMemory, {

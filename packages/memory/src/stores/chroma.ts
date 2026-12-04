@@ -49,6 +49,12 @@ export type ChromaStoreWarning =
   | { code: 'embedding_request_failed'; detail: string }
   /** A search selected records the vector index lost; the next start writes them again. */
   | { code: 'vector_index_incomplete'; detail: string }
+  /**
+   * The server reports a version older than `MIN_CHROMA_VERSION`; `detail` is
+   * the version it reports. Older servers do not describe what a collection
+   * holds, so the index repair and migration checks cannot inspect them.
+   */
+  | { code: 'unsupported_server_version'; detail: string }
 
 /** A non-2xx answer from Chroma. `status` and `body` tell failures apart. */
 export class ChromaHttpError extends Error {
@@ -138,6 +144,29 @@ const LEXICAL_SCAN_LIMIT = 2000
 const MAX_VECTOR_CANDIDATES = 100
 /** Oldest Chroma server the store supports; `pyproject.toml` asks for the same version. */
 export const MIN_CHROMA_VERSION = '1.5'
+
+/**
+ * Orders two dotted versions by their numeric components. Only a version that
+ * parses can be older: an unrecognised string is reported as-is rather than
+ * making the store refuse a server it may well support.
+ */
+export function isVersionOlder(version: string, minimum: string): boolean {
+  const left = parseVersion(version)
+  const right = parseVersion(minimum)
+  if (!left || !right) return false
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const mine = left[index] ?? 0
+    const theirs = right[index] ?? 0
+    if (mine !== theirs) return mine < theirs
+  }
+  return false
+}
+
+function parseVersion(value: string): number[] | null {
+  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(value.trim())
+  if (!match) return null
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)]
+}
 /**
  * Ids listed in one request while checking for lost records. Listing skips
  * the rows before its offset, so few large pages cost less than many small
@@ -435,6 +464,8 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private primaryId: string | null = null
   private fallbackId: string | null = null
   private graphId: string | null = null
+  /** The version the server reported at start-up, when it answered one. */
+  private _serverVersion: string | null = null
   private readonly warned = new Set<string>()
   /** Lowercased entity name -> id/name per owner; never edge documents or vectors. */
   private readonly entityAliases = new Map<string, Map<string, { id: string; name: string }>>()
@@ -482,6 +513,37 @@ export class ChromaHttpMemoryStore implements MemoryStore {
 
   async probe(): Promise<void> {
     await this.requestJson(`${this.baseUrl}/api/v2/heartbeat`, { method: 'GET' })
+    await this.readServerVersion()
+  }
+
+  /**
+   * Reads the version the server itself reports. The `chroma --version` of the
+   * installed CLI is the version of its bundled Rust bindings, which lags the
+   * package, so only the server's own answer can be compared with
+   * `MIN_CHROMA_VERSION`. A server or fake that does not answer leaves the
+   * version unknown instead of failing the start.
+   */
+  private async readServerVersion(): Promise<void> {
+    for (const endpoint of ['/api/v2/version', '/api/v1/version']) {
+      let answer: unknown
+      try {
+        answer = await this.requestJson(`${this.baseUrl}${endpoint}`, { method: 'GET' })
+      } catch {
+        continue
+      }
+      if (typeof answer !== 'string' || !answer.trim()) continue
+      const version = answer.trim()
+      this._serverVersion = version
+      if (isVersionOlder(version, MIN_CHROMA_VERSION)) {
+        this.warnOnce({ code: 'unsupported_server_version', detail: version })
+      }
+      return
+    }
+  }
+
+  /** The version the server reported, or null when it never answered one. */
+  get serverVersion(): string | null {
+    return this._serverVersion
   }
 
   async init(): Promise<void> {

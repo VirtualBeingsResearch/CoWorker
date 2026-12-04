@@ -154,6 +154,37 @@ const INDEX_REPAIR_REASONS = {
   failed: 'system.chroma_index_repair_failed',
 } as const
 
+/** The catalog entry that names one Chroma store warning. */
+export function chromaWarningKey(code: ChromaStoreWarning['code']): string {
+  switch (code) {
+    case 'embedding_dimension_mismatch':
+      return 'system.chroma_dimension_mismatch'
+    case 'vector_index_incomplete':
+      return 'system.chroma_vector_index_incomplete'
+    case 'unsupported_server_version':
+      return 'system.chroma_unsupported_server_version'
+    default:
+      return 'system.memory_backend_warning'
+  }
+}
+
+/**
+ * Reports one condition the Chroma store recovered from. Every caller maps the
+ * warning through the same catalog entries, so the instance start and the
+ * migration command never describe the same condition differently.
+ */
+export function reportChromaWarning(
+  log: Pick<ScopedLogger, 'warn'>,
+  warning: ChromaStoreWarning,
+): void {
+  log.warn(
+    tr(chromaWarningKey(warning.code), {
+      detail: warning.detail,
+      version: MIN_CHROMA_VERSION,
+    }),
+  )
+}
+
 /**
  * One line for a collection the start-up repair looked at. A healthy
  * collection is not news; one that could not be checked, or not repaired in
