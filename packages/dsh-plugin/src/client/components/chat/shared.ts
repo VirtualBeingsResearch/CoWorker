@@ -89,7 +89,10 @@ export function roomMemberDisplayName(
   const channel = detail?.channels.find((item) => item.id === channelId)
   if (channel?.alias) return channel.alias
   if (kind === 'main') {
-    return channel?.identityName || channel?.defaultLabel || memberName(member) || t('roles.main')
+    // The stored `display_name` is only a snapshot from when the room was
+    // created — the web console writes the localized generic label there — so
+    // it must never win over the live persona name (or the localized role).
+    return channel?.identityName || channel?.defaultLabel || t('roles.main')
   }
   if (kind === 'sprite') {
     return channel?.defaultLabel || memberName(member) || t('roles.sprite')

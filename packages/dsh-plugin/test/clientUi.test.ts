@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest'
 import {
   channelDisplayName,
   messageDisplayName,
+  roomMemberDisplayName,
   secondaryRoleLabel,
 } from '../src/client/components/chat/shared.js'
 import { translate } from '../src/client/i18n.js'
-import type { ChannelView, UiMessage } from '../src/client/types.js'
+import type { ChannelView, CoworkerDetail, UiMessage } from '../src/client/types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..')
@@ -77,6 +78,41 @@ describe('localized channel labels', () => {
   })
 })
 
+describe('room member author labels', () => {
+  const t = (key: string, vars?: Record<string, string | number>): string =>
+    translate('zh', key, vars)
+  const detailWith = (identityName?: string): CoworkerDetail => ({
+    coworkerId: 'c1',
+    channels: [
+      {
+        id: 'main',
+        kind: 'main',
+        label: identityName ?? '',
+        defaultLabel: identityName ?? '',
+        ...(identityName ? { identityName } : {}),
+      },
+    ],
+    rooms: [],
+    attention: null,
+  })
+
+  it('names the main member from the live persona, never the stored snapshot', () => {
+    // A room created from the web console stores the generic 「主线」 as the
+    // member's display_name; the row must still show the persona name.
+    const stored = { id: 'main', kind: 'main', display_name: '主线' }
+    expect(roomMemberDisplayName(t, 'c1', stored, detailWith('阿特拉斯'), 'zoupers')).toBe(
+      '阿特拉斯',
+    )
+    expect(roomMemberDisplayName(t, 'c1', stored, detailWith(), 'zoupers')).toBe('搭档')
+    expect(roomMemberDisplayName(t, 'c1', stored, null, 'zoupers')).toBe('搭档')
+  })
+
+  it('keeps a sprite member name', () => {
+    const sprite = { id: 'sprite:spr_1', kind: 'sprite', display_name: '长庚' }
+    expect(roomMemberDisplayName(t, 'c1', sprite, detailWith(), 'zoupers')).toBe('长庚')
+  })
+})
+
 describe('aggregated chat UI', () => {
   const sidebar = sourceOf('components/chat/Sidebar.tsx')
   const header = sourceOf('components/chat/ChatHeader.tsx')
@@ -110,6 +146,11 @@ describe('aggregated chat UI', () => {
     expect(onboarding).toContain('setUserProfileName')
   })
 
+  it('shows each author name once, without a repeating avatar chip', () => {
+    expect(messageRow).toContain('display')
+    expect(messageRow).not.toContain('display.slice(0, 2)')
+  })
+
   it('keeps the in-panel settings page scrollable instead of clipped', () => {
     // The settings page is always taller than the panel, so its seat has to
     // scroll; a clipping seat leaves the lower cards unreachable.
@@ -139,6 +180,10 @@ describe('aggregated chat UI', () => {
     expect(roomSettings).not.toContain('defaultUnmentionedPolicy')
     expect(roomSettings).toContain('attention_mode')
     expect(roomSettings).toContain('role:')
+  })
+
+  it('re-saves live member names instead of pinning the stored snapshot', () => {
+    expect(roomSettings).toContain('display_name: available.display_name')
   })
 })
 

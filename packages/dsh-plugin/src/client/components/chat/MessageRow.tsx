@@ -68,28 +68,6 @@ export function MessageRow(props: {
             flexWrap: 'wrap',
           },
         },
-        user
-          ? null
-          : React.createElement(
-              'span',
-              {
-                style: {
-                  width: 22,
-                  height: 22,
-                  borderRadius: 7,
-                  background: colors.bgSoft,
-                  border: `0.5px solid ${color}`,
-                  color,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  flex: '0 0 auto',
-                },
-              },
-              display.slice(0, 2).toUpperCase(),
-            ),
         React.createElement(
           'strong',
           {

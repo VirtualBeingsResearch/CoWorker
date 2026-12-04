@@ -130,10 +130,10 @@ export function RoomSettingsPanel(props: {
         members.push({
           id: available.id,
           kind: available.kind,
-          display_name:
-            existing && typeof existing['display_name'] === 'string'
-              ? existing['display_name']
-              : available.display_name,
+          // Re-save the live name rather than the stored snapshot, so a room
+          // created from the web console (which stored the generic 「主线」)
+          // heals on the next save instead of pinning the old label.
+          display_name: available.display_name,
           role: existing ? memberRole(existing) : selection.role,
           ...(existing && typeof existing['attention_mode'] === 'string'
             ? {
