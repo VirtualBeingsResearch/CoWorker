@@ -1,7 +1,7 @@
 import type { CoworkerPluginConfig } from '../config.js'
 import { configForRpc, normalizeConfig, validateCoworkerEntry } from '../config.js'
 import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
-import type { ConnectionPool } from '../bridge/connectionPool.js'
+import type { ConnectionPool, CoworkerAttachment } from '../bridge/connectionPool.js'
 import type { ProactiveHub } from '../bridge/proactiveHub.js'
 import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
 
@@ -39,6 +39,22 @@ function str(value: unknown, fallback = ''): string {
 
 function arrayOfText(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)) : []
+}
+
+/** Client attachments need a filename and base64 payload; anything else is noise. */
+function attachmentsFrom(raw: unknown): CoworkerAttachment[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+    )
+    .map((item) => ({
+      filename: str(item['filename']),
+      media_type: str(item['media_type'] ?? item['mediaType']) || 'application/octet-stream',
+      data: str(item['data']),
+    }))
+    .filter((item) => item.filename && item.data)
 }
 
 function fail(code: string, message: string, details: object = {}): RpcResult {
@@ -428,24 +444,11 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const text = str(payload['text'] ?? payload['message'])
           if (!text.trim()) return fail('coworker/message_required', 'text is required')
           const channelId = str(payload['channelId'] ?? payload['channel_id'], 'main')
-          const attachments = Array.isArray(payload['attachments'])
-            ? payload['attachments']
-                .filter(
-                  (item): item is Record<string, unknown> =>
-                    Boolean(item) && typeof item === 'object' && !Array.isArray(item),
-                )
-                .map((item) => ({
-                  filename: str(item['filename']),
-                  media_type:
-                    str(item['media_type'] ?? item['mediaType']) || 'application/octet-stream',
-                  data: str(item['data']),
-                }))
-                .filter((item) => item.filename && item.data)
-            : undefined
+          const attachments = attachmentsFrom(payload['attachments'])
           const message = await deps.pool.sendText(id, {
             text,
             channelId,
-            ...(attachments && attachments.length > 0 ? { attachments } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
             ...(str(payload['quote']) ? { quote: str(payload['quote']) } : {}),
           })
           return ok({ message })
@@ -541,12 +544,18 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const roomId = str(payload['roomId'] ?? payload['room_id'])
           const text = str(payload['text'] ?? payload['message'])
           if (!roomId) return fail('coworker/room_required', 'roomId is required')
-          if (!text.trim()) return fail('coworker/message_required', 'text is required')
+          const attachments = attachmentsFrom(payload['attachments'])
+          // A room post may carry files alone; the server accepts empty content
+          // as long as something was said or attached.
+          if (!text.trim() && attachments.length === 0) {
+            return fail('coworker/message_required', 'text or attachments are required')
+          }
           const mentions = Array.isArray(payload['mentions'])
             ? payload['mentions'].map((item) => String(item))
             : []
           const result = await deps.pool.sendRoomMessage(id, roomId, {
             text,
+            ...(attachments.length > 0 ? { attachments } : {}),
             ...(mentions.length > 0 ? { mentions } : {}),
           })
           return ok(result)

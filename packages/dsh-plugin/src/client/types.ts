@@ -212,6 +212,8 @@ export interface CoworkerUiState {
   activeCoworkerId: string | null
   activeChannelId: string
   view: ActiveView
+  /** True while the coworker panel is mounted, so on-screen channels stay quiet. */
+  panelVisible: boolean
   messages: Record<string, UiMessage[]>
   unread: Record<string, Record<string, number>>
   totalUnread: number

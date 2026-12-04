@@ -52,6 +52,13 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     setDrawerMode(null)
   }, [state.activeCoworkerId, state.activeChannelId])
 
+  // The panel is mounted only while its DSH main slot is active; the store uses
+  // this to keep toast popups quiet for the channel already on screen.
+  React.useEffect(() => {
+    actions.setPanelVisible(true)
+    return () => actions.setPanelVisible(false)
+  }, [actions])
+
   const send = (): void => {
     const text = draft.trim()
     if (!text && attachments.length === 0) return

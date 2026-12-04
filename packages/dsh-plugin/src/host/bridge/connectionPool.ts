@@ -1118,6 +1118,16 @@ export class ConnectionPool {
     },
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
+    const attachments = (input.attachments ?? []).slice(0, MAX_ATTACHMENTS)
+    for (const attachment of attachments) {
+      const bytes = Buffer.from(attachment.data, 'base64')
+      if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        throw new TransportError(
+          `attachment ${attachment.filename} is too large`,
+          'attachment_too_large',
+        )
+      }
+    }
     const participantId = this.participantOf(id)
     const snapshot = await this.roomSnapshotFor(id, roomId)
     const members = snapshot.members
@@ -1170,9 +1180,7 @@ export class ConnectionPool {
           sender_name: this.userDisplayName(),
           content: input.text,
           ...(input.mentions && input.mentions.length > 0 ? { mentions: input.mentions } : {}),
-          ...(input.attachments && input.attachments.length > 0
-            ? { attachments: input.attachments }
-            : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
         }),
       },
     )

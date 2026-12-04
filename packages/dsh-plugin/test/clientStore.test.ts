@@ -233,6 +233,85 @@ describe('CoworkerStore mute and mention badges', () => {
   })
 })
 
+describe('CoworkerStore room attachments and quiet channels', () => {
+  const attachment = { filename: 'notes.txt', media_type: 'text/plain', data: 'aGVsbG8=' }
+
+  it('sends room attachments and keeps them on the echoed message', async () => {
+    const harness = fakeStore({
+      'rooms.send': () =>
+        ok({
+          message: {
+            message_id: 'm2',
+            speaker_kind: 'user',
+            speaker_name: 'Alice',
+            content: '',
+            created_at: '2026-01-02T00:00:00.000Z',
+            attachments: [attachment],
+          },
+          room: room('lobby', 'Lobby'),
+        }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+
+    await harness.store.sendMessage({ text: '', attachments: [attachment] })
+
+    const send = harness.calls.find((call) => call.endpoint === 'rooms.send')
+    expect(send?.payload['attachments']).toEqual([attachment])
+    const echoed = harness.store.getSnapshot().messages['a::room:lobby']?.at(-1)
+    expect(echoed?.attachments).toEqual([attachment])
+  })
+
+  it('keeps attachments that arrive with a room message event', async () => {
+    const harness = fakeStore()
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id: 'incoming-file',
+        actor: 'main',
+        actorName: 'Main',
+        text: '',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        attachments: [{ filename: 'report.pdf', media_type: 'application/pdf', data: 'AA==' }],
+      },
+      mentions: [],
+    })
+    const received = harness.store.getSnapshot().messages['a::room:lobby']?.at(-1)
+    expect(received?.attachments).toHaveLength(1)
+  })
+
+  it('stays quiet for the channel already on screen and toasts elsewhere', async () => {
+    const harness = fakeStore()
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+    harness.store.setPanelVisible(true)
+
+    const notify = (id: string, channelId: string): void => {
+      harness.store.applyEvent('coworker.notify', {
+        id,
+        coworkerId: 'a',
+        channelId,
+        text: `message ${id}`,
+        timestamp: '2026-01-02T00:00:00.000Z',
+      })
+    }
+
+    notify('n1', 'room:lobby')
+    expect(harness.store.getSnapshot().toasts).toHaveLength(0)
+
+    notify('n2', 'main')
+    expect(harness.store.getSnapshot().toasts.map((toast) => toast.id)).toEqual(['n2'])
+
+    // A closed panel means nothing is on screen, so the same channel toasts.
+    harness.store.setPanelVisible(false)
+    notify('n3', 'room:lobby')
+    expect(harness.store.getSnapshot().toasts.map((toast) => toast.id)).toEqual(['n3', 'n2'])
+  })
+})
+
 describe('CoworkerStore profile and remark actions', () => {
   it('updates profile, alias, mute, and failed-message error state', async () => {
     const harness = fakeStore({

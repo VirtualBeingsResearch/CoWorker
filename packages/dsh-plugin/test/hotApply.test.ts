@@ -43,6 +43,8 @@ class FakeTransport implements CoworkerTransport {
   readonly requests: string[] = []
   readonly bodies: Array<{ pathname: string; method: string; body: string | null }> = []
   switchStatus = 200
+  /** Rooms this teammate reports through `GET /api/rooms` (default: none). */
+  rooms: Array<Record<string, unknown>> = []
 
   constructor(readonly baseUrl: string) {}
 
@@ -98,7 +100,25 @@ class FakeTransport implements CoworkerTransport {
       return jsonResponse(201, this.roomFrom(this.bodyOf(init)))
     }
     if (pathname === '/api/rooms' && method === 'GET') {
-      return jsonResponse(200, { rooms: [] })
+      return jsonResponse(200, { rooms: this.rooms })
+    }
+    if (/^\/api\/rooms\/[^/]+\/messages$/.test(pathname) && method === 'POST') {
+      const body = this.bodyOf(init)
+      const roomId = decodeURIComponent(
+        pathname.slice('/api/rooms/'.length, pathname.length - '/messages'.length),
+      )
+      return jsonResponse(201, {
+        room: this.roomFrom({}, { id: roomId, name: 'Room' }),
+        message: {
+          message_id: `m-${this.bodies.length}`,
+          speaker_kind: 'user',
+          speaker_id: String(body['sender_id'] ?? 'user'),
+          speaker_name: String(body['sender_name'] ?? 'Alice'),
+          content: String(body['content'] ?? ''),
+          attachments: Array.isArray(body['attachments']) ? body['attachments'] : [],
+          created_at: '2026-01-02T00:00:00.000Z',
+        },
+      })
     }
     if (pathname === '/api/admin/model/switch' && method === 'POST') {
       return this.switchStatus >= 200 && this.switchStatus <= 299
@@ -1185,5 +1205,69 @@ describe('hot config apply', () => {
     })
     // The teammate's display name must never become the human sender name.
     expect(JSON.stringify(legacyPost?.body)).not.toContain('LAN Teammate')
+  })
+
+  it('forwards room attachments through rooms.send and allows a file-only post', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-files-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    const transport = harness.transports[0]!
+    transport.rooms = [
+      {
+        id: 'frontend',
+        name: 'Frontend',
+        members: [{ id: 'user', kind: 'user', display_name: 'Alice', role: 'owner' }],
+      },
+    ]
+
+    const attachment = { filename: 'notes.txt', media_type: 'text/plain', data: 'aGVsbG8=' }
+    const sent = await call(handler, 'rooms.send', {
+      coworkerId: 'lan',
+      roomId: 'frontend',
+      text: '',
+      attachments: [attachment],
+    })
+    expect(sent.ok).toBe(true)
+    const post = transport.bodies.find(
+      (entry) => entry.pathname === '/api/rooms/frontend/messages' && entry.method === 'POST',
+    )
+    expect(JSON.parse(post?.body ?? '{}')).toMatchObject({
+      content: '',
+      attachments: [attachment],
+    })
+
+    // Nothing said and nothing attached is still an error.
+    const empty = await call(handler, 'rooms.send', {
+      coworkerId: 'lan',
+      roomId: 'frontend',
+      text: '   ',
+    })
+    expect(empty.ok).toBe(false)
   })
 })

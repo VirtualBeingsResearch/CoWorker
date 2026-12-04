@@ -29,6 +29,7 @@ const EMPTY_STATE: CoworkerUiState = {
   activeCoworkerId: null,
   activeChannelId: 'main',
   view: 'chat',
+  panelVisible: false,
   messages: {},
   unread: {},
   totalUnread: 0,
@@ -447,6 +448,26 @@ export class CoworkerStore {
     this.set({ activeChannelId: channelId, view: 'chat' })
   }
 
+  /** The panel mounts/unmounts with the DSH main slot; nothing else knows. */
+  setPanelVisible(visible: boolean): void {
+    if (this.state.panelVisible === visible) return
+    this.set({ panelVisible: visible })
+  }
+
+  /**
+   * Whether an incoming notification is already in front of the user: the same
+   * channel is open in the chat view of a mounted panel. Such a message needs no
+   * toast — it is already in the transcript.
+   */
+  private isChannelOnScreen(coworkerId: string, channelId: string): boolean {
+    return (
+      this.state.panelVisible &&
+      this.state.view === 'chat' &&
+      this.state.activeCoworkerId === coworkerId &&
+      this.state.activeChannelId === channelId
+    )
+  }
+
   /**
    * Atomic cross-coworker channel switch used by the aggregated sidebar.
    * It also clears a pending mention highlight and marks the channel read.
@@ -639,6 +660,9 @@ export class CoworkerStore {
           coworkerId,
           roomId: channelId.slice('room:'.length),
           text: input.text,
+          ...(input.attachments && input.attachments.length > 0
+            ? { attachments: input.attachments }
+            : {}),
           ...(this.mentionsFrom(input.text).length > 0
             ? { mentions: this.mentionsFrom(input.text) }
             : {}),
@@ -648,11 +672,12 @@ export class CoworkerStore {
         const message = asMessage(
           {
             id: text(rawMessage['message_id']) || `${Date.now()}`,
-            actor: text(rawMessage['speaker_kind'], 'main'),
-            actorName: text(rawMessage['speaker_name']),
+            actor: 'user',
+            actorName: '',
             text: text(rawMessage['content']),
             timestamp: text(rawMessage['created_at']),
             fromUser: true,
+            attachments: array(rawMessage['attachments']),
           },
           coworkerId,
           channelId,
@@ -1260,6 +1285,7 @@ export class CoworkerStore {
           timestamp: text(rawMessage['timestamp']),
           fromUser: rawMessage['fromUser'] === true,
           mentions,
+          attachments: array(rawMessage['attachments']),
         },
         coworkerId,
         `room:${room.id}`,
@@ -1334,6 +1360,9 @@ export class CoworkerStore {
         timestamp: text(data['timestamp']) || new Date().toISOString(),
       }
       if (!toast.id || !toast.text) return
+      // The user is already looking at this channel: the transcript is the
+      // notification, so neither the toast nor the browser popup should fire.
+      if (this.isChannelOnScreen(toast.coworkerId, toast.channelId)) return
       const toasts = [toast, ...this.state.toasts.filter((item) => item.id !== toast.id)].slice(
         0,
         4,
