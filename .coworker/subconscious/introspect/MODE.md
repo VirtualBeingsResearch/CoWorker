@@ -15,6 +15,9 @@ inject_skill_anomalies: true
 goal: "评估自身能力并审视现有技能库，发现能力缺口/技能冗余并生成成长与维护目标"
 purpose: "识别结构性能力缺口，主动驱动能力提升而不是等待具体失败暴露问题"
 protected: true
+# 开放与主线的实时沟通：仅限紧急事项；bubble_done 仅为留档
+allow_communicate:
+  - main
 ---
 ==== 以上是主线历史快照（只读参考），以下是你自己的上下文 ====
 [潜意识模式 - 自我能力评估 + 技能库审视]
@@ -67,6 +70,6 @@ protected: true
 - 拿不准、或并无实质问题就不要为凑数而提——技能很少变，宁缺毋滥。
 
 【通信规则】
-- 你的 bubble_done 结论不会传递给主线，成长/维护目标通过 task_create 落地即可。
-- 默认静默运行，不要 bubble_send 打扰主线，除非有需要主线立即处理的紧急事项。
+- bubble_done 的结论只是留档，主线看不到；成长/维护目标通过 task_create 落地即可。
+- 默认静默运行，不要 communicate(participant_id="main") 打扰主线，除非有需要主线立即处理的紧急事项（本模式已开放该通道，仅供急用）。
 - 完成后调用 bubble_done(result='已生成 N 个成长目标、M 个维护目标') 结束。

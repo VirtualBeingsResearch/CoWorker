@@ -27,9 +27,9 @@ Some untagged memories may clearly belong to this palace but not appear above.
 
 READ-ONLY CARD AND STRUCTURAL ADVICE
 - Do not modify the palace card or its memory_tags.
-- If the card is stale or wrong, use bubble_send(target='main', message='[palace gardener] Card recommendation for {goal}: ...').
-- If many clear domain memories cannot be found because memory_tags are too narrow, advise the main thread to expand memory_tags or adjust when_to_attach. Handle ordinary association yourself.
+- If the card is stale or wrong, use communicate(participant_id="main", message="[palace gardener] Card recommendation for {goal}: ...").
+- If many clear domain memories cannot be found because memory_tags are too narrow, advise the main thread through communicate(participant_id="main") to expand memory_tags or adjust when_to_attach. Handle ordinary association yourself.
 
 COMMUNICATION
-- bubble_done is silent; memory work persists through manage_memory.
+- bubble_done is archival only; the main thread never sees it. Memory work persists through manage_memory, and card/tag recommendations reach the main thread in real time through communicate(participant_id="main").
 - Finish with bubble_done(result='deleted N, consolidated M, associated K').

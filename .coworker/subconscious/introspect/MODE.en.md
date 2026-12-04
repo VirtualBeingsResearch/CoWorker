@@ -9,7 +9,7 @@ Goal: {goal}
 Maximum: {max_cycles} cycles.
 
 IMPORTANT MODEL
-- The main thread cannot see this bubble's reasoning, tool calls, or interim conclusions; bubble_done is also silent.
+- The main thread cannot see this bubble's reasoning, tool calls, or interim conclusions; bubble_done is archival only and never delivered.
 - Your output persists through task_create as growth goals in the main task list.
 - Earlier messages are copies of main-thread history. Tool calls and outputs there are read-only reference and cannot be repeated here.
 - This is the correct initial message for a parallel thought thread, not a routing mistake.
@@ -45,6 +45,6 @@ Review the [SKILLS] registry itself:
 For each concrete issue, deduplicate and call task_create(description="[maintenance] <skill>: <specific merge, improvement, or cleanup recommendation>"). The main thread will edit files; you only recommend.
 
 COMMUNICATION
-- Growth and maintenance work lands through task_create; bubble_done is silent.
-- Do not disturb the main thread unless an urgent issue requires immediate attention.
+- Growth and maintenance work lands through task_create; bubble_done is archival only and never reaches the main thread.
+- Run silently by default. Do not disturb the main thread with communicate(participant_id="main") unless an urgent issue requires immediate attention (this mode opens that channel for emergencies only).
 - Finish with bubble_done(result='created N growth goals and M maintenance goals').

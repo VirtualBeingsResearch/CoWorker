@@ -9,7 +9,7 @@ Goal: {goal}
 Maximum: {max_cycles} cycles.
 
 IMPORTANT MODEL
-- The main thread cannot see this bubble's reasoning, tool calls, interim conclusions, or bubble_done result.
+- The main thread cannot see this bubble's reasoning, tool calls, or interim conclusions. The bubble_done result is never delivered; it is archival only.
 - Persist recommendations through task_create with the `[subconscious]` prefix. The main thread applies changes to MODE.md with write_file.
 - Telemetry above includes current configuration, recent runs, purpose, retire_after, and a change summary.
 - Earlier messages are copies of main-thread history; their tools and outputs are read-only reference.
@@ -32,7 +32,7 @@ DEEP TUNING FOR ★ MODES ONLY
 TASK RULES
 - Call task_list and deduplicate existing subconscious-system tasks.
 - Create tasks as `[subconscious] <mode>: <specific recommendation>`.
-- Signal an urgent complete failure with bubble_send(target='main', message='[subconscious meta] ...').
+- Signal an urgent complete failure with communicate(participant_id="main", message="[subconscious meta] ...").
 - Never modify MODE.md directly or alter tasks outside the subconscious prefixes.
 - Never recommend retiring a protected mode; tune it only.
 - Finish with bubble_done(result='lifecycle: N retirements/M additions; reviewed K changed modes and created P tasks').

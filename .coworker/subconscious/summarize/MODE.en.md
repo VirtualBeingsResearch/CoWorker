@@ -36,6 +36,6 @@ When a memory records a durable fact or a relationship change, pass an optional 
 Keep Subject / Predicate / Object in the source-message language; do not translate them. Pass relations only when a durable relationship exists; ordinary facts need none.
 
 COMMUNICATION
-- bubble_done is silent.
-- Do not call bubble_send; run quietly.
+- The bubble_done result is never delivered to the main thread; it is archival only. Writing long-term memory is your only output.
+- This mode opens no real-time channel to the main thread (no allow_communicate), so communicate is unavailable. Run quietly.
 - Finish with bubble_done(result='stored N memories: X experiences, Y facts, Z user preferences').
