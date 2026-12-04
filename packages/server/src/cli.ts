@@ -109,6 +109,7 @@ import {
   MemoryIndexRepairJob,
   MemoryMigrationCoordinator,
   pinLegacyMemoryBackend,
+  reportChromaWarning,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
@@ -655,19 +656,7 @@ export async function createRuntimeFromConfig(
   }
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
-    onWarning: (warning) =>
-      log
-        .child('memory')
-        .warn(
-          tr(
-            warning.code === 'embedding_dimension_mismatch'
-              ? 'system.chroma_dimension_mismatch'
-              : warning.code === 'vector_index_incomplete'
-                ? 'system.chroma_vector_index_incomplete'
-                : 'system.memory_backend_warning',
-            { detail: warning.detail },
-          ),
-        ),
+    onWarning: (warning) => reportChromaWarning(log.child('memory'), warning),
     onIndexRepair: (report) => reportMemoryIndexRepair(log.child('memory'), report),
   })
   // A hot swap may adopt the Chroma server it starts; teardown stops whichever
@@ -1994,19 +1983,7 @@ export async function runMemoryMigrationCli(
   if (!options.check && !options.migrate) return
   const effMemory = asRec(buildEffectiveConfig(config, '').effective['memory'])
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
-    onWarning: (warning) =>
-      log
-        .child('memory')
-        .warn(
-          tr(
-            warning.code === 'embedding_dimension_mismatch'
-              ? 'system.chroma_dimension_mismatch'
-              : warning.code === 'vector_index_incomplete'
-                ? 'system.chroma_vector_index_incomplete'
-                : 'system.memory_backend_warning',
-            { detail: warning.detail },
-          ),
-        ),
+    onWarning: (warning) => reportChromaWarning(log.child('memory'), warning),
   })
   const managedChromaHolder: ManagedChromaHolder = { current: managedChroma }
   const embedder = createEmbedder(config, effMemory)

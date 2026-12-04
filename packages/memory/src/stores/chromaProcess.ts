@@ -3,6 +3,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
+import { projectVenvRoots, venvScriptsDir } from '../venv.js'
+
 export interface ManagedChromaOptions {
   /** Directory where Chroma persists its SQLite + HNSW index files. */
   dataPath: string
@@ -82,20 +84,28 @@ function killTree(pid: number | undefined): void {
 /**
  * Locates the `chroma` executable without starting anything. Returns the
  * command, or the reason it cannot be found so callers can report it.
+ *
+ * The project's pinned CLI is preferred over whatever `chroma` the PATH holds:
+ * the documented install is the workspace's `.venv`, and a global one may be a
+ * different version. That venv is found from the workspace setting or the
+ * checkout above the working directory, so a process started outside the
+ * repository still uses it.
  */
 export function resolveChromaCommand(
   options: Pick<ManagedChromaOptions, 'command'>,
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
+  platform: NodeJS.Platform = process.platform,
 ): { command: string } | { error: string } {
   const explicitCmd = options.command ?? env['COWORKER_CHROMA_BIN']?.trim()
-  const venvChromaCandidates = [
-    path.resolve(cwd, '.venv/bin/chroma'),
-    path.resolve(cwd, '.venv/Scripts/chroma.exe'),
-    '/opt/venv/bin/chroma',
-  ]
-  const venvCmd = venvChromaCandidates.find((candidate) => existsSync(candidate)) ?? null
-  const command = explicitCmd || whichBinary('chroma') || venvCmd
+  if (explicitCmd) return { command: explicitCmd }
+  const executable = platform === 'win32' ? 'chroma.exe' : 'chroma'
+  const venvCmd =
+    projectVenvRoots({ cwd, env })
+      .map((root) => path.join(root, '.venv', venvScriptsDir(platform), executable))
+      .find((candidate) => existsSync(candidate)) ?? null
+  const containerCmd = existsSync('/opt/venv/bin/chroma') ? '/opt/venv/bin/chroma' : null
+  const command = venvCmd || whichBinary('chroma') || containerCmd
   if (!command) {
     return {
       error:

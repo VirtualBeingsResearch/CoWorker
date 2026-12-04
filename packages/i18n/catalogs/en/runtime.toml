@@ -719,6 +719,7 @@ chroma_index_repaired = "The Chroma vector index was missing {{count}} memories 
 chroma_index_repair_incomplete = "The Chroma vector index is missing {{count}} memories in collection {{collection}} and {{repaired}} of them were written again; the rest were left as they are because {{reason}}"
 chroma_index_scan_failed = "The Chroma vector index of collection {{collection}} could not be checked: {{detail}}"
 chroma_index_unsupported_server = "The Chroma server is older than version {{version}} and does not report what its collections hold, so their vector indexes were not checked; upgrade the server to have lost memories repaired"
+chroma_unsupported_server_version = "The Chroma server reports version {{detail}}, older than the supported {{version}}; upgrade it, because its collections cannot be inspected for the memory index repair or the migration checks"
 chroma_index_repair_embed_unavailable = "no embedding is available to vectorize them again"
 chroma_index_repair_dimension_mismatch = "the current embedding does not match the vector dimension of the collection"
 chroma_index_repair_write_ignored = "the vector index did not take in the records written to it"

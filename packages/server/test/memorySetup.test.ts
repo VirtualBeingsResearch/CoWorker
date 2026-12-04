@@ -19,6 +19,7 @@ import {
   MemoryMigrationCoordinator,
   pinLegacyMemoryBackend,
   probeChromaEndpoint,
+  reportChromaWarning,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
@@ -1145,5 +1146,49 @@ describe('memory index repair at start-up', () => {
     const booted = await boot(chroma.url, { MEMORY__CHROMA_AUTOFIX: 'false' })
     expect(booted.memoryIndexRepair.start()).toBe(false)
     expect(booted.memoryIndexRepair.running).toBe(false)
+  })
+})
+
+describe('memory store warnings', () => {
+  function captureLines() {
+    const lines: Array<{ level: 'info' | 'warn'; message: string }> = []
+    return {
+      lines,
+      log: {
+        info: (message: string) => lines.push({ level: 'info', message }),
+        warn: (message: string) => lines.push({ level: 'warn', message }),
+      },
+    }
+  }
+
+  it('names every warning in both languages through one mapping', () => {
+    const english = captureLines()
+    const chinese = captureLines()
+    withLocale('en', () => {
+      reportChromaWarning(english.log, { code: 'unsupported_server_version', detail: '0.6.0' })
+      reportChromaWarning(english.log, { code: 'embedding_request_failed', detail: 'timeout' })
+    })
+    withLocale('zh-CN', () => {
+      reportChromaWarning(chinese.log, { code: 'unsupported_server_version', detail: '0.6.0' })
+    })
+    expect(english.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          'The Chroma server reports version 0.6.0, older than the supported 1.5; upgrade it, because its collections cannot be inspected for the memory index repair or the migration checks',
+      },
+      {
+        level: 'warn',
+        message:
+          'A long-term memory backend request failed; that source was skipped for this search: timeout',
+      },
+    ])
+    expect(chinese.lines).toEqual([
+      {
+        level: 'warn',
+        message:
+          'Chroma 服务端报告的版本为 0.6.0，低于支持的 1.5；请升级，否则记忆索引修复与迁移检查无法检查其集合',
+      },
+    ])
   })
 })
