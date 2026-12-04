@@ -180,9 +180,16 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             React.Fragment,
             null,
             settingsHeader,
+            // The settings page is taller than the panel on every window size,
+            // so this seat must scroll: the page root sizes itself to its
+            // content, and a clipping seat would cut the lower cards off with
+            // no scrollbar to reach them.
             React.createElement(
               'div',
-              { style: { flex: 1, minHeight: 0, overflow: 'hidden' } },
+              {
+                className: 'cw-scroll',
+                style: { flex: 1, minHeight: 0, overflow: 'auto' },
+              },
               React.createElement(CoworkerSettings, { t, useCoworker, actions }),
             ),
           )

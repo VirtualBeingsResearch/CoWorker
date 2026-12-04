@@ -110,6 +110,14 @@ describe('aggregated chat UI', () => {
     expect(onboarding).toContain('setUserProfileName')
   })
 
+  it('keeps the in-panel settings page scrollable instead of clipped', () => {
+    // The settings page is always taller than the panel, so its seat has to
+    // scroll; a clipping seat leaves the lower cards unreachable.
+    const settingsBranch = workbench.slice(workbench.indexOf("state.view === 'settings'"))
+    expect(settingsBranch).toContain("overflow: 'auto'")
+    expect(settingsBranch).not.toContain("overflow: 'hidden'")
+  })
+
   it('edits remarks, room settings, and uses the mention-all token', () => {
     expect(header).toContain('chat.editRemark')
     expect(header).toContain('IconListPenOutlineRegular')
