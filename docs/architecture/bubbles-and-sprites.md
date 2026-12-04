@@ -49,10 +49,10 @@ flowchart TB
 - **前缀缓存优先**：`context_mode='full'`（默认，`fresh_start=false`）的泡泡保持与主线逐字节一致的 `systemPrompt` 与工具定义，复用主线的 Prompt Prefix Cache，仅在运行时拦截禁调工具；`context_mode='fresh'` 或 `'participant'` 本身不复用主线前缀，直接通过 `ToolRegistry.scoped({ hideIntercepted: true })` 从工具定义中隐藏被拦截工具。
 - **默认作用域边界**：
   - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及 `sprite` 工具（精灵的创建、升格、修改、归档、唤醒与授权）；
-  - `communicate` 在泡泡内按作用域执行而不是拦截：只能联系所属运行时（`main`、`sprite:<id>`，嵌套泡泡为 `bubble:<父泡泡>`）与自己派生的子泡泡（`bubble:<id>`），已绑定 `participant_id` 时还可回复该对象（及可选 `conversation_id`）；未绑定时拦截 `call_client_tool`，已绑定时将其锁定到该对象，并在 `prepareBatch` 阶段过滤被拒调用；
+  - `communicate` 在泡泡内按作用域执行而不是拦截：只能联系所属运行时（`main`、`sprite:<id>`，嵌套泡泡为 `bubble:<父泡泡>`）、任意精灵（`sprite:<id>`，消息带泡泡出处送达，精灵可就此回复该泡泡）与自己派生的子泡泡（`bubble:<id>`），已绑定 `participant_id` 时还可回复该对象（及可选 `conversation_id`）；未绑定时拦截 `call_client_tool`，已绑定时将其锁定到该对象，并在 `prepareBatch` 阶段过滤被拒调用；
   - 潜意识模式泡泡（`MODE.md` 驱动）默认连 `communicate` 一并拦截，`bubble_done` 是唯一输出通道；模式可在 frontmatter 用 `allow_communicate:` 开放受信任目标（当前仅 `main`，即向所属运行时汇报，与普通泡泡同路），开放后也仅能访问这些目标——其余内部地址、用户与外部信道照常拒绝，加载时非法条目丢弃并告警；
   - 泡泡结束（`done`、`timeout`、`error`、`cancelled`、`promoted`）时自动调用 `BrowserSessionStore.closeByOwner(bubble.id)` 关闭该泡泡打开的浏览器会话，不影响主线与其他泡泡。
-- **统一内部地址**：主线、精灵、泡泡共用 `communicate` 一套地址：`main`（主线）、`sprite:<id>`（精灵）、`bubble:<id>`（所属运行时内的泡泡，兼容裸 `bbl_…`）。主线给泡泡发消息即 `communicate(participant_id='bubble:<id>', ...)`，消息作为指示被泡泡 pin 住（见 2.2）；泡泡的汇报与合并消息以 `bubble:<id>` 为 `participant_id` 到达，主线照抄即可回复。精灵给泡泡发消息同样用 `bubble:<id>`，且不限于自己的泡泡库——泡泡跨运行时主动发起对话时精灵可就地回复：自己的泡泡作为 owner 指示被 pin，其他运行时的泡泡作为普通消息送达；解析不到的 id 直接报错，不会漏入外部信道。`bubble_check` 省略 `bubble_id` 时列出活跃泡泡及其地址。
+- **统一内部地址**：主线、精灵、泡泡共用 `communicate` 一套地址：`main`（主线）、`sprite:<id>`（精灵）、`bubble:<id>`（所属运行时内的泡泡，兼容裸 `bbl_…`）。主线给泡泡发消息即 `communicate(participant_id='bubble:<id>', ...)`，消息在泡泡下一轮作为普通沟通注入（见 2.2）；泡泡的汇报与合并消息以 `bubble:<id>` 为 `participant_id` 到达，主线照抄即可回复。精灵给泡泡发消息同样用 `bubble:<id>`，且不限于自己的泡泡库——泡泡跨运行时主动发起对话时精灵可就地回复，消息一律作为普通沟通送达；解析不到的 id 直接报错，不会漏入外部信道。`bubble_check` 省略 `bubble_id` 时列出活跃泡泡及其地址。
 - **单泡泡用量与活动**：每个泡泡独立累计 `token_usage`（`input_tokens`、`output_tokens`、`cached_tokens`、`reasoning_tokens`），并记录实时 `activity` 与终态保留的 `last_activity`，透出至 `bubble_check`、合并消息、日志 `__meta__`、v3 `bubble_index.json` 与 `/api/admin/bubbles`。
 
 ### 2.2 内部上下文自动压缩与工具输出折叠
@@ -60,7 +60,7 @@ flowchart TB
 - 泡泡拥有独立的 `ShortTermMemory` 实例，继承主线的 token 水位、压缩比例与记忆树参数（`maxTokens`、`compressRatio`、`treeEnabled` 等）。
 - **首轮不抢跑**：`full` 模式首轮调用前不提前压缩；每轮工具执行后若观测到输入 token 达到预算，则在泡泡内部压缩并维护记忆树脊柱，记录到该泡泡自己的交互日志，不触发主线潜意识也不修改主线短期记忆。
 - **身份锚定**：初始身份消息携带系统管理的 `bubble_identity` pin，压缩后自动回注；检查点或结构化自纠延长轮次预算后，pin 与上下文中的身份消息同步更新为当前预算。压缩失败保留原记忆并短暂冷却重试。
-- **指示锚定**：所属运行时（主线、父泡泡或宿主精灵）下发的指示和续跑指令，汇总进系统管理的 `bubble_instructions` pin（最多 20 条、8,000 字符，超出丢最旧的），随快照持久化，压缩或续跑后自动回注；兄弟泡泡的消息与外部参与者的消息不受影响。
+- **指示锚定**：只有 spawn 时的初始指示被锚定——目标与身份一起由系统管理的 `bubble_identity` pin 携带，压缩或续跑后自动回注。运行期间由主线、父泡泡或宿主精灵下发的后续消息一律是普通沟通，随上下文自然压缩，不单独 pin；普通气泡消息的期限就是对话本身的期限。
 - **超长工具输出折叠**：单次纯文本工具结果超过阈值（默认 16,000 字符）时，原子写入 `<logsDir>/bubbles/tool-results/<bubble_id>/<call_id>.txt`，向模型返回带路径的头部预览供 `read_file` 分页读取；`read_file`、`bubble_done`、`bubble_wait`、`bubble_wait_input`、`bubble_inspect`、`bubble_control` 永不折叠。
 
 ### 2.3 生命周期、持久化快照与跨重启自然续跑

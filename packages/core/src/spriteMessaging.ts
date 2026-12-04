@@ -230,20 +230,24 @@ function getSpriteOrThrow(
   return { manifest, runtime }
 }
 
-/** Main line -> sprite: deliver in process, waking a sleeping sprite immediately. */
+/** Main line -> sprite: deliver in process, waking a sleeping sprite immediately.
+ * A bubble opening the conversation passes its address as `actor`, so the
+ * sprite reads the message from that bubble instead of from the main line. */
 export function deliverMainToSprite(
   registry: SpriteMessagingRegistry,
   spriteId: string,
   request: CommunicateDispatchRequest,
 ): string {
   const { manifest, runtime } = getSpriteOrThrow(registry, spriteId)
+  const actorBubble = request.actor ? parseBubbleParticipantId(request.actor) : null
   runtime.enqueue({
-    sender_id: MAIN_PARTICIPANT_ID,
+    sender_id: actorBubble ? bubbleParticipantId(actorBubble) : MAIN_PARTICIPANT_ID,
     content: request.message,
     conversation_id: request.conversation_id ?? null,
-    // Sourced as the main line, so the sprite reads "from the main line"
-    // rather than "from a sprite".
-    source: 'main',
+    // Sourced as the sender's kind: the main line reads "from the main line",
+    // an initiating bubble reads "from that bubble" (and never relays further
+    // through the sprite's inbound router).
+    source: actorBubble ? 'bubble' : 'main',
     attachments: incomingAttachments(request.attachments),
   })
   return tr('sprite.messaging.delivered_to_sprite', {

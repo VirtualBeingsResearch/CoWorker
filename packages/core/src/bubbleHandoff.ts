@@ -5,6 +5,7 @@ import {
   bubbleParticipantId,
   parseBubbleParticipantId,
   parseInternalAddress,
+  parseSpriteParticipantId,
 } from './spriteMessaging.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import type { Tool } from './tools/registry.js'
@@ -297,6 +298,11 @@ export function createBubbleCommunicateTool(
           // The mode opened this vetted internal address; the inherited main
           // communicate tool owns the per-owner dispatch.
           return base.execute(args, context)
+        }
+        if (!modeSealed && parseSpriteParticipantId(participantId)) {
+          // A bubble may open a conversation with any sprite; its address
+          // travels as provenance so the sprite knows whom it is talking to.
+          return base.execute({ ...args, actor: bubbleParticipantId(bubble.id) }, context)
         }
         if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
         throw new Error(
