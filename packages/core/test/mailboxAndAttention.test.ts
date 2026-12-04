@@ -400,7 +400,7 @@ describe('AttentionRouter', () => {
     )
   })
 
-  it('wakes a passive owner only while it rests', async () => {
+  it('wakes a passive owner only while it rests, for the main line and sprites alike', async () => {
     const { scorer, shortTerm, inbox, router, message } = setup()
     let sleeping = true
     let passive = true
@@ -429,6 +429,21 @@ describe('AttentionRouter', () => {
     passive = false
     await router.routeInbound('main', message({ content: 'quiet three' }))
     expect(await inbox.waitForMessage(0)).toBe(false)
+
+    // The rule keys on the owner's state, never on the owner kind: a passive
+    // sprite (or a main line with `agent.passive_mode` on) wakes the same way.
+    sleeping = true
+    passive = true
+    router.registerOwner({
+      ownerId: 'sprite:spr_a',
+      shortTerm,
+      inbox,
+      scorer,
+      getIsSleeping: () => sleeping,
+      getIsPassive: () => passive,
+    })
+    await router.routeInbound('sprite:spr_a', message({ content: 'quiet sprite' }))
+    expect(await inbox.waitForMessage(0)).toBe(true)
   })
 })
 
