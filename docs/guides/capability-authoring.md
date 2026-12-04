@@ -72,14 +72,16 @@ memory_tags: [reliability, incident]
 - `retire_after`，说明何时应暂停或归档；
 - 核心安全模式才设置 `protected: true`。
 
-后台 Bubble 结束时，`bubble_done` 的 result 会随合并消息回到主线。主线用
-`communicate(participant_id="bubble:<id>", ...)` 下达指示；需要长期留存时写入允许的持久化载体。
+后台 Bubble 结束时调用 `bubble_done` 提交结论：普通泡泡的 result 会随合并消息回到主线，
+潜意识模式泡泡的 result 仅留档。主线用 `communicate(participant_id="bubble:<id>", ...)`
+下达指示；需要长期留存时写入允许的持久化载体。
 
 普通（`bubble_spawn`）泡泡运行中途可用 `communicate(participant_id="main", ...)` 向所属
-运行时汇报。潜意识模式泡泡不同：静默墙默认整体拦截 `communicate`，`bubble_done` 是唯一
-输出通道。若模式需要运行中途向主线汇报，在 frontmatter 声明 `allow_communicate: [main]`；
-该字段只接受所属运行时主线（以及未来受信任的内部服务地址），`sprite`、外部信道等非法
-条目会在加载时丢弃并告警，开放后也仅能访问这些目标。
+运行时汇报。潜意识模式泡泡默认被静默墙拦下 `communicate`，结束时以 `bubble_done` 收尾——
+结论仅留档，不直达主线。需要运行中途向主线汇报的模式，在 frontmatter 声明
+`allow_communicate: [main]`，之后即可像普通泡泡一样向所属运行时发消息；该字段只接受所属
+运行时主线（以及未来受信任的内部服务地址），`sprite`、外部信道等非法条目会在加载时丢弃
+并告警，开放后也仅能访问这些目标。
 
 ## 本地化
 

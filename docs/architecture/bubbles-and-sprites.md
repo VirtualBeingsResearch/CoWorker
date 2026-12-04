@@ -50,7 +50,7 @@ flowchart TB
 - **默认作用域边界**：
   - 普通泡泡默认拦截 `set_alarm`、`cancel_alarm`、`persona` 以及 `sprite` 工具（精灵的创建、升格、修改、归档、唤醒与授权）；
   - `communicate` 在泡泡内按作用域执行而不是拦截：只能联系所属运行时（`main`、`sprite:<id>`，嵌套泡泡为 `bubble:<父泡泡>`）、任意精灵（`sprite:<id>`，消息带泡泡出处送达，精灵可就此回复该泡泡）与自己派生的子泡泡（`bubble:<id>`），已绑定 `participant_id` 时还可回复该对象（及可选 `conversation_id`）；未绑定时拦截 `call_client_tool`，已绑定时将其锁定到该对象，并在 `prepareBatch` 阶段过滤被拒调用；
-  - 潜意识模式泡泡（`MODE.md` 驱动）默认连 `communicate` 一并拦截，`bubble_done` 是唯一输出通道；模式可在 frontmatter 用 `allow_communicate:` 开放受信任目标（当前仅 `main`，即向所属运行时汇报，与普通泡泡同路），开放后也仅能访问这些目标——其余内部地址、用户与外部信道照常拒绝，加载时非法条目丢弃并告警；
+  - 潜意识模式泡泡（`MODE.md` 驱动）默认被拦截 `communicate`，结束时以 `bubble_done` 收尾（结论仅留档，不直达主线）；需要中途汇报的模式可在 frontmatter 用 `allow_communicate:` 开放受信任目标（当前仅 `main`，与普通泡泡同路），开放后也仅能访问这些目标——其余内部地址、用户与外部信道照常拒绝，加载时非法条目丢弃并告警；
   - 泡泡结束（`done`、`timeout`、`error`、`cancelled`、`promoted`）时自动调用 `BrowserSessionStore.closeByOwner(bubble.id)` 关闭该泡泡打开的浏览器会话，不影响主线与其他泡泡。
 - **统一内部地址**：主线、精灵、泡泡共用 `communicate` 一套地址：`main`（主线）、`sprite:<id>`（精灵）、`bubble:<id>`（所属运行时内的泡泡，兼容裸 `bbl_…`）。主线给泡泡发消息即 `communicate(participant_id='bubble:<id>', ...)`，消息在泡泡下一轮作为普通沟通注入（见 2.2）；泡泡的汇报与合并消息以 `bubble:<id>` 为 `participant_id` 到达，主线照抄即可回复。精灵给泡泡发消息同样用 `bubble:<id>`，且不限于自己的泡泡库——泡泡跨运行时主动发起对话时精灵可就地回复，消息一律作为普通沟通送达；解析不到的 id 直接报错，不会漏入外部信道。`bubble_check` 省略 `bubble_id` 时列出活跃泡泡及其地址。
 - **单泡泡用量与活动**：每个泡泡独立累计 `token_usage`（`input_tokens`、`output_tokens`、`cached_tokens`、`reasoning_tokens`），并记录实时 `activity` 与终态保留的 `last_activity`，透出至 `bubble_check`、合并消息、日志 `__meta__`、v3 `bubble_index.json` 与 `/api/admin/bubbles`。
