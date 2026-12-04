@@ -1427,6 +1427,15 @@ export class CoworkerStore {
       const coworkerId = text(data['coworkerId'])
       const channelId = text(data['channelId'])
       if (!coworkerId) return
+      // A conversation already in front of the user never raises a badge: the
+      // Host counts every incoming message without knowing what is on screen.
+      // Acknowledge the count once so the Host agrees, then stay quiet.
+      if (channelId && this.isChannelOnScreen(coworkerId, channelId)) {
+        const pending =
+          Number(data['unread'] ?? 0) || (this.state.unread[coworkerId]?.[channelId] ?? 0)
+        if (pending > 0) this.markRead(channelId, false, coworkerId)
+        return
+      }
       const unread = { ...this.state.unread }
       unread[coworkerId] = { ...(unread[coworkerId] ?? {}) }
       unread[coworkerId][channelId] = Number(data['unread'] ?? 0)

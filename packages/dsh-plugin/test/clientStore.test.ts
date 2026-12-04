@@ -524,3 +524,49 @@ describe('CoworkerStore room history backfill', () => {
     })
   })
 })
+
+describe('CoworkerStore on-screen unread suppression', () => {
+  const unreadEvent = (channelId: string, unread: number): Record<string, unknown> => ({
+    coworkerId: 'a',
+    channelId,
+    unread,
+  })
+
+  const markReadCalls = (harness: Harness): number =>
+    harness.calls.filter((call) => call.endpoint === 'messages.markRead').length
+
+  it('keeps the open room at zero and acknowledges the count once', async () => {
+    const harness = fakeStore({ 'messages.markRead': () => ok({}) })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+    harness.store.setPanelVisible(true)
+    expect(harness.store.getSnapshot().unread['a']?.['main']).toBe(2)
+    const before = markReadCalls(harness)
+
+    harness.store.applyEvent('coworker.unread', unreadEvent('room:lobby', 3))
+
+    const state = harness.store.getSnapshot()
+    expect(state.unread['a']?.['room:lobby'] ?? 0).toBe(0)
+    expect(state.totalUnread).toBe(2)
+    expect(markReadCalls(harness)).toBe(before + 1)
+    const marks = harness.calls.filter((call) => call.endpoint === 'messages.markRead')
+    expect(marks.at(-1)?.payload).toMatchObject({ coworkerId: 'a', channelId: 'room:lobby' })
+
+    // The Host echo of that acknowledgement must not loop back into a request.
+    harness.store.applyEvent('coworker.unread', unreadEvent('room:lobby', 0))
+    expect(markReadCalls(harness)).toBe(before + 1)
+  })
+
+  it('still badges a room the user is not viewing or a channel behind a hidden panel', async () => {
+    const harness = fakeStore({ 'messages.markRead': () => ok({}) })
+    await harness.store.loadBaseline()
+    harness.store.setPanelVisible(true)
+
+    harness.store.applyEvent('coworker.unread', unreadEvent('room:lobby', 2))
+    expect(harness.store.getSnapshot().unread['a']?.['room:lobby']).toBe(2)
+
+    harness.store.setPanelVisible(false)
+    harness.store.applyEvent('coworker.unread', unreadEvent('main', 1))
+    expect(harness.store.getSnapshot().unread['a']?.['main']).toBe(1)
+  })
+})
