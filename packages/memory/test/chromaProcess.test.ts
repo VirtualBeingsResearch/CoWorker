@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ChromaHttpMemoryStore, ManagedChromaProcess } from '../src/index.js'
+import { ChromaHttpMemoryStore, ManagedChromaProcess, resolveChromaCommand } from '../src/index.js'
 
 const FAKE_CHROMA_SERVER_JS = `
 const http = require('node:http');
@@ -49,8 +49,20 @@ const server = http.createServer((req, res) => {
 server.listen(port, host);
 `
 
+const dirs: string[] = []
+
+/** A checkout with the given files, each created empty, and `pyproject.toml` when asked. */
+function project(...files: string[]): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-chroma-root-'))
+  dirs.push(root)
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    writeFileSync(path.join(root, file), '')
+  }
+  return root
+}
+
 describe('ManagedChromaProcess', () => {
-  const dirs: string[] = []
   const procs: ManagedChromaProcess[] = []
 
   afterEach(async () => {
@@ -110,5 +122,66 @@ describe('ManagedChromaProcess', () => {
     await managed.stop()
     expect(managed.isRunning).toBe(false)
     await expect(fetch(`${url}/api/v2/heartbeat`)).rejects.toThrow()
+  })
+
+  it('proves the resolved CLI executes, and reports one that cannot', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-chroma-probe-'))
+    dirs.push(tmp)
+    const works = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: process.execPath,
+      commandPrefixArgs: ['-e', 'process.exit(0)'],
+    })
+    await expect(works.probeAvailability()).resolves.toBeNull()
+
+    const broken = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: process.execPath,
+      commandPrefixArgs: ['-e', 'process.exit(3)'],
+    })
+    await expect(broken.probeAvailability()).resolves.toBeTruthy()
+
+    const missing = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: path.join(tmp, 'missing-chroma'),
+    })
+    await expect(missing.probeAvailability()).resolves.toBeTruthy()
+  })
+})
+
+describe('resolveChromaCommand', () => {
+  afterEach(() => {
+    while (dirs.length > 0) {
+      const dir = dirs.pop()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('finds the project CLI above the working directory, in the platform layout', () => {
+    const root = project('pyproject.toml', '.venv/Scripts/chroma.exe', '.venv/bin/chroma')
+    const nested = path.join(root, 'packages', 'server')
+    mkdirSync(nested, { recursive: true })
+    // Without a COWORKER_WORKSPACE_PATH the checkout above the working directory is used.
+    expect(resolveChromaCommand({}, {}, nested, 'win32')).toEqual({
+      command: path.join(root, '.venv', 'Scripts', 'chroma.exe'),
+    })
+    expect(resolveChromaCommand({}, {}, nested, 'linux')).toEqual({
+      command: path.join(root, '.venv', 'bin', 'chroma'),
+    })
+  })
+
+  it('uses COWORKER_WORKSPACE_PATH when the process runs outside the checkout', () => {
+    const checkout = project('.venv/bin/chroma')
+    const elsewhere = project()
+    expect(
+      resolveChromaCommand({}, { COWORKER_WORKSPACE_PATH: checkout }, elsewhere, 'linux'),
+    ).toEqual({ command: path.join(checkout, '.venv', 'bin', 'chroma') })
+  })
+
+  it('prefers an explicit COWORKER_CHROMA_BIN over the project venv', () => {
+    const root = project('pyproject.toml', '.venv/bin/chroma')
+    expect(
+      resolveChromaCommand({}, { COWORKER_CHROMA_BIN: '/custom/chroma' }, root, 'linux'),
+    ).toEqual({ command: '/custom/chroma' })
   })
 })

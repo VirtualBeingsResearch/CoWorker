@@ -69,6 +69,39 @@ describe('resolvePython', () => {
     expect(resolvePython({ env: {}, cwd: unix, platform: 'win32' })).toBe(fallback('win32'))
   })
 
+  it('finds the project venv above the working directory, not only in it', () => {
+    const root = project('pyproject.toml', '.venv/bin/python')
+    mkdirSync(path.join(root, 'packages', 'core'), { recursive: true })
+    const nested = path.join(root, 'packages', 'core')
+    expect(resolvePython({ env: {}, cwd: nested, platform: 'linux' })).toBe(
+      path.join(root, '.venv', 'bin', 'python'),
+    )
+
+    const windows = project('pyproject.toml', '.venv/Scripts/python.exe')
+    mkdirSync(path.join(windows, 'packages', 'core'), { recursive: true })
+    expect(
+      resolvePython({ env: {}, cwd: path.join(windows, 'packages', 'core'), platform: 'win32' }),
+    ).toBe(path.join(windows, '.venv', 'Scripts', 'python.exe'))
+  })
+
+  it('does not adopt a virtual environment that is not a project root', () => {
+    // A `.venv` in a plain parent directory is some other tool's environment;
+    // only the working directory itself and marked project roots count.
+    const parent = project('.venv/bin/python')
+    const child = path.join(parent, 'elsewhere')
+    mkdirSync(child, { recursive: true })
+    expect(resolvePython({ env: {}, cwd: child, platform: 'linux' })).toBe(fallback('linux'))
+  })
+
+  it('uses COWORKER_WORKSPACE_PATH when the process runs outside the checkout', () => {
+    const checkout = project('.venv/bin/python')
+    const elsewhere = project()
+    const env = { COWORKER_WORKSPACE_PATH: checkout }
+    expect(resolvePython({ env, cwd: elsewhere, platform: 'linux' })).toBe(
+      path.join(checkout, '.venv', 'bin', 'python'),
+    )
+  })
+
   it('falls back to the PATH name when nothing else names an interpreter', () => {
     const dir = project()
     expect(resolvePython({ env: {}, cwd: dir, platform: 'linux' })).toBe(fallback('linux'))

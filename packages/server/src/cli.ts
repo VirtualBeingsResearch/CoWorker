@@ -107,10 +107,13 @@ import {
   createMemoryStore,
   describeMemorySetupIssue,
   MemoryIndexRepairJob,
+  MemoryMigrationCoordinator,
   pinLegacyMemoryBackend,
+  reportChromaWarning,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
+  type ManagedChromaHolder,
 } from './memorySetup.js'
 import {
   buildEffectiveConfig,
@@ -118,6 +121,10 @@ import {
   webSearchConfigFromSection,
 } from './adminConfigSnapshot.js'
 import { AdminAuditStore } from './auditLog.js'
+import {
+  serializeMemoryMigrationProgress,
+  serializeMemoryMigrationSnapshot,
+} from './adminRoutes.js'
 import { createApp } from './app.js'
 import {
   buildRuntimeSpec,
@@ -493,6 +500,8 @@ export async function createRuntimeFromConfig(
   memoryDbPath: string
   /** Repair of memories Chroma's vector index lost; started by the entry point once the instance is up. */
   memoryIndexRepair: MemoryIndexRepairJob
+  /** Online memory migration coordinator; runs only when the admin API or an explicit CLI flag starts it. */
+  memoryMigration: MemoryMigrationCoordinator
   /** Present only on the first start after first-run setup completed. */
   startupIntent: BootstrapStartupIntent | null
   auditStore: AdminAuditStore
@@ -647,21 +656,12 @@ export async function createRuntimeFromConfig(
   }
 
   const { store, managedChroma } = await createMemoryStore(config, effMemory, {
-    onWarning: (warning) =>
-      log
-        .child('memory')
-        .warn(
-          tr(
-            warning.code === 'embedding_dimension_mismatch'
-              ? 'system.chroma_dimension_mismatch'
-              : warning.code === 'vector_index_incomplete'
-                ? 'system.chroma_vector_index_incomplete'
-                : 'system.memory_backend_warning',
-            { detail: warning.detail },
-          ),
-        ),
+    onWarning: (warning) => reportChromaWarning(log.child('memory'), warning),
     onIndexRepair: (report) => reportMemoryIndexRepair(log.child('memory'), report),
   })
+  // A hot swap may adopt the Chroma server it starts; teardown stops whichever
+  // process the holder points at when the runtime closes.
+  const managedChromaHolder: ManagedChromaHolder = { current: managedChroma }
   const embedder = createEmbedder(config, effMemory, {
     onEmbedderStatus: (status) => {
       if (status.state === 'unavailable') {
@@ -695,6 +695,38 @@ export async function createRuntimeFromConfig(
   const memoryIndexRepair = new MemoryIndexRepairJob((signal) => memory.repairIndex(signal), {
     enabled: config.memory.chromaAutofix,
   })
+  // Migration is explicit only: this coordinator is started by the admin
+  // console or `--memory-migrate`, never while the instance is coming up.
+  const memoryMigration = new MemoryMigrationCoordinator({
+    memory,
+    config,
+    memoryDbPath,
+    managedChromaHolder,
+    effMemory,
+    beforeStart: () => memoryIndexRepair.stop(),
+    logger: log.child('memory'),
+  })
+  // Diagnostic only: tell the operator what the collections need without
+  // starting any work.
+  void memoryMigration
+    .inspect({ probe: false })
+    .then((status) => {
+      if (status.needsReembed) {
+        log.child('memory').warn(
+          tr('system.chroma_reembed_needed', {
+            fingerprint: status.currentEmbedder.fingerprint,
+          }),
+        )
+      }
+      if (status.backups.length > 0) {
+        log
+          .child('memory')
+          .info(tr('system.chroma_reembed_backups_present', { count: status.backups.length }))
+      }
+    })
+    .catch(() => {
+      // A diagnostic must never keep the instance from starting.
+    })
 
   const alarms = new AlarmStore(path.join(memoryDbPath, 'alarms.json'), {
     workspaceRoot,
@@ -1569,6 +1601,7 @@ export async function createRuntimeFromConfig(
     desktopUpdatesSyncOnStart: duCfg.sync_on_start,
     memoryDbPath,
     memoryIndexRepair,
+    memoryMigration,
     startupIntent,
     auditStore,
     browserSessions,
@@ -1634,11 +1667,13 @@ export async function createRuntimeFromConfig(
       log
         .child('teardown')
         .info(`Short-term memory snapshot saved (${runtime.shortTerm.all().length} messages)`)
-      // Before the store and Chroma go away underneath a repair that is still running.
+      // Before the store and Chroma go away underneath work that is still running.
+      await runTeardownStep('memory_migration', () => memoryMigration.stop(), 5_000)
       await runTeardownStep('memory_index_repair', () => memoryIndexRepair.stop(), 5_000)
       await runTeardownStep('memory', () => memory.close(), 5_000)
-      if (managedChroma) {
-        await runTeardownStep('chroma', () => managedChroma.stop(), 5_000)
+      // The holder may name the server a hot swap adopted, not the one created above.
+      if (managedChromaHolder.current) {
+        await runTeardownStep('chroma', () => managedChromaHolder.current!.stop(), 5_000)
       }
       log.child('teardown').info('Teardown complete')
       await flushLogging()
@@ -1717,6 +1752,8 @@ export function resolveRestartStrategy(
   const skipSupervisor =
     rawArgs.includes('--check') ||
     rawArgs.includes('--migrate-check') ||
+    rawArgs.includes('--memory-migrate-check') ||
+    rawArgs.includes('--memory-migrate') ||
     rawArgs.includes('--no-supervisor') ||
     Boolean(workerEnv) ||
     hasParentPort ||
@@ -1929,6 +1966,84 @@ async function runSupervisor(): Promise<void> {
   }
 }
 
+/**
+ * Explicit `--memory-migrate-check` / `--memory-migrate` run: builds the
+ * configured memory stack, reports or migrates once, and tears the stack down.
+ * It never runs during a normal server start.
+ */
+export async function runMemoryMigrationCli(
+  config: RuntimeConfig,
+  options: {
+    check: boolean
+    migrate: boolean
+    targetBackend?: 'file' | 'mem0'
+    cleanupBackups: boolean
+  },
+): Promise<void> {
+  if (!options.check && !options.migrate) return
+  const effMemory = asRec(buildEffectiveConfig(config, '').effective['memory'])
+  const { store, managedChroma } = await createMemoryStore(config, effMemory, {
+    onWarning: (warning) => reportChromaWarning(log.child('memory'), warning),
+  })
+  const managedChromaHolder: ManagedChromaHolder = { current: managedChroma }
+  const embedder = createEmbedder(config, effMemory)
+  const memory = new MemoryEngine({ store, embedder, logger: getLogger('memory') })
+  const memoryDbPath = String(effMemory['db_path'] || '').trim() || config.memory.chromaDataPath
+  const migration = new MemoryMigrationCoordinator({
+    memory,
+    config,
+    memoryDbPath,
+    managedChromaHolder,
+    effMemory,
+    logger: log.child('memory'),
+  })
+  try {
+    await memory.init()
+    if (options.check) {
+      const status = await migration.inspect({ probe: true })
+      process.stdout.write(`${JSON.stringify(serializeMemoryMigrationSnapshot(status), null, 2)}\n`)
+      return
+    }
+    const started = migration.start(
+      options.targetBackend ? { targetBackend: options.targetBackend } : {},
+    )
+    if (!started.started) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            started: false,
+            reason: started.reason ?? 'unsupported',
+            detail: started.detail ?? null,
+            job: serializeMemoryMigrationProgress(started.job),
+          },
+          null,
+          2,
+        )}\n`,
+      )
+      process.exitCode = 1
+      return
+    }
+    // The coordinator settles after the hot swap and its config bookkeeping.
+    await migration.wait()
+    // The coordinator also reports a preflight failure the engine never saw.
+    const progress = migration.job
+    const payload: Record<string, unknown> = {
+      started: true,
+      ...serializeMemoryMigrationProgress(progress),
+    }
+    // Backups are kept unless the operator explicitly asked for cleanup with
+    // this run; a failed run never removes what the originals still rely on.
+    if (options.cleanupBackups && progress.state === 'completed') {
+      payload['cleanup'] = await migration.cleanupBackups({ includeStagingLeftovers: true })
+    }
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    if (progress.state !== 'completed') process.exitCode = 1
+  } finally {
+    await memory.close()
+    await managedChromaHolder.current?.stop()
+  }
+}
+
 async function main(): Promise<void> {
   const workerRole = process.env[WORKER_ENV]
   const isSupervisedWorker = workerRole === '1'
@@ -1945,6 +2060,8 @@ async function main(): Promise<void> {
   const migrateCheckOnly = args.includes('--migrate-check')
   // Backs up the files inherited from a Python instance.
   const migrateApply = args.includes('--migrate')
+  const memoryMigrateCheckOnly = args.includes('--memory-migrate-check')
+  const memoryMigrateApply = args.includes('--memory-migrate')
   const profileIdx = args.indexOf('--profile')
   if (profileIdx >= 0 && args[profileIdx + 1]) {
     process.env['COWORKER_PROFILE'] = args[profileIdx + 1]
@@ -1987,6 +2104,39 @@ async function main(): Promise<void> {
     return
   }
 
+  if (memoryMigrateCheckOnly || memoryMigrateApply) {
+    // Keep human-readable logs on stderr; stdout carries only the JSON answer.
+    configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
+    const toIndex = args.indexOf('--to')
+    let targetBackend: 'file' | 'mem0' | undefined
+    if (toIndex >= 0) {
+      const value = (args[toIndex + 1] ?? '').trim()
+      if (value !== 'file' && value !== 'mem0') {
+        process.stdout.write(
+          `${JSON.stringify(
+            {
+              started: false,
+              reason: 'invalid_target',
+              detail: `--to ${value || '<missing>'}`,
+            },
+            null,
+            2,
+          )}\n`,
+        )
+        process.exitCode = 1
+        return
+      }
+      targetBackend = value
+    }
+    await runMemoryMigrationCli(config, {
+      check: memoryMigrateCheckOnly,
+      migrate: memoryMigrateApply && !memoryMigrateCheckOnly,
+      ...(targetBackend ? { targetBackend } : {}),
+      cleanupBackups: args.includes('--cleanup-backups'),
+    })
+    return
+  }
+
   // Logs from here on reach the file, whatever happens while the runtime is built.
   configureRuntimeLogging(config, asRec(buildEffectiveConfig(config, '').effective['agent']))
   // Read once at start-up: the build does not change under a running process.
@@ -2015,6 +2165,7 @@ async function main(): Promise<void> {
     desktopUpdatesSyncOnStart,
     memoryDbPath,
     memoryIndexRepair,
+    memoryMigration,
     startupIntent,
     auditStore,
     trafficStore,
@@ -2056,6 +2207,7 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     sprites: spriteManager,
+    memoryMigration,
     relayClient,
     tunnelManager,
     desktopReleaseStore,

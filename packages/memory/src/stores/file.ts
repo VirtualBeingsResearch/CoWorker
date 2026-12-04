@@ -7,17 +7,28 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import type { MemoryRecord, MemoryStatus } from '@coworker/contracts'
 import { includesArchived, matchesMemoryListFilter } from '../filter.js'
 import { parseDocument, serializeDocument } from '../frontmatter.js'
-import { canonicalEntityId, displayEntityName, type MemoryRelationInput } from '../graph.js'
+import {
+  canonicalEntityId,
+  displayEntityName,
+  type GraphEdge,
+  type MemoryRelationInput,
+} from '../graph.js'
 import type {
+  EmbedderDescriptor,
+  MemoryBackupCleanupResult,
   MemoryDeleteOptions,
   MemoryListFilter,
   MemoryLogger,
+  MemoryMigrationBackup,
+  MemoryMigrationStagingSession,
+  MemoryMigrationStatusSnapshot,
   MemorySearchOptions,
   MemoryStore,
 } from '../interfaces.js'
@@ -34,12 +45,399 @@ export interface FileMemoryStoreOptions {
    * `long_term/` memory directory, or inside the memory directory otherwise.
    */
   entitiesDirectory?: string
+  /**
+   * Directory the source links of entity cards are relative to. Staging stores
+   * point this at the live directory, so a link stays valid after the staging
+   * directories are renamed into place. Defaults to the store's own directory.
+   */
+  linkDirectory?: string
+  /** Entity-directory counterpart of `linkDirectory`. */
+  linkEntitiesDirectory?: string
 }
 
 /** Folder the pre-Markdown JSON records are moved into on migration. */
 export const LEGACY_JSON_BACKUP_DIR = '_legacy_json_backup'
 /** Folder reserved for manually archived memories, never loaded as records. */
 const ARCHIVE_DIR = 'archive'
+/** Records yielded per `exportMemories` / `exportGraphEdges` batch. */
+const EXPORT_BATCH = 200
+/** Suffix of a sibling directory holding the previous data of a migration run. */
+export const FILE_BACKUP_SUFFIX = '__backup_'
+/** Suffix of a sibling staging directory of an in-flight migration run. */
+export const FILE_STAGING_SUFFIX = '__migrate_'
+/** Prefix of an archived local Chroma data directory. */
+export const CHROMA_BACKUP_DIR_PREFIX = 'chroma__backup_'
+/** Names of the two live directories a migration never deletes. */
+const FILE_BACKUP_PATTERN = /^(long_term|entities)__backup_/
+const FILE_STAGING_PATTERN = /^(long_term|entities)__migrate_/
+const CHROMA_BACKUP_PREFIX = CHROMA_BACKUP_DIR_PREFIX
+const FILE_DIRECTORY_ID_PREFIX = 'file_directory:'
+const CHROMA_DIRECTORY_ID_PREFIX = 'chroma_directory:'
+
+/** Accepts a backup id or a bare directory name from a cleanup caller. */
+function directoryBackupName(token: string): string {
+  if (token.startsWith(FILE_DIRECTORY_ID_PREFIX)) {
+    return token.slice(FILE_DIRECTORY_ID_PREFIX.length)
+  }
+  if (token.startsWith(CHROMA_DIRECTORY_ID_PREFIX)) {
+    return token.slice(CHROMA_DIRECTORY_ID_PREFIX.length)
+  }
+  return token
+}
+const CHROMA_SEGMENT_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Metadata a migration writes beside a backup so listing stays cheap. */
+interface FileBackupMeta {
+  runId?: string
+  createdAt?: string
+  recordCount?: number
+  graphEdgeCount?: number
+  dimension?: number | null
+  embedderModel?: string | null
+}
+
+/** Metadata of an archived Chroma data directory. */
+export interface ChromaDirectoryBackupMeta {
+  createdAt?: string
+  recordCount?: number
+  graphEdgeCount?: number
+  dimension?: number | null
+  embedderModel?: string | null
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function nullableText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+/** Counts Markdown files below a directory, used when a backup has no metadata. */
+function countMarkdownFiles(directory: string): number {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(directory, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let total = 0
+  for (const entry of entries) {
+    const full = path.join(directory, entry.name)
+    if (entry.isDirectory()) total += countMarkdownFiles(full)
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) total += 1
+  }
+  return total
+}
+
+function readBackupMeta(directory: string): FileBackupMeta {
+  for (const name of ['.backup_meta.json', 'backup_meta.json']) {
+    try {
+      const parsed = JSON.parse(readFileSync(path.join(directory, name), 'utf8')) as unknown
+      if (isPlainObject(parsed)) return parsed as FileBackupMeta
+    } catch {
+      // Try the other spelling, then fall back to counting files.
+    }
+  }
+  return {}
+}
+
+function backupCreatedAt(directory: string, meta: FileBackupMeta): string | null {
+  const recorded = nullableText(meta.createdAt)
+  if (recorded) return recorded
+  try {
+    return statSync(directory).mtime.toISOString()
+  } catch {
+    return null
+  }
+}
+
+function fileBackupSource(name: string): MemoryMigrationBackup['source'] {
+  return name.startsWith('entities__') ? 'entities' : 'long_term'
+}
+
+/**
+ * Lists migrations backups and leftover staging directories beside
+ * `long_term/` and `entities/`.
+ */
+export function listFileMemoryBackups(memoryRootDir: string): {
+  backups: MemoryMigrationBackup[]
+  stagingLeftovers: string[]
+} {
+  const root = path.resolve(memoryRootDir)
+  const backups: MemoryMigrationBackup[] = []
+  const stagingLeftovers: string[] = []
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return { backups, stagingLeftovers }
+  }
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (!entry.isDirectory()) continue
+    const name = entry.name
+    if (FILE_STAGING_PATTERN.test(name)) {
+      stagingLeftovers.push(name)
+      continue
+    }
+    if (!FILE_BACKUP_PATTERN.test(name)) continue
+    const directory = path.join(root, name)
+    const meta = readBackupMeta(directory)
+    backups.push({
+      id: `file_directory:${name}`,
+      kind: 'file_directory',
+      name,
+      source: fileBackupSource(name),
+      recordCount: finiteNumber(meta.recordCount) ?? countMarkdownFiles(directory),
+      dimension: finiteNumber(meta.dimension),
+      embedderModel: nullableText(meta.embedderModel),
+      createdAt: backupCreatedAt(directory, meta),
+    })
+  }
+  return { backups, stagingLeftovers }
+}
+
+/**
+ * Deletes confirmed file-directory backups and, when asked, the staging
+ * directories a failed run left behind. Only the two documented prefixes are
+ * ever touched, so live `long_term/` and `entities/` cannot be removed.
+ */
+export function cleanupFileMemoryBackups(
+  memoryRootDir: string,
+  options: {
+    names?: string[]
+    includeStagingLeftovers?: boolean
+    signal?: AbortSignal
+  } = {},
+): MemoryBackupCleanupResult {
+  const root = path.resolve(memoryRootDir)
+  const includeStaging = options.includeStagingLeftovers === true
+  const pattern = includeStaging
+    ? /^(long_term|entities)__(?:backup|migrate)_/
+    : /^(long_term|entities)__backup_/
+  let names = options.names ? [...options.names] : null
+  if (!names) {
+    names = []
+    try {
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (entry.isDirectory() && pattern.test(entry.name)) names.push(entry.name)
+      }
+    } catch {
+      return { deleted: [], failed: [] }
+    }
+  }
+  const deleted: string[] = []
+  const failed: Array<{ name: string; error: string }> = []
+  for (const token of names) {
+    if (options.signal?.aborted) break
+    const name = directoryBackupName(token)
+    if (!pattern.test(name) || name !== path.basename(name) || name.includes('..')) {
+      failed.push({ name: token, error: 'Refusing to delete a live or unrelated directory' })
+      continue
+    }
+    try {
+      rmSync(path.join(root, name), { recursive: true, force: true })
+      deleted.push(token)
+    } catch (err) {
+      failed.push({ name: token, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return { deleted, failed }
+}
+
+/**
+ * Moves the local Chroma sqlite database and its UUID segment directories into
+ * `chroma__backup_<runId>/`. JSON files such as `persons.json`, the memory
+ * Markdown trees, and every other file are left exactly where they are.
+ */
+export function archiveChromaDataDirectory(
+  memoryRootDir: string,
+  runId: string,
+  meta: ChromaDirectoryBackupMeta = {},
+): MemoryMigrationBackup | null {
+  const root = path.resolve(memoryRootDir)
+  const sources: string[] = []
+  for (const name of ['chroma.sqlite3', 'chroma.sqlite3-wal', 'chroma.sqlite3-shm']) {
+    const candidate = path.join(root, name)
+    if (existsSync(candidate)) sources.push(candidate)
+  }
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    entries = []
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !CHROMA_SEGMENT_PATTERN.test(entry.name)) continue
+    sources.push(path.join(root, entry.name))
+  }
+  if (sources.length === 0) return null
+
+  const name = `${CHROMA_BACKUP_PREFIX}${runId}`
+  const target = path.join(root, name)
+  mkdirSync(target, { recursive: true })
+  for (const source of sources) {
+    renameSync(source, path.join(target, path.basename(source)))
+  }
+  const createdAt = nullableText(meta.createdAt) ?? new Date().toISOString()
+  const metadata = {
+    runId,
+    createdAt,
+    recordCount: finiteNumber(meta.recordCount) ?? 0,
+    graphEdgeCount: finiteNumber(meta.graphEdgeCount) ?? 0,
+    dimension: finiteNumber(meta.dimension),
+    embedderModel: nullableText(meta.embedderModel),
+  }
+  writeFileSync(path.join(target, 'backup_meta.json'), JSON.stringify(metadata, null, 2), 'utf8')
+  return {
+    id: `chroma_directory:${name}`,
+    kind: 'chroma_directory',
+    name,
+    source: 'chroma',
+    recordCount: metadata.recordCount,
+    dimension: metadata.dimension,
+    embedderModel: metadata.embedderModel,
+    createdAt,
+  }
+}
+
+/** Lists the archived Chroma data directories under a memory root. */
+export function listChromaDirectoryBackups(memoryRootDir: string): MemoryMigrationBackup[] {
+  const root = path.resolve(memoryRootDir)
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const out: MemoryMigrationBackup[] = []
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (!entry.isDirectory() || !entry.name.startsWith(CHROMA_BACKUP_PREFIX)) continue
+    const directory = path.join(root, entry.name)
+    const meta = readBackupMeta(directory)
+    out.push({
+      id: `chroma_directory:${entry.name}`,
+      kind: 'chroma_directory',
+      name: entry.name,
+      source: 'chroma',
+      recordCount: finiteNumber(meta.recordCount),
+      dimension: finiteNumber(meta.dimension),
+      embedderModel: nullableText(meta.embedderModel),
+      createdAt: backupCreatedAt(directory, meta),
+    })
+  }
+  return out
+}
+
+/** Deletes confirmed archived Chroma data directories, and nothing else. */
+export function cleanupChromaDirectoryBackups(
+  memoryRootDir: string,
+  names?: string[],
+): MemoryBackupCleanupResult {
+  const root = path.resolve(memoryRootDir)
+  let targets = names ? [...names] : null
+  if (!targets) {
+    targets = []
+    try {
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (entry.isDirectory() && entry.name.startsWith(CHROMA_BACKUP_PREFIX)) {
+          targets.push(entry.name)
+        }
+      }
+    } catch {
+      return { deleted: [], failed: [] }
+    }
+  }
+  const deleted: string[] = []
+  const failed: Array<{ name: string; error: string }> = []
+  for (const token of targets) {
+    const name = directoryBackupName(token)
+    if (
+      !name.startsWith(CHROMA_BACKUP_PREFIX) ||
+      name !== path.basename(name) ||
+      name.includes('..')
+    ) {
+      failed.push({ name: token, error: 'Refusing to delete a live or unrelated directory' })
+      continue
+    }
+    try {
+      rmSync(path.join(root, name), { recursive: true, force: true })
+      deleted.push(token)
+    } catch (err) {
+      failed.push({ name: token, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return { deleted, failed }
+}
+
+/** The metadata written inside a file backup directory. */
+function writeFileBackupMeta(
+  directory: string,
+  runId: string,
+  recordCount: number,
+  graphEdgeCount: number,
+): void {
+  const metadata: FileBackupMeta = {
+    runId,
+    createdAt: new Date().toISOString(),
+    recordCount,
+    graphEdgeCount,
+  }
+  writeFileSync(
+    path.join(directory, '.backup_meta.json'),
+    JSON.stringify(metadata, null, 2),
+    'utf8',
+  )
+}
+
+/** Whether a directory exists and holds at least one entry. */
+function hasEntries(directory: string): boolean {
+  try {
+    return readdirSync(directory).length > 0
+  } catch {
+    return false
+  }
+}
+
+/** Normalizes a relation date: date-only becomes midnight UTC, ISO is kept. */
+function normalizeRelationDate(value: string | null | undefined): string | null {
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00.000Z`
+  return text
+}
+
+/** Maps an entity owner directory name back to its namespace. */
+function ownerFromEntityDirectory(name: string): string {
+  if (name === 'main') return AGENT_USER_ID
+  if (name === 'shared') return SHARED_MEMORY_OWNER
+  if (name.startsWith('sprite_')) return `sprite:${name.slice('sprite_'.length)}`
+  return ''
+}
+
+function deterministicEdgeId(
+  owner: string,
+  subjectId: string,
+  predicate: string,
+  objectId: string,
+  validFrom: string,
+  validTo: string | null,
+): string {
+  const digest = createHash('sha1')
+    .update(
+      [
+        owner,
+        subjectId,
+        predicate.normalize('NFKC').trim().toLowerCase(),
+        objectId,
+        validFrom,
+        validTo ?? '',
+      ].join('\u0000'),
+      'utf8',
+    )
+    .digest('hex')
+  return `edge_${digest.slice(0, 16)}`
+}
 
 function contentSha256(content: string): string {
   return createHash('sha256').update(content.trim(), 'utf8').digest('hex')
@@ -197,6 +595,9 @@ export class FileMemoryStore implements MemoryStore {
   private readonly logger: MemoryLogger | undefined
   /** Root of the Obsidian entity cards written by `applyRelations`. */
   private readonly entitiesDirectory: string
+  /** Directory post-commit source links are relative to; the live directory. */
+  private readonly linkDirectory: string
+  private readonly linkEntitiesDirectory: string
 
   constructor(
     private readonly directory: string,
@@ -210,6 +611,10 @@ export class FileMemoryStore implements MemoryStore {
       : path.basename(resolved) === 'long_term'
         ? path.join(path.dirname(resolved), 'entities')
         : path.join(resolved, 'entities')
+    this.linkDirectory = options.linkDirectory ? path.resolve(options.linkDirectory) : resolved
+    this.linkEntitiesDirectory = options.linkEntitiesDirectory
+      ? path.resolve(options.linkEntitiesDirectory)
+      : this.entitiesDirectory
   }
 
   async init(): Promise<void> {
@@ -692,7 +1097,15 @@ export class FileMemoryStore implements MemoryStore {
     if (!sourceMemoryId) return null
     const memoryFile = this.filePaths.get(sourceMemoryId)
     if (!memoryFile) return null
-    return path.relative(path.dirname(entityFile), memoryFile).split(path.sep).join('/')
+    // A staging store keeps the same internal layout as the live one, so the
+    // link is computed between the post-commit locations and survives the
+    // directory rename in `commit()`.
+    const liveMemory = path.join(this.linkDirectory, path.relative(this.directory, memoryFile))
+    const liveEntity = path.join(
+      this.linkEntitiesDirectory,
+      path.relative(this.entitiesDirectory, entityFile),
+    )
+    return path.relative(path.dirname(liveEntity), liveMemory).split(path.sep).join('/')
   }
 
   /**
@@ -760,6 +1173,568 @@ export class FileMemoryStore implements MemoryStore {
     }
 
     return { added, invalidated }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Portability, staging, and migration backups
+  // ---------------------------------------------------------------------------
+
+  /** Streams every record, active or archived, in stable batches. */
+  async *exportMemories(options: { signal?: AbortSignal } = {}): AsyncIterable<MemoryRecord[]> {
+    let batch: MemoryRecord[] = []
+    for (const record of this.records.values()) {
+      if (options.signal?.aborted) return
+      batch.push({
+        ...record,
+        tags: [...record.tags],
+        metadata: { ...record.metadata },
+      })
+      if (batch.length >= EXPORT_BATCH) {
+        yield batch
+        batch = []
+      }
+    }
+    if (batch.length > 0) yield batch
+  }
+
+  /**
+   * Streams every relation on every entity card under every namespace
+   * directory. Source paths become memory ids again through the live path map,
+   * and the deterministic edge ids make repeated exports idempotent.
+   */
+  async *exportGraphEdges(options: { signal?: AbortSignal } = {}): AsyncIterable<GraphEdge[]> {
+    const reverseMemoryPaths = new Map<string, string>()
+    for (const [id, file] of this.filePaths) {
+      reverseMemoryPaths.set(path.resolve(file), id)
+    }
+    let ownerDirs: string[]
+    try {
+      ownerDirs = readdirSync(this.entitiesDirectory, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name)
+        .sort((left, right) => left.localeCompare(right))
+    } catch {
+      return
+    }
+
+    const seen = new Set<string>()
+    let batch: GraphEdge[] = []
+    for (const dirName of ownerDirs) {
+      if (options.signal?.aborted) return
+      const directory = path.join(this.entitiesDirectory, dirName)
+      let files: Dirent[]
+      try {
+        files = readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
+          left.name.localeCompare(right.name),
+        )
+      } catch {
+        continue
+      }
+      for (const file of files) {
+        if (!file.isFile() || !file.name.toLowerCase().endsWith('.md')) continue
+        if (options.signal?.aborted) return
+        const entityFile = path.join(directory, file.name)
+        let parsed: ReturnType<typeof parseDocument>
+        try {
+          parsed = parseDocument(readFileSync(entityFile, 'utf8'))
+        } catch {
+          continue
+        }
+        if (!parsed) continue
+        const frontmatter = parsed.frontmatter
+        const fallbackName = path.basename(file.name, path.extname(file.name))
+        const cardName =
+          (typeof frontmatter['name'] === 'string' && frontmatter['name'].trim()) || fallbackName
+        const subjectName = displayEntityName(cardName)
+        const subjectId =
+          (typeof frontmatter['id'] === 'string' && frontmatter['id'].trim()) ||
+          canonicalEntityId(subjectName)
+        if (!subjectId) continue
+        const ownerRaw = typeof frontmatter['owner'] === 'string' ? frontmatter['owner'] : ''
+        const mappedOwner = ownerFromEntityDirectory(dirName)
+        const owner = canonicalUserId(ownerRaw.trim() || mappedOwner)
+        const card = this.readEntityCard(entityFile, subjectName)
+        const entries: Array<{ entry: EntityRelationEntry; active: boolean }> = [
+          ...card.current.map((entry) => ({ entry, active: true })),
+          ...card.historical.map((entry) => ({ entry, active: false })),
+        ]
+        for (const { entry, active } of entries) {
+          const validFrom = normalizeRelationDate(entry.validFrom) ?? '1970-01-01T00:00:00.000Z'
+          const validTo = active ? null : normalizeRelationDate(entry.validTo)
+          const edgeId = deterministicEdgeId(
+            owner,
+            subjectId,
+            entry.predicate,
+            entry.objectId,
+            validFrom,
+            validTo,
+          )
+          if (seen.has(edgeId)) continue
+          seen.add(edgeId)
+          let sourceMemoryId: string | undefined
+          if (entry.source) {
+            const resolved = path.resolve(path.dirname(entityFile), entry.source)
+            sourceMemoryId = reverseMemoryPaths.get(resolved)
+          }
+          const edge: GraphEdge = {
+            id: edgeId,
+            owner,
+            subject_id: subjectId,
+            subject_name: subjectName,
+            predicate: entry.predicate,
+            object_id: entry.objectId,
+            object_name: entry.objectName,
+            valid_from: validFrom,
+            valid_to: validTo,
+            ...(sourceMemoryId ? { source_memory_id: sourceMemoryId } : {}),
+          }
+          batch.push(edge)
+          if (batch.length >= EXPORT_BATCH) {
+            yield batch
+            batch = []
+          }
+        }
+      }
+    }
+    if (batch.length > 0) yield batch
+  }
+
+  /**
+   * Writes exported relations into Obsidian entity cards: active relations go
+   * to `## Current Relations` (with their source-memory link), closed ones to
+   * `## Historical Relations`. Cards are rewritten atomically.
+   */
+  async importGraphEdges(
+    edges: GraphEdge[],
+    options: {
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    } = {},
+  ): Promise<number> {
+    if (edges.length === 0) return 0
+    interface Group {
+      owner: string
+      subjectId: string
+      subjectName: string
+      edges: GraphEdge[]
+    }
+    const groups = new Map<string, Group>()
+    for (const edge of edges) {
+      if (options.signal?.aborted) break
+      const owner = canonicalUserId(edge.owner)
+      const subjectName = displayEntityName(edge.subject_name)
+      const subjectId = edge.subject_id || canonicalEntityId(subjectName)
+      if (!subjectId) continue
+      const key = `${owner}\u0000${subjectId}`
+      const group = groups.get(key)
+      if (group) group.edges.push(edge)
+      else groups.set(key, { owner, subjectId, subjectName, edges: [edge] })
+    }
+
+    let added = 0
+    for (const group of groups.values()) {
+      if (options.signal?.aborted) break
+      const now = new Date().toISOString()
+      const subjectFile = this.entityPath(group.owner, group.subjectId)
+      const existed = existsSync(subjectFile)
+      const card = this.readEntityCard(subjectFile, group.subjectName)
+      let changed = !existed
+      for (const edge of group.edges) {
+        const predicate = displayEntityName(edge.predicate)
+        const objectName = displayEntityName(edge.object_name)
+        const objectId = edge.object_id || canonicalEntityId(objectName)
+        if (!predicate || !objectId) continue
+        const validFrom = fileDate(edge.valid_from)
+        if (edge.valid_to === null || edge.valid_to === undefined || edge.valid_to === '') {
+          const duplicate = card.current.find((entry) =>
+            sameRelation(entry, { predicate, objectId }),
+          )
+          const source = this.memoryLinkPath(edge.source_memory_id, subjectFile)
+          if (!duplicate) {
+            card.current.push({
+              predicate,
+              objectId,
+              objectName,
+              validFrom,
+              validTo: null,
+              ...(source ? { source } : {}),
+            })
+            added += 1
+            changed = true
+          } else if (!duplicate.source && source) {
+            // A relation copied before its source memory reached the staging
+            // store gets its link on the reconciliation pass.
+            duplicate.source = source
+            changed = true
+          }
+        } else {
+          const validTo = fileDate(edge.valid_to)
+          // A closed relation replaces the still-active copy an earlier pass
+          // copied, unless the active copy starts after the closing date (a
+          // re-added relation keeps both lines).
+          const activeIndex = card.current.findIndex(
+            (entry) =>
+              sameRelation(entry, { predicate, objectId }) &&
+              entry.validFrom.localeCompare(validTo) <= 0,
+          )
+          if (activeIndex >= 0) {
+            card.current.splice(activeIndex, 1)
+            changed = true
+          }
+          const duplicate = card.historical.some(
+            (entry) =>
+              sameRelation(entry, { predicate, objectId }) &&
+              entry.validFrom === validFrom &&
+              (entry.validTo ?? '') === validTo,
+          )
+          if (!duplicate) {
+            card.historical.push({
+              predicate,
+              objectId,
+              objectName,
+              validFrom,
+              validTo,
+            })
+            added += 1
+            changed = true
+          }
+        }
+        this.ensureEntityStub(group.owner, objectId, objectName, now)
+      }
+      if (changed) this.writeEntityCard(subjectFile, group.owner, card, now)
+    }
+    return added
+  }
+
+  /** Live record count plus the number of temporal relations on disk. */
+  async countAllRecords(signal?: AbortSignal): Promise<{
+    memories: number
+    graphEdges: number
+    stagedMemories: number
+    stagedGraphEdges: number
+  }> {
+    return {
+      memories: this.records.size,
+      graphEdges: await this.countGraphEdges(signal),
+      stagedMemories: 0,
+      stagedGraphEdges: 0,
+    }
+  }
+
+  private async countGraphEdges(signal?: AbortSignal): Promise<number> {
+    let total = 0
+    for await (const batch of this.exportGraphEdges({ ...(signal ? { signal } : {}) })) {
+      total += batch.length
+    }
+    return total
+  }
+
+  /**
+   * Moves the live Markdown trees aside when a migration leaves this backend.
+   * Only non-empty directories are renamed, so an unused empty `long_term/`
+   * stays available for a later switch back.
+   */
+  async archiveCurrentToBackup(runId: string): Promise<MemoryMigrationBackup[]> {
+    const now = new Date().toISOString()
+    const pairs = [
+      {
+        live: this.directory,
+        source: 'long_term' as const,
+        recordCount: this.records.size,
+        graphEdgeCount: 0,
+      },
+      {
+        live: this.entitiesDirectory,
+        source: 'entities' as const,
+        recordCount: countMarkdownFiles(this.entitiesDirectory),
+        graphEdgeCount: await this.countGraphEdges(),
+      },
+    ]
+    const backups: MemoryMigrationBackup[] = []
+    const moved: Array<{ from: string; to: string }> = []
+    try {
+      for (const pair of pairs) {
+        if (!existsSync(pair.live) || !hasEntries(pair.live)) continue
+        const target = path.join(
+          path.dirname(pair.live),
+          `${path.basename(pair.live)}${FILE_BACKUP_SUFFIX}${runId}`,
+        )
+        if (existsSync(target)) {
+          throw new Error(`Migration backup already exists: ${target}`)
+        }
+        renameSync(pair.live, target)
+        moved.push({ from: pair.live, to: target })
+        writeFileBackupMeta(target, runId, pair.recordCount, pair.graphEdgeCount)
+        backups.push({
+          id: `file_directory:${path.basename(target)}`,
+          kind: 'file_directory',
+          name: path.basename(target),
+          source: pair.source,
+          recordCount: pair.recordCount,
+          dimension: null,
+          embedderModel: null,
+          createdAt: now,
+        })
+      }
+    } catch (err) {
+      for (const action of moved.reverse()) {
+        try {
+          renameSync(action.to, action.from)
+        } catch {
+          // A failed rollback is reported by the migration status, not hidden.
+        }
+      }
+      throw err
+    }
+    return backups
+  }
+
+  /**
+   * Opens the sibling staging trees of one migration run. The staging store
+   * keeps the live directory layout, and computes source links against the
+   * live directories, so `commit` can rename them into place unchanged.
+   */
+  async beginMigrationStaging(options: {
+    runId: string
+    embedder?: EmbedderDescriptor
+    signal?: AbortSignal
+  }): Promise<MemoryMigrationStagingSession> {
+    const runId = options.runId
+    const memoryParent = path.dirname(this.directory)
+    const entitiesParent = path.dirname(this.entitiesDirectory)
+    const stagingMemory = path.join(
+      memoryParent,
+      `${path.basename(this.directory)}${FILE_STAGING_SUFFIX}${runId}`,
+    )
+    const stagingEntities = path.join(
+      entitiesParent,
+      `${path.basename(this.entitiesDirectory)}${FILE_STAGING_SUFFIX}${runId}`,
+    )
+    rmSync(stagingMemory, { recursive: true, force: true })
+    rmSync(stagingEntities, { recursive: true, force: true })
+    mkdirSync(stagingMemory, { recursive: true })
+    mkdirSync(stagingEntities, { recursive: true })
+    const stagingStore = new FileMemoryStore(stagingMemory, {
+      entitiesDirectory: stagingEntities,
+      linkDirectory: this.directory,
+      linkEntitiesDirectory: this.entitiesDirectory,
+    })
+    try {
+      await stagingStore.init()
+    } catch (err) {
+      rmSync(stagingMemory, { recursive: true, force: true })
+      rmSync(stagingEntities, { recursive: true, force: true })
+      throw err
+    }
+    if (options.signal?.aborted) {
+      await stagingStore.close()
+      rmSync(stagingMemory, { recursive: true, force: true })
+      rmSync(stagingEntities, { recursive: true, force: true })
+      throw new Error('Memory migration staging was cancelled')
+    }
+
+    const closeStaging = async (): Promise<void> => {
+      try {
+        await stagingStore.close()
+      } catch {
+        // Closing only drops in-memory maps.
+      }
+    }
+
+    const session: MemoryMigrationStagingSession = {
+      runId,
+      writeMemories: async (batch, signal): Promise<void> => {
+        if (signal?.aborted) throw new Error('Memory migration staging was cancelled')
+        for (const item of batch) await stagingStore.upsert(item.record)
+      },
+      deleteMemories: async (ids, signal): Promise<void> => {
+        if (signal?.aborted) throw new Error('Memory migration staging was cancelled')
+        for (const id of ids) await stagingStore.delete(id, { hard: true })
+      },
+      writeGraphEdges: async (batch, signal): Promise<void> => {
+        if (signal?.aborted) throw new Error('Memory migration staging was cancelled')
+        await stagingStore.importGraphEdges(batch.map((item) => item.edge))
+      },
+      commit: async (commitOptions = {}): Promise<{ backupsCreated: MemoryMigrationBackup[] }> => {
+        const existingEntityEdgeCount = await this.countGraphEdges()
+        await closeStaging()
+        const signal = commitOptions.signal
+        const createdAt = new Date().toISOString()
+        const backupsCreated: MemoryMigrationBackup[] = []
+        const actions: Array<{
+          live: string
+          staging: string
+          backup: string | null
+          placed: boolean
+        }> = []
+        const pairs = [
+          {
+            live: this.directory,
+            staging: stagingMemory,
+            source: 'long_term' as const,
+            recordCount: () => this.records.size,
+            graphEdgeCount: () => 0,
+          },
+          {
+            live: this.entitiesDirectory,
+            staging: stagingEntities,
+            source: 'entities' as const,
+            recordCount: () => countMarkdownFiles(this.entitiesDirectory),
+            graphEdgeCount: () => existingEntityEdgeCount,
+          },
+        ]
+        try {
+          for (const pair of pairs) {
+            if (signal?.aborted) throw new Error('Memory migration commit was cancelled')
+            const action = {
+              live: pair.live,
+              staging: pair.staging,
+              backup: null as string | null,
+              placed: false,
+            }
+            actions.push(action)
+            if (existsSync(pair.live) && hasEntries(pair.live)) {
+              const backup = path.join(
+                path.dirname(pair.live),
+                `${path.basename(pair.live)}${FILE_BACKUP_SUFFIX}${runId}`,
+              )
+              if (existsSync(backup)) {
+                throw new Error(`Migration backup already exists: ${backup}`)
+              }
+              const recordCount = pair.recordCount()
+              renameSync(pair.live, backup)
+              action.backup = backup
+              writeFileBackupMeta(backup, runId, recordCount, pair.graphEdgeCount())
+              backupsCreated.push({
+                id: `file_directory:${path.basename(backup)}`,
+                kind: 'file_directory',
+                name: path.basename(backup),
+                source: pair.source,
+                recordCount,
+                dimension: null,
+                embedderModel: null,
+                createdAt,
+              })
+            } else if (existsSync(pair.live)) {
+              rmSync(pair.live, { recursive: true, force: true })
+            }
+            mkdirSync(path.dirname(pair.live), { recursive: true })
+            renameSync(pair.staging, pair.live)
+            action.placed = true
+          }
+        } catch (err) {
+          for (const action of actions.reverse()) {
+            try {
+              if (action.placed) renameSync(action.live, action.staging)
+              if (action.backup) renameSync(action.backup, action.live)
+            } catch {
+              // Best-effort rollback; the thrown error still tells the truth.
+            }
+          }
+          throw err
+        }
+        await this.init()
+        return { backupsCreated }
+      },
+      abort: async (): Promise<void> => {
+        await closeStaging()
+        rmSync(stagingMemory, { recursive: true, force: true })
+        rmSync(stagingEntities, { recursive: true, force: true })
+      },
+    }
+    return session
+  }
+
+  /**
+   * File memory is lexical by design: there is neither a vector collection to
+   * re-embed nor an embedder the directory depends on, so the answer always
+   * reports compatibility. Backups beside the directory are still listed.
+   */
+  async inspectMigrationStatus(options: {
+    embedder: EmbedderDescriptor
+    probeDimension?: () => Promise<number | null>
+    signal?: AbortSignal
+  }): Promise<Omit<MemoryMigrationStatusSnapshot, 'job'>> {
+    const listed = await this.listBackups(options.signal)
+    return {
+      storeName: this.name,
+      currentEmbedder: options.embedder,
+      needsReembed: false,
+      canReembed: false,
+      collections: [
+        {
+          name: 'long_term',
+          recordCount: this.records.size,
+          stagedLexicalCount: 0,
+          dimension: null,
+          embedderKind: null,
+          embedderModel: null,
+          embedderFingerprint: null,
+          status: 'compatible',
+        },
+        {
+          name: 'entities',
+          recordCount: await this.countGraphEdges(),
+          stagedLexicalCount: 0,
+          dimension: null,
+          embedderKind: null,
+          embedderModel: null,
+          embedderFingerprint: null,
+          status: 'compatible',
+        },
+      ],
+      backups: listed.backups,
+      stagingLeftovers: listed.stagingLeftovers,
+    }
+  }
+
+  async listBackups(signal?: AbortSignal): Promise<{
+    backups: MemoryMigrationBackup[]
+    stagingLeftovers: string[]
+  }> {
+    const root = path.dirname(this.directory)
+    const file = listFileMemoryBackups(root)
+    if (signal?.aborted) return { backups: [], stagingLeftovers: [] }
+    const chroma = listChromaDirectoryBackups(root)
+    const seen = new Set<string>()
+    const backups: MemoryMigrationBackup[] = []
+    for (const backup of [...file.backups, ...chroma]) {
+      if (seen.has(backup.id)) continue
+      seen.add(backup.id)
+      backups.push(backup)
+    }
+    return { backups, stagingLeftovers: [...file.stagingLeftovers] }
+  }
+
+  async cleanupBackups(
+    options: {
+      names?: string[]
+      includeStagingLeftovers?: boolean
+      signal?: AbortSignal
+    } = {},
+  ): Promise<MemoryBackupCleanupResult> {
+    const root = path.dirname(this.directory)
+    const includeStaging = options.includeStagingLeftovers === true
+    const requested = options.names
+    // Chroma-directory names are handled by their own helper; everything else
+    // goes through the file helper, which refuses a live or unrelated name
+    // instead of silently dropping it.
+    const fileNames = requested
+      ? requested.filter((name) => !directoryBackupName(name).startsWith(CHROMA_BACKUP_PREFIX))
+      : undefined
+    const chromaNames = requested
+      ? requested.filter((name) => directoryBackupName(name).startsWith(CHROMA_BACKUP_PREFIX))
+      : undefined
+    const file = cleanupFileMemoryBackups(root, {
+      ...(fileNames ? { names: fileNames } : {}),
+      ...(includeStaging ? { includeStagingLeftovers: true } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+    const chroma = cleanupChromaDirectoryBackups(root, chromaNames)
+    return {
+      deleted: [...file.deleted, ...chroma.deleted],
+      failed: [...file.failed, ...chroma.failed],
+    }
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {

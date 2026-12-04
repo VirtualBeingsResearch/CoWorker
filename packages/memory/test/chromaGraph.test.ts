@@ -4,7 +4,9 @@ import {
   ChromaHttpMemoryStore,
   MemoryEngine,
   NoopEmbedder,
+  type ChromaStoreWarning,
   type DistanceSpace,
+  type Embedder,
   type MemoryRelationInput,
 } from '../src/index.js'
 
@@ -79,18 +81,24 @@ function distanceFor(space: DistanceSpace, query: number[], embedding: number[])
   return total
 }
 
-/** A small Chroma v2 fake that filters metadata and serves `graph_edges` too. */
-function fakeChroma() {
+/**
+ * A small Chroma v2 fake that filters metadata, serves both edge collections,
+ * and rejects a vector whose dimension does not fit, exactly like real Chroma.
+ */
+function fakeChroma(options: { dimensions?: Record<string, number> } = {}) {
   const collectionIds: Record<string, string> = {
     memories: 'col-primary',
     memories_lexical: 'col-fallback',
     graph_edges: 'col-graph',
+    graph_edges_lexical: 'col-graph-fallback',
   }
   const spaces: Record<string, DistanceSpace> = {
     memories: 'l2',
     memories_lexical: 'l2',
     graph_edges: 'cosine',
+    graph_edges_lexical: 'cosine',
   }
+  const collectionMetadata: Record<string, Record<string, unknown>> = {}
   const items: Stored[] = []
   const collectionCreates: Array<Record<string, unknown>> = []
   const calls: Array<{
@@ -100,27 +108,45 @@ function fakeChroma() {
   }> = []
   const collectionName = (id: string): string | null =>
     Object.entries(collectionIds).find(([, value]) => value === id)?.[0] ?? null
+  const dimensionOf = (name: string): number =>
+    options.dimensions?.[name] ??
+    items.find((item) => item.collection === name)?.embedding.length ??
+    (name.endsWith('_lexical') ? 128 : DIM)
+  const collectionResponse = (name: string): Record<string, unknown> => ({
+    id: collectionIds[name],
+    name,
+    dimension: dimensionOf(name),
+    metadata: collectionMetadata[name] ?? {},
+    configuration_json: { hnsw_configuration: { space: spaces[name] } },
+  })
   const selected = (collection: string, where: Where | undefined): Stored[] =>
     items.filter((item) => item.collection === collection && matches(item.metadata, where))
   const json = (value: unknown, status = 200): Response =>
     new Response(JSON.stringify(value), { status })
+  const dimensionError = (name: string, vector: number[] | undefined): Response =>
+    json(
+      {
+        detail: `Collection expecting embedding with dimension of ${dimensionOf(name)}, got ${vector?.length ?? 0}`,
+      },
+      400,
+    )
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = String(input)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     if (url.endsWith('/heartbeat')) return json({})
     if (url.endsWith('/collections')) {
+      if ((init?.method ?? 'POST').toUpperCase() === 'GET') {
+        return json(Object.keys(collectionIds).map(collectionResponse))
+      }
       const name = String(body['name'])
-      collectionCreates.push(body)
       const id = collectionIds[name]
       if (!id) return json({}, 404)
-      const first = items.find((item) => item.collection === name)
-      return json({
-        id,
-        name,
-        dimension: first ? first.embedding.length : DIM,
-        configuration_json: { hnsw_configuration: { space: spaces[name] } },
-      })
+      collectionCreates.push(body)
+      if (body['metadata']) {
+        collectionMetadata[name] = body['metadata'] as Record<string, unknown>
+      }
+      return json(collectionResponse(name))
     }
     const countMatch = url.match(/\/collections\/([^/]+)\/count$/)
     if (countMatch) {
@@ -143,6 +169,11 @@ function fakeChroma() {
       const embeddings = body['embeddings'] as number[][]
       const documents = body['documents'] as string[]
       const metadatas = body['metadatas'] as Array<Record<string, unknown>>
+      for (const embedding of embeddings) {
+        if (!embedding || embedding.length !== dimensionOf(name)) {
+          return dimensionError(name, embedding)
+        }
+      }
       ids.forEach((id, index) => {
         const existing = items.findIndex((item) => item.collection === name && item.id === id)
         if (existing >= 0) items.splice(existing, 1)
@@ -182,6 +213,7 @@ function fakeChroma() {
     )
     if (action === 'query') {
       const query = (body['query_embeddings'] as number[][])[0] ?? []
+      if (query.length !== dimensionOf(name)) return dimensionError(name, query)
       const ranked = matching
         .map((item) => ({ item, distance: distanceFor(spaces[name]!, query, item.embedding) }))
         .sort(
@@ -211,8 +243,13 @@ function fakeChroma() {
     items,
     collectionCreates,
     calls,
+    seed(item: Stored): void {
+      items.push(item)
+    },
     graphQueries: () =>
       calls.filter((call) => call.action === 'query' && call.collection === 'graph_edges'),
+    lexicalGraphQueries: () =>
+      calls.filter((call) => call.action === 'query' && call.collection === 'graph_edges_lexical'),
   }
 }
 
@@ -223,21 +260,30 @@ afterEach(async () => {
   while (stores.length > 0) await stores.pop()?.close()
 })
 
-async function openStore(chroma: ReturnType<typeof fakeChroma>): Promise<ChromaHttpMemoryStore> {
+async function openStore(
+  chroma: ReturnType<typeof fakeChroma>,
+  onWarning?: (warning: ChromaStoreWarning) => void,
+): Promise<ChromaHttpMemoryStore> {
   const store = new ChromaHttpMemoryStore({
     baseUrl: 'http://chroma.test',
     fetchImpl: chroma.fetchImpl,
     repairRetryDelaysMs: [0, 0],
+    ...(onWarning ? { onWarning } : {}),
   })
   stores.push(store)
   await store.init()
   return store
 }
 
-function graphItem(chroma: ReturnType<typeof fakeChroma>, subject: string, object: string) {
+function graphItem(
+  chroma: ReturnType<typeof fakeChroma>,
+  subject: string,
+  object: string,
+  collection = 'graph_edges',
+) {
   return chroma.items.find(
     (item) =>
-      item.collection === 'graph_edges' &&
+      item.collection === collection &&
       item.metadata['subject_id'] === canonicalEntityId(subject) &&
       item.metadata['object_id'] === canonicalEntityId(object),
   )
@@ -401,12 +447,147 @@ it('falls back to a lexical projection when no embedder is available', async () 
     sourceMemoryId: 'mem_1',
     now: '2026-05-01T00:00:00.000Z',
   })
-  const stored = graphItem(chroma, '小王', '支付重构项目')!
+  // Without a real vector the edge is staged in the 128-dim fallback
+  // collection, never in a collection whose dimension is fixed by real data.
+  const stored = graphItem(chroma, '小王', '支付重构项目', 'graph_edges_lexical')!
   expect(stored.embedding).toHaveLength(128)
+  expect(graphItem(chroma, '小王', '支付重构项目')).toBeUndefined()
   const result = await store.queryGraph({
     owners: ['agent'],
     query: '小王',
     maxHops: 1,
   })
   expect(result.edges.map((edge) => edge.object_name)).toEqual(['支付重构项目'])
+})
+
+/** An embedder that records every text it was asked for. */
+function recordingEmbedder(dimension: number): Embedder & { calls: string[] } {
+  const calls: string[] = []
+  return {
+    name: 'recording',
+    model: 'test-model',
+    dimension,
+    calls,
+    async embed(text: string): Promise<number[] | null> {
+      calls.push(text)
+      return [1, 0, 0, 0].slice(0, dimension)
+    },
+    async embedBatch(texts: string[]): Promise<Array<number[] | null>> {
+      calls.push(...texts)
+      return texts.map(() => [1, 0, 0, 0].slice(0, dimension))
+    },
+  }
+}
+
+it('embeds the query before queryGraph so no 128-dim fallback reaches graph_edges', async () => {
+  const chroma = fakeChroma({ dimensions: { graph_edges: 4 } })
+  const store = await openStore(chroma)
+  await store.applyRelations(
+    'agent',
+    [{ subject: '小王', predicate: '跟进', object: '支付重构项目', op: 'add' }],
+    { sourceMemoryId: 'mem_1', embed, now: '2026-05-01T00:00:00.000Z' },
+  )
+  const embedder = recordingEmbedder(4)
+  const memory = new MemoryEngine({ store, embedder })
+  engines.push(memory)
+  await memory.init()
+
+  const result = await memory.queryGraph({
+    owners: ['agent'],
+    query: '小王跟进的项目',
+    maxHops: 1,
+  })
+  expect(result.edges.map((edge) => edge.object_name)).toEqual(['支付重构项目'])
+  // The configured embedder was asked for the query, and the vector went to
+  // `graph_edges`; the old bug skipped this and sent a 128-dim lexical vector.
+  expect(embedder.calls).toContain('小王跟进的项目')
+  expect(chroma.graphQueries().length).toBeGreaterThan(0)
+  expect(chroma.lexicalGraphQueries().length).toBeGreaterThan(0)
+})
+
+/** A legacy edge collection locked to 768 dimensions. */
+function seedLegacyGraphEdge(chroma: ReturnType<typeof fakeChroma>): void {
+  const vector = Array.from({ length: 768 }, () => 0.01)
+  chroma.seed({
+    collection: 'graph_edges',
+    id: 'legacy-edge',
+    document: 'Alice owns Legacy Project',
+    embedding: vector,
+    metadata: {
+      owner: 'agent',
+      subject_id: canonicalEntityId('Alice'),
+      subject_name: 'Alice',
+      predicate: 'owns',
+      object_id: canonicalEntityId('Legacy Project'),
+      object_name: 'Legacy Project',
+      valid_from: '2025-01-01T00:00:00.000Z',
+      valid_from_ms: Date.parse('2025-01-01T00:00:00.000Z'),
+      valid_to: '',
+      valid_to_ms: 0,
+      source_memory_id: 'legacy-memory',
+    },
+  })
+}
+
+it('stages relations in graph_edges_lexical against a 768-dim graph_edges and reads both', async () => {
+  const chroma = fakeChroma()
+  seedLegacyGraphEdge(chroma)
+  const warnings: ChromaStoreWarning[] = []
+  const store = await openStore(chroma, (warning) => warnings.push(warning))
+  const memory = new MemoryEngine({ store, embedder: new NoopEmbedder() })
+  engines.push(memory)
+  await memory.init()
+
+  const applied = await memory.applyRelations(
+    [{ subject: '小王', predicate: '跟进', object: '支付重构项目', op: 'add' }],
+    { userId: 'agent', sourceMemoryId: 'mem_1' },
+  )
+  expect(applied.added).toBe(1)
+  const staged = graphItem(chroma, '小王', '支付重构项目', 'graph_edges_lexical')!
+  expect(staged.embedding).toHaveLength(128)
+  expect(graphItem(chroma, '小王', '支付重构项目')).toBeUndefined()
+
+  const result = await memory.queryGraph({
+    owners: ['agent'],
+    query: 'Alice 小王',
+    maxHops: 1,
+  })
+  expect(result.edges.map((edge) => `${edge.subject_name}->${edge.object_name}`)).toEqual(
+    expect.arrayContaining(['Alice->Legacy Project', '小王->支付重构项目']),
+  )
+  expect(warnings.some((warning) => warning.code === 'embedding_dimension_mismatch')).toBe(false)
+})
+
+it('stages mismatched relation vectors and warns once when the graph query falls back', async () => {
+  const chroma = fakeChroma()
+  seedLegacyGraphEdge(chroma)
+  const warnings: ChromaStoreWarning[] = []
+  const store = await openStore(chroma, (warning) => warnings.push(warning))
+  const embedder = recordingEmbedder(4)
+  const memory = new MemoryEngine({ store, embedder })
+  engines.push(memory)
+  await memory.init()
+
+  await memory.applyRelations(
+    [{ subject: '小王', predicate: '跟进', object: '支付重构项目', op: 'add' }],
+    { userId: 'agent', sourceMemoryId: 'mem_1' },
+  )
+  // The 4-dim vector cannot go to the 768-dim collection: the edge is staged
+  // in the lexical sibling and the caller sees one warning, not an HTTP 400.
+  const staged = graphItem(chroma, '小王', '支付重构项目', 'graph_edges_lexical')!
+  expect(staged.embedding).toHaveLength(128)
+  expect(graphItem(chroma, '小王', '支付重构项目')).toBeUndefined()
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await memory.queryGraph({
+      owners: ['agent'],
+      query: 'Alice 小王',
+      maxHops: 1,
+    })
+    expect(result.edges.map((edge) => `${edge.subject_name}->${edge.object_name}`)).toEqual(
+      expect.arrayContaining(['Alice->Legacy Project', '小王->支付重构项目']),
+    )
+  }
+  expect(warnings.map((warning) => warning.code)).toEqual(['embedding_dimension_mismatch'])
+  expect(warnings[0]!.detail).toContain('768')
 })

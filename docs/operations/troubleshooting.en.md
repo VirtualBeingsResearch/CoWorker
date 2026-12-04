@@ -106,9 +106,7 @@ automatically. If the Agent stays on a backup model for a long time, check
 item 6 and `LLM__FALLBACK_RECOVERY_SECONDS` (a negative value disables automatic
 recovery), or switch back manually.
 
-After a change of the long-term-memory embedding model, new writes use the new
-model immediately; existing Chroma data cannot be assumed compatible with the
-other embedding model, so migration requirements come first.
+When changing the long-term-memory embedding model or switching storage backends (`file` ↔ `mem0`), Coworker does not automatically rewrite existing data on startup (to avoid unintended embedding API spend from misconfiguration). While a Chroma collection's dimension or model fingerprint does not match, long-term memory and relation-graph queries fall back to lexical matching and new writes are staged safely in `memories_lexical` / `graph_edges_lexical`. Once you verify the target setup, trigger online re-embedding or cross-backend hot-swap from the Admin Console (**Memory Center → Long-term memory**) or run `node packages/server/dist/cli.js --memory-migrate-check` / `--memory-migrate [--to file|mem0]`; concurrent writes during migration are staged and reconciled before the live hot-swap, and the previous collections or directories are retained as backups until you confirm cleanup. The panel's **Probe model and refresh** (and `--memory-migrate-check`) actually loads the target embedding model and checks that the target Chroma answers (or, for a managed server, that the `chroma` CLI executes); the first load can take tens of seconds to several minutes, while a normal refresh never triggers it.
 
 ## Memory, task, or context problems
 

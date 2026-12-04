@@ -127,8 +127,8 @@ fallbacks 和 vision 设置。容器或服务管理器注入环境变量时，�
 | `MEMORY__MEM0_LLM_PROVIDER` | `""`（跟随主线） | mem0 记忆提取的独立 provider；留空跟随运行态主线 provider（包括手动切换与失败降级），也可显式指定 Brain provider 名称或类型，复用匹配实例的凭据和有效 `base_url`。修改后热生效，无需重启 |
 | `MEMORY__MEM0_LLM_MODEL` | `""`（跟随主线） | mem0 记忆提取的独立模型 ID；provider 也留空时跟随运行态主线模型。显式指定 provider 但留空模型时，使用该 provider 的 `default_model`（无则 `LLM__DEFAULT_MODEL`）。模型 ID 原样传给对应 API 方言；修改后热生效，无需重启 |
 | `MEMORY__MEM0_LLM_THINKING` | `false` | mem0 抽取 LLM 的 thinking 开关；对已知思考模型注入对应参数（抽取是结构化 JSON 任务，默认关闭避免思考占用 token）。修改后热生效，无需重启 |
-| `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | mem0 使用的嵌入模型；已有数据时直接切换会让旧向量与新模型不匹配 |
-| `MEMORY__EMBEDDER` | mem0 后端为 `local`，其余为 `noop` | 嵌入方式：`local`（复用容器记忆栈打包的 sentence-transformers 模型，需要 Python 运行时）、`openai_compat`（通过 `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL` 调用嵌入 API）或 `noop`（不产生向量）。没有嵌入模型时检索退化为词法排序，并保留排序内的全部结果直到条数上限 |
+| `MEMORY__MEM0_EMBEDDER_MODEL` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` | mem0 使用的嵌入模型；已有 Chroma 数据时切换模型会自动降级检索并暂存新写入，需在管理后台“记忆中心 → 长期记忆”或通过 `--memory-migrate` 显式执行在线迁移与热切换 |
+| `MEMORY__EMBEDDER` | mem0 后端为 `local`，其余为 `noop` | 嵌入方式：`local`（复用容器记忆栈打包的 sentence-transformers 模型，需要 Python 运行时）、`openai_compat`（通过 `MEMORY__EMBED_BASE_URL` / `MEMORY__EMBED_API_KEY` / `MEMORY__EMBED_MODEL` 调用嵌入 API）或 `noop`（不产生向量）。没有嵌入模型时检索退化为词法排序，并保留排序内的全部结果直到条数上限；更换模型或切换 `file` ↔ `mem0` 存储后端时，可通过管理后台在线迁移热切换，或在命令行运行 `--memory-migrate-check` / `--memory-migrate [--to file\|mem0]` |
 | `COWORKER_EMBED_PYTHON` | 空（跟随 `COWORKER_PYTHON`） | 可选，仅覆盖 `MEMORY__EMBEDDER=local` 使用的 Python 解释器，优先于 `COWORKER_PYTHON`；该解释器需安装 sentence-transformers |
 
 ### Agent

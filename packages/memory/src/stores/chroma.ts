@@ -12,14 +12,22 @@ import {
   type MemoryRelationInput,
 } from '../graph.js'
 import { rankLexically } from '../lexical.js'
-import type {
-  MemoryDeleteOptions,
-  MemoryIndexRepairOptions,
-  MemoryIndexRepairProblem,
-  MemoryIndexRepairReport,
-  MemoryListFilter,
-  MemorySearchOptions,
-  MemoryStore,
+import { DEFAULT_LOCAL_EMBED_MODEL } from '../embedders.js'
+import {
+  type CollectionEmbedderStatus,
+  type EmbedderCompatibilityState,
+  type EmbedderDescriptor,
+  type MemoryBackupCleanupResult,
+  type MemoryDeleteOptions,
+  type MemoryIndexRepairOptions,
+  type MemoryIndexRepairProblem,
+  type MemoryIndexRepairReport,
+  type MemoryListFilter,
+  type MemoryMigrationBackup,
+  type MemoryMigrationStagingSession,
+  type MemoryMigrationStatusSnapshot,
+  type MemorySearchOptions,
+  type MemoryStore,
 } from '../interfaces.js'
 import { canonicalUserId, userIdsEquivalentTo } from '../users.js'
 import { isNormalized, normalizeVector } from '../vectors.js'
@@ -32,6 +40,8 @@ export interface ChromaHttpStoreOptions {
   fallbackCollectionName?: string
   /** Collection holding temporal entity-relation edges. */
   graphCollectionName?: string
+  /** Collection for graph edges written without a real embedding. */
+  graphFallbackCollectionName?: string
   tenant?: string
   database?: string
   timeoutMs?: number
@@ -42,6 +52,11 @@ export interface ChromaHttpStoreOptions {
   onIndexRepair?: (report: MemoryIndexRepairReport) => void
   /** Waits before an embedding or a write is tried again during `repairIndex`. */
   repairRetryDelaysMs?: number[]
+  /**
+   * Accepted for configurations written before the engine owned migration
+   * retries; new callers pass `migrationRetryDelaysMs` to `MemoryEngine`.
+   */
+  reembedRetryDelaysMs?: number[]
 }
 
 export type ChromaStoreWarning =
@@ -49,6 +64,12 @@ export type ChromaStoreWarning =
   | { code: 'embedding_request_failed'; detail: string }
   /** A search selected records the vector index lost; the next start writes them again. */
   | { code: 'vector_index_incomplete'; detail: string }
+  /**
+   * The server reports a version older than `MIN_CHROMA_VERSION`; `detail` is
+   * the version it reports. Older servers do not describe what a collection
+   * holds, so the index repair and migration checks cannot inspect them.
+   */
+  | { code: 'unsupported_server_version'; detail: string }
 
 /** A non-2xx answer from Chroma. `status` and `body` tell failures apart. */
 export class ChromaHttpError extends Error {
@@ -82,6 +103,7 @@ interface CollectionGetResponse {
 
 interface CollectionResponse {
   id: string
+  name?: string
   dimension?: number | null
   configuration_json?: {
     hnsw_configuration?: { space?: unknown }
@@ -90,6 +112,13 @@ interface CollectionResponse {
     hnsw?: { space?: unknown }
   }
   metadata?: Record<string, unknown>
+}
+
+/** What this store knows about one collection between requests. */
+interface CollectionState {
+  name: string
+  dimension: number | null
+  metadata: Record<string, unknown>
 }
 
 interface EnsuredCollection {
@@ -126,6 +155,7 @@ const FALLBACK_VECTOR_DIM = 128
 const DEFAULT_COLLECTION = 'memories'
 const DEFAULT_FALLBACK_COLLECTION = 'memories_lexical'
 const DEFAULT_GRAPH_COLLECTION = 'graph_edges'
+const DEFAULT_GRAPH_FALLBACK_COLLECTION = 'graph_edges_lexical'
 /** Entity rows read per page while rebuilding the lightweight alias map. */
 const ENTITY_ALIAS_PAGE = 1_000
 /** Vector candidates requested per beam step. */
@@ -138,6 +168,29 @@ const LEXICAL_SCAN_LIMIT = 2000
 const MAX_VECTOR_CANDIDATES = 100
 /** Oldest Chroma server the store supports; `pyproject.toml` asks for the same version. */
 export const MIN_CHROMA_VERSION = '1.5'
+
+/**
+ * Orders two dotted versions by their numeric components. Only a version that
+ * parses can be older: an unrecognised string is reported as-is rather than
+ * making the store refuse a server it may well support.
+ */
+export function isVersionOlder(version: string, minimum: string): boolean {
+  const left = parseVersion(version)
+  const right = parseVersion(minimum)
+  if (!left || !right) return false
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const mine = left[index] ?? 0
+    const theirs = right[index] ?? 0
+    if (mine !== theirs) return mine < theirs
+  }
+  return false
+}
+
+function parseVersion(value: string): number[] | null {
+  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(value.trim())
+  if (!match) return null
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)]
+}
 /**
  * Ids listed in one request while checking for lost records. Listing skips
  * the rows before its offset, so few large pages cost less than many small
@@ -161,10 +214,24 @@ const INDEX_REPAIR_BATCH = 32
 /** Records read and rewritten per metadata/vector backfill page. */
 const METADATA_BACKFILL_PAGE = 200
 const REPAIR_RETRY_DELAYS_MS = [1_000, 3_000]
+/** Records read per page while a migration copies a collection. */
+const REEMBED_PAGE = 200
+/** Ids deleted from a lexical collection per request after a swap. */
+const REEMBED_DELETE_PAGE = 200
+/** Collection metadata written by the store; read back by a status check. */
+const EMBEDDER_KIND_KEY = 'coworker:embedder_kind'
+const EMBEDDER_MODEL_KEY = 'coworker:embedder_model'
+const EMBEDDER_DIMENSION_KEY = 'coworker:embedder_dimension'
+const EMBEDDER_FINGERPRINT_KEY = 'coworker:embedder_fingerprint'
+const REEMBED_RUN_KEY = 'coworker:reembed_run_id'
+const BACKUP_SOURCE_KEY = 'coworker:backup_source'
+const BACKUP_CREATED_AT_KEY = 'coworker:backup_created_at'
 /** The error Chroma answers when its vector index cannot resolve a filtered record. */
 const UNRESOLVED_ID_TEXT = 'Error finding id'
 /** Unwinds a repair that was asked to stop; it is not a failure. */
 const REPAIR_STOPPED = new Error('Memory index repair stopped')
+/** Unwinds a re-embed whose caller aborted; it is reported as cancelled. */
+const REEMBED_ABORTED = new Error('Memory re-embed stopped')
 
 type RepairStop = { problem: MemoryIndexRepairProblem; detail?: string }
 
@@ -174,6 +241,57 @@ function errorText(err: unknown): string {
 
 function hasVector(vector: number[] | null): vector is number[] {
   return vector !== null && vector.length > 0
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Chroma accepts only scalar metadata values, so a key the caller or a legacy
+ * row left empty is dropped instead of failing the whole request.
+ */
+function scalarMetadata(
+  metadata: Record<string, unknown>,
+): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {}
+  for (const [key, value] of Object.entries(metadata)) {
+    if (typeof value === 'string' || typeof value === 'boolean') out[key] = value
+    else if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
+  }
+  return out
+}
+
+/** The metadata stamped on collections whose vectors one embedder produced. */
+function embedderCollectionMetadata(
+  embedder: EmbedderDescriptor,
+  dimension: number | null,
+): Record<string, string | number> {
+  const meta: Record<string, string | number> = {
+    [EMBEDDER_KIND_KEY]: embedder.kind,
+    [EMBEDDER_MODEL_KEY]: embedder.model ?? '',
+    [EMBEDDER_FINGERPRINT_KEY]: embedder.fingerprint,
+  }
+  const resolved = dimension ?? embedder.dimension
+  if (resolved !== null) meta[EMBEDDER_DIMENSION_KEY] = resolved
+  return meta
+}
+
+function metadataString(metadata: Record<string, unknown>, key: string): string | null {
+  const value = metadata[key]
+  return typeof value === 'string' && value ? value : null
+}
+
+function chunked<T>(items: T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let offset = 0; offset < items.length; offset += size) {
+    out.push(items.slice(offset, offset + size))
+  }
+  return out
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw REEMBED_ABORTED
 }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
@@ -425,6 +543,7 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private readonly collectionName: string
   private readonly fallbackCollectionName: string
   private readonly graphCollectionName: string
+  private readonly graphFallbackCollectionName: string
   private readonly tenant: string
   private readonly database: string
   private readonly timeoutMs: number
@@ -435,6 +554,13 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private primaryId: string | null = null
   private fallbackId: string | null = null
   private graphId: string | null = null
+  private graphFallbackId: string | null = null
+  /** The embedder writes are built with, once the engine told the store. */
+  private embedder: EmbedderDescriptor | null = null
+  /** Name, vector size, and metadata of every collection this store touched. */
+  private readonly collectionState = new Map<string, CollectionState>()
+  /** The version the server reported at start-up, when it answered one. */
+  private _serverVersion: string | null = null
   private readonly warned = new Set<string>()
   /** Lowercased entity name -> id/name per owner; never edge documents or vectors. */
   private readonly entityAliases = new Map<string, Map<string, { id: string; name: string }>>()
@@ -447,12 +573,23 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private readonly spacesById = new Map<string, DistanceSpace>()
   /** Collections whose scalar metadata has been completed by a repair pass. */
   private readonly metadataBackfilled = new Set<string>()
+  /**
+   * Set while a blue-green re-embed runs. Writes then stage into the lexical
+   * collection and are recorded for the delta reconciliation.
+   */
+  private reembedActive = false
+  /** Set while the swap runs: new writes wait, in-flight writes finish first. */
+  private writeGate: Promise<void> | null = null
+  private inflightWrites = 0
+  private writerIdleWaiters: Array<() => void> = []
 
   constructor(options: ChromaHttpStoreOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.collectionName = options.collectionName ?? DEFAULT_COLLECTION
     this.fallbackCollectionName = options.fallbackCollectionName ?? DEFAULT_FALLBACK_COLLECTION
     this.graphCollectionName = options.graphCollectionName ?? DEFAULT_GRAPH_COLLECTION
+    this.graphFallbackCollectionName =
+      options.graphFallbackCollectionName ?? DEFAULT_GRAPH_FALLBACK_COLLECTION
     this.tenant = options.tenant ?? 'default_tenant'
     this.database = options.database ?? 'default_database'
     this.timeoutMs = options.timeoutMs ?? 10_000
@@ -480,12 +617,102 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return (await res.json()) as T
   }
 
+  /**
+   * A request whose success carries no body: Chroma answers renames and
+   * deletes with 204/204-style empty responses, which must not be parsed.
+   */
+  private async requestVoid(url: string, init?: RequestInit): Promise<void> {
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const res = await this.fetchImpl(url, {
+      ...init,
+      headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+    })
+    if (!res.ok) {
+      const text = await res.text().catch(() => res.statusText)
+      throw new ChromaHttpError(`Chroma HTTP ${res.status} (${url}): ${text}`, res.status, text)
+    }
+    await res.text().catch(() => '')
+  }
+
   async probe(): Promise<void> {
     await this.requestJson(`${this.baseUrl}/api/v2/heartbeat`, { method: 'GET' })
+    await this.readServerVersion()
+  }
+
+  /**
+   * Reads the version the server itself reports. The `chroma --version` of the
+   * installed CLI is the version of its bundled Rust bindings, which lags the
+   * package, so only the server's own answer can be compared with
+   * `MIN_CHROMA_VERSION`. A server or fake that does not answer leaves the
+   * version unknown instead of failing the start.
+   */
+  private async readServerVersion(): Promise<void> {
+    for (const endpoint of ['/api/v2/version', '/api/v1/version']) {
+      let answer: unknown
+      try {
+        answer = await this.requestJson(`${this.baseUrl}${endpoint}`, { method: 'GET' })
+      } catch {
+        continue
+      }
+      if (typeof answer !== 'string' || !answer.trim()) continue
+      const version = answer.trim()
+      this._serverVersion = version
+      if (isVersionOlder(version, MIN_CHROMA_VERSION)) {
+        this.warnOnce({ code: 'unsupported_server_version', detail: version })
+      }
+      return
+    }
+  }
+
+  /** The version the server reported, or null when it never answered one. */
+  get serverVersion(): string | null {
+    return this._serverVersion
+  }
+
+  /** Every collection the server holds; fakes may not implement it. */
+  private async listCollections(signal?: AbortSignal): Promise<CollectionResponse[]> {
+    const res = await this.requestJson<unknown>(`${this.apiBase()}/collections`, {
+      method: 'GET',
+      signal,
+    })
+    return Array.isArray(res) ? (res as CollectionResponse[]) : []
+  }
+
+  private rememberCollections(collections: CollectionResponse[]): void {
+    for (const col of collections) {
+      if (!col || typeof col.id !== 'string' || !col.id) continue
+      const previous = this.collectionState.get(col.id)
+      const dimension =
+        typeof col.dimension === 'number' && col.dimension > 0
+          ? col.dimension
+          : (previous?.dimension ?? null)
+      const name =
+        typeof col.name === 'string' && col.name
+          ? col.name
+          : (previous?.name ?? this.collectionName)
+      this.collectionState.set(col.id, {
+        name,
+        dimension,
+        metadata: col.metadata ?? previous?.metadata ?? {},
+      })
+      const space =
+        distanceSpace(col.configuration_json?.hnsw_configuration?.space) ??
+        distanceSpace(col.configuration?.hnsw?.space) ??
+        distanceSpace(col.metadata?.['hnsw:space'])
+      if (space) this.spacesById.set(col.id, space)
+    }
   }
 
   async init(): Promise<void> {
     await this.probe()
+    // A server that cannot list collections still supports every other call;
+    // its collection dimensions are learned from the create/get answers.
+    try {
+      this.rememberCollections(await this.listCollections())
+    } catch {
+      // Listing is an enhancement, not a requirement of init.
+    }
     const primary = await this.ensureCollection(this.collectionName)
     const fallback = await this.ensureCollection(this.fallbackCollectionName)
     // A new edge collection is asked for cosine space; an existing one keeps
@@ -493,9 +720,13 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     const graph = await this.ensureCollection(this.graphCollectionName, undefined, {
       'hnsw:space': 'cosine',
     })
+    const graphFallback = await this.ensureCollection(this.graphFallbackCollectionName, undefined, {
+      'hnsw:space': 'cosine',
+    })
     this.primaryId = primary.id
     this.fallbackId = fallback.id
     this.graphId = graph.id
+    this.graphFallbackId = graphFallback.id
   }
 
   private async ensureCollection(
@@ -508,21 +739,41 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       body: JSON.stringify({
         name,
         get_or_create: true,
-        ...(metadata ? { metadata } : {}),
+        ...(metadata ? { metadata: scalarMetadata(metadata) } : {}),
       }),
       signal,
     })
+    const previous = this.collectionState.get(col.id)
+    const dimension =
+      typeof col.dimension === 'number' && col.dimension > 0
+        ? col.dimension
+        : (previous?.dimension ?? null)
     const space =
       distanceSpace(col.configuration_json?.hnsw_configuration?.space) ??
       distanceSpace(col.configuration?.hnsw?.space) ??
       distanceSpace(col.metadata?.['hnsw:space']) ??
+      this.spacesById.get(col.id) ??
       'l2'
     this.spacesById.set(col.id, space)
+    this.collectionState.set(col.id, {
+      name: typeof col.name === 'string' && col.name ? col.name : name,
+      dimension,
+      metadata: {
+        ...(previous?.metadata ?? {}),
+        ...(col.metadata ?? {}),
+        ...(metadata ? scalarMetadata(metadata) : {}),
+      },
+    })
     return {
       id: col.id,
-      dimension: typeof col.dimension === 'number' && col.dimension > 0 ? col.dimension : null,
+      dimension,
       space,
     }
+  }
+
+  /** Tells the store which embedder writes and searches are built with. */
+  setEmbedderDescriptor(embedder: EmbedderDescriptor): void {
+    this.embedder = embedder
   }
 
   private spaceFor(collectionId: string): DistanceSpace {
@@ -542,6 +793,82 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   private requireGraph(): string {
     if (!this.graphId) throw new Error('ChromaHttpMemoryStore not initialized')
     return this.graphId
+  }
+
+  private requireGraphFallback(): string {
+    if (!this.graphFallbackId) throw new Error('ChromaHttpMemoryStore not initialized')
+    return this.graphFallbackId
+  }
+
+  private collectionDimension(collectionId: string | null): number | null {
+    if (!collectionId) return null
+    return this.collectionState.get(collectionId)?.dimension ?? null
+  }
+
+  private warnDimensionMismatch(expected: number | null, got: number, collection: string): void {
+    const detail =
+      expected === null
+        ? `Collection ${collection} rejected an embedding with dimension ${got}`
+        : `Collection ${collection} expects embedding with dimension of ${expected}, got ${got}`
+    this.warnOnce({ code: 'embedding_dimension_mismatch', detail })
+  }
+
+  /**
+   * Whether a real vector must go to the lexical collection instead of the
+   * primary one. A running migration stages every write; a dimension mismatch
+   * stages the vectors that do not fit, keeping writes usable until a manual
+   * re-embed is started.
+   */
+  private shouldStageMemoryWrite(vector: number[]): boolean {
+    if (this.reembedActive) return true
+    const expected = this.collectionDimension(this.primaryId)
+    if (expected !== null && vector.length !== expected) {
+      this.warnDimensionMismatch(expected, vector.length, this.collectionName)
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Reserves one place among the writes in flight. A write started while the
+   * final barrier is up waits for it, so it lands in the new collections.
+   */
+  private async enterWrite(): Promise<void> {
+    while (this.writeGate) await this.writeGate
+    this.inflightWrites += 1
+  }
+
+  private leaveWrite(): void {
+    this.inflightWrites -= 1
+    if (this.inflightWrites > 0) return
+    const waiters = this.writerIdleWaiters
+    this.writerIdleWaiters = []
+    for (const waiter of waiters) waiter()
+  }
+
+  private async drainWriters(): Promise<void> {
+    if (this.inflightWrites === 0) return
+    await new Promise<void>((resolve) => this.writerIdleWaiters.push(resolve))
+  }
+
+  /**
+   * Runs the swap between two states of the collections. New writes wait at
+   * the gate; writes already running are allowed to finish, and the caller
+   * reconciles their delta before swapping. The gate is released afterwards,
+   * so a write can never see a half-renamed pair of collections.
+   */
+  private async withWriteBarrier<T>(work: () => Promise<T>): Promise<T> {
+    let release!: () => void
+    this.writeGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await this.drainWriters()
+      return await work()
+    } finally {
+      this.writeGate = null
+      release()
+    }
   }
 
   private warnOnce(warning: ChromaStoreWarning): void {
@@ -674,21 +1001,58 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     return true
   }
 
-  async upsert(record: MemoryRecord, vector?: number[] | null): Promise<void> {
-    const hasRealVector = Boolean(vector && vector.length > 0)
-    const collectionId = hasRealVector ? this.requirePrimary() : this.requireFallback()
-    const embedding = hasRealVector
-      ? normalizeVector(vector!)
-      : normalizeVector(lexicalFallbackVector(record.content))
+  /** Writes one record with an already computed vector. */
+  private async upsertMemoryEmbedding(
+    collectionId: string,
+    record: MemoryRecord,
+    embedding: number[],
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
     await this.requestJson(`${this.apiBase()}/collections/${collectionId}/upsert`, {
       method: 'POST',
       body: JSON.stringify({
         ids: [record.id],
         embeddings: [embedding],
         documents: [record.content],
-        metadatas: [metadataForRecord(record)],
+        metadatas: [metadata],
       }),
     })
+  }
+
+  async upsert(record: MemoryRecord, vector?: number[] | null): Promise<void> {
+    await this.enterWrite()
+    try {
+      const hasRealVector = Boolean(vector && vector.length > 0)
+      // A running migration, and a collection whose vector size does not match
+      // the embedder, both keep new writes in the 128-dim lexical collection:
+      // the write is immediately readable instead of failing with HTTP 400.
+      let staged = !hasRealVector || this.shouldStageMemoryWrite(vector!)
+      const metadata = metadataForRecord(record)
+      const lexical = normalizeVector(lexicalFallbackVector(record.content))
+      if (staged) {
+        await this.upsertMemoryEmbedding(this.requireFallback(), record, lexical, metadata)
+      } else {
+        try {
+          await this.upsertMemoryEmbedding(
+            this.requirePrimary(),
+            record,
+            normalizeVector(vector!),
+            metadata,
+          )
+        } catch (err) {
+          if (!this.isDimensionMismatch(err)) throw err
+          this.warnDimensionMismatch(
+            this.collectionDimension(this.primaryId),
+            vector!.length,
+            this.collectionName,
+          )
+          staged = true
+          await this.upsertMemoryEmbedding(this.requireFallback(), record, lexical, metadata)
+        }
+      }
+    } finally {
+      this.leaveWrite()
+    }
   }
 
   /**
@@ -1363,11 +1727,15 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async get(id: string): Promise<MemoryRecord | null> {
+    let newest: MemoryRecord | null = null
+    // A write staged during a migration is newer than the copy it replaces.
     for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
       const [hit] = await this.fetchIds(collectionId, [id])
-      if (hit) return this.toRecord(hit.id, hit.doc, hit.meta)
+      if (!hit) continue
+      const record = this.toRecord(hit.id, hit.doc, hit.meta)
+      if (!newest || record.updated_at.localeCompare(newest.updated_at) > 0) newest = record
     }
-    return null
+    return newest
   }
 
   /** Adds one name to the tiny per-owner dictionary used to find seed entities. */
@@ -1381,8 +1749,9 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   /**
-   * Reads only `metadatas` from `graph_edges`, in pages, to rebuild an owner's
-   * entity dictionary. No documents or vectors are kept in Node memory.
+   * Reads only `metadatas` from both edge collections, in pages, to rebuild an
+   * owner's entity dictionary. A relation added while a re-embed runs is in the
+   * lexical collection, so both are read; no documents or vectors are kept.
    */
   private async loadEntityAliases(
     owner: string,
@@ -1394,39 +1763,69 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       this.entityAliases.set(owner, map)
     }
     if (this.entityAliasesLoaded.has(owner)) return map
-    const collectionId = this.requireGraph()
+    const collectionIds = [this.requireGraph()]
+    if (this.graphFallbackId) collectionIds.push(this.graphFallbackId)
     const where = this.ownerWhere(owner)
-    let offset = 0
-    for (;;) {
-      const res = await this.requestJson<CollectionGetResponse>(
-        `${this.apiBase()}/collections/${collectionId}/get`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            where,
-            offset,
-            limit: ENTITY_ALIAS_PAGE,
-            include: ['metadatas'],
-          }),
-          signal,
-        },
-      )
-      const ids = res.ids ?? []
-      if (ids.length === 0) break
-      ids.forEach((_id, index) => {
-        const meta = res.metadatas?.[index] ?? {}
-        const subjectId = firstString(meta, 'subject_id')
-        const subjectName = firstString(meta, 'subject_name')
-        const objectId = firstString(meta, 'object_id')
-        const objectName = firstString(meta, 'object_name')
-        if (subjectId && subjectName) this.rememberEntityAlias(owner, subjectId, subjectName)
-        if (objectId && objectName) this.rememberEntityAlias(owner, objectId, objectName)
-      })
-      offset += ids.length
-      if (ids.length < ENTITY_ALIAS_PAGE) break
+    for (const collectionId of collectionIds) {
+      let offset = 0
+      for (;;) {
+        const res = await this.requestJson<CollectionGetResponse>(
+          `${this.apiBase()}/collections/${collectionId}/get`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              where,
+              offset,
+              limit: ENTITY_ALIAS_PAGE,
+              include: ['metadatas'],
+            }),
+            signal,
+          },
+        )
+        const ids = res.ids ?? []
+        if (ids.length === 0) break
+        ids.forEach((_id, index) => {
+          const meta = res.metadatas?.[index] ?? {}
+          const subjectId = firstString(meta, 'subject_id')
+          const subjectName = firstString(meta, 'subject_name')
+          const objectId = firstString(meta, 'object_id')
+          const objectName = firstString(meta, 'object_name')
+          if (subjectId && subjectName) this.rememberEntityAlias(owner, subjectId, subjectName)
+          if (objectId && objectName) this.rememberEntityAlias(owner, objectId, objectName)
+        })
+        offset += ids.length
+        if (ids.length < ENTITY_ALIAS_PAGE) break
+      }
     }
     this.entityAliasesLoaded.add(owner)
     return map
+  }
+
+  /** Both edge collections, the formal one first. */
+  private graphCollectionIds(): string[] {
+    const ids = [this.requireGraph()]
+    if (this.graphFallbackId) ids.push(this.graphFallbackId)
+    return ids
+  }
+
+  private async upsertGraphEdge(
+    collectionId: string,
+    id: string,
+    vector: number[],
+    document: string,
+    metadata: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.requestJson(`${this.apiBase()}/collections/${collectionId}/upsert`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ids: [id],
+        embeddings: [vector],
+        documents: [document],
+        metadatas: [metadata],
+      }),
+      signal,
+    })
   }
 
   async applyRelations(
@@ -1439,10 +1838,30 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       signal?: AbortSignal
     } = {},
   ): Promise<{ added: number; invalidated: number }> {
+    await this.enterWrite()
+    try {
+      return await this.applyRelationsLocked(owner, relations, options)
+    } finally {
+      this.leaveWrite()
+    }
+  }
+
+  private async applyRelationsLocked(
+    owner: string,
+    relations: MemoryRelationInput[],
+    options: {
+      sourceMemoryId?: string
+      now?: string
+      embed?: (texts: string[], signal?: AbortSignal) => Promise<Array<number[] | null>>
+      signal?: AbortSignal
+    },
+  ): Promise<{ added: number; invalidated: number }> {
     const ownerId = canonicalUserId(owner)
     const now = options.now ?? new Date().toISOString()
     const nowMs = parseIsoMillis(now) ?? Date.now()
     const graphId = this.requireGraph()
+    const graphFallbackId = this.requireGraphFallback()
+    const collections = this.graphCollectionIds()
     const additions: Array<{
       subjectId: string
       objectId: string
@@ -1464,20 +1883,29 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       if (!subjectId || !objectId) continue
       const key = `${subjectId}\u0000${predicate.normalize('NFKC').toLowerCase()}\u0000${objectId}`
       if (seenAdditions.has(key)) continue
-      const active = await this.fetchWhere(
-        graphId,
-        {
-          $and: [
-            this.ownerWhere(ownerId),
-            { subject_id: subjectId },
-            { predicate },
-            { object_id: objectId },
-            { valid_to_ms: 0 },
-          ],
-        },
-        1,
-      )
-      if (active.length > 0) continue
+      // A relation staged in the lexical collection is just as active as one in
+      // the formal collection, so both are checked before adding a duplicate.
+      let active = false
+      for (const collectionId of collections) {
+        const matches = await this.fetchWhere(
+          collectionId,
+          {
+            $and: [
+              this.ownerWhere(ownerId),
+              { subject_id: subjectId },
+              { predicate },
+              { object_id: objectId },
+              { valid_to_ms: 0 },
+            ],
+          },
+          1,
+        )
+        if (matches.length > 0) {
+          active = true
+          break
+        }
+      }
+      if (active) continue
       seenAdditions.add(key)
       additions.push({
         subjectId,
@@ -1505,34 +1933,64 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     for (const [index, addition] of additions.entries()) {
       if (options.signal?.aborted) break
       const embedded = vectors[index]
-      const vector =
-        embedded && embedded.length > 0
-          ? normalizeVector(embedded)
-          : lexicalFallbackVector(addition.document)
-      await this.requestJson(`${this.apiBase()}/collections/${graphId}/upsert`, {
-        method: 'POST',
-        body: JSON.stringify({
-          ids: [`edge_${randomUUID()}`],
-          embeddings: [vector],
-          documents: [addition.document],
-          metadatas: [
-            {
-              owner: ownerId,
-              subject_id: addition.subjectId,
-              subject_name: addition.subject,
-              predicate: addition.predicate,
-              object_id: addition.objectId,
-              object_name: addition.object,
-              valid_from: now,
-              valid_from_ms: nowMs,
-              valid_to: '',
-              valid_to_ms: 0,
-              source_memory_id: options.sourceMemoryId ?? '',
-            },
-          ],
-        }),
-        signal: options.signal,
-      })
+      const hasRealVector = Boolean(embedded && embedded.length > 0)
+      const edgeId = `edge_${randomUUID()}`
+      const metadata = {
+        owner: ownerId,
+        subject_id: addition.subjectId,
+        subject_name: addition.subject,
+        predicate: addition.predicate,
+        object_id: addition.objectId,
+        object_name: addition.object,
+        valid_from: now,
+        valid_from_ms: nowMs,
+        valid_to: '',
+        valid_to_ms: 0,
+        source_memory_id: options.sourceMemoryId ?? '',
+      }
+      const lexical = normalizeVector(lexicalFallbackVector(addition.document))
+      let staged = !hasRealVector || this.reembedActive
+      const expected = this.collectionDimension(this.graphId)
+      if (!staged && hasRealVector && expected !== null && embedded!.length !== expected) {
+        this.warnDimensionMismatch(expected, embedded!.length, this.graphCollectionName)
+        staged = true
+      }
+      if (staged) {
+        await this.upsertGraphEdge(
+          graphFallbackId,
+          edgeId,
+          lexical,
+          addition.document,
+          metadata,
+          options.signal,
+        )
+      } else {
+        try {
+          await this.upsertGraphEdge(
+            graphId,
+            edgeId,
+            normalizeVector(embedded!),
+            addition.document,
+            metadata,
+            options.signal,
+          )
+        } catch (err) {
+          if (!this.isDimensionMismatch(err)) throw err
+          this.warnDimensionMismatch(
+            this.collectionDimension(this.graphId),
+            embedded!.length,
+            this.graphCollectionName,
+          )
+          await this.upsertGraphEdge(
+            graphFallbackId,
+            edgeId,
+            lexical,
+            addition.document,
+            metadata,
+            options.signal,
+          )
+        }
+      }
       this.rememberEntityAlias(ownerId, addition.subjectId, addition.subject)
       this.rememberEntityAlias(ownerId, addition.objectId, addition.object)
       added += 1
@@ -1548,25 +2006,27 @@ export class ChromaHttpMemoryStore implements MemoryStore {
       const subjectId = canonicalEntityId(subject)
       const objectId = canonicalEntityId(object)
       if (!subjectId || !objectId) continue
-      const matches = await this.fetchWhere(
-        graphId,
-        {
-          $and: [
-            this.ownerWhere(ownerId),
-            { subject_id: subjectId },
-            { predicate },
-            { object_id: objectId },
-            { valid_to_ms: 0 },
-          ],
-        },
-        100,
-      )
-      for (const match of matches) {
-        await this.patchMetadata(graphId, match.id, match.meta, {
-          valid_to: now,
-          valid_to_ms: nowMs,
-        })
-        invalidated += 1
+      for (const collectionId of collections) {
+        const matches = await this.fetchWhere(
+          collectionId,
+          {
+            $and: [
+              this.ownerWhere(ownerId),
+              { subject_id: subjectId },
+              { predicate },
+              { object_id: objectId },
+              { valid_to_ms: 0 },
+            ],
+          },
+          100,
+        )
+        for (const match of matches) {
+          await this.patchMetadata(collectionId, match.id, match.meta, {
+            valid_to: now,
+            valid_to_ms: nowMs,
+          })
+          invalidated += 1
+        }
       }
     }
 
@@ -1621,34 +2081,114 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   /**
-   * One vector-guided beam step: rank the active (or windowed) relations that
-   * touch the frontier by exact cosine similarity, scaled back from the
-   * collection's distance space.
+   * One beam step over both edge collections. A real query vector is used when
+   * it fits the formal collection; a different dimension, a missing embedder,
+   * or a failed vector query falls back to ranking the edge documents
+   * lexically, so a graph read never fails on a stale collection.
    */
   private async graphHop(
     owners: string[],
     frontier: string[],
-    vector: number[],
+    query: string,
+    queryVector: number[] | null,
     start: string | undefined,
     end: string | undefined,
     signal?: AbortSignal,
   ): Promise<GraphEdge[]> {
     if (frontier.length === 0) return []
-    const graphId = this.requireGraph()
     const where = this.graphWhere(owners, start, end, {
       $or: [{ subject_id: { $in: frontier } }, { object_id: { $in: frontier } }],
     })
-    const space = this.spaceFor(graphId)
-    const hits = await this.queryVectors(graphId, vector, where, GRAPH_HOP_RESULTS, signal)
-    const edges: GraphEdge[] = []
-    for (const hit of hits) {
-      const score = cosineSimilarityFromDistance(hit.distance, space)
-      const edge = this.toGraphEdge(hit.id, hit.meta, score)
-      if (!edge) continue
-      if (!edgeMatchesTimeWindow(edge, start, end)) continue
-      edges.push(edge)
+    const found = new Map<string, GraphEdge>()
+    const absorbEdge = (edge: GraphEdge): void => {
+      const existing = found.get(edge.id)
+      if (existing && (existing.score ?? 0) >= (edge.score ?? 0)) return
+      found.set(edge.id, edge)
     }
-    return edges
+    const queryCollection = async (collectionId: string, vector: number[]): Promise<void> => {
+      const hits = await this.queryVectors(collectionId, vector, where, GRAPH_HOP_RESULTS, signal)
+      const space = this.spaceFor(collectionId)
+      for (const hit of hits) {
+        const edge = this.toGraphEdge(
+          hit.id,
+          hit.meta,
+          cosineSimilarityFromDistance(hit.distance, space),
+        )
+        if (!edge || !edgeMatchesTimeWindow(edge, start, end)) continue
+        absorbEdge(edge)
+      }
+    }
+    const rankEdgeDocuments = async (collectionId: string): Promise<void> => {
+      try {
+        const entries = await this.fetchWhere(collectionId, where, LEXICAL_SCAN_LIMIT)
+        const scores = rankLexically(
+          query,
+          entries.map((entry) => ({ content: entry.doc })),
+        )
+        entries.forEach((entry, idx) => {
+          const edge = this.toGraphEdge(entry.id, entry.meta, scores[idx] ?? 0)
+          if (!edge || !edgeMatchesTimeWindow(edge, start, end)) return
+          absorbEdge(edge)
+        })
+      } catch (err) {
+        this.warnOnce({ code: 'embedding_request_failed', detail: errorText(err) })
+      }
+    }
+    const reportVectorFailure = (err: unknown, collectionId: string): void => {
+      if (this.isDimensionMismatch(err)) {
+        const expected = this.collectionDimension(collectionId)
+        const got = queryVector?.length ?? FALLBACK_VECTOR_DIM
+        this.warnDimensionMismatch(
+          expected,
+          got,
+          collectionId === this.graphId
+            ? this.graphCollectionName
+            : this.graphFallbackCollectionName,
+        )
+        return
+      }
+      this.warnOnce({ code: 'embedding_request_failed', detail: errorText(err) })
+    }
+
+    const graphId = this.requireGraph()
+    const realVector = queryVector && queryVector.length > 0 ? queryVector : null
+    const graphDimension = this.collectionDimension(graphId)
+    if (realVector) {
+      if (graphDimension !== null && realVector.length !== graphDimension) {
+        this.warnDimensionMismatch(graphDimension, realVector.length, this.graphCollectionName)
+        await rankEdgeDocuments(graphId)
+      } else {
+        try {
+          await queryCollection(graphId, realVector)
+        } catch (err) {
+          reportVectorFailure(err, graphId)
+          await rankEdgeDocuments(graphId)
+        }
+      }
+    } else if (graphDimension === FALLBACK_VECTOR_DIM) {
+      // Older versions wrote lexical edges into the formal collection itself.
+      try {
+        await queryCollection(graphId, lexicalFallbackVector(query))
+      } catch (err) {
+        reportVectorFailure(err, graphId)
+        await rankEdgeDocuments(graphId)
+      }
+    } else {
+      // Without a real vector the formal collection cannot be queried by
+      // similarity unless it was built from lexical 128-dim vectors.
+      await rankEdgeDocuments(graphId)
+    }
+
+    if (this.graphFallbackId) {
+      try {
+        await queryCollection(this.graphFallbackId, lexicalFallbackVector(query))
+      } catch (err) {
+        reportVectorFailure(err, this.graphFallbackId)
+        await rankEdgeDocuments(this.graphFallbackId)
+      }
+    }
+
+    return [...found.values()]
   }
 
   /**
@@ -1700,12 +2240,14 @@ export class ChromaHttpMemoryStore implements MemoryStore {
         source_memory_id: { $in: seedMemoryIds },
       })
       try {
-        const entries = await this.fetchWhere(this.requireGraph(), where, 500)
-        for (const entry of entries) {
-          const edge = this.toGraphEdge(entry.id, entry.meta)
-          if (!edge || !edgeMatchesTimeWindow(edge, options.start, options.end)) continue
-          seeds.add(edge.subject_id)
-          seeds.add(edge.object_id)
+        for (const collectionId of this.graphCollectionIds()) {
+          const entries = await this.fetchWhere(collectionId, where, 500)
+          for (const entry of entries) {
+            const edge = this.toGraphEdge(entry.id, entry.meta)
+            if (!edge || !edgeMatchesTimeWindow(edge, options.start, options.end)) continue
+            seeds.add(edge.subject_id)
+            seeds.add(edge.object_id)
+          }
         }
       } catch {
         // Seeded entities are optional; the name matches still seed the walk.
@@ -1713,10 +2255,10 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     }
     if (seeds.size === 0) return { edges: [], memoryIds: [] }
 
+    // Only a vector from the configured embedder may be sent to the formal
+    // collection. Without one the hop ranks edge documents lexically.
     const queryVector =
-      options.queryVector && options.queryVector.length > 0
-        ? options.queryVector
-        : lexicalFallbackVector(options.query)
+      options.queryVector && options.queryVector.length > 0 ? options.queryVector : null
     const found = new Map<string, GraphEdge>()
     const absorb = (edges: GraphEdge[]): GraphEdge[] => {
       for (const edge of edges) {
@@ -1728,7 +2270,15 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     }
     const visited = new Set(seeds)
     const hopOne = absorb(
-      await this.graphHop(owners, [...seeds], queryVector, options.start, options.end, signal),
+      await this.graphHop(
+        owners,
+        [...seeds],
+        options.query,
+        queryVector,
+        options.start,
+        options.end,
+        signal,
+      ),
     )
     const neighborScores = new Map<string, number>()
     for (const edge of hopOne) {
@@ -1744,7 +2294,17 @@ export class ChromaHttpMemoryStore implements MemoryStore {
     for (const id of frontier) visited.add(id)
 
     if ((options.maxHops ?? 2) >= 2 && frontier.length > 0) {
-      absorb(await this.graphHop(owners, frontier, queryVector, options.start, options.end, signal))
+      absorb(
+        await this.graphHop(
+          owners,
+          frontier,
+          options.query,
+          queryVector,
+          options.start,
+          options.end,
+          signal,
+        ),
+      )
     }
 
     const maxEdges = options.maxEdges ?? 10
@@ -1813,51 +2373,917 @@ export class ChromaHttpMemoryStore implements MemoryStore {
   }
 
   async delete(id: string, options: MemoryDeleteOptions = {}): Promise<boolean> {
+    await this.enterWrite()
     const hard = options.hard === true
     // A repair in flight must not write this record again once it is gone.
     if (hard && this.indexRepair) this.deletedDuringRepair.add(id)
-    let existed = false
-    for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
-      const [hit] = await this.fetchIds(collectionId, [id])
-      if (!hit) continue
-      existed = true
-      if (hard) {
-        await this.requestJson(`${this.apiBase()}/collections/${collectionId}/delete`, {
-          method: 'POST',
-          body: JSON.stringify({ ids: [id] }),
-        })
-      } else {
-        await this.patchMetadata(collectionId, id, hit.meta, {
-          status: options.status ?? 'archived',
-          superseded_by: options.supersededBy,
-        })
+    try {
+      let existed = false
+      for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
+        const [hit] = await this.fetchIds(collectionId, [id])
+        if (!hit) continue
+        existed = true
+        if (hard) {
+          await this.requestJson(`${this.apiBase()}/collections/${collectionId}/delete`, {
+            method: 'POST',
+            body: JSON.stringify({ ids: [id] }),
+          })
+        } else {
+          await this.patchMetadata(collectionId, id, hit.meta, {
+            status: options.status ?? 'archived',
+            superseded_by: options.supersededBy,
+          })
+        }
       }
+      return existed
+    } finally {
+      this.leaveWrite()
     }
-    return existed
   }
 
   async restore(id: string): Promise<MemoryRecord | null> {
-    for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
-      const [hit] = await this.fetchIds(collectionId, [id])
-      if (!hit) continue
-      const record = this.toRecord(hit.id, hit.doc, hit.meta)
-      if (!isActiveRecord(record)) {
-        await this.patchMetadata(collectionId, id, hit.meta, {
-          status: 'active',
-          superseded_by: undefined,
-        })
+    await this.enterWrite()
+    try {
+      let restored: MemoryRecord | null = null
+      for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
+        const [hit] = await this.fetchIds(collectionId, [id])
+        if (!hit) continue
+        const record = this.toRecord(hit.id, hit.doc, hit.meta)
+        if (!isActiveRecord(record)) {
+          await this.patchMetadata(collectionId, id, hit.meta, {
+            status: 'active',
+            superseded_by: undefined,
+          })
+        }
+        const candidate: MemoryRecord = { ...record, status: 'active' }
+        delete candidate.superseded_by
+        if (!restored || candidate.updated_at.localeCompare(restored.updated_at) > 0) {
+          restored = candidate
+        }
       }
-      const restored: MemoryRecord = { ...record, status: 'active' }
-      delete restored.superseded_by
       return restored
+    } finally {
+      this.leaveWrite()
     }
-    return null
+  }
+
+  // ---------------------------------------------------------------------------
+  // Embedder compatibility and online blue-green re-embedding
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Routes concurrent writes into the lexical siblings while a same-backend
+   * migration stages its replacement. The engine turns this on before copying
+   * and off right after the swap, at the same barrier.
+   */
+  setMigrationStagingActive(active: boolean): void {
+    this.reembedActive = active
+  }
+
+  /** `GET /collections` may carry a collection the create answer did not name. */
+  private describeCollection(
+    name: string,
+    fallbackId: string | null,
+    listed: CollectionResponse | undefined,
+  ): { id: string; dimension: number | null; metadata: Record<string, unknown> } {
+    const id = listed?.id ?? fallbackId ?? ''
+    const cached = id ? this.collectionState.get(id) : undefined
+    const dimension =
+      typeof listed?.dimension === 'number' && listed.dimension > 0
+        ? listed.dimension
+        : (cached?.dimension ?? null)
+    return {
+      id,
+      dimension,
+      metadata: { ...(cached?.metadata ?? {}), ...(listed?.metadata ?? {}) },
+    }
+  }
+
+  private async safeCount(collectionId: string): Promise<number> {
+    try {
+      return await this.countRecords(collectionId)
+    } catch {
+      return 0
+    }
+  }
+
+  private compatibilityStatus(input: {
+    recordCount: number
+    stagedLexicalCount: number
+    dimension: number | null
+    metadata: Record<string, unknown>
+    descriptor: EmbedderDescriptor
+    available: boolean
+  }): EmbedderCompatibilityState {
+    if (input.recordCount === 0 && input.stagedLexicalCount === 0) return 'compatible'
+    if (!input.available) return 'embedder_unavailable'
+    const currentDimension = input.descriptor.dimension
+    if (
+      input.recordCount > 0 &&
+      input.dimension !== null &&
+      currentDimension !== null &&
+      input.dimension !== currentDimension
+    ) {
+      return 'dimension_mismatch'
+    }
+    const storedFingerprint = metadataString(input.metadata, EMBEDDER_FINGERPRINT_KEY)
+    if (
+      input.recordCount > 0 &&
+      storedFingerprint !== null &&
+      storedFingerprint !== input.descriptor.fingerprint
+    ) {
+      return 'model_mismatch'
+    }
+    if (
+      input.recordCount > 0 &&
+      storedFingerprint === null &&
+      input.descriptor.model !== DEFAULT_LOCAL_EMBED_MODEL
+    ) {
+      return 'legacy_unverified'
+    }
+    if (input.stagedLexicalCount > 0) return 'pending_lexical'
+    return 'compatible'
+  }
+
+  /**
+   * Reports how the collections relate to one embedder without touching a
+   * record. The status is exact: the counts come from `/count`, the vector
+   * sizes from the collection responses, and the model from the metadata this
+   * store stamps when it creates or migrates a collection.
+   */
+  async inspectMigrationStatus(options: {
+    embedder: EmbedderDescriptor
+    probeDimension?: () => Promise<number | null>
+    signal?: AbortSignal
+  }): Promise<Omit<MemoryMigrationStatusSnapshot, 'job'>> {
+    let descriptor: EmbedderDescriptor = { ...options.embedder }
+    let probed = true
+    if (options.probeDimension) {
+      let dimension: number | null
+      try {
+        dimension = await options.probeDimension()
+      } catch {
+        dimension = null
+      }
+      probed = dimension !== null
+      if (dimension !== null) descriptor = { ...descriptor, dimension }
+    }
+    const available = descriptor.kind !== 'noop' && probed
+
+    let listed: CollectionResponse[] | null
+    try {
+      listed = await this.listCollections(options.signal)
+      this.rememberCollections(listed)
+    } catch {
+      // Servers and fakes without a collection listing still answer counts;
+      // the collection ids and dimensions learned at init remain usable.
+      listed = null
+    }
+    const byName = new Map<string, CollectionResponse>()
+    for (const col of listed ?? []) {
+      if (typeof col?.name === 'string' && col.name) byName.set(col.name, col)
+    }
+
+    const describeEntry = async (
+      name: string,
+      id: string | null,
+      stagedName: string,
+      stagedId: string | null,
+    ): Promise<CollectionEmbedderStatus> => {
+      const info = this.describeCollection(name, id, byName.get(name))
+      const staged = this.describeCollection(stagedName, stagedId, byName.get(stagedName))
+      const recordCount = info.id ? await this.safeCount(info.id) : 0
+      const stagedLexicalCount = staged.id ? await this.safeCount(staged.id) : 0
+      return {
+        name,
+        recordCount,
+        stagedLexicalCount,
+        dimension: info.dimension,
+        embedderKind: metadataString(info.metadata, EMBEDDER_KIND_KEY),
+        embedderModel: metadataString(info.metadata, EMBEDDER_MODEL_KEY),
+        embedderFingerprint: metadataString(info.metadata, EMBEDDER_FINGERPRINT_KEY),
+        status: this.compatibilityStatus({
+          recordCount,
+          stagedLexicalCount,
+          dimension: info.dimension,
+          metadata: info.metadata,
+          descriptor,
+          available,
+        }),
+      }
+    }
+
+    const collections = [
+      await describeEntry(
+        this.collectionName,
+        this.primaryId,
+        this.fallbackCollectionName,
+        this.fallbackId,
+      ),
+      await describeEntry(
+        this.graphCollectionName,
+        this.graphId,
+        this.graphFallbackCollectionName,
+        this.graphFallbackId,
+      ),
+    ]
+
+    const { backups, stagingLeftovers } = await this.collectCollectionBackups(listed ?? [])
+    const needsReembed = collections.some(
+      (entry) =>
+        entry.status === 'dimension_mismatch' ||
+        entry.status === 'model_mismatch' ||
+        entry.status === 'pending_lexical',
+    )
+    const totalRecords = collections.reduce(
+      (total, entry) => total + entry.recordCount + entry.stagedLexicalCount,
+      0,
+    )
+    return {
+      storeName: this.name,
+      currentEmbedder: descriptor,
+      needsReembed,
+      canReembed: available && totalRecords > 0,
+      collections,
+      backups,
+      stagingLeftovers,
+    }
+  }
+
+  /** Backup collections and staging leftovers, as unified migration items. */
+  private async collectCollectionBackups(listed: CollectionResponse[]): Promise<{
+    backups: MemoryMigrationBackup[]
+    stagingLeftovers: string[]
+  }> {
+    const backupPattern = new RegExp(
+      `^(${escapeRegExp(this.collectionName)}|${escapeRegExp(this.graphCollectionName)})__backup_`,
+    )
+    const stagingPattern = new RegExp(
+      `^(${escapeRegExp(this.collectionName)}|${escapeRegExp(this.graphCollectionName)})__reembed_`,
+    )
+    const backups: MemoryMigrationBackup[] = []
+    const stagingLeftovers: string[] = []
+    for (const col of listed) {
+      if (typeof col?.name !== 'string' || !col.name || typeof col.id !== 'string') continue
+      if (backupPattern.test(col.name)) {
+        backups.push({
+          id: `chroma_collection:${col.name}`,
+          kind: 'chroma_collection',
+          name: col.name,
+          source: col.name.startsWith(`${this.collectionName}__backup_`)
+            ? 'memories'
+            : 'graph_edges',
+          recordCount: await this.safeCount(col.id),
+          dimension: typeof col.dimension === 'number' && col.dimension > 0 ? col.dimension : null,
+          embedderModel: metadataString(col.metadata ?? {}, EMBEDDER_MODEL_KEY),
+          createdAt:
+            metadataString(col.metadata ?? {}, BACKUP_CREATED_AT_KEY) ??
+            metadataString(col.metadata ?? {}, 'coworker:created_at'),
+        })
+      } else if (stagingPattern.test(col.name)) {
+        stagingLeftovers.push(col.name)
+      }
+    }
+    return { backups, stagingLeftovers }
+  }
+
+  async listBackups(signal?: AbortSignal): Promise<{
+    backups: MemoryMigrationBackup[]
+    stagingLeftovers: string[]
+  }> {
+    let listed: CollectionResponse[]
+    try {
+      listed = await this.listCollections(signal)
+      this.rememberCollections(listed)
+    } catch {
+      return { backups: [], stagingLeftovers: [] }
+    }
+    return this.collectCollectionBackups(listed)
+  }
+
+  /** Reads every row of one collection, in pages, with its documents and metadata. */
+  private async pageEntries(
+    collectionId: string,
+    signal?: AbortSignal,
+  ): Promise<CollectionEntry[]> {
+    const out: CollectionEntry[] = []
+    let offset = 0
+    for (;;) {
+      throwIfAborted(signal)
+      const res = await this.requestJson<CollectionGetResponse>(
+        `${this.apiBase()}/collections/${collectionId}/get`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            offset,
+            limit: REEMBED_PAGE,
+            include: ['documents', 'metadatas'],
+          }),
+          signal,
+        },
+      )
+      const ids = res.ids ?? []
+      if (ids.length === 0) break
+      out.push(...ChromaHttpMemoryStore.toEntries(res))
+      offset += ids.length
+      if (ids.length < REEMBED_PAGE) break
+    }
+    return out
+  }
+
+  /**
+   * Streams the union of the formal and lexical memory collections. An id in
+   * both is taken from the newer copy, which is normally the lexical one:
+   * updates made while no embedder was configured were staged there.
+   */
+  async *exportMemories(options: { signal?: AbortSignal } = {}): AsyncIterable<MemoryRecord[]> {
+    const byId = new Map<string, MemoryRecord>()
+    for (const collectionId of [this.requirePrimary(), this.requireFallback()]) {
+      for (const entry of await this.pageEntries(collectionId, options.signal)) {
+        const record = this.toRecord(entry.id, entry.doc, entry.meta)
+        const previous = byId.get(record.id)
+        if (previous && previous.updated_at > record.updated_at) continue
+        byId.set(record.id, record)
+      }
+    }
+    let batch: MemoryRecord[] = []
+    for (const record of byId.values()) {
+      if (options.signal?.aborted) return
+      batch.push(record)
+      if (batch.length >= REEMBED_PAGE) {
+        yield batch
+        batch = []
+      }
+    }
+    if (batch.length > 0) yield batch
+  }
+
+  /** Streams the union of `graph_edges` and its lexical sibling. */
+  async *exportGraphEdges(options: { signal?: AbortSignal } = {}): AsyncIterable<GraphEdge[]> {
+    const byId = new Map<string, { edge: GraphEdge; order: string }>()
+    const collectionIds = [this.requireGraph()]
+    if (this.graphFallbackId) collectionIds.push(this.graphFallbackId)
+    for (const collectionId of collectionIds) {
+      for (const entry of await this.pageEntries(collectionId, options.signal)) {
+        const edge = this.toGraphEdge(entry.id, entry.meta)
+        if (!edge) continue
+        const order = firstString(entry.meta, 'updated_at', 'valid_from')
+        const previous = byId.get(edge.id)
+        if (previous && previous.order > order) continue
+        byId.set(edge.id, { edge, order })
+      }
+    }
+    let batch: GraphEdge[] = []
+    for (const { edge } of byId.values()) {
+      if (options.signal?.aborted) return
+      batch.push(edge)
+      if (batch.length >= REEMBED_PAGE) {
+        yield batch
+        batch = []
+      }
+    }
+    if (batch.length > 0) yield batch
+  }
+
+  /** Counts both live and lexical-staged records without materializing them. */
+  async countAllRecords(signal?: AbortSignal): Promise<{
+    memories: number
+    graphEdges: number
+    stagedMemories: number
+    stagedGraphEdges: number
+  }> {
+    throwIfAborted(signal)
+    return {
+      memories: await this.safeCount(this.requirePrimary()),
+      stagedMemories: this.fallbackId ? await this.safeCount(this.fallbackId) : 0,
+      graphEdges: await this.safeCount(this.requireGraph()),
+      stagedGraphEdges: this.graphFallbackId ? await this.safeCount(this.graphFallbackId) : 0,
+    }
+  }
+
+  /**
+   * Opens the two staging collections of one migration run. The engine writes
+   * records there with the target embedder; `commit` performs the same
+   * blue-green rename the store used for its own re-embed.
+   */
+  async beginMigrationStaging(options: {
+    runId: string
+    embedder?: EmbedderDescriptor
+    signal?: AbortSignal
+  }): Promise<MemoryMigrationStagingSession> {
+    const runId = options.runId
+    const embedder = options.embedder
+    const memoriesStagingName = `${this.collectionName}__reembed_${runId}`
+    const graphStagingName = `${this.graphCollectionName}__reembed_${runId}`
+    const stagingMetadata = {
+      'hnsw:space': 'cosine',
+      ...(embedder ? embedderCollectionMetadata(embedder, embedder.dimension) : {}),
+    }
+    const memoriesStaging = await this.ensureCollection(
+      memoriesStagingName,
+      options.signal,
+      stagingMetadata,
+    )
+    let graphStaging: EnsuredCollection
+    try {
+      graphStaging = await this.ensureCollection(graphStagingName, options.signal, stagingMetadata)
+    } catch (err) {
+      await this.removeStagingCollections([memoriesStagingName])
+      throw err
+    }
+    const isNoop = embedder?.kind === 'noop'
+    let stagedDimension = embedder?.dimension ?? null
+
+    const resolveVector = (vector: number[] | null | undefined, fallbackText: string): number[] => {
+      const embedded =
+        vector && vector.length > 0
+          ? normalizeVector(vector)
+          : isNoop
+            ? normalizeVector(lexicalFallbackVector(fallbackText))
+            : null
+      if (!embedded) {
+        throw new Error('A migration write is missing its embedding vector')
+      }
+      if (stagedDimension === null) stagedDimension = embedded.length
+      if (embedded.length !== stagedDimension) {
+        throw new Error(
+          `The migration wrote a vector of dimension ${embedded.length} while staging expects ${stagedDimension}`,
+        )
+      }
+      return embedded
+    }
+
+    const session: MemoryMigrationStagingSession = {
+      runId,
+      writeMemories: async (batch, signal): Promise<void> => {
+        if (batch.length === 0) return
+        const ids: string[] = []
+        const embeddings: number[][] = []
+        const documents: string[] = []
+        const metadatas: Array<Record<string, unknown>> = []
+        for (const item of batch) {
+          if (signal?.aborted) throw REEMBED_ABORTED
+          ids.push(item.record.id)
+          embeddings.push(resolveVector(item.vector, item.record.content))
+          documents.push(item.record.content)
+          metadatas.push(metadataForRecord(item.record))
+        }
+        await this.requestJson(`${this.apiBase()}/collections/${memoriesStaging.id}/upsert`, {
+          method: 'POST',
+          body: JSON.stringify({ ids, embeddings, documents, metadatas }),
+          signal,
+        })
+      },
+      deleteMemories: async (ids, signal): Promise<void> => {
+        if (ids.length === 0) return
+        await this.deleteIds(memoriesStaging.id, ids, signal)
+      },
+      writeGraphEdges: async (batch, signal): Promise<void> => {
+        if (batch.length === 0) return
+        const ids: string[] = []
+        const embeddings: number[][] = []
+        const documents: string[] = []
+        const metadatas: Array<Record<string, unknown>> = []
+        for (const item of batch) {
+          if (signal?.aborted) throw REEMBED_ABORTED
+          const edge = item.edge
+          const document = `${edge.subject_name} ${edge.predicate} ${edge.object_name}`
+          const validTo = edge.valid_to ?? ''
+          ids.push(edge.id)
+          embeddings.push(resolveVector(item.vector, document))
+          documents.push(document)
+          metadatas.push(
+            scalarMetadata({
+              owner: edge.owner,
+              subject_id: edge.subject_id,
+              subject_name: edge.subject_name,
+              predicate: edge.predicate,
+              object_id: edge.object_id,
+              object_name: edge.object_name,
+              valid_from: edge.valid_from,
+              valid_from_ms: parseIsoMillis(edge.valid_from) ?? 0,
+              valid_to: validTo,
+              valid_to_ms: parseIsoMillis(validTo) ?? 0,
+              source_memory_id: edge.source_memory_id ?? '',
+            }),
+          )
+        }
+        await this.requestJson(`${this.apiBase()}/collections/${graphStaging.id}/upsert`, {
+          method: 'POST',
+          body: JSON.stringify({ ids, embeddings, documents, metadatas }),
+          signal,
+        })
+      },
+      commit: async (commitOptions = {}): Promise<{ backupsCreated: MemoryMigrationBackup[] }> => {
+        // Direct callers of this store also wait at its gate, not only the
+        // engine's; the rename pair is never visible half-done.
+        const backupsCreated = await this.withWriteBarrier(async () => {
+          const backups = await this.swapReembeddedCollections({
+            runId,
+            targetDimension: stagedDimension ?? embedder?.dimension ?? null,
+            embedder: embedder ?? {
+              kind: 'noop',
+              model: null,
+              dimension: stagedDimension,
+              fingerprint: 'noop',
+            },
+            memoriesStaging,
+            graphStaging,
+            migratedMemoryIds: new Set(commitOptions.migratedMemoryIds ?? []),
+            migratedGraphIds: new Set(commitOptions.migratedGraphIds ?? []),
+            ...(commitOptions.signal ? { signal: commitOptions.signal } : {}),
+          })
+          // Released writes must land in the new collections, not the lexical
+          // sibling, so the migration state ends before the gate opens.
+          this.reembedActive = false
+          return backups
+        })
+        return { backupsCreated }
+      },
+      abort: async (): Promise<void> => {
+        await this.removeStagingCollections([memoriesStagingName, graphStagingName])
+      },
+    }
+    return session
+  }
+
+  private async deleteIds(
+    collectionId: string,
+    ids: string[],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    for (const chunk of chunked(ids, REEMBED_DELETE_PAGE)) {
+      await this.requestJson(`${this.apiBase()}/collections/${collectionId}/delete`, {
+        method: 'POST',
+        body: JSON.stringify({ ids: chunk }),
+        signal,
+      })
+    }
+  }
+
+  private rememberRename(id: string, name: string): void {
+    const previous = this.collectionState.get(id)
+    this.collectionState.set(id, {
+      name,
+      dimension: previous?.dimension ?? null,
+      metadata: previous?.metadata ?? {},
+    })
+  }
+
+  private forgetCollection(id: string): void {
+    this.collectionState.delete(id)
+    this.spacesById.delete(id)
+    this.metadataBackfilled.delete(id)
+  }
+
+  private renameCollection(
+    id: string,
+    name: string,
+    metadata?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.requestVoid(`${this.apiBase()}/collections/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        new_name: name,
+        ...(metadata ? { new_metadata: scalarMetadata(metadata) } : {}),
+      }),
+      signal,
+    })
+  }
+
+  /**
+   * Renames the formal collections to backups and the staging collections to
+   * their formal names, then removes the ids now living in the new collections
+   * from the lexical siblings. Old collections with records are always kept as
+   * backups until the user confirms cleanup; an empty one is removed instead,
+   * which also frees a vector size the old embedder locked in. A rename that
+   * fails halfway is compensated, so a failed swap leaves the original names
+   * usable.
+   */
+  private async swapReembeddedCollections(input: {
+    runId: string
+    targetDimension: number | null
+    embedder: EmbedderDescriptor
+    memoriesStaging: EnsuredCollection
+    graphStaging: EnsuredCollection
+    migratedMemoryIds: Set<string>
+    migratedGraphIds: Set<string>
+    signal?: AbortSignal
+  }): Promise<MemoryMigrationBackup[]> {
+    const signal = input.signal
+    const now = new Date().toISOString()
+    const backups: MemoryMigrationBackup[] = []
+    const embedderMeta = embedderCollectionMetadata(input.embedder, input.targetDimension)
+    const memoriesStagingName = `${this.collectionName}__reembed_${input.runId}`
+    const graphStagingName = `${this.graphCollectionName}__reembed_${input.runId}`
+
+    const primaryId = this.requirePrimary()
+    const primaryCount = await this.countRecords(primaryId, signal)
+    let memoryBackupId: string | null = null
+    if (primaryCount > 0) {
+      const previous = this.collectionState.get(primaryId)
+      const backupName = `${this.collectionName}__backup_${input.runId}`
+      await this.renameCollection(
+        primaryId,
+        backupName,
+        {
+          ...(previous?.metadata ?? {}),
+          [BACKUP_SOURCE_KEY]: this.collectionName,
+          [BACKUP_CREATED_AT_KEY]: now,
+          [REEMBED_RUN_KEY]: input.runId,
+        },
+        signal,
+      )
+      memoryBackupId = primaryId
+      this.rememberRename(primaryId, backupName)
+      backups.push({
+        id: `chroma_collection:${backupName}`,
+        kind: 'chroma_collection',
+        name: backupName,
+        source: 'memories',
+        recordCount: primaryCount,
+        dimension: previous?.dimension ?? null,
+        embedderModel: metadataString(previous?.metadata ?? {}, EMBEDDER_MODEL_KEY),
+        createdAt: now,
+      })
+    }
+    try {
+      if (primaryCount === 0) {
+        await this.requestVoid(
+          `${this.apiBase()}/collections/${encodeURIComponent(this.collectionName)}`,
+          { method: 'DELETE', signal },
+        )
+        this.forgetCollection(primaryId)
+      }
+      await this.renameCollection(input.memoriesStaging.id, this.collectionName, undefined, signal)
+    } catch (err) {
+      await this.restoreMemoryCollectionName({
+        backupId: memoryBackupId,
+        stagingId: input.memoriesStaging.id,
+        stagingName: memoriesStagingName,
+        hadRecords: primaryCount > 0,
+      })
+      throw err
+    }
+    this.primaryId = input.memoriesStaging.id
+    this.collectionState.set(input.memoriesStaging.id, {
+      name: this.collectionName,
+      dimension: input.targetDimension,
+      metadata: {
+        ...(this.collectionState.get(input.memoriesStaging.id)?.metadata ?? {}),
+        ...embedderMeta,
+      },
+    })
+    this.spacesById.set(input.memoriesStaging.id, 'cosine')
+    this.metadataBackfilled.add(input.memoriesStaging.id)
+
+    const graphId = this.requireGraph()
+    let graphBackupId: string | null = null
+    try {
+      const graphCount = await this.countRecords(graphId, signal)
+      if (graphCount > 0) {
+        const previous = this.collectionState.get(graphId)
+        const backupName = `${this.graphCollectionName}__backup_${input.runId}`
+        await this.renameCollection(
+          graphId,
+          backupName,
+          {
+            ...(previous?.metadata ?? {}),
+            [BACKUP_SOURCE_KEY]: this.graphCollectionName,
+            [BACKUP_CREATED_AT_KEY]: now,
+            [REEMBED_RUN_KEY]: input.runId,
+          },
+          signal,
+        )
+        graphBackupId = graphId
+        this.rememberRename(graphId, backupName)
+        backups.push({
+          id: `chroma_collection:${backupName}`,
+          kind: 'chroma_collection',
+          name: backupName,
+          source: 'graph_edges',
+          recordCount: graphCount,
+          dimension: previous?.dimension ?? null,
+          embedderModel: metadataString(previous?.metadata ?? {}, EMBEDDER_MODEL_KEY),
+          createdAt: now,
+        })
+      } else {
+        await this.requestVoid(
+          `${this.apiBase()}/collections/${encodeURIComponent(this.graphCollectionName)}`,
+          { method: 'DELETE', signal },
+        )
+        this.forgetCollection(graphId)
+      }
+      await this.renameCollection(
+        input.graphStaging.id,
+        this.graphCollectionName,
+        undefined,
+        signal,
+      )
+    } catch (err) {
+      // The graph half did not land; put the memory half back as well so both
+      // original collections stay usable.
+      await this.restoreCollectionName({
+        formalName: this.graphCollectionName,
+        backupId: graphBackupId,
+        stagingId: input.graphStaging.id,
+        stagingName: graphStagingName,
+      })
+      if (graphBackupId) {
+        const backupName = `${this.graphCollectionName}__backup_${input.runId}`
+        const index = backups.findIndex((backup) => backup.name === backupName)
+        if (index >= 0) backups.splice(index, 1)
+      }
+      await this.restoreMemoryCollectionName({
+        backupId: memoryBackupId,
+        stagingId: input.memoriesStaging.id,
+        stagingName: memoriesStagingName,
+        hadRecords: primaryCount > 0,
+        swapped: true,
+      })
+      throw err
+    }
+    this.graphId = input.graphStaging.id
+    this.collectionState.set(input.graphStaging.id, {
+      name: this.graphCollectionName,
+      dimension: input.targetDimension,
+      metadata: {
+        ...(this.collectionState.get(input.graphStaging.id)?.metadata ?? {}),
+        ...embedderMeta,
+      },
+    })
+    this.spacesById.set(input.graphStaging.id, 'cosine')
+    this.metadataBackfilled.add(input.graphStaging.id)
+    this.entityAliases.clear()
+    this.entityAliasesLoaded.clear()
+    // The collections now fit the target embedder, so a mismatch reported by
+    // the old ones must be allowed to surface again if it ever recurs.
+    this.warned.delete('embedding_dimension_mismatch')
+
+    // Records now in the swapped-in collections are removed from the lexical
+    // siblings. A failure here only leaves readable duplicates behind; it must
+    // not turn a completed swap into a failed migration.
+    try {
+      await this.deleteIds(this.requireFallback(), [...input.migratedMemoryIds], signal)
+    } catch {
+      // The next repair or a later re-embed reconciles the leftovers.
+    }
+    if (this.graphFallbackId) {
+      try {
+        await this.deleteIds(this.graphFallbackId, [...input.migratedGraphIds], signal)
+      } catch {
+        // Same as above for the lexical graph collection.
+      }
+    }
+    return backups
+  }
+
+  /**
+   * Puts the formal memories collection name back on the old collection after
+   * a failed swap. A collection with records is renamed back from its backup;
+   * an empty one is recreated, as it had nothing to preserve.
+   */
+  private async restoreMemoryCollectionName(input: {
+    backupId: string | null
+    stagingId: string
+    stagingName: string
+    hadRecords: boolean
+    swapped?: boolean
+  }): Promise<void> {
+    if (input.swapped) {
+      try {
+        await this.renameCollection(input.stagingId, input.stagingName)
+        this.rememberRename(input.stagingId, input.stagingName)
+      } catch {
+        // Leave the new name in place; the outer cleanup still reports failure.
+      }
+    }
+    if (input.backupId) {
+      try {
+        await this.renameCollection(input.backupId, this.collectionName)
+        this.primaryId = input.backupId
+        this.rememberRename(input.backupId, this.collectionName)
+      } catch {
+        // Keep the primary id pointing at the old collection either way.
+        this.primaryId = input.backupId
+      }
+      return
+    }
+    if (input.hadRecords) return
+    try {
+      const recreated = await this.ensureCollection(this.collectionName)
+      this.primaryId = recreated.id
+    } catch {
+      this.primaryId = null
+    }
+  }
+
+  /** The same compensation for the graph collection after a failed rename. */
+  private async restoreCollectionName(input: {
+    formalName: string
+    backupId: string | null
+    stagingId: string
+    stagingName: string
+  }): Promise<void> {
+    if (input.backupId) {
+      try {
+        await this.renameCollection(input.backupId, input.formalName)
+        if (input.formalName === this.graphCollectionName) this.graphId = input.backupId
+        this.rememberRename(input.backupId, input.formalName)
+      } catch {
+        if (input.formalName === this.graphCollectionName) this.graphId = input.backupId
+      }
+      return
+    }
+    try {
+      await this.renameCollection(input.stagingId, input.stagingName)
+      this.rememberRename(input.stagingId, input.stagingName)
+    } catch {
+      // Nothing more can be done without a server that accepts renames.
+    }
+    try {
+      const recreated = await this.ensureCollection(input.formalName)
+      if (input.formalName === this.graphCollectionName) this.graphId = recreated.id
+    } catch {
+      if (input.formalName === this.graphCollectionName) this.graphId = null
+    }
+  }
+
+  private async removeStagingCollections(names: string[]): Promise<void> {
+    for (const name of [...names].reverse()) {
+      try {
+        await this.requestVoid(`${this.apiBase()}/collections/${encodeURIComponent(name)}`, {
+          method: 'DELETE',
+        })
+      } catch {
+        // Best effort: a leftover is reported by the status check and can be
+        // removed later with `cleanupBackups`.
+        continue
+      }
+      for (const [id, state] of this.collectionState) {
+        if (state.name === name) this.forgetCollection(id)
+      }
+    }
+  }
+
+  /** Deletes backup collections, and optionally failed-run staging leftovers. */
+  private removableCollections(includeStagingLeftovers: boolean): RegExp {
+    const base = `(${escapeRegExp(this.collectionName)}|${escapeRegExp(this.graphCollectionName)})`
+    const kinds = includeStagingLeftovers ? 'backup|reembed' : 'backup'
+    return new RegExp(`^${base}__(?:${kinds})_`)
+  }
+
+  async cleanupBackups(
+    options: { names?: string[]; includeStagingLeftovers?: boolean; signal?: AbortSignal } = {},
+  ): Promise<MemoryBackupCleanupResult> {
+    const includeStaging = options.includeStagingLeftovers === true
+    const pattern = this.removableCollections(includeStaging)
+    let names = options.names ? [...options.names] : null
+    if (!names) {
+      const listed = await this.listCollections(options.signal)
+      names = listed
+        .map((col) => col.name)
+        .filter((name): name is string => typeof name === 'string' && name.length > 0)
+        .filter((name) => pattern.test(name))
+    }
+    const deleted: string[] = []
+    const failed: Array<{ name: string; error: string }> = []
+    for (const token of names) {
+      const name = token.startsWith('chroma_collection:')
+        ? token.slice('chroma_collection:'.length)
+        : token
+      if (!pattern.test(name)) {
+        failed.push({
+          name: token,
+          error: 'Refusing to delete a live or unrelated collection',
+        })
+        continue
+      }
+      try {
+        await this.requestVoid(`${this.apiBase()}/collections/${encodeURIComponent(name)}`, {
+          method: 'DELETE',
+          signal: options.signal,
+        })
+      } catch (err) {
+        failed.push({ name: token, error: errorText(err) })
+        continue
+      }
+      deleted.push(token)
+      for (const [id, state] of this.collectionState) {
+        if (state.name === name) this.forgetCollection(id)
+      }
+    }
+    return { deleted, failed }
   }
 
   async close(): Promise<void> {
     this.primaryId = null
     this.fallbackId = null
     this.graphId = null
+    this.graphFallbackId = null
+    this.collectionState.clear()
+    this.spacesById.clear()
     this.entityAliases.clear()
     this.entityAliasesLoaded.clear()
   }

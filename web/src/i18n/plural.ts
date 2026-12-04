@@ -64,6 +64,10 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 条新消息等你查看': '{{count}} new message is waiting',
   '已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。': '{{count}} message saved; it remains in this browser after renaming.',
   '{{count}} 条新日志': '{{count}} new log',
+  '清理完成：已删除 {{count}} 项': 'Cleanup complete: deleted {{count}} item',
+  '{{count}} 项清理失败：{{names}}': '{{count}} cleanup failure: {{names}}',
+  '将永久删除 {{count}} 个备份与 {{staging}} 个遗留暂存项。删除后无法恢复，请确认新的长期记忆检索已经验证通过。': 'This permanently deletes {{count}} backup and {{staging}} orphaned staging item. It cannot be undone; confirm that the new long-term memory search has been verified.',
+  '增量追平 {{count}} 条': '{{count}} incremental record reconciled',
 };
 
 /** Own-property check that also works with older TypeScript library targets. */

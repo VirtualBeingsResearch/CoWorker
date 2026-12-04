@@ -76,6 +76,7 @@ import {
   summarizeDesktopRelease,
   UnsafePathError,
 } from './desktopUpdates.js'
+import type { MemoryMigrationCoordinator } from './memorySetup.js'
 import { createOpenAICompatRouter } from './openaiCompat.js'
 import { desktopUpdateAssetUrl } from './requestUrls.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
@@ -162,6 +163,8 @@ export interface ServerAppOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   sprites?: SpriteManager
+  /** Online memory migration coordinator; one backed by `runtime.memory` is created when omitted. */
+  memoryMigration?: MemoryMigrationCoordinator
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -1769,6 +1772,7 @@ export function createApp(options: ServerAppOptions): Hono {
       bubbles: options.bubbles,
       subconscious: options.subconscious,
       sprites: options.sprites,
+      memoryMigration: options.memoryMigration,
       auditStore: options.auditStore,
       backupDirs,
       trafficStore,

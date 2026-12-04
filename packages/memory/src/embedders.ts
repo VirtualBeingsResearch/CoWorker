@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 
-import type { Embedder } from './interfaces.js'
+import type { Embedder, EmbedderDescriptor } from './interfaces.js'
 import { resolvePython } from './python.js'
 import { normalizeVector } from './vectors.js'
 
@@ -10,6 +10,7 @@ import { normalizeVector } from './vectors.js'
  */
 export class NoopEmbedder implements Embedder {
   readonly name = 'noop'
+  readonly model = null
   readonly dimension = null
 
   async embed(_text: string): Promise<number[] | null> {
@@ -19,6 +20,18 @@ export class NoopEmbedder implements Embedder {
   async embedBatch(texts: string[]): Promise<Array<number[] | null>> {
     return texts.map(() => null)
   }
+}
+
+/**
+ * The identity a store stamps into a collection's metadata. A model switch that
+ * keeps the vector size still changes the fingerprint, so it is detected too.
+ */
+export function describeEmbedder(embedder: Embedder): EmbedderDescriptor {
+  const kind = embedder.name
+  const model = embedder.model?.trim() || null
+  const dimension = embedder.dimension
+  const fingerprint = kind === 'noop' ? 'noop' : model ? `${kind}:${model}` : kind
+  return { kind, model, dimension, fingerprint }
 }
 
 export interface OpenAICompatEmbedderOptions {
@@ -36,21 +49,26 @@ export interface OpenAICompatEmbedderOptions {
  */
 export class OpenAICompatEmbedder implements Embedder {
   readonly name = 'openai_compat'
-  readonly dimension: number | null
+  readonly model: string
   private readonly endpoint: string
   private readonly apiKey: string
-  private readonly model: string
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
+  /** Discovered from the first usable answer when the options do not name it. */
+  private _dimension: number | null
 
   constructor(options: OpenAICompatEmbedderOptions) {
     const trimmed = options.baseUrl.replace(/\/+$/, '')
     this.endpoint = trimmed.endsWith('/embeddings') ? trimmed : `${trimmed}/embeddings`
     this.apiKey = options.apiKey?.trim() ?? ''
     this.model = options.model
-    this.dimension = options.dimension ?? null
+    this._dimension = options.dimension ?? null
     this.timeoutMs = options.timeoutMs ?? 30_000
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+  }
+
+  get dimension(): number | null {
+    return this._dimension
   }
 
   async embed(text: string, signal?: AbortSignal): Promise<number[] | null> {
@@ -82,10 +100,15 @@ export class OpenAICompatEmbedder implements Embedder {
     }
     const items = payload.data ?? []
     const sorted = [...items].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-    return texts.map((_, idx) => {
+    const vectors = texts.map((_, idx) => {
       const embedding = sorted[idx]?.embedding
       return Array.isArray(embedding) && embedding.length > 0 ? normalizeVector(embedding) : null
     })
+    // The endpoint is the authority on its vector size; discovering it here is
+    // what lets a status check run before any record was written.
+    const first = vectors.find((vector): vector is number[] => vector !== null)
+    if (first) this._dimension = first.length
+    return vectors
   }
 }
 
@@ -144,6 +167,8 @@ for line in sys.stdin:
 `
 
 const DEFAULT_MODEL = 'sentence-transformers/paraphrase-multilingual-mpnet-base-v2'
+/** The model Python's mem0 stack used; its vectors are the historical baseline. */
+export const DEFAULT_LOCAL_EMBED_MODEL = DEFAULT_MODEL
 const MAX_TEXTS_PER_REQUEST = 32
 const MAX_START_ATTEMPTS = 3
 const RETRY_DELAY_MS = 60_000
@@ -162,7 +187,7 @@ interface PendingRequest {
  */
 export class LocalSentenceTransformerEmbedder implements Embedder {
   readonly name = 'local'
-  private readonly model: string
+  readonly model: string
   private readonly requestTimeoutMs: number
   private readonly startupTimeoutMs: number
   private readonly onStatus: ((status: LocalEmbedderStatus) => void) | undefined
@@ -182,7 +207,7 @@ export class LocalSentenceTransformerEmbedder implements Embedder {
   private stopping = false
 
   constructor(private readonly options: LocalSentenceTransformerOptions = {}) {
-    this.model = options.model?.trim() || DEFAULT_MODEL
+    this.model = options.model?.trim() || DEFAULT_LOCAL_EMBED_MODEL
     this.startupTimeoutMs = options.startupTimeoutMs ?? 180_000
     this.requestTimeoutMs = options.requestTimeoutMs ?? 120_000
     this.onStatus = options.onStatus

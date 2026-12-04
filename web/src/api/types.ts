@@ -626,6 +626,125 @@ export type PatchAlarmRequest = {
   tags?: string[];
 };
 
+// ── Unified long-term memory migration ──────────────────────────────────────
+// These payloads come from `/api/admin/memory/migration*` and keep the server's
+// snake_case field names so the admin console renders the contract as-is.
+
+/** The embedder the runtime is configured to use for new vectors. */
+export type EmbedderDescriptorInfo = {
+  kind: string;
+  model: string | null;
+  dimension: number | null;
+  fingerprint: string;
+};
+
+/** How one collection relates to the current embedder. */
+export type EmbedderCompatibilityState =
+  | 'compatible'
+  | 'dimension_mismatch'
+  | 'model_mismatch'
+  | 'legacy_unverified'
+  | 'pending_lexical'
+  | 'embedder_unavailable';
+
+/** Stored vector metadata and pending lexical rows for one collection. */
+export type CollectionEmbedderStatusInfo = {
+  name: string;
+  record_count: number;
+  staged_lexical_count: number;
+  dimension: number | null;
+  embedder_kind: string | null;
+  embedder_model: string | null;
+  embedder_fingerprint: string | null;
+  status: EmbedderCompatibilityState;
+};
+
+/** One backend the coordinator can switch to, plus why it cannot be used. */
+export type MemoryBackendOptionInfo = {
+  backend: 'file' | 'mem0';
+  available: boolean;
+  reason: string | null;
+};
+
+/** Where one migration backup lives. */
+export type MemoryBackupKind = 'chroma_collection' | 'file_directory' | 'chroma_directory';
+
+/** A pre-swap collection or directory kept until the operator confirms cleanup. */
+export type MemoryMigrationBackupInfo = {
+  id: string;
+  kind: MemoryBackupKind;
+  name: string;
+  source: 'memories' | 'graph_edges' | 'long_term' | 'entities' | 'chroma';
+  record_count: number | null;
+  dimension: number | null;
+  embedder_model: string | null;
+  created_at: string | null;
+};
+
+/** A same-backend re-embed or a cross-backend hot swap. */
+export type MemoryMigrationMode = 'reembed' | 'backend_switch';
+
+export type MemoryMigrationPhase =
+  | 'idle'
+  | 'probing'
+  | 'migrating_memories'
+  | 'migrating_graph'
+  | 'reconciling_delta'
+  | 'swapping'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type MemoryMigrationJobState =
+  | 'idle'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+/** Live progress for the online migration coordinator. */
+export type MemoryMigrationProgressInfo = {
+  state: MemoryMigrationJobState;
+  run_id: string | null;
+  mode: MemoryMigrationMode | null;
+  source_backend: string | null;
+  target_backend: string | null;
+  target_embedder: EmbedderDescriptorInfo | null;
+  phase: MemoryMigrationPhase;
+  started_at: string | null;
+  finished_at: string | null;
+  total_records: number;
+  processed_records: number;
+  memories_total: number;
+  memories_processed: number;
+  graph_total: number;
+  graph_processed: number;
+  delta_reconciled: number;
+  backups_created: string[];
+  hot_swapped: boolean;
+  error: string | null;
+};
+
+/** Complete snapshot returned by `GET /api/admin/memory/migration`. */
+export type MemoryMigrationStatus = {
+  current_backend: 'mem0' | 'file';
+  store_name: string;
+  current_embedder: EmbedderDescriptorInfo;
+  available_backends: MemoryBackendOptionInfo[];
+  needs_reembed: boolean;
+  can_reembed: boolean;
+  collections: CollectionEmbedderStatusInfo[];
+  backups: MemoryMigrationBackupInfo[];
+  staging_leftovers: string[];
+  job: MemoryMigrationProgressInfo;
+};
+
+/** Result of the explicitly confirmed backup cleanup. */
+export type MemoryMigrationCleanupResult = {
+  deleted: string[];
+  failed: Array<{ name: string; error: string }>;
+};
+
 // 运行日志事件 —— 契约跟随后端 interactions.jsonl 的结构（经 RuntimeEventCollector 初级处理：
 // 脱敏、截断、丢弃噪声类型）。字段名直接对齐后端日志条目，不再做前端侧的重命名。
 export type RuntimeLogEvent = {
