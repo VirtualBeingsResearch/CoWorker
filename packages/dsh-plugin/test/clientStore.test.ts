@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CoworkerStore, extractMentions } from '../src/client/store.js'
 import type { ClientContext, RpcResult } from '../src/client/types.js'
 
@@ -429,5 +429,98 @@ describe('CoworkerStore profile and remark actions', () => {
     const failed = harness.store.getSnapshot().messages['a::main']?.at(-1)
     expect(failed?.failed).toBe(true)
     expect(failed?.error).toBe('boom')
+  })
+})
+
+describe('CoworkerStore room history backfill', () => {
+  const historyMessage = (id: string, text = `history ${id}`): Record<string, unknown> => ({
+    id,
+    actor: 'main',
+    actorName: 'Main',
+    text,
+    timestamp: '2026-01-01T09:00:00.000Z',
+    fromUser: false,
+  })
+
+  function roomEvent(id: string, timestamp: string): Record<string, unknown> {
+    return {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id,
+        actor: 'main',
+        actorName: 'Main',
+        text: `live ${id}`,
+        timestamp,
+        fromUser: false,
+      },
+      mentions: [],
+    }
+  }
+
+  it('backfills a room transcript and keeps live messages after the page', async () => {
+    const harness = fakeStore({
+      'messages.history': () => ok({ messages: [historyMessage('h1'), historyMessage('h2')] }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', roomEvent('live-1', '2026-01-02T00:00:00Z'))
+
+    await harness.store.loadChannelHistory('a', 'room:lobby')
+
+    const request = harness.calls.find((call) => call.endpoint === 'messages.history')
+    expect(request?.payload).toMatchObject({ coworkerId: 'a', channelId: 'room:lobby' })
+    expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual([
+      'h1',
+      'h2',
+      'live-1',
+    ])
+  })
+
+  it('opens a room with its persisted page and never asks for direct-chat history', async () => {
+    const harness = fakeStore({
+      'messages.history': () => ok({ messages: [historyMessage('h1')] }),
+    })
+    await harness.store.loadBaseline()
+
+    harness.store.selectConversation('a', 'room:lobby')
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual(
+        ['h1'],
+      )
+    })
+
+    harness.store.selectConversation('a', 'main')
+    await Promise.resolve()
+    expect(harness.calls.filter((call) => call.endpoint === 'messages.history')).toHaveLength(1)
+  })
+
+  it('keeps the live transcript and the error banner quiet when history fails', async () => {
+    const harness = fakeStore({ 'messages.history': () => fail('offline') })
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', roomEvent('live-2', '2026-01-02T00:00:00Z'))
+
+    await harness.store.loadChannelHistory('a', 'room:lobby')
+
+    const state = harness.store.getSnapshot()
+    expect(state.messages['a::room:lobby']?.map((item) => item.id)).toEqual(['live-2'])
+    expect(state.error).toBeNull()
+  })
+
+  it('reloads the page when a selected room survives a baseline refresh', async () => {
+    let page = [historyMessage('h1')]
+    const harness = fakeStore({ 'messages.history': () => ok({ messages: page }) })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().messages['a::room:lobby']).toHaveLength(1)
+    })
+
+    page = [historyMessage('h1'), historyMessage('h2')]
+    await harness.store.loadBaseline()
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual(
+        ['h1', 'h2'],
+      )
+    })
   })
 })

@@ -286,6 +286,8 @@ export class CoworkerStore {
   private readonly options: CoworkerStoreOptions
   private disposed = false
   private hostRouteGone = false
+  /** `coworkerId::channelId` rooms with a history request in flight. */
+  private readonly historyLoads = new Set<string>()
 
   constructor(ctx: ClientContext, options: CoworkerStoreOptions = {}) {
     this.ctx = ctx
@@ -441,6 +443,11 @@ export class CoworkerStore {
         onlineCount: this.onlineCountOf(coworkers),
       })
       this.hostRouteGone = false
+      // A restored room selection still needs its persisted transcript: the
+      // Host cache only holds messages received since this process started.
+      if (active && activeChannelId.startsWith('room:')) {
+        void this.loadChannelHistory(active, activeChannelId)
+      }
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -500,6 +507,9 @@ export class CoworkerStore {
     })
     this.markRead(channelId, false, coworkerId)
     if (!this.state.details[coworkerId]) void this.refreshCoworker(coworkerId)
+    // A room transcript is only as old as this DSH process; pull the persisted
+    // page so reopening or restarting does not blank the conversation.
+    void this.loadChannelHistory(coworkerId, channelId)
   }
 
   setView(view: ActiveView): void {
@@ -569,6 +579,52 @@ export class CoworkerStore {
     } catch (error) {
       this.set({ error: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /**
+   * Backfill one room transcript from the teammate's persisted mailbox.
+   *
+   * `baseline` only carries the Host's in-memory cache, so a freshly started
+   * DSH would otherwise show an empty room even though the room itself and its
+   * messages still exist on the teammate. Direct messages have no history
+   * route and stay cache-only; non-room channels are ignored here.
+   */
+  async loadChannelHistory(coworkerId: string, channelId: string, limit = 300): Promise<void> {
+    if (this.disposed || !channelId.startsWith('room:')) return
+    const key = messageKey(coworkerId, channelId)
+    if (this.historyLoads.has(key)) return
+    this.historyLoads.add(key)
+    try {
+      const result = await this.call<Record<string, unknown>>('messages.history', {
+        coworkerId,
+        channelId,
+        limit,
+      })
+      const fetched = array(result['messages'])
+        .map((item) => asMessage(item, coworkerId, channelId))
+        .filter((item): item is UiMessage => item !== null)
+      if (fetched.length > 0) this.mergeHistory(coworkerId, channelId, fetched)
+    } catch {
+      // History is best-effort: an offline teammate or an older Host without
+      // the route must never replace the live transcript with an error.
+    } finally {
+      this.historyLoads.delete(key)
+    }
+  }
+
+  /**
+   * Place a persisted page beneath the live transcript.
+   *
+   * The page is authoritative for order; messages the store already holds and
+   * the page does not (an in-flight local send, a frame that arrived while the
+   * request was running) keep their relative order after it.
+   */
+  private mergeHistory(coworkerId: string, channelId: string, fetched: readonly UiMessage[]): void {
+    const key = messageKey(coworkerId, channelId)
+    const current = this.state.messages[key] ?? []
+    const known = new Set(fetched.map((item) => item.id))
+    const tail = current.filter((item) => !known.has(item.id))
+    this.set({ messages: { ...this.state.messages, [key]: [...fetched, ...tail] } })
   }
 
   markRead(channelId: string, all = false, coworkerId = this.state.activeCoworkerId): void {
@@ -1251,6 +1307,7 @@ export class CoworkerStore {
         view: 'chat',
       })
       this.markRead(toast.channelId)
+      void this.loadChannelHistory(toast.coworkerId, toast.channelId)
     } else {
       this.selectCoworker(toast.coworkerId)
     }
