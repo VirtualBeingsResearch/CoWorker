@@ -1365,6 +1365,22 @@ export class SpriteManager {
         host: this.options.messaging,
         dataDir: this.dataDir,
         getManifest: () => this.getManifest(manifest.id),
+        // A bubble may open a conversation across runtimes, so a reply reaches
+        // it wherever it lives: this sprite's own bubbles get their message
+        // pinned as an owner instruction, everyone else's arrive as a peer
+        // message.
+        resolveBubble: (bubbleId) => {
+          const own = context.bubbles.store.get(bubbleId)
+          if (own) return { bubble: own, own: true }
+          for (const entry of this.entries.values()) {
+            if (entry.manifest.id === manifest.id) continue
+            const foreign = entry.bubbles.store.get(bubbleId)
+            if (foreign) return { bubble: foreign, own: false }
+          }
+          const mainBubble = this.options.bubbleStore?.get(bubbleId)
+          if (mainBubble) return { bubble: mainBubble, own: false }
+          return null
+        },
         resolveWebChatReply: (participantId, conversationId) =>
           this.webChatReplyFor(manifest.id, participantId, conversationId),
       })
