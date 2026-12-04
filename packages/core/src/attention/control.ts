@@ -1,7 +1,11 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
+import { formatRotationStamp } from '../logger.js'
+import { shortLocalTime } from '../localTime.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
-import type { MailboxStore, UnreadChannelSummary } from './mailbox.js'
+import type { MailboxMessage, MailboxStore, UnreadChannelSummary } from './mailbox.js'
 import type { AttentionRouter } from './router.js'
 import type { AttentionRuleInput } from './heuristicScorer.js'
 import {
@@ -30,8 +34,17 @@ export interface AttentionControlOptions {
   mailbox: MailboxStore
   router: AttentionRouter
   scheduler?: AttentionFeedbackScheduler | null
+  /** Directory that receives oversized `read_unread` dumps; inline only without it. */
+  dumpDir?: string | null
   now?: () => Date
 }
+
+/** Inline budget for one read; a longer record is written to a file instead. */
+const MAX_INLINE_READ_CHARS = 4_000
+/** Message lines kept inline when a read is dumped to a file. */
+const READ_PREVIEW_LINES = 10
+/** Characters of one previewed line; a single huge message stays readable. */
+const READ_PREVIEW_LINE_CHARS = 240
 
 function actionOf(request: CommunicateDispatchRequest): string {
   const action = request.extra?.['action']
@@ -51,12 +64,15 @@ export class AttentionControl {
   private readonly mailbox: MailboxStore
   private readonly router: AttentionRouter
   private readonly scheduler: AttentionFeedbackScheduler | null
+  private readonly dumpDir: string | null
   private readonly now: () => Date
 
   constructor(options: AttentionControlOptions) {
     this.mailbox = options.mailbox
     this.router = options.router
     this.scheduler = options.scheduler ?? null
+    const dumpDir = options.dumpDir?.trim()
+    this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
     this.now = options.now ?? (() => new Date())
   }
 
@@ -141,7 +157,8 @@ export class AttentionControl {
       lines.push(
         tr('attention.control.read_line', {
           seq: message.seq,
-          speaker: message.speaker_name,
+          time: shortLocalTime(message.created_at),
+          speaker: this.speakerLabel(ownerId, message),
           content: message.content,
         }),
       )
@@ -153,7 +170,55 @@ export class AttentionControl {
     if (remaining > 0) {
       lines.push(tr('attention.control.read_footer', { remaining }))
     }
+    // A long read would crowd the turn out of context, so the full record goes
+    // to a file the agent can open; the preview keeps the newest lines readable.
+    if (lines.join('\n').length > MAX_INLINE_READ_CHARS) {
+      const dumped = this.dumpRead(channel, lines)
+      if (dumped) {
+        const head = lines
+          .slice(0, 1 + READ_PREVIEW_LINES)
+          .map((line, index) =>
+            index > 0 && line.length > READ_PREVIEW_LINE_CHARS
+              ? `${line.slice(0, READ_PREVIEW_LINE_CHARS)}…`
+              : line,
+          )
+        head.push(
+          tr('attention.control.read_dumped', { path: dumped, count: result.messages.length }),
+        )
+        if (remaining > 0) head.push(tr('attention.control.read_footer', { remaining }))
+        return head.join('\n')
+      }
+    }
     return lines.join('\n')
+  }
+
+  /** Address a speaker by name, with the participant id when the name is not unique to it. */
+  private speakerLabel(ownerId: string, message: MailboxMessage): string {
+    const id = message.speaker_id.trim()
+    const name = message.speaker_name.trim() || id
+    if (!id || id === name || id === ownerId) return name
+    return `${name} (${id})`
+  }
+
+  /** Writes one oversized read to `<dumpDir>/attention-<channel>-<stamp>.md`. */
+  private dumpRead(channel: string, lines: readonly string[]): string | null {
+    if (!this.dumpDir) return null
+    try {
+      mkdirSync(this.dumpDir, { recursive: true })
+      const slug =
+        channel
+          .replace(/[^A-Za-z0-9_-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .toLowerCase() || 'read'
+      const file = path.join(
+        this.dumpDir,
+        `attention-${slug}-${formatRotationStamp(this.now())}.md`,
+      )
+      writeFileSync(file, `${lines.join('\n')}\n`, 'utf8')
+      return file
+    } catch {
+      return null
+    }
   }
 
   private handleSetAttention(ownerId: string, extra: Record<string, unknown>): string {

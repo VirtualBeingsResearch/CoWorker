@@ -9,6 +9,7 @@ import type { ShortTermMemory } from '../shortTerm.js'
 import type { MarkdownAssetLoader } from '../assets.js'
 import type { AgentState } from '../agent.js'
 import { estimateTextTokens } from '../tokenUtils.js'
+import { nowFormatted, shortLocalTime } from '../localTime.js'
 import { RestartRequestedError, type Tool, type ToolDefinition } from './registry.js'
 
 const MAX_SINGLE_PIN_TOKENS = 5_000
@@ -52,20 +53,6 @@ export interface SystemToolsOptions {
    * compression.
    */
   onPreCompress?: (compressing: WireMessage[], fullSnapshot: WireMessage[]) => Promise<void>
-}
-
-function nowFormatted(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
-/** `MM-DD HH:MM` in the runtime's local time; the raw value when it is not a timestamp. */
-function shortLocalTime(value: string): string {
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
 }
 
 /**

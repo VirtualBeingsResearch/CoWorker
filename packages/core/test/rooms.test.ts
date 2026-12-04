@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -58,7 +58,12 @@ async function fixture(options: { localForward?: boolean } = {}): Promise<Fixtur
     feedbackScheduler: scheduler,
     digestWindowMs: 600_000,
   })
-  const control = new AttentionControl({ mailbox, router, scheduler })
+  const control = new AttentionControl({
+    mailbox,
+    router,
+    scheduler,
+    dumpDir: path.join(dataDir, 'outbox'),
+  })
   const mainShortTerm = new ShortTermMemory(':memory:')
   const spriteShortTerm = new ShortTermMemory(':memory:')
   const mainInbox = new InboxWatcher()
@@ -426,6 +431,8 @@ describe('RoomManager', () => {
       extra: { action: 'read_unread', channel_key: 'room:frontend', limit: 5 },
     })
     expect(read).toContain('quiet badge notice')
+    // Each line carries the message time and the addressable speaker id.
+    expect(read).toMatch(/- \[1\] \d\d-\d\d \d\d:\d\d Alice \(alice\)/)
     expect(
       ctx.spriteShortTerm.listPinned().some((item) => item.pin_id === 'unread_notifications'),
     ).toBe(false)
@@ -475,6 +482,28 @@ describe('RoomManager', () => {
     expect(rolledBack).toContain(String(rollbackTarget))
     expect(ctx.control.inspectOwner('sprite:spr_a').active_focus).not.toContain('temporary focus')
     expect(ctx.control.inspectOwner('sprite:spr_a').l0_locks['room:frontend']?.mode).toBe('badge')
+  })
+
+  it('dumps an oversized unread read to a file and keeps a short preview inline', async () => {
+    const ctx = await fixture()
+    createRoom(ctx)
+    const long = 'x'.repeat(5_000)
+    await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: long,
+    })
+    const read = await ctx.control.handle('sprite:spr_a', {
+      participant_id: 'attention:control',
+      message: '',
+      extra: { action: 'read_unread', channel_key: 'room:frontend' },
+    })
+    const dumpDir = path.join(ctx.dataDir, 'outbox')
+    const dumps = readdirSync(dumpDir)
+    expect(dumps).toHaveLength(1)
+    expect(read).toContain(dumps[0]!)
+    expect(read.length).toBeLessThan(long.length)
+    expect(readFileSync(path.join(dumpDir, dumps[0]!), 'utf8')).toContain(long)
   })
 
   it('keeps agent-to-agent collaboration unlimited when max_auto_hops is omitted', async () => {

@@ -1215,6 +1215,8 @@ export async function createRuntimeFromConfig(
     mailbox,
     router: attentionRouter,
     scheduler: attentionFeedback,
+    // Oversized unread reads land here so the transcript keeps only a preview.
+    dumpDir: path.join(config.dataDir, 'outbox'),
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
