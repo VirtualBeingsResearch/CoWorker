@@ -27,6 +27,8 @@ export interface AttentionOwnerTarget {
   scorer: AttentionScorer
   tasks?: TaskStore | null
   getIsSleeping?: () => boolean
+  /** Passive owners rest until an external event; a tray refresh counts as one. */
+  getIsPassive?: () => boolean
 }
 
 export interface RouteInboundContext {
@@ -494,8 +496,15 @@ export class AttentionRouter {
       ATTENTION_UNREAD_PIN_ID,
       tr('attention.tray.pin_label'),
       lines.join('\n'),
-      { systemManaged: true },
+      { systemManaged: true, refreshInjected: true },
     )
+    // A passive owner is idle by design and only wakes for an external event;
+    // a tray update is exactly that, so the notice is not left for an
+    // indefinite rest. An owner already at work reads the same pin without
+    // being interrupted.
+    if (target.getIsPassive?.() === true && target.getIsSleeping?.() === true) {
+      target.inbox.wake()
+    }
     return true
   }
 

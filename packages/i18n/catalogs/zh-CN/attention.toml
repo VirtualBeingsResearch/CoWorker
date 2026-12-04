@@ -1,6 +1,6 @@
 [attention.tray]
-pin_label = "[未读消息托盘]"
-header = "[未读消息托盘] {{count}} 个信道正在等待关注"
+pin_label = "未读消息托盘"
+header = "{{count}} 个信道正在等待关注"
 channel_line = "- {{channel}}：{{unread}} 条未读；最近发言者：{{speakers}}{{mention}}"
 mention_suffix = "（包含 @你）"
 read_hint = "  读取：communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"

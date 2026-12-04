@@ -1,6 +1,6 @@
 [attention.tray]
-pin_label = "[Unread message tray]"
-header = "[Unread message tray] {{count}} channel(s) waiting for attention"
+pin_label = "Unread message tray"
+header = "{{count}} channel(s) waiting for attention"
 channel_line = "- {{channel}}: {{unread}} unread; latest from {{speakers}}{{mention}}"
 mention_suffix = " (@you included)"
 read_hint = "  Read: communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"

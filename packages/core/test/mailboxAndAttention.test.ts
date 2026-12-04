@@ -297,8 +297,8 @@ describe('HeuristicAttentionScorer', () => {
 
 describe('AttentionRouter', () => {
   it('localizes the unread tray title in both catalogs', () => {
-    expect(withLocale('en', () => tr('attention.tray.pin_label'))).toBe('[Unread message tray]')
-    expect(withLocale('zh-CN', () => tr('attention.tray.pin_label'))).toBe('[未读消息托盘]')
+    expect(withLocale('en', () => tr('attention.tray.pin_label'))).toBe('Unread message tray')
+    expect(withLocale('zh-CN', () => tr('attention.tray.pin_label'))).toBe('未读消息托盘')
   })
 
   function setup(options: { digestBatchSize?: number } = {}) {
@@ -380,11 +380,55 @@ describe('AttentionRouter', () => {
     expect(pin?.content).toContain('Project group')
     expect(pin?.content).toContain('attention:control')
 
+    // A refreshed tray must reach the owner's context, not just the pinned
+    // item: otherwise a woken owner reads the previous unread counts.
+    shortTerm.reinjectMissingPins()
+    const injected = (): string =>
+      String(shortTerm.all().find((item) => item.pin_id === 'unread_notifications')?.content ?? '')
+    expect(injected()).toContain(tr('attention.tray.header', { count: 1 }))
+    expect(injected()).not.toContain('Bob')
+    await router.routeInbound(
+      'main',
+      message({ speaker_id: 'wecom:bob', speaker_name: 'Bob', content: 'quiet again' }),
+    )
+    expect(injected()).toContain('Bob')
+
     const read = router.readUnread('main', 'wecom:group:1', { limit: 10 })
-    expect(read.messages).toHaveLength(1)
+    expect(read.messages).toHaveLength(2)
     expect(shortTerm.listPinned().some((item) => item.pin_id === 'unread_notifications')).toBe(
       false,
     )
+  })
+
+  it('wakes a passive owner only while it rests', async () => {
+    const { scorer, shortTerm, inbox, router, message } = setup()
+    let sleeping = true
+    let passive = true
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm,
+      inbox,
+      scorer,
+      getIsSleeping: () => sleeping,
+      getIsPassive: () => passive,
+    })
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+
+    await router.routeInbound('main', message({ content: 'quiet one' }))
+    expect(inbox.size).toBe(0)
+    // The tray refresh is the external event a passive rest waits for.
+    expect(await inbox.waitForMessage(0)).toBe(true)
+
+    // An already running owner reads the same pin without being interrupted.
+    sleeping = false
+    await router.routeInbound('main', message({ content: 'quiet two' }))
+    expect(await inbox.waitForMessage(0)).toBe(false)
+
+    // A non-passive owner keeps its idle timeout instead of a hard wake.
+    sleeping = true
+    passive = false
+    await router.routeInbound('main', message({ content: 'quiet three' }))
+    expect(await inbox.waitForMessage(0)).toBe(false)
   })
 })
 

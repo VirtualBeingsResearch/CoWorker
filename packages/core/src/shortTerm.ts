@@ -642,14 +642,25 @@ export class ShortTermMemory {
     pinId: string,
     label: string,
     content: string,
-    options: { filePath?: string | null; systemManaged?: boolean } = {},
+    options: {
+      filePath?: string | null
+      systemManaged?: boolean
+      /**
+       * Rewrite an already-injected message for this pin in place. Off by
+       * default: a forked bubble shares message objects with its parent, and
+       * the bubble identity pin has its own scoped refresh.
+       */
+      refreshInjected?: boolean
+    } = {},
   ): { created: boolean; item: PinnedItem } {
     const existing = this.pinned.find((p) => p.pin_id === pinId)
     if (existing) {
+      const changed = existing.label !== label || existing.content !== content
       existing.label = label
       existing.content = content
       existing.file_path = options.filePath ?? null
       existing.system_managed = options.systemManaged ?? false
+      if (changed && options.refreshInjected) this.refreshPinnedMessage(existing)
       this.persist()
       return { created: false, item: existing }
     }
@@ -664,6 +675,21 @@ export class ShortTermMemory {
     this.pinned.push(item)
     this.persist()
     return { created: true, item }
+  }
+
+  /**
+   * Rewrites the already-injected message for one pin, keeping its position.
+   * Each match becomes a fresh object: forked bubble memory shares message
+   * objects with its parent, so an update here must never write through.
+   */
+  private refreshPinnedMessage(item: PinnedItem): void {
+    let changed = false
+    const next = this.messages.map((message) => {
+      if (message.pin_id !== item.pin_id) return message
+      changed = true
+      return { ...message, content: `[${item.label}]\n${item.content}` }
+    })
+    if (changed) this.setMessages(next)
   }
 
   unpin(pinId: string): boolean {

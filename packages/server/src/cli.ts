@@ -1233,6 +1233,7 @@ export async function createRuntimeFromConfig(
     scorer: mainAttentionScorer,
     tasks,
     getIsSleeping: () => runtime.state.is_sleeping,
+    getIsPassive: () => runtime.state.passive_mode,
   })
 
   const registerSpriteAttention = (handle: {
@@ -1253,6 +1254,7 @@ export async function createRuntimeFromConfig(
       scorer,
       tasks: handle.tasks,
       getIsSleeping: () => handle.runtime.state.is_sleeping,
+      getIsPassive: () => handle.runtime.state.passive_mode,
     })
   }
 
