@@ -3,8 +3,12 @@ name: attention_tune
 enabled: true
 trigger: periodic
 context_builder: short_term
-every_seconds: 21600
+every_seconds: 86400
 max_cycles: 4
+# 开放给本模式泡泡的受信任内部交流对象（默认全封）；
+# 用户、主线、sprite、room 与外部信道仍在墙外。
+allow_communicate:
+  - attention:control
 goal: "温和校准注意力投递策略，减少误打扰与漏提醒，同时尊重人类 L0 锁"
 purpose: "让注意力系统依据近期证据缓慢进化，而不是被单次情绪或大量刷屏带偏"
 ---

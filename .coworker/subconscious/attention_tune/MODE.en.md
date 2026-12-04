@@ -3,8 +3,10 @@ name: attention_tune
 enabled: true
 trigger: periodic
 context_builder: short_term
-every_seconds: 21600
+every_seconds: 86400
 max_cycles: 4
+allow_communicate:
+  - attention:control
 goal: "Gently calibrate attention delivery to reduce false interruptions and missed urgent messages while respecting human L0 locks"
 purpose: "Let the attention system evolve slowly from recent evidence instead of being pulled around by one mood or a burst of chatter"
 ---
