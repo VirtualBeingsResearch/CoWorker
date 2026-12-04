@@ -26,7 +26,7 @@ sprite = "管理精灵（长期驻留的独立搭档）：列出、创建、把�
 execute_code = "在隔离子进程中执行代码，可同步等待或后台运行。"
 get_code_result = "读取后台代码作业的状态与输出。"
 kill_code_job = "终止后台代码作业。"
-tool_script = """在单个脚本中程序化编排工具调用，适合批量网页调研、文件分析、记忆整理、任务处理与浏览器批量操控：用循环、条件与依赖顺序组合多步调用，用并发扇出加速，并在脚本内过滤、聚合中间大结果后再返回结论。JS（Node.js，默认权限）示例：const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); 用 return 返回结果，或用 console.log 输出。Python 示例：r = tools.fetch_url({"url": "..."}); all = tools.parallel([("fetch_url", {"url": "..."}), ...]); names = tools.list(); 用 print(...) 输出，或设置 result 变量。每次子调用只接受一个对象参数，写作 tools.<name>({...}) 或 tools.call(name, {...})。tools 上只存在允许的工具名，因此可用 typeof tools.<name> === 'function' 可靠判断；tools.list()、tools.names 与 tools.has(name) 可查看可用工具。子调用失败时默认返回 {ok:false, is_error:true}；使用 tools.require(name, {...}) 或 on_error='throw' 可在首次失败时中止脚本。被拒绝的调用（配额、禁用、未知）会计入摘要的 blocked=，并列入 [script_errors]。脚本内不能调用 tool_script 自身、生命周期/状态控制、外部通信、嵌套代码作业、泡泡控制与图片块工具；允许的工具以 tools.list() 为准。脚本内工具调用与直接调用遵循相同的拦截、配额和权限；单次脚本最多 50 次调用（其中写操作最多 20 次），并发最多 6。主线/精灵默认 30 秒、最长 60 秒；泡泡默认 60 秒、最长 300 秒。返回主体超过 output_limit 时，完整内容会保存到文件，截断提示中会给出路径。主线上的超长批处理建议派泡泡执行，以免占用主线轮次。"""
+tool_script = """在单个脚本中程序化编排工具调用，适合批量网页调研、文件分析、记忆整理、任务处理与浏览器批量操控：用循环、条件与依赖顺序组合多步调用，用并发扇出加速，并在脚本内过滤、聚合中间大结果后再返回结论。JS（Node.js，默认权限）示例：const r = await tools.fetch_url({url: '...'}); const all = await Promise.all([...]); const names = await tools.list(); 用 return 返回结果，或用 console.log 输出。Python 示例：r = tools.fetch_url({"url": "..."}); all = tools.parallel([("fetch_url", {"url": "..."}), ...]); names = tools.list(); 用 print(...) 输出，或设置 result 变量。每次子调用只接受一个对象参数，写作 tools.<name>({...}) 或 tools.call(name, {...})。tools 上只存在允许的工具名，因此可用 typeof tools.<name> === 'function' 可靠判断；tools.list()、tools.names 与 tools.has(name) 可查看可用工具。子调用失败默认抛出并中止脚本；设置 on_error='return' 可改为返回 {ok:false, is_error:true} 并继续执行。tools.require 始终抛出。被拒绝的调用（配额、禁用、未知）会计入摘要的 blocked=，并列入 [script_errors]。脚本内不能调用 tool_script 自身、生命周期/状态控制、外部通信、嵌套代码作业、泡泡控制与图片块工具；允许的工具以 tools.list() 为准。脚本内工具调用与直接调用遵循相同的拦截、配额和权限；单次脚本最多 50 次调用（其中写操作最多 20 次），并发最多 6。主线/精灵默认 30 秒、最长 60 秒；泡泡默认 60 秒、最长 300 秒。返回主体超过 output_limit 时，完整内容会保存到文件，截断提示中会给出路径。主线上的超长批处理建议派泡泡执行，以免占用主线轮次。"""
 communicate = "向指定通信对象发送消息。participant_id 可以是外部参与者，也可以是内部地址：main（主线）、sprite:<id>（精灵）、bubble:<id>（泡泡）。conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。"
 list_connections = "列出所有信道的在线连接与已知通信对象（WS/SSE 流、企微群聊/用户、微信联系人、Desktop actor）。"
 read_file = "读取文本文件，支持分页。"
@@ -207,7 +207,7 @@ language = "脚本语言：js（Node.js）或 python；默认 js。"
 code = "要执行的脚本代码，不能为空。JS 用 await tools.<name>({...})、tools.call(name, args)、tools.require(name, args)、Promise.all、tools.list()，通过 return 或 console.log 输出；Python 用 tools.<name>(...)、tools.call、tools.require、tools.parallel([...])、tools.list()，通过 print 或 result 变量输出。每次子调用只接受一个具名参数对象。"
 timeout_seconds = "脚本最长运行秒数；默认主线/精灵 30 秒、泡泡 60 秒，硬上限主线/精灵 60 秒、泡泡 300 秒，最小 1 秒。"
 output_limit = "主体输出最多保留的字符数，默认 8000，范围 1-10000；执行摘要始终附在末尾。超过上限的输出会完整保存到文件，截断提示中会给出路径。"
-on_error = "子调用失败时的默认行为：以 {ok:false, is_error:true} 返回，或抛出异常并中止脚本；默认 return。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。"
+on_error = "子调用失败时的默认行为：抛出异常并中止脚本；设为 return 则返回 {ok:false, is_error:true}。tools.require 始终抛出。被拒绝的调用仍会计入摘要的 blocked=。"
 
 [tool_schema.parameter.communicate]
 participant_id = "接收方 ID。"

@@ -324,7 +324,7 @@ export class ToolScriptBridge {
     const language: ScriptLanguage = normalizedLanguage
     const rawOnError =
       args['on_error'] === undefined || args['on_error'] === null
-        ? 'return'
+        ? 'throw'
         : String(args['on_error']).trim().toLowerCase()
     if (rawOnError !== 'return' && rawOnError !== 'throw') {
       return {
@@ -908,8 +908,8 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
           },
           on_error: {
             type: 'string',
-            enum: ['return', 'throw'],
-            default: 'return',
+            enum: ['throw', 'return'],
+            default: 'throw',
             description: tr('tool_schema.parameter.tool_script.on_error'),
           },
         },

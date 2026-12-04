@@ -201,6 +201,7 @@ describe('tool_script JS execution', () => {
     const harness = makeHarness()
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const result = await tools.fail({})
         return { caught: result.is_error, content: result.content }
@@ -240,6 +241,7 @@ describe('tool_script governance', () => {
     })
     const harness = makeHarness({ registry })
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const names = await tools.list()
         const secret = await tools.call('secret', {})
@@ -274,6 +276,7 @@ describe('tool_script governance', () => {
     const harness = makeHarness({ registry })
     const names = [...TOOL_SCRIPT_FORBIDDEN_TOOLS]
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `return await Promise.all(${JSON.stringify(names)}.map((name) => tools.call(name, {})))`,
     })
     const body = text(out)
@@ -288,6 +291,7 @@ describe('tool_script governance', () => {
     const harness = makeHarness({ script: { maxCalls: 2 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const results = await Promise.all(
           Array.from({ length: 5 }, (_value, index) => tools.echo({ index }))
@@ -314,6 +318,7 @@ describe('tool_script governance', () => {
     const harness = makeHarness({ script: { maxWriteCalls: 1 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const first = await tools.write_file({ path: 'a.txt' })
         const card = await tools.persona({ action: 'card' })
@@ -422,6 +427,7 @@ describe('tool_script governance', () => {
     const harness = makeHarness()
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const blank = await tools.call('', {})
         const array = await tools.call('echo', [1, 2])
@@ -501,6 +507,7 @@ describe('tool_script call surface', () => {
     const harness = makeHarness()
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         const probe = {
           echo: typeof tools.echo,
@@ -538,6 +545,22 @@ describe('tool_script call surface', () => {
     expect(parsed.probe.callType).toBe('function')
     expect(parsed.unknownError).toContain('tools.nope is not a function')
     expect(parsed.viaCall.is_error).toBe(true)
+  })
+
+  it('aborts by default on the first failed child call', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: `
+        await tools.fail({})
+        return 'after-failure'
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(true)
+    expect(body).toContain('boom')
+    expect(body).not.toContain('after-failure')
+    expect(body).toContain('status=error')
   })
 
   it('stops at the first failure with tools.require and with on_error=throw', async () => {
@@ -585,6 +608,7 @@ describe('tool_script call surface', () => {
     const harness = makeHarness({ script: { maxWriteCalls: 1 } })
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
+      on_error: 'return',
       code: `
         await tools.write_file({ path: 'a.txt' })
         await tools.write_file({ path: 'b.txt' })
@@ -736,6 +760,7 @@ result = "after-failure"
     registerBaseTools(harness.registry)
     const out = await harness.script.execute({
       language: 'python',
+      on_error: 'return',
       code: `
 tools.write_file({"path": "a.txt"})
 tools.write_file({"path": "b.txt"})
@@ -854,6 +879,7 @@ describe('tool_script runtime integration', () => {
       'outer',
       'tool_script',
       {
+        on_error: 'return',
         code: `
           await tools.echo({ value: 1 })
           await tools.fail({})
@@ -1034,6 +1060,7 @@ describe('tool_script sprite integration', () => {
     const denied = await toolScript!.execute(
       {
         language: 'js',
+        on_error: 'return',
         code: `return await tools.write_file({ path: ${JSON.stringify(deniedPath)}, content: 'x' })`,
       },
       {},
