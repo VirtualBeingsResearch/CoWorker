@@ -688,7 +688,13 @@ export class RoomManager implements RoomDirectory {
       const ownerId = memberOwnerId(member)
       if (!ownerId) continue
       let attentionMode: RoomMemberAttentionMode = member.attention_mode
-      if (
+      if (mentionAll) {
+        // `@all` is an ambient broadcast: it refreshes every member's unread
+        // tray instead of interrupting a turn, so nobody's context is spent on
+        // a message that was addressed to the whole room. A human L0 lock
+        // still wins over this room policy.
+        attentionMode = 'badge'
+      } else if (
         !isMention &&
         updatedRoom.default_unmentioned_policy === 'main_only' &&
         input.speaker_kind === 'user'

@@ -19,6 +19,7 @@ import {
   roomChannelKey,
   roomParticipantId,
   spriteParticipantId,
+  tr,
   type ConnectionSummary,
   type RoomMemberInput,
   type SpriteManifest,
@@ -508,7 +509,7 @@ describe('RoomManager', () => {
     expect(result.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('immediate')
   })
 
-  it('wakes every non-speaker member for @all, @everyone, and @所有人', async () => {
+  it('records @all for every non-speaker member and keeps it in the unread tray', async () => {
     const ctx = await fixture({ localForward: true })
     createRoom(ctx)
 
@@ -522,9 +523,28 @@ describe('RoomManager', () => {
       expect(result.mentions).not.toContain('alice')
       expect(result.message.mentions).toContain('all')
       expect(result.message.extra).toMatchObject({ mention_all: true })
-      expect(result.deliveries.find((item) => item.member_id === 'main')?.route).toBe('immediate')
-      expect(result.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('immediate')
+      // `@all` is ambient: it refreshes the unread trays and never interrupts
+      // a turn, so the main line and every sprite stay asleep.
+      expect(result.deliveries.find((item) => item.member_id === 'main')?.route).toBe('badge')
+      expect(result.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('badge')
     }
+    expect(ctx.mainInbox.size).toBe(0)
+    expect(ctx.spriteInbox.size).toBe(0)
+    for (const shortTerm of [ctx.mainShortTerm, ctx.spriteShortTerm]) {
+      const pin = shortTerm.listPinned().find((item) => item.pin_id === 'unread_notifications')
+      expect(pin?.content).toContain('Frontend room')
+      expect(pin?.content).toContain(tr('attention.tray.mention_suffix'))
+    }
+
+    // A named mention still wakes its target: only `@all` is tray-only.
+    const direct = await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: '@Reviewer ping',
+    })
+    expect(direct.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('immediate')
+    expect(ctx.spriteInbox.size).toBe(1)
+
     // Every mention-all post also forwards the explicitly mentioned local agent.
     expect(ctx.localForwards).toHaveLength(3)
     expect(isMentionAll('', ['@Everyone'])).toBe(true)
