@@ -1,4 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Readable } from 'node:stream'
 import { tr } from '@coworker/i18n'
 import { resolvePython } from '@coworker/memory'
 import type { InteractionLogger } from '../interactionLog.js'
@@ -68,12 +71,25 @@ export interface ToolScriptToolOptions {
   maxWriteCalls?: number
   maxConcurrency?: number
   defaultOutputLimit?: number
+  /**
+   * Directory for full output dumps; defaults to `<cwd>/.coworker/tool_script`
+   * so the model can read a spilled file with the ordinary workspace tools.
+   */
+  spillDir?: string
   /** Explicit interpreter, ahead of `resolvePython`; tests inject a fake path. */
   pythonExecutable?: string
 }
 
 type ScriptLanguage = 'js' | 'python'
 type ScriptStatus = 'ok' | 'error' | 'timed_out' | 'aborted'
+type ScriptErrorMode = 'return' | 'throw'
+type ScriptFailureReason = 'call_limit' | 'write_limit' | 'forbidden' | 'rejected' | 'invalid'
+
+interface ScriptFailure {
+  name: string
+  reason: ScriptFailureReason
+  message: string
+}
 
 interface ScriptRunState {
   language: ScriptLanguage
@@ -85,6 +101,8 @@ interface ScriptRunState {
   errorCount: number
   toolCounts: Map<string, number>
   recalledMemoryIds: Set<string>
+  blocked: Map<ScriptFailureReason, number>
+  failures: ScriptFailure[]
   seq: number
   maxCalls: number
   maxWriteCalls: number
@@ -103,7 +121,10 @@ interface CapturedOutput {
   error?: string
 }
 
-const OUTPUT_BUFFER_LIMIT = 256 * 1024
+/** Per-stream capture bound in the parent process; larger output spills to a file. */
+const OUTPUT_BUFFER_LIMIT = 1024 * 1024
+/** Blocked calls listed in `[script_errors]`; the summary always counts all of them. */
+const MAX_REPORTED_FAILURES = 12
 const DEFAULT_MAX_CALLS = 50
 const DEFAULT_MAX_WRITE_CALLS = 20
 const DEFAULT_MAX_CONCURRENCY = 6
@@ -219,8 +240,28 @@ function resultText(result: unknown): string {
   }
 }
 
-function capBuffer(value: string): string {
-  return value.length <= OUTPUT_BUFFER_LIMIT ? value : value.slice(0, OUTPUT_BUFFER_LIMIT)
+function capText(current: string, chunk: string): string {
+  if (current.length >= OUTPUT_BUFFER_LIMIT) return current
+  const room = OUTPUT_BUFFER_LIMIT - current.length
+  if (chunk.length <= room) return current + chunk
+  return current + chunk.slice(0, room) + '\n' + tr('tool_result.tool_script.output_truncated')
+}
+
+function oneLine(text: string, max = 240): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length <= max ? flat : `${flat.slice(0, max)}...`
+}
+
+function recordFailure(
+  state: ScriptRunState,
+  name: string,
+  reason: ScriptFailureReason,
+  message: string,
+): void {
+  state.blocked.set(reason, (state.blocked.get(reason) ?? 0) + 1)
+  if (state.failures.length < MAX_REPORTED_FAILURES) {
+    state.failures.push({ name, reason, message })
+  }
 }
 
 /**
@@ -238,6 +279,7 @@ export class ToolScriptBridge {
   private readonly defaultTimeoutSeconds: number
   private readonly maxTimeoutSeconds: number
   private readonly defaultOutputLimit: number
+  private readonly spillDir: string
 
   constructor(options: ToolScriptToolOptions) {
     this.options = options
@@ -253,6 +295,10 @@ export class ToolScriptBridge {
     this.defaultOutputLimit = Math.min(
       PAGE_CHAR_MAX,
       Math.max(1, nonNegativeInt(options.defaultOutputLimit, DEFAULT_OUTPUT_LIMIT)),
+    )
+    this.spillDir = path.resolve(
+      options.cwd,
+      options.spillDir ?? path.join('.coworker', 'tool_script'),
     )
   }
 
@@ -276,6 +322,19 @@ export class ToolScriptBridge {
       }
     }
     const language: ScriptLanguage = normalizedLanguage
+    const rawOnError =
+      args['on_error'] === undefined || args['on_error'] === null
+        ? 'return'
+        : String(args['on_error']).trim().toLowerCase()
+    if (rawOnError !== 'return' && rawOnError !== 'throw') {
+      return {
+        content: tr('tool_result.tool_script.unsupported_on_error', {
+          value: String(args['on_error']),
+        }),
+        is_error: true,
+      }
+    }
+    const onError: ScriptErrorMode = rawOnError
     const requestedTimeout = intArg(
       args['timeout_seconds'] !== undefined ? args['timeout_seconds'] : args['timeout'],
     )
@@ -294,6 +353,7 @@ export class ToolScriptBridge {
       language,
       timeoutSeconds,
       outputLimit,
+      onError,
       ctx,
       parentCallId: ctx.toolCallId ?? 'tool_script',
     })
@@ -304,6 +364,7 @@ export class ToolScriptBridge {
     language: ScriptLanguage
     timeoutSeconds: number
     outputLimit: number
+    onError: ScriptErrorMode
     ctx: ToolContext
     parentCallId: string
   }): Promise<ToolOutputObject> {
@@ -317,6 +378,8 @@ export class ToolScriptBridge {
       errorCount: 0,
       toolCounts: new Map(),
       recalledMemoryIds: new Set(),
+      blocked: new Map(),
+      failures: [],
       seq: 0,
       maxCalls: this.maxCalls,
       maxWriteCalls: this.maxWriteCalls,
@@ -338,8 +401,7 @@ export class ToolScriptBridge {
       let settled = false
       let child: ChildProcess | undefined
       const timers: { timeout?: NodeJS.Timeout; done?: NodeJS.Timeout } = {}
-      let stdoutBuffer = ''
-      let rawStderr = ''
+      let frameBuffer = ''
       let doneStatus: ScriptStatus | null = null
       let doneError: string | null = null
 
@@ -385,13 +447,14 @@ export class ToolScriptBridge {
         try {
           const parsed: unknown = JSON.parse(trimmed)
           if (!isPlainRecord(parsed)) {
-            rawStderr = capBuffer(`${rawStderr}${trimmed}\n`)
+            captured.stderr = capText(captured.stderr, `${trimmed}\n`)
             return
           }
           message = parsed
         } catch {
-          // A non-JSON line can only be stray output; keep it out of the protocol.
-          rawStderr = capBuffer(`${rawStderr}${trimmed}\n`)
+          // Only the bootstrap writes fd 3; a stray line there is still kept as
+          // output rather than allowed to corrupt the protocol.
+          captured.stderr = capText(captured.stderr, `${trimmed}\n`)
           return
         }
 
@@ -405,10 +468,9 @@ export class ToolScriptBridge {
           return
         }
         if (type === 'done') {
-          const frameStdout = typeof message['stdout'] === 'string' ? message['stdout'] : ''
-          const frameStderr = typeof message['stderr'] === 'string' ? message['stderr'] : ''
-          captured.stdout = frameStdout
-          captured.stderr = rawStderr ? rawStderr + frameStderr : frameStderr
+          // Output is collected from fd 1/fd 2 by the parent, so the done frame
+          // carries only the result and status: user code that writes directly to
+          // the OS stdout cannot spoof or corrupt this protocol on fd 3.
           captured.hasResult = message['hasResult'] === true
           if (captured.hasResult) captured.result = message['result']
           const ok = message['ok'] === true
@@ -446,7 +508,10 @@ export class ToolScriptBridge {
         child = spawn(command, args, {
           cwd: this.options.cwd,
           env: params.language === 'python' ? { ...process.env, ...UTF8_ENV } : process.env,
-          stdio: ['pipe', 'pipe', 'pipe'],
+          // fd 3 is the private JSON-line protocol channel. fd 1/fd 2 stay the
+          // script's real stdout/stderr, so native writes and inherited child
+          // processes cannot interleave with a protocol frame.
+          stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
           windowsHide: true,
           detached: process.platform !== 'win32',
         })
@@ -455,45 +520,48 @@ export class ToolScriptBridge {
         return
       }
 
+      const protocol = child.stdio[3] as Readable | null
       child.stdout?.setEncoding('utf8')
       child.stderr?.setEncoding('utf8')
+      protocol?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => {
-        stdoutBuffer += chunk
-        let newline = stdoutBuffer.indexOf('\n')
-        while (newline !== -1) {
-          const line = stdoutBuffer.slice(0, newline)
-          stdoutBuffer = stdoutBuffer.slice(newline + 1)
-          handleLine(line)
-          newline = stdoutBuffer.indexOf('\n')
-        }
+        captured.stdout = capText(captured.stdout, chunk)
       })
       child.stderr?.on('data', (chunk: string) => {
-        rawStderr = capBuffer(rawStderr + chunk)
+        captured.stderr = capText(captured.stderr, chunk)
+      })
+      protocol?.on('data', (chunk: string) => {
+        frameBuffer += chunk
+        let newline = frameBuffer.indexOf('\n')
+        while (newline !== -1) {
+          const line = frameBuffer.slice(0, newline)
+          frameBuffer = frameBuffer.slice(newline + 1)
+          handleLine(line)
+          newline = frameBuffer.indexOf('\n')
+        }
       })
       child.stdout?.on('error', () => {})
       child.stderr?.on('error', () => {})
       child.stdin?.on('error', () => {})
+      protocol?.on('error', () => {})
 
       child.on('error', (error) => {
         if (doneStatus !== null) {
           settle(doneStatus, doneError)
           return
         }
-        const text = this.startFailure(params.language, command, error)
-        if (!captured.stderr) captured.stderr = capBuffer(rawStderr)
-        settle('error', text)
+        settle('error', this.startFailure(params.language, command, error))
       })
       child.on('close', (exitCode) => {
         if (settled) return
-        if (stdoutBuffer.trim()) {
-          rawStderr = capBuffer(`${rawStderr}${stdoutBuffer}\n`)
-          stdoutBuffer = ''
+        if (frameBuffer.trim()) {
+          captured.stderr = capText(captured.stderr, `${frameBuffer}\n`)
+          frameBuffer = ''
         }
         if (doneStatus !== null) {
           settle(doneStatus, doneError)
           return
         }
-        if (!captured.stderr && rawStderr) captured.stderr = rawStderr
         const code = exitCode === null ? '?' : String(exitCode)
         settle('error', tr('tool_result.tool_script.exited', { code }))
       })
@@ -513,14 +581,17 @@ export class ToolScriptBridge {
         type: 'init',
         code: params.code,
         tools: this.allowedToolNames(),
+        onError: params.onError,
         labels: {
-          truncated: tr('tool_result.tool_script.output_truncated'),
           circular: tr('tool_result.tool_script.circular_reference'),
-          args_not_object: tr('tool_result.tool_script.args_not_object'),
+          // Left unrendered: each runtime fills {{name}}/{{type}} itself.
+          invalid_args: tr('tool_result.tool_script.invalid_args'),
           invalid_parallel: tr('tool_result.tool_script.invalid_parallel'),
           no_init: tr('tool_result.tool_script.no_init'),
           serialization_failed: tr('tool_result.tool_script.serialization_failed'),
           aborted: tr('tool_result.tool_script.aborted'),
+          tool_failed: tr('tool_result.tool_script.tool_failed'),
+          unknown_tool: tr('tool_result.tool_script.unknown_tool'),
         },
       }
       send(init)
@@ -577,9 +648,16 @@ export class ToolScriptBridge {
     const fail = (content: string): void => {
       reply({ ok: false, is_error: true, content })
     }
+    // A call that never reached the tool is tracked separately from a tool that
+    // ran and returned an error, so quota/allowlist refusals stay visible in the
+    // summary even when the script ignores the reply.
+    const reject = (toolName: string, reason: ScriptFailureReason, content: string): void => {
+      recordFailure(state, toolName, reason, content)
+      fail(content)
+    }
 
     if (typeof rawName !== 'string' || rawName.trim() === '') {
-      fail(tr('tool_result.tool_script.invalid_name'))
+      reject('<unnamed>', 'invalid', tr('tool_result.tool_script.invalid_name'))
       return
     }
     const name = rawName.trim()
@@ -590,12 +668,16 @@ export class ToolScriptBridge {
     } else if (isPlainRecord(rawArgs)) {
       args = rawArgs
     } else {
-      fail(tr('tool_result.tool_script.invalid_args', { type: valueType(rawArgs) }))
+      reject(
+        name,
+        'invalid',
+        tr('tool_result.tool_script.invalid_args', { name, type: valueType(rawArgs) }),
+      )
       return
     }
 
     if (TOOL_SCRIPT_FORBIDDEN_TOOLS.has(name)) {
-      fail(tr('tool_result.tool_script.tool_forbidden', { name }))
+      reject(name, 'forbidden', tr('tool_result.tool_script.tool_forbidden', { name }))
       return
     }
 
@@ -609,20 +691,24 @@ export class ToolScriptBridge {
           inline: true,
           toolCallId: rejectedId,
         })
-        fail(rejected.content)
+        reject(name, 'rejected', rejected.content)
       } catch {
-        fail(tr('tools.framework.unknown', { name }))
+        reject(name, 'rejected', tr('tools.framework.unknown', { name }))
       }
       return
     }
 
     if (state.totalCalls >= state.maxCalls) {
-      fail(tr('tool_result.tool_script.call_limit', { max: state.maxCalls }))
+      reject(name, 'call_limit', tr('tool_result.tool_script.call_limit', { max: state.maxCalls }))
       return
     }
     const write = isWriteCall(name, args)
     if (write && state.writeCalls >= state.maxWriteCalls) {
-      fail(tr('tool_result.tool_script.write_limit', { max: state.maxWriteCalls }))
+      reject(
+        name,
+        'write_limit',
+        tr('tool_result.tool_script.write_limit', { max: state.maxWriteCalls }),
+      )
       return
     }
 
@@ -710,28 +796,80 @@ export class ToolScriptBridge {
     }
     if (body.trim() === '') body = tr('tool_result.tool_script.no_output')
 
-    const total = body.length
-    if (total > state.outputLimit) {
-      body =
-        `${body.slice(0, state.outputLimit)}\n` +
-        tr('tool_result.tool_script.truncated', { shown: state.outputLimit, total })
-    }
-
     const duration = Math.max(0, (Date.now() - state.startedAt) / 1000).toFixed(1)
     const tools = [...state.toolCounts.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([name, count]) => `${name}:${count}`)
       .join(', ')
+    const blocked = [...state.blocked.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([reason, count]) => `${reason}:${count}`)
+      .join(',')
     const footer =
       `\n---\n[script_summary] language=${state.language} status=${status} ` +
       `duration=${duration}s calls=${state.totalCalls} ` +
-      `(ok=${state.okCount}, error=${state.errorCount}) tools=${tools}`
+      `(ok=${state.okCount}, error=${state.errorCount})` +
+      (blocked ? ` blocked=${blocked}` : '') +
+      ` tools=${tools}`
+
+    // Refused calls (quota, allowlist, bad arguments) are reported after the
+    // summary so the body before `---` stays parseable script output, and they
+    // stay visible even when the script ignores the returned error.
+    const failures = this.failureSection(state)
+    const total = body.length
+    let shown = body
+    if (total > state.outputLimit) {
+      const saved = this.writeSpill(state, `${body}${footer}${failures ? `\n${failures}` : ''}`)
+      const notice = saved
+        ? tr('tool_result.tool_script.truncated_saved', {
+            shown: state.outputLimit,
+            total,
+            path: saved,
+          })
+        : tr('tool_result.tool_script.truncated', { shown: state.outputLimit, total })
+      shown = `${body.slice(0, state.outputLimit)}\n${notice}`
+    }
 
     const recalled = [...state.recalledMemoryIds]
     return {
-      content: body + footer,
+      content: shown + footer + (failures ? `\n${failures}` : ''),
       is_error: status !== 'ok',
       ...(recalled.length > 0 ? { recalled_memory_ids: recalled } : {}),
+    }
+  }
+
+  private failureSection(state: ScriptRunState): string {
+    if (state.failures.length === 0) return ''
+    const lines = state.failures.map(
+      (failure) => `- ${failure.name}: ${failure.reason} - ${oneLine(failure.message)}`,
+    )
+    const total = [...state.blocked.values()].reduce((sum, count) => sum + count, 0)
+    if (total > state.failures.length) {
+      lines.push(
+        `- ${tr('tool_result.tool_script.errors_more', { count: total - state.failures.length })}`,
+      )
+    }
+    return `${tr('tool_result.tool_script.errors_header')}\n${lines.join('\n')}`
+  }
+
+  /**
+   * Persists an over-limit body next to the workspace so the model can page
+   * through it with `read_file`. The dump is best effort: a read-only workspace
+   * still returns the truncated body and the ordinary truncation notice.
+   */
+  private writeSpill(state: ScriptRunState, content: string): string | undefined {
+    try {
+      mkdirSync(this.spillDir, { recursive: true })
+      const callId = state.parentCallId.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48)
+      const file = path.join(
+        this.spillDir,
+        `run-${callId || 'tool_script'}-${state.startedAt.toString(36)}-` +
+          `${Math.random().toString(36).slice(2, 8)}.log`,
+      )
+      writeFileSync(file, content, { encoding: 'utf8', mode: 0o600 })
+      return file
+    } catch {
+      return undefined
     }
   }
 }
@@ -768,6 +906,12 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
             default: defaultOutputLimit,
             description: tr('tool_schema.parameter.tool_script.output_limit'),
           },
+          on_error: {
+            type: 'string',
+            enum: ['return', 'throw'],
+            default: 'return',
+            description: tr('tool_schema.parameter.tool_script.on_error'),
+          },
         },
         required: ['code'],
       },
@@ -780,68 +924,48 @@ export function createToolScriptTool(options: ToolScriptToolOptions): Tool {
 
 const JS_BOOTSTRAP = `
 'use strict';
+const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const path = require('node:path');
-const util = require('node:util');
 const readline = require('node:readline');
-const rawWrite = process.stdout.write.bind(process.stdout);
-const LIMIT = ${OUTPUT_BUFFER_LIMIT};
-const labels = { truncated: '', circular: '', no_init: '', serialization_failed: '', aborted: '' };
-function makeCapture() {
-  let text = '';
-  let truncated = false;
-  return {
-    write(chunk) {
-      let value;
-      if (typeof chunk === 'string') value = chunk;
-      else if (chunk instanceof Uint8Array) value = Buffer.from(chunk).toString('utf8');
-      else value = String(chunk);
-      if (text.length < LIMIT) {
-        const room = LIMIT - text.length;
-        text += value.slice(0, room);
-        if (value.length > room) truncated = true;
-      } else if (value.length > 0) {
-        truncated = true;
-      }
-      return true;
-    },
-    get() {
-      return text + (truncated ? '\\n' + labels.truncated : '');
-    },
-  };
+const labels = {
+  circular: '',
+  invalid_args: '',
+  invalid_parallel: '',
+  no_init: '',
+  serialization_failed: '',
+  aborted: '',
+  tool_failed: '',
+  unknown_tool: '',
+};
+let allowed = new Set();
+let throwOnError = false;
+function label(key, values) {
+  let text = labels[key] || '';
+  for (const [name, value] of Object.entries(values)) {
+    text = text.split('{{' + name + '}}').join(String(value));
+  }
+  return text;
 }
-const outCapture = makeCapture();
-const errCapture = makeCapture();
-function writeCapture(target, chunk, encoding, callback) {
-  target.write(chunk);
-  const cb = typeof encoding === 'function' ? encoding : callback;
-  if (typeof cb === 'function') cb();
-  return true;
+function writeProtocol(text) {
+  const data = Buffer.from(text, 'utf8');
+  let offset = 0;
+  while (offset < data.length) {
+    try {
+      offset += fs.writeSync(3, data, offset, data.length - offset);
+    } catch (error) {
+      if (error && error.code === 'EAGAIN') continue;
+      throw error;
+    }
+  }
 }
-process.stdout.write = (chunk, encoding, callback) =>
-  writeCapture(outCapture, chunk, encoding, callback);
-process.stderr.write = (chunk, encoding, callback) =>
-  writeCapture(errCapture, chunk, encoding, callback);
-const consoleOut = (...args) => {
-  outCapture.write(util.format(...args) + '\\n');
-};
-const consoleErr = (...args) => {
-  errCapture.write(util.format(...args) + '\\n');
-};
-console.log = consoleOut;
-console.info = consoleOut;
-console.warn = consoleErr;
-console.error = consoleErr;
-console.dir = (value, options) => {
-  outCapture.write(util.inspect(value, options) + '\\n');
-};
 let nextId = 1;
 const pending = new Map();
 function writeLine(message) {
   try {
-    rawWrite(JSON.stringify(message) + '\\n');
+    writeProtocol(JSON.stringify(message) + '\\n');
   } catch (_err) {
-    // Nothing useful remains if a protocol frame cannot be encoded.
+    // A closed protocol pipe means the parent is gone; nothing useful remains.
   }
 }
 function request(message) {
@@ -862,25 +986,51 @@ function normalizeCall(reply) {
 function normalizeList(reply) {
   return Array.isArray(reply.tools) ? reply.tools.map(String) : [];
 }
+class ToolCallError extends Error {
+  constructor(name, content) {
+    super(label('tool_failed', { name, content }));
+    this.name = 'ToolCallError';
+    this.toolName = name;
+  }
+}
+function invoke(name, args) {
+  const toolName = String(name);
+  return request({
+    type: 'call',
+    name: toolName,
+    args: args === undefined || args === null ? {} : args,
+  })
+    .then(normalizeCall)
+    .then((result) => {
+      if (throwOnError && result.is_error) throw new ToolCallError(toolName, result.content);
+      return result;
+    });
+}
+function requireTool(name, args) {
+  const toolName = String(name);
+  return invoke(name, args).then((result) => {
+    if (result.is_error) throw new ToolCallError(toolName, result.content);
+    return result;
+  });
+}
+const helpers = new Set(['call', 'require', 'list', 'names', 'has']);
+// Only names in the init list exist as properties, so an unknown name reads as
+// undefined and typeof tools.x === 'function' is truthful. tools.call('x') still
+// reaches the parent for an authoritative unknown-tool error.
 const tools = new Proxy({}, {
   get(_target, property) {
     if (typeof property === 'symbol') return undefined;
     if (property === 'then') return undefined;
-    if (property === 'call') {
-      return (name, args) =>
-        request({
-          type: 'call',
-          name: String(name),
-          args: args === undefined || args === null ? {} : args,
-        }).then(normalizeCall);
-    }
+    if (property === 'call') return invoke;
+    if (property === 'require') return requireTool;
     if (property === 'list') return () => request({ type: 'list' }).then(normalizeList);
-    return (args) =>
-      request({
-        type: 'call',
-        name: property,
-        args: args === undefined || args === null ? {} : args,
-      }).then(normalizeCall);
+    if (property === 'names') return Object.freeze([...allowed]);
+    if (property === 'has') return (name) => allowed.has(String(name));
+    if (!allowed.has(property)) return undefined;
+    return (args) => invoke(property, args);
+  },
+  has(_target, property) {
+    return typeof property === 'string' && (helpers.has(property) || allowed.has(property));
   },
 });
 function serialize(value) {
@@ -902,11 +1052,31 @@ function serialize(value) {
   }
 }
 let finished = false;
+// stdout/stderr are real pipes, so flush their queued writes before exiting.
+function exitAfterFlush() {
+  let remaining = 2;
+  let exited = false;
+  const step = () => {
+    if (exited || (remaining -= 1) > 0) return;
+    exited = true;
+    process.exit(0);
+  };
+  try {
+    process.stdout.write('', step);
+  } catch (_err) {
+    step();
+  }
+  try {
+    process.stderr.write('', step);
+  } catch (_err) {
+    step();
+  }
+  const timer = setTimeout(step, 250);
+  if (timer.unref) timer.unref();
+}
 function sendDone(payload) {
   if (finished) return;
   finished = true;
-  payload.stdout = outCapture.get();
-  payload.stderr = errCapture.get();
   let line;
   try {
     line = JSON.stringify(payload) + '\\n';
@@ -914,9 +1084,12 @@ function sendDone(payload) {
     line =
       JSON.stringify({ type: 'done', ok: false, error: labels.serialization_failed }) + '\\n';
   }
-  rawWrite(line, () => process.exit(0));
-  const timer = setTimeout(() => process.exit(0), 250);
-  if (timer.unref) timer.unref();
+  try {
+    writeProtocol(line);
+  } catch (_err) {
+    // The parent is gone; exiting is the only remaining option.
+  }
+  exitAfterFlush();
 }
 function fail(error) {
   const text = error && error.stack ? String(error.stack) : String(error);
@@ -924,6 +1097,8 @@ function fail(error) {
 }
 async function run(init) {
   if (init.labels) Object.assign(labels, init.labels);
+  if (Array.isArray(init.tools)) allowed = new Set(init.tools.map(String));
+  throwOnError = init.onError === 'throw';
   const requireForScript = createRequire(path.join(process.cwd(), '__tool_script__.cjs'));
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -968,6 +1143,7 @@ reader.on('close', () => {
 `
 
 const PYTHON_BOOTSTRAP = `
+import errno
 import json
 import os
 import sys
@@ -975,64 +1151,49 @@ import threading
 import traceback
 
 _raw_stdin = sys.stdin
-_raw_stdout = sys.stdout
 _write_lock = threading.Lock()
 _labels = {
-    "truncated": "",
-    "circular": "",
-    "args_not_object": "",
+    "invalid_args": "",
     "invalid_parallel": "",
     "no_init": "",
+    "aborted": "",
+    "tool_failed": "",
+    "unknown_tool": "",
 }
-_LIMIT = ${OUTPUT_BUFFER_LIMIT}
+_allowed = set()
+_throw_on_error = False
 
-class _Capture:
-    def __init__(self):
-        self._parts = []
-        self._size = 0
-        self._truncated = False
-        self.encoding = "utf-8"
+class ToolCallError(RuntimeError):
+    pass
 
-    def write(self, value):
-        text = value if isinstance(value, str) else str(value)
-        room = _LIMIT - self._size
-        if room > 0:
-            take = text[:room]
-            self._parts.append(take)
-            self._size += len(take)
-            if len(text) > len(take):
-                self._truncated = True
-        elif text:
-            self._truncated = True
-        return len(text)
+def _label(key, **values):
+    text = _labels.get(key, "")
+    for name, value in values.items():
+        text = text.replace("{{" + name + "}}", str(value))
+    return text
 
-    def flush(self):
-        pass
+def _write_all(fd, data):
+    view = memoryview(data)
+    while len(view) > 0:
+        try:
+            written = os.write(fd, view)
+        except OSError as error:
+            if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                continue
+            raise
+        if written <= 0:
+            continue
+        view = view[written:]
 
-    def isatty(self):
-        return False
-
-    def getvalue(self):
-        text = "".join(self._parts)
-        if self._truncated:
-            text += "\\n" + _labels["truncated"]
-        return text
-
-_capture_out = _Capture()
-_capture_err = _Capture()
-sys.stdout = _capture_out
-sys.stderr = _capture_err
+def _write_line(message):
+    text = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\\n"
+    with _write_lock:
+        _write_all(3, text.encode("utf-8"))
 
 _pending = {}
 _pending_lock = threading.Lock()
 _id_lock = threading.Lock()
 _next_id = [0]
-
-def _write_line(message):
-    line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\\n"
-    with _write_lock:
-        _raw_stdout.write(line)
-        _raw_stdout.flush()
 
 def _reader():
     try:
@@ -1068,7 +1229,7 @@ def _wait_request(request_id, item):
     item["event"].wait()
     with _pending_lock:
         _pending.pop(request_id, None)
-    return item["reply"] or {"ok": False, "is_error": True, "content": ""}
+    return item["reply"] or {"ok": False, "is_error": True, "content": _labels["aborted"]}
 
 def _request(message):
     request_id, item = _start_request(message)
@@ -1082,12 +1243,34 @@ def _call_reply(reply):
     }
 
 class _Tools:
-    def call(self, name, args=None):
-        payload = {} if args is None else args
-        if not isinstance(payload, dict):
-            raise TypeError(_labels["args_not_object"])
-        reply = _request({"type": "call", "name": str(name), "args": payload})
-        return _call_reply(reply)
+    def _merge(self, name, args, kwargs):
+        if args is None:
+            merged = {}
+        elif isinstance(args, dict):
+            merged = dict(args)
+        else:
+            raise TypeError(
+                _label("invalid_args", name=str(name), type=type(args).__name__)
+            )
+        merged.update(kwargs)
+        return merged
+
+    def _invoke(self, name, args, kwargs, force):
+        tool_name = str(name)
+        merged = self._merge(tool_name, args, kwargs)
+        reply = _request({"type": "call", "name": tool_name, "args": merged})
+        result = _call_reply(reply)
+        if result["is_error"] and (force or _throw_on_error):
+            raise ToolCallError(
+                _label("tool_failed", name=tool_name, content=result["content"])
+            )
+        return result
+
+    def call(self, name, args=None, **kwargs):
+        return self._invoke(name, args, kwargs, False)
+
+    def require(self, name, args=None, **kwargs):
+        return self._invoke(name, args, kwargs, True)
 
     def list(self):
         reply = _request({"type": "list"})
@@ -1095,6 +1278,13 @@ class _Tools:
         if isinstance(values, list):
             return [str(value) for value in values]
         return []
+
+    def has(self, name):
+        return str(name) in _allowed
+
+    @property
+    def names(self):
+        return list(_allowed)
 
     def parallel(self, calls):
         started = []
@@ -1110,26 +1300,33 @@ class _Tools:
             if args is None:
                 args = {}
             if not isinstance(args, dict):
-                raise TypeError(_labels["args_not_object"])
+                raise TypeError(
+                    _label("invalid_args", name=str(name), type=type(args).__name__)
+                )
             started.append(
-                _start_request({"type": "call", "name": str(name), "args": args})
+                (
+                    str(name),
+                    _start_request({"type": "call", "name": str(name), "args": args}),
+                )
             )
-        return [_call_reply(_wait_request(request_id, item)) for request_id, item in started]
+        results = []
+        for call_name, (request_id, item) in started:
+            result = _call_reply(_wait_request(request_id, item))
+            if result["is_error"] and _throw_on_error:
+                raise ToolCallError(
+                    _label("tool_failed", name=call_name, content=result["content"])
+                )
+            results.append(result)
+        return results
 
     def __getattr__(self, name):
         if name.startswith("_"):
             raise AttributeError(name)
-
-        def invoke(args=None, **kwargs):
-            merged = {}
-            if args is not None:
-                if not isinstance(args, dict):
-                    raise TypeError(_labels["args_not_object"])
-                merged.update(args)
-            merged.update(kwargs)
-            return self.call(name, merged)
-
-        return invoke
+        if name in _allowed:
+            def invoke(args=None, **kwargs):
+                return self.call(name, args, **kwargs)
+            return invoke
+        raise AttributeError(_label("unknown_tool", name=name))
 
 tools = _Tools()
 
@@ -1140,8 +1337,15 @@ def _json_result(value):
     except Exception:
         return str(value)
 
+def _flush_std_streams():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+
 def _main():
-    global _labels
+    global _allowed, _throw_on_error
     line = _raw_stdin.readline()
     try:
         init = json.loads(line)
@@ -1151,34 +1355,27 @@ def _main():
     labels = init.get("labels")
     if isinstance(labels, dict):
         _labels.update({key: str(value) for key, value in labels.items()})
+    tools_list = init.get("tools")
+    if isinstance(tools_list, list):
+        _allowed = set(str(item) for item in tools_list)
+    _throw_on_error = init.get("onError") == "throw"
     threading.Thread(target=_reader, daemon=True).start()
     namespace = {"__name__": "__main__", "__builtins__": __builtins__, "tools": tools}
     try:
         exec(compile(init.get("code", ""), "<tool_script>", "exec"), namespace)
-        result = namespace.get("result", None)
+        value = namespace.get("result", None)
         payload = {"type": "done", "ok": True}
-        if result is not None:
+        if value is not None:
             payload["hasResult"] = True
-            payload["result"] = _json_result(result)
+            payload["result"] = _json_result(value)
         else:
             payload["hasResult"] = False
-        payload["stdout"] = _capture_out.getvalue()
-        payload["stderr"] = _capture_err.getvalue()
         _write_line(payload)
     except BaseException:
-        payload = {
-            "type": "done",
-            "ok": False,
-            "error": traceback.format_exc(),
-            "stdout": _capture_out.getvalue(),
-            "stderr": _capture_err.getvalue(),
-        }
+        payload = {"type": "done", "ok": False, "error": traceback.format_exc()}
         _write_line(payload)
     finally:
-        try:
-            _raw_stdout.flush()
-        except Exception:
-            pass
+        _flush_std_streams()
         os._exit(0)
 
 _main()

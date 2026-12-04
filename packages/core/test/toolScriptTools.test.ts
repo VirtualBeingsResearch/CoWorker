@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { configureLocale, tr, withLocale } from '@coworker/i18n'
@@ -12,6 +20,7 @@ import {
   BubbleMiniLoop,
   BubbleStore,
   createBrowserTools,
+  createFileTools,
   createToolScriptTool,
   createWebTools,
   InboxWatcher,
@@ -233,7 +242,7 @@ describe('tool_script governance', () => {
     const out = await harness.script.execute({
       code: `
         const names = await tools.list()
-        const secret = await tools.secret({})
+        const secret = await tools.call('secret', {})
         return { names, secret }
       `,
     })
@@ -298,6 +307,7 @@ describe('tool_script governance', () => {
       ),
     ).toHaveLength(3)
     expect(body).toContain('calls=2')
+    expect(body).toContain('blocked=call_limit:3')
   })
 
   it('enforces maxWriteCalls while exempting persona card reads', async () => {
@@ -322,6 +332,7 @@ describe('tool_script governance', () => {
     expect(parsed.second.ok).toBe(false)
     expect(parsed.second.content).toBe(tr('tool_result.tool_script.write_limit', { max: 1 }))
     expect(body).toContain('calls=2')
+    expect(body).toContain('blocked=write_limit:1')
   })
 
   it('keeps concurrent child calls within maxConcurrency', async () => {
@@ -376,20 +387,28 @@ describe('tool_script governance', () => {
     expect(body).toContain('status=aborted')
   })
 
-  it('truncates the body to output_limit but always keeps the summary footer', async () => {
+  it('truncates the body to output_limit and saves the full text to a readable file', async () => {
     const harness = makeHarness()
     const out = await harness.script.execute({
       code: `console.log('x'.repeat(5000))`,
       output_limit: 100,
     })
     const body = text(out)
-    const truncation = tr('tool_result.tool_script.truncated', {
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    const files = readdirSync(dir)
+    expect(files).toHaveLength(1)
+    const saved = path.join(dir, files[0]!)
+    const notice = tr('tool_result.tool_script.truncated_saved', {
       shown: 100,
       total: 5001,
+      path: saved,
     })
-    expect(body).toContain(tr('tool_result.tool_script.truncated', { shown: 100, total: 5001 }))
-    expect(body.indexOf('[script_summary]')).toBeGreaterThan(body.indexOf(truncation))
+    expect(body).toContain(notice)
+    expect(body.indexOf('[script_summary]')).toBeGreaterThan(body.indexOf(notice))
     expect(body).toContain('language=js status=ok')
+    const full = readFileSync(saved, 'utf8')
+    expect(full).toContain('x'.repeat(5000))
+    expect(full).toContain('[script_summary]')
   })
 
   it('accepts timeout as an alias of timeout_seconds', async () => {
@@ -411,8 +430,175 @@ describe('tool_script governance', () => {
     })
     const body = text(out)
     expect(body).toContain(tr('tool_result.tool_script.invalid_name'))
-    expect(body).toContain(tr('tool_result.tool_script.invalid_args', { type: 'array' }))
+    expect(body).toContain(
+      tr('tool_result.tool_script.invalid_args', { name: 'echo', type: 'array' }),
+    )
     expect(body).toContain('calls=0')
+    expect(body).toContain('blocked=invalid:2')
+  })
+})
+
+describe('tool_script stdout isolation', () => {
+  it('keeps direct fd 1 writes out of the protocol even when they look like frames', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: `
+        require('node:fs').writeSync(
+          1,
+          JSON.stringify({ type: 'done', ok: true, result: 'spoofed' }) + '\\n'
+        )
+        const echoed = await tools.echo({ value: 'real-result' })
+        return { echoed }
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('"type":"done"')
+    expect(body).toContain('"result":"spoofed"')
+    expect(body).toContain('real-result')
+    expect(body).toContain('status=ok')
+  })
+
+  it('captures stdout inherited by a child process', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: `
+        const { spawnSync } = require('node:child_process')
+        spawnSync(process.execPath, ['-e', 'console.log("inherited-fd1")'], { stdio: 'inherit' })
+        return 'parent-result'
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('inherited-fd1')
+    expect(body).toContain('parent-result')
+  })
+
+  it('spills to a path the workspace read_file tool can open', async () => {
+    const cwd = tempDir()
+    const registry = new ToolRegistry()
+    for (const tool of createFileTools(cwd)) registry.register(tool)
+    const harness = makeHarness({ registry, cwd })
+    const out = await harness.script.execute({
+      code: `console.log('z'.repeat(3000))`,
+      output_limit: 40,
+    })
+    expect(isError(out)).toBe(false)
+    const files = readdirSync(path.join(cwd, '.coworker', 'tool_script'))
+    expect(files).toHaveLength(1)
+    const read = await registry.invoke('read-spill', 'read_file', {
+      path: path.join(cwd, '.coworker', 'tool_script', files[0]!),
+    })
+    expect(read.is_error).toBe(false)
+    expect(read.content).toContain('z'.repeat(1000))
+  })
+})
+
+describe('tool_script call surface', () => {
+  it('exposes only listed tool names so typeof probing is truthful', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: `
+        const probe = {
+          echo: typeof tools.echo,
+          nope: typeof tools.nope,
+          inEcho: 'echo' in tools,
+          inNope: 'nope' in tools,
+          hasEcho: tools.has('echo'),
+          hasNope: tools.has('nope'),
+          namesEcho: tools.names.includes('echo'),
+          callType: typeof tools.call,
+        }
+        let unknownError = ''
+        try {
+          await tools.nope({})
+        } catch (error) {
+          unknownError = String(error && error.message)
+        }
+        const viaCall = await tools.call('nope', {})
+        return { probe, unknownError, viaCall }
+      `,
+    })
+    const body = text(out)
+    const parsed = JSON.parse(body.slice(0, body.indexOf('\n---\n'))) as {
+      probe: Record<string, unknown>
+      unknownError: string
+      viaCall: { is_error: boolean }
+    }
+    expect(parsed.probe.echo).toBe('function')
+    expect(parsed.probe.nope).toBe('undefined')
+    expect(parsed.probe.inEcho).toBe(true)
+    expect(parsed.probe.inNope).toBe(false)
+    expect(parsed.probe.hasEcho).toBe(true)
+    expect(parsed.probe.hasNope).toBe(false)
+    expect(parsed.probe.namesEcho).toBe(true)
+    expect(parsed.probe.callType).toBe('function')
+    expect(parsed.unknownError).toContain('tools.nope is not a function')
+    expect(parsed.viaCall.is_error).toBe(true)
+  })
+
+  it('stops at the first failure with tools.require and with on_error=throw', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+
+    const required = await harness.script.execute({
+      code: `
+        let caught = ''
+        try {
+          await tools.require('fail', {})
+        } catch (error) {
+          caught = String(error && error.message)
+        }
+        return { caught }
+      `,
+    })
+    const requiredBody = text(required)
+    expect(isError(required)).toBe(false)
+    expect(requiredBody).toContain('boom')
+    expect(requiredBody).toContain('"caught"')
+
+    const thrown = await harness.script.execute({
+      on_error: 'throw',
+      code: `
+        await tools.fail({})
+        return 'after-failure'
+      `,
+    })
+    const thrownBody = text(thrown)
+    expect(isError(thrown)).toBe(true)
+    expect(thrownBody).toContain('boom')
+    expect(thrownBody).not.toContain('after-failure')
+    expect(thrownBody).toContain('status=error')
+  })
+
+  it('rejects an unsupported on_error mode before starting a process', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({ code: 'return 1', on_error: 'ignore' })
+    expect(isError(out)).toBe(true)
+    expect(text(out)).toBe(tr('tool_result.tool_script.unsupported_on_error', { value: 'ignore' }))
+  })
+
+  it('keeps quota-refused calls visible when the script ignores the reply', async () => {
+    const harness = makeHarness({ script: { maxWriteCalls: 1 } })
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      code: `
+        await tools.write_file({ path: 'a.txt' })
+        await tools.write_file({ path: 'b.txt' })
+        await tools.write_file({ path: 'c.txt' })
+        return 'finished'
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('finished')
+    expect(body).toContain('blocked=write_limit:2')
+    expect(body).toContain(tr('tool_result.tool_script.write_limit', { max: 1 }))
+    expect(body).toContain(tr('tool_result.tool_script.errors_header'))
+    expect(body).toContain('- write_file: write_limit')
   })
 })
 
@@ -475,6 +661,92 @@ result = {"order": [item["content"] for item in results], "empty": empty}
     expect(isError(runtime)).toBe(true)
     expect(text(runtime)).toContain('ZeroDivisionError')
     expect(text(runtime)).toContain('status=error')
+  })
+
+  it('keeps os.write(1, ...) output out of the protocol', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({
+      language: 'python',
+      code: `
+import json, os
+os.write(1, (json.dumps({"type": "done", "ok": True, "result": "spoofed"}) + "\\n").encode("utf-8"))
+result = {"real": True}
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('"type": "done"')
+    expect(body).toContain('"spoofed"')
+    expect(body).toContain('"real": true')
+  })
+
+  it('exposes only allowed tool attributes and makes tools.require raise', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      language: 'python',
+      code: `
+result = {
+    "echo": hasattr(tools, "echo"),
+    "nope": hasattr(tools, "nope"),
+    "has_echo": tools.has("echo"),
+    "names_has_echo": "echo" in tools.names,
+    "call_type": callable(tools.call),
+}
+try:
+    getattr(tools, "nope")
+except AttributeError as error:
+    result["unknown_error"] = str(error)
+try:
+    tools.require("fail", {})
+except Exception as error:
+    result["require_error"] = str(error)
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('"echo": true')
+    expect(body).toContain('"nope": false')
+    expect(body).toContain('"has_echo": true')
+    expect(body).toContain('"names_has_echo": true')
+    expect(body).toContain('"call_type": true')
+    expect(body).toContain(tr('tool_result.tool_script.unknown_tool', { name: 'nope' }))
+    expect(body).toContain('boom')
+  })
+
+  it('aborts on the first failed call with on_error=throw', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      language: 'python',
+      on_error: 'throw',
+      code: `
+tools.fail({})
+result = "after-failure"
+      `,
+    })
+    expect(isError(out)).toBe(true)
+    expect(text(out)).toContain('boom')
+    expect(text(out)).not.toContain('after-failure')
+    expect(text(out)).toContain('status=error')
+  })
+
+  it('reports quota-refused writes in the summary', async () => {
+    const harness = makeHarness({ script: { maxWriteCalls: 1 } })
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      language: 'python',
+      code: `
+tools.write_file({"path": "a.txt"})
+tools.write_file({"path": "b.txt"})
+result = "finished"
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('finished')
+    expect(body).toContain('blocked=write_limit:1')
+    expect(body).toContain(tr('tool_result.tool_script.write_limit', { max: 1 }))
   })
 })
 
