@@ -729,6 +729,9 @@ memory_migration_failed = "Online memory migration failed: {{error}}"
 memory_migration_cancelled = "Online memory migration was cancelled; original memory backend remains active"
 chroma_reembed_needed = "Chroma collections do not match the configured embedder ({{fingerprint}}); reads fall back to lexical search and new writes are staged safely until you run migration in the Admin Console or with --memory-migrate"
 chroma_reembed_backups_present = "Found {{count}} memory migration backup(s) waiting for confirmation cleanup in the Admin Console"
+chroma_endpoint_unreachable = "Chroma at {{url}} did not answer the heartbeat: {{detail}}"
+chroma_probe_failed = "The Chroma CLI could not run: {{detail}}"
+memory_migration_target_embedder_unavailable = "The target embedding model is unavailable: {{reason}}"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL is not a valid URL"

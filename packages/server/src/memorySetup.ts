@@ -292,7 +292,12 @@ export interface MemoryMigrationMemory {
   }): Promise<MemoryBackupCleanupResult>
 }
 
-/** The inspection view adds backend availability to the engine snapshot. */
+/**
+ * The inspection view adds backend availability to the engine snapshot. The
+ * mem0 entry means "the target can actually run": its Chroma server is
+ * reachable (or its CLI can execute) and its embedding model can produce a
+ * vector, not merely that a binary exists.
+ */
 export interface MemoryMigrationInspection extends MemoryMigrationStatusSnapshot {
   currentBackend: MemoryBackend
   chromaAvailable: boolean
@@ -338,6 +343,13 @@ interface EmbedderPlan {
   descriptor: EmbedderDescriptor
   /** A local model the caller selected, to persist after a completed run. */
   persistModel: string | null
+  /** Why the embedder last reported itself unavailable, for a failed probe. */
+  statusReason: string | null
+}
+
+/** Optional status sink for an embedder built as a migration target. */
+interface EmbedderPlanHooks {
+  onStatus?: (status: LocalEmbedderStatus) => void
 }
 
 type EmbedderPlanResult =
@@ -353,6 +365,33 @@ function isEmbedderKind(value: unknown): value is EmbedderKind {
 }
 
 /**
+ * Probes an external Chroma endpoint the way the client will use it: a
+ * heartbeat on the versioned API, with a short timeout. Returns the localized
+ * reason, or null when the server answers. The probe never writes.
+ */
+export async function probeChromaEndpoint(
+  url: string,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<string | null> {
+  const base = url.replace(/\/+$/, '')
+  const timeoutMs = options.timeoutMs ?? 1_500
+  let detail = ''
+  for (const endpoint of ['/api/v2/heartbeat', '/api/v1/heartbeat']) {
+    try {
+      const signal = options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs)
+      const response = await fetch(`${base}${endpoint}`, { signal })
+      if (response.ok) return null
+      detail = `HTTP ${response.status}`
+    } catch (err) {
+      detail = err instanceof Error ? err.message : String(err)
+    }
+  }
+  return tr('system.chroma_endpoint_unreachable', { url: base, detail })
+}
+
+/**
  * One online memory migration at a time: a same-backend re-embed or a
  * cross-backend hot swap. The store itself reports progress, the coordinator
  * owns the target store/embedder and the config changes that make a switch
@@ -361,6 +400,11 @@ function isEmbedderKind(value: unknown): value is EmbedderKind {
  */
 export class MemoryMigrationCoordinator {
   private current: { controller: AbortController; done: Promise<void> } | null = null
+  /**
+   * A run that failed before the engine entered its own migration. The engine
+   * never saw it, so the coordinator has to report the failure itself.
+   */
+  private lastFailure: MemoryMigrationProgress | null = null
 
   constructor(private readonly options: MemoryMigrationCoordinatorOptions) {}
 
@@ -370,7 +414,11 @@ export class MemoryMigrationCoordinator {
 
   /** The latest migration progress, including a run in flight. */
   get job(): MemoryMigrationProgress {
-    return this.options.memory.getMigrationProgress?.() ?? idleMemoryMigrationProgress()
+    return (
+      this.lastFailure ??
+      this.options.memory.getMigrationProgress?.() ??
+      idleMemoryMigrationProgress()
+    )
   }
 
   private get effMemory(): Record<string, unknown> {
@@ -407,14 +455,136 @@ export class MemoryMigrationCoordinator {
     return [...new Set(groups.flat())]
   }
 
-  /** Why a local Chroma server cannot be reached, or null when it can. */
-  private chromaUnavailableReason(): string | null {
+  /**
+   * A static check that never executes anything. `start()` uses it to reject a
+   * plainly missing CLI or file backend instantly; `inspect()` uses it when the
+   * caller did not ask for a real probe. `--check` keeps this fast path.
+   */
+  private staticChromaUnavailableReason(): string | null {
     if (this.options.config.memory.chromaUrl) return null
     if (this.options.managedChromaHolder.current?.isRunning) return null
     return describeMemorySetupIssue(this.options.config, {
       ...this.effMemory,
       backend: 'mem0',
     })
+  }
+
+  /**
+   * A real probe of the mem0 target: its Chroma server must be reachable (or
+   * its CLI executable) and its embedding model must produce a vector. This is
+   * the same work normal use performs, so a check cannot report a target that
+   * the migration would immediately fail on.
+   */
+  private async probeMem0Target(
+    options: { embedder?: MemoryMigrationTargetRequest['embedder']; signal?: AbortSignal } = {},
+  ): Promise<string | null> {
+    const chroma = await this.probeChromaTarget(options.signal)
+    if (chroma) return chroma
+    return await this.probeTargetEmbedder(options.embedder, options.signal)
+  }
+
+  /** A read-only probe of the Chroma server the target would use. */
+  private async probeChromaTarget(signal?: AbortSignal): Promise<string | null> {
+    const url = this.options.config.memory.chromaUrl
+    if (url) return await probeChromaEndpoint(url, signal ? { signal } : {})
+    if (this.options.managedChromaHolder.current?.isRunning) return null
+    // The CLI is a console script; running it once is what proves its
+    // interpreter and package still exist. The server itself is not started.
+    const managed = new ManagedChromaProcess({ dataPath: this.options.memoryDbPath })
+    const detail = await managed.probeAvailability()
+    return detail === null ? null : tr('system.chroma_probe_failed', { detail })
+  }
+
+  /** Embeds one probe text with the embedder a `file -> mem0` switch would use. */
+  private async probeTargetEmbedder(
+    overrides: MemoryMigrationTargetRequest['embedder'] | undefined,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    const status = { reason: '' }
+    const built = this.buildEmbedderPlan(
+      resolveEmbedderKind(this.options.config, 'mem0'),
+      overrides,
+      {
+        onStatus: (next) => {
+          if (next.state === 'unavailable') status.reason = next.reason
+        },
+      },
+    )
+    if (!built.ok) {
+      return tr('system.memory_migration_target_embedder_unavailable', { reason: built.detail })
+    }
+    const embedder = built.plan.embedder
+    if (!embedder || embedder.name === 'noop') return null
+    try {
+      const vector = await embedder.embed('coworker embedder probe', signal)
+      if (vector && vector.length > 0) return null
+      return tr('system.memory_migration_target_embedder_unavailable', {
+        reason: status.reason || 'The embedder returned no vector',
+      })
+    } catch (err) {
+      return tr('system.memory_migration_target_embedder_unavailable', {
+        reason: errorText(err),
+      })
+    } finally {
+      // A probe embedder owns a Python sidecar; it must not outlive the probe.
+      try {
+        await embedder.close?.()
+      } catch {
+        // Closing a diagnostic embedder never changes the probe's answer.
+      }
+    }
+  }
+
+  /**
+   * Probes the embedder a real `file -> mem0` run will use, before that run
+   * starts a Chroma server for it. Unlike normal memory use, a migration
+   * cannot fall back to lexical vectors: every record needs a real one.
+   */
+  private async probePlanEmbedder(plan: EmbedderPlan, signal?: AbortSignal): Promise<void> {
+    const embedder = plan.embedder
+    if (!embedder || embedder.name === 'noop') return
+    let vector: number[] | null
+    try {
+      vector = await embedder.embed('coworker embedder probe', signal)
+    } catch (err) {
+      throw new Error(
+        tr('system.memory_migration_target_embedder_unavailable', {
+          reason: errorText(err),
+        }),
+        { cause: err },
+      )
+    }
+    if (!vector || vector.length === 0) {
+      throw new Error(
+        tr('system.memory_migration_target_embedder_unavailable', {
+          reason: plan.statusReason || 'The embedder returned no vector',
+        }),
+      )
+    }
+  }
+
+  /** The progress a run that never reached the engine reports. */
+  private failureProgress(options: {
+    runKind: 'reembed' | 'to_mem0' | 'to_file'
+    source: MemoryBackend
+    target: MemoryBackend
+    plan: EmbedderPlan
+    cancelled: boolean
+    error: unknown
+  }): MemoryMigrationProgress {
+    const now = new Date().toISOString()
+    return {
+      ...idleMemoryMigrationProgress(),
+      state: options.cancelled ? 'cancelled' : 'failed',
+      mode: options.runKind === 'reembed' ? 'reembed' : 'backend_switch',
+      sourceBackend: options.source,
+      targetBackend: options.target,
+      targetEmbedder: options.plan.descriptor,
+      phase: options.cancelled ? 'cancelled' : 'failed',
+      startedAt: now,
+      finishedAt: now,
+      error: options.cancelled ? 'Memory migration cancelled' : errorText(options.error),
+    }
   }
 
   async inspect(
@@ -443,15 +613,20 @@ export class MemoryMigrationCoordinator {
     }
     // The coordinator is running while `beforeStart` or the target store setup
     // awaits, before the engine has entered its own `probing` phase.
+    const latest = this.lastFailure ?? status.job
     const job =
-      this.running && status.job.state !== 'running'
-        ? { ...status.job, state: 'running' as const }
-        : status.job
+      this.running && latest.state !== 'running' ? { ...latest, state: 'running' as const } : latest
     const currentBackend = this.currentBackend()
     let chromaAvailable = true
     let chromaUnavailableReason: string | null = null
     if (currentBackend !== 'mem0') {
-      chromaUnavailableReason = this.chromaUnavailableReason()
+      // `probe` asks for the real thing: a Chroma server that answers (or a CLI
+      // that executes) and an embedding model that returns a vector. The fast
+      // path stays a static lookup so a plain refresh never loads a model.
+      chromaUnavailableReason =
+        options.probe === true
+          ? await this.probeMem0Target({ signal: options.signal })
+          : this.staticChromaUnavailableReason()
       chromaAvailable = chromaUnavailableReason === null
     }
     return {
@@ -479,6 +654,7 @@ export class MemoryMigrationCoordinator {
   private buildEmbedderPlan(
     fallbackKind: EmbedderKind,
     overrides: MemoryMigrationTargetRequest['embedder'] | undefined,
+    hooks: EmbedderPlanHooks = {},
   ): EmbedderPlanResult {
     const config = this.options.config
     const kind = overrides?.kind ?? fallbackKind
@@ -493,6 +669,7 @@ export class MemoryMigrationCoordinator {
           embedder: new NoopEmbedder(),
           descriptor: { kind, model: null, dimension: null, fingerprint: 'noop' },
           persistModel: null,
+          statusReason: null,
         },
       }
     }
@@ -519,29 +696,69 @@ export class MemoryMigrationCoordinator {
             fingerprint: `${kind}:${model}`,
           },
           persistModel: null,
+          statusReason: null,
         },
       }
     }
     const configuredModel =
       String(this.effMemory['mem0_embedder_model'] ?? '').trim() || config.memory.localEmbedModel
     const model = overrides?.model?.trim() || configuredModel
-    return {
-      ok: true,
-      plan: {
+    const plan: EmbedderPlan = {
+      kind,
+      embedder: null,
+      descriptor: {
         kind,
-        embedder: new LocalSentenceTransformerEmbedder({
-          model,
-          python: config.memory.embedPython || undefined,
-        }),
-        descriptor: {
-          kind,
-          model,
-          dimension: null,
-          fingerprint: `${kind}:${model}`,
-        },
-        persistModel: overrides?.model?.trim() && model !== configuredModel ? model : null,
+        model,
+        dimension: null,
+        fingerprint: `${kind}:${model}`,
       },
+      persistModel: overrides?.model?.trim() && model !== configuredModel ? model : null,
+      statusReason: null,
     }
+    plan.embedder = new LocalSentenceTransformerEmbedder({
+      model,
+      python: config.memory.embedPython || undefined,
+      ...(hooks.onStatus
+        ? {
+            onStatus: (status: LocalEmbedderStatus) => {
+              if (status.state === 'unavailable') plan.statusReason = status.reason
+              hooks.onStatus?.(status)
+            },
+          }
+        : {}),
+    })
+    return { ok: true, plan }
+  }
+
+  /**
+   * Builds the embedder a switch or re-embed will use and reports its readiness
+   * through the runtime log, so a hot-swapped embedder behaves like the one the
+   * runtime started with.
+   */
+  private buildPlannedEmbedder(
+    overrides: MemoryMigrationTargetRequest['embedder'] | undefined,
+  ): EmbedderPlanResult {
+    let model: string | null = null
+    const built = this.buildEmbedderPlan(
+      resolveEmbedderKind(this.options.config, 'mem0'),
+      overrides,
+      {
+        onStatus: (status) => {
+          if (status.state === 'unavailable') {
+            this.options.logger?.warn(tr('system.embedder_unavailable', { reason: status.reason }))
+          } else if (status.state === 'ready') {
+            this.options.logger?.info(
+              tr('system.embedder_ready', {
+                model: model ?? 'local',
+                dimension: status.dimension,
+              }),
+            )
+          }
+        },
+      },
+    )
+    if (built.ok) model = built.plan.descriptor.model
+    return built
   }
 
   /**
@@ -611,7 +828,7 @@ export class MemoryMigrationCoordinator {
       return { started: false, reason: 'unsupported', job }
     }
     if (targetBackend === 'mem0' && currentBackend === 'file') {
-      const reason = this.chromaUnavailableReason()
+      const reason = this.staticChromaUnavailableReason()
       if (reason) return { started: false, reason: 'unavailable', detail: reason, job }
     }
 
@@ -624,6 +841,7 @@ export class MemoryMigrationCoordinator {
         embedder: new NoopEmbedder(),
         descriptor: { kind: 'noop', model: null, dimension: null, fingerprint: 'noop' },
         persistModel: null,
+        statusReason: null,
       }
     } else if (currentBackend === 'mem0' && !embedderRequest) {
       // Reusing the live embedder keeps an in-flight embedder status and its
@@ -632,12 +850,9 @@ export class MemoryMigrationCoordinator {
       const kind = isEmbedderKind(descriptor.kind)
         ? descriptor.kind
         : resolveEmbedderKind(this.options.config, 'mem0')
-      plan = { kind, embedder: null, descriptor, persistModel: null }
+      plan = { kind, embedder: null, descriptor, persistModel: null, statusReason: null }
     } else {
-      const built = this.buildEmbedderPlan(
-        resolveEmbedderKind(this.options.config, 'mem0'),
-        embedderRequest,
-      )
+      const built = this.buildPlannedEmbedder(embedderRequest)
       if (!built.ok) return { started: false, reason: built.reason, detail: built.detail, job }
       plan = built.plan
     }
@@ -645,11 +860,25 @@ export class MemoryMigrationCoordinator {
     const controller = new AbortController()
     const current = { controller, done: Promise.resolve() }
     this.current = current
+    this.lastFailure = null
     const runKind =
       targetBackend === 'file' ? 'to_file' : currentBackend === 'file' ? 'to_mem0' : 'reembed'
     current.done = Promise.resolve()
       .then(() => this.run(runKind, plan, controller.signal))
       .catch((err: unknown) => {
+        // A preflight failure happens before the engine records any progress;
+        // the coordinator reports it so the status does not stay `idle`.
+        const engineState = this.options.memory.getMigrationProgress?.().state ?? 'idle'
+        if (engineState === 'idle') {
+          this.lastFailure = this.failureProgress({
+            runKind,
+            source: currentBackend,
+            target: targetBackend,
+            plan,
+            cancelled: controller.signal.aborted,
+            error: err,
+          })
+        }
         if (controller.signal.aborted) {
           this.options.logger?.info(tr('system.memory_migration_cancelled'))
         } else {
@@ -708,6 +937,11 @@ export class MemoryMigrationCoordinator {
     let managed: ManagedChromaProcess | null = null
     let adopted = false
     try {
+      // Prove both halves of the target before starting anything: the embedder
+      // must return a vector, and Chroma must answer (or its CLI execute).
+      await this.probePlanEmbedder(plan, signal)
+      const chromaReason = await this.probeChromaTarget(signal)
+      if (chromaReason) throw new Error(chromaReason)
       let baseUrl = this.options.config.memory.chromaUrl
       if (!baseUrl) {
         const startManaged = this.options.startManagedChroma

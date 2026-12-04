@@ -90,7 +90,7 @@ pnpm run browser:install --with-deps chromium
 如果长时间停在备用模型，检查第 6 项和 `LLM__FALLBACK_RECOVERY_SECONDS`（负数会关闭自动恢复），
 或直接手动切换回去。
 
-更换长期记忆 embedding 模型或切换 `file` ↔ `mem0` 存储后端时，Coworker 默认不会在启动时自动重写历史数据（避免误改配置产生意外开销）：维度或模型指纹不匹配时，长期记忆与关系图检索会自动降级为词法匹配，新写入会暂存到辅助集合（`memories_lexical` / `graph_edges_lexical`）保证不丢数据。确认目标配置后，在管理后台“记忆中心 → 长期记忆”的迁移面板中点击在线重建向量或跨后端热切换（或执行 `node packages/server/dist/cli.js --memory-migrate-check` / `--memory-migrate [--to file|mem0]`），服务运行期间即可完成全量搬运与增量追平并原地热切换生效；旧集合或旧目录会以备份形式保留，待确认召回正常后再由你确认清理。
+更换长期记忆 embedding 模型或切换 `file` ↔ `mem0` 存储后端时，Coworker 默认不会在启动时自动重写历史数据（避免误改配置产生意外开销）：维度或模型指纹不匹配时，长期记忆与关系图检索会自动降级为词法匹配，新写入会暂存到辅助集合（`memories_lexical` / `graph_edges_lexical`）保证不丢数据。确认目标配置后，在管理后台“记忆中心 → 长期记忆”的迁移面板中点击在线重建向量或跨后端热切换（或执行 `node packages/server/dist/cli.js --memory-migrate-check` / `--memory-migrate [--to file|mem0]`），服务运行期间即可完成全量搬运与增量追平并原地热切换生效；旧集合或旧目录会以备份形式保留，待确认召回正常后再由你确认清理。面板的“探测模型并刷新”（以及 `--memory-migrate-check`）会实际加载目标 embedding 模型，并检查目标 Chroma 是否可达（本地托管时验证 `chroma` CLI 能否执行），首次加载可能需要数十秒到数分钟；普通刷新不会触发加载。
 
 ## 记忆、任务或上下文异常
 

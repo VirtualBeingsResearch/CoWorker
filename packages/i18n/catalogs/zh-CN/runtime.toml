@@ -729,6 +729,9 @@ memory_migration_failed = "在线记忆迁移失败：{{error}}"
 memory_migration_cancelled = "在线记忆迁移已取消，原有记忆后端保持运行不变"
 chroma_reembed_needed = "Chroma 集合与当前配置的嵌入模型（{{fingerprint}}）不匹配；检索已自动降级为词法匹配，新写入会安全暂存，请在管理后台或运行 --memory-migrate 执行在线迁移"
 chroma_reembed_backups_present = "检测到 {{count}} 个记忆迁移历史备份，确认新存储正常后可在管理后台清理"
+chroma_endpoint_unreachable = "Chroma（{{url}}）未响应心跳：{{detail}}"
+chroma_probe_failed = "无法运行 Chroma CLI：{{detail}}"
+memory_migration_target_embedder_unavailable = "目标嵌入模型不可用：{{reason}}"
 
 [config.tunnel]
 public_url_invalid = "TUNNEL__PUBLIC_URL 不是有效的地址"

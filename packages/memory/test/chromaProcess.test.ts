@@ -111,4 +111,28 @@ describe('ManagedChromaProcess', () => {
     expect(managed.isRunning).toBe(false)
     await expect(fetch(`${url}/api/v2/heartbeat`)).rejects.toThrow()
   })
+
+  it('proves the resolved CLI executes, and reports one that cannot', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-chroma-probe-'))
+    dirs.push(tmp)
+    const works = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: process.execPath,
+      commandPrefixArgs: ['-e', 'process.exit(0)'],
+    })
+    await expect(works.probeAvailability()).resolves.toBeNull()
+
+    const broken = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: process.execPath,
+      commandPrefixArgs: ['-e', 'process.exit(3)'],
+    })
+    await expect(broken.probeAvailability()).resolves.toBeTruthy()
+
+    const missing = new ManagedChromaProcess({
+      dataPath: tmp,
+      command: path.join(tmp, 'missing-chroma'),
+    })
+    await expect(missing.probeAvailability()).resolves.toBeTruthy()
+  })
 })

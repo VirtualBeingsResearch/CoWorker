@@ -9,7 +9,8 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createServer } from 'node:http'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { tr } from '@coworker/i18n'
 import {
   ChromaHttpMemoryStore,
@@ -265,6 +266,32 @@ function readAdminMemory(configFile: string): Record<string, unknown> {
     memory?: Record<string, unknown>
   }
   return stored.memory ?? {}
+}
+
+/**
+ * The migration probe checks an external Chroma URL with a real heartbeat;
+ * this answers it for tests that drive a switch through the admin API.
+ */
+async function startHeartbeatServer(): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer((req, res) => {
+    if ((req.url ?? '').endsWith('/heartbeat')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{}')
+      return
+    }
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
 }
 
 describe('admin memory migration', () => {
@@ -600,6 +627,8 @@ describe('admin memory migration', () => {
 
   it('hot-swaps file to mem0 through Chroma and keeps directory backups until confirmed', async () => {
     const chroma = fakeChroma()
+    const chromaServer = await startHeartbeatServer()
+    cleanups.push(chromaServer.close)
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-migration-to-mem0-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
     const fileStore = new FileMemoryStore(path.join(root, 'long_term'))
@@ -610,7 +639,7 @@ describe('admin memory migration', () => {
       env: {
         MEMORY__BACKEND: 'file',
         MEMORY__EMBEDDER: 'noop',
-        MEMORY__CHROMA_URL: 'http://chroma.test',
+        MEMORY__CHROMA_URL: chromaServer.url,
       },
       createChromaStore: () => chromaStore(chroma),
     })
@@ -681,6 +710,43 @@ describe('admin memory migration', () => {
     expect(backupNames.every((name) => !existsSync(path.join(root, name)))).toBe(true)
     const after = await snapshot(app)
     expect(after.backups).toEqual([])
+  })
+
+  it('probes the target embedder before starting Chroma for a file -> mem0 switch', async () => {
+    const chromaServer = await startHeartbeatServer()
+    cleanups.push(chromaServer.close)
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-migration-embedder-probe-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const fileStore = new FileMemoryStore(path.join(root, 'long_term'))
+    const createChromaStore = vi.fn(() => chromaStore(fakeChroma()))
+    const { harness, coordinator, app } = await boot({
+      store: fileStore,
+      embedder: new NoopEmbedder(),
+      memoryDbPath: root,
+      env: {
+        MEMORY__BACKEND: 'file',
+        MEMORY__EMBEDDER: 'openai_compat',
+        MEMORY__EMBED_BASE_URL: 'http://127.0.0.1:1/v1',
+        MEMORY__EMBED_MODEL: 'probe-model',
+        MEMORY__CHROMA_URL: chromaServer.url,
+      },
+      createChromaStore,
+    })
+    await harness.memory.write('before the switch', { userId: 'agent' })
+
+    const started = coordinator.start({ targetBackend: 'mem0' })
+    expect(started.started).toBe(true)
+    await coordinator.wait()
+
+    expect(coordinator.job.state).toBe('failed')
+    expect(coordinator.job.error).toBeTruthy()
+    // The API reports the same preflight failure even though the engine never
+    // started, and the switch stopped before creating a Chroma store.
+    const failed = await snapshot(app)
+    expect(failed.job.state).toBe('failed')
+    expect(failed.job.error).toBeTruthy()
+    expect(createChromaStore).not.toHaveBeenCalled()
+    expect(harness.memory.storeName).toBe('file')
   })
 
   it('requires confirm_name and deletes confirmed backups across every kind', async () => {

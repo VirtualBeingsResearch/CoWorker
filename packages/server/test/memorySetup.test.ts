@@ -18,6 +18,7 @@ import {
   MemoryIndexRepairJob,
   MemoryMigrationCoordinator,
   pinLegacyMemoryBackend,
+  probeChromaEndpoint,
   reportMemoryIndexRepair,
   resolveEmbedderKind,
   resolveMemoryBackend,
@@ -128,6 +129,50 @@ async function startLosingChroma(): Promise<{
       // Let the released responses reach the client before the server goes away.
       await new Promise((resolve) => setTimeout(resolve, 20))
     },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
+}
+
+/**
+ * A tiny HTTP server for the two things the migration probe touches: Chroma's
+ * heartbeat and an OpenAI-compatible `/embeddings` endpoint. A null embedding
+ * answers the embedding request with a failure, like a broken model server.
+ */
+async function startProbeServer(
+  options: { heartbeat?: number; embedding?: number[] | null } = {},
+): Promise<{ url: string; calls: () => number; close: () => Promise<void> }> {
+  let calls = 0
+  const server = createServer((req, res) => {
+    const url = req.url ?? ''
+    if (url.endsWith('/heartbeat')) {
+      res.writeHead(options.heartbeat ?? 200, { 'content-type': 'application/json' })
+      res.end('{}')
+      return
+    }
+    if (url.endsWith('/embeddings')) {
+      calls += 1
+      const embedding = options.embedding ?? null
+      if (!embedding) {
+        res.writeHead(500, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'model unavailable' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ index: 0, embedding }] }))
+      return
+    }
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  return {
+    url: `http://127.0.0.1:${port}`,
+    calls: () => calls,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -652,8 +697,9 @@ describe('memory migration coordinator', () => {
     mkdirSync(path.join(dataDir, 'long_term__backup_old'))
     mkdirSync(path.join(dataDir, 'chroma__backup_old'))
     let probed = false
-    const config = loadConfig({ COWORKER_DATA_DIR: dataDir })
-    config.memory.chromaUrl = 'http://chroma.test'
+    const chroma = await startProbeServer()
+    const config = loadConfig({ COWORKER_DATA_DIR: dataDir, MEMORY__EMBEDDER: 'noop' })
+    config.memory.chromaUrl = chroma.url
     const job = new MemoryMigrationCoordinator({
       memory: {
         storeName: 'file',
@@ -689,15 +735,122 @@ describe('memory migration coordinator', () => {
       managedChromaHolder: { current: null },
     })
 
-    const status = await job.inspect({ probe: true })
-    expect(probed).toBe(true)
-    expect(status.currentBackend).toBe('file')
-    expect(status.chromaAvailable).toBe(true)
-    expect(status.stagingLeftovers).toEqual(['long_term__migrate_old'])
-    expect(status.backups.map((backup) => backup.name).sort()).toEqual([
-      'chroma__backup_old',
-      'long_term__backup_old',
-    ])
+    try {
+      const staticStatus = await job.inspect()
+      expect(staticStatus.chromaAvailable).toBe(true)
+      const status = await job.inspect({ probe: true })
+      expect(probed).toBe(true)
+      expect(status.currentBackend).toBe('file')
+      expect(status.chromaAvailable).toBe(true)
+      expect(status.stagingLeftovers).toEqual(['long_term__migrate_old'])
+      expect(status.backups.map((backup) => backup.name).sort()).toEqual([
+        'chroma__backup_old',
+        'long_term__backup_old',
+      ])
+    } finally {
+      await chroma.close()
+    }
+  })
+
+  /** The engine surface a file-backed runtime exposes to the coordinator. */
+  function fileMemory(): object {
+    return {
+      storeName: 'file',
+      embedderName: 'noop',
+      getEmbedderDescriptor: () => ({
+        kind: 'noop',
+        model: null,
+        dimension: null,
+        fingerprint: 'noop',
+      }),
+      inspectMigrationStatus: async () => ({
+        storeName: 'file',
+        currentEmbedder: {
+          kind: 'noop',
+          model: null,
+          dimension: null,
+          fingerprint: 'noop',
+        },
+        needsReembed: false,
+        canReembed: false,
+        collections: [],
+        backups: [],
+        stagingLeftovers: [],
+        job: idleMemoryMigrationProgress(),
+      }),
+      getMigrationProgress: () => idleMemoryMigrationProgress(),
+    }
+  }
+
+  it('probes an external Chroma endpoint instead of trusting its URL', async () => {
+    const healthy = await startProbeServer()
+    try {
+      await expect(probeChromaEndpoint(healthy.url)).resolves.toBeNull()
+    } finally {
+      await healthy.close()
+    }
+
+    const unreachable = await probeChromaEndpoint(healthy.url, { timeoutMs: 300 })
+    expect(unreachable).toBeTruthy()
+    expect(unreachable).toContain(healthy.url)
+
+    const unhealthy = await startProbeServer({ heartbeat: 500 })
+    try {
+      expect(await probeChromaEndpoint(unhealthy.url)).toBeTruthy()
+    } finally {
+      await unhealthy.close()
+    }
+  })
+
+  it('probes the target embedding model through the same path normal use takes', async () => {
+    const chroma = await startProbeServer()
+    const embed = await startProbeServer({ embedding: [1, 0, 0, 0] })
+    const config = loadConfig({
+      COWORKER_DATA_DIR: makeDataDir(),
+      MEMORY__BACKEND: 'file',
+      MEMORY__CHROMA_URL: chroma.url,
+      MEMORY__EMBEDDER: 'openai_compat',
+      MEMORY__EMBED_BASE_URL: `${embed.url}/v1`,
+      MEMORY__EMBED_MODEL: 'probe-model',
+    })
+    try {
+      const job = coordinator(fileMemory(), { config })
+      const plain = await job.inspect()
+      expect(plain.chromaAvailable).toBe(true)
+      expect(embed.calls()).toBe(0)
+
+      const probed = await job.inspect({ probe: true })
+      expect(probed.chromaAvailable).toBe(true)
+      expect(embed.calls()).toBe(1)
+    } finally {
+      await embed.close()
+      await chroma.close()
+    }
+  })
+
+  it('reports an unavailable target embedding model as the target reason', async () => {
+    const chroma = await startProbeServer()
+    const embed = await startProbeServer({ embedding: null })
+    const config = loadConfig({
+      COWORKER_DATA_DIR: makeDataDir(),
+      MEMORY__BACKEND: 'file',
+      MEMORY__CHROMA_URL: chroma.url,
+      MEMORY__EMBEDDER: 'openai_compat',
+      MEMORY__EMBED_BASE_URL: `${embed.url}/v1`,
+      MEMORY__EMBED_MODEL: 'probe-model',
+    })
+    try {
+      const job = coordinator(fileMemory(), { config })
+      const probed = await job.inspect({ probe: true })
+      expect(probed.chromaAvailable).toBe(false)
+      expect(probed.chromaUnavailableReason).toBeTruthy()
+      // Chroma answered, so the reason must come from the model probe.
+      expect(probed.chromaUnavailableReason).not.toContain(chroma.url)
+      expect(embed.calls()).toBe(1)
+    } finally {
+      await embed.close()
+      await chroma.close()
+    }
   })
 
   it('cleans directory backups and refuses cleanup while a run is in flight', async () => {

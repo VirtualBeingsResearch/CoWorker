@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -170,6 +170,39 @@ export class ManagedChromaProcess {
   describeAvailability(): string | null {
     const resolved = resolveChromaCommand(this.options)
     return 'error' in resolved ? resolved.error : null
+  }
+
+  /**
+   * Proves the resolved CLI can actually execute by asking it to describe the
+   * command Coworker starts it with. A `chroma` on PATH can still be a broken
+   * console script (missing interpreter or package), and only running it shows
+   * that; the subcommand itself is never started. Returns the failure detail,
+   * or null when the CLI runs.
+   */
+  async probeAvailability(): Promise<string | null> {
+    const resolved = resolveChromaCommand(this.options)
+    if ('error' in resolved) return resolved.error
+    const args = [...(this.options.commandPrefixArgs ?? []), 'run', '--help']
+    return await new Promise<string | null>((resolve) => {
+      execFile(
+        resolved.command,
+        args,
+        { timeout: 5_000, windowsHide: true, maxBuffer: 64 * 1024 },
+        (err, _stdout, stderr) => {
+          if (!err) {
+            resolve(null)
+            return
+          }
+          const detail =
+            String(stderr ?? '')
+              .trim()
+              .split(/\r?\n/)
+              .filter(Boolean)
+              .at(-1) ?? err.message
+          resolve(detail)
+        },
+      )
+    })
   }
 
   async start(): Promise<string> {

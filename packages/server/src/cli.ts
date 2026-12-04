@@ -2048,7 +2048,8 @@ export async function runMemoryMigrationCli(
     }
     // The coordinator settles after the hot swap and its config bookkeeping.
     await migration.wait()
-    const progress = memory.getMigrationProgress()
+    // The coordinator also reports a preflight failure the engine never saw.
+    const progress = migration.job
     const payload: Record<string, unknown> = {
       started: true,
       ...serializeMemoryMigrationProgress(progress),
