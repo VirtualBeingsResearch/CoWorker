@@ -1069,12 +1069,13 @@ export class ConnectionPool {
   async roomMessages(
     id: string,
     roomId: string,
-    options: { afterSeq?: number; limit?: number } = {},
+    options: { afterSeq?: number; limit?: number; tail?: number } = {},
   ): Promise<readonly Record<string, unknown>[]> {
     await this.ensureOnline(id)
     const query = new URLSearchParams()
     if (options.afterSeq !== undefined) query.set('after_seq', String(options.afterSeq))
     if (options.limit !== undefined) query.set('limit', String(options.limit))
+    if (options.tail !== undefined) query.set('tail', String(options.tail))
     const suffix = query.size > 0 ? `?${query.toString()}` : ''
     const response = await this.transportOf(id).fetch(
       `/api/rooms/${encodeURIComponent(roomId)}/messages${suffix}`,

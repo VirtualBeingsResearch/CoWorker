@@ -45,6 +45,8 @@ class FakeTransport implements CoworkerTransport {
   switchStatus = 200
   /** Rooms this teammate reports through `GET /api/rooms` (default: none). */
   rooms: Array<Record<string, unknown>> = []
+  /** Messages returned by `GET /api/rooms/:id/messages` (default: none). */
+  roomHistory: Array<Record<string, unknown>> = []
 
   constructor(readonly baseUrl: string) {}
 
@@ -101,6 +103,9 @@ class FakeTransport implements CoworkerTransport {
     }
     if (pathname === '/api/rooms' && method === 'GET') {
       return jsonResponse(200, { rooms: this.rooms })
+    }
+    if (method === 'GET' && /^\/api\/rooms\/[^/]+\/messages(?:\?|$)/.test(pathname)) {
+      return jsonResponse(200, { messages: this.roomHistory })
     }
     if (/^\/api\/rooms\/[^/]+\/messages$/.test(pathname) && method === 'POST') {
       const body = this.bodyOf(init)
@@ -1275,5 +1280,62 @@ describe('hot config apply', () => {
       text: '   ',
     })
     expect(empty.ok).toBe(false)
+  })
+
+  it('asks the teammate for the newest room page when history is requested', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-history-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    const transport = harness.transports[0]!
+    transport.roomHistory = [
+      {
+        message_id: 'm-newest',
+        speaker_kind: 'main',
+        speaker_name: 'Main',
+        content: 'the newest line',
+        created_at: '2026-01-02T00:00:00.000Z',
+      },
+    ]
+
+    const history = await call(handler, 'messages.history', {
+      coworkerId: 'lan',
+      channelId: 'room:frontend',
+      limit: 200,
+    })
+
+    expect(history.ok).toBe(true)
+    const request = transport.requests.find((path) =>
+      path.startsWith('/api/rooms/frontend/messages?'),
+    )
+    expect(request).toContain('tail=200')
+    if (!history.ok) throw new Error(history.error.message)
+    const page = history.value as { messages: Array<Record<string, unknown>> }
+    expect(page.messages[0]).toMatchObject({ id: 'm-newest', text: 'the newest line' })
   })
 })

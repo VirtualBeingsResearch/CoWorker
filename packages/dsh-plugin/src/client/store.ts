@@ -143,6 +143,12 @@ function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessa
   }
 }
 
+/** Millisecond value of a message timestamp; an unusable stamp sorts first. */
+function timestampOf(message: UiMessage): number {
+  const value = Date.parse(message.timestamp)
+  return Number.isFinite(value) ? value : 0
+}
+
 function asChannel(raw: unknown): ChannelView | null {
   const item = record(raw)
   const id = text(item['id'])
@@ -613,18 +619,19 @@ export class CoworkerStore {
   }
 
   /**
-   * Place a persisted page beneath the live transcript.
+   * Merge a persisted page into the live transcript.
    *
-   * The page is authoritative for order; messages the store already holds and
-   * the page does not (an in-flight local send, a frame that arrived while the
-   * request was running) keep their relative order after it.
+   * The page covers the newest window, which may be newer than what the store
+   * already holds (a rolling cache, a shifted window on a second open), so the
+   * union is ordered by timestamp instead of being concatenated.
    */
   private mergeHistory(coworkerId: string, channelId: string, fetched: readonly UiMessage[]): void {
     const key = messageKey(coworkerId, channelId)
-    const current = this.state.messages[key] ?? []
-    const known = new Set(fetched.map((item) => item.id))
-    const tail = current.filter((item) => !known.has(item.id))
-    this.set({ messages: { ...this.state.messages, [key]: [...fetched, ...tail] } })
+    const byId = new Map<string, UiMessage>()
+    for (const item of this.state.messages[key] ?? []) byId.set(item.id, item)
+    for (const item of fetched) byId.set(item.id, item)
+    const merged = [...byId.values()].sort((a, b) => timestampOf(a) - timestampOf(b))
+    this.set({ messages: { ...this.state.messages, [key]: merged } })
   }
 
   markRead(channelId: string, all = false, coworkerId = this.state.activeCoworkerId): void {

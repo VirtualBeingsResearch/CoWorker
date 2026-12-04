@@ -52,9 +52,10 @@ communication token, and records the child URL at runtime.
 - The Relay route policy is read-only outside rooms, profile, status, sprites,
   mailbox unread, and the attention snapshot. Attention writes require a direct
   local/admin connection.
-- Opening a room backfills its persisted transcript through `messages.history`, so
-  a restarted DSH still shows earlier room messages. Direct messages have no
-  history route and stay the in-memory cache of this plugin session.
+- Opening a room backfills the newest page of its persisted transcript through
+  `messages.history`, so a restarted DSH still shows the recent room messages.
+  Direct messages have no history route and stay the in-memory cache of this
+  plugin session.
 - DSH notifications require an explicit settings toggle; the plugin never asks
   for the browser notification permission on load.
 
@@ -76,5 +77,5 @@ communication token, and records the child URL at runtime.
   本地，显式调用工具才上报搭档。
 - 审批遵循 `permissions_mode × approvals_reviewer`：本机用户、直接拒绝或搭档代审，
   超时 fail-closed。
-- 打开群聊房间时通过 `messages.history` 回补服务端已持久化的历史，DSH 重启后仍能
-  看到之前的群聊消息；私聊没有历史路由，仍只保留本插件会话的内存缓存。
+- 打开群聊房间时通过 `messages.history` 回补服务端最近一页已持久化的历史，DSH 重启后
+  仍能看到最近的群聊消息；私聊没有历史路由，仍只保留本插件会话的内存缓存。

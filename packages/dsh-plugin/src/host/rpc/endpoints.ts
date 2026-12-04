@@ -459,8 +459,10 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const limit = Math.min(Math.max(Number(payload['limit'] ?? 100), 1), 300)
           if (channelId.startsWith('room:')) {
             const roomId = channelId.slice('room:'.length)
+            // A chat opens on the newest page; `limit` stays alongside `tail`
+            // so an older teammate that ignores `tail` still returns a page.
             const [remote, cached] = await Promise.all([
-              deps.pool.roomMessages(id, roomId, { limit }).catch(() => []),
+              deps.pool.roomMessages(id, roomId, { limit, tail: limit }).catch(() => []),
               Promise.resolve(deps.hub.roomMessages(id, roomId, limit)),
             ])
             const merged = new Map<string, Record<string, unknown>>()

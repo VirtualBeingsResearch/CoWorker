@@ -433,12 +433,15 @@ describe('CoworkerStore profile and remark actions', () => {
 })
 
 describe('CoworkerStore room history backfill', () => {
-  const historyMessage = (id: string, text = `history ${id}`): Record<string, unknown> => ({
+  const historyMessage = (
+    id: string,
+    timestamp = '2026-01-01T09:00:00.000Z',
+  ): Record<string, unknown> => ({
     id,
     actor: 'main',
     actorName: 'Main',
-    text,
-    timestamp: '2026-01-01T09:00:00.000Z',
+    text: `history ${id}`,
+    timestamp,
     fromUser: false,
   })
 
@@ -473,6 +476,28 @@ describe('CoworkerStore room history backfill', () => {
       'h1',
       'h2',
       'live-1',
+    ])
+  })
+
+  it('orders the page by time when the store already holds older messages', async () => {
+    const harness = fakeStore({
+      'messages.history': () =>
+        ok({
+          messages: [
+            historyMessage('h3', '2026-01-01T10:00:00.000Z'),
+            historyMessage('h4', '2026-01-01T10:05:00.000Z'),
+          ],
+        }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', roomEvent('h1', '2026-01-01T08:00:00.000Z'))
+
+    await harness.store.loadChannelHistory('a', 'room:lobby')
+
+    expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual([
+      'h1',
+      'h3',
+      'h4',
     ])
   })
 
