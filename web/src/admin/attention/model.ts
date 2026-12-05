@@ -156,15 +156,6 @@ export type RoomMessage = {
   created_at: string;
 };
 
-export type RoomPostResult = {
-  room: RoomRecord | null;
-  message: RoomMessage | null;
-  mentions: string[];
-  deliveries: Array<{ member_id: string; owner_id: string; route: AttentionRoute }>;
-  auto_hops_count: number;
-  loop_breaker: boolean;
-};
-
 export type AttentionChannelRow = {
   channel_key: string;
   channel_label: string;
@@ -230,12 +221,6 @@ export type RoomUpdateRequest = {
   members: RoomMemberInput[];
   default_unmentioned_policy: RoomDefaultUnmentionedPolicy;
   max_auto_hops: number;
-};
-
-export type RoomMessageRequest = {
-  content: string;
-  sender_id: string;
-  sender_name: string;
 };
 
 export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = {
@@ -742,27 +727,6 @@ export function normalizeRoomMessages(value: unknown): RoomMessage[] {
     .sort((left, right) => left.seq - right.seq || left.id - right.id);
 }
 
-export function normalizeRoomPostResult(value: unknown): RoomPostResult {
-  const raw = asRecord(value);
-  return {
-    room: raw.room ? normalizeRoom(raw.room) : null,
-    message: raw.message ? normalizedMessage(raw.message) : null,
-    mentions: asStringArray(raw.mentions),
-    deliveries: Array.isArray(raw.deliveries)
-      ? raw.deliveries.map(item => {
-          const delivery = asRecord(item);
-          return {
-            member_id: asString(delivery.member_id),
-            owner_id: asString(delivery.owner_id),
-            route: isAttentionRoute(delivery.route) ? delivery.route : 'badge',
-          };
-        })
-      : [],
-    auto_hops_count: Math.max(0, asInteger(raw.auto_hops_count)),
-    loop_breaker: asBoolean(raw.loop_breaker),
-  };
-}
-
 function dedupeMembers(members: readonly RoomMemberInput[]): RoomMemberInput[] {
   const seen = new Set<string>();
   return members.filter(member => {
@@ -876,26 +840,8 @@ export function buildRoomUpdateRequest(draft: RoomUpdateDraft): RoomUpdateReques
   };
 }
 
-export function roomSenderMember(room: RoomRecord): RoomMember | null {
-  return room.members.find(member => member.kind === 'user') || null;
-}
-
 export function roomUserMembers(room: RoomRecord): RoomMember[] {
   return room.members.filter(member => member.kind === 'user');
-}
-
-export function buildRoomMessageRequest(
-  content: string,
-  sender: RoomMember | null,
-): RoomMessageRequest {
-  const text = content.trim();
-  if (!text) throw new Error('message content is required');
-  if (!sender) throw new Error('room has no user member');
-  return {
-    content: text,
-    sender_id: sender.id,
-    sender_name: sender.display_name,
-  };
 }
 
 export function attentionOwnerPath(ownerId: string, action: 'lock' | 'policy' | 'rollback'): string {

@@ -360,10 +360,8 @@
 .room-message.speaker-sprite .room-speaker-badge { color: color-mix(in oklch, var(--admin-sky) 72%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-sky) 10%, var(--admin-surface)); }
 .room-message.speaker-system { border-style: dashed; }
 .room-mentions { display: block; margin-top: 6px; color: var(--admin-vital); font: var(--admin-type-micro) var(--admin-data); }
-.room-send { display: grid; gap: 8px; margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--admin-line); }
-.room-send textarea { min-height: 68px; resize: vertical; }
-.room-send > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.room-send > div small { color: var(--admin-muted); font-size: var(--admin-type-micro); }
+.room-readonly { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--admin-muted); font-size: var(--admin-type-micro); }
+.room-readonly svg { flex: none; color: var(--admin-vital); }
 
 @media (prefers-reduced-motion: reduce) {
   .attention-hero-mark i { animation: none !important; }

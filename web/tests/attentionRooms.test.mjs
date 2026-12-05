@@ -17,7 +17,6 @@ import {
   buildLockRequest,
   buildRollbackRequest,
   buildRoomCreateRequest,
-  buildRoomMessageRequest,
   buildRoomUpdateRequest,
   normalizeAttentionSnapshot,
   normalizeRoomMessages,
@@ -25,7 +24,6 @@ import {
   normalizeUnreadChannels,
   roomApiPath,
   roomMemberSpriteId,
-  roomSenderMember,
   unreadTotal,
 } from '../src/admin/attention/model.ts';
 
@@ -194,7 +192,6 @@ test('normalizes rooms, messages, and member modes', () => {
   assert.equal(rooms[0].members[2].attention_mode, 'mention_only');
   assert.equal(rooms[0].members[3].attention_mode, 'mention_only');
   assert.equal(roomMemberSpriteId(rooms[0].members[2]), 'spr_atlas');
-  assert.equal(roomSenderMember(rooms[0])?.id, 'alice');
 
   const messages = normalizeRoomMessages({
     messages: [
@@ -256,19 +253,17 @@ test('builds room creation and update requests with stable member identity', () 
   assert.equal(update.members.find(member => member.id === 'spr_atlas')?.attention_mode, 'digest');
   assert.equal(update.max_auto_hops, 0);
   assert.equal(update.default_unmentioned_policy, 'main_only');
+});
 
-  assert.deepEqual(buildRoomMessageRequest(' hello ', roomSenderMember({
-    id: 'release',
-    name: 'Release',
-    description: '',
-    members: [{ id: 'alice', kind: 'user', display_name: 'Alice', attention_mode: 'immediate' }],
-    default_unmentioned_policy: 'main_only',
-    max_auto_hops: 4,
-    auto_hops_count: 0,
-    created_at: '',
-    updated_at: '',
-  })), { content: 'hello', sender_id: 'alice', sender_name: 'Alice' });
-  assert.throws(() => buildRoomMessageRequest('   ', null));
+test('keeps the care-station room transcript read-only', async () => {
+  const page = await readFile(
+    new URL('../src/admin/attention/AttentionRoomsPage.tsx', import.meta.url),
+    'utf8',
+  );
+  // The console observes rooms; members speak from their own seat.
+  assert.doesNotMatch(page, /postRoomMessage|room-send|发送消息|照看消息/);
+  assert.match(page, /room-readonly/);
+  assert.match(page, /fetchRoomMessages/);
 });
 
 test('catalogs every attention and room label', () => {

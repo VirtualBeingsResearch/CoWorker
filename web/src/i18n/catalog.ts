@@ -2303,14 +2303,9 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '已不在精灵目录中': 'No longer in the sprite directory',
   '将保留的成员': 'Preserved members',
   '自动接力上限：{{count}} 轮': 'Auto-hop limit: {{count}} hops',
-  '消息已发送：投递 {{deliveries}} 个成员，自动接力 {{hops}} 轮。': 'Message sent: delivered to {{deliveries}} members with {{hops}} automatic hops.',
-  '已触发防循环保护。': 'Loop protection was triggered.',
   '近期消息': 'Recent messages',
   '{{count}} 条': '{{count}} messages',
   '刷新消息': 'Refresh messages',
-  '以「{{name}}」的身份发一条照看消息…': 'Send a caretaker message as "{{name}}"…',
-  '发送身份：{{kind}} · {{name}}': 'Sending as {{kind}} · {{name}}',
-  '这个房间没有用户成员，无法从后台发言。先在成员编辑中加入照看者。': 'This room has no user member, so the console cannot post. Add a caretaker in the member editor first.',
   '立即': 'Immediate',
   '徽章': 'Badge',
   '提及或徽章': 'Mention or badge',
@@ -2330,7 +2325,8 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '还没有决策记录。收到消息后，这里会显示显著度、路由和原因。': 'No decision records yet. Salience, routes, and reasons appear here after messages arrive.',
   '还没有历史策略快照。保存一次策略后，历史版本会出现在这里。': 'No historical policy snapshots yet. Historical versions appear here after the policy is saved.',
   '还没有群聊房间。新建一个房间，把主线、精灵和照看者放进同一段对话。': 'No rooms yet. Create one to bring the main line, sprites, and caretaker into a shared conversation.',
-  '这个群聊还没有消息。发一条照看消息开始对话。': 'This room has no messages yet. Send a caretaker message to start the conversation.',
+  '这个群聊还没有消息。': 'This room has no messages yet.',
+  '只读视图：照看室不能代替房间成员发言。': 'Read-only: the care station cannot post on behalf of room members.',
 };
 
 /*

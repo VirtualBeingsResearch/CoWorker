@@ -14,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   Save,
-  Send,
   ShieldCheck,
   Trash2,
   TriangleAlert,
@@ -34,7 +33,6 @@ import {
   fetchMailboxUnread,
   fetchRoomMessages,
   fetchRooms,
-  postRoomMessage,
   rollbackAttentionPolicy,
   saveAttentionChannelMode,
   saveAttentionFocus,
@@ -55,7 +53,6 @@ import {
   roomMemberKindLabel,
   roomMemberSpriteId,
   roomPolicyLabel,
-  roomSenderMember,
   sortAttentionOwners,
   speakerKindLabel,
   unreadTotal,
@@ -69,7 +66,6 @@ import {
   type RoomDefaultUnmentionedPolicy,
   type RoomMember,
   type RoomMessage,
-  type RoomPostResult,
   type RoomRecord,
   type RoomUpdateDraft,
   type SpriteRoomChoice,
@@ -656,7 +652,6 @@ function RoomsView({ hostName }: { hostName: string }) {
               await refresh();
             }}
             onError={message => { setNotice(''); setError(message); }}
-            onRoomChanged={async () => { await refresh(); }}
           />)}</div>
         : <Empty text={t('还没有群聊房间。新建一个房间，把主线、精灵和照看者放进同一段对话。')} />}
     </Panel>
@@ -675,7 +670,6 @@ function RoomCard({
   onSaved,
   onDeleted,
   onError,
-  onRoomChanged,
 }: {
   room: RoomRecord;
   token: string;
@@ -688,7 +682,6 @@ function RoomCard({
   onSaved: (room: RoomRecord | null) => void | Promise<void>;
   onDeleted: () => void | Promise<void>;
   onError: (message: string) => void;
-  onRoomChanged: () => void | Promise<void>;
 }) {
   const [deleting, setDeleting] = useState(false);
   const remove = async () => {
@@ -744,14 +737,7 @@ function RoomCard({
       onCancel={onEdit}
       onError={onError}
     />}
-    {expanded && <RoomMessages
-      room={room}
-      token={token}
-      onSent={async result => {
-        await onRoomChanged();
-        return result;
-      }}
-    />}
+    {expanded && <RoomMessages room={room} token={token} />}
   </article>;
 }
 
@@ -972,66 +958,29 @@ function RoomEditor({
   </form>;
 }
 
-function RoomMessages({
-  room,
-  token,
-  onSent,
-}: {
-  room: RoomRecord;
-  token: string;
-  onSent: (result: RoomPostResult) => Promise<RoomPostResult>;
-}) {
+/**
+ * Room transcript, read-only by design.
+ *
+ * The care station is an observer: members speak from their own seat (the
+ * main line, a sprite, or the human in their chat client), so the console
+ * never impersonates one of them and offers no compose box.
+ */
+function RoomMessages({ room, token }: { room: RoomRecord; token: string }) {
   const messages = useLoad(() => fetchRoomMessages(token, room.id), [room.id, token]);
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const sender = roomSenderMember(room);
-
-  const send = async () => {
-    if (!draft.trim() || busy) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      const result = await postRoomMessage(token, room.id, draft, sender);
-      setDraft('');
-      setNotice([
-        t('消息已发送：投递 {{deliveries}} 个成员，自动接力 {{hops}} 轮。', {
-          deliveries: result.deliveries.length,
-          hops: result.auto_hops_count,
-        }),
-        result.loop_breaker ? t('已触发防循环保护。') : '',
-      ].filter(Boolean).join(' '));
-      await messages.reload();
-      await onSent(result);
-    } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : t('发送失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return <section className="room-messages">
     <header>
       <div><MessagesSquare size={15} /><b>{t('近期消息')}</b><small>{t('{{count}} 条', { count: messages.data?.length || 0 })}</small></div>
       <button type="button" className="ghost mini" onClick={() => void messages.reload()} disabled={messages.loading}><RefreshCw size={13} />{t('刷新消息')}</button>
     </header>
+    <div className="room-readonly"><Lock size={12} /><span>{t('只读视图：照看室不能代替房间成员发言。')}</span></div>
     {messages.loading && !messages.data
       ? <Loading />
       : messages.error && !messages.data
         ? <Loading error={messages.error} />
         : messages.data?.length
           ? <div className="room-message-list">{messages.data.map(message => <RoomMessageRow message={message} key={message.message_id || `${message.seq}-${message.id}`} />)}</div>
-          : <Empty text={t('这个群聊还没有消息。发一条照看消息开始对话。')} />}
-    {sender
-      ? <form className="room-send" onSubmit={event => { event.preventDefault(); void send(); }}>
-          <textarea value={draft} maxLength={4000} rows={2} onChange={event => setDraft(event.target.value)} placeholder={t('以「{{name}}」的身份发一条照看消息…', { name: sender.display_name })} />
-          <div><small>{t('发送身份：{{kind}} · {{name}}', { kind: t(roomMemberKindLabel(sender.kind)), name: sender.display_name })}</small><button className="primary mini" disabled={busy || !draft.trim()}><Send size={14} />{t(busy ? '正在发送…' : '发送消息')}</button></div>
-        </form>
-      : <div className="notice amber"><TriangleAlert size={15} /><span>{t('这个房间没有用户成员，无法从后台发言。先在成员编辑中加入照看者。')}</span></div>}
-    {notice && <div className="notice success"><Check size={14} /><span>{notice}</span></div>}
-    {error && <div className="notice error"><TriangleAlert size={14} /><span>{error}</span></div>}
+          : <Empty text={t('这个群聊还没有消息。')} />}
   </section>;
 }
 

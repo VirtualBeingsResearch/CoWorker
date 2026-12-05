@@ -15,13 +15,11 @@ import {
   buildLockRequest,
   buildRollbackRequest,
   buildRoomCreateRequest,
-  buildRoomMessageRequest,
   buildRoomUpdateRequest,
   normalizeAttentionInspection,
   normalizeAttentionSnapshot,
   normalizeRoom,
   normalizeRoomMessages,
-  normalizeRoomPostResult,
   normalizeRooms,
   normalizeUnreadChannels,
   roomApiPath,
@@ -30,9 +28,7 @@ import {
   type AttentionSnapshot,
   type RoomCreateDraft,
   type RoomCreateRequest,
-  type RoomMember,
   type RoomMessage,
-  type RoomPostResult,
   type RoomRecord,
   type RoomUpdateDraft,
   type RoomUpdateRequest,
@@ -119,20 +115,6 @@ export async function fetchRoomMessages(
     communicationInit(token),
   );
   return normalizeRoomMessages(raw);
-}
-
-export async function postRoomMessage(
-  token: string,
-  roomId: string,
-  content: string,
-  sender: RoomMember | null,
-): Promise<RoomPostResult> {
-  const body = buildRoomMessageRequest(content, sender);
-  const raw = await adminApi<unknown>(roomApiPath(roomId, 'messages'), communicationInit(token, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  }));
-  return normalizeRoomPostResult(raw);
 }
 
 export async function setAttentionLock(
