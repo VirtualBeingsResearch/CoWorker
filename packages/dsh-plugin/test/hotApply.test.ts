@@ -53,6 +53,14 @@ class FakeTransport implements CoworkerTransport {
   roomHistory: Array<Record<string, unknown>> = []
   /** Simulate a Phase 1B endpoint missing from an older teammate. */
   unsupportedPhase1b = false
+  /** Metadata captured by the fake chunked-upload routes. */
+  upload: {
+    upload_id: string
+    filename: string
+    media_type: string
+    size: number
+    kind: string
+  } | null = null
 
   constructor(readonly baseUrl: string) {}
 
@@ -123,6 +131,33 @@ class FakeTransport implements CoworkerTransport {
         }),
         Buffer.from('remote'),
       )
+    }
+    if (method === 'POST' && /^\/api\/rooms\/[^/]+\/attachments\/init$/.test(pathname)) {
+      const body = this.bodyOf(init)
+      this.upload = {
+        upload_id: 'upload-1',
+        filename: String(body['filename'] ?? 'file.bin'),
+        media_type: String(body['media_type'] ?? 'application/octet-stream'),
+        size: Number(body['expected_size'] ?? 0),
+        kind: String(body['kind'] ?? 'file'),
+      }
+      return jsonResponse(201, { room_id: 'frontend', ...this.upload, chunk_size: 4 * 1024 * 1024 })
+    }
+    if (method === 'PUT' && /^\/api\/rooms\/[^/]+\/attachments\/[^/]+\/chunk$/.test(pathname)) {
+      return jsonResponse(200, { upload_id: 'upload-1', uploaded_bytes: this.upload?.size ?? 0 })
+    }
+    if (method === 'POST' && /^\/api\/rooms\/[^/]+\/attachments\/[^/]+\/complete$/.test(pathname)) {
+      return jsonResponse(201, {
+        attachment_id: 'att_1',
+        room_id: 'frontend',
+        sha256: 'a'.repeat(64),
+        filename: this.upload?.filename ?? 'file.bin',
+        media_type: this.upload?.media_type ?? 'application/octet-stream',
+        size: this.upload?.size ?? 0,
+        kind: this.upload?.kind ?? 'file',
+        uploader_id: 'user',
+        message_seq: null,
+      })
     }
     if (/^\/api\/rooms\/[^/]+\/leave$/.test(pathname) && method === 'POST') {
       const roomId = decodeURIComponent(
@@ -246,7 +281,7 @@ class FakeResponse extends Writable {
   }
 }
 
-function fakeContext(options: { llm?: unknown } = {}): Harness {
+function fakeContext(options: { llm?: unknown; manualRpc?: boolean } = {}): Harness {
   const transports: FakeTransport[] = []
   const starts: string[] = []
   const stops: string[] = []
@@ -292,6 +327,9 @@ function fakeContext(options: { llm?: unknown } = {}): Harness {
     requestRejection: () => undefined,
     rpc: {
       handle: (_channel: string, handler: RpcHandler) => {
+        // Some DSH compositions cannot host the generic channel; the plugin
+        // then mounts its own `/coworker` route.
+        if (options.manualRpc) throw new Error('connection rpc is unavailable')
         rpcHandler = handler
         return () => {
           rpcHandler = undefined
@@ -1364,6 +1402,137 @@ describe('hot config apply', () => {
     expect(empty.ok).toBe(false)
   })
 
+  it('forwards chunk-uploaded room attachments by reference and never inlines them', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-upload-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    const transport = harness.transports[0]!
+    transport.rooms = [
+      {
+        id: 'frontend',
+        name: 'Frontend',
+        members: [{ id: 'user', kind: 'user', display_name: 'Alice', role: 'owner' }],
+      },
+    ]
+
+    const upload = await call(handler, 'rooms.attachments.upload', {
+      coworkerId: 'lan',
+      roomId: 'frontend',
+      filename: 'sheet.png',
+      mediaType: 'image/png',
+      dataBase64: Buffer.from('png').toString('base64'),
+      kind: 'image',
+    })
+    expect(upload.ok).toBe(true)
+    if (!upload.ok) throw new Error(upload.error.message)
+    const stored = (upload.value as { attachment: Record<string, unknown> }).attachment
+    expect(stored['attachment_id']).toBe('att_1')
+
+    const reference = {
+      filename: String(stored['filename']),
+      media_type: String(stored['media_type']),
+      attachment_id: String(stored['attachment_id']),
+      size: Number(stored['size']),
+      kind: String(stored['kind']),
+      url: `/coworker/media/lan/frontend/${String(stored['attachment_id'])}`,
+    }
+    const sent = await call(handler, 'rooms.send', {
+      coworkerId: 'lan',
+      roomId: 'frontend',
+      text: '能收到这个文件吗？',
+      attachments: [reference],
+    })
+    expect(sent.ok).toBe(true)
+    const post = transport.bodies.find(
+      (entry) => entry.pathname === '/api/rooms/frontend/messages' && entry.method === 'POST',
+    )
+    const body = JSON.parse(post?.body ?? '{}') as {
+      content?: string
+      attachments?: Array<Record<string, unknown>>
+    }
+    expect(body.content).toBe('能收到这个文件吗？')
+    // The posted file keeps its store reference instead of a base64 copy.
+    expect(body.attachments).toEqual([
+      {
+        filename: 'sheet.png',
+        media_type: 'image/png',
+        attachment_id: 'att_1',
+        size: 3,
+        kind: 'image',
+      },
+    ])
+    expect(JSON.stringify(body.attachments)).not.toContain('"data"')
+  })
+
+  it('keeps store references out of direct-message sends', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-dm-upload-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    const transport = harness.transports[0]!
+
+    const sent = await call(handler, 'messages.send', {
+      coworkerId: 'lan',
+      channelId: 'main',
+      text: 'no bytes here',
+      attachments: [{ filename: 'sheet.png', media_type: 'image/png', attachment_id: 'att_1' }],
+    })
+    expect(sent.ok).toBe(true)
+    const post = transport.bodies.find((entry) => entry.pathname === '/messages')
+    expect(post?.body).not.toContain('att_1')
+  })
+
   it('asks the teammate for the newest room page when history is requested', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-history-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
@@ -1439,6 +1608,34 @@ async function invokeRoute(
     method: options.method ?? 'GET',
     url,
     headers: options.headers ?? {},
+  }
+  await route.handler(request as never, response as never)
+  await finished
+  return response
+}
+
+/** Same as `invokeRoute`, for handlers that read a request body. */
+async function invokeRouteWithBody(
+  harness: Harness,
+  routePath: string,
+  url: string,
+  body: string,
+): Promise<FakeResponse> {
+  const route = harness.routes.get(routePath)
+  if (!route) throw new Error(`route ${routePath} was not registered`)
+  const response = new FakeResponse()
+  const finished = new Promise<void>((resolve, reject) => {
+    response.once('finish', () => resolve())
+    response.once('error', reject)
+  })
+  const bytes = Buffer.from(body)
+  const request = {
+    method: 'POST',
+    url,
+    headers: { 'content-type': 'application/json', 'content-length': String(bytes.byteLength) },
+    async *[Symbol.asyncIterator]() {
+      yield bytes
+    },
   }
   await route.handler(request as never, response as never)
   await finished
@@ -1618,5 +1815,43 @@ describe('Phase 1B host routes and graceful compatibility', () => {
     expect(served.statusCode).toBe(200)
     expect(served.headers['content-type']).toBe('image/png')
     expect(served.text).toBe('PNGDATA')
+  })
+})
+
+describe('fallback RPC route', () => {
+  it('accepts an attachment upload body larger than one MiB', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-fallback-rpc-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext({ manualRpc: true })
+    const host = new CoworkerHost(harness.ctx, { coworkers: [], dshHome: root })
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+
+    const envelope = JSON.stringify({
+      type: 'client-request',
+      rpcId: 'rpc-1',
+      method: 'rooms.attachments.upload',
+      payload: {
+        coworkerId: 'lan',
+        roomId: 'frontend',
+        filename: 'sheet.png',
+        mediaType: 'image/png',
+        kind: 'image',
+        dataBase64: 'A'.repeat(2 * 1024 * 1024),
+      },
+    })
+    const response = await invokeRouteWithBody(
+      harness,
+      '/coworker',
+      '/coworker/rooms.attachments.upload',
+      envelope,
+    )
+
+    // A base64 photo or document is normal input, not an oversized request;
+    // the endpoint answers (here: no such teammate) instead of 413.
+    expect(response.statusCode).toBe(200)
+    const body = JSON.parse(response.text) as { rpcId: string; result: { ok: boolean } }
+    expect(body.rpcId).toBe('rpc-1')
+    expect(body.result.ok).toBe(false)
   })
 })

@@ -1758,9 +1758,12 @@ export class CoworkerStore {
   }
 
   /**
-   * Upload one file in chunks. Returns `null` when the teammate is a legacy
-   * server without the attachment routes, so the Composer can fall back to an
-   * inline base64 attachment.
+   * Upload one file through the room's chunked attachment store.
+   *
+   * `null` means the teammate answered `supported: false` (a server that
+   * predates the attachment routes), so the caller may fall back to inline
+   * base64. A real failure throws: posting an inline copy instead would hide
+   * the problem and quietly turn a large file into a message payload.
    */
   async uploadRoomAttachment(file: File): Promise<UiAttachment | null> {
     const coworkerId = this.state.activeCoworkerId
@@ -1786,7 +1789,9 @@ export class CoworkerStore {
       if (result['supported'] !== true) return null
       const attachment = record(result['attachment'])
       const attachmentId = text(attachment['attachment_id'])
-      if (!attachmentId) return null
+      if (!attachmentId) {
+        throw new Error(text(result['reason'], 'the teammate did not store the file'))
+      }
       return {
         filename: text(attachment['filename'], file.name || 'attachment'),
         media_type: text(attachment['media_type'], file.type || 'application/octet-stream'),
@@ -1797,9 +1802,8 @@ export class CoworkerStore {
           roomId,
         )}/${encodeURIComponent(attachmentId)}`,
       }
-    } catch {
-      // An older teammate answers 404; fall back to inline data.
-      return null
+    } catch (error) {
+      throw this.failure(error)
     }
   }
 

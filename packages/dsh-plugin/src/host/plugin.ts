@@ -39,6 +39,15 @@ const STICKER_PATH = '/coworker/stickers'
 const HEARTBEAT_MS = 15_000
 /** Files up to this size are cached automatically; larger ones stream through. */
 const AUTO_CACHE_MAX_BYTES = 25 * 1024 * 1024
+/**
+ * Body cap for the fallback `/coworker` route.
+ *
+ * Attachments reach the Host as base64 inside one JSON envelope (the chunked
+ * upload itself is Host→teammate traffic), so a 1 MiB cap would reject any
+ * real photo or document. This matches the 20 MiB inline attachment limit
+ * after base64 expansion, with envelope headroom.
+ */
+const FALLBACK_RPC_BODY_LIMIT_BYTES = 32 * 1024 * 1024
 
 interface PluginLogger {
   info(...args: unknown[]): void
@@ -627,7 +636,7 @@ export class CoworkerHost {
         for await (const chunk of req) {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
           size += buffer.byteLength
-          if (size > 1024 * 1024) {
+          if (size > FALLBACK_RPC_BODY_LIMIT_BYTES) {
             res.writeHead(413)
             res.end()
             return

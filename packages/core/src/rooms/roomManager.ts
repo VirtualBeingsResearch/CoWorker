@@ -1919,6 +1919,42 @@ export class RoomManager implements RoomDirectory {
     }
   }
 
+  /**
+   * Resolve posted attachments against the room's content-addressed store.
+   *
+   * A client that uploaded bytes through the chunked route posts the returned
+   * `attachment_id` instead of inline data; the store is then the source of
+   * truth for the filename, media type, size, and kind. An id this room does
+   * not own is rejected, so a message never advertises a file nobody can
+   * download.
+   */
+  private resolveAttachments(roomId: string, raw: readonly unknown[] | undefined): unknown[] {
+    const out: unknown[] = []
+    for (const item of raw ?? []) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const record = { ...(item as Record<string, unknown>) }
+      const attachmentId =
+        typeof record['attachment_id'] === 'string' ? record['attachment_id'].trim() : ''
+      if (!attachmentId) {
+        out.push(record)
+        continue
+      }
+      const stored = this.attachments?.getAttachment(roomId, attachmentId) ?? null
+      if (!stored) {
+        throw new Error(tr('room.attachment.not_found', { id: attachmentId, room: roomId }))
+      }
+      out.push({
+        ...record,
+        attachment_id: stored.attachment_id,
+        filename: stored.filename || String(record['filename'] ?? ''),
+        media_type: stored.media_type || String(record['media_type'] ?? ''),
+        size: stored.size,
+        ...(stored.kind ? { kind: stored.kind } : {}),
+      })
+    }
+    return out
+  }
+
   async postMessage(roomId: string, input: RoomPostInput): Promise<RoomPostResult> {
     const id = roomId.trim()
     const existing = this.rooms.get(id)
@@ -1955,6 +1991,7 @@ export class RoomManager implements RoomDirectory {
     const mentionIds = mentionedMembers.map((member) => member.id)
     const mailboxMentions = this.mentionTokens(mentionedMembers)
     if (mentionAll && !mailboxMentions.includes('all')) mailboxMentions.push('all')
+    const attachments = this.resolveAttachments(room.id, input.attachments)
     const message = this.mailbox.appendMessage({
       channel_key: roomChannelKey(room.id),
       channel_label: room.name,
@@ -1962,7 +1999,7 @@ export class RoomManager implements RoomDirectory {
       speaker_id: input.speaker_id.trim(),
       speaker_name: speakerName,
       content,
-      attachments: input.attachments ?? [],
+      attachments,
       mentions: mailboxMentions,
       ...(input.message_id ? { message_id: input.message_id } : {}),
       ...(input.created_at ? { created_at: input.created_at } : {}),
@@ -1981,6 +2018,14 @@ export class RoomManager implements RoomDirectory {
         ...(threadRootId ? { thread_root_id: threadRootId } : {}),
       },
     })
+    // Pin uploaded files to the posted sequence so LRU pruning keeps them.
+    for (const attachment of message.attachments) {
+      if (!attachment || typeof attachment !== 'object' || Array.isArray(attachment)) continue
+      const attachmentId = (attachment as Record<string, unknown>)['attachment_id']
+      if (typeof attachmentId === 'string' && attachmentId) {
+        this.attachments?.attachToMessage(room.id, attachmentId, message.seq)
+      }
+    }
     try {
       this.analytics?.recordRoomMessage({
         roomId: room.id,
@@ -1989,7 +2034,7 @@ export class RoomManager implements RoomDirectory {
         isThread: Boolean(threadRootId),
         createdAt: message.created_at,
       })
-      for (const attachment of input.attachments ?? []) {
+      for (const attachment of attachments) {
         const bytes =
           attachment && typeof attachment === 'object'
             ? Number((attachment as Record<string, unknown>)['size'])

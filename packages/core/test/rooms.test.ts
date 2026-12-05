@@ -199,6 +199,66 @@ describe('RoomManager', () => {
     expect(() => createRoom(ctx)).toThrow()
   })
 
+  it('accepts chunk-uploaded attachments by reference and pins them to the message', async () => {
+    const ctx = await fixture()
+    createRoom(ctx)
+    const init = ctx.attachments.initUpload({
+      roomId: 'frontend',
+      filename: 'sheet.png',
+      mediaType: 'image/png',
+      expectedSize: 3,
+      uploaderId: 'alice',
+      kind: 'image',
+    })
+    expect(ctx.attachments.appendChunk(init.upload_id, 0, Buffer.from('png')).uploaded_bytes).toBe(
+      3,
+    )
+    const uploaded = await ctx.attachments.completeUpload(init.upload_id)
+
+    const result = await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: '能收到这个文件吗？',
+      attachments: [
+        {
+          filename: 'sheet.png',
+          media_type: 'image/png',
+          attachment_id: uploaded.attachment_id,
+          size: 3,
+          kind: 'image',
+          url: `/coworker/media/lan/frontend/${uploaded.attachment_id}`,
+        },
+      ],
+    })
+
+    // The store, not the client, is the source of truth for the file's metadata.
+    expect(result.message.attachments[0]).toMatchObject({
+      attachment_id: uploaded.attachment_id,
+      filename: 'sheet.png',
+      media_type: 'image/png',
+      size: 3,
+      kind: 'image',
+    })
+    // Posting pins the file, so LRU pruning cannot evict it from the transcript.
+    expect(ctx.attachments.getAttachment('frontend', uploaded.attachment_id)?.message_seq).toBe(
+      result.message.seq,
+    )
+    expect(ctx.attachments.pruneRoomAttachments('frontend', { maxBytes: 0 }).evicted).toBe(0)
+
+    // An id this room does not own is rejected instead of advertised.
+    await expect(
+      ctx.rooms.postMessage('frontend', {
+        speaker_kind: 'user',
+        speaker_id: 'alice',
+        content: 'stale file',
+        attachments: [
+          { filename: 'gone.png', media_type: 'image/png', attachment_id: 'att_missing' },
+        ],
+      }),
+    ).rejects.toThrow(tr('room.attachment.not_found', { id: 'att_missing', room: 'frontend' }))
+    expect(ctx.mailbox.listMessages(roomChannelKey('frontend'))).toHaveLength(1)
+  })
+
   it('keeps an unmentioned sprite quiet while waking the main line under main_only', async () => {
     const ctx = await fixture({ localForward: true })
     createRoom(ctx)

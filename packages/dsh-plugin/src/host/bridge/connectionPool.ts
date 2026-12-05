@@ -47,7 +47,15 @@ export interface CoworkerConnectionStatus {
 export interface CoworkerAttachment {
   readonly filename: string
   readonly media_type: string
-  readonly data: string
+  /** Inline base64 payload; absent once the file lives in the room CAS. */
+  readonly data?: string
+  /** Room attachment id returned by `rooms.attachments.upload`. */
+  readonly attachment_id?: string
+  /** Byte size reported by the upload record. */
+  readonly size?: number
+  readonly kind?: string
+  /** Sticker collection id; stickers travel by reference, not by bytes. */
+  readonly sticker_id?: string
 }
 
 export interface DshModelEntry {
@@ -911,9 +919,13 @@ export class ConnectionPool {
     const conn = this.conn(id)
     if (!conn) throw new TransportError(`unknown coworker ${id}`, 'unknown_coworker')
     const participantId = this.participantOf(id)
-    const attachments = (input.attachments ?? []).slice(0, MAX_ATTACHMENTS)
+    // Direct chats and sprites carry inline bytes only; a room CAS reference
+    // means nothing outside the room that issued it.
+    const attachments = (input.attachments ?? [])
+      .filter((attachment) => Boolean(attachment.data))
+      .slice(0, MAX_ATTACHMENTS)
     for (const attachment of attachments) {
-      const bytes = Buffer.from(attachment.data, 'base64')
+      const bytes = Buffer.from(attachment.data ?? '', 'base64')
       if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
         throw new TransportError(
           `attachment ${attachment.filename} is too large`,
@@ -1745,6 +1757,9 @@ export class ConnectionPool {
     await this.ensureOnline(id)
     const attachments = (input.attachments ?? []).slice(0, MAX_ATTACHMENTS)
     for (const attachment of attachments) {
+      // Uploaded files are already in the room CAS; only inline bytes need the
+      // per-message size guard.
+      if (!attachment.data) continue
       const bytes = Buffer.from(attachment.data, 'base64')
       if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
         throw new TransportError(

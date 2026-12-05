@@ -51,20 +51,46 @@ function arrayOfText(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)) : []
 }
 
-/** Client attachments need a filename and base64 payload; anything else is noise. */
-function attachmentsFrom(raw: unknown): CoworkerAttachment[] {
+/**
+ * Client attachments carry inline base64 (`data`) or a reference the teammate
+ * already owns: an `attachment_id` from `rooms.attachments.upload`, or a
+ * `sticker_id` from the sticker collection. A room post accepts all three;
+ * every other outbound path needs the bytes, so those callers keep the default
+ * `references: false`.
+ */
+function attachmentsFrom(
+  raw: unknown,
+  options: { references?: boolean } = {},
+): CoworkerAttachment[] {
   if (!Array.isArray(raw)) return []
+  const allowReferences = options.references === true
   return raw
     .filter(
       (item): item is Record<string, unknown> =>
         Boolean(item) && typeof item === 'object' && !Array.isArray(item),
     )
-    .map((item) => ({
-      filename: str(item['filename']),
-      media_type: str(item['media_type'] ?? item['mediaType']) || 'application/octet-stream',
-      data: str(item['data']),
-    }))
-    .filter((item) => item.filename && item.data)
+    .map((item) => {
+      const filename = str(item['filename']).trim()
+      const data = str(item['data'])
+      const attachmentId = str(item['attachment_id'] ?? item['attachmentId']).trim()
+      const stickerId = str(item['sticker_id'] ?? item['stickerId']).trim()
+      const size = Number(item['size'])
+      const kind = str(item['kind']).trim()
+      return {
+        filename,
+        media_type: str(item['media_type'] ?? item['mediaType']) || 'application/octet-stream',
+        ...(data ? { data } : {}),
+        ...(attachmentId ? { attachment_id: attachmentId } : {}),
+        ...(stickerId ? { sticker_id: stickerId } : {}),
+        ...(Number.isFinite(size) && size > 0 ? { size } : {}),
+        ...(kind ? { kind } : {}),
+      } satisfies CoworkerAttachment
+    })
+    .filter(
+      (item) =>
+        item.filename &&
+        (item.data || (allowReferences && (item.attachment_id || item.sticker_id))),
+    )
 }
 
 function fail(code: string, message: string, details: object = {}): RpcResult {
@@ -771,7 +797,7 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const roomId = str(payload['roomId'] ?? payload['room_id'])
           const text = str(payload['text'] ?? payload['message'])
           if (!roomId) return fail('coworker/room_required', 'roomId is required')
-          const attachments = attachmentsFrom(payload['attachments'])
+          const attachments = attachmentsFrom(payload['attachments'], { references: true })
           // A room post may carry files alone; the server accepts empty content
           // as long as something was said or attached.
           if (!text.trim() && attachments.length === 0) {

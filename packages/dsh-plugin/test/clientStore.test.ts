@@ -1,6 +1,26 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CoworkerStore, extractMentions } from '../src/client/store.js'
 import type { ClientContext, RoomView, RpcResult } from '../src/client/types.js'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** The browser FileReader the store reads attachments through; Node has none. */
+class StubFileReader {
+  result: string | null = null
+  error: Error | null = null
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+
+  readAsDataURL(blob: Blob): void {
+    void blob.arrayBuffer().then((buffer) => {
+      const type = blob.type || 'application/octet-stream'
+      this.result = `data:${type};base64,${Buffer.from(buffer).toString('base64')}`
+      this.onload?.()
+    })
+  }
+}
 
 type Handler = (payload: Record<string, unknown>) => RpcResult
 
@@ -333,6 +353,76 @@ describe('CoworkerStore room attachments and quiet channels', () => {
     expect(send?.payload['attachments']).toEqual([attachment])
     const echoed = harness.store.getSnapshot().messages['a::room:lobby']?.at(-1)
     expect(echoed?.attachments).toEqual([attachment])
+  })
+
+  it('uploads a room file through the chunked store and returns its reference', async () => {
+    vi.stubGlobal('FileReader', StubFileReader)
+    const harness = fakeStore({
+      'rooms.attachments.upload': (payload) =>
+        ok({
+          supported: true,
+          attachment: {
+            attachment_id: 'att_1',
+            filename: payload['filename'],
+            media_type: payload['mediaType'],
+            size: 3,
+            kind: payload['kind'],
+          },
+        }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+
+    const uploaded = await harness.store.uploadRoomAttachment(
+      new File([Buffer.from('png')], 'sheet.png', { type: 'image/png' }),
+    )
+
+    expect(uploaded).toMatchObject({
+      filename: 'sheet.png',
+      media_type: 'image/png',
+      attachment_id: 'att_1',
+      size: 3,
+      kind: 'image',
+    })
+    expect(uploaded?.url).toBe('/coworker/media/a/lobby/att_1')
+    const call = harness.calls.find((item) => item.endpoint === 'rooms.attachments.upload')
+    expect(call?.payload).toMatchObject({
+      roomId: 'lobby',
+      filename: 'sheet.png',
+      mediaType: 'image/png',
+      kind: 'image',
+      dataBase64: Buffer.from('png').toString('base64'),
+    })
+  })
+
+  it('falls back to inline data only when the teammate has no attachment store', async () => {
+    vi.stubGlobal('FileReader', StubFileReader)
+    const harness = fakeStore({
+      'rooms.attachments.upload': () => ok({ supported: false, reason: 'legacy server' }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+
+    const uploaded = await harness.store.uploadRoomAttachment(
+      new File([Buffer.from('png')], 'sheet.png', { type: 'image/png' }),
+    )
+    expect(uploaded).toBeNull()
+  })
+
+  it('reports a failed upload instead of silently posting an inline copy', async () => {
+    vi.stubGlobal('FileReader', StubFileReader)
+    const harness = fakeStore({
+      'rooms.attachments.upload': () => fail('start attachment upload failed'),
+    })
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+
+    await expect(
+      harness.store.uploadRoomAttachment(
+        new File([Buffer.from('png')], 'sheet.png', { type: 'image/png' }),
+      ),
+    ).rejects.toThrow('start attachment upload failed')
+    expect(harness.store.getSnapshot().error).toBe('start attachment upload failed')
   })
 
   it('keeps attachments that arrive with a room message event', async () => {

@@ -192,10 +192,15 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     try {
       const uploaded: UiAttachment[] = []
       for (const file of files) {
+        // `null` means the teammate has no attachment routes, so the file goes
+        // inline. A real failure surfaces through the store error banner and
+        // keeps the composer unchanged.
         const attachment = await actions.uploadRoomAttachment(file)
         uploaded.push(attachment ?? (await readFileAsAttachment(file)))
       }
       setAttachments([...attachments, ...uploaded].slice(0, 5))
+    } catch {
+      // Already reported by the store.
     } finally {
       setUploading(false)
     }
@@ -384,7 +389,6 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 setDraft('')
               },
               stickers: state.stickers,
-              operations,
               uploading,
               onSend: send,
               onSendSticker: (sticker) =>
