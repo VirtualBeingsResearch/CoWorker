@@ -900,6 +900,28 @@ export function roomChannelKey(roomId: string): string {
   return `room:${roomId.trim()}`
 }
 
+/**
+ * Give a legacy ownerless room back to its human seat.
+ *
+ * Rooms written before `createRoom` started promoting the first human member
+ * kept the neutral `member` role for everyone. Such a room can never be
+ * managed again: invite, kick, announcements, feature switches, ownership
+ * transfer and deletion all require an owner (or, for some actions, an
+ * admin). Promote the first active human member once on load so an upgraded
+ * host can run its governance actions again.
+ *
+ * @param room - normalized room record about to enter the manager.
+ * @returns whether the record changed and needs persisting.
+ */
+function assignLegacyOwner(room: RoomRecord): boolean {
+  const active = room.members.filter((member) => member.status === 'active')
+  if (active.some((member) => member.role === 'owner')) return false
+  const human = active.find((member) => member.kind === 'user')
+  if (!human) return false
+  human.role = 'owner'
+  return true
+}
+
 function normalizePersistedRoom(raw: unknown): RoomRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const record = raw as Record<string, unknown>
@@ -1273,10 +1295,16 @@ export class RoomManager implements RoomDirectory {
       : raw && typeof raw === 'object' && Array.isArray((raw as PersistedRooms).rooms)
         ? (raw as PersistedRooms).rooms
         : []
+    let repaired = false
     for (const item of list) {
       const room = normalizePersistedRoom(item)
-      if (room) this.rooms.set(room.id, room)
+      if (!room) continue
+      if (assignLegacyOwner(room)) repaired = true
+      this.rooms.set(room.id, room)
     }
+    // Persist the repair once so the promoted owner survives the next restart
+    // even when nothing else writes the room in between.
+    if (repaired) this.persist()
   }
 
   /**

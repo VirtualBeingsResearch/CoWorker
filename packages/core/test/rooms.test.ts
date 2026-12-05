@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -816,6 +816,65 @@ describe('RoomManager', () => {
       history_visible_from_seq: 2,
     })
     expect(updated.members.find((member) => member.id === 'main')?.role).toBe('owner')
+  })
+
+  it('gives a legacy ownerless room back to its human seat on load', async () => {
+    const ctx = await fixture()
+    // Rooms persisted by an older host kept `member` for every seat, so the
+    // human could never invite, kick, or delete again. Simulate that file.
+    const legacy = {
+      id: 'legacy',
+      name: 'Legacy room',
+      members: [
+        { id: 'main', kind: 'main', role: 'member' },
+        { id: 'alice', kind: 'user', role: 'member', display_name: 'Alice' },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    }
+    const owned = {
+      id: 'owned',
+      name: 'Already owned',
+      members: [
+        { id: 'main', kind: 'main', role: 'owner' },
+        { id: 'alice', kind: 'user', role: 'member', display_name: 'Alice' },
+      ],
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    }
+    mkdirSync(path.join(ctx.dataDir, 'rooms'), { recursive: true })
+    writeFileSync(
+      path.join(ctx.dataDir, 'rooms', 'rooms.json'),
+      JSON.stringify({ rooms: [legacy, owned] }),
+      'utf8',
+    )
+
+    const reopened = new RoomManager({
+      dataDir: ctx.dataDir,
+      mailbox: ctx.mailbox,
+      router: ctx.router,
+    })
+    expect(reopened.getRoom('legacy')?.members.find((member) => member.id === 'alice')?.role).toBe(
+      'owner',
+    )
+    // A room that already has an owner is left exactly as persisted.
+    expect(reopened.getRoom('owned')?.members.find((member) => member.id === 'alice')?.role).toBe(
+      'member',
+    )
+    // The repaired role must reach disk so a restart does not regress.
+    const persisted = JSON.parse(
+      readFileSync(path.join(ctx.dataDir, 'rooms', 'rooms.json'), 'utf8'),
+    ) as { rooms: Array<{ id: string; members: Array<{ id: string; role: string }> }> }
+    expect(
+      persisted.rooms
+        .find((room) => room.id === 'legacy')
+        ?.members.find((member) => member.id === 'alice')?.role,
+    ).toBe('owner')
+    // The human can invite again, which is the action the UI lost.
+    const invited = reopened.inviteMember('legacy', 'alice', {
+      member: { id: 'bob', kind: 'user', display_name: 'Bob' },
+    })
+    expect(invited.members.find((member) => member.id === 'bob')?.role).toBe('member')
   })
 })
 
