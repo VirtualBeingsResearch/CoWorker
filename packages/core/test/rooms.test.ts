@@ -1403,6 +1403,27 @@ describe('RoomManager unified rooms, governance, threads, and actions', () => {
     ).rejects.toThrow(tr('room.forward_empty'))
   })
 
+  it('uses inclusive history floors for tail pages and rejects revoked aliases', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({ id: 'boundary', name: 'Boundary', members: MEMBERS })
+    for (let index = 1; index <= 4; index += 1) await postAs(ctx, 'boundary', `visible ${index}`)
+    ctx.rooms.inviteMember('boundary', 'alice', {
+      member: { id: 'late', kind: 'user' },
+      history_mode: 'since_joined',
+    })
+    for (let index = 5; index <= 7; index += 1) await postAs(ctx, 'boundary', `visible ${index}`)
+    const page = ctx.rooms.listMessages('boundary', { viewerMemberId: 'late', tail: 2 })
+    expect(page.map((message) => message.seq)).toEqual([6, 7])
+    ctx.rooms.kickMember('boundary', 'alice', 'late')
+    await expect(
+      ctx.rooms.postMessage('boundary', {
+        speaker_kind: 'user',
+        speaker_id: 'late',
+        content: 'revoked',
+      }),
+    ).rejects.toThrow()
+  })
+
   it('tracks read receipts only while enabled and marks AI/human cursors separately', async () => {
     const ctx = await fixture()
     ctx.rooms.createRoom({

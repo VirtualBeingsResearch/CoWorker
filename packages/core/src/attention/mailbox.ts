@@ -61,6 +61,8 @@ export interface MailboxMessageInput {
   content: string
   attachments?: unknown[]
   mentions?: string[]
+  /** Trusted delivery recipients, computed locally rather than copied from payload.extra. */
+  recipient_owner_ids?: readonly string[]
   extra?: Record<string, unknown>
   message_id?: string
   created_at?: string
@@ -71,6 +73,7 @@ export interface MailboxMessageInput {
 }
 
 export interface MailboxListOptions {
+  tail?: number
   afterSeq?: number
   limit?: number
   minSeq?: number
@@ -134,7 +137,7 @@ export interface MailboxStoreOptions {
 
 const DEFAULT_ATTENTION_MODE: AttentionMode = 'immediate'
 const ATTENTION_PIN_ID = 'unread_notifications'
-const MAILBOX_USER_VERSION = 2
+const MAILBOX_USER_VERSION = 3
 
 /** The canonical mailbox database location for an instance. */
 export function mailboxDatabasePath(dataDir: string): string {
@@ -387,6 +390,7 @@ export class MailboxStore {
     )
     const additions: Array<{ name: string; ddl: string }> = [
       { name: 'event_id', ddl: "event_id TEXT NOT NULL DEFAULT ''" },
+      { name: 'recipient_owner_ids_json', ddl: 'recipient_owner_ids_json TEXT' },
       { name: 'reply_to_id', ddl: 'reply_to_id TEXT' },
       { name: 'thread_root_id', ddl: 'thread_root_id TEXT' },
       { name: 'edited_at', ddl: 'edited_at TEXT' },
@@ -638,8 +642,8 @@ export class MailboxStore {
           `INSERT INTO mailbox_messages (
             channel_key, seq, message_id, channel_label, speaker_kind, speaker_id,
             speaker_name, content, attachments_json, mentions_json, extra_json, created_at,
-            event_id, reply_to_id, thread_root_id, forwarded_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            event_id, reply_to_id, thread_root_id, forwarded_json, recipient_owner_ids_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           channelKey,
@@ -658,6 +662,7 @@ export class MailboxStore {
           replyToId,
           threadRootId,
           JSON.stringify(forwarded),
+          input.recipient_owner_ids ? JSON.stringify(input.recipient_owner_ids) : null,
         )
       this.db.exec('COMMIT')
       return {
@@ -694,7 +699,8 @@ export class MailboxStore {
     this.assertOpen()
     const afterSeq = Number.isFinite(options.afterSeq) ? Math.max(0, Number(options.afterSeq)) : 0
     const minSeq = Number.isFinite(options.minSeq) ? Math.max(0, Number(options.minSeq)) : 0
-    const rawLimit = Number(options.limit)
+    const tail = Number.isFinite(options.tail)
+    const rawLimit = Number(tail ? options.tail : options.limit)
     const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100
     const where: string[] = ['channel_key = ?', 'seq > ?', 'seq >= ?']
     const params: Array<string | number> = [channelKey.trim(), afterSeq, minSeq]
@@ -708,11 +714,11 @@ export class MailboxStore {
       .prepare(
         `SELECT * FROM mailbox_messages
          WHERE ${where.join(' AND ')}
-         ORDER BY seq ASC
+         ORDER BY seq ${tail ? 'DESC' : 'ASC'}
          LIMIT ?`,
       )
       .all(...params, limit) as Array<Record<string, unknown>>
-    return this.hydrate(rows, options.includeHistory !== false)
+    return this.hydrate(tail ? rows.reverse() : rows, options.includeHistory !== false)
   }
 
   /**
@@ -977,7 +983,27 @@ export class MailboxStore {
     return rows.map(rowToCursor)
   }
 
-  getUnreadSummaries(ownerId: string): UnreadChannelSummary[] {
+  /** First readable sequence in the newest uninterrupted membership interval. */
+  getRecipientVisibilityFloor(ownerId: string, channelKey: string): number | null {
+    this.assertOpen()
+    const row = this.db
+      .prepare(
+        `
+      SELECT MAX(seq) AS latest, MAX(CASE WHEN NOT EXISTS (
+        SELECT 1 FROM json_each(recipient_owner_ids_json) WHERE value = ?
+      ) THEN seq END) AS denied
+      FROM mailbox_messages WHERE channel_key = ?
+    `,
+      )
+      .get(ownerId.trim(), channelKey.trim())
+    if (!row?.['latest'] || row['latest'] === row['denied']) return null
+    return Number(row['denied'] ?? 0) + 1
+  }
+
+  getUnreadSummaries(
+    ownerId: string,
+    getMinSeq?: (channelKey: string) => number | null,
+  ): UnreadChannelSummary[] {
     this.assertOpen()
     const owner = ownerId.trim()
     const cursors = this.db
@@ -986,44 +1012,30 @@ export class MailboxStore {
     const cursorByChannel = new Map(
       cursors.map((row) => [String(row['channel_key']), rowToCursor(row)]),
     )
-    const channels = this.db
-      .prepare(
-        `SELECT channel_key, channel_label, MAX(seq) AS latest_seq, MAX(created_at) AS latest_at
-         FROM mailbox_messages GROUP BY channel_key`,
-      )
-      .all() as Array<Record<string, unknown>>
-    const byKey = new Map(channels.map((row) => [String(row['channel_key']), row]))
-    for (const [key, cursor] of cursorByChannel) {
-      if (!byKey.has(key)) {
-        byKey.set(key, {
-          channel_key: key,
-          channel_label: cursor.channel_key,
-          latest_seq: cursor.last_read_seq,
-          latest_at: cursor.updated_at,
-        })
-      }
-    }
-
+    const channels = this.db.prepare('SELECT DISTINCT channel_key FROM mailbox_messages').all()
+    const keys = new Set([
+      ...cursorByChannel.keys(),
+      ...channels.map((row) => String(row['channel_key'])),
+    ])
     const summaries: UnreadChannelSummary[] = []
-    for (const [channelKey, row] of byKey) {
+    for (const channelKey of keys) {
+      const minSeq = getMinSeq ? getMinSeq(channelKey) : 0
+      if (minSeq === null) continue
       const cursor = cursorByChannel.get(channelKey)
       const lastRead = cursor?.last_read_seq ?? 0
-      if (!cursor && Number(row['latest_seq'] ?? 0) <= 0) continue
-      const latestSeq = Number(row['latest_seq'] ?? 0)
+      const unreadAfter = Math.max(lastRead, minSeq - 1)
       const countRow = this.db
-        .prepare(
-          `SELECT COUNT(*) AS total, MIN(created_at) AS oldest
-           FROM mailbox_messages WHERE channel_key = ? AND seq > ?`,
-        )
-        .get(channelKey, lastRead) as Record<string, unknown>
+        .prepare('SELECT COUNT(*) AS total FROM mailbox_messages WHERE channel_key = ? AND seq > ?')
+        .get(channelKey, unreadAfter) as Record<string, unknown>
       const unread = Number(countRow['total'] ?? 0)
       if (unread <= 0 && !cursor) continue
       const latestRows = this.db
         .prepare(
-          `SELECT speaker_name, seq, created_at, mentions_json
-           FROM mailbox_messages WHERE channel_key = ? ORDER BY seq DESC LIMIT 50`,
+          `SELECT channel_label, speaker_name, seq, created_at FROM mailbox_messages
+           WHERE channel_key = ? AND seq >= ? ORDER BY seq DESC LIMIT 50`,
         )
-        .all(channelKey) as Array<Record<string, unknown>>
+        .all(channelKey, minSeq) as Array<Record<string, unknown>>
+      const latest = latestRows[0]
       const latestSpeakers: string[] = []
       for (const latest of latestRows) {
         const name = String(latest['speaker_name'] ?? '').trim()
@@ -1035,20 +1047,20 @@ export class MailboxStore {
           `SELECT mentions_json FROM mailbox_messages
            WHERE channel_key = ? AND seq > ? ORDER BY seq DESC LIMIT 5000`,
         )
-        .all(channelKey, lastRead) as Array<Record<string, unknown>>
+        .all(channelKey, unreadAfter) as Array<Record<string, unknown>>
       let mentionCount = 0
       for (const unreadRow of unreadRows) {
         if (mentionsOwner(parseStringArray(unreadRow['mentions_json']), owner)) mentionCount += 1
       }
       summaries.push({
         channel_key: channelKey,
-        channel_label: String(row['channel_label'] ?? channelKey),
+        channel_label: String(latest?.['channel_label'] ?? channelKey),
         unread_count: unread,
-        latest_seq: latestSeq,
-        last_read_seq: lastRead,
+        latest_seq: Number(latest?.['seq'] ?? 0),
+        last_read_seq: lastRead >= minSeq ? lastRead : 0,
         mention_count: mentionCount,
         latest_speakers: latestSpeakers,
-        latest_at: String(row['latest_at'] ?? ''),
+        latest_at: String(latest?.['created_at'] ?? ''),
         attention_mode: cursor?.attention_mode ?? DEFAULT_ATTENTION_MODE,
         locked: cursor?.locked ?? false,
       })

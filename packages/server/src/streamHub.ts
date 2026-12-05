@@ -29,7 +29,26 @@ import type {
   CommunicationTokenRegistry,
   ConnectionSummary,
   IncomingAttachment,
+  MailboxStoreOptions,
+  RoomManager,
 } from '@coworker/core'
+
+export function roomCursorPublisher(
+  hub: StreamHub,
+  getRooms: () => RoomManager | null,
+): NonNullable<MailboxStoreOptions['onCursorChange']> {
+  return (cursor, reason) => {
+    if (!cursor.channel_key.startsWith('room:')) return
+    const rooms = getRooms()
+    const id = cursor.channel_key.slice('room:'.length)
+    if (
+      !rooms?.getRoom(id)?.read_receipts_enabled ||
+      !rooms.resolveOwnerMember(id, cursor.owner_id)
+    )
+      return
+    hub.broadcast({ type: 'room.read_cursor', data: { owner_id: cursor.owner_id, cursor, reason } })
+  }
+}
 
 const log = getLogger('server.streamHub')
 

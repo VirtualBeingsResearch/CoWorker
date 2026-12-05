@@ -3,11 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
+  getPublicUnreadSummaries,
   HeuristicAttentionScorer,
   InboxWatcher,
   MailboxStore,
+  RoomManager,
   ShortTermMemory,
   tr,
   withLocale,
@@ -122,6 +125,34 @@ describe('MailboxStore', () => {
     })
     expect(cursor).toMatchObject({ attention_mode: 'badge', locked: true, last_read_seq: 2 })
     expect(store.listCursorsForChannel('room:frontend')).toHaveLength(1)
+  })
+
+  it('filters tail paging and unread metadata by trusted recipient visibility', () => {
+    const store = new MailboxStore(':memory:')
+    cleanups.push(() => store.close())
+    for (let seq = 1; seq <= 4; seq += 1) {
+      store.appendMessage({
+        channel_key: 'room:private',
+        channel_label: `label-${seq}`,
+        speaker_kind: 'user',
+        speaker_id: 'alice',
+        speaker_name: `Alice ${seq}`,
+        content: `message-${seq}`,
+        ...(seq >= 3 ? { recipient_owner_ids: ['user:alice'] } : {}),
+      })
+    }
+    expect(
+      store.listMessages('room:private', { minSeq: 2, tail: 2 }).map((item) => item.seq),
+    ).toEqual([3, 4])
+    expect(store.getRecipientVisibilityFloor('user:alice', 'room:private')).toBe(3)
+    expect(store.getRecipientVisibilityFloor('sprite:x', 'room:private')).toBeNull()
+    expect(store.getUnreadSummaries('user:alice', () => 3)[0]).toMatchObject({
+      channel_label: 'label-4',
+      latest_seq: 4,
+      unread_count: 2,
+      latest_speakers: ['Alice 4', 'Alice 3'],
+    })
+    expect(store.getUnreadSummaries('user:alice', () => null)).toEqual([])
   })
 
   it('persists to an explicit file path and handles duplicate message ids idempotently', () => {
@@ -398,6 +429,109 @@ describe('AttentionRouter', () => {
     expect(shortTerm.listPinned().some((item) => item.pin_id === 'unread_notifications')).toBe(
       false,
     )
+  })
+
+  it('does not wake a passive owner or write a cursor for room badges and unaddressed threads', async () => {
+    const { mailbox, scorer, shortTerm, inbox, router, message } = setup()
+    const rooms = new RoomManager({ dataDir: tempDir('room-badge'), router, mailbox })
+    rooms.createRoom({ id: 'quiet', name: 'Quiet', members: [{ id: 'main', kind: 'main' }] })
+    router.registerOwner({
+      ownerId: 'main',
+      scorer,
+      shortTerm,
+      inbox,
+      getIsSleeping: () => true,
+      getIsPassive: () => true,
+    })
+    const channel_key = 'room:quiet'
+    const root = await router.routeInbound('main', message({ channel_key }), {
+      attention_mode: 'badge',
+    })
+    expect(root.delivery).toBe('badge')
+    scorer.setL0Lock(channel_key, 'immediate')
+    const reply = await router.routeInbound(
+      'main',
+      message({ channel_key, thread_root_id: root.message.message_id }),
+    )
+    expect(reply.delivery).toBe('badge')
+    expect(shortTerm.listPinned()).toHaveLength(1)
+    expect(mailbox.listCursorsForChannel(channel_key)).toEqual([])
+    expect(inbox.size).toBe(0)
+    expect(await inbox.waitForMessage(0)).toBe(false)
+    expect(router.flushAll()).toBe(0)
+  })
+
+  it('rejects kicked owners and drops queued digests; a subsequent join only sees new speakers and counts', async () => {
+    const { mailbox, scheduler, shortTerm, inbox, router, message } = setup()
+    const rooms = new RoomManager({ dataDir: tempDir('membership'), router, mailbox })
+    rooms.createRoom({
+      id: 'private',
+      name: 'Secret room',
+      members: [
+        { id: 'alice', kind: 'user', role: 'owner' },
+        { id: 'main', kind: 'main' },
+      ],
+    })
+    const control = new AttentionControl({ router, mailbox })
+    const channel_key = 'room:private'
+    const read = () =>
+      control.handle('main', {
+        participant_id: 'attention:control',
+        message: '',
+        extra: { action: 'read_unread', channel_key },
+      })
+    const first = await router.routeInbound(
+      'main',
+      message({ channel_key, speaker_name: 'Hidden speaker' }),
+      { attention_mode: 'digest' },
+    )
+    expect(first.delivery).toBe('digest')
+    rooms.kickMember('private', 'alice', 'main')
+    await expect(read()).rejects.toThrow()
+    expect(router.flushAll()).toBe(0)
+    expect(control.listUnread('main')).toEqual([])
+    router.refreshTray('main')
+    expect(shortTerm.listPinned()).toEqual([])
+    expect(inbox.size).toBe(0)
+    expect(mailbox.listCursorsForChannel(channel_key)).toEqual([])
+    expect(scheduler.listPending('main')).toEqual([])
+    rooms.inviteMember('private', 'alice', {
+      member: { id: 'main', kind: 'main' },
+      history_mode: 'since_joined',
+    })
+    mailbox.appendMessage(
+      message({ channel_key, content: 'visible', speaker_name: 'Visible speaker' }),
+    )
+    expect(control.listUnread('main')).toMatchObject([
+      { unread_count: 1, latest_speakers: ['Visible speaker'] },
+    ])
+    expect(getPublicUnreadSummaries(mailbox, 'main', rooms)).toEqual([])
+    rooms.updateRoom('private', { read_receipts_enabled: true })
+    expect(getPublicUnreadSummaries(mailbox, 'main', rooms)).toMatchObject([{ unread_count: 1 }])
+    expect(await read()).not.toContain('Hidden speaker')
+    expect(mailbox.getCursor('main', channel_key).last_read_seq).toBe(2)
+  })
+
+  it('uses only trusted recipients on remote copies and never exposes them as public receipts', () => {
+    const { mailbox, router, message } = setup()
+    for (const channel_key of [
+      'room:joined@node',
+      'room_dm:joined@node:actor:other',
+      'peer:node:actor',
+    ]) {
+      mailbox.appendMessage(
+        message({ channel_key, content: 'legacy', extra: { recipient_owner_ids: ['main'] } }),
+      )
+      expect(() => router.readUnread('main', channel_key)).toThrow()
+      mailbox.appendMessage(
+        message({ channel_key, content: 'authorized', recipient_owner_ids: ['main'] }),
+      )
+      expect(
+        router.readUnread('main', channel_key, { markRead: false }).messages.map((m) => m.content),
+      ).toEqual(['authorized'])
+      expect(() => router.readUnread('sprite:other', channel_key)).toThrow()
+    }
+    expect(getPublicUnreadSummaries(mailbox, 'main')).toEqual([])
   })
 
   it('wakes a passive owner only while it rests, for the main line and sprites alike', async () => {

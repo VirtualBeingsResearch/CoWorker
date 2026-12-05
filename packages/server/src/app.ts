@@ -76,6 +76,8 @@ import {
   readIdentityField,
   readIdentitySnapshot,
   type RelayClient,
+  getPublicUnreadSummaries,
+  ROOM_ATTACHMENT_CHUNK_SIZE,
   RoomMigratedError,
   RuntimeEventCollector,
   type RuntimeConfig,
@@ -155,16 +157,29 @@ const MIGRATION_PROBE_TIMEOUT_MS = 3_000
  * connection error or the short timeout means it is unreachable.
  */
 async function probeMigrationEndpoint(baseUrl: string): Promise<boolean> {
-  const base = baseUrl.trim().replace(/\/+$/g, '')
-  if (!base) return false
+  let base: URL
+  try {
+    base = new URL(baseUrl)
+  } catch {
+    return false
+  }
+  if (
+    !['http:', 'https:'].includes(base.protocol) ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash
+  )
+    return false
+  const signal = AbortSignal.timeout(MIGRATION_PROBE_TIMEOUT_MS)
   for (const probePath of ['/status', '/.well-known/agent-card.json']) {
     try {
-      const response = await fetch(`${base}${probePath}`, {
+      const response = await fetch(`${base.href.replace(/\/+$/, '')}${probePath}`, {
         method: 'GET',
-        signal: AbortSignal.timeout(MIGRATION_PROBE_TIMEOUT_MS),
+        redirect: 'manual',
+        signal,
       })
-      // Drain the body so the connection can be reused/closed promptly.
-      await response.arrayBuffer().catch(() => undefined)
+      await response.body?.cancel()
       if (response.status < 500) return true
     } catch {
       // Try the alternate well-known path before declaring the host offline.
@@ -1421,8 +1436,6 @@ export function createApp(options: ServerAppOptions): Hono {
     rawBody = '',
   ): { response: Response | null; nodeId: string | null } {
     const communication = requireCommunicationAuth(c.req.header('authorization'))
-    if (communication.ok) return { response: null, nodeId: null }
-
     const nodeId = c.req.header('x-coworker-node-id')?.trim() || ''
     const timestamp = c.req.header('x-coworker-timestamp')?.trim() || ''
     const signature = c.req.header('x-coworker-signature')?.trim() || ''
@@ -1450,11 +1463,10 @@ export function createApp(options: ServerAppOptions): Hono {
       return { response: null, nodeId }
     }
 
-    // A local instance without an explicit communication token keeps its
-    // historical open REST surface (Relay requests are always token-gated).
-    if (!tokens.isExplicit && !isRelayRequest(c)) {
-      return { response: null, nodeId: null }
+    if (nodeId || timestamp || signature) {
+      return { response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 401), nodeId: null }
     }
+    if (communication.ok) return { response: null, nodeId: null }
     return {
       response: c.json({ detail: communication.detail }, communication.status),
       nodeId: null,
@@ -1500,15 +1512,17 @@ export function createApp(options: ServerAppOptions): Hono {
 
   /** Human-friendly caller fallback: an explicit caller or the human seat. */
   const roomCallerFromBody = (room: RoomRecord, body: Record<string, unknown>): string => {
-    const explicit = typeof body['caller_id'] === 'string' ? body['caller_id'].trim() : ''
-    if (explicit) return explicit
-    return room.members.find((member) => member.kind === 'user')?.id || 'user'
+    if (body['caller_id'] !== undefined)
+      return typeof body['caller_id'] === 'string' ? body['caller_id'].trim() : ''
+    return roomCallerFromQuery(room, undefined)
   }
 
   const roomCallerFromQuery = (room: RoomRecord, value: string | undefined): string => {
-    const explicit = value?.trim()
-    if (explicit) return explicit
-    return room.members.find((member) => member.kind === 'user')?.id || 'user'
+    if (value !== undefined) return value.trim()
+    return (
+      room.members.find((member) => member.kind === 'user' && member.status === 'active')?.id ||
+      'user'
+    )
   }
 
   /**
@@ -1527,12 +1541,54 @@ export function createApp(options: ServerAppOptions): Hono {
     return c.json({ detail: err instanceof Error ? err.message : String(err) }, status)
   }
 
+  function requireRoomRole(
+    c: Context,
+    room: RoomRecord,
+    caller: string,
+    roles: readonly string[],
+  ): Response | null {
+    try {
+      const actor = options.rooms!.resolveCaller(room, caller)
+      if (roles.includes(actor.role)) return null
+      return c.json(
+        {
+          detail: tr('room.role_forbidden', {
+            room: room.name,
+            role: actor.role,
+            allowed: roles.join(', '),
+          }),
+        },
+        403,
+      )
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 403)
+    }
+  }
+
   /** Communicate-token auth, but a valid admin bearer token is also accepted. */
   const roomAdminOrCommunicationAuth = (c: Context): Response | null => {
     const auth = communicationEndpointAuth(c)
     if (!auth) return null
     return requireAdminAuth(c.req.header('authorization')).ok ? null : auth
   }
+
+  // Authenticate before disclosing a tombstone; reject transcript mutations even
+  // when their body is malformed or the requested subresource no longer exists.
+  app.on(
+    ['POST', 'PUT', 'PATCH', 'DELETE'],
+    ['/api/rooms/:room_id', '/api/rooms/:room_id/*'],
+    async (c, next) => {
+      const path = c.req.path
+      if (path === '/api/rooms/import' && c.req.method === 'POST') return next()
+      if (/\/migrate\/(preflight|request-peer-trust)$/.test(path)) return next()
+      const room = options.rooms?.getRoom(c.req.param('room_id') ?? '')
+      if (!room?.migrated_to) return next()
+      const auth = path.endsWith('/migrate/mark-migrated')
+        ? roomAdminOrCommunicationAuth(c)
+        : communicationEndpointAuth(c)
+      return auth ?? roomMutationError(c, new RoomMigratedError(room.id, room.migrated_to))
+    },
+  )
 
   app.get('/api/rooms', (c) => {
     const auth = communicationEndpointAuth(c)
@@ -1601,8 +1657,18 @@ export function createApp(options: ServerAppOptions): Hono {
     if (body['child_room_ids'] !== undefined && !Array.isArray(body['child_room_ids'])) {
       return c.json({ detail: tr('room.child_rooms_invalid') }, 422)
     }
+    const roomId = c.req.param('room_id') ?? ''
+    const existing = options.rooms.getRoom(roomId)
+    if (!existing) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const denied = requireRoomRole(
+      c,
+      existing,
+      roomCallerFromBody(existing, body),
+      body['members'] === undefined ? ['owner', 'admin'] : ['owner'],
+    )
+    if (denied) return denied
     try {
-      const room = options.rooms.updateRoom(c.req.param('room_id') ?? '', {
+      const room = options.rooms.updateRoom(roomId, {
         ...(typeof body['name'] === 'string' ? { name: body['name'] } : {}),
         ...(typeof body['description'] === 'string' ? { description: body['description'] } : {}),
         ...(Array.isArray(body['members'])
@@ -1630,8 +1696,16 @@ export function createApp(options: ServerAppOptions): Hono {
     if (auth) return auth
     if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
     const roomId = c.req.param('room_id') ?? ''
-    const deleted = options.rooms.deleteRoom(roomId)
-    if (!deleted) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const existing = options.rooms.getRoom(roomId)
+    if (!existing) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const denied = requireRoomRole(
+      c,
+      existing,
+      roomCallerFromQuery(existing, c.req.query('caller_id')),
+      ['owner'],
+    )
+    if (denied) return denied
+    options.rooms.deleteRoom(roomId)
     return c.json({ deleted: true, id: roomId })
   })
 
@@ -1662,10 +1736,7 @@ export function createApp(options: ServerAppOptions): Hono {
     ) {
       return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
     }
-    const window =
-      tail > 0
-        ? { afterSeq: Math.max(0, options.rooms.latestSeq(room.id) - tail), limit: tail }
-        : { afterSeq, limit }
+    const window = tail > 0 ? { tail } : { afterSeq, limit }
     const threadRootRaw = c.req.query('thread_root_id')
     const includeThreadsRaw = c.req.query('include_threads')
     const includeThreads =
@@ -1725,6 +1796,13 @@ export function createApp(options: ServerAppOptions): Hono {
         ? body['sender_name'].trim()
         : matchedMember?.display_name || defaultUser?.display_name || senderId
     try {
+      const sender = options.rooms.resolveCaller(room, senderId)
+      if (
+        body['caller_id'] !== undefined &&
+        options.rooms.resolveCaller(room, roomCallerFromBody(room, body)).id !== sender.id
+      ) {
+        return c.json({ detail: tr('room.api.invalid_body') }, 403)
+      }
       const result = await options.rooms.postMessage(roomId, {
         speaker_kind: speakerKind,
         speaker_id: senderId,
@@ -2116,18 +2194,13 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
     const body = await jsonObjectBody(c)
     if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const rawSeq = body['up_to_seq']
-    const upToSeq =
-      rawSeq === undefined || rawSeq === null || rawSeq === ''
-        ? options.rooms.latestSeq(room.id)
-        : Number(rawSeq)
-    if (!Number.isFinite(upToSeq) || upToSeq < 0) {
+    const upToSeq = body['up_to_seq'] ?? options.rooms.latestSeq(room.id)
+    if (typeof upToSeq !== 'number' || !Number.isSafeInteger(upToSeq) || upToSeq < 0) {
       return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
     }
     try {
-      return c.json(
-        options.rooms.markMemberRead(room.id, roomCallerFromBody(room, body), Math.trunc(upToSeq)),
-      )
+      const receipt = options.rooms.markMemberRead(room.id, roomCallerFromBody(room, body), upToSeq)
+      return c.json(receipt.enabled ? receipt : { enabled: false, cursor: null })
     } catch (err) {
       return roomMutationError(c, err)
     }
@@ -2140,12 +2213,23 @@ export function createApp(options: ServerAppOptions): Hono {
     const roomId = c.req.param('room_id') ?? ''
     const room = options.rooms.getRoom(roomId)
     if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
+    const payload = await jsonObjectBody(c)
+    if (!payload) return c.json({ detail: tr('room.api.invalid_body') }, 422)
     try {
+      const caller = roomCallerFromBody(room, payload)
+      const actor = options.rooms.resolveCaller(
+        room,
+        typeof payload['actor_id'] === 'string' ? payload['actor_id'] : caller,
+      )
+      if (
+        payload['caller_id'] !== undefined &&
+        options.rooms.resolveCaller(room, caller).id !== actor.id
+      ) {
+        return c.json({ detail: tr('room.api.invalid_body') }, 403)
+      }
       const event = options.rooms.broadcastTyping(room.id, {
-        ...(typeof payload['actor_id'] === 'string' ? { actor_id: payload['actor_id'] } : {}),
-        ...(typeof payload['actor_name'] === 'string' ? { actor_name: payload['actor_name'] } : {}),
+        actor_id: actor.id,
+        actor_name: actor.display_name,
         active: payload['active'] !== false,
       })
       return c.json(event)
@@ -2173,33 +2257,191 @@ export function createApp(options: ServerAppOptions): Hono {
     }
   })
 
-  app.post('/api/rooms/:room_id/attachments/init', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.roomAttachments) {
-      return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
+  class AttachmentRequestError extends Error {
+    constructor(
+      readonly status: 400 | 403 | 404 | 413 | 422,
+      message: string,
+    ) {
+      super(message)
     }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (typeof body['filename'] !== 'string' || body['expected_size'] === undefined) {
-      return c.json({ detail: tr('room.api.invalid_upload') }, 422)
+  }
+
+  const attachmentEndpoint =
+    (
+      mutation: boolean,
+      handle: (
+        c: Context,
+        store: RoomAttachmentStore,
+        getRoom: () => RoomRecord,
+      ) => Promise<Response> | Response,
+    ) =>
+    async (c: Context) => {
+      const auth = communicationEndpointAuth(c)
+      if (auth) return auth
+      const store = options.roomAttachments
+      if (!store) return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
+      const rooms = options.rooms
+      if (!rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+      const id = c.req.param('room_id') ?? ''
+      const getRoom = () => {
+        const room = rooms.getRoom(id)
+        if (!room) throw new AttachmentRequestError(404, tr('room.missing', { id }))
+        if (mutation && room.migrated_to) throw new RoomMigratedError(id, room.migrated_to)
+        return room
+      }
+      try {
+        getRoom()
+        return await handle(c, store, getRoom)
+      } catch (err) {
+        if (err instanceof AttachmentRequestError)
+          return c.json({ detail: err.message }, err.status)
+        return roomMutationError(c, err)
+      }
     }
-    const caller = roomCallerFromBody(room, body)
-    let member: ReturnType<typeof options.rooms.resolveCaller>
+
+  // Bound actual bytes, including requests without Content-Length. A growing buffer
+  // also bounds allocation count for streams that deliver many tiny fragments.
+  const readAttachmentBody = async (c: Context, limit: number): Promise<Buffer> => {
+    const length = c.req.header('content-length')
+    const oversized = () => new AttachmentRequestError(413, tr('room.api.invalid_upload'))
+    if (length !== undefined && !/^\d+$/.test(length)) {
+      throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
+    }
+    if (length !== undefined && Number(length) > limit) throw oversized()
+    const reader = c.req.raw.body?.getReader()
+    let buffer = Buffer.alloc(0)
+    let used = 0
+    if (reader) {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          const next = used + value.byteLength
+          if (next > limit) {
+            void reader.cancel().catch(() => {})
+            throw oversized()
+          }
+          if (next > buffer.length) {
+            const grown = Buffer.allocUnsafe(
+              Math.min(limit, Math.max(next, buffer.length * 2, 1024)),
+            )
+            buffer.copy(grown, 0, 0, used)
+            buffer = grown
+          }
+          buffer.set(value, used)
+          used = next
+        }
+      } finally {
+        reader.releaseLock()
+      }
+    }
+    if (length !== undefined && used !== Number(length)) {
+      throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
+    }
+    return buffer.subarray(0, used)
+  }
+
+  const attachmentJson = async (c: Context, optional = false): Promise<Record<string, unknown>> => {
+    const data = await readAttachmentBody(c, 64 * 1024)
+    if (optional && !data.length) return {}
     try {
-      member = options.rooms.resolveCaller(room, caller)
-    } catch (err) {
-      return roomMutationError(c, err)
+      const body: unknown = JSON.parse(data.toString('utf8'))
+      if (body && typeof body === 'object' && !Array.isArray(body))
+        return body as Record<string, unknown>
+    } catch {
+      /* Invalid metadata is never interpreted as an implicit caller. */
+    }
+    throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
+  }
+
+  const attachmentMember = (room: RoomRecord, caller: unknown) => {
+    if (typeof caller !== 'string' || !caller.trim()) {
+      throw new AttachmentRequestError(422, tr('room.api.caller_required'))
     }
     try {
-      const upload = options.roomAttachments.initUpload({
+      return options.rooms!.resolveCaller(room, caller)
+    } catch {
+      throw new AttachmentRequestError(403, tr('room.caller_missing', { caller, room: room.name }))
+    }
+  }
+
+  const attachmentCaller = (c: Context, room: RoomRecord, body: Record<string, unknown>) => {
+    const query = c.req.query('caller_id')
+    const member = attachmentMember(
+      room,
+      body['caller_id'] !== undefined
+        ? body['caller_id']
+        : (query ?? roomCallerFromBody(room, body)),
+    )
+    if (query !== undefined && attachmentMember(room, query).id !== member.id) {
+      throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
+    }
+    return member
+  }
+
+  const requireAttachmentAdmin = (room: RoomRecord, member: RoomRecord['members'][number]) => {
+    if (member.role !== 'owner' && member.role !== 'admin') {
+      throw new AttachmentRequestError(
+        403,
+        tr('room.role_forbidden', { role: member.role, room: room.name, allowed: 'owner, admin' }),
+      )
+    }
+  }
+
+  const authorizeUpload = (
+    room: RoomRecord,
+    upload: NonNullable<ReturnType<RoomAttachmentStore['getUpload']>>,
+    ...callers: unknown[]
+  ) => {
+    const uploader = upload.uploader_id
+    const owner = attachmentMember(room, uploader)
+    if (
+      upload.attachment_id !== null ||
+      upload.message_seq !== null ||
+      upload.target_created_at !== null
+    ) {
+      requireAttachmentAdmin(room, owner)
+    }
+    for (const caller of callers) {
+      if (caller !== undefined && attachmentMember(room, caller).id !== owner.id) {
+        throw new AttachmentRequestError(403, tr('room.api.upload_forbidden'))
+      }
+    }
+    if (owner.id !== uploader)
+      throw new AttachmentRequestError(403, tr('room.api.upload_forbidden'))
+  }
+
+  app.post(
+    '/api/rooms/:room_id/attachments/init',
+    attachmentEndpoint(true, async (c, store, getRoom) => {
+      const body = await attachmentJson(c)
+      const room = getRoom()
+      const filename = body['filename']
+      const size = body['expected_size']
+      const seq = body['message_seq']
+      if (
+        typeof filename !== 'string' ||
+        !filename.trim() ||
+        !filename.isWellFormed() ||
+        typeof size !== 'number' ||
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        (seq != null && (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)) ||
+        ['media_type', 'sha256', 'kind', 'attachment_id', 'created_at'].some(
+          (key) => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()),
+        ) ||
+        (typeof body['media_type'] === 'string' && !/^[\x20-\x7e]+$/.test(body['media_type']))
+      ) {
+        throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
+      }
+      const member = attachmentCaller(c, room, body)
+      if (['attachment_id', 'message_seq', 'created_at'].some((key) => body[key] !== undefined)) {
+        requireAttachmentAdmin(room, member)
+      }
+      const upload = store.initUpload({
         roomId: room.id,
-        filename: body['filename'],
-        expectedSize: Number(body['expected_size']),
+        filename,
+        expectedSize: size,
         uploaderId: member.id,
         maxFileBytes: room.max_attachment_bytes,
         maxRoomBytes: room.max_room_storage_bytes,
@@ -2209,184 +2451,151 @@ export function createApp(options: ServerAppOptions): Hono {
         ...(typeof body['attachment_id'] === 'string'
           ? { attachmentId: body['attachment_id'] }
           : {}),
-        ...(body['message_seq'] !== undefined
-          ? {
-              messageSeq: body['message_seq'] === null ? null : Number(body['message_seq']),
-            }
-          : {}),
+        ...(seq !== undefined ? { messageSeq: seq } : {}),
         ...(typeof body['created_at'] === 'string' ? { createdAt: body['created_at'] } : {}),
       })
       return c.json({ room_id: room.id, ...upload }, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
+    }),
+  )
 
-  app.put('/api/rooms/:room_id/attachments/:upload_id/chunk', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.roomAttachments) {
-      return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
-    }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const offsetRaw = c.req.header('x-upload-offset') ?? c.req.query('offset')
-    if (offsetRaw === undefined || !/^\d+$/.test(offsetRaw)) {
-      return c.json({ detail: tr('room.api.upload_offset_invalid') }, 422)
-    }
-    const data = Buffer.from(await c.req.arrayBuffer())
-    if (data.byteLength === 0) {
-      return c.json({ detail: tr('room.api.invalid_upload') }, 422)
-    }
-    const uploadId = c.req.param('upload_id') ?? ''
-    const upload = options.roomAttachments.getUpload(uploadId)
+  const roomUpload = (c: Context, store: RoomAttachmentStore, room: RoomRecord) => {
+    const upload = store.getUpload(c.req.param('upload_id') ?? '')
     if (!upload || upload.room_id !== room.id) {
-      return c.json({ detail: tr('room.api.attachment_missing') }, 404)
+      throw new AttachmentRequestError(404, tr('room.api.attachment_missing'))
     }
-    try {
-      return c.json(options.roomAttachments.appendChunk(uploadId, Number(offsetRaw), data))
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
+    authorizeUpload(room, upload, c.req.query('caller_id'))
+    return upload
+  }
 
-  app.post('/api/rooms/:room_id/attachments/:upload_id/complete', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.roomAttachments) {
-      return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
-    }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const uploadId = c.req.param('upload_id') ?? ''
-    const upload = options.roomAttachments.getUpload(uploadId)
-    if (!upload || upload.room_id !== room.id) {
-      return c.json({ detail: tr('room.api.attachment_missing') }, 404)
-    }
-    try {
-      const record = await options.roomAttachments.completeUpload(uploadId)
-      return c.json(record, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
+  app.put(
+    '/api/rooms/:room_id/attachments/:upload_id/chunk',
+    attachmentEndpoint(true, async (c, store, getRoom) => {
+      const upload = roomUpload(c, store, getRoom())
+      const header = c.req.header('x-upload-offset')
+      const query = c.req.query('offset')
+      const raw = header ?? query
+      const offset = Number(raw)
+      if (
+        raw === undefined ||
+        !/^\d+$/.test(raw) ||
+        !Number.isSafeInteger(offset) ||
+        (header !== undefined && query !== undefined && header !== query)
+      ) {
+        throw new AttachmentRequestError(422, tr('room.api.upload_offset_invalid'))
+      }
+      if (offset !== upload.uploaded_bytes) {
+        throw new AttachmentRequestError(
+          400,
+          tr('room.attachment.offset_invalid', { offset, expected: upload.uploaded_bytes }),
+        )
+      }
+      const data = await readAttachmentBody(
+        c,
+        Math.min(ROOM_ATTACHMENT_CHUNK_SIZE, upload.expected_size - offset),
+      )
+      roomUpload(c, store, getRoom())
+      if (!data.byteLength) throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
+      return c.json(store.appendChunk(upload.upload_id, offset, data))
+    }),
+  )
 
-  app.get('/api/rooms/:room_id/attachments/:attachment_id', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.roomAttachments) {
-      return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
-    }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const record = options.roomAttachments.getAttachment(
-      room.id,
-      c.req.param('attachment_id') ?? '',
-    )
-    if (!record) {
-      return c.json(
-        {
-          detail: tr('room.attachment.not_found', {
-            id: c.req.param('attachment_id') ?? '',
-            room: room.name,
-          }),
-        },
-        404,
-      )
-    }
-    const viewerId = c.req.query('viewer_id')?.trim() ?? ''
-    if (viewerId) {
-      const member = room.members.find(
-        (candidate) =>
-          candidate.id === viewerId ||
-          candidate.participant_id === viewerId ||
-          (candidate.kind === 'sprite' && `sprite:${candidate.id}` === viewerId),
-      )
-      if (!member) return c.json({ detail: tr('room.api.viewer_missing') }, 403)
-      if (record.message_seq !== null && record.message_seq < member.history_visible_from_seq) {
-        return c.json({ detail: tr('room.api.viewer_missing') }, 403)
+  app.post(
+    '/api/rooms/:room_id/attachments/:upload_id/complete',
+    attachmentEndpoint(true, async (c, store, getRoom) => {
+      const upload = roomUpload(c, store, getRoom())
+      const body = await attachmentJson(c, true)
+      const beforeCommit = () =>
+        authorizeUpload(getRoom(), upload, c.req.query('caller_id'), body['caller_id'])
+      beforeCommit()
+      return c.json(await store.completeUpload(upload.upload_id, beforeCommit), 201)
+    }),
+  )
+
+  app.get(
+    '/api/rooms/:room_id/attachments/:attachment_id',
+    attachmentEndpoint(false, (c, store, getRoom) => {
+      const room = getRoom()
+      const viewer = c.req.query('viewer_id')
+      const member = viewer === undefined ? undefined : attachmentMember(room, viewer)
+      const id = c.req.param('attachment_id') ?? ''
+      const record = store.getAttachment(room.id, id, false)
+      if (!record)
+        throw new AttachmentRequestError(
+          404,
+          tr('room.attachment.not_found', { id, room: room.name }),
+        )
+      if (
+        member &&
+        (record.message_seq === null
+          ? record.uploader_id !== member.id
+          : record.message_seq < member.history_visible_from_seq)
+      ) {
+        throw new AttachmentRequestError(403, tr('room.api.attachment_hidden'))
       }
-    }
-    if (!existsSync(record.blobPath)) {
-      return c.json({ detail: tr('room.api.attachment_file_missing') }, 404)
-    }
-    const headers: Record<string, string> = {
-      'Content-Type': record.media_type,
-      'Accept-Ranges': 'bytes',
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(record.filename)}`,
-    }
-    const rangeHeader = c.req.header('range')
-    if (rangeHeader) {
-      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim())
-      if (!match) {
-        return c.json({ detail: tr('room.api.invalid_range') }, 416, {
-          'Content-Range': `bytes */${record.size}`,
-        })
+      if (!existsSync(record.blobPath))
+        throw new AttachmentRequestError(404, tr('room.api.attachment_file_missing'))
+      const headers: Record<string, string> = {
+        'Content-Type': /^[\x20-\x7e]+$/.test(record.media_type)
+          ? record.media_type
+          : 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(record.filename.toWellFormed()).replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16))}`,
       }
-      const start = Number(match[1])
-      const end = match[2] === '' ? record.size - 1 : Number(match[2])
-      if (start > end || start >= record.size || end >= record.size) {
-        return c.json({ detail: tr('room.api.invalid_range') }, 416, {
-          'Content-Range': `bytes */${record.size}`,
-        })
+      const range = c.req.header('range')
+      let start = 0
+      let end = record.size - 1
+      if (range !== undefined) {
+        const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim())
+        if (match) {
+          start = match[1] ? Number(match[1]) : Math.max(0, record.size - Number(match[2]))
+          if (match[1] && match[2]) end = Math.min(end, Number(match[2]))
+        }
+        if (!match || start > end) {
+          return c.json({ detail: tr('room.api.invalid_range') }, 416, {
+            'Content-Range': `bytes */${record.size}`,
+          })
+        }
+        headers['Content-Range'] = `bytes ${start}-${end}/${record.size}`
       }
-      headers['Content-Range'] = `bytes ${start}-${end}/${record.size}`
       headers['Content-Length'] = String(end - start + 1)
+      const status = range === undefined ? 200 : 206
+      if (c.req.method === 'HEAD') return c.body(null, status, headers)
+      if (!room.migrated_to) store.getAttachment(room.id, id)
       const stream = createReadStream(record.blobPath, { start, end })
-      return c.body(Readable.toWeb(stream) as unknown as ReadableStream, 206, headers)
-    }
-    headers['Content-Length'] = String(record.size)
-    const stream = createReadStream(record.blobPath)
-    return c.body(Readable.toWeb(stream) as unknown as ReadableStream, 200, headers)
-  })
+      return c.body(Readable.toWeb(stream) as unknown as ReadableStream, status, headers)
+    }),
+  )
 
-  app.post('/api/rooms/:room_id/attachments/prune', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.roomAttachments) {
-      return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
-    }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-    let member: ReturnType<typeof options.rooms.resolveCaller>
-    try {
-      member = options.rooms.resolveCaller(room, roomCallerFromBody(room, payload))
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-    if (member.role !== 'owner' && member.role !== 'admin') {
-      return c.json({ detail: tr('room.api.analytics_forbidden') }, 403)
-    }
-    const excludeIds = Array.isArray(payload['exclude_ids'])
-      ? new Set(payload['exclude_ids'].map((item) => String(item)))
-      : new Set<string>()
-    try {
-      const result = options.roomAttachments.pruneRoomAttachments(room.id, {
-        ...(payload['max_bytes'] !== undefined ? { maxBytes: Number(payload['max_bytes']) } : {}),
-        ...(typeof payload['older_than_iso'] === 'string'
-          ? { olderThanIso: payload['older_than_iso'] }
-          : {}),
-        excludeIds,
+  app.post(
+    '/api/rooms/:room_id/attachments/prune',
+    attachmentEndpoint(true, async (c, store, getRoom) => {
+      const body = await attachmentJson(c)
+      const room = getRoom()
+      requireAttachmentAdmin(room, attachmentCaller(c, room, body))
+      const maxBytes = body['max_bytes']
+      const olderThan = body['older_than_iso']
+      const excludeIds = body['exclude_ids']
+      if (
+        (maxBytes !== undefined &&
+          (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 0)) ||
+        (olderThan !== undefined &&
+          (typeof olderThan !== 'string' || !Number.isFinite(Date.parse(olderThan)))) ||
+        (excludeIds !== undefined &&
+          (!Array.isArray(excludeIds) ||
+            !excludeIds.every((id) => typeof id === 'string' && id.trim())))
+      ) {
+        throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
+      }
+      const result = store.pruneRoomAttachments(room.id, {
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+        ...(olderThan !== undefined ? { olderThanIso: new Date(olderThan).toISOString() } : {}),
+        ...(excludeIds !== undefined ? { excludeIds: new Set<string>(excludeIds) } : {}),
       })
-      return c.json({
-        room_id: room.id,
-        ...result,
-        storage: options.roomAttachments.getRoomStorageStats(room.id),
-      })
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
+      return c.json({ room_id: room.id, ...result, storage: store.getRoomStorageStats(room.id) })
+    }),
+  )
 
   app.get('/api/rooms/:room_id/analytics', (c) => {
     const auth = communicationEndpointAuth(c)
@@ -2400,7 +2609,7 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
     const rawDays = c.req.query('days')
     const days = rawDays === undefined || rawDays === '' ? 14 : Number(rawDays)
-    if (!Number.isFinite(days) || days < 1 || days > 365) {
+    if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
       return c.json({ detail: tr('room.api.invalid_days') }, 422)
     }
     let member: ReturnType<typeof options.rooms.resolveCaller>
@@ -2505,6 +2714,10 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
     const body = await jsonObjectBody(c)
     if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    if (!requireAdminAuth(c.req.header('authorization')).ok) {
+      const denied = requireRoomRole(c, room, roomCallerFromBody(room, body), ['owner'])
+      if (denied) return denied
+    }
     const targetHostNodeId =
       typeof body['target_host_node_id'] === 'string' ? body['target_host_node_id'].trim() : ''
     if (!targetHostNodeId) {
@@ -2630,6 +2843,10 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
     const body = await jsonObjectBody(c)
     if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    if (!requireAdminAuth(c.req.header('authorization')).ok) {
+      const denied = requireRoomRole(c, room, roomCallerFromBody(room, body), ['owner'])
+      if (denied) return denied
+    }
     const targetPeerNodeId =
       typeof body['target_peer_node_id'] === 'string' ? body['target_peer_node_id'].trim() : ''
     const newHostNodeId =
@@ -2716,7 +2933,7 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     const rawDays = c.req.query('days')
     const days = rawDays === undefined || rawDays === '' ? 14 : Number(rawDays)
-    if (!Number.isFinite(days) || days < 1 || days > 365) {
+    if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
       return c.json({ detail: tr('room.api.invalid_days') }, 422)
     }
     const summary = options.analytics.getNodeAnalyticsSummary({ days })
@@ -2747,7 +2964,10 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!isValidAttentionOwner(owner)) {
       return c.json({ detail: tr('room.api.mailbox_owner_invalid') }, 400)
     }
-    return c.json({ owner_id: owner, channels: options.mailbox.getUnreadSummaries(owner) })
+    return c.json({
+      owner_id: owner,
+      channels: getPublicUnreadSummaries(options.mailbox, owner, options.rooms),
+    })
   })
 
   app.get('/api/attention/snapshot', (c) => {
@@ -3121,6 +3341,9 @@ export function createApp(options: ServerAppOptions): Hono {
     if (rawEnvelope !== undefined) {
       try {
         const envelope = rawEnvelope as SignedPeerEnvelope
+        if (auth.nodeId && auth.nodeId !== envelope?.from_node_id) {
+          return c.json({ detail: tr('peer.api.peer_auth_failed') }, 403)
+        }
         await options.peers.handleInboundEnvelope(envelope)
         return c.json({
           jsonrpc: '2.0',
@@ -3291,6 +3514,13 @@ export function createApp(options: ServerAppOptions): Hono {
           ? body['message']
           : ''
     try {
+      if (
+        body['caller_id'] !== undefined &&
+        options.rooms.resolveCaller(room, roomCallerFromBody(room, body)).id !==
+          options.rooms.resolveCaller(room, caller).id
+      ) {
+        return c.json({ detail: tr('room.api.invalid_body') }, 403)
+      }
       return c.json(await options.rooms.relayMemberDm(room.id, caller, targetId, content), 201)
     } catch (err) {
       return roomMutationError(c, err)

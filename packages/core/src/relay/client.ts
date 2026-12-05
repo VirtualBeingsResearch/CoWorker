@@ -26,7 +26,7 @@ import {
   signRelayText,
   verifyRelayText,
 } from './crypto.js'
-import { relayRouteAllowed } from './policy.js'
+import { resolveRelayRequestUrl } from './policy.js'
 import { encodeRelayFrame, RelayFrameDecoder, RelayFrameType, type RelayFrame } from './protocol.js'
 
 const RELAY_PROTOCOL = 1
@@ -35,7 +35,6 @@ const MAX_REQUEST_BODY = 32 * 1024 * 1024
 const MAX_CONCURRENT_STREAMS = 64
 const MAX_HEADERS = 128
 const MAX_HEADER_BYTES = 64 * 1024
-const MAX_TARGET_BYTES = 16 * 1024
 const HTTP_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const INSTANCE_ID_RE = /^cw_[A-Za-z0-9_-]{8,80}$/
 const PAIRING_CODE_RE = /^pair_([A-Za-z0-9_-]{8,80})\.([A-Za-z0-9_-]{40,80})$/
@@ -300,19 +299,12 @@ class RelayTlsSession {
   private async dispatch(streamId: number, st: ActiveStreamState): Promise<void> {
     const requestId = randomUUID()
     try {
-      const method = String(st.metadata['method'] ?? '').toUpperCase()
-      const reqPath = String(st.metadata['path'] ?? '')
-      const rawTarget = String(st.metadata['target'] ?? reqPath)
-      if (!relayRouteAllowed(method, reqPath)) {
+      const rawMethod = st.metadata['method']
+      const method = typeof rawMethod === 'string' ? rawMethod.toUpperCase() : ''
+      const url = resolveRelayRequestUrl(method, st.metadata['path'], st.metadata['target'])
+      if (!url) {
         this.sendSimpleError(streamId, 404, 'relay_route_not_exposed')
         return
-      }
-      if (
-        !reqPath.startsWith('/') ||
-        Buffer.byteLength(rawTarget, 'utf8') > MAX_TARGET_BYTES ||
-        /[\r\n]/.test(rawTarget)
-      ) {
-        throw new RelayConnectionError('invalid Relay request target')
       }
       const headersList = validatedHeaders(st.metadata['headers'] ?? [])
       const headers = new Headers()
@@ -320,7 +312,7 @@ class RelayTlsSession {
         headers.append(k, v)
       }
       const cleanOrigin = this.publicOrigin.replace(/\/+$/, '')
-      const publicTarget = `/i/${this.owner.instanceId}${rawTarget}`
+      const publicTarget = `/i/${this.owner.instanceId}${url.href.slice(url.origin.length)}`
       const originalUrl = `${cleanOrigin}${publicTarget}`
       const originUrl = new URL(this.publicOrigin)
       headers.set('x-coworker-relay', 'v1')
@@ -337,7 +329,7 @@ class RelayTlsSession {
         method === 'GET' || method === 'HEAD' || st.bodyChunks.length === 0
           ? undefined
           : new Uint8Array(Buffer.concat(st.bodyChunks))
-      const request = new Request(`http://127.0.0.1${rawTarget}`, {
+      const request = new Request(url, {
         method,
         headers,
         body,

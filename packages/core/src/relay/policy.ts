@@ -1,132 +1,103 @@
-const REGISTRATION_PATH = /^\/api\/communicate\/register\/[^/%\\]+$/
-const SSE_PATH = /^\/sse\/[^/%\\]+$/
-const ROOM_PATH = /^\/api\/rooms\/([^/]+)(\/messages)?$/
-const ROOM_SUBPATH =
-  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics|member-dm|snapshot|migrate)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
-const PEER_INVITE_ACTION = /^\/api\/peer\/invites\/([^/%\\]+)\/(accept|decline)$/
-const PEER_MIGRATION_ACTION = /^\/api\/peer\/migration-requests\/([^/%\\]+)\/(accept|decline)$/
+// Expose only these communication routes, not every route registered on the server.
+// Fixed action names precede parameters at the same depth so e.g. /rooms/import
+// does not inherit the methods of an individual room.
+const routes = Object.entries({
+  '/status': ['GET'],
+  '/messages': ['POST'],
+  '/api/communicate/register': ['GET', 'POST'],
+  '/api/communicate/register/:registration_id': ['DELETE'],
+  '/sse/:participant_id': ['GET'],
+  '/v1/models': ['GET'],
+  '/v1/chat/completions': ['POST'],
+  '/profile': ['GET'],
+  '/api/chat/sprites': ['GET'],
+  '/api/mailbox/unread': ['GET'],
+  '/api/attention/snapshot': ['GET'],
+  '/a2a': ['POST'],
+  '/api/peer/card': ['GET'],
+  '/api/peer/stream': ['GET'],
+  '/api/peer/invites': ['GET'],
+  '/api/peer/invites/:id/accept': ['POST'],
+  '/api/peer/invites/:id/decline': ['POST'],
+  '/api/peer/migration-requests': ['GET'],
+  '/api/peer/migration-requests/:id/accept': ['POST'],
+  '/api/peer/migration-requests/:id/decline': ['POST'],
+  '/api/rooms': ['GET', 'POST'],
+  '/api/rooms/import': ['POST'],
+  '/api/rooms/:room_id': ['GET', 'PATCH', 'DELETE'],
+  '/api/rooms/:room_id/messages': ['GET', 'POST'],
+  '/api/rooms/:room_id/messages/:message_id': ['PATCH'],
+  '/api/rooms/:room_id/messages/:message_id/recall': ['POST'],
+  '/api/rooms/:room_id/messages/:message_id/reactions': ['POST'],
+  '/api/rooms/:room_id/members/invite': ['POST'],
+  '/api/rooms/:room_id/members/:member_id/kick': ['POST'],
+  '/api/rooms/:room_id/members/:member_id/role': ['PATCH'],
+  '/api/rooms/:room_id/leave': ['POST'],
+  '/api/rooms/:room_id/transfer-owner': ['POST'],
+  '/api/rooms/:room_id/announcement': ['PUT', 'DELETE'],
+  '/api/rooms/:room_id/board': ['GET', 'POST'],
+  '/api/rooms/:room_id/board/:item_id': ['DELETE'],
+  '/api/rooms/:room_id/forward': ['POST'],
+  '/api/rooms/:room_id/search': ['GET'],
+  '/api/rooms/:room_id/read-receipts': ['GET'],
+  '/api/rooms/:room_id/read': ['POST'],
+  '/api/rooms/:room_id/typing': ['POST'],
+  '/api/rooms/:room_id/operations': ['GET'],
+  '/api/rooms/:room_id/attachments/init': ['POST'],
+  '/api/rooms/:room_id/attachments/prune': ['POST'],
+  '/api/rooms/:room_id/attachments/:upload_id/chunk': ['PUT'],
+  '/api/rooms/:room_id/attachments/:upload_id/complete': ['POST'],
+  '/api/rooms/:room_id/attachments/:attachment_id': ['GET', 'HEAD'],
+  '/api/rooms/:room_id/analytics': ['GET'],
+  '/api/rooms/:room_id/member-dm': ['POST'],
+  '/api/rooms/:room_id/snapshot': ['GET'],
+  '/api/rooms/:room_id/migrate/preflight': ['POST'],
+  '/api/rooms/:room_id/migrate/mark-migrated': ['POST'],
+  '/api/rooms/:room_id/migrate/request-peer-trust': ['POST'],
+}).map(([path, methods]) => ({ segments: path.split('/'), methods }))
 
-/** Paths that carry F2F peer traffic (and stay token protected). */
-function peerRouteAllowed(method: string, pathname: string): boolean {
-  if (pathname === '/a2a') return method === 'POST'
-  if (pathname === '/api/peer/card' || pathname === '/api/peer/stream') return method === 'GET'
-  if (pathname === '/api/peer/invites') return method === 'GET'
-  if (pathname === '/api/peer/migration-requests') return method === 'GET'
-  const migration = PEER_MIGRATION_ACTION.exec(pathname)
-  if (migration) {
-    const requestId = migration[1]!
-    if (!requestId || requestId === '.' || requestId === '..') return false
-    return method === 'POST'
-  }
-  const invite = PEER_INVITE_ACTION.exec(pathname)
-  if (!invite) return false
-  const inviteId = invite[1]!
-  if (!inviteId || inviteId === '.' || inviteId === '..') return false
-  return method === 'POST'
+function segmentMatches(pattern: string, value: string): boolean {
+  if (!pattern.startsWith(':')) return pattern === value
+  // Desktop actor and member IDs contain colons, escaped by encodeURIComponent.
+  // Allow only that escape in those two slots, never an encoded separator or dot.
+  const segment =
+    pattern === ':participant_id' || pattern === ':member_id' ? value.replace(/%3a/gi, ':') : value
+  return !!segment && segment !== '.' && segment !== '..' && !/[^\w.!$&'()*+,;=:@~-]/.test(segment)
 }
 
-/**
- * A single room identifier. Percent-encoded characters are rejected so an
- * encoded traversal (`%2e%2e`) cannot reach the server as a decoded `..`.
- */
-function isSafeRoomSegment(segment: string): boolean {
-  if (!segment || segment === '.' || segment === '..') return false
-  if (segment.includes('/') || segment.includes('\\') || segment.includes('%')) return false
-  return true
-}
-
-/**
- * Rooms API routes the Desktop/Workbench surface needs. `/api/rooms` is the
- * collection; a room ID may be read, updated, or deleted, and its messages,
- * governance, attachment, search, and analytics sub-resources are reachable.
- * Every route is still guarded by the communication token; node-private
- * administrator analytics lives under `/api/admin/*` and is never allowed.
- */
-function roomRouteAllowed(method: string, pathname: string): boolean {
-  if (pathname === '/api/rooms') return method === 'GET' || method === 'POST'
-  if (pathname === '/api/rooms/import') return method === 'POST'
-  const match = ROOM_PATH.exec(pathname)
-  if (match) {
-    if (!isSafeRoomSegment(match[1]!)) return false
-    if (match[2]) return method === 'GET' || method === 'POST'
-    return method === 'GET' || method === 'PATCH' || method === 'DELETE'
-  }
-  const sub = ROOM_SUBPATH.exec(pathname)
-  if (!sub) return false
-  if (!isSafeRoomSegment(sub[1]!)) return false
-  const resource = sub[2]!
-  const second = sub[3]
-  const third = sub[4]
-  switch (resource) {
-    case 'messages':
-      if (!second) return method === 'GET' || method === 'POST'
-      if (third === 'recall' || third === 'reactions') return method === 'POST'
-      return method === 'PATCH'
-    case 'members':
-      if (second === 'invite') return method === 'POST'
-      if (third === 'kick') return method === 'POST'
-      if (third === 'role') return method === 'PATCH'
-      return false
-    case 'announcement':
-      return method === 'PUT' || method === 'DELETE'
-    case 'board':
-      if (!second) return method === 'GET' || method === 'POST'
-      return !third && method === 'DELETE'
-    case 'leave':
-    case 'transfer-owner':
-      return !second && method === 'POST'
-    case 'forward':
-    case 'read':
-    case 'typing':
-      return method === 'POST'
-    case 'search':
-    case 'read-receipts':
-    case 'operations':
-    case 'analytics':
-      return method === 'GET'
-    case 'member-dm':
-      return !second && method === 'POST'
-    case 'snapshot':
-      return !second && method === 'GET'
-    case 'migrate':
-      if (!second || third) return false
-      return (
-        method === 'POST' &&
-        (second === 'preflight' || second === 'mark-migrated' || second === 'request-peer-trust')
-      )
-    case 'attachments':
-      if (second === 'init' || second === 'prune') return method === 'POST'
-      if (third === 'chunk') return method === 'PUT'
-      if (third === 'complete') return method === 'POST'
-      return !third && method === 'GET'
-    default:
-      return false
-  }
-}
-
-/**
- * Single Coworker-owned route policy exposed through the end-to-end encrypted Relay,
- * aligned with `src/coworker/relay/policy.py`.
- *
- * Every route here is also protected by the communication token, so the list is
- * an additional boundary rather than the only one. `/api/admin/*` and the
- * attention-policy write remain deliberately unreachable through Relay.
- */
+/** Match the entire pathname and method; no prefix match, decoding or normalization. */
 export function relayRouteAllowed(method: string, pathname: string): boolean {
-  const m = method.toUpperCase()
-  if (m === 'GET' && pathname === '/status') return true
-  if (m === 'POST' && pathname === '/messages') return true
-  if (pathname === '/api/communicate/register' && (m === 'GET' || m === 'POST')) return true
-  if (REGISTRATION_PATH.test(pathname) && m === 'DELETE') return true
-  if (SSE_PATH.test(pathname) && m === 'GET') return true
-  if (m === 'GET' && pathname === '/v1/models') return true
-  if (m === 'POST' && pathname === '/v1/chat/completions') return true
-  // Read-only Desktop/Workbench views.
-  if (m === 'GET' && pathname === '/profile') return true
-  if (m === 'GET' && pathname === '/api/chat/sprites') return true
-  if (m === 'GET' && pathname === '/api/mailbox/unread') return true
-  if (m === 'GET' && pathname === '/api/attention/snapshot') return true
-  if (roomRouteAllowed(m, pathname)) return true
-  if (peerRouteAllowed(m, pathname)) return true
-  return false
+  const parts = pathname.split('/')
+  const route = routes.find(
+    ({ segments }) =>
+      segments.length === parts.length &&
+      segments.every((part, i) => segmentMatches(part, parts[i]!)),
+  )
+  return route?.methods.includes(method.toUpperCase()) ?? false
+}
+
+const LOCAL_ORIGIN = 'http://127.0.0.1'
+const MAX_TARGET_BYTES = 16 * 1024
+
+/** Bind the wire's claimed path to the exact local URL passed to Request. */
+export function resolveRelayRequestUrl(
+  method: string,
+  path: unknown,
+  target: unknown = path,
+): URL | null {
+  if (
+    typeof path !== 'string' ||
+    typeof target !== 'string' ||
+    Buffer.byteLength(target, 'utf8') > MAX_TARGET_BYTES ||
+    target.includes('#') ||
+    target.split('?', 1)[0] !== path ||
+    !relayRouteAllowed(method, path)
+  ) {
+    return null
+  }
+
+  const href = `${LOCAL_ORIGIN}${target}`
+  const url = new URL(href)
+  // Reject ambiguous targets rather than allowing WHATWG URL to rewrite them.
+  return url.origin === LOCAL_ORIGIN && url.pathname === path && url.href === href ? url : null
 }

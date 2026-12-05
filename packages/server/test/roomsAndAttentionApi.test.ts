@@ -13,6 +13,7 @@ import {
   type MailboxStore as MailboxStoreType,
   type RoomManager as RoomManagerType,
 } from '@coworker/core'
+import { roomCursorPublisher } from '../src/streamHub.js'
 import { createHarness, mountApp, waitFor, type Harness } from './helpers/runtimeHarness.js'
 
 const COMM = {
@@ -52,15 +53,9 @@ async function boot(): Promise<Fixture> {
   })
   const harness = await createHarness({ adminToken: 'adm-tok', tokens })
   const events: Array<Record<string, unknown>> = []
-  const mailbox = new MailboxStore({
+  const mailbox: MailboxStore = new MailboxStore({
     dataDir: harness.config.dataDir,
-    onCursorChange: (cursor, reason) => {
-      if (!cursor.channel_key.startsWith('room:')) return
-      harness.streamHub.broadcast({
-        type: 'room.read_cursor',
-        data: { owner_id: cursor.owner_id, cursor, reason },
-      })
-    },
+    onCursorChange: roomCursorPublisher(harness.streamHub, () => rooms),
   })
   const scheduler = new AttentionFeedbackScheduler({ delayMs: 600_000, minObservationMs: 0 })
   const router = new AttentionRouter({
@@ -89,7 +84,7 @@ async function boot(): Promise<Fixture> {
   })
   const roomAttachments = new RoomAttachmentStore({ dataDir: harness.config.dataDir })
   const analytics = new AnalyticsStore({ dataDir: harness.config.dataDir })
-  const rooms = new RoomManager({
+  const rooms: RoomManager = new RoomManager({
     dataDir: harness.config.dataDir,
     mailbox,
     router,
@@ -248,6 +243,43 @@ describe('rooms, mailbox, and attention HTTP API', () => {
     ).toBe(422)
   })
 
+  it('keeps disabled read progress private and rejects ordinary members on management routes', async () => {
+    const { app, mailbox, events } = await boot()
+    await app.request('/api/rooms', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify(roomBody()),
+    })
+    const mutate = (method: string, suffix: string, body: unknown) =>
+      app.request(`/api/rooms/frontend${suffix}`, {
+        method,
+        headers: COMM,
+        body: JSON.stringify(body),
+      })
+    expect((await mutate('PATCH', '', { caller_id: 'main', name: 'not allowed' })).status).toBe(403)
+    expect(
+      (await mutate('PATCH', '', { caller_id: 'absent', read_receipts_enabled: true })).status,
+    ).toBe(403)
+    expect((await mutate('DELETE', '?caller_id=main', {})).status).toBe(403)
+    expect((await mutate('POST', '/messages', { sender_id: 'alice', content: 'one' })).status).toBe(
+      201,
+    )
+    const read = await mutate('POST', '/read', { caller_id: 'main', up_to_seq: 1 })
+    expect(await read.json()).toEqual({ enabled: false, cursor: null })
+    expect(mailbox.getCursor('main', 'room:frontend').last_read_seq).toBe(1)
+    expect(
+      events.some(
+        (event) => event['type'] === 'room.read_cursor' || event['type'] === 'room.read_receipts',
+      ),
+    ).toBe(false)
+    expect(
+      await (await app.request('/api/mailbox/unread?owner=main', { headers: COMM })).text(),
+    ).not.toContain('room:frontend')
+    expect((await mutate('POST', '/typing', { caller_id: 'main', actor_id: 'alice' })).status).toBe(
+      403,
+    )
+  })
+
   it('reports mailbox unread summaries and an attention snapshot', async () => {
     const { app, mailbox } = await boot()
     const message = mailbox.appendMessage({
@@ -388,7 +420,7 @@ describe('rooms, mailbox, and attention HTTP API', () => {
     await app.request('/api/rooms', {
       method: 'POST',
       headers: COMM,
-      body: JSON.stringify(roomBody()),
+      body: JSON.stringify({ ...roomBody(), read_receipts_enabled: true }),
     })
     const posted = await app.request('/api/rooms/frontend/messages', {
       method: 'POST',
@@ -873,6 +905,24 @@ describe('room governance, threads, actions, attachments, and analytics API', ()
     expect(ranged.headers.get('content-range')).toBe('bytes 0-4/11')
     expect(ranged.headers.get('content-length')).toBe('5')
     expect(await ranged.text()).toBe('hello')
+    const path = `/api/rooms/frontend/attachments/${attachment.attachment_id}`
+    for (const range of ['bytes=-5', 'bytes=6-', 'bytes=6-99']) {
+      const response = await app.request(path, { headers: { ...COMM, range } })
+      expect(response.status).toBe(206)
+      expect(response.headers.get('content-range')).toBe('bytes 6-10/11')
+      expect(await response.text()).toBe('world')
+      const head = await app.request(path, { method: 'HEAD', headers: { ...COMM, range } })
+      expect(head.status).toBe(206)
+      expect(head.headers.get('content-range')).toBe('bytes 6-10/11')
+      expect(head.headers.get('content-length')).toBe('5')
+      expect(head.body).toBeNull()
+    }
+    for (const range of ['bytes=-0', 'bytes=-', 'bytes=4-1', 'bytes=1-2,4-5']) {
+      const response = await app.request(path, { headers: { ...COMM, range } })
+      expect(response.status).toBe(416)
+      expect(response.headers.get('content-range')).toBe('bytes */11')
+    }
+    expect((await app.request(`${path}?viewer_id=main`, { headers: COMM })).status).toBe(403)
     expect(
       (
         await app.request(`/api/rooms/frontend/attachments/${attachment.attachment_id}`, {
@@ -931,6 +981,112 @@ describe('room governance, threads, actions, attachments, and analytics API', ()
         })
       ).status,
     ).toBe(404)
+  })
+
+  it('checks attachment callers, remaining bytes, and membership before committing', async () => {
+    const { app, rooms, roomAttachments } = await boot()
+    await createRoom(app, roomBody())
+    const base = '/api/rooms/frontend/attachments'
+    const init = (overrides: Record<string, unknown>) =>
+      app.request(`${base}/init`, {
+        method: 'POST',
+        headers: COMM,
+        body: JSON.stringify({
+          filename: 'sample',
+          expected_size: 1,
+          caller_id: 'main',
+          ...overrides,
+        }),
+      })
+    expect((await init({ caller_id: 'ghost' })).status).toBe(403)
+    expect((await init({ attachment_id: 'reserved' })).status).toBe(403)
+    for (const bad of [
+      { expected_size: true },
+      { expected_size: 1.5 },
+      { media_type: 'text/plain\r\n' },
+      { message_seq: false },
+    ]) {
+      expect((await init(bad)).status).toBe(422)
+    }
+    const upload = (await (await init({})).json()) as { upload_id: string }
+    const url = `${base}/${upload.upload_id}`
+    const put = (suffix: string, body: string, headers = {}) =>
+      app.request(`${url}/chunk?offset=0${suffix}`, {
+        method: 'PUT',
+        body,
+        headers: { ...COMM, ...headers },
+      })
+    expect((await put('&caller_id=alice', 'x')).status).toBe(403)
+    expect((await put('', 'xy')).status).toBe(413)
+    expect((await put('', 'x', { 'content-length': '999999999' })).status).toBe(413)
+    expect((await put('', 'x')).status).toBe(200)
+    const complete = (body?: string) =>
+      app.request(`${url}/complete`, { method: 'POST', headers: COMM, body })
+    expect((await complete(JSON.stringify({ caller_id: 'alice' }))).status).toBe(403)
+    expect((await complete('[')).status).toBe(422)
+    const finish = roomAttachments.completeUpload.bind(roomAttachments)
+    roomAttachments.completeUpload = (id, beforeCommit) =>
+      finish(id, () => {
+        rooms.kickMember('frontend', 'alice', 'main')
+        beforeCommit?.()
+      })
+    expect((await complete()).status).toBe(403)
+    expect(roomAttachments.listRoomAttachments('frontend')).toEqual([])
+    expect((await put('', 'x')).status).toBe(403)
+  })
+
+  it('honors attachment history floors and rechecks migration after a chunk body arrives', async () => {
+    const { app, rooms, roomAttachments } = await boot()
+    await createRoom(app, roomBody())
+    const staged = () =>
+      roomAttachments.initUpload({
+        roomId: 'frontend',
+        filename: 'sample',
+        expectedSize: 1,
+        uploaderId: 'alice',
+      })
+    const posted = staged()
+    roomAttachments.appendChunk(posted.upload_id, 0, Buffer.from('x'))
+    const record = await roomAttachments.completeUpload(posted.upload_id)
+    await postMessage(app, 'frontend', {
+      sender_id: 'alice',
+      content: 'attachment',
+      attachments: [{ attachment_id: record.attachment_id }],
+    })
+    rooms.inviteMember('frontend', 'alice', {
+      member: { id: 'bob', kind: 'user', display_name: 'Bob' },
+      history_mode: 'since_joined',
+    })
+    const path = `/api/rooms/frontend/attachments/${record.attachment_id}`
+    expect(
+      (await app.request(`${path}?viewer_id=bob`, { method: 'HEAD', headers: COMM })).status,
+    ).toBe(403)
+    expect(
+      (await app.request(`${path}?viewer_id=main`, { method: 'HEAD', headers: COMM })).status,
+    ).toBe(200)
+    const late = staged()
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await rooms.markRoomMigrated('frontend', {
+            new_host_node_id: 'other',
+            new_host_endpoints: ['https://example.test'],
+          })
+          controller.enqueue(new Uint8Array([1]))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const result = await app.request(
+      new Request(
+        `http://localhost/api/rooms/frontend/attachments/${late.upload_id}/chunk?offset=0`,
+        { method: 'PUT', headers: COMM, body, duplex: 'half' } as RequestInit,
+      ),
+    )
+    expect(result.status).toBe(410)
+    expect(await result.json()).toMatchObject({ code: 'room_migrated' })
+    expect(roomAttachments.getUpload(late.upload_id)?.uploaded_bytes).toBe(0)
   })
 
   it('enforces room analytics visibility and keeps node analytics content-free', async () => {

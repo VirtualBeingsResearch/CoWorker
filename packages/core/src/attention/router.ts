@@ -1,5 +1,6 @@
 import { tr } from '@coworker/i18n'
 import type { InboxWatcher } from '../inboxWatcher.js'
+import type { RoomManager, RoomRecord } from '../rooms/roomManager.js'
 import type { ShortTermMemory } from '../shortTerm.js'
 import type { TaskStore } from '../taskStore.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
@@ -105,6 +106,51 @@ function modePolicyRoute(mode: AttentionMode | 'mention_only', isMention: boolea
   return routeForMode(mode, isMention)
 }
 
+interface ChannelAccess {
+  minSeq: number
+  room?: RoomRecord
+}
+
+/** Resolve from current room state, not the cursor (which survives a kick or rejoin). */
+function channelAccess(
+  mailbox: MailboxStore,
+  rooms: RoomManager | null | undefined,
+  ownerId: string,
+  channel: string,
+  publicSummary = false,
+): ChannelAccess | null {
+  const dm = channel.startsWith('room_dm:')
+  if (!dm && !channel.startsWith('room:') && !channel.startsWith('peer:')) return { minSeq: 0 }
+  // Peer copies and member DMs have their own sequence space. Only locally
+  // stamped recipients are authoritative there; a room transcript floor isn't.
+  const roomId = dm ? channel.slice(8).split(':', 1)[0]! : channel.slice(5)
+  const remote = channel.startsWith('peer:') || roomId.includes('@')
+  if (publicSummary && (dm || remote)) return null
+  if (remote || dm) {
+    const minSeq = mailbox.getRecipientVisibilityFloor(ownerId, channel)
+    if (minSeq === null) return null
+    if (remote) return { minSeq }
+    const room = rooms?.getRoom(roomId)
+    return room && rooms?.resolveOwnerMember(roomId, ownerId) ? { minSeq, room } : null
+  }
+  const room = rooms?.getRoom(roomId)
+  if (!room || (publicSummary && !room.read_receipts_enabled)) return null
+  const member = rooms?.resolveOwnerMember(roomId, ownerId)
+  return member ? { minSeq: member.history_visible_from_seq, room } : null
+}
+
+/** Communication-token callers may query any owner. Even counts reveal a disabled read receipt. */
+export function getPublicUnreadSummaries(
+  mailbox: MailboxStore,
+  ownerId: string,
+  rooms?: RoomManager | null,
+) {
+  return mailbox.getUnreadSummaries(
+    ownerId,
+    (channel) => channelAccess(mailbox, rooms, ownerId, channel, true)?.minSeq ?? null,
+  )
+}
+
 /**
  * Four-mode attention delivery hub for the main line and every sprite.
  *
@@ -121,6 +167,30 @@ export class AttentionRouter {
   private readonly now: () => number
   private readonly targets = new Map<string, AttentionOwnerTarget>()
   private readonly digests = new Map<string, DigestBatch>()
+  private getRooms: () => RoomManager | null = () => null
+
+  setRoomResolver(getRooms: () => RoomManager | null): void {
+    this.getRooms = getRooms
+  }
+
+  private access(ownerId: string, channel: string): ChannelAccess | null {
+    return channelAccess(this.mailbox, this.getRooms(), ownerId.trim(), channel.trim())
+  }
+
+  private requireAccess(ownerId: string, channel: string, seq?: number): ChannelAccess {
+    const access = this.access(ownerId, channel)
+    if (!access || (seq !== undefined && seq < access.minSeq)) {
+      throw new Error(tr('room.caller_missing', { caller: ownerId, room: channel }))
+    }
+    return access
+  }
+
+  listUnread(ownerId: string) {
+    return this.mailbox.getUnreadSummaries(
+      ownerId,
+      (channel) => this.access(ownerId, channel)?.minSeq ?? null,
+    )
+  }
 
   constructor(options: AttentionRouterOptions) {
     this.mailbox = options.mailbox
@@ -179,16 +249,18 @@ export class AttentionRouter {
   private scoringSnapshot(
     ownerId: string,
     channelKey: string,
+    minSeq: number,
   ): { unread: number; oldestAgeSeconds: number; burst: number } {
-    const summary = this.mailbox
-      .getUnreadSummaries(ownerId)
-      .find((item) => item.channel_key === channelKey)
+    const [summary] = this.mailbox.getUnreadSummaries(ownerId, (channel) =>
+      channel === channelKey ? minSeq : null,
+    )
     const cursor = this.mailbox.getCursor(ownerId, channelKey)
     const unread = summary?.unread_count ?? 0
     let oldestAgeSeconds = 0
     if (unread > 0) {
       const first = this.mailbox.listMessages(channelKey, {
         afterSeq: cursor.last_read_seq,
+        minSeq,
         limit: 1,
       })[0]
       if (first) {
@@ -200,7 +272,7 @@ export class AttentionRouter {
     }
     const cutoff = this.now() - 60_000
     const burst = this.mailbox
-      .listMessages(channelKey, { afterSeq: 0, limit: 200 })
+      .listMessages(channelKey, { minSeq, limit: 200 })
       .filter((message) => {
         const created = Date.parse(message.created_at)
         return Number.isFinite(created) && created >= cutoff
@@ -249,9 +321,11 @@ export class AttentionRouter {
     const target = this.targets.get(ownerId.trim())
     if (!target) throw new Error(`no attention target registered for ${ownerId}`)
     const message = isStoredMessage(inbound) ? inbound : this.mailbox.appendMessage(inbound)
+    const access = this.requireAccess(target.ownerId, message.channel_key, message.seq)
+    const isRoom = message.channel_key.startsWith('room:')
     const isMention = context.is_mention ?? mentionForOwner(message, target.ownerId)
     const sleeping = target.getIsSleeping?.() ?? false
-    const snapshot = this.scoringSnapshot(target.ownerId, message.channel_key)
+    const snapshot = this.scoringSnapshot(target.ownerId, message.channel_key, access.minSeq)
     const input: AttentionInput = {
       event_id: message.message_id,
       owner_id: target.ownerId,
@@ -272,7 +346,11 @@ export class AttentionRouter {
       recent_burst_count: snapshot.burst,
     }
     const scored = target.scorer.score(input)
-    const { decision, route } = this.applyPolicyOverride(scored, input, context)
+    const { decision, route } = this.applyPolicyOverride(
+      scored,
+      input,
+      isRoom && message.thread_root_id && !isMention ? { ...context, force_badge: true } : context,
+    )
     const preview = truncate(message.content, 240)
     const inboxContent = context.render_content ?? message.content
     const source = context.source ?? 'attention'
@@ -354,7 +432,10 @@ export class AttentionRouter {
       }
     }
 
-    const pinUpdated = this.refreshTray(target.ownerId)
+    const pinUpdated = this.refreshTray(
+      target.ownerId,
+      !isRoom && !message.channel_key.startsWith('room_dm:'),
+    )
     return {
       message,
       decision,
@@ -376,15 +457,26 @@ export class AttentionRouter {
     }
     if (batch.timer) clearTimeout(batch.timer)
     const target = this.targets.get(owner)
-    if (!target) {
-      this.digests.delete(key)
-      return false
-    }
-    const entries = [...batch.entries]
+    const access = this.access(owner, channel)
+    this.digests.delete(key)
+    if (!target || !access || access.room?.migrated_to) return false
+    const entries = batch.entries.flatMap((entry) => {
+      if (entry.message.seq < access.minSeq) return []
+      const message = this.mailbox.getMessage(entry.message.message_id)
+      if (
+        !message ||
+        message.recalled_at ||
+        message.channel_key !== channel ||
+        message.seq !== entry.message.seq
+      )
+        return []
+      return [{ message, preview: truncate(message.content, 240) }]
+    })
+    if (!entries.length) return false
     const last = entries[entries.length - 1]!.message
     const lines = [
       tr('attention.digest.header', {
-        channel: batch.channel_label,
+        channel: last.channel_label,
         count: entries.length,
       }),
       ...entries.map((entry) =>
@@ -417,7 +509,7 @@ export class AttentionRouter {
         event_id: entry.message.message_id,
         owner_id: owner,
         channel_key: channel,
-        channel_label: batch.channel_label,
+        channel_label: entry.message.channel_label,
         kind: 'wake',
         preview: entry.preview,
         compress_generation: target.shortTerm.compressGeneration,
@@ -443,10 +535,16 @@ export class AttentionRouter {
     ownerId: string,
     channelKey: string,
     options: { limit?: number; markRead?: boolean; minSeq?: number } = {},
-  ): ReadUnreadResult {
+  ): ReadUnreadResult & { announcement?: RoomRecord['announcement'] } {
     const target = this.targets.get(ownerId.trim())
-    const result = this.mailbox.readUnread(ownerId, channelKey, options)
-    if (target && options.markRead !== false) {
+    const access = this.requireAccess(ownerId, channelKey)
+    const markRead = options.markRead !== false && !access.room?.migrated_to
+    const result = this.mailbox.readUnread(ownerId, channelKey, {
+      ...options,
+      minSeq: Math.max(access.minSeq, Number.isFinite(options.minSeq) ? Number(options.minSeq) : 0),
+      markRead,
+    })
+    if (target && markRead) {
       this.refreshTray(target.ownerId)
       for (const message of result.messages) {
         this.feedbackScheduler?.schedule({
@@ -460,16 +558,16 @@ export class AttentionRouter {
         })
       }
     }
-    return result
+    return access.room?.announcement && channelKey.trim().startsWith('room:')
+      ? { ...result, announcement: access.room.announcement }
+      : result
   }
 
   /** Refreshes the system-managed unread tray pin; unpins when everything is read. */
-  refreshTray(ownerId: string): boolean {
+  refreshTray(ownerId: string, wakePassive = false): boolean {
     const target = this.targets.get(ownerId.trim())
     if (!target) return false
-    const summaries = this.mailbox
-      .getUnreadSummaries(target.ownerId)
-      .filter((summary) => summary.unread_count > 0)
+    const summaries = this.listUnread(target.ownerId).filter((summary) => summary.unread_count > 0)
     if (summaries.length === 0) {
       return target.shortTerm.unpin(ATTENTION_UNREAD_PIN_ID)
     }
@@ -498,11 +596,9 @@ export class AttentionRouter {
       lines.join('\n'),
       { systemManaged: true, refreshInjected: true },
     )
-    // A passive owner is idle by design and only wakes for an external event;
-    // a tray update is exactly that, so the notice is not left for an
-    // indefinite rest. An owner already at work reads the same pin without
-    // being interrupted.
-    if (target.getIsPassive?.() === true && target.getIsSleeping?.() === true) {
+    // External badges can notify a passive owner. A room badge or a housekeeping
+    // refresh only updates the pin; it must not open another AI turn.
+    if (wakePassive && target.getIsPassive?.() === true && target.getIsSleeping?.() === true) {
       target.inbox.wake()
     }
     return true

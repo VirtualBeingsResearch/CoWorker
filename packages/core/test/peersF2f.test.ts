@@ -549,7 +549,7 @@ describe('PeerManager rooms, direct messages, invites, and outbox', () => {
 
   it('queues an unreachable peer DM in SQLite and delivers it on flush', async () => {
     const a = makeNode('a', { now: () => clock.current })
-    const b = makeNode('b')
+    const b = makeNode('b', { now: () => clock.current })
     pairNodes(a, b)
     clock.current = new Date()
     offline.add('a')
@@ -563,12 +563,18 @@ describe('PeerManager rooms, direct messages, invites, and outbox', () => {
     expect(queued.queued).toBe(true)
     expect(a.peers.listOutboxEntries()).toHaveLength(1)
     offline.delete('a')
-    clock.current = new Date(clock.current.getTime() + 6_000)
+    clock.current = new Date(clock.current.getTime() + 6 * 60_000)
     const flushed = await a.peers.flushOutbox()
     expect(flushed.delivered).toBe(1)
     expect(a.peers.listOutboxEntries()).toHaveLength(0)
+    expect(
+      captured.filter(
+        (entry) =>
+          entry.envelope && (entry.envelope as { event_id?: string }).event_id === queued.event_id,
+      ),
+    ).toHaveLength(1)
     const received = b.mailbox.listMessages(peerDmChannelKey(a.identity.node_id, 'main'))
-    expect(received.map((message) => message.content)).toContain('queued hello')
+    expect(received.filter((message) => message.content === 'queued hello')).toHaveLength(1)
   })
 
   it('isolates direct-message conversations by remote actor and delivers to main or a sprite', async () => {
@@ -648,9 +654,13 @@ describe('PeerManager rooms, direct messages, invites, and outbox', () => {
     const remote = await rooms.relayMemberDm(room.id, 'alice', remoteTarget, 'remote dm')
     expect(remote.delivered).toBe('peer')
     expect(remote.channel_key).toBe(
-      `room_dm:${room.id}:${['alice', remoteTarget].sort().join(':')}`,
+      `room_dm:${room.id}:${['alice', remoteTarget].map(encodeURIComponent).sort().join(':')}`,
     )
-    const onB = b.mailbox.listMessages(remote.channel_key)
+    const remoteKey = `room_dm:${room.id}@${a.identity.node_id}:${['alice', remoteTarget].map(encodeURIComponent).sort().join(':')}`
+    const onB = b.mailbox.listMessages(remoteKey)
+    expect(b.mailbox.listMessages(remote.channel_key)).toHaveLength(0)
+    expect(b.mailbox.getRecipientVisibilityFloor('main', remoteKey)).toBe(1)
+    expect(b.mailbox.getRecipientVisibilityFloor('sprite:spr_a', remoteKey)).toBeNull()
     expect(onB).toHaveLength(1)
     expect(onB[0]!.content).toBe('remote dm')
     const pending = b.inboxes.get('main')!.getPending()

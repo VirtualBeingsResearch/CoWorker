@@ -417,6 +417,42 @@ describe('Room host migration HTTP flow', () => {
     })
     expect(patch.status).toBe(410)
 
+    for (const [method, suffix] of [
+      ['DELETE', ''],
+      ['POST', '/messages'],
+      ['PATCH', '/messages/missing'],
+      ['POST', '/messages/missing/recall'],
+      ['POST', '/messages/missing/reactions'],
+      ['POST', '/members/invite'],
+      ['POST', '/members/missing/kick'],
+      ['PATCH', '/members/missing/role'],
+      ['POST', '/leave'],
+      ['POST', '/transfer-owner'],
+      ['PUT', '/announcement'],
+      ['DELETE', '/announcement'],
+      ['POST', '/board'],
+      ['DELETE', '/board/missing'],
+      ['POST', '/forward'],
+      ['POST', '/member-dm'],
+      ['POST', '/attachments/init'],
+      ['PUT', '/attachments/missing/chunk'],
+      ['POST', '/attachments/missing/complete'],
+      ['POST', '/attachments/prune'],
+      ['POST', '/typing'],
+      ['POST', '/read'],
+      ['POST', '/migrate/mark-migrated'],
+    ] as const) {
+      const path = `/api/rooms/${room.id}${suffix}`
+      const denied = await a.app.request(path, { method, body: '{' })
+      expect(denied.status, `${method} ${suffix} requires authentication`).toBe(401)
+      const redirected = await a.app.request(path, { method, headers: COMM, body: '{' })
+      expect(redirected.status, `${method} ${suffix}`).toBe(410)
+      expect(await redirected.json()).toMatchObject({
+        code: 'room_migrated',
+        migrated_to: tombstone,
+      })
+    }
+
     // Reads and the export keep serving the tombstone.
     const messages = await a.app.request(`/api/rooms/${room.id}/messages`, { headers: COMM })
     expect(messages.status).toBe(200)

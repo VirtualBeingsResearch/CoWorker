@@ -9,6 +9,7 @@ import {
   InboxWatcher,
   PersonStore,
   relayRouteAllowed,
+  resolveRelayRequestUrl,
   ShortTermMemory,
   SystemPromptBuilder,
 } from '../src/index.js'
@@ -136,6 +137,105 @@ describe('@coworker/core edge cases', () => {
     expect(relayRouteAllowed('GET', '/api/rooms/room-1/../../messages')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/rooms/%2e%2e')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/rooms/room-1/messages/extra')).toBe(false)
+  })
+
+  it('binds the claimed Relay path to the exact dispatch URL, preserving its query', () => {
+    const path = '/api/rooms/room-1/search'
+    const target = `${path}?q=a%2Fb&tag=one&tag=two`
+    const url = resolveRelayRequestUrl('GET', path, target)
+    expect(url?.href).toBe(`http://127.0.0.1${target}`)
+    expect(resolveRelayRequestUrl('GET', path)?.pathname).toBe(path)
+    // Even two separately permitted routes must agree.
+    expect(resolveRelayRequestUrl('GET', '/status', '/profile')).toBeNull()
+    for (const other of [
+      '/./status',
+      '//status',
+      'http://example.test/status',
+      '/status#',
+      '/status\t',
+    ]) {
+      expect(resolveRelayRequestUrl('GET', '/status', other), other).toBeNull()
+    }
+    expect(resolveRelayRequestUrl('GET', '/api/admin/config')).toBeNull()
+  })
+
+  it('exposes only the exact methods and shapes of Relay room subroutes', () => {
+    const room = '/api/rooms/room-1/'
+    const methods = ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE']
+    const routes: Record<string, string[]> = {
+      announcement: ['PUT', 'DELETE'],
+      board: ['GET', 'POST'],
+      'board/item-1': ['DELETE'],
+      forward: ['POST'],
+      read: ['POST'],
+      typing: ['POST'],
+      search: ['GET'],
+      'read-receipts': ['GET'],
+      operations: ['GET'],
+      analytics: ['GET'],
+      'messages/msg-1': ['PATCH'],
+      'messages/msg-1/recall': ['POST'],
+      'messages/msg-1/reactions': ['POST'],
+      'members/invite': ['POST'],
+      'members/member-1/kick': ['POST'],
+      'members/member-1/role': ['PATCH'],
+      attachments: [],
+      'attachments/init': ['POST'],
+      'attachments/prune': ['POST'],
+      'attachments/upload-1/chunk': ['PUT'],
+      'attachments/upload-1/complete': ['POST'],
+      'attachments/file-1': ['GET', 'HEAD'],
+    }
+    for (const [resource, allowed] of Object.entries(routes)) {
+      for (const method of methods) {
+        expect(relayRouteAllowed(method, room + resource), `${method} ${resource}`).toBe(
+          allowed.includes(method),
+        )
+        if (resource !== 'board' && resource !== 'attachments') {
+          expect(
+            relayRouteAllowed(method, room + resource + '/extra'),
+            `${method} ${resource}/extra`,
+          ).toBe(false)
+        }
+      }
+    }
+  })
+
+  it('accepts actor ID colons but rejects ambiguous segments in Relay parameters', () => {
+    for (const [method, pattern] of [
+      ['GET', '/sse/{id}'],
+      ['DELETE', '/api/communicate/register/{id}'],
+      ['POST', '/api/peer/invites/{id}/accept'],
+      ['GET', '/api/rooms/{id}/analytics'],
+      ['DELETE', '/api/rooms/room-1/board/{id}'],
+      ['POST', '/api/rooms/room-1/messages/{id}/recall'],
+      ['PATCH', '/api/rooms/room-1/members/{id}/role'],
+      ['HEAD', '/api/rooms/room-1/attachments/{id}'],
+      ['PUT', '/api/rooms/room-1/attachments/{id}/chunk'],
+    ] as const) {
+      for (const id of [
+        '',
+        '.',
+        '..',
+        '%2e',
+        '%2F',
+        '%252F',
+        '%5c',
+        'a\\b',
+        'a?b',
+        'a#b',
+        'a\nb',
+      ]) {
+        const path = pattern.replace('{id}', id)
+        expect(relayRouteAllowed(method, path), path).toBe(false)
+        expect(resolveRelayRequestUrl(method, path), path).toBeNull()
+      }
+    }
+    for (const id of ['actor:main', 'actor%3Amain']) {
+      expect(resolveRelayRequestUrl('GET', `/sse/${id}`)?.pathname).toBe(`/sse/${id}`)
+      expect(relayRouteAllowed('PATCH', `/api/rooms/room-1/members/${id}/role`)).toBe(true)
+    }
+    expect(relayRouteAllowed('GET', '/api/rooms/room%3A1')).toBe(false)
   })
 
   it('creates, binds, merges, and persists PersonStore records cleanly', () => {

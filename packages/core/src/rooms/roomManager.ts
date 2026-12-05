@@ -349,6 +349,7 @@ export interface RoomForwardResult extends RoomPostResult {
 }
 
 export interface RoomListMessagesOptions {
+  tail?: number
   afterSeq?: number
   limit?: number
   minSeq?: number
@@ -710,6 +711,9 @@ function normalizeMembersForUpdate(
     const previous = existing.find((candidate) => candidate.id === member.id)
     if (!previous) continue
     const source = rawById.get(member.id) ?? {}
+    if (source['participant_id'] === undefined && previous.participant_id) {
+      member.participant_id = previous.participant_id
+    }
     if (source['role'] === undefined) member.role = previous.role
     if (source['status'] === undefined) member.status = previous.status
     if (source['joined_at_seq'] === undefined && source['joinedAtSeq'] === undefined) {
@@ -859,20 +863,47 @@ function roomOwnerIdForMember(member: RoomMember): string | null {
   return null
 }
 
-function ownerMatchesMember(member: RoomMember, ownerId: string): boolean {
-  if (member.kind === 'main') return ownerId === 'main'
-  if (member.kind === 'user') {
-    return (
-      ownerId === member.id ||
-      ownerId === `user:${member.id}` ||
-      (Boolean(member.participant_id) && ownerId === member.participant_id)
-    )
+function memberAliases(member: RoomMember): string[] {
+  const aliases = new Set([member.id])
+  if (member.participant_id) aliases.add(member.participant_id)
+  const owner = roomOwnerIdForMember(member)
+  if (owner) aliases.add(owner)
+  if (member.kind === 'sprite' || member.kind === 'user') {
+    const bare = member.id.replace(new RegExp(`^${member.kind}:`), '')
+    aliases.add(bare)
+    aliases.add(`${member.kind}:${bare}`)
   }
-  if (member.kind !== 'sprite') return false
-  const memberId = member.id.trim()
-  if (ownerId === memberId) return true
-  if (ownerId === `sprite:${memberId}`) return true
-  return Boolean(member.participant_id && member.participant_id === ownerId)
+  return [...aliases]
+}
+
+function ownerMatchesMember(member: RoomMember, ownerId: string): boolean {
+  if (ownerId === 'main') return member.kind === 'main'
+  if (ownerId.startsWith('sprite:') && member.kind !== 'sprite') return false
+  if (ownerId.startsWith('user:') && member.kind !== 'user') return false
+  return roomOwnerIdForMember(member) !== null && memberAliases(member).includes(ownerId)
+}
+
+function activeMember(room: RoomRecord, id: string, kind?: RoomMemberKind): RoomMember | undefined {
+  if (room.revoked_member_ids?.includes(id)) return undefined
+  // Remote seats can be named sprite:<id>@<node> too. Reserve the local
+  // owner namespace only for local IDs, never for a fully qualified endpoint.
+  const namespace = id.includes('@')
+    ? null
+    : id === 'main'
+      ? 'main'
+      : id.startsWith('sprite:')
+        ? 'sprite'
+        : id.startsWith('user:')
+          ? 'user'
+          : null
+  const matches = room.members.filter(
+    (member) =>
+      member.status === 'active' &&
+      (!kind || member.kind === kind) &&
+      (!namespace || member.kind === namespace) &&
+      memberAliases(member).includes(id),
+  )
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 function truncateExcerpt(content: string, max = 120): string {
@@ -1272,6 +1303,7 @@ export class RoomManager implements RoomDirectory {
     this.roomsPath = path.join(this.dataDir, 'rooms', 'rooms.json')
     this.mailbox = options.mailbox
     this.router = options.router
+    this.router.setRoomResolver(() => this)
     this.now = options.now ?? (() => new Date())
     this.onRoomMessage = options.onRoomMessage ?? null
     this.onRoomEvent = options.onRoomEvent ?? null
@@ -1315,16 +1347,20 @@ export class RoomManager implements RoomDirectory {
     for (const room of this.rooms.values()) {
       if (room.kind === 'space') {
         room.child_room_ids = room.child_room_ids.filter((childId) => {
-          if (childId === room.id || !this.rooms.has(childId)) return false
-          const child = this.rooms.get(childId)!
-          return child.space_id === null || child.space_id === room.id
+          if (childId === room.id) return false
+          const child = this.rooms.get(childId)
+          // Snapshots may arrive independently, including after a restart.
+          if (!child) return true
+          child.space_id ??= room.id
+          return child.space_id === room.id
         })
       }
     }
     for (const room of this.rooms.values()) {
       if (!room.space_id) continue
       const parent = this.rooms.get(room.space_id)
-      if (!parent || parent.kind !== 'space' || parent.id === room.id) {
+      if (!parent) continue
+      if (parent.kind !== 'space' || parent.id === room.id) {
         room.space_id = null
         continue
       }
@@ -1407,28 +1443,14 @@ export class RoomManager implements RoomDirectory {
     if (room.revoked_member_ids?.includes(id)) {
       throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
     }
-    const active = room.members.filter((member) => member.status === 'active')
-    const exact = active.find((member) => member.id === id || member.participant_id === id)
+    const exact = activeMember(room, id, kind)
     if (exact) return exact
-    if (kind === 'main') {
-      const main = active.find((member) => member.kind === 'main')
-      if (main) return main
-      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
-    }
-    if (kind === 'sprite' || id.startsWith('sprite:')) {
-      const spriteId = id.startsWith('sprite:') ? id.slice('sprite:'.length) : id
-      const sprite = active.find(
-        (member) =>
-          member.kind === 'sprite' && (member.id === spriteId || member.participant_id === id),
+    if (id === 'user' && (!kind || kind === 'user')) {
+      const human = room.members.find(
+        (member) => member.status === 'active' && member.kind === 'user',
       )
-      if (sprite) return sprite
-      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+      if (human) return human
     }
-    if (kind === 'local_agent') {
-      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
-    }
-    const user = active.find((member) => member.kind === 'user')
-    if (user) return user
     throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
   }
 
@@ -1437,12 +1459,8 @@ export class RoomManager implements RoomDirectory {
     const room = this.rooms.get(roomId.trim())
     if (!room) return null
     const owner = ownerId.trim()
-    if (!owner) return null
-    return (
-      room.members.find(
-        (member) => member.status === 'active' && ownerMatchesMember(member, owner),
-      ) ?? null
-    )
+    const member = activeMember(room, owner)
+    return member && ownerMatchesMember(member, owner) ? member : null
   }
 
   private requireRole(
@@ -1610,13 +1628,14 @@ export class RoomManager implements RoomDirectory {
     if (patch.members !== undefined) {
       const activeMembers = updated.members.filter((member) => member.status === 'active')
       const nextIds = new Set(activeMembers.map((member) => member.id))
+      const nextAliases = new Set(activeMembers.flatMap(memberAliases))
       const removed = existing.members
         .filter((member) => !nextIds.has(member.id))
-        .map((member) => member.id)
+        .flatMap(memberAliases)
       updated.members = activeMembers
       updated.revoked_member_ids = [
         ...new Set([...(existing.revoked_member_ids ?? []), ...removed]),
-      ].filter((memberId) => !nextIds.has(memberId))
+      ].filter((memberId) => !nextAliases.has(memberId))
     }
     if (spaceId !== existing.space_id) {
       if (existing.space_id) {
@@ -1640,6 +1659,7 @@ export class RoomManager implements RoomDirectory {
     const id = roomId.trim()
     const existing = this.rooms.get(id)
     if (!existing) return false
+    this.assertRoomNotMigrated(existing)
     if (caller !== undefined) {
       const member = this.resolveCaller(existing, caller)
       this.requireRole(existing, member, ['owner'])
@@ -1754,7 +1774,7 @@ export class RoomManager implements RoomDirectory {
           delete next.remote_actor
         }
       }
-      if (seen.has(next.id)) continue
+      if (seen.has(next.id)) throw new Error(tr('room.member_duplicate', { id: next.id }))
       seen.add(next.id)
       out.push(next)
     }
@@ -1823,13 +1843,14 @@ export class RoomManager implements RoomDirectory {
       updated_at: now,
     })
     if (!imported) throw new Error(tr('room.import_invalid'))
-    this.rooms.set(imported.id, imported)
-    this.persist()
     const importResult = this.mailbox.importChannelSnapshot(
       roomChannelKey(imported.id),
       Array.isArray(snapshotRecord.messages) ? snapshotRecord.messages : [],
       Array.isArray(snapshotRecord.cursors) ? snapshotRecord.cursors : [],
     )
+    this.rooms.set(imported.id, imported)
+    this.reconcileSpaces()
+    this.persist()
     const pendingAttachments: RoomAttachmentRecord[] = []
     for (const attachment of Array.isArray(snapshotRecord.attachments)
       ? snapshotRecord.attachments
@@ -1871,6 +1892,7 @@ export class RoomManager implements RoomDirectory {
     callerId?: string,
   ): Promise<{ room: RoomRecord; tombstone: RoomMigrationTombstone }> {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     if (callerId?.trim()) this.requireOwner(room, callerId.trim())
     const newHostNodeId = String(input.new_host_node_id ?? '').trim()
     if (!newHostNodeId) throw new Error(tr('room.migration_target_required'))
@@ -1937,14 +1959,27 @@ export class RoomManager implements RoomDirectory {
           ? Math.max(1, currentSeq - 19)
           : currentSeq + 1
     const existing = room.members.find((member) => member.id === invite.id)
-    room.revoked_member_ids = (room.revoked_member_ids ?? []).filter((id) => id !== invite.id)
+    if (
+      actor.role !== 'owner' &&
+      (invite.role === 'admin' || (existing && existing.role !== 'member'))
+    ) {
+      this.requireRole(room, actor, ['owner'])
+    }
+    const aliases = new Set(memberAliases(invite))
+    if (
+      room.members.some(
+        (member) => member.id !== invite.id && memberAliases(member).some((id) => aliases.has(id)),
+      )
+    ) {
+      throw new Error(tr('room.member_duplicate', { id: invite.id }))
+    }
+    room.revoked_member_ids = (room.revoked_member_ids ?? []).filter((id) => !aliases.has(id))
     if (existing) {
       existing.display_name = invite.display_name
       existing.attention_mode = invite.attention_mode
       existing.role = invite.role === 'admin' ? 'admin' : existing.role
       existing.status = 'active'
       if (invite.participant_id) existing.participant_id = invite.participant_id
-      else delete existing.participant_id
     } else {
       room.members.push({
         ...invite,
@@ -1983,7 +2018,9 @@ export class RoomManager implements RoomDirectory {
       )
     }
     room.members = room.members.filter((member) => member.id !== target.id)
-    room.revoked_member_ids = [...new Set([...(room.revoked_member_ids ?? []), target.id])]
+    room.revoked_member_ids = [
+      ...new Set([...(room.revoked_member_ids ?? []), ...memberAliases(target)]),
+    ]
     room.updated_at = nowIso(this.now)
     this.rooms.set(room.id, room)
     this.persist()
@@ -2004,7 +2041,9 @@ export class RoomManager implements RoomDirectory {
       throw new Error(tr('room.owner_must_transfer_before_leave', { room: room.name }))
     }
     room.members = room.members.filter((member) => member.id !== actor.id)
-    room.revoked_member_ids = [...new Set([...(room.revoked_member_ids ?? []), actor.id])]
+    room.revoked_member_ids = [
+      ...new Set([...(room.revoked_member_ids ?? []), ...memberAliases(actor)]),
+    ]
     room.updated_at = nowIso(this.now)
     this.rooms.set(room.id, room)
     this.persist()
@@ -2150,6 +2189,13 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
+    if (input.pinned_message_id?.trim()) {
+      const pinned = this.mailbox.getMessage(input.pinned_message_id)
+      // Legacy clients may reserve a future external message ID. Validate any
+      // stored row strictly, but retain that unresolved placeholder behavior.
+      if (pinned)
+        this.requireRoomMessage(room, input.pinned_message_id, actor.history_visible_from_seq)
+    }
     const title = String(input.title ?? '').trim()
     if (!title) throw new Error(tr('room.board_title_required'))
     const status =
@@ -2246,19 +2292,29 @@ export class RoomManager implements RoomDirectory {
           candidate.node_id === speakerNodeId &&
           (candidate.remote_actor?.trim() || candidate.id) === speakerActor,
       )
-      if (remote) return remote
-    }
-    if (input.speaker_kind === 'user') {
-      const exact = room.members.find(
-        (candidate) =>
-          candidate.kind === 'user' &&
-          (candidate.id === speakerId || candidate.participant_id === speakerId),
+      if (
+        remote &&
+        remote.kind === 'peer' &&
+        input.speaker_kind === 'peer' &&
+        remote.id === speakerId
       )
-      if (exact) return exact
-      // DSH rotates its ephemeral participant id on every reconnect. A human
-      // post is still the same room member, so fall back to the human seat.
-      const firstUser = room.members.find((candidate) => candidate.kind === 'user')
-      if (firstUser) return firstUser
+        return remote
+      throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
+    }
+    const member = activeMember(room, speakerId, input.speaker_kind)
+    if (member) return member
+    // Only the unambiguous DSH human seat supports participant rotation. Once
+    // a human has left, an unbound participant must not inherit another seat.
+    const transient =
+      speakerId.startsWith('participant:') || speakerId === 'api:user' || speakerId === 'user'
+    if (input.speaker_kind === 'user' && transient && !room.revoked_member_ids?.length) {
+      const users = room.members.filter(
+        (candidate) => candidate.kind === 'user' && candidate.status === 'active',
+      )
+      if (users.length === 1) return users[0]!
+      if (users.length > 1 || room.members.some((candidate) => candidate.kind === 'user')) {
+        throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
+      }
       // A legacy room may predate the human-member record entirely.
       return {
         id: speakerId || 'user',
@@ -2271,16 +2327,7 @@ export class RoomManager implements RoomDirectory {
         history_visible_from_seq: 0,
       }
     }
-    const member = room.members.find((candidate) => {
-      if (candidate.kind !== input.speaker_kind) return false
-      if (candidate.id === speakerId) return true
-      if (candidate.participant_id && candidate.participant_id === speakerId) return true
-      return input.speaker_kind === 'sprite' && `sprite:${candidate.id}` === speakerId
-    })
-    if (!member) {
-      throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
-    }
-    return member
+    throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
   }
 
   /** Public predicate mirroring the module-level `isMentionAll` helper. */
@@ -2294,10 +2341,11 @@ export class RoomManager implements RoomDirectory {
    * partially matched by `@frontend`.
    */
   resolveMentions(room: RoomRecord, text: string, explicit?: readonly string[]): RoomMember[] {
-    if (isMentionAll(text, explicit)) return room.members.map((member) => ({ ...member }))
+    const active = room.members.filter((member) => member.status === 'active')
+    if (isMentionAll(text, explicit)) return active.map((member) => ({ ...member }))
     const resolved = new Set<string>()
     const byLookup = new Map<string, RoomMember>()
-    for (const member of room.members) {
+    for (const member of active) {
       for (const token of [member.id, member.display_name, member.participant_id ?? '']) {
         const normalized = token.trim().toLowerCase().replace(/^@/, '')
         if (!normalized) continue
@@ -2317,7 +2365,7 @@ export class RoomManager implements RoomDirectory {
       const expression = new RegExp(`@${escaped}(?![A-Za-z0-9_:-])`, 'iu')
       if (expression.test(text)) resolved.add(candidate.member.id)
     }
-    return room.members.filter((member) => resolved.has(member.id))
+    return active.filter((member) => resolved.has(member.id))
   }
 
   private mentionTokens(members: RoomMember[]): string[] {
@@ -2343,6 +2391,7 @@ export class RoomManager implements RoomDirectory {
       replyToId?: string | null
       threadRootId?: string | null
       role?: RoomMemberRole
+      minSeq?: number
     } = {},
   ): string {
     const lines: string[] = []
@@ -2356,7 +2405,11 @@ export class RoomManager implements RoomDirectory {
     }
     if (context.replyToId) {
       const target = this.mailbox.getMessage(context.replyToId)
-      if (target) {
+      if (
+        target &&
+        target.channel_key === roomChannelKey(room.id) &&
+        target.seq >= (context.minSeq ?? 0)
+      ) {
         lines.push(
           tr('room.inbound_reply_context', {
             seq: target.seq,
@@ -2368,7 +2421,11 @@ export class RoomManager implements RoomDirectory {
     }
     if (context.threadRootId) {
       const target = this.mailbox.getMessage(context.threadRootId)
-      if (target) {
+      if (
+        target &&
+        target.channel_key === roomChannelKey(room.id) &&
+        target.seq >= (context.minSeq ?? 0)
+      ) {
         lines.push(
           tr('room.inbound_thread_context', {
             seq: target.seq,
@@ -2385,10 +2442,10 @@ export class RoomManager implements RoomDirectory {
     return lines.join('\n')
   }
 
-  private requireRoomMessage(room: RoomRecord, messageId: string): MailboxMessage {
+  private requireRoomMessage(room: RoomRecord, messageId: string, minSeq = 0): MailboxMessage {
     const id = messageId.trim()
     const message = this.mailbox.getMessage(id)
-    if (!message || message.channel_key !== roomChannelKey(room.id)) {
+    if (!message || message.channel_key !== roomChannelKey(room.id) || message.seq < minSeq) {
       throw new Error(tr('room.message_missing', { id }))
     }
     return message
@@ -2409,6 +2466,7 @@ export class RoomManager implements RoomDirectory {
       version: message.edit_version,
     })
     for (const member of room.members) {
+      if (member.status !== 'active' || member.history_visible_from_seq > message.seq) continue
       if (member.kind !== 'main' && member.kind !== 'sprite') continue
       const ownerId = memberOwnerId(member)
       if (!ownerId) continue
@@ -2447,7 +2505,11 @@ export class RoomManager implements RoomDirectory {
    * not own is rejected, so a message never advertises a file nobody can
    * download.
    */
-  private resolveAttachments(roomId: string, raw: readonly unknown[] | undefined): unknown[] {
+  private resolveAttachments(
+    roomId: string,
+    sender: RoomMember,
+    raw: readonly unknown[] | undefined,
+  ): unknown[] {
     const out: unknown[] = []
     for (const item of raw ?? []) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue
@@ -2458,8 +2520,13 @@ export class RoomManager implements RoomDirectory {
         out.push(record)
         continue
       }
-      const stored = this.attachments?.getAttachment(roomId, attachmentId) ?? null
-      if (!stored) {
+      const stored = this.attachments?.getAttachment(roomId, attachmentId, false) ?? null
+      if (
+        !stored ||
+        (stored.message_seq === null
+          ? !memberAliases(sender).includes(stored.uploader_id)
+          : stored.message_seq < sender.history_visible_from_seq)
+      ) {
         throw new Error(tr('room.attachment.not_found', { id: attachmentId, room: roomId }))
       }
       out.push({
@@ -2481,20 +2548,31 @@ export class RoomManager implements RoomDirectory {
     this.assertRoomNotMigrated(existing)
     const room = this.copyRoom(existing)
     const sender = this.findSender(room, input)
+    const prior = input.message_id ? this.mailbox.getMessage(input.message_id) : null
+    if (
+      prior &&
+      (prior.channel_key !== roomChannelKey(id) ||
+        prior.seq < sender.history_visible_from_seq ||
+        !this.messageBelongsToMember(prior, sender))
+    ) {
+      throw new Error(tr('room.message_missing', { id: input.message_id }))
+    }
     const speakerName = input.speaker_name?.trim() || sender.display_name
     const content = input.content ?? ''
     let threadRootId = input.thread_root_id?.trim() || null
     const replyToId = input.reply_to_id?.trim() || null
     if (threadRootId) {
-      const root = this.requireRoomMessage(room, threadRootId)
+      const root = this.requireRoomMessage(room, threadRootId, sender.history_visible_from_seq)
       if (room.kind === 'channel' && room.allow_comments === false) {
         throw new Error(tr('room.comments_disabled', { room: room.name }))
       }
       // Threads are strictly one level: a reply to a reply joins the root's
       // thread instead of building a nested chain.
       threadRootId = root.thread_root_id ?? root.message_id
+      if (root.thread_root_id)
+        this.requireRoomMessage(room, threadRootId, sender.history_visible_from_seq)
     }
-    if (replyToId) this.requireRoomMessage(room, replyToId)
+    if (replyToId) this.requireRoomMessage(room, replyToId, sender.history_visible_from_seq)
     if (
       room.kind === 'channel' &&
       room.channel_post_policy === 'admins_only' &&
@@ -2511,7 +2589,7 @@ export class RoomManager implements RoomDirectory {
     const mentionIds = mentionedMembers.map((member) => member.id)
     const mailboxMentions = this.mentionTokens(mentionedMembers)
     if (mentionAll && !mailboxMentions.includes('all')) mailboxMentions.push('all')
-    const attachments = this.resolveAttachments(room.id, input.attachments)
+    const attachments = this.resolveAttachments(room.id, sender, input.attachments)
     const message = this.mailbox.appendMessage({
       channel_key: roomChannelKey(room.id),
       channel_label: room.name,
@@ -2597,7 +2675,12 @@ export class RoomManager implements RoomDirectory {
       !isUser && updatedRoom.max_auto_hops > 0 && nextHops > updatedRoom.max_auto_hops
     const deliveries: RoomDelivery[] = []
     for (const member of updatedRoom.members) {
-      if (member.id === sender.id) continue
+      if (
+        member.status !== 'active' ||
+        member.id === sender.id ||
+        message.seq < member.history_visible_from_seq
+      )
+        continue
       const isMention = mentionedMembers.some((item) => item.id === member.id)
       // The role hint is recipient-scoped: the same message renders a different
       // hint for an owner, an administrator, and a regular member.
@@ -2605,6 +2688,7 @@ export class RoomManager implements RoomDirectory {
         replyToId,
         threadRootId,
         role: member.role,
+        minSeq: member.history_visible_from_seq,
       })
       if (member.kind === 'local_agent') {
         if (!isMention || loopBreaker || !this.forwardLocalAgent) continue
@@ -2652,7 +2736,7 @@ export class RoomManager implements RoomDirectory {
           is_direct: false,
           is_system_alert: false,
           attention_mode: attentionMode,
-          force_badge: loopBreaker,
+          force_badge: loopBreaker || mentionAll,
           render_content: renderedInbound,
           source: 'room',
           room_id: id,
@@ -2737,20 +2821,18 @@ export class RoomManager implements RoomDirectory {
       throw new Error(tr('room.member_dm_disabled', { room: room.name }))
     }
     const targetId = targetMemberId.trim()
+    const nodeTargets = room.members.filter(
+      (member) =>
+        member.status === 'active' && member.kind === 'peer' && member.node_id === targetId,
+    )
     const target =
-      room.members.find(
-        (member) =>
-          member.status === 'active' &&
-          (member.id === targetId ||
-            member.participant_id === targetId ||
-            (member.node_id && member.node_id === targetId && member.kind === 'peer')),
-      ) ?? null
+      activeMember(room, targetId) ?? (nodeTargets.length === 1 ? nodeTargets[0] : null)
     if (!target) {
       throw new Error(tr('room.member_not_active', { member: targetId, room: room.name }))
     }
     const trimmed = String(content ?? '').trim()
     if (!trimmed) throw new Error(tr('room.message_content_required'))
-    const channelKey = `room_dm:${room.id}:${[actor.id, target.id].sort().join(':')}`
+    const channelKey = `room_dm:${room.id}:${[actor.id, target.id].sort().map(encodeURIComponent).join(':')}`
     const message = this.mailbox.appendMessage({
       channel_key: channelKey,
       channel_label: room.name,
@@ -2758,6 +2840,7 @@ export class RoomManager implements RoomDirectory {
       speaker_id: actor.participant_id?.trim() || actor.id,
       speaker_name: actor.display_name,
       content: trimmed,
+      recipient_owner_ids: [actor, target].flatMap((member) => roomOwnerIdForMember(member) ?? []),
       extra: {
         room_id: room.id,
         member_id: actor.id,
@@ -2828,7 +2911,7 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
-    const message = this.requireRoomMessage(room, messageId)
+    const message = this.requireRoomMessage(room, messageId, actor.history_visible_from_seq)
     if (!this.messageBelongsToMember(message, actor)) {
       throw new Error(tr('room.edit_forbidden', { id: messageId }))
     }
@@ -2866,7 +2949,7 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
-    const message = this.requireRoomMessage(room, messageId)
+    const message = this.requireRoomMessage(room, messageId, actor.history_visible_from_seq)
     const allowed =
       this.messageBelongsToMember(message, actor) ||
       actor.role === 'owner' ||
@@ -2895,7 +2978,7 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
-    const message = this.requireRoomMessage(room, messageId)
+    const message = this.requireRoomMessage(room, messageId, actor.history_visible_from_seq)
     const result = this.mailbox.toggleReaction(message.message_id, emoji, actor.id, mode)
     try {
       this.analytics?.recordRoomEvent({
@@ -2931,7 +3014,7 @@ export class RoomManager implements RoomDirectory {
   ): Promise<RoomForwardResult> {
     const targetRoom = this.requireRoom(targetRoomId)
     this.assertRoomNotMigrated(targetRoom)
-    this.resolveCaller(targetRoom, caller)
+    const targetMember = this.resolveCaller(targetRoom, caller)
     const sourceRoom = this.requireRoom(input.sourceRoomId)
     const sourceMember = this.resolveCaller(sourceRoom, caller)
     const snapshots: Array<{
@@ -2959,9 +3042,9 @@ export class RoomManager implements RoomDirectory {
     if (snapshots.length === 0) throw new Error(tr('room.forward_empty'))
     const note = input.note?.trim() || tr('room.forward_note_default', { count: snapshots.length })
     const result = await this.postMessage(targetRoom.id, {
-      speaker_kind: sourceMember.kind,
-      speaker_id: sourceMember.participant_id?.trim() || sourceMember.id,
-      speaker_name: sourceMember.display_name,
+      speaker_kind: targetMember.kind,
+      speaker_id: targetMember.id,
+      speaker_name: targetMember.display_name,
       content: note,
       forwarded_items: snapshots,
     })
@@ -2976,7 +3059,7 @@ export class RoomManager implements RoomDirectory {
     let floor = Number.isFinite(minSeq) ? Math.max(0, Number(minSeq)) : 0
     const viewerMemberId = options.viewerMemberId?.trim()
     if (viewerMemberId) {
-      const member = room.members.find((candidate) => candidate.id === viewerMemberId)
+      const member = activeMember(room, viewerMemberId)
       if (!member) {
         throw new Error(tr('room.caller_missing', { caller: viewerMemberId, room: room.name }))
       }
@@ -2997,6 +3080,7 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     const minSeq = this.applyViewerBoundary(room, options.minSeq, options)
     return this.mailbox.listMessages(roomChannelKey(room.id), {
+      ...(options.tail !== undefined ? { tail: options.tail } : {}),
       ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
       ...(options.limit !== undefined ? { limit: options.limit } : {}),
       ...(minSeq !== undefined ? { minSeq } : {}),
@@ -3042,7 +3126,7 @@ export class RoomManager implements RoomDirectory {
 
   getReadReceipts(roomId: string, caller?: RoomCallerInput): RoomReadReceiptsResult {
     const room = this.requireRoom(roomId)
-    if (caller !== undefined) this.resolveCaller(room, caller)
+    const viewer = caller !== undefined ? this.resolveCaller(room, caller) : null
     if (!room.read_receipts_enabled) return { enabled: false, cursors: [] }
     const cursors: RoomReadReceiptCursor[] = []
     for (const member of room.members) {
@@ -3050,6 +3134,11 @@ export class RoomManager implements RoomDirectory {
       const ownerId = roomOwnerIdForMember(member)
       if (!ownerId) continue
       const cursor = this.mailbox.getCursor(ownerId, roomChannelKey(room.id))
+      if (
+        cursor.last_read_seq <
+        Math.max(viewer?.history_visible_from_seq ?? 0, member.history_visible_from_seq)
+      )
+        continue
       cursors.push({
         member_id: member.id,
         owner_id: ownerId,
@@ -3067,7 +3156,10 @@ export class RoomManager implements RoomDirectory {
     upToSeq: number,
   ): { enabled: boolean; cursor: ReturnType<MailboxStore['markRead']> } {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
+    if (upToSeq > 0 && upToSeq < actor.history_visible_from_seq)
+      throw new Error(tr('room.message_missing', { id: String(upToSeq) }))
     const ownerId = roomOwnerIdForMember(actor)
     if (!ownerId) throw new Error(tr('room.read_receipt_owner_unsupported', { member: actor.id }))
     const cursor = this.mailbox.markRead(ownerId, roomChannelKey(room.id), upToSeq)
@@ -3123,8 +3215,10 @@ export class RoomManager implements RoomDirectory {
     input: { actor_id?: string; actor_name?: string; active?: boolean },
   ): RoomBroadcastEvent {
     const room = this.requireRoom(roomId)
-    const actorId = input.actor_id?.trim() || 'anonymous'
-    const actorName = input.actor_name?.trim() || actorId
+    this.assertRoomNotMigrated(room)
+    const actor = this.resolveCaller(room, input.actor_id?.trim() || 'user')
+    const actorId = actor.id
+    const actorName = input.actor_name?.trim() || actor.display_name
     const event: RoomBroadcastEvent = {
       type: 'room.typing',
       room_id: room.id,
@@ -3139,26 +3233,14 @@ export class RoomManager implements RoomDirectory {
 
   listRoomsForOwner(ownerId: string): RoomRecord[] {
     const owner = ownerId.trim()
-    return this.listRooms().filter((room) =>
-      room.members.some(
-        (member) =>
-          member.status === 'active' &&
-          ((member.kind === 'user' && member.id === owner) || ownerMatchesMember(member, owner)),
-      ),
-    )
+    return this.listRooms().filter((room) => this.resolveOwnerMember(room.id, owner) !== null)
   }
 
   listConnectionsForOwner(ownerId: string): ConnectionSummary[] {
     const owner = ownerId.trim()
     const connections: ConnectionSummary[] = []
     for (const room of this.listRooms()) {
-      const member =
-        room.members.find(
-          (candidate) =>
-            candidate.status === 'active' &&
-            ((candidate.kind === 'user' && candidate.id === owner) ||
-              ownerMatchesMember(candidate, owner)),
-        ) ?? null
+      const member = this.resolveOwnerMember(room.id, owner)
       if (!member) continue
       connections.push({
         participant_id: roomChannelKey(room.id),
@@ -3216,6 +3298,7 @@ export class RoomManager implements RoomDirectory {
         return lines.join('\n')
       }
       case 'members.list': {
+        this.resolveCaller(room, caller)
         const lines = [
           tr('room.action.members_header', { room: room.name, count: room.members.length }),
         ]
@@ -3232,6 +3315,7 @@ export class RoomManager implements RoomDirectory {
         return lines.join('\n')
       }
       case 'board.list': {
+        this.resolveCaller(room, caller)
         if (room.board.length === 0) return tr('room.action.board_empty', { room: room.name })
         const lines = [
           tr('room.action.board_header', { room: room.name, count: room.board.length }),
@@ -3411,37 +3495,8 @@ export class RoomManager implements RoomDirectory {
           throw new Error(tr('room.dm_disabled', { room: room.name }))
         }
         const targetId = readString('member_id') || readString('to')
-        const target = room.members.find((member) => member.id === targetId)
-        if (!target) {
-          throw new Error(tr('room.member_not_active', { member: targetId, room: room.name }))
-        }
-        const ownerId = memberOwnerId(target)
-        if (!ownerId) throw new Error(tr('room.dm_target_unavailable', { member: target.id }))
-        const actor = this.resolveCaller(room, caller)
-        const channelKey = `room_dm:${room.id}:${target.id}`
-        const message = this.mailbox.appendMessage({
-          channel_key: channelKey,
-          channel_label: room.name,
-          speaker_kind: actor.kind,
-          speaker_id: actor.participant_id?.trim() || actor.id,
-          speaker_name: actor.display_name,
-          content: request.message,
-          extra: { room_id: room.id, member_id: actor.id, direct_message: true },
-        })
-        await this.router.routeInbound(ownerId, message, {
-          is_mention: true,
-          is_direct: true,
-          is_system_alert: false,
-          attention_mode: 'immediate',
-          render_content: tr('room.dm_inbound', {
-            room: room.name,
-            speaker: actor.display_name,
-            content: request.message,
-          }),
-          source: 'room',
-          room_id: room.id,
-        })
-        return tr('room.action.dm_sent', { member: target.id })
+        const dm = await this.relayMemberDm(room.id, caller, targetId, request.message)
+        return tr('room.action.dm_sent', { member: dm.target_member_id })
       }
       default:
         throw new Error(tr('room.unknown_action', { action }))

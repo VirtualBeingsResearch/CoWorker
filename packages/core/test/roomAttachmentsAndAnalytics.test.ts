@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -179,6 +187,117 @@ describe('RoomAttachmentStore chunked content-addressed attachments', () => {
     )
   })
 
+  it('reserves pending bytes across store instances and checks safe integer sizes and offsets', () => {
+    const { store, dataDir, now } = clockStore()
+    const other = new RoomAttachmentStore({ dataDir, now })
+    cleanups.push(() => other.close())
+    const input = {
+      roomId: 'room-a',
+      filename: 'f',
+      uploaderId: 'alice',
+      expectedSize: 4,
+      maxRoomBytes: 6,
+    }
+    for (const expectedSize of [0.5, 1.9, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => store.initUpload({ ...input, expectedSize })).toThrow(
+        tr('room.attachment.invalid_size'),
+      )
+    }
+    const { upload_id } = other.initUpload(input)
+    expect(() => store.initUpload(input)).toThrow(
+      tr('room.attachment.quota_exceeded', { requested: 4, used: 4, limit: 6 }),
+    )
+    expect(() => store.appendChunk(upload_id, 0.9, Buffer.from('a'))).toThrow(
+      tr('room.attachment.offset_invalid', { offset: '0.9', expected: 0 }),
+    )
+    expect(store.getUpload(upload_id)?.uploaded_bytes).toBe(0)
+  })
+
+  it('verifies supplied digests before promotion and releases rejected stages', async () => {
+    const { store } = clockStore()
+    const data = Buffer.from('abcd')
+    const input = {
+      roomId: 'room-a',
+      filename: 'f',
+      uploaderId: 'alice',
+      expectedSize: 4,
+      maxRoomBytes: 4,
+    }
+    expect(() => store.initUpload({ ...input, sha256: 'abc' })).toThrow(
+      tr('room.attachment.invalid_sha256'),
+    )
+    const bad = store.initUpload({ ...input, sha256: '0'.repeat(64) })
+    store.appendChunk(bad.upload_id, 0, data)
+    await expect(store.completeUpload(bad.upload_id)).rejects.toThrow(
+      tr('room.attachment.sha256_mismatch'),
+    )
+    expect(store.getUpload(bad.upload_id)).toBeNull()
+    expect(existsSync(path.join(store.rootDir, 'room-a', 'uploads', `${bad.upload_id}.part`))).toBe(
+      false,
+    )
+    expect(existsSync(path.join(store.rootDir, 'room-a', 'blobs', sha256(data)))).toBe(false)
+    const good = store.initUpload({ ...input, sha256: sha256(data).toUpperCase() })
+    store.appendChunk(good.upload_id, 0, data)
+    await expect(
+      store.completeUpload(good.upload_id, () => {
+        throw new Error('denied')
+      }),
+    ).rejects.toThrow('denied')
+    expect(store.listRoomAttachments('room-a')).toEqual([])
+    const record = await store.completeUpload(good.upload_id)
+    expect(record.sha256).toBe(sha256(data))
+    expect(store.getAttachment('room-a', record.attachment_id)?.message_seq).toBeNull()
+    expect(store.listRoomAttachments('room-a')[0]?.message_seq).toBeNull()
+  })
+
+  it('replays identical preserved ids at quota, but never publishes a colliding blob', async () => {
+    const { store } = clockStore()
+    const input = {
+      roomId: 'room-a',
+      filename: 'f',
+      uploaderId: 'alice',
+      expectedSize: 4,
+      maxRoomBytes: 4,
+      attachmentId: 'att_preserved',
+    }
+    const data = Buffer.from('abcd')
+    const first = store.initUpload(input)
+    const crossRoom = store.initUpload({ ...input, roomId: 'room-b' })
+    store.appendChunk(first.upload_id, 0, data)
+    store.appendChunk(crossRoom.upload_id, 0, data)
+    const original = await store.completeUpload(first.upload_id)
+    const conflict = tr('room.attachment.id_conflict', { id: input.attachmentId })
+    await expect(store.completeUpload(crossRoom.upload_id)).rejects.toThrow(conflict)
+    expect(() => store.initUpload({ ...input, roomId: 'room-b' })).toThrow(conflict)
+    expect(existsSync(path.join(store.rootDir, 'room-b', 'blobs', sha256(data)))).toBe(false)
+    const changed = Buffer.from('abce')
+    const mismatch = store.initUpload(input)
+    store.appendChunk(mismatch.upload_id, 0, changed)
+    await expect(store.completeUpload(mismatch.upload_id)).rejects.toThrow(conflict)
+    expect(existsSync(path.join(store.rootDir, 'room-a', 'blobs', sha256(changed)))).toBe(false)
+    const replay = store.initUpload(input)
+    store.appendChunk(replay.upload_id, 0, data)
+    expect(await store.completeUpload(replay.upload_id)).toEqual(original)
+    expect(store.listRoomAttachments('room-a')).toEqual([original])
+  })
+
+  it('overwrites unacknowledged staging bytes and never publishes a short stage', async () => {
+    const { store } = clockStore()
+    const input = { roomId: 'room-a', filename: 'f', uploaderId: 'alice', expectedSize: 4 }
+    const { upload_id } = store.initUpload(input)
+    const part = path.join(store.rootDir, 'room-a', 'uploads', `${upload_id}.part`)
+    store.appendChunk(upload_id, 0, Buffer.from('ab'))
+    appendFileSync(part, 'unacknowledged')
+    store.appendChunk(upload_id, 2, Buffer.from('cd'))
+    expect(readFileSync(part, 'utf8')).toBe('abcd')
+    truncateSync(part, 1)
+    await expect(store.completeUpload(upload_id)).rejects.toThrow(
+      tr('room.attachment.staging_inconsistent'),
+    )
+    expect(store.getUpload(upload_id)).toBeNull()
+    expect(store.listRoomAttachments('room-a')).toEqual([])
+  })
+
   it('prunes LRU unpinned attachments, respects excludes and pins, and frees orphan blobs', async () => {
     const { store, advance } = clockStore()
     const a1 = await upload(store, { data: Buffer.from('1111') })
@@ -216,6 +335,21 @@ describe('RoomAttachmentStore chunked content-addressed attachments', () => {
     expect(store.getRoomStorageStats('room-a').total_bytes).toBe(4)
   })
 
+  it('stops pruning at the logical byte target when the oldest blob is already missing', async () => {
+    const { store, advance } = clockStore()
+    const first = await upload(store, { data: Buffer.from('1111') })
+    advance(1000)
+    const second = await upload(store, { data: Buffer.from('2222') })
+    const firstPath = store.getAttachment('room-a', first.attachment_id, false)!.blobPath
+    rmSync(firstPath)
+    expect(store.pruneRoomAttachments('room-a', { maxBytes: 4 })).toEqual({
+      evicted: 1,
+      freed_bytes: 0,
+    })
+    expect(store.hasAttachment('room-a', second.attachment_id)).toBe(true)
+    expect(store.getRoomUsageBytes('room-a')).toBe(4)
+  })
+
   it('removes abandoned upload parts older than 24 hours and leaves fresh uploads alone', async () => {
     const { store, advance } = clockStore()
     const stale = store.initUpload({
@@ -225,7 +359,6 @@ describe('RoomAttachmentStore chunked content-addressed attachments', () => {
       uploaderId: 'alice',
     })
     store.appendChunk(stale.upload_id, 0, Buffer.from('abcd'))
-    advance(25 * 60 * 60 * 1000)
     const fresh = store.initUpload({
       roomId: 'room-a',
       filename: 'fresh.bin',
@@ -236,7 +369,17 @@ describe('RoomAttachmentStore chunked content-addressed attachments', () => {
     const freshPart = path.join(store.rootDir, 'room-a', 'uploads', `${fresh.upload_id}.part`)
     expect(existsSync(stalePart)).toBe(true)
     expect(existsSync(freshPart)).toBe(true)
-    expect(store.gcStaleUploads()).toBe(1)
+    advance(23 * 60 * 60 * 1000)
+    store.appendChunk(fresh.upload_id, 0, Buffer.from('abcd'))
+    advance(2 * 60 * 60 * 1000)
+    store.initUpload({
+      roomId: 'room-a',
+      filename: 'next',
+      expectedSize: 1,
+      maxRoomBytes: 11,
+      uploaderId: 'alice',
+    })
+    expect(store.gcStaleUploads()).toBe(0)
     expect(existsSync(stalePart)).toBe(false)
     expect(existsSync(freshPart)).toBe(true)
     expect(() => store.appendChunk(stale.upload_id, 4, Buffer.from('x'))).toThrow(

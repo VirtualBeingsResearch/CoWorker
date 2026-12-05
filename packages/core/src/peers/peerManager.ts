@@ -105,6 +105,9 @@ export interface JoinedRemoteRoom {
   host_endpoints: string[]
   history_visible_from_seq: number
   joined_at: string
+  /** Original room authority until the accepted migration's signed notice arrives. */
+  awaiting_notice_from?: string
+  migrated_from?: { host_node_id: string; room_id: string }
 }
 
 export interface PeerSendResult {
@@ -311,12 +314,17 @@ function normalizeEndpointForMatch(raw: string): string {
   if (!trimmed) return ''
   try {
     const parsed = new URL(trimmed)
-    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname.replace(
-      /\/+$/g,
-      '',
-    )}`
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    )
+      return ''
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/g, '')}`
   } catch {
-    return trimmed.toLowerCase()
+    return ''
   }
 }
 
@@ -341,10 +349,9 @@ export function applyEndpointMappings(
   const out: string[] = []
   const seen = new Set<string>()
   for (const raw of endpoints ?? []) {
-    const original = cleanString(raw).replace(/\/+$/g, '')
-    if (!original) continue
-    const normalized = normalizeEndpointForMatch(original)
-    let mapped = original
+    const normalized = normalizeEndpointForMatch(raw)
+    if (!normalized) continue
+    let mapped = normalized
     for (const mapping of prepared) {
       if (normalized !== mapping.from && !normalized.startsWith(`${mapping.from}/`)) continue
       mapped = `${mapping.to}${normalized.slice(mapping.from.length)}`
@@ -363,21 +370,22 @@ export function applyEndpointMappings(
  * third-party peer unless an explicit mapping or relay proves otherwise.
  */
 export function isLoopbackOrPrivateEndpoint(url: string): boolean {
-  const trimmed = cleanString(url)
-  if (!trimmed) return true
-  let hostname: string
-  try {
-    hostname = new URL(trimmed).hostname
-  } catch {
-    const withoutScheme = trimmed.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, '')
-    const authority = withoutScheme.split(/[/?#]/, 1)[0] ?? ''
-    hostname = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority
-    hostname = hostname.replace(/:\d+$/, '')
-  }
-  const host = hostname
+  const normalized = normalizeEndpointForMatch(url)
+  if (!normalized) return true
+  const hostname = new URL(normalized).hostname
+  let host = hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
     .replace(/\.$/, '')
+  // WHATWG URL canonicalizes IPv4-mapped IPv6 to two hexadecimal words.
+  const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(host)
+  if (mapped) {
+    const high = parseInt(mapped[1]!, 16)
+    const low = parseInt(mapped[2]!, 16)
+    host = [high >>> 8, high & 255, low >>> 8, low & 255].join('.')
+  }
+  if (/^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host)) return true
+  if (/^169\.254\./.test(host)) return true
   if (!host) return true
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   if (host === '::1' || host === '0.0.0.0' || host === '::') return true
@@ -609,7 +617,14 @@ function normalizeJoinedRoom(raw: unknown): JoinedRemoteRoom | null {
       0,
       Math.trunc(Number(record['history_visible_from_seq']) || 0),
     ),
+    ...(typeof asRecord(record['migrated_from'])?.['room_id'] === 'string' &&
+    typeof asRecord(record['migrated_from'])?.['host_node_id'] === 'string'
+      ? { migrated_from: record['migrated_from'] as JoinedRemoteRoom['migrated_from'] }
+      : {}),
     joined_at: cleanString(record['joined_at']) || new Date().toISOString(),
+    ...(cleanString(record['awaiting_notice_from'])
+      ? { awaiting_notice_from: cleanString(record['awaiting_notice_from']) }
+      : {}),
   }
 }
 
@@ -698,6 +713,8 @@ export class PeerManager {
   private readonly joinedRoomsPath: string
   private readonly migrationRequestsPath: string
   private readonly db: DatabaseSync
+  private closed = false
+  private flushing = false
   private settings: PeerSettings = defaultPeerSettings()
   private peers = new Map<string, PeerRecord>()
   private invites = new Map<string, PendingRoomInvite>()
@@ -1021,6 +1038,10 @@ export class PeerManager {
       if (token) next.auth_token = token
       else delete next.auth_token
     }
+    if (!next.enabled) {
+      this.db.prepare('DELETE FROM peer_outbox WHERE target_node_id = ?').run(id)
+      this.streamListeners.delete(id)
+    }
     this.peers.set(id, next)
     this.persistPeers()
     return deepClone(next)
@@ -1028,7 +1049,11 @@ export class PeerManager {
 
   removePeer(nodeId: string): boolean {
     const removed = this.peers.delete(cleanString(nodeId))
-    if (removed) this.persistPeers()
+    if (removed) {
+      this.db.prepare('DELETE FROM peer_outbox WHERE target_node_id = ?').run(cleanString(nodeId))
+      this.streamListeners.delete(cleanString(nodeId))
+      this.persistPeers()
+    }
     return removed
   }
 
@@ -1219,11 +1244,22 @@ export class PeerManager {
     const hostNodeId = cleanString(roomRecord.host_node_id) || peer.node_id
     if (hostNodeId !== peer.node_id) throw new Error(tr('peer.host_mismatch'))
     roomRecord.host_node_id = hostNodeId
-    const localMembers = (Array.isArray(roomRecord.members) ? roomRecord.members : []).filter(
-      (member) => member && member.status !== 'left' && member.status !== 'kicked',
+    const exposed = new Set(
+      this.listExposedSpritesForPeer(peer.node_id).map((s) => `sprite:${s.id}`),
     )
-    const participating = localMembers.filter(
-      (member) => memberNodeId(member) === this.identity.node_id,
+    const sourceSeq = Number(messageValue['seq']) || 0
+    const participating = (Array.isArray(roomRecord.members) ? roomRecord.members : []).filter(
+      (member) => {
+        if (!member || member.status !== 'active' || memberNodeId(member) !== this.identity.node_id)
+          return false
+        if (
+          roomRecord.revoked_member_ids?.includes(member.id) ||
+          sourceSeq < (member.history_visible_from_seq ?? 0)
+        )
+          return false
+        const actor = memberRemoteActor(member)
+        return actor === 'main' || actor === 'user' || exposed.has(actor)
+      },
     )
     if (participating.length === 0) {
       throw new Error(
@@ -1276,6 +1312,9 @@ export class PeerManager {
       ...(cleanString(messageValue['thread_root_id'])
         ? { thread_root_id: cleanString(messageValue['thread_root_id']) }
         : {}),
+      recipient_owner_ids: participating
+        .map(memberOwnerForRemoteActor)
+        .filter((id): id is string => !!id),
       extra: {
         ...extra,
         peer_node_id: peer.node_id,
@@ -1285,7 +1324,7 @@ export class PeerManager {
         room_id: roomId,
       },
     })
-    const mentionAll = isMentionAll(content, rawMentions)
+    const mentionAll = isMentionAll(content, mentionTokens)
     const deliveries: Array<{ member_id: string; owner_id: string; route: string }> = []
     for (const member of participating) {
       const memberActor = memberRemoteActor(member)
@@ -1293,7 +1332,7 @@ export class PeerManager {
       if (echo) continue
       const ownerId = memberOwnerForRemoteActor(member)
       if (!ownerId) continue
-      const isMention = mentionMatches(member, rawMentions, mentionAll)
+      const isMention = mentionMatches(member, mentionTokens, mentionAll)
       const rendered = this.renderRemoteRoomInbound(roomRecord, member, message)
       if (!this.router.getOwner(ownerId)) {
         log.warn(`peer room ${roomId}: no attention target for ${ownerId}`)
@@ -1301,12 +1340,16 @@ export class PeerManager {
       }
       let attentionMode: AttentionMode | 'mention_only' =
         member.attention_mode ?? (member.kind === 'main' ? 'immediate' : 'mention_or_badge')
-      if (mentionAll) attentionMode = 'badge'
+      if (mentionAll || (message.thread_root_id && !isMention && attentionMode === 'immediate')) {
+        attentionMode = 'badge'
+      }
       try {
         const result = await this.router.routeInbound(ownerId, message, {
           is_mention: isMention,
           is_direct: false,
           is_system_alert: false,
+          force_badge:
+            roomRecord.max_auto_hops > 0 && roomRecord.auto_hops_count > roomRecord.max_auto_hops,
           attention_mode: attentionMode,
           render_content: rendered,
           source: 'room',
@@ -1354,7 +1397,16 @@ export class PeerManager {
     }
     if (message.thread_root_id) {
       const target = this.mailbox.getMessage(message.thread_root_id)
-      if (target) {
+      const floor = this.mailbox.getRecipientVisibilityFloor(
+        memberOwnerForRemoteActor(member) ?? '',
+        message.channel_key,
+      )
+      if (
+        target?.channel_key === message.channel_key &&
+        !target.recalled_at &&
+        floor !== null &&
+        target.seq >= floor
+      ) {
         lines.push(
           tr('room.inbound_thread_context', {
             seq: target.seq,
@@ -1513,6 +1565,28 @@ export class PeerManager {
     return await this.sendOrQueue(peer, envelope, `peer:${peer.node_id}:${targetActor}`)
   }
 
+  private roomDmAllowed(peer: PeerRecord, payload: Record<string, unknown>): boolean {
+    const extra = asRecord(payload['extra'])
+    const roomId = cleanString(extra?.['room_id'])
+    if (!roomId) return !extra?.['room_channel_key']
+    const room = this.getRooms()?.getRoom(roomId)
+    if (!room?.allow_member_dm || room.migrated_to) return false
+    const active = room.members.filter(
+      (m) => m.status === 'active' && !room.revoked_member_ids?.includes(m.id),
+    )
+    const caller = cleanString(extra?.['caller_member_id']) || cleanString(payload['from_actor'])
+    return (
+      active.some((m) => m.id === caller) &&
+      active.some(
+        (m) =>
+          m.kind === 'peer' &&
+          memberNodeId(m) === peer.node_id &&
+          memberRemoteActor(m) === payload['to_actor'] &&
+          (!extra?.['target_member_id'] || m.id === extra['target_member_id']),
+      )
+    )
+  }
+
   async handleInboundPeerDm(envelope: SignedPeerEnvelope): Promise<InboundPeerDmResult> {
     const verified = this.verifyInboundEnvelope(envelope)
     if (verified.duplicate) return { duplicate: true, peer: verified.peer }
@@ -1557,9 +1631,17 @@ export class PeerManager {
     }
     const channelKey = peerDmChannelKey(peer.node_id, fromActor)
     const extra = asRecord(payload['extra']) ?? {}
-    const roomName = cleanString(extra['room_name'])
-    const roomChannelKey = cleanString(extra['room_channel_key'])
+    const roomId = cleanString(extra['room_id'])
+    if (roomId && !ROOM_ID_PATTERN.test(roomId))
+      throw new Error(tr('room.invalid_id', { id: roomId }))
+    const roomName = roomId ? cleanString(extra['room_name']) || roomId : ''
+    const callerId = cleanString(extra['caller_member_id']) || fromActor
+    const targetId = cleanString(extra['target_member_id']) || `${toActor}@${this.identity.node_id}`
+    const roomChannelKey = roomId
+      ? `room_dm:${roomId}@${peer.node_id}:${[callerId, targetId].map(encodeURIComponent).sort().join(':')}`
+      : ''
     const message = this.mailbox.appendMessage({
+      recipient_owner_ids: [ownerId],
       channel_key: roomChannelKey || channelKey,
       channel_label: roomName || peer.display_name,
       speaker_kind: 'peer',
@@ -1902,8 +1984,21 @@ export class PeerManager {
     const targetPeerNodeIds = new Set(stringArray(input.target_peer_node_ids))
     const ownedNodeIds = new Set(stringArray(input.owned_node_ids))
     const nodesTrustingTarget = new Set(stringArray(input.nodes_trusting_target))
-    const hasRelayOnly =
-      resolvedEndpoints.length > 0 && resolvedEndpoints.every((url) => isRelayEndpoint(url))
+    const publicEndpoints = resolvedEndpoints.filter((url) => !isLoopbackOrPrivateEndpoint(url))
+    const hasRelayOnly = publicEndpoints.length > 0 && publicEndpoints.every(isRelayEndpoint)
+    let targetProbed: boolean | undefined
+    const probeTarget = async () => {
+      if (!input.probeEndpoint) return true
+      if (targetProbed !== undefined) return targetProbed
+      for (const endpoint of publicEndpoints) {
+        try {
+          if (await input.probeEndpoint(endpoint)) return (targetProbed = true)
+        } catch {
+          // Try the next usable URL.
+        }
+      }
+      return (targetProbed = false)
+    }
     const selfEndpoints = (): string[] => {
       const endpoints = this.getLocalEndpoints()
       return [
@@ -1925,7 +2020,13 @@ export class PeerManager {
     const seen = new Set<string>()
     const members = Array.isArray(input.room?.members) ? input.room.members : []
     for (const member of members) {
-      if (!member || typeof member !== 'object' || member.kind === 'user') continue
+      if (
+        !member ||
+        member.status !== 'active' ||
+        member.kind === 'user' ||
+        input.room.revoked_member_ids?.includes(member.id)
+      )
+        continue
       const nodeId =
         member.kind === 'peer'
           ? cleanString(member.node_id) || memberNodeId(member)
@@ -1948,39 +2049,12 @@ export class PeerManager {
       } else {
         let reachable = true
         reasonCode = ''
-        if (resolvedEndpoints.length === 0) {
+        if (!publicEndpoints.length) {
           reachable = false
           reasonCode = 'target_no_reachable_endpoint'
-        } else {
-          const targetHasPublicEndpoint = resolvedEndpoints.some(
-            (url) => !isLoopbackOrPrivateEndpoint(url),
-          )
-          const memberHasPublicEndpoint = memberEndpoints.some(
-            (url) => !isLoopbackOrPrivateEndpoint(url),
-          )
-          // A remote peer that only advertises public addresses cannot reach a
-          // target bound to loopback/private addresses without a mapping/relay.
-          if (!targetHasPublicEndpoint && memberHasPublicEndpoint) {
-            reachable = false
-            reasonCode = 'target_no_reachable_endpoint'
-          }
-        }
-        if (reachable && input.probeEndpoint && resolvedEndpoints.length > 0) {
-          let probed = false
-          for (const endpoint of resolvedEndpoints) {
-            try {
-              if (await input.probeEndpoint(endpoint)) {
-                probed = true
-                break
-              }
-            } catch {
-              // A throwing probe is a failed probe.
-            }
-          }
-          if (!probed) {
-            reachable = false
-            reasonCode = 'endpoint_probe_failed'
-          }
+        } else if (!(await probeTarget())) {
+          reachable = false
+          reasonCode = 'endpoint_probe_failed'
         }
         if (!reachable) {
           status = 'unreachable'
@@ -2131,26 +2205,27 @@ export class PeerManager {
     )
     const oldKey = `${peer.node_id}\u0000${roomId}`
     const newKey = `${newHostNodeId}\u0000${newRoomId}`
-    const previous = this.joinedRooms.get(oldKey)
-    if (previous) {
-      this.joinedRooms.delete(oldKey)
-      this.joinedRooms.set(newKey, {
-        room_id: newRoomId,
-        room_name: previous.room_name,
-        room_kind: previous.room_kind,
-        host_node_id: newHostNodeId,
-        host_endpoints: mappedEndpoints,
-        history_visible_from_seq: previous.history_visible_from_seq,
-        joined_at: previous.joined_at,
-      })
-      this.persistJoinedRooms()
-    } else {
-      const existing = this.joinedRooms.get(newKey)
-      if (existing && mappedEndpoints.length > 0) {
-        existing.host_endpoints = mappedEndpoints
-        this.persistJoinedRooms()
-      }
-    }
+    const acceptedKey = `${newHostNodeId}\u0000${roomId}`
+    const accepted = this.joinedRooms.get(acceptedKey)
+    const sourceKey = this.joinedRooms.has(oldKey)
+      ? oldKey
+      : accepted?.awaiting_notice_from === peer.node_id
+        ? acceptedKey
+        : null
+    const previous = sourceKey && this.joinedRooms.get(sourceKey)
+    if (!sourceKey || !previous) throw new Error(tr('peer.host_mismatch'))
+    this.joinedRooms.delete(sourceKey)
+    this.joinedRooms.set(newKey, {
+      room_id: newRoomId,
+      room_name: previous.room_name,
+      room_kind: previous.room_kind,
+      host_node_id: newHostNodeId,
+      migrated_from: { host_node_id: peer.node_id, room_id: roomId },
+      host_endpoints: mappedEndpoints,
+      history_visible_from_seq: previous.history_visible_from_seq,
+      joined_at: previous.joined_at,
+    })
+    this.persistJoinedRooms()
     const hostPeer = this.peers.get(newHostNodeId)
     if (hostPeer && mappedEndpoints.length > 0) {
       this.peers.set(hostPeer.node_id, {
@@ -2285,9 +2360,30 @@ export class PeerManager {
     }
     const existing = this.migrationRequests.get(requestId)
     if (existing) {
-      await this.emitPeerEvent({ type: 'peer.migration.request', request: deepClone(existing) })
+      if (
+        existing.old_host_node_id !== peer.node_id ||
+        existing.room_id !== roomId ||
+        existing.new_host_node_id !== newHostNodeId
+      )
+        throw new Error(tr('peer.host_mismatch'))
       return deepClone(existing)
     }
+    const moved = [...this.joinedRooms.values()].some(
+      (room) =>
+        room.host_node_id === newHostNodeId &&
+        room.migrated_from?.room_id === roomId &&
+        room.migrated_from.host_node_id === peer.node_id,
+    )
+    if (!moved && !this.isJoinedRemoteRoom(roomId, peer.node_id))
+      throw new Error(tr('peer.host_mismatch'))
+    const pending = [...this.migrationRequests.values()].find(
+      (item) =>
+        item.status === 'pending' &&
+        item.room_id === roomId &&
+        item.old_host_node_id === peer.node_id &&
+        item.new_host_node_id === newHostNodeId,
+    )
+    if (pending) return deepClone(pending)
     const timestamp = nowIso(this.now)
     const mappings = normalizeEndpointAddressMappings(payload['address_mappings'])
     const request: PendingMigrationRequest = {
@@ -2334,18 +2430,28 @@ export class PeerManager {
     if (request.status === 'declined') {
       throw new Error(tr('peer.migration_request_not_pending', { id }))
     }
+    if (request.status === 'accepted') {
+      const peer = this.getPeer(request.new_host_node_id)
+      if (!peer) throw new Error(tr('peer.peer_missing', { node_id: request.new_host_node_id }))
+      return { request: deepClone(request), peer }
+    }
+    if (!this.peers.get(request.old_host_node_id)?.enabled)
+      throw new Error(tr('peer.host_mismatch'))
+    const decoded = decodePairingBundle(request.new_host_card_bundle)
+    if (decoded.peerExtension?.node_id !== request.new_host_node_id)
+      throw new Error(tr('peer.host_mismatch'))
     const updated: PendingMigrationRequest = {
       ...request,
       status: 'accepted',
       updated_at: nowIso(this.now),
     }
+    this.upsertPeerFromCard({
+      cardOrBundle: decoded.card,
+      displayName: updated.new_host_name,
+      allowAutoJoinRooms: this.peers.get(updated.new_host_node_id)?.allow_auto_join_rooms ?? true,
+    })
     this.migrationRequests.set(id, updated)
     this.persistMigrationRequests()
-    this.upsertPeerFromCard({
-      cardOrBundle: updated.new_host_card_bundle,
-      displayName: updated.new_host_name,
-      allowAutoJoinRooms: true,
-    })
     const mappedEndpoints = applyEndpointMappings(
       updated.new_host_endpoints,
       updated.address_mappings ?? [],
@@ -2366,7 +2472,10 @@ export class PeerManager {
       this.joinedRooms.set(`${updated.new_host_node_id}\u0000${oldRoom.room_id}`, {
         ...oldRoom,
         host_node_id: updated.new_host_node_id,
-        host_endpoints: mappedEndpoints.length > 0 ? mappedEndpoints : oldRoom.host_endpoints,
+        awaiting_notice_from: updated.old_host_node_id,
+        migrated_from: { host_node_id: updated.old_host_node_id, room_id: updated.room_id },
+        host_endpoints:
+          mappedEndpoints.length > 0 ? mappedEndpoints : (stored?.endpoints.direct_urls ?? []),
       })
       this.persistJoinedRooms()
     }
@@ -2675,10 +2784,9 @@ export class PeerManager {
   private enqueueOutbox(peer: PeerRecord, envelope: SignedPeerEnvelope, error: string): void {
     const now = this.now()
     const nextRetry = new Date(now.getTime() + OUTBOX_BACKOFF_MS[0]!).toISOString()
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO peer_outbox
+    this.db
+      .prepare(
+        `INSERT INTO peer_outbox
              (event_id, target_node_id, envelope_json, attempts, next_retry_at, last_error, created_at)
            VALUES (?, ?, ?, 0, ?, ?, ?)
            ON CONFLICT(event_id) DO UPDATE SET
@@ -2686,18 +2794,15 @@ export class PeerManager {
              envelope_json = excluded.envelope_json,
              next_retry_at = excluded.next_retry_at,
              last_error = excluded.last_error`,
-        )
-        .run(
-          envelope.event_id,
-          peer.node_id,
-          JSON.stringify(envelope),
-          nextRetry,
-          error,
-          now.toISOString(),
-        )
-    } catch (err) {
-      log.warn(`peer outbox enqueue for ${peer.node_id} failed:`, err)
-    }
+      )
+      .run(
+        envelope.event_id,
+        peer.node_id,
+        JSON.stringify(envelope),
+        nextRetry,
+        error,
+        now.toISOString(),
+      )
   }
 
   private async sendOrQueue(
@@ -2705,6 +2810,12 @@ export class PeerManager {
     envelope: SignedPeerEnvelope,
     contextFallback: string,
   ): Promise<PeerSendResult> {
+    if (
+      this.closed ||
+      (envelope.type === 'peer.dm' && !this.roomDmAllowed(peer, asRecord(envelope.payload) ?? {}))
+    ) {
+      return { delivered: false, queued: false, event_id: envelope.event_id }
+    }
     const attempt = await this.deliverEnvelope(peer, envelope, contextFallback)
     if (attempt.delivered) {
       return {
@@ -2817,6 +2928,20 @@ export class PeerManager {
 
   /** Retry due outbox entries with exponential backoff; delete after 20 attempts. */
   async flushOutbox(): Promise<{ attempted: number; delivered: number; retried: number }> {
+    if (this.closed || this.flushing) return { attempted: 0, delivered: 0, retried: 0 }
+    this.flushing = true
+    try {
+      return await this.flushDueOutbox()
+    } finally {
+      this.flushing = false
+    }
+  }
+
+  private async flushDueOutbox(): Promise<{
+    attempted: number
+    delivered: number
+    retried: number
+  }> {
     const now = this.now()
     const rows = this.db
       .prepare(
@@ -2829,7 +2954,7 @@ export class PeerManager {
     let retried = 0
     for (const row of rows) {
       const peer = this.peers.get(row.target_node_id)
-      if (!peer) {
+      if (!peer?.enabled) {
         this.db.prepare('DELETE FROM peer_outbox WHERE event_id = ?').run(row.event_id)
         continue
       }
@@ -2840,7 +2965,20 @@ export class PeerManager {
         this.db.prepare('DELETE FROM peer_outbox WHERE event_id = ?').run(row.event_id)
         continue
       }
-      const attempt = await this.deliverEnvelope(peer, envelope, `peer:${peer.node_id}:main`)
+      const payload = asRecord(envelope.payload) ?? {}
+      if (envelope.type === 'peer.dm' && !this.roomDmAllowed(peer, payload)) {
+        this.db.prepare('DELETE FROM peer_outbox WHERE event_id = ?').run(row.event_id)
+        continue
+      }
+      if (peer.kind === 'coworker') {
+        envelope = signPeerEnvelope(
+          { ...envelope, timestamp: nowIso(this.now) },
+          this.identity.private_key_pem,
+        )
+      }
+      const target = cleanString(payload['to_actor']) || 'main'
+      const attempt = await this.deliverEnvelope(peer, envelope, `peer:${peer.node_id}:${target}`)
+      if (this.closed) break
       if (attempt.delivered) {
         this.db.prepare('DELETE FROM peer_outbox WHERE event_id = ?').run(row.event_id)
         this.recordMetric(peer.node_id, { outboxRetries: 1 })
@@ -2874,6 +3012,7 @@ export class PeerManager {
   }
 
   close(): void {
+    this.closed = true
     this.streamListeners.clear()
     try {
       this.db.close()

@@ -3,6 +3,9 @@ import {
   closeSync,
   createReadStream,
   existsSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -99,9 +102,7 @@ function nowIso(now: () => Date): string {
 }
 
 function toPositiveInt(raw: unknown): number | null {
-  const value = Number(raw)
-  if (!Number.isFinite(value) || value <= 0) return null
-  return Math.trunc(value)
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : null
 }
 
 function normalizeKind(raw: unknown): string {
@@ -130,7 +131,7 @@ function normalizeAttachmentId(raw: unknown): string | null {
 function normalizeMessageSeq(raw: unknown): number | null {
   if (raw === undefined || raw === null || raw === '') return null
   const value = Number(raw)
-  if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value)) {
+  if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(tr('room.attachment.invalid_message_seq', { seq: String(raw) }))
   }
   return value
@@ -147,7 +148,7 @@ function normalizeCreatedAt(raw: unknown): string | null {
 }
 
 function rowToAttachment(row: Record<string, unknown>): RoomAttachmentRecord {
-  const messageSeq = Number(row['message_seq'])
+  const messageSeq = row['message_seq']
   return {
     attachment_id: String(row['attachment_id'] ?? ''),
     room_id: String(row['room_id'] ?? ''),
@@ -157,7 +158,7 @@ function rowToAttachment(row: Record<string, unknown>): RoomAttachmentRecord {
     size: Number(row['size'] ?? 0),
     kind: String(row['kind'] ?? 'file'),
     uploader_id: String(row['uploader_id'] ?? ''),
-    message_seq: Number.isFinite(messageSeq) ? messageSeq : null,
+    message_seq: messageSeq == null ? null : Number(messageSeq),
     created_at: String(row['created_at'] ?? ''),
     last_access_at: String(row['last_access_at'] ?? ''),
   }
@@ -177,6 +178,7 @@ export class RoomAttachmentStore {
   private readonly filePath: string
   private readonly now: () => Date
   private closed = false
+  private nextUploadGcAt = 0
 
   constructor(options: string | RoomAttachmentStoreOptions = {}) {
     const resolved = typeof options === 'string' ? { filePath: options } : options
@@ -276,6 +278,7 @@ export class RoomAttachmentStore {
     for (const addition of [
       { name: 'target_attachment_id', ddl: 'target_attachment_id TEXT' },
       { name: 'target_message_seq', ddl: 'target_message_seq INTEGER' },
+      { name: 'last_activity_at', ddl: 'last_activity_at TEXT' },
       { name: 'target_created_at', ddl: 'target_created_at TEXT' },
     ]) {
       if (columns.has(addition.name)) continue
@@ -362,6 +365,24 @@ export class RoomAttachmentStore {
     return Number(row?.['total'] ?? 0)
   }
 
+  private transaction<T>(change: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = change()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private existingTarget(id: string | null): RoomAttachmentRecord | null {
+    if (!id) return null
+    const row = this.db.prepare('SELECT * FROM room_attachments WHERE attachment_id = ?').get(id)
+    return row ? rowToAttachment(row) : null
+  }
+
   initUpload(input: InitRoomUploadInput): {
     upload_id: string
     chunk_size: number
@@ -373,8 +394,13 @@ export class RoomAttachmentStore {
     if (!filename) throw new Error(tr('room.attachment.invalid_filename'))
     const expectedSize = toPositiveInt(input.expectedSize)
     if (expectedSize === null) throw new Error(tr('room.attachment.invalid_size'))
-    const maxFileBytes = toPositiveInt(input.maxFileBytes) ?? DEFAULT_MAX_ATTACHMENT_BYTES
-    const maxRoomBytes = toPositiveInt(input.maxRoomBytes) ?? DEFAULT_MAX_ROOM_STORAGE_BYTES
+    const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES
+    const maxRoomBytes = input.maxRoomBytes ?? DEFAULT_MAX_ROOM_STORAGE_BYTES
+    for (const limit of [maxFileBytes, maxRoomBytes]) {
+      if (toPositiveInt(limit) === null) {
+        throw new Error(tr('room.byte_limit_invalid', { value: String(limit) }))
+      }
+    }
     if (expectedSize > maxFileBytes) {
       throw new Error(
         tr('room.attachment.file_too_large', { size: expectedSize, limit: maxFileBytes }),
@@ -386,55 +412,77 @@ export class RoomAttachmentStore {
     const attachmentId = normalizeAttachmentId(input.attachmentId)
     const messageSeq = normalizeMessageSeq(input.messageSeq)
     const targetCreatedAt = normalizeCreatedAt(input.createdAt)
-    // Re-uploading an attachment that already exists in this room is a no-op
-    // that still creates a staged upload so the streaming caller can complete
-    // its chunk sequence idempotently (and without double-counting quota).
-    const existing = attachmentId
-      ? this.db
-          .prepare(
-            'SELECT 1 AS present FROM room_attachments WHERE room_id = ? AND attachment_id = ?',
-          )
-          .get(roomId, attachmentId)
-      : undefined
-    if (!existing) {
-      const usage = this.getRoomUsageBytes(roomId)
-      if (usage + expectedSize > maxRoomBytes) {
-        throw new Error(
-          tr('room.attachment.quota_exceeded', {
-            requested: expectedSize,
-            used: usage,
-            limit: maxRoomBytes,
-          }),
-        )
-      }
+    const sha256 = input.sha256?.trim().toLowerCase() ?? null
+    if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) {
+      throw new Error(tr('room.attachment.invalid_sha256'))
+    }
+    const now = this.now().getTime()
+    if (now >= this.nextUploadGcAt) {
+      this.gcStaleUploads()
+      this.nextUploadGcAt = now + 60 * 60 * 1000
     }
     const uploadId = `upl_${randomBytes(10).toString('hex')}`
-    const createdAt = nowIso(this.now)
-    mkdirSync(this.uploadDir(roomId), { recursive: true })
     const partPath = path.join(this.uploadDir(roomId), `${uploadId}.part`)
-    closeSync(openSync(partPath, 'w'))
-    this.db
-      .prepare(
-        `INSERT INTO room_uploads
-          (upload_id, room_id, filename, media_type, expected_size, sha256, kind,
-           uploader_id, uploaded_bytes, created_at, target_attachment_id,
-           target_message_seq, target_created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-      )
-      .run(
-        uploadId,
-        roomId,
-        filename,
-        mediaType,
-        expectedSize,
-        input.sha256?.trim() || null,
-        normalizeKind(input.kind),
-        uploaderId,
-        createdAt,
-        attachmentId,
-        messageSeq,
-        targetCreatedAt,
-      )
+    let partCreated = false
+    try {
+      this.transaction(() => {
+        const existing = this.existingTarget(attachmentId)
+        if (
+          existing &&
+          (existing.room_id !== roomId ||
+            existing.size !== expectedSize ||
+            (sha256 !== null && existing.sha256 !== sha256))
+        ) {
+          throw new Error(tr('room.attachment.id_conflict', { id: existing.attachment_id }))
+        }
+        const reserved = this.db
+          .prepare(
+            'SELECT COALESCE(SUM(expected_size), 0) AS bytes FROM room_uploads WHERE room_id = ?',
+          )
+          .get(roomId)
+        const usage = this.getRoomUsageBytes(roomId) + Number(reserved?.['bytes'] ?? 0)
+        // A replay of one already-accounted migration id is permitted at quota;
+        // it must match the existing bytes and also reserves its staging size.
+        if (expectedSize > maxRoomBytes - usage + (existing?.size ?? 0)) {
+          throw new Error(
+            tr('room.attachment.quota_exceeded', {
+              requested: expectedSize,
+              used: usage,
+              limit: maxRoomBytes,
+            }),
+          )
+        }
+        this.db
+          .prepare(
+            `INSERT INTO room_uploads
+              (upload_id, room_id, filename, media_type, expected_size, sha256, kind,
+               uploader_id, uploaded_bytes, created_at, target_attachment_id,
+               target_message_seq, target_created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+          )
+          .run(
+            uploadId,
+            roomId,
+            filename,
+            mediaType,
+            expectedSize,
+            sha256 ?? existing?.sha256 ?? null,
+            normalizeKind(input.kind),
+            uploaderId,
+            nowIso(this.now),
+            attachmentId,
+            messageSeq,
+            targetCreatedAt,
+          )
+        mkdirSync(this.uploadDir(roomId), { recursive: true })
+        const fd = openSync(partPath, 'wx')
+        partCreated = true
+        closeSync(fd)
+      })
+    } catch (error) {
+      if (partCreated) rmSync(partPath, { force: true })
+      throw error
+    }
     return { upload_id: uploadId, chunk_size: ROOM_ATTACHMENT_CHUNK_SIZE, uploaded_bytes: 0 }
   }
 
@@ -444,52 +492,60 @@ export class RoomAttachmentStore {
     data: Buffer | Uint8Array,
   ): { upload_id: string; uploaded_bytes: number } {
     this.assertOpen()
-    const upload = this.uploadRow(uploadId)
-    if (!upload) {
-      throw new Error(tr('room.attachment.upload_missing', { id: uploadId.trim() }))
-    }
-    const start = Number(offset)
-    if (!Number.isFinite(start) || start < 0 || Math.trunc(start) !== upload.uploaded_bytes) {
-      throw new Error(
-        tr('room.attachment.offset_invalid', {
-          offset: String(offset),
-          expected: upload.uploaded_bytes,
-        }),
-      )
-    }
-    const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
-    if (chunk.byteLength === 0) {
-      return { upload_id: upload.upload_id, uploaded_bytes: upload.uploaded_bytes }
-    }
-    const nextSize = upload.uploaded_bytes + chunk.byteLength
-    if (nextSize > upload.expected_size) {
-      throw new Error(tr('room.attachment.size_exceeded', { expected: upload.expected_size }))
-    }
-    const partPath = path.join(this.uploadDir(upload.room_id), `${upload.upload_id}.part`)
-    mkdirSync(path.dirname(partPath), { recursive: true })
-    const fd = openSync(partPath, existsSync(partPath) ? 'r+' : 'w')
-    try {
-      writeSync(fd, chunk, 0, chunk.byteLength, upload.uploaded_bytes)
-    } finally {
-      closeSync(fd)
-    }
-    this.db
-      .prepare('UPDATE room_uploads SET uploaded_bytes = ? WHERE upload_id = ?')
-      .run(nextSize, upload.upload_id)
-    return { upload_id: upload.upload_id, uploaded_bytes: nextSize }
-  }
-
-  private async hashFile(filePath: string): Promise<string> {
-    return await new Promise<string>((resolve, reject) => {
-      const hash = createHash('sha256')
-      const stream = createReadStream(filePath)
-      stream.on('error', reject)
-      stream.on('data', (chunk) => hash.update(chunk))
-      stream.on('end', () => resolve(hash.digest('hex')))
+    return this.transaction(() => {
+      const upload = this.uploadRow(uploadId)
+      if (!upload) {
+        throw new Error(tr('room.attachment.upload_missing', { id: uploadId.trim() }))
+      }
+      if (!Number.isSafeInteger(offset) || offset !== upload.uploaded_bytes) {
+        throw new Error(
+          tr('room.attachment.offset_invalid', {
+            offset: String(offset),
+            expected: upload.uploaded_bytes,
+          }),
+        )
+      }
+      if (data.byteLength === 0) return { upload_id: upload.upload_id, uploaded_bytes: offset }
+      const nextSize = offset + data.byteLength
+      if (nextSize > upload.expected_size) {
+        throw new Error(tr('room.attachment.size_exceeded', { expected: upload.expected_size }))
+      }
+      const partPath = path.join(this.uploadDir(upload.room_id), `${upload.upload_id}.part`)
+      const fd = openSync(partPath, 'r+')
+      try {
+        const { size } = fstatSync(fd)
+        if (size < offset) throw new Error(tr('room.attachment.staging_inconsistent'))
+        // A previous interrupted append may have written unacknowledged bytes.
+        if (size > offset) ftruncateSync(fd, offset)
+        let written = 0
+        while (written < data.byteLength) {
+          const count = writeSync(fd, data, written, data.byteLength - written, offset + written)
+          if (count === 0) throw new Error(tr('room.attachment.staging_inconsistent'))
+          written += count
+        }
+      } finally {
+        closeSync(fd)
+      }
+      this.db
+        .prepare(
+          'UPDATE room_uploads SET uploaded_bytes = ?, last_activity_at = ? WHERE upload_id = ?',
+        )
+        .run(nextSize, nowIso(this.now), upload.upload_id)
+      return { upload_id: upload.upload_id, uploaded_bytes: nextSize }
     })
   }
 
-  async completeUpload(uploadId: string): Promise<RoomAttachmentRecord> {
+  private async hashFile(filePath: string): Promise<{ sha256: string; size: number }> {
+    const hash = createHash('sha256')
+    let size = 0
+    for await (const chunk of createReadStream(filePath)) {
+      hash.update(chunk)
+      size += chunk.length
+    }
+    return { sha256: hash.digest('hex'), size }
+  }
+
+  async completeUpload(uploadId: string, beforeCommit?: () => void): Promise<RoomAttachmentRecord> {
     this.assertOpen()
     const upload = this.uploadRow(uploadId)
     if (!upload) {
@@ -505,36 +561,44 @@ export class RoomAttachmentStore {
       )
     }
     const partPath = path.join(this.uploadDir(upload.room_id), `${upload.upload_id}.part`)
-    const sha256 = await this.hashFile(partPath)
-    const blobDir = this.blobDir(upload.room_id)
-    mkdirSync(blobDir, { recursive: true })
-    const blobPath = path.join(blobDir, sha256)
-    if (existsSync(blobPath)) {
-      rmSync(partPath, { force: true })
-    } else {
-      renameSync(partPath, blobPath)
-    }
-    // Idempotent migration re-upload: the exact preserved id already exists on
-    // this host, so keep the existing row (including its pinned message_seq).
-    if (upload.attachment_id) {
-      const existing = this.getAttachment(upload.room_id, upload.attachment_id)
-      if (existing) {
-        this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(upload.upload_id)
-        return {
-          attachment_id: existing.attachment_id,
-          room_id: existing.room_id,
-          sha256: existing.sha256,
-          filename: existing.filename,
-          media_type: existing.media_type,
-          size: existing.size,
-          kind: existing.kind,
-          uploader_id: existing.uploader_id,
-          message_seq: existing.message_seq,
-          created_at: existing.created_at,
-          last_access_at: existing.last_access_at,
-        }
+    const { sha256, size } = await this.hashFile(partPath)
+    const result = this.transaction(() => {
+      // Hashing yields: another completion, room deletion or GC may have won.
+      if (!this.uploadRow(upload.upload_id)) {
+        throw new Error(tr('room.attachment.upload_missing', { id: upload.upload_id }))
       }
-    }
+      beforeCommit?.()
+      const existing = this.existingTarget(upload.attachment_id)
+      this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(upload.upload_id)
+      // These failures are terminal: the complete staged file cannot be appended to.
+      if (size !== upload.expected_size)
+        return new Error(tr('room.attachment.staging_inconsistent'))
+      if (
+        existing &&
+        (existing.room_id !== upload.room_id ||
+          existing.sha256 !== sha256 ||
+          existing.size !== size)
+      ) {
+        return new Error(tr('room.attachment.id_conflict', { id: existing.attachment_id }))
+      }
+      if (upload.sha256 !== null && sha256 !== upload.sha256.toLowerCase()) {
+        return new Error(tr('room.attachment.sha256_mismatch'))
+      }
+      const record = existing ?? this.insertAttachment(upload, sha256)
+      const blobDir = this.blobDir(upload.room_id)
+      mkdirSync(blobDir, { recursive: true })
+      const blobPath = path.join(blobDir, sha256)
+      if (!existsSync(blobPath)) renameSync(partPath, blobPath)
+      return record
+    })
+    // Duplicate and rejected uploads still have a .part. If interrupted after
+    // commit, the orphan sweep can safely finish this step.
+    rmSync(partPath, { force: true })
+    if (result instanceof Error) throw result
+    return result
+  }
+
+  private insertAttachment(upload: RoomUploadRecord, sha256: string): RoomAttachmentRecord {
     const attachmentId = upload.attachment_id ?? `att_${randomBytes(10).toString('hex')}`
     const createdAt = upload.target_created_at ?? nowIso(this.now)
     this.db
@@ -557,7 +621,6 @@ export class RoomAttachmentStore {
         createdAt,
         createdAt,
       )
-    this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(upload.upload_id)
     return {
       attachment_id: attachmentId,
       room_id: upload.room_id,
@@ -599,7 +662,7 @@ export class RoomAttachmentStore {
     return Boolean(row)
   }
 
-  getAttachment(roomId: string, attachmentId: string): RoomAttachmentWithPath | null {
+  getAttachment(roomId: string, attachmentId: string, touch = true): RoomAttachmentWithPath | null {
     this.assertOpen()
     const room = this.fileSafeRoomId(roomId)
     const id = attachmentId.trim()
@@ -608,13 +671,14 @@ export class RoomAttachmentStore {
       .get(room, id) as Record<string, unknown> | undefined
     if (!row) return null
     const record = rowToAttachment(row)
-    const accessedAt = nowIso(this.now)
-    this.db
-      .prepare('UPDATE room_attachments SET last_access_at = ? WHERE attachment_id = ?')
-      .run(accessedAt, id)
+    if (touch) {
+      record.last_access_at = nowIso(this.now)
+      this.db
+        .prepare('UPDATE room_attachments SET last_access_at = ? WHERE attachment_id = ?')
+        .run(record.last_access_at, id)
+    }
     return {
       ...record,
-      last_access_at: accessedAt,
       blobPath: path.join(this.blobDir(record.room_id), record.sha256),
     }
   }
@@ -692,24 +756,29 @@ export class RoomAttachmentStore {
       if (maxBytes === undefined && (olderThan === undefined || olderThan === '')) break
       const record = rowToAttachment(raw)
       if (exclude.has(record.attachment_id)) continue
-      this.db
-        .prepare('DELETE FROM room_attachments WHERE attachment_id = ?')
-        .run(record.attachment_id)
+      const freed = this.transaction(() => {
+        // A message may have pinned or accessed the candidate since the LRU scan.
+        const deleted = this.db
+          .prepare(
+            `DELETE FROM room_attachments
+            WHERE room_id = ? AND attachment_id = ? AND sha256 = ?
+              AND last_access_at = ? AND message_seq IS NULL`,
+          )
+          .run(room, record.attachment_id, record.sha256, record.last_access_at)
+        if (!deleted.changes) return null
+        const stillReferenced = this.db
+          .prepare('SELECT 1 FROM room_attachments WHERE room_id = ? AND sha256 = ?')
+          .get(room, record.sha256)
+        if (stillReferenced) return { physical: 0, logical: 0 }
+        const blobPath = path.join(this.blobDir(room), record.sha256)
+        const size = statSync(blobPath, { throwIfNoEntry: false })?.size ?? 0
+        rmSync(blobPath, { force: true })
+        return { physical: size, logical: record.size }
+      })
+      if (!freed) continue
       evicted += 1
-      const stillReferenced = this.db
-        .prepare('SELECT 1 AS present FROM room_attachments WHERE room_id = ? AND sha256 = ?')
-        .get(record.room_id, record.sha256) as Record<string, unknown> | undefined
-      if (!stillReferenced) {
-        const blobPath = path.join(this.blobDir(record.room_id), record.sha256)
-        try {
-          const size = statSync(blobPath).size
-          rmSync(blobPath, { force: true })
-          freedBytes += size
-          usage = Math.max(0, usage - size)
-        } catch {
-          // The blob was already gone; nothing to reclaim.
-        }
-      }
+      freedBytes += freed.physical
+      usage -= freed.logical
     }
     return { evicted, freed_bytes: freedBytes }
   }
@@ -718,58 +787,72 @@ export class RoomAttachmentStore {
   deleteRoomAttachments(roomId: string): void {
     this.assertOpen()
     const room = this.fileSafeRoomId(roomId)
-    this.db.prepare('DELETE FROM room_attachments WHERE room_id = ?').run(room)
-    this.db.prepare('DELETE FROM room_uploads WHERE room_id = ?').run(room)
-    rmSync(this.roomDir(room), { recursive: true, force: true })
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM room_attachments WHERE room_id = ?').run(room)
+      this.db.prepare('DELETE FROM room_uploads WHERE room_id = ?').run(room)
+      rmSync(this.roomDir(room), { recursive: true, force: true })
+    })
   }
 
   /** Drops abandoned upload staging files/rows older than `maxAgeMs`. */
   gcStaleUploads(maxAgeMs = 24 * 60 * 60 * 1000): number {
     this.assertOpen()
     const cutoff = this.now().getTime() - Math.max(0, maxAgeMs)
-    const cutoffIso = new Date(cutoff).toISOString()
-    const staleRows = this.db
-      .prepare('SELECT upload_id, room_id FROM room_uploads WHERE created_at < ?')
-      .all(cutoffIso) as Array<Record<string, unknown>>
-    let removed = 0
-    for (const row of staleRows) {
-      const roomId = String(row['room_id'] ?? '')
-      const uploadId = String(row['upload_id'] ?? '')
-      try {
-        rmSync(path.join(this.uploadDir(roomId), `${uploadId}.part`), { force: true })
-      } catch {
-        // Best-effort cleanup.
+    let removed = this.transaction(() => {
+      const staleRows = this.db
+        .prepare(
+          'SELECT upload_id, room_id FROM room_uploads WHERE COALESCE(last_activity_at, created_at) < ?',
+        )
+        .all(new Date(cutoff).toISOString())
+      let count = 0
+      for (const row of staleRows) {
+        const roomId = String(row['room_id'])
+        const uploadId = String(row['upload_id'])
+        try {
+          rmSync(path.join(this.uploadDir(roomId), `${uploadId}.part`), { force: true })
+        } catch {
+          // Keep the reservation until the part is gone; retry on the next sweep.
+          continue
+        }
+        this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(uploadId)
+        count += 1
       }
-      this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(uploadId)
-      removed += 1
-    }
+      return count
+    })
     // Also sweep orphan `.part` files that have no live upload row.
     let roomDirs: string[]
     try {
-      roomDirs = readdirSync(this.rootDir)
+      roomDirs = readdirSync(this.rootDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(entry.name))
+        .map((entry) => entry.name)
     } catch {
       roomDirs = []
     }
     for (const roomDirName of roomDirs) {
-      if (roomDirName.startsWith('index.sqlite')) continue
       const dir = path.join(this.rootDir, roomDirName, 'uploads')
       let files: string[]
       try {
-        files = readdirSync(dir)
+        if (!lstatSync(dir).isDirectory()) continue
+        files = readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && /^upl_[0-9a-f]{20}\.part$/.test(entry.name))
+          .map((entry) => entry.name)
       } catch {
         continue
       }
       for (const file of files) {
-        if (!file.endsWith('.part')) continue
         const filePath = path.join(dir, file)
         try {
           const stats = statSync(filePath)
           if (stats.mtimeMs >= cutoff) continue
           const uploadId = file.slice(0, -'.part'.length)
-          const live = this.uploadRow(uploadId)
-          if (live) continue
-          rmSync(filePath, { force: true })
-          removed += 1
+          if (
+            this.transaction(() => {
+              if (this.uploadRow(uploadId)?.room_id === roomDirName) return false
+              rmSync(filePath, { force: true })
+              return true
+            })
+          )
+            removed += 1
         } catch {
           // Raced with a concurrent upload; leave it alone.
         }

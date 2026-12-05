@@ -68,7 +68,6 @@ export class AttentionControl {
   private readonly router: AttentionRouter
   private readonly scheduler: AttentionFeedbackScheduler | null
   private readonly dumpDir: string | null
-  private readonly getRooms: (() => RoomManager | null) | null
   private readonly now: () => Date
 
   constructor(options: AttentionControlOptions) {
@@ -77,7 +76,7 @@ export class AttentionControl {
     this.scheduler = options.scheduler ?? null
     const dumpDir = options.dumpDir?.trim()
     this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
-    this.getRooms = options.getRooms ?? null
+    if (options.getRooms) this.router.setRoomResolver(options.getRooms)
     this.now = options.now ?? (() => new Date())
   }
 
@@ -93,7 +92,7 @@ export class AttentionControl {
 
   listUnread(ownerId: string): UnreadChannelSummary[] {
     this.inspection(ownerId)
-    return this.mailbox.getUnreadSummaries(ownerId)
+    return this.router.listUnread(ownerId)
   }
 
   snapshot(): AttentionInspection[] {
@@ -153,34 +152,25 @@ export class AttentionControl {
     if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
     const rawLimit = Number(extra['limit'])
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 20
-    // A room member may only read from its own join boundary; the announcement
-    // is room-scoped context and never a global system pin.
-    const rooms = this.getRooms?.() ?? null
-    const room = channel.startsWith('room:') ? rooms?.getRoom(channel.slice('room:'.length)) : null
-    const member = room ? (rooms?.resolveOwnerMember(room.id, ownerId) ?? null) : null
-    const minSeq = member?.history_visible_from_seq
-    const result = this.router.readUnread(ownerId, channel, {
-      limit,
-      markRead: true,
-      ...(minSeq !== undefined ? { minSeq } : {}),
-    })
+    const result = this.router.readUnread(ownerId, channel, { limit, markRead: true })
+    const announcement = result.announcement
     if (result.messages.length === 0) {
       const empty = tr('attention.control.read_empty', { channel })
-      if (!room?.announcement?.content) return empty
+      if (!announcement?.content) return empty
       return [
         tr('room.inbound_announcement', {
-          version: room.announcement.version,
-          content: room.announcement.content,
+          version: announcement.version,
+          content: announcement.content,
         }),
         empty,
       ].join('\n')
     }
     const lines = [tr('attention.control.read_header', { count: result.messages.length, channel })]
-    if (room?.announcement?.content) {
+    if (announcement?.content) {
       lines.push(
         tr('room.inbound_announcement', {
-          version: room.announcement.version,
-          content: room.announcement.content,
+          version: announcement.version,
+          content: announcement.content,
         }),
       )
     }
@@ -194,9 +184,7 @@ export class AttentionControl {
         }),
       )
     }
-    const summary = this.mailbox
-      .getUnreadSummaries(ownerId)
-      .find((item) => item.channel_key === channel)
+    const summary = this.router.listUnread(ownerId).find((item) => item.channel_key === channel)
     const remaining = summary?.unread_count ?? 0
     if (remaining > 0) {
       lines.push(tr('attention.control.read_footer', { remaining }))

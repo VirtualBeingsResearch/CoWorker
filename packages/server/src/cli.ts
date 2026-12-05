@@ -135,7 +135,7 @@ import {
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
 } from './startupIntent.js'
-import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { roomCursorPublisher, StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
@@ -1204,22 +1204,16 @@ export async function createRuntimeFromConfig(
       data: { owner_id: inspection.owner_id, policy: inspection },
     })
   }
+  let roomManagerRef: RoomManager | null = null
   const mailbox = new MailboxStore({
     dataDir: config.dataDir,
-    onCursorChange: (cursor, reason) => {
-      if (!cursor.channel_key.startsWith('room:')) return
-      streamHub.broadcast({
-        type: 'room.read_cursor',
-        data: { owner_id: cursor.owner_id, cursor, reason },
-      })
-    },
+    onCursorChange: roomCursorPublisher(streamHub, () => roomManagerRef),
   })
   const attentionFeedback = new AttentionFeedbackScheduler()
   const attentionRouter = new AttentionRouter({
     mailbox,
     feedbackScheduler: attentionFeedback,
   })
-  let roomManagerRef: RoomManager | null = null
   const attentionControl = new AttentionControl({
     mailbox,
     router: attentionRouter,
@@ -1326,7 +1320,7 @@ export async function createRuntimeFromConfig(
             ? request.caller.id
             : `sprite:${request.caller.id}`
           : request.caller.id)
-      await peers.sendPeerDm({
+      const result = await peers.sendPeerDm({
         fromActor: callerActor,
         fromName: request.caller.display_name,
         targetNodeId: request.targetNodeId,
@@ -1336,9 +1330,18 @@ export async function createRuntimeFromConfig(
           room_id: request.room.id,
           room_name: request.room.name,
           room_channel_key: request.channel_key,
+          caller_member_id: request.caller.id,
           target_member_id: request.targetMemberId,
         },
       })
+      if (!result.delivered && !result.queued) {
+        throw new Error(
+          tr('peer.external_request_failed', {
+            status: result.status ?? 0,
+            detail: result.response ?? '',
+          }),
+        )
+      }
     },
     forwardLocalAgent: async (request) => {
       await channels.dispatch({
@@ -1368,7 +1371,16 @@ export async function createRuntimeFromConfig(
     },
   })
   peerManagerRef = peerManager
-  runtime.addCloseHook(() => peerManager.close())
+  const outboxTimer = setInterval(() => {
+    void peerManager
+      .flushOutbox()
+      .catch((err: unknown) => log.warn('Peer outbox flush failed', err))
+  }, 15_000)
+  outboxTimer.unref()
+  runtime.addCloseHook(() => {
+    clearInterval(outboxTimer)
+    peerManager.close()
+  })
 
   // Folded Workbench prompts and command results live under
   // `<dataDir>/workbench/detail`; no registry directory/config knob remains.
