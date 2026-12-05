@@ -287,6 +287,8 @@ export class AgentRuntime {
   private contextErrors = 0
   private overflowRecoveryAttempts = 0
   private consecutiveNoToolResponses = 0
+  /** One-shot `<heartbeat>` a manual resume adds to its next round. */
+  private manualTickPending = false
   private serializeChain: Promise<unknown> = Promise.resolve()
   private loopAbort: AbortController | null = null
   private loopPromise: Promise<void> | null = null
@@ -877,7 +879,14 @@ export class AgentRuntime {
     return cancelled
   }
 
-  resume(): void {
+  /**
+   * Wakes a paused or resting loop. `tick: true` opens the next round with one
+   * `<heartbeat>`, the main line's own idle signal, so a loop that has no idle
+   * tick of its own still gets a prompt for that one round; a round that already
+   * has messages skips it.
+   */
+  resume(options: { tick?: boolean } = {}): void {
+    if (options.tick) this.manualTickPending = true
     this.state.paused = false
     this.bubbles?.store.setPaused(false)
     this.brain.resumeMainCalls()
@@ -1324,6 +1333,10 @@ export class AgentRuntime {
     signal: AbortSignal | undefined,
     continuousMode: boolean,
   ): Promise<{ content: string; hadToolCalls: boolean; shouldRest: boolean }> {
+    // A manual resume's heartbeat is for one round only: a round that already
+    // has messages does not need it, so the flag is consumed either way.
+    const manualTick = this.manualTickPending
+    this.manualTickPending = false
     this.brain.resumeMainCalls()
     this.syncTaskPins()
     const reinjectedPins = this.shortTerm.reinjectMissingPins()
@@ -1426,7 +1439,7 @@ export class AgentRuntime {
     const lastMsg = allMsgs.at(-1)
     if (
       continuousMode &&
-      this.state.tick &&
+      (this.state.tick || manualTick) &&
       batch.length === 0 &&
       reinjectedPins.length === 0 &&
       (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
