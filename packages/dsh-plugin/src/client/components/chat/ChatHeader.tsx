@@ -6,6 +6,7 @@ import {
   IconSlidersTwoOutlineRegular,
   IconSparkleRegular,
   IconUserOutlineRegular,
+  IconUsersOutlineRegular,
   Menu,
   MenuItemButton,
   Tooltip,
@@ -43,7 +44,7 @@ import {
   type Translate,
 } from './shared.js'
 
-export type DrawerMode = 'settings' | 'board' | 'thread' | 'preview' | 'search'
+export type DrawerMode = 'settings' | 'board' | 'thread' | 'preview' | 'search' | 'invite'
 
 /** Chat/room header with remark editing, notification level, and room tools. */
 export function ChatHeader(props: {
@@ -146,6 +147,13 @@ export function ChatHeader(props: {
   }
 
   const boardCount = room?.board?.length ?? 0
+  const selfRole = room
+    ? (() => {
+        const self = room.members.find((member) => member['kind'] === 'user')
+        return self ? memberRole(self) : 'owner'
+      })()
+    : 'member'
+  const canManageRoom = selfRole === 'owner' || selfRole === 'admin'
 
   const notificationMenu =
     coworker && channel
@@ -396,6 +404,23 @@ export function ChatHeader(props: {
             )
           : null,
         notificationMenu,
+        room && canManageRoom && !room.archivedReason
+          ? React.createElement(
+              Button,
+              {
+                small: true,
+                variant: drawerMode === 'invite' ? 'outline' : 'ghost',
+                icon: React.createElement(IconUsersOutlineRegular, { size: 14 }),
+                onClick: () => props.onOpenDrawer('invite'),
+                className: drawerMode === 'invite' ? 'is-active' : undefined,
+                style:
+                  drawerMode === 'invite'
+                    ? { background: colors.navActive, color: colors.label }
+                    : undefined,
+              },
+              t('room.invite.title'),
+            )
+          : null,
         room
           ? React.createElement(
               Button,

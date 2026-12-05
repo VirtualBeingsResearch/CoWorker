@@ -26,7 +26,10 @@ process.
 - Follows `permissions_mode × approvals_reviewer`: local user, deny, or
   teammate review with fail-closed timeouts.
 - Renders a three-column workbench (teammates, conversations/rooms, attention),
-  unread badges, settings, and frame-wide proactive toasts.
+  unread badges, settings, and frame-wide proactive toasts. Every direct
+  message, room, and space row has a right-click menu (open, rename remark,
+  mute, mark read, room settings, invite members, leave, delete), and owners or
+  admins can invite members from the room header without opening Settings.
 
 ## Configuration
 
@@ -90,6 +93,8 @@ communication token, and records the child URL at runtime.
   本地，显式调用工具才上报搭档；未显式回复的轮次在结束时自动回传最终回答。
 - 审批遵循 `permissions_mode × approvals_reviewer`：本机用户、直接拒绝或搭档代审，
   超时 fail-closed。
+- 私聊、群聊与空间行都支持右键菜单（打开、修改备注、免打扰、标记已读、群设置、
+  邀请成员、退出/删除群聊）；群主与管理员的群聊标题栏也有「邀请成员」入口，无需进入设置。
 - 每个会话都缓存在本地 `client.sqlite`：打开私聊会从该缓存载入全部保留的转录，向上滚动
   可以一直看到本机仍保留的第一条；打开群聊还会通过 `messages.history` 合并搭档已持久化
   的最近一页。缓存仅属于本机 DSH 安装，换设备或清除缓存后不会带回早先记录。

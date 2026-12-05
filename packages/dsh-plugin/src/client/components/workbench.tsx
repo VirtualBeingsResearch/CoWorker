@@ -14,6 +14,7 @@ import { BoardPanel } from './chat/BoardPanel.js'
 import { ChatHeader, type DrawerMode } from './chat/ChatHeader.js'
 import { Composer } from './chat/Composer.js'
 import { FederationBanner } from './chat/FederationBanner.js'
+import { InviteMembersPanel } from './chat/InviteMembersPanel.js'
 import { MediaPreviewPanel } from './chat/MediaPreviewPanel.js'
 import { MessageList } from './chat/MessageList.js'
 import { OnboardingCard } from './chat/OnboardingCard.js'
@@ -79,6 +80,11 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   const [focusMessageId, setFocusMessageId] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
   const [, forceTyping] = React.useReducer((value: number) => value + 1, 0)
+  const pendingDrawer = React.useRef<{
+    coworkerId: string
+    channelId: string
+    mode: DrawerMode
+  } | null>(null)
   const markdownChrome = React.useMemo<MarkdownLabels>(() => markdownLabels(t), [t])
 
   const roomKey = room && state.activeCoworkerId ? `${state.activeCoworkerId}::room:${room.id}` : ''
@@ -125,7 +131,30 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     setThreadRoot(null)
     setPreview(null)
     setFocusMessageId(null)
+    // A sidebar gesture selects the conversation and asks for its drawer in
+    // one click; re-open it here because this reset runs after that selection.
+    const pending = pendingDrawer.current
+    if (
+      pending &&
+      pending.coworkerId === state.activeCoworkerId &&
+      pending.channelId === state.activeChannelId
+    ) {
+      pendingDrawer.current = null
+      setDrawerMode(pending.mode)
+    }
   }, [state.activeCoworkerId, state.activeChannelId])
+
+  const openRoomDrawer = React.useCallback(
+    (coworkerId: string, channelId: string, mode: 'settings' | 'invite'): void => {
+      if (state.activeCoworkerId === coworkerId && state.activeChannelId === channelId) {
+        setDrawerMode(mode)
+        return
+      }
+      pendingDrawer.current = { coworkerId, channelId, mode }
+      actions.selectConversation(coworkerId, channelId)
+    },
+    [actions, state.activeCoworkerId, state.activeChannelId],
+  )
 
   // The panel is mounted only while its DSH main slot is active; the store uses
   // this to keep toast popups quiet for the channel already on screen.
@@ -422,6 +451,8 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     switch (drawerMode) {
       case 'settings':
         return t('room.settings')
+      case 'invite':
+        return t('room.invite.title')
       case 'board':
         return t('room.board')
       case 'thread':
@@ -454,6 +485,16 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
       })
     }
     if (!room) return null
+    if (drawerMode === 'invite') {
+      return React.createElement(InviteMembersPanel, {
+        t,
+        state,
+        actions,
+        coworker: activeCoworker,
+        room,
+        onClose: () => setDrawerMode(null),
+      })
+    }
     if (drawerMode === 'settings') {
       return React.createElement(RoomSettingsPanel, {
         t,
@@ -511,7 +552,12 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         fontSize: 13,
       },
     },
-    React.createElement(Sidebar, { t, state, actions }),
+    React.createElement(Sidebar, {
+      t,
+      state,
+      actions,
+      onOpenRoomDrawer: openRoomDrawer,
+    }),
     React.createElement(
       'main',
       {

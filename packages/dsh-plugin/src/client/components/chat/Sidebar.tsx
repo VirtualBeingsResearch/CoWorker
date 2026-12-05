@@ -8,7 +8,9 @@ import {
   IconSparkleRegular,
   IconUserOutlineRegular,
   IconUsersOutlineRegular,
+  Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
 import type { ChannelView, CoworkerUiState, RoomMemberInput, RoomView } from '../../types.js'
 import {
@@ -30,12 +32,14 @@ import {
   availableAiMembers,
   channelKey,
   isMentioned,
+  memberRole,
   notificationLevelOf,
   unreadOf,
   type AvailableRoomMember,
   type Translate,
 } from './shared.js'
 import { layoutRooms } from './spaces.js'
+import { rowMenuEntries } from './rowMenu.js'
 
 interface DirectEntry {
   coworkerId: string
@@ -150,6 +154,8 @@ export function Sidebar(props: {
   t: Translate
   state: CoworkerUiState
   actions: CoworkerStore
+  /** Open a conversation first, then its room drawer (settings or invite). */
+  onOpenRoomDrawer?: (coworkerId: string, channelId: string, mode: 'settings' | 'invite') => void
 }): React.ReactElement {
   const { t, state, actions } = props
   const [creating, setCreating] = React.useState(false)
@@ -169,6 +175,33 @@ export function Sidebar(props: {
   const [inviteError, setInviteError] = React.useState<string | null>(null)
   const [migrationBusy, setMigrationBusy] = React.useState<string | null>(null)
   const [migrationError, setMigrationError] = React.useState<string | null>(null)
+  const [rowMenu, setRowMenu] = React.useState<{
+    coworkerId: string
+    channelId: string
+    x: number
+    y: number
+    seq: number
+  } | null>(null)
+  const [aliasEditor, setAliasEditor] = React.useState<{
+    coworkerId: string
+    channelId: string
+    label: string
+    roomName: string
+  } | null>(null)
+  const [aliasDraft, setAliasDraft] = React.useState('')
+  const [aliasSaving, setAliasSaving] = React.useState(false)
+  const [aliasError, setAliasError] = React.useState<string | null>(null)
+  const [roomPrompt, setRoomPrompt] = React.useState<{
+    coworkerId: string
+    channelId: string
+    roomId: string
+    kind: 'leave' | 'delete'
+    name: string
+  } | null>(null)
+  const [roomActionBusy, setRoomActionBusy] = React.useState(false)
+  const [roomActionError, setRoomActionError] = React.useState<string | null>(null)
+  const [roomNotice, setRoomNotice] = React.useState<string | null>(null)
+  const menuSeq = React.useRef(0)
 
   const defaultHostId = (): string => {
     const onlineRemote = state.coworkers.find(
@@ -183,7 +216,7 @@ export function Sidebar(props: {
     )
   }
 
-  const openCreate = (): void => {
+  const openCreate = (spaceId = ''): void => {
     const nextHost = defaultHostId()
     setHostId(nextHost)
     setOwnerKey('self')
@@ -191,7 +224,7 @@ export function Sidebar(props: {
     setRoomName('')
     setRoomDescription('')
     setRoomKind('group')
-    setParentSpaceId('')
+    setParentSpaceId(spaceId)
     setAdminsOnly(false)
     setAllowComments(true)
     setFormError(null)
@@ -257,6 +290,210 @@ export function Sidebar(props: {
     )
   }
 
+  /**
+   * Right-click options for one navigation row. The row itself stays a plain
+   * button: this handler opens the shared DSH menu primitive at the pointer
+   * (or at the row's bottom edge for keyboard gestures), exactly like the
+   * shipped context menus.
+   */
+  const rowMenuTriggerProps = (
+    coworkerId: string,
+    channelId: string,
+  ): {
+    onContextMenu: (event: React.MouseEvent<HTMLElement>) => void
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void
+  } => ({
+    onContextMenu: (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      menuSeq.current += 1
+      setRowMenu({
+        coworkerId,
+        channelId,
+        x: event.clientX,
+        y: event.clientY,
+        seq: menuSeq.current,
+      })
+    },
+    onKeyDown: (event) => {
+      if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+      event.preventDefault()
+      const rect = event.currentTarget.getBoundingClientRect()
+      menuSeq.current += 1
+      setRowMenu({
+        coworkerId,
+        channelId,
+        x: rect.left,
+        y: rect.bottom,
+        seq: menuSeq.current,
+      })
+    },
+  })
+
+  /** A row's room, role, and alias inputs for menu labels and capability gates. */
+  const channelContext = (
+    coworkerId: string,
+    channelId: string,
+  ): { channel: ChannelView | null; room: RoomView | null } => {
+    const detail = state.details[coworkerId]
+    const channel = detail?.channels.find((item) => item.id === channelId) ?? null
+    const room =
+      channel?.kind === 'room'
+        ? (detail?.rooms.find((item) => `room:${item.id}` === channel.id) ?? null)
+        : null
+    return { channel, room }
+  }
+
+  const roleOfRoom = (room: RoomView | null): 'owner' | 'admin' | 'member' => {
+    const self = room?.members.find((member) => member['kind'] === 'user')
+    return self ? memberRole(self) : 'owner'
+  }
+
+  const openAliasEditor = (
+    coworkerId: string,
+    channel: ChannelView,
+    label: string,
+  ): void => {
+    const key = channelKey(coworkerId, channel.id)
+    setAliasEditor({ coworkerId, channelId: channel.id, label, roomName: label })
+    setAliasDraft(channel.alias || state.channelAliases[key] || '')
+    setAliasError(null)
+    setRoomNotice(null)
+  }
+
+  const saveAlias = async (): Promise<void> => {
+    if (!aliasEditor || aliasSaving) return
+    setAliasSaving(true)
+    setAliasError(null)
+    try {
+      await actions.setChannelAlias(aliasEditor.coworkerId, aliasEditor.channelId, aliasDraft)
+      setAliasEditor(null)
+      setAliasDraft('')
+    } catch (error) {
+      setAliasError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setAliasSaving(false)
+    }
+  }
+
+  const runRoomPrompt = async (): Promise<void> => {
+    if (!roomPrompt || roomActionBusy) return
+    setRoomActionBusy(true)
+    setRoomActionError(null)
+    setRoomNotice(null)
+    try {
+      actions.selectConversation(roomPrompt.coworkerId, roomPrompt.channelId)
+      const ok =
+        roomPrompt.kind === 'leave'
+          ? await actions.leaveRoom(roomPrompt.roomId)
+          : await actions.deleteRoom(roomPrompt.roomId)
+      if (!ok) throw new Error(t('common.error'))
+      setRoomNotice(roomPrompt.kind === 'leave' ? t('room.left') : t('room.deleted'))
+      setRoomPrompt(null)
+    } catch (error) {
+      setRoomActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRoomActionBusy(false)
+    }
+  }
+
+  /** Menu entries plus the dispatcher for one row. */
+  const menuFor = (
+    coworkerId: string,
+    channelId: string,
+  ): { items: MenuEntry[]; run: (id: string) => void } => {
+    const { channel, room } = channelContext(coworkerId, channelId)
+    const items: MenuEntry[] = []
+    const run = (id: string): void => {
+      if (!channel) return
+      switch (id) {
+        case 'open':
+          actions.selectConversation(coworkerId, channelId)
+          return
+        case 'settings':
+          props.onOpenRoomDrawer?.(coworkerId, channelId, 'settings')
+          return
+        case 'invite':
+          props.onOpenRoomDrawer?.(coworkerId, channelId, 'invite')
+          return
+        case 'remark': {
+          const key = channelKey(coworkerId, channelId)
+          openAliasEditor(
+            coworkerId,
+            channel,
+            room?.name ||
+              channel.alias ||
+              state.channelAliases[key] ||
+              channel.defaultLabel ||
+              channel.label ||
+              t('nav.direct'),
+          )
+          return
+        }
+        case 'notify': {
+          const level = notificationLevelOf(state, coworkerId, channelId)
+          void actions
+            .setChannelNotify(coworkerId, channelId, { level: level === 'off' ? 'all' : 'off' })
+            .catch((error: unknown) =>
+              setRoomActionError(error instanceof Error ? error.message : String(error)),
+            )
+          return
+        }
+        case 'read':
+          actions.markRead(channelId, false, coworkerId)
+          if (room) void actions.markRoomReadSeq(coworkerId, room.id).catch(() => undefined)
+          return
+        case 'leave':
+          if (room) {
+            setRoomPrompt({
+              coworkerId,
+              channelId,
+              roomId: room.id,
+              kind: 'leave',
+              name: room.name,
+            })
+            setRoomActionError(null)
+          }
+          return
+        case 'delete':
+          if (room) {
+            setRoomPrompt({
+              coworkerId,
+              channelId,
+              roomId: room.id,
+              kind: 'delete',
+              name: room.name,
+            })
+            setRoomActionError(null)
+          }
+          return
+        case 'space.toggle':
+          if (room) {
+            setExpandedSpaces((current) => ({ ...current, [room.id]: current[room.id] !== true }))
+          }
+          return
+        case 'space.newRoom':
+          if (room) openCreate(room.id)
+          return
+        default:
+          return
+      }
+    }
+    if (!channel) return { items, run }
+    const entries = rowMenuEntries(t, {
+      kind: room ? (room.kind === 'space' ? 'space' : 'room') : 'direct',
+      active: state.activeCoworkerId === coworkerId && state.activeChannelId === channelId,
+      level: notificationLevelOf(state, coworkerId, channelId),
+      unread: unreadOf(state, coworkerId, channelId),
+      role: roleOfRoom(room),
+      archived: Boolean(room?.archivedReason),
+      spaceOpen: room ? expandedSpaces[room.id] === true : false,
+    })
+    return { items: entries, run }
+  }
+
+  const rowMenuSpec = rowMenu ? menuFor(rowMenu.coworkerId, rowMenu.channelId) : null
+
   const rowActions = (
     coworkerId: string,
     channel: ChannelView,
@@ -281,6 +518,7 @@ export function Sidebar(props: {
         title: label,
         onClick: () => actions.selectConversation(coworkerId, channel.id),
         className: `cw-nav-row${active ? ' is-active' : ''}`,
+        ...rowMenuTriggerProps(coworkerId, channel.id),
         style: {
           minHeight: 32,
           fontSize: 13,
@@ -538,6 +776,7 @@ export function Sidebar(props: {
         onClick: () => setExpandedSpaces((current) => ({ ...current, [roomId]: !open })),
         style: { minHeight: 32, fontSize: 13 },
         'aria-expanded': open,
+        ...rowMenuTriggerProps(entry.coworkerId, entry.channel.id),
         children: [
           React.createElement(
             'span',
@@ -694,7 +933,7 @@ export function Sidebar(props: {
         ),
         React.createElement(
           IconButton,
-          { title: t('nav.newRoom'), onClick: openCreate },
+          { title: t('nav.newRoom'), onClick: () => openCreate() },
           React.createElement(IconPlusOutlineRegular, { size: 14 }),
         ),
       ),
@@ -869,6 +1108,155 @@ export function Sidebar(props: {
             standaloneRooms.length > 0 ? sectionLabel(t('nav.groups')) : null,
             standaloneRooms.map((entry) => roomRow(entry)),
           ),
+      aliasEditor
+        ? React.createElement(
+            'section',
+            {
+              className: 'cw-card',
+              style: {
+                marginTop: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                padding: 10,
+              },
+            },
+            React.createElement(
+              'div',
+              { style: { fontSize: 12, fontWeight: 600 } },
+              `${t('chat.editRemark')} · ${aliasEditor.roomName}`,
+            ),
+            React.createElement(
+              Field,
+              { label: t('chat.editRemark') },
+              React.createElement(TextInput, {
+                value: aliasDraft,
+                placeholder: t('chat.remarkPlaceholder'),
+                autoFocus: true,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                  setAliasDraft(event.target.value),
+                onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    void saveAlias()
+                  } else if (event.key === 'Escape') {
+                    setAliasEditor(null)
+                    setAliasDraft('')
+                    setAliasError(null)
+                  }
+                },
+              }),
+            ),
+            aliasError
+              ? React.createElement(
+                  'div',
+                  { role: 'alert', style: { color: colors.danger, fontSize: 11 } },
+                  aliasError,
+                )
+              : null,
+            React.createElement(
+              'div',
+              { style: { display: 'flex', gap: 6 } },
+              React.createElement(
+                Button,
+                { small: true, primary: true, disabled: aliasSaving, onClick: () => void saveAlias() },
+                aliasSaving ? t('settings.saving') : t('settings.save'),
+              ),
+              React.createElement(
+                Button,
+                {
+                  small: true,
+                  variant: 'ghost',
+                  onClick: () => {
+                    setAliasEditor(null)
+                    setAliasDraft('')
+                    setAliasError(null)
+                  },
+                },
+                t('room.cancel'),
+              ),
+            ),
+          )
+        : null,
+      roomPrompt
+        ? React.createElement(
+            'section',
+            {
+              className: 'cw-card',
+              role: 'alertdialog',
+              'aria-label': roomPrompt.kind === 'leave' ? t('room.leave') : t('room.delete'),
+              style: {
+                marginTop: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                padding: 10,
+                ...(roomPrompt.kind === 'delete'
+                  ? { borderColor: colors.danger }
+                  : {}),
+              },
+            },
+            React.createElement(
+              'div',
+              { style: { fontSize: 12, lineHeight: 1.5 } },
+              roomPrompt.kind === 'leave'
+                ? t('room.leaveConfirm', { name: roomPrompt.name })
+                : t('room.deleteConfirm', { name: roomPrompt.name }),
+            ),
+            roomActionError
+              ? React.createElement(
+                  'div',
+                  { role: 'alert', style: { color: colors.danger, fontSize: 11 } },
+                  roomActionError,
+                )
+              : null,
+            React.createElement(
+              'div',
+              { style: { display: 'flex', gap: 6 } },
+              React.createElement(
+                Button,
+                {
+                  small: true,
+                  danger: true,
+                  disabled: roomActionBusy,
+                  onClick: () => void runRoomPrompt(),
+                },
+                roomActionBusy
+                  ? t('settings.saving')
+                  : roomPrompt.kind === 'leave'
+                    ? t('room.leave')
+                    : t('room.delete'),
+              ),
+              React.createElement(
+                Button,
+                {
+                  small: true,
+                  variant: 'ghost',
+                  disabled: roomActionBusy,
+                  onClick: () => {
+                    setRoomPrompt(null)
+                    setRoomActionError(null)
+                  },
+                },
+                t('room.cancel'),
+              ),
+            ),
+          )
+        : null,
+      roomActionError && !roomPrompt
+        ? React.createElement(
+            'div',
+            { role: 'alert', style: { color: colors.danger, fontSize: 11, padding: '4px 2px' } },
+            roomActionError,
+          )
+        : null,
+      roomNotice && !roomPrompt
+        ? React.createElement(
+            'div',
+            { role: 'status', style: { color: colors.success, fontSize: 11, padding: '4px 2px' } },
+            roomNotice,
+          )
+        : null,
       creating
         ? React.createElement(
             'section',
@@ -1062,6 +1450,27 @@ export function Sidebar(props: {
           )
         : null,
     ),
+    rowMenu && rowMenuSpec
+      ? React.createElement(
+          Menu,
+          {
+            key: `cw-row-menu-${rowMenu.seq}`,
+            open: true,
+            contextual: true,
+            autoFocus: true,
+            portal: true,
+            anchor: null,
+            anchorPoint: { x: rowMenu.x, y: rowMenu.y },
+            items: rowMenuSpec.items,
+            onClose: () => setRowMenu(null),
+            onSelect: (id: string) => {
+              const run = rowMenuSpec.run
+              setRowMenu(null)
+              run(id)
+            },
+          },
+        )
+      : null,
     React.createElement(
       'div',
       { style: { flex: '0 0 auto', padding: 8, borderTop: `0.5px solid ${colors.border}` } },

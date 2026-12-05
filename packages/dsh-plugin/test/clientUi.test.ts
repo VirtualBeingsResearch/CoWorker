@@ -13,6 +13,7 @@ import {
   secondaryRoleLabel,
 } from '../src/client/components/chat/shared.js'
 import { layoutRooms } from '../src/client/components/chat/spaces.js'
+import { rowMenuEntries } from '../src/client/components/chat/rowMenu.js'
 import { readersOfMessage } from '../src/client/components/chat/receipts.js'
 import { isSafeMediaUrl, previewKind } from '../src/client/components/chat/media.js'
 import { boardItemKind } from '../src/client/components/chat/board.js'
@@ -766,5 +767,77 @@ describe('Phase 3-2 migration UI', () => {
       expect(zhUi[key], `zh ${key}`).toBeTruthy()
       expect(placeholders(enUi[key] ?? '')).toEqual(placeholders(zhUi[key] ?? ''))
     }
+  })
+})
+
+describe('sidebar right-click menu', () => {
+  const t = (key: string, vars?: Record<string, string | number>): string =>
+    translate('zh', key, vars)
+  const base = {
+    active: false,
+    level: 'all' as const,
+    unread: 2,
+    role: 'member' as const,
+    archived: false,
+  }
+  const ids = (entries: ReturnType<typeof rowMenuEntries>): string[] =>
+    entries.filter((entry) => !('type' in entry)).map((entry) => (entry as { id: string }).id)
+
+  it('offers open, remark, mute, and read for a direct message', () => {
+    expect(ids(rowMenuEntries(t, { ...base, kind: 'direct' }))).toEqual([
+      'open',
+      'remark',
+      'notify',
+      'read',
+    ])
+    const muted = rowMenuEntries(t, { ...base, kind: 'direct', level: 'off' })
+    const notify = muted.find((entry) => 'id' in entry && entry.id === 'notify')
+    expect(notify && 'label' in notify ? notify.label : '').toBe(translate('zh', 'chat.unmute'))
+  })
+
+  it('lets an owner invite and delete, and hides both from a plain member', () => {
+    const owner = ids(rowMenuEntries(t, { ...base, kind: 'room', role: 'owner' }))
+    expect(owner).toContain('invite')
+    expect(owner).toContain('delete')
+    expect(owner).toContain('leave')
+    const member = rowMenuEntries(t, { ...base, kind: 'room' })
+    expect(ids(member)).not.toContain('invite')
+    expect(ids(member)).not.toContain('delete')
+    expect(ids(member)).toContain('leave')
+    // An archived room can no longer be managed or left from the menu.
+    const archived = ids(
+      rowMenuEntries(t, { ...base, kind: 'room', archived: true, role: 'owner' }),
+    )
+    expect(archived).not.toContain('invite')
+    expect(archived).not.toContain('delete')
+    expect(archived).not.toContain('leave')
+  })
+
+  it('toggles a space and creates a room inside it', () => {
+    const collapsed = rowMenuEntries(t, { ...base, kind: 'space', spaceOpen: false })
+    expect(ids(collapsed)).toEqual([
+      'space.toggle',
+      'space.newRoom',
+      'settings',
+      'remark',
+      'notify',
+      'read',
+    ])
+    const toggle = collapsed[0] as { label: string }
+    expect(toggle.label).toBe(translate('zh', 'nav.menu.expandSpace'))
+    const expanded = rowMenuEntries(t, { ...base, kind: 'space', spaceOpen: true })
+    expect((expanded[0] as { label: string }).label).toBe(translate('zh', 'nav.menu.collapseSpace'))
+  })
+
+  it('disables marking read when nothing is unread and opening the active row', () => {
+    const entries = rowMenuEntries(t, { ...base, kind: 'direct', unread: 0, active: true })
+    const open = entries.find((entry) => 'id' in entry && entry.id === 'open') as {
+      disabled?: boolean
+    }
+    const read = entries.find((entry) => 'id' in entry && entry.id === 'read') as {
+      disabled?: boolean
+    }
+    expect(open.disabled).toBe(true)
+    expect(read.disabled).toBe(true)
   })
 })
