@@ -9,21 +9,12 @@ import {
 import type {
   ChannelView,
   CoworkerDetail,
-  RoomOperationsView,
   RoomView,
   StickerView,
   UiAttachment,
   UiMessage,
 } from '../../types.js'
-import {
-  Badge,
-  Button,
-  DownloadIcon,
-  IconButton,
-  SmileIcon,
-  colors,
-  radii,
-} from '../ui.js'
+import { Badge, Button, IconButton, SmileIcon, colors, radii } from '../ui.js'
 import { memberId, memberKind, roomMemberDisplayName, type Translate } from './shared.js'
 
 const MENTION_TRIGGER = /(?:^|\s)@([^\s@]*)$/
@@ -66,7 +57,6 @@ export function Composer(props: {
   editingMessage: UiMessage | null
   onCancelEdit: () => void
   stickers: StickerView[]
-  operations: RoomOperationsView | null
   uploading: boolean
   onSend: () => void
   onSendSticker: (sticker: StickerView) => void
@@ -91,7 +81,6 @@ export function Composer(props: {
     editingMessage,
     onCancelEdit,
     stickers,
-    operations,
     uploading,
     onSend,
     onSendSticker,
@@ -164,8 +153,6 @@ export function Composer(props: {
   }
 
   const showMenu = mentionAllMatches || filtered.length > 0
-  const roomAttachmentsSupported =
-    Boolean(room) && (operations?.protocol_version ?? 0) > 0 && !room?.archivedReason
 
   const picker = React.createElement(
     Menu,
@@ -506,11 +493,9 @@ export function Composer(props: {
               whiteSpace: 'nowrap',
             },
           },
-          roomAttachmentsSupported
-            ? t('chat.uploadHint')
-            : channel?.kind === 'room' && roomMembers.length > 0
-              ? `${rawMembers.length} ${t('room.members')} · ${t('chat.composerHint')}`
-              : t('chat.composerHint'),
+          channel?.kind === 'room' && roomMembers.length > 0
+            ? `${rawMembers.length} ${t('room.members')} · ${t('chat.composerHint')}`
+            : t('chat.composerHint'),
         ),
         React.createElement(
           Button,
@@ -546,29 +531,6 @@ export function Composer(props: {
           if (file) onAddSticker(file)
         },
       }),
-    ),
-    React.createElement(
-      'div',
-      {
-        style: {
-          maxWidth: 820,
-          width: '100%',
-          margin: '4px auto 0',
-          fontSize: 10,
-          color: colors.labelTertiary,
-          display: 'flex',
-          justifyContent: 'flex-end',
-          gap: 6,
-        },
-      },
-      roomAttachmentsSupported
-        ? React.createElement(
-            'span',
-            null,
-            React.createElement(DownloadIcon, { size: 10 }),
-            ` ${t('chat.uploadHintShort')}`,
-          )
-        : null,
     ),
   )
 }

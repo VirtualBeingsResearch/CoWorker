@@ -175,6 +175,14 @@ describe('aggregated chat UI', () => {
     expect(messageRow).toContain('secondaryRoleLabel')
   })
 
+  it('keeps the composer free of upload-pipeline instructions', () => {
+    // The composer attaches files directly; it never advertises chunking or a
+    // room attachment store the user does not act on.
+    expect(composer).not.toContain('uploadHint')
+    expect(composer).not.toContain('分片')
+    expect(composer).toContain('chat.attach')
+  })
+
   it('keeps room settings free of attention and policy controls', () => {
     expect(roomSettings).toContain('room.youInRoom')
     expect(roomSettings).toContain('SwitchControl')

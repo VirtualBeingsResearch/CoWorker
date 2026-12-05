@@ -322,8 +322,6 @@
     "chat.threadSummary": "{count} comments · {speaker}",
     "chat.typingMembers": "{names} is typing…",
     "chat.unreadBy": "Unread by",
-    "chat.uploadHint": "Files are uploaded in chunks to the room attachment store",
-    "chat.uploadHintShort": "Chunked upload for large files",
     "chat.uploading": "Uploading attachments…",
     "chat.zoomIn": "Zoom in",
     "chat.zoomOut": "Zoom out",

@@ -322,8 +322,6 @@
     "chat.threadSummary": "{count} 条评论 · {speaker}",
     "chat.typingMembers": "{names} 正在输入…",
     "chat.unreadBy": "未读",
-    "chat.uploadHint": "文件将分片上传到群聊附件库",
-    "chat.uploadHintShort": "支持大文件分片上传",
     "chat.uploading": "正在上传附件…",
     "chat.zoomIn": "放大",
     "chat.zoomOut": "缩小",
