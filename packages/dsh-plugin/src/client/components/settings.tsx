@@ -8,6 +8,7 @@ import type {
   NodeAnalyticsView,
 } from '../types.js'
 import { AttentionPanel } from './attention.js'
+import { PeerNetworkSettings } from './peerSettings.js'
 import {
   isLoopbackHostname,
   isPlaintextHttp,
@@ -1824,6 +1825,7 @@ export function CoworkerSettings(props: {
               onRefreshModels: () => void refreshModels(),
             }),
           ),
+    React.createElement(PeerNetworkSettings, { t, state, actions }),
     React.createElement(
       'section',
       {
@@ -2085,13 +2087,15 @@ export function CoworkerSettings(props: {
                         { style: { fontWeight: 600, color: colors.label } },
                         t('settings.nodeByOwner'),
                       ),
-                      nodeAnalytics.by_owner.slice(0, 5).map((entry) =>
-                        React.createElement(
-                          'div',
-                          { key: entry.owner_id },
-                          `${entry.owner_id} · ${entry.prompt_tokens + entry.completion_tokens} tokens · ${entry.call_count}`,
+                      nodeAnalytics.by_owner
+                        .slice(0, 5)
+                        .map((entry) =>
+                          React.createElement(
+                            'div',
+                            { key: entry.owner_id },
+                            `${entry.owner_id} · ${entry.prompt_tokens + entry.completion_tokens} tokens · ${entry.call_count}`,
+                          ),
                         ),
-                      ),
                     )
                   : null,
                 nodeAnalytics.by_channel && nodeAnalytics.by_channel.length > 0
@@ -2103,13 +2107,15 @@ export function CoworkerSettings(props: {
                         { style: { fontWeight: 600, color: colors.label } },
                         t('settings.nodeByChannel'),
                       ),
-                      nodeAnalytics.by_channel.slice(0, 5).map((entry) =>
-                        React.createElement(
-                          'div',
-                          { key: entry.channel_key },
-                          `${entry.channel_key} · ${entry.prompt_tokens + entry.completion_tokens} tokens`,
+                      nodeAnalytics.by_channel
+                        .slice(0, 5)
+                        .map((entry) =>
+                          React.createElement(
+                            'div',
+                            { key: entry.channel_key },
+                            `${entry.channel_key} · ${entry.prompt_tokens + entry.completion_tokens} tokens`,
+                          ),
                         ),
-                      ),
                     )
                   : null,
                 nodeAnalytics.attention_routes && nodeAnalytics.attention_routes.length > 0
@@ -2121,13 +2127,15 @@ export function CoworkerSettings(props: {
                         { style: { fontWeight: 600, color: colors.label } },
                         t('settings.nodeAttentionRoutes'),
                       ),
-                      nodeAnalytics.attention_routes.slice(0, 5).map((entry) =>
-                        React.createElement(
-                          'div',
-                          { key: entry.route },
-                          `${entry.route} · ${entry.count}`,
+                      nodeAnalytics.attention_routes
+                        .slice(0, 5)
+                        .map((entry) =>
+                          React.createElement(
+                            'div',
+                            { key: entry.route },
+                            `${entry.route} · ${entry.count}`,
+                          ),
                         ),
-                      ),
                     )
                   : null,
               )

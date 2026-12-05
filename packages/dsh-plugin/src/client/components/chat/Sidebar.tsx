@@ -156,6 +156,8 @@ export function Sidebar(props: {
   const [submitting, setSubmitting] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
   const [expandedSpaces, setExpandedSpaces] = React.useState<Record<string, boolean>>({})
+  const [inviteBusy, setInviteBusy] = React.useState<string | null>(null)
+  const [inviteError, setInviteError] = React.useState<string | null>(null)
 
   const defaultHostId = (): string => {
     const onlineRemote = state.coworkers.find(
@@ -196,8 +198,7 @@ export function Sidebar(props: {
           coworkerName: coworker.displayName,
           status: coworker.status,
           channel,
-          room:
-            detail?.rooms.find((item) => `room:${item.id}` === channel.id) ?? null,
+          room: detail?.rooms.find((item) => `room:${item.id}` === channel.id) ?? null,
         })
       } else {
         directEntries.push({
@@ -210,11 +211,9 @@ export function Sidebar(props: {
     }
   }
 
-  const layout = layoutRooms(
-    roomEntries.flatMap((entry) => (entry.room ? [entry.room] : [])),
-  )
-  const spaces = layout.spaces.map(
-    (space) => roomEntries.find((entry) => entry.room?.id === space.id)!,
+  const layout = layoutRooms(roomEntries.flatMap((entry) => (entry.room ? [entry.room] : [])))
+  const spaces = layout.spaces.map((space) =>
+    roomEntries.find((entry) => entry.room?.id === space.id)!,
   )
   const entryOfRoom = (room: RoomView): RoomEntry | undefined =>
     roomEntries.find((entry) => entry.room?.id === room.id)
@@ -388,6 +387,8 @@ export function Sidebar(props: {
           display_name: member.display_name,
           role: member.key === ownerKey ? ('owner' as const) : ('member' as const),
           ...(member.participant_id ? { participant_id: member.participant_id } : {}),
+          ...(member.node_id ? { node_id: member.node_id } : {}),
+          ...(member.remote_actor ? { remote_actor: member.remote_actor } : {}),
         })),
       ]
       const created = await actions.createRoom({
@@ -422,6 +423,59 @@ export function Sidebar(props: {
       setSubmitting(false)
     }
   }
+
+  const respondInvite = async (
+    coworkerId: string,
+    inviteId: string,
+    action: 'accept' | 'decline',
+  ): Promise<void> => {
+    const key = `${coworkerId}::${inviteId}`
+    if (inviteBusy) return
+    setInviteBusy(key)
+    setInviteError(null)
+    try {
+      if (action === 'accept') await actions.acceptInvite(coworkerId, inviteId)
+      else await actions.declineInvite(coworkerId, inviteId)
+    } catch (error) {
+      setInviteError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+
+  const memberGroups = (() => {
+    const order: string[] = []
+    const groups = new Map<
+      string,
+      { label: string; federated: boolean; directPaired: boolean; members: AvailableRoomMember[] }
+    >()
+    for (const member of aiMembers) {
+      const label = member.groupLabel || t('room.localMembers')
+      const group = groups.get(label) ?? {
+        label,
+        federated: false,
+        directPaired: false,
+        members: [],
+      }
+      if (member.federated) {
+        group.federated = true
+        group.directPaired = group.directPaired || member.directPaired === true
+      }
+      group.members.push(member)
+      if (!groups.has(label)) order.push(label)
+      groups.set(label, group)
+    }
+    return order.map((label) => groups.get(label)!)
+  })()
+
+  const memberCheckbox = (member: AvailableRoomMember): React.ReactElement =>
+    React.createElement(CheckboxControl, {
+      key: member.key,
+      checked: selectedKeys.includes(member.key) || ownerKey === member.key,
+      disabled: ownerKey === member.key,
+      label: member.display_name,
+      onChange: (next: boolean) => toggleSelected(member.key, next),
+    })
 
   const sectionLabel = (text: string): React.ReactElement =>
     React.createElement(
@@ -613,6 +667,77 @@ export function Sidebar(props: {
           React.createElement(IconPlusOutlineRegular, { size: 14 }),
         ),
       ),
+      state.pendingInvites.length > 0
+        ? React.createElement(
+            React.Fragment,
+            null,
+            sectionLabel(t('invite.pendingSection')),
+            state.pendingInvites.map((entry) => {
+              const inviteKey = `${entry.coworkerId}::${entry.invite.invite_id}`
+              const busy = inviteBusy === inviteKey
+              return React.createElement(
+                'div',
+                { key: inviteKey, className: 'cw-invite-card' },
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-title' },
+                  entry.invite.room_name || entry.invite.room_id,
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-meta' },
+                  t('invite.from', {
+                    name:
+                      entry.invite.inviter_name ||
+                      entry.invite.inviter_node_id ||
+                      entry.invite.host_node_id,
+                  }),
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-meta' },
+                  t('invite.receiver', { name: entry.coworkerName }),
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-actions' },
+                  React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      primary: true,
+                      disabled: busy,
+                      onClick: () =>
+                        void respondInvite(entry.coworkerId, entry.invite.invite_id, 'accept'),
+                    },
+                    t('invite.accept'),
+                  ),
+                  React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      variant: 'ghost',
+                      disabled: busy,
+                      onClick: () =>
+                        void respondInvite(entry.coworkerId, entry.invite.invite_id, 'decline'),
+                    },
+                    t('invite.decline'),
+                  ),
+                ),
+              )
+            }),
+            inviteError
+              ? React.createElement(
+                  'div',
+                  {
+                    role: 'alert',
+                    style: { color: colors.danger, fontSize: 11, padding: '0 2px' },
+                  },
+                  inviteError,
+                )
+              : null,
+          )
+        : null,
       // Spaces only appear when at least one exists, so a new installation
       // keeps the exact flat Phase 1A room list.
       spaces.length === 0
@@ -672,8 +797,7 @@ export function Sidebar(props: {
                     value: parentSpaceId || '__none__',
                     ariaLabel: t('room.parentSpace'),
                     size: 'sm',
-                    onChange: (value) =>
-                      setParentSpaceId(value === '__none__' ? '' : value),
+                    onChange: (value) => setParentSpaceId(value === '__none__' ? '' : value),
                     options: [
                       { value: '__none__', label: t('room.standalone') },
                       ...spaces.map((space) => ({
@@ -773,14 +897,26 @@ export function Sidebar(props: {
                       { style: { fontSize: 11, color: colors.labelSecondary } },
                       t('room.noMembers'),
                     )
-                  : aiMembers.map((member) =>
-                      React.createElement(CheckboxControl, {
-                        key: member.key,
-                        checked: selectedKeys.includes(member.key) || ownerKey === member.key,
-                        disabled: ownerKey === member.key,
-                        label: member.display_name,
-                        onChange: (next: boolean) => toggleSelected(member.key, next),
-                      }),
+                  : memberGroups.map((group) =>
+                      React.createElement(
+                        'div',
+                        { key: group.label, className: 'cw-member-group' },
+                        React.createElement(
+                          'div',
+                          { className: 'cw-member-group-label' },
+                          React.createElement('span', null, group.label),
+                          group.federated
+                            ? React.createElement(
+                                Badge,
+                                { tone: group.directPaired ? 'success' : 'warning' },
+                                group.directPaired
+                                  ? t('federation.directBadge')
+                                  : t('federation.bridgedBadge'),
+                              )
+                            : null,
+                        ),
+                        group.members.map(memberCheckbox),
+                      ),
                     ),
               ),
             ),

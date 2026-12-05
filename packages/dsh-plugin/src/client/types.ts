@@ -58,6 +58,8 @@ export interface CoworkerView {
   permissionsMode: 'user' | 'deny' | 'delegate'
   approvalsReviewer: 'user' | 'coworker' | 'none'
   actorId: string
+  /** F2F node id reported by `/api/peer/card`, when the teammate supports it. */
+  nodeId?: string | null
   tokenConfigured?: boolean
   adminTokenConfigured?: boolean
   local: LocalDiagnosis | null
@@ -320,13 +322,15 @@ export interface DshModelsCatalog {
 
 export interface RoomMemberInput {
   id: string
-  kind: 'user' | 'main' | 'sprite' | 'local_agent'
+  kind: 'user' | 'main' | 'sprite' | 'local_agent' | 'peer'
   display_name?: string
-  attention_mode?: 'immediate' | 'mention_only' | 'mention_or_badge' | 'digest' | 'badge'
   participant_id?: string
+  /** Owning node of a remote peer member. */
+  node_id?: string
+  /** `main` or `sprite:<id>` on the remote node. */
+  remote_actor?: string
+  attention_mode?: 'immediate' | 'mention_only' | 'mention_or_badge' | 'muted' | 'digest' | 'badge'
   role?: 'owner' | 'admin' | 'member'
-  joined_at_seq?: number
-  history_visible_from_seq?: number
 }
 
 export interface RoomUpdatePatch {
@@ -367,6 +371,87 @@ export type ActiveView = 'chat' | 'settings'
 
 /** How much one channel may notify the human: everything, mentions only, or nothing. */
 export type ChannelNotificationLevel = 'all' | 'mentions' | 'off'
+
+/** Independent human Ed25519 identity as returned by `identity.info`. */
+export interface HumanIdentityView {
+  identityId: string
+  publicKey: string
+  createdAt: string
+  credentialKind: 'local_key'
+  storageBackend: 'dsh_credentials' | 'file'
+}
+
+/** `all`, `none`, or an explicit list of exposed sprite ids. */
+export type ExposedSpritesPolicy = 'all' | 'none' | string[]
+
+export interface PeerSettingsView {
+  public_card_enabled: boolean
+  default_exposed_sprites: ExposedSpritesPolicy
+}
+
+/** One trusted peer in a CoWorker node's roster. */
+export interface PeerRecordView {
+  node_id: string
+  kind: 'coworker' | 'external_a2a'
+  display_name: string
+  public_key?: string
+  card?: Record<string, unknown> | null
+  endpoints?: { direct_urls?: string[]; relay_url?: string }
+  /** Present only on an admin-authorized roster read. */
+  auth_token?: string
+  enabled: boolean
+  allow_auto_join_rooms: boolean
+  exposed_sprites: ExposedSpritesPolicy
+  created_at?: string
+  updated_at?: string
+}
+
+/** One pending F2F room invitation received by a CoWorker node. */
+export interface PendingInviteView {
+  invite_id: string
+  room_id: string
+  room_name: string
+  room_kind?: 'group' | 'channel' | 'space'
+  host_node_id: string
+  inviter_node_id: string
+  inviter_name: string
+  target_actor: string
+  status: 'pending' | 'accepted' | 'declined'
+  created_at: string
+  updated_at: string
+  room_snapshot?: Record<string, unknown>
+}
+
+/** Peer directory and room federation state of one CoWorker teammate. */
+export interface CoworkerPeersView {
+  coworkerId: string
+  displayName: string
+  online: boolean
+  nodeId: string | null
+  supported: boolean
+  adminAuthorized: boolean
+  settings: PeerSettingsView | null
+  peers: PeerRecordView[]
+  invites: PendingInviteView[]
+  sprites: Array<{ id: string; name: string; role?: string; status?: string }>
+}
+
+export interface RoomPeerLinkStatusView {
+  nodeId: string
+  coworkerId: string | null
+  displayName: string
+  connectedInDsh: boolean
+  directPaired: boolean
+  kind: 'coworker' | 'external_a2a' | 'unknown'
+}
+
+export interface RoomFederationStatusView {
+  mode: 'local_only' | 'direct_peer' | 'dsh_bridged' | 'mixed'
+  hostCoworkerId: string
+  hostNodeId: string | null
+  remoteNodes: RoomPeerLinkStatusView[]
+  unpairedCoworkerIds: string[]
+}
 
 export interface CoworkerUiState {
   ready: boolean
@@ -409,4 +494,16 @@ export interface CoworkerUiState {
   threadMessages: Record<string, UiMessage[]>
   stickers: StickerView[]
   cacheStats: { fileCount: number; totalBytes: number }
+  /** The human's own identity, deliberately separate from every teammate node. */
+  humanIdentity: HumanIdentityView | null
+  /** `coworkerId` -> peer roster / federation capability snapshot. */
+  peersByCoworker: Record<string, CoworkerPeersView>
+  /** `${coworkerId}::room:${roomId}` -> federation mode and remote links. */
+  roomFederation: Record<string, RoomFederationStatusView>
+  /** Pending F2F room invites across every online teammate. */
+  pendingInvites: Array<{
+    coworkerId: string
+    coworkerName: string
+    invite: PendingInviteView
+  }>
 }

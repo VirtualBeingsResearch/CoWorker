@@ -253,6 +253,49 @@ export function EyeIcon(props: IconProps): React.ReactElement {
   )
 }
 
+/** Network/nodes glyph for cross-node federation surfaces. */
+export function NetworkIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="8" cy="3" r="1.75" />
+      <circle cx="3" cy="12" r="1.75" />
+      <circle cx="13" cy="12" r="1.75" />
+      <path d="M6.7 4.4 4.1 10.4M9.3 4.4l2.6 6M4.75 12h6.5" />
+    </StrokeIcon>
+  )
+}
+
+/** Link glyph used by F2F pairing actions. */
+export function LinkIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M6.4 9.6 9.6 6.4" />
+      <path d="M7.1 4.4 8.5 3a2.6 2.6 0 0 1 3.7 3.7l-1.4 1.4" />
+      <path d="M8.9 11.6 7.5 13a2.6 2.6 0 0 1-3.7-3.7l1.4-1.4" />
+    </StrokeIcon>
+  )
+}
+
+/** Key glyph for the human identity card. */
+export function KeyIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="5.25" cy="8" r="2.75" />
+      <path d="M8 8h6M11.5 8v2.25M13.25 8v1.75" />
+    </StrokeIcon>
+  )
+}
+
+/** Shield-check glyph for cryptographic/trust summaries. */
+export function ShieldCheckIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M8 1.75 13 3.6v4.15c0 3-2.1 5.5-5 6.5-2.9-1-5-3.5-5-6.5V3.6Z" />
+      <path d="m5.75 7.9 1.6 1.6 2.9-3.1" />
+    </StrokeIcon>
+  )
+}
+
 export function EditIcon(props: IconProps): React.ReactElement {
   return (
     <StrokeIcon {...props}>
@@ -1377,5 +1420,164 @@ export const sharedCss = `
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+}
+
+.cw-federation-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-federation-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cw-federation-banner-text {
+  flex: 1;
+  min-width: 160px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-federation-nodes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.cw-invite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin: 2px 0;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l3));
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  box-sizing: border-box;
+}
+.cw-invite-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-invite-card-meta {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-invite-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-member-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+.cw-member-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--dsw-alias-label-secondary);
+  text-transform: uppercase;
+}
+
+.cw-dm-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+}
+.cw-dm-composer-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.cw-peer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l3));
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  box-sizing: border-box;
+}
+.cw-peer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.cw-peer-row:last-child { border-bottom: none; }
+.cw-peer-row-main {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cw-peer-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-peer-meta {
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+.cw-peer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.cw-identity-id {
+  font-family: var(--dsw-font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-pairing-bundle {
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 120px;
+  padding: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 16px;
+  resize: vertical;
+  overflow: auto;
 }
 `

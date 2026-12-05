@@ -5,18 +5,26 @@ import type {
   ClientContext,
   CoworkerCredentials,
   CoworkerDetail,
+  CoworkerPeersView,
   CoworkerUiState,
   CoworkerView,
   DshConversationSummary,
   DshModelProvider,
   DshModelsCatalog,
+  ExposedSpritesPolicy,
   ForwardedItemView,
+  HumanIdentityView,
   MessageEditView,
   NodeAnalyticsView,
+  PeerRecordView,
+  PeerSettingsView,
+  PendingInviteView,
   RoomAnalyticsView,
   RoomBoardItemView,
+  RoomFederationStatusView,
   RoomMemberInput,
   RoomOperationsView,
+  RoomPeerLinkStatusView,
   RoomReadReceiptsView,
   RoomTypingView,
   RoomUpdatePatch,
@@ -59,6 +67,10 @@ const EMPTY_STATE: CoworkerUiState = {
   threadMessages: {},
   stickers: [],
   cacheStats: { fileCount: 0, totalBytes: 0 },
+  humanIdentity: null,
+  peersByCoworker: {},
+  roomFederation: {},
+  pendingInvites: [],
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -429,6 +441,154 @@ function asReadReceipts(raw: unknown): RoomReadReceiptsView {
   }
 }
 
+function asHumanIdentity(raw: unknown): HumanIdentityView | null {
+  const item = record(raw)
+  const identityId = text(item['identityId'] ?? item['identity_id']).trim()
+  if (!identityId) return null
+  return {
+    identityId,
+    publicKey: text(item['publicKey'] ?? item['public_key']),
+    createdAt: text(item['createdAt'] ?? item['created_at']),
+    credentialKind: 'local_key',
+    storageBackend:
+      text(item['storageBackend'] ?? item['storage_backend']) === 'file'
+        ? 'file'
+        : 'dsh_credentials',
+  }
+}
+
+function asExposedSprites(raw: unknown): ExposedSpritesPolicy {
+  if (raw === 'all' || raw === 'none') return raw
+  if (Array.isArray(raw)) return raw.map(String)
+  return 'none'
+}
+
+function asPeerSettings(raw: unknown): PeerSettingsView | null {
+  const item = record(raw)
+  if (Object.keys(item).length === 0) return null
+  return {
+    public_card_enabled: item['public_card_enabled'] === true,
+    default_exposed_sprites: asExposedSprites(item['default_exposed_sprites']),
+  }
+}
+
+function asPeerRecord(raw: unknown): PeerRecordView | null {
+  const item = record(raw)
+  const nodeId = text(item['node_id'] ?? item['nodeId']).trim()
+  if (!nodeId) return null
+  const card = record(item['card'])
+  const endpoints = record(item['endpoints'])
+  return {
+    node_id: nodeId,
+    kind: text(item['kind']) === 'external_a2a' ? 'external_a2a' : 'coworker',
+    display_name: text(item['display_name'] ?? item['displayName'], nodeId),
+    ...(text(item['public_key']) ? { public_key: text(item['public_key']) } : {}),
+    ...(Object.keys(card).length > 0 ? { card } : {}),
+    endpoints: {
+      direct_urls: array(endpoints['direct_urls']).map(String),
+      ...(text(endpoints['relay_url']) ? { relay_url: text(endpoints['relay_url']) } : {}),
+    },
+    ...(text(item['auth_token']) ? { auth_token: text(item['auth_token']) } : {}),
+    enabled: item['enabled'] !== false,
+    allow_auto_join_rooms: item['allow_auto_join_rooms'] === true,
+    exposed_sprites: asExposedSprites(item['exposed_sprites']),
+    ...(text(item['created_at']) ? { created_at: text(item['created_at']) } : {}),
+    ...(text(item['updated_at']) ? { updated_at: text(item['updated_at']) } : {}),
+  }
+}
+
+function asPendingInvite(raw: unknown): PendingInviteView | null {
+  const item = record(raw)
+  const inviteId = text(item['invite_id'] ?? item['inviteId']).trim()
+  const roomId = text(item['room_id'] ?? item['roomId']).trim()
+  if (!inviteId || !roomId) return null
+  const statusRaw = text(item['status'])
+  const kindRaw = text(item['room_kind'] ?? item['roomKind'])
+  const snapshot = record(item['room_snapshot'] ?? item['roomSnapshot'])
+  return {
+    invite_id: inviteId,
+    room_id: roomId,
+    room_name: text(item['room_name'] ?? item['roomName'], roomId),
+    room_kind:
+      kindRaw === 'channel' || kindRaw === 'space' || kindRaw === 'group' ? kindRaw : 'group',
+    host_node_id: text(item['host_node_id'] ?? item['hostNodeId']),
+    inviter_node_id: text(item['inviter_node_id'] ?? item['inviterNodeId']),
+    inviter_name: text(item['inviter_name'] ?? item['inviterName']),
+    target_actor: text(item['target_actor'] ?? item['targetActor']),
+    status: statusRaw === 'accepted' || statusRaw === 'declined' ? statusRaw : 'pending',
+    created_at: text(item['created_at'] ?? item['createdAt']),
+    updated_at: text(item['updated_at'] ?? item['updatedAt']),
+    ...(Object.keys(snapshot).length > 0 ? { room_snapshot: snapshot } : {}),
+  }
+}
+
+function asCoworkerPeers(raw: unknown): CoworkerPeersView | null {
+  const item = record(raw)
+  const coworkerId = text(item['coworkerId'] ?? item['coworker_id']).trim()
+  if (!coworkerId) return null
+  const settings = asPeerSettings(item['settings'])
+  return {
+    coworkerId,
+    displayName: text(item['displayName'] ?? item['display_name'], coworkerId),
+    online: item['online'] === true,
+    nodeId: text(item['nodeId'] ?? item['node_id']) || null,
+    supported: item['supported'] === true,
+    adminAuthorized: item['adminAuthorized'] === true,
+    settings,
+    peers: array(item['peers'])
+      .map(asPeerRecord)
+      .filter((peer): peer is PeerRecordView => peer !== null),
+    invites: array(item['invites'])
+      .map(asPendingInvite)
+      .filter((invite): invite is PendingInviteView => invite !== null),
+    sprites: array(item['sprites'])
+      .map((entry) => record(entry))
+      .map((entry) => ({
+        id: text(entry['id']),
+        name: text(entry['name'], text(entry['id'])),
+        ...(text(entry['role']) ? { role: text(entry['role']) } : {}),
+        ...(text(entry['status']) ? { status: text(entry['status']) } : {}),
+      }))
+      .filter((entry) => entry.id),
+  }
+}
+
+function asRoomPeerLink(raw: unknown): RoomPeerLinkStatusView | null {
+  const item = record(raw)
+  const nodeId = text(item['nodeId'] ?? item['node_id']).trim()
+  if (!nodeId) return null
+  const kindRaw = text(item['kind'])
+  return {
+    nodeId,
+    coworkerId: text(item['coworkerId'] ?? item['coworker_id']) || null,
+    displayName: text(item['displayName'] ?? item['display_name'], nodeId),
+    connectedInDsh: item['connectedInDsh'] === true,
+    directPaired: item['directPaired'] === true,
+    kind: kindRaw === 'coworker' || kindRaw === 'external_a2a' ? kindRaw : 'unknown',
+  }
+}
+
+function asRoomFederation(raw: unknown): RoomFederationStatusView | null {
+  const item = record(raw)
+  const hostCoworkerId = text(item['hostCoworkerId'] ?? item['host_coworker_id']).trim()
+  const modeRaw = text(item['mode'])
+  if (!hostCoworkerId) return null
+  return {
+    mode:
+      modeRaw === 'direct_peer' || modeRaw === 'dsh_bridged' || modeRaw === 'mixed'
+        ? modeRaw
+        : 'local_only',
+    hostCoworkerId,
+    hostNodeId: text(item['hostNodeId'] ?? item['host_node_id']) || null,
+    remoteNodes: array(item['remoteNodes'] ?? item['remote_nodes'])
+      .map(asRoomPeerLink)
+      .filter((node): node is RoomPeerLinkStatusView => node !== null),
+    unpairedCoworkerIds: array(item['unpairedCoworkerIds'] ?? item['unpaired_coworker_ids']).map(
+      String,
+    ),
+  }
+}
+
 interface BrowserFileReader {
   result: string | ArrayBuffer | null
   error: unknown
@@ -539,6 +699,7 @@ function asCoworker(raw: unknown): CoworkerView | null {
         ? (text(item['approvalsReviewer']) as CoworkerView['approvalsReviewer'])
         : 'user',
     actorId: text(item['actorId'], 'standard'),
+    nodeId: text(item['nodeId'] ?? item['node_id']) || null,
     tokenConfigured: item['tokenConfigured'] === true,
     adminTokenConfigured: item['adminTokenConfigured'] === true,
     local:
@@ -687,6 +848,7 @@ export class CoworkerStore {
         fileCount: Number(rawCache['fileCount'] ?? rawCache['file_count'] ?? 0) || 0,
         totalBytes: Number(rawCache['totalBytes'] ?? rawCache['total_bytes'] ?? 0) || 0,
       }
+      const humanIdentity = asHumanIdentity(value['humanIdentity'])
       const activeExists = coworkers.some((coworker) => coworker.id === this.state.activeCoworkerId)
       const active =
         (activeExists ? this.state.activeCoworkerId : null) ??
@@ -719,6 +881,7 @@ export class CoworkerStore {
         dshModels,
         stickers,
         cacheStats,
+        humanIdentity,
         activeCoworkerId: active,
         activeChannelId,
         messages,
@@ -732,6 +895,9 @@ export class CoworkerStore {
       if (active && activeChannelId) {
         void this.loadChannelHistory(active, activeChannelId)
       }
+      // Peer rosters and room federation are a separate, non-blocking RPC so a
+      // legacy Host without the peer surface still loads the chat baseline.
+      void this.refreshPeersOverview()
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -739,6 +905,271 @@ export class CoworkerStore {
         /\bHTTP\s+404\b/i.test(message) || /\/coworker\/baseline\b.*\b404\b/i.test(message)
       this.set({ loading: false, error: message })
       return false
+    }
+  }
+
+  /** Apply one `peers.overview` payload to the three federation slices. */
+  private applyPeersOverview(value: Record<string, unknown>): void {
+    const peersByCoworker: Record<string, CoworkerPeersView> = {}
+    for (const raw of array(value['coworkers'])) {
+      const entry = asCoworkerPeers(raw)
+      if (entry) peersByCoworker[entry.coworkerId] = entry
+    }
+    const roomFederation: Record<string, RoomFederationStatusView> = {}
+    for (const [key, raw] of Object.entries(record(value['roomFederation']))) {
+      const federation = asRoomFederation(raw)
+      if (federation) roomFederation[key] = federation
+    }
+    const pendingInvites: CoworkerUiState['pendingInvites'] = []
+    for (const raw of array(value['pendingInvites'])) {
+      const item = record(raw)
+      const coworkerId = text(item['coworkerId'] ?? item['coworker_id']).trim()
+      const invite = asPendingInvite(item['invite'])
+      if (!coworkerId || !invite) continue
+      pendingInvites.push({
+        coworkerId,
+        coworkerName: text(
+          item['coworkerName'] ?? item['coworker_name'],
+          peersByCoworker[coworkerId]?.displayName ?? coworkerId,
+        ),
+        invite,
+      })
+    }
+    this.set({ peersByCoworker, roomFederation, pendingInvites })
+  }
+
+  /**
+   * Non-blocking peer overview refresh.
+   *
+   * A Host that predates Phase 2-2 answers `unknown endpoint`; this must stay a
+   * quiet capability gap instead of a page-level error.
+   */
+  async refreshPeersOverview(): Promise<void> {
+    if (this.disposed) return
+    try {
+      const value = await this.call<Record<string, unknown>>('peers.overview')
+      this.applyPeersOverview(record(value))
+    } catch {
+      // Legacy Host or a temporary transport failure: keep the last snapshot.
+    }
+  }
+
+  async refreshIdentity(): Promise<HumanIdentityView | null> {
+    try {
+      const value = await this.call<Record<string, unknown>>('identity.info')
+      const identity = asHumanIdentity(value)
+      if (identity) this.set({ humanIdentity: identity })
+      return identity
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async exportHumanIdentity(passphrase: string): Promise<{
+    bundle: string
+    identityId: string
+    publicKey: string
+  }> {
+    try {
+      const value = await this.call<Record<string, unknown>>('identity.export', { passphrase })
+      return {
+        bundle: text(value['bundle']),
+        identityId: text(value['identityId'] ?? value['identity_id']),
+        publicKey: text(value['publicKey'] ?? value['public_key']),
+      }
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async importHumanIdentity(bundle: string, passphrase: string): Promise<HumanIdentityView | null> {
+    try {
+      const value = await this.call<Record<string, unknown>>('identity.import', {
+        bundle,
+        passphrase,
+      })
+      const identity = asHumanIdentity(value)
+      if (identity) this.set({ humanIdentity: identity })
+      void this.refreshPeersOverview()
+      return identity
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async getPeerBundle(coworkerId: string): Promise<{
+    bundle: string
+    nodeId: string | null
+    card: Record<string, unknown> | null
+  }> {
+    try {
+      const value = await this.call<Record<string, unknown>>('peers.card', { coworkerId })
+      const card = record(value['card'])
+      return {
+        bundle: text(value['bundle']),
+        nodeId: text(value['nodeId'] ?? value['node_id']) || null,
+        card: Object.keys(card).length > 0 ? card : null,
+      }
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async pairCoworkers(coworkerAId: string, coworkerBId: string): Promise<void> {
+    try {
+      const value = await this.call<Record<string, unknown>>('peers.pairCoworkers', {
+        coworkerAId,
+        coworkerBId,
+      })
+      this.applyPeersOverview(record(value))
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async unpairCoworkers(coworkerAId: string, coworkerBId: string): Promise<void> {
+    try {
+      const value = await this.call<Record<string, unknown>>('peers.unpairCoworkers', {
+        coworkerAId,
+        coworkerBId,
+      })
+      this.applyPeersOverview(record(value))
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async addPeer(
+    coworkerId: string,
+    input: {
+      cardOrBundle: string | Record<string, unknown>
+      displayName?: string
+      authToken?: string
+      exposedSprites?: ExposedSpritesPolicy
+      allowAutoJoinRooms?: boolean
+    },
+  ): Promise<void> {
+    try {
+      await this.call<Record<string, unknown>>('peers.add', {
+        coworkerId,
+        cardOrBundle: input.cardOrBundle,
+        ...(input.displayName ? { displayName: input.displayName } : {}),
+        ...(input.authToken ? { authToken: input.authToken } : {}),
+        ...(input.exposedSprites !== undefined ? { exposedSprites: input.exposedSprites } : {}),
+        ...(input.allowAutoJoinRooms !== undefined
+          ? { allowAutoJoinRooms: input.allowAutoJoinRooms }
+          : {}),
+      })
+      await this.refreshPeersOverview()
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async updatePeer(
+    coworkerId: string,
+    peerNodeId: string,
+    patch: {
+      enabled?: boolean
+      displayName?: string
+      exposedSprites?: ExposedSpritesPolicy
+      allowAutoJoinRooms?: boolean
+      authToken?: string | null
+    },
+  ): Promise<void> {
+    try {
+      await this.call<Record<string, unknown>>('peers.update', {
+        coworkerId,
+        peerNodeId,
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
+        ...(patch.exposedSprites !== undefined ? { exposedSprites: patch.exposedSprites } : {}),
+        ...(patch.allowAutoJoinRooms !== undefined
+          ? { allowAutoJoinRooms: patch.allowAutoJoinRooms }
+          : {}),
+        ...(patch.authToken !== undefined ? { authToken: patch.authToken } : {}),
+      })
+      await this.refreshPeersOverview()
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async removePeer(coworkerId: string, peerNodeId: string): Promise<void> {
+    try {
+      await this.call<Record<string, unknown>>('peers.remove', { coworkerId, peerNodeId })
+      await this.refreshPeersOverview()
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async updatePeerSettings(
+    coworkerId: string,
+    patch: {
+      publicCardEnabled?: boolean
+      defaultExposedSprites?: ExposedSpritesPolicy
+    },
+  ): Promise<PeerSettingsView | null> {
+    try {
+      const value = await this.call<Record<string, unknown>>('peers.updateSettings', {
+        coworkerId,
+        ...(patch.publicCardEnabled !== undefined
+          ? { publicCardEnabled: patch.publicCardEnabled }
+          : {}),
+        ...(patch.defaultExposedSprites !== undefined
+          ? { defaultExposedSprites: patch.defaultExposedSprites }
+          : {}),
+      })
+      await this.refreshPeersOverview()
+      return asPeerSettings(value['settings'])
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async acceptInvite(coworkerId: string, inviteId: string): Promise<PendingInviteView | null> {
+    try {
+      const value = await this.call<Record<string, unknown>>('invites.accept', {
+        coworkerId,
+        inviteId,
+      })
+      await this.refreshCoworker(coworkerId).catch(() => undefined)
+      await this.refreshPeersOverview()
+      return asPendingInvite(value['invite'])
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async declineInvite(coworkerId: string, inviteId: string): Promise<PendingInviteView | null> {
+    try {
+      const value = await this.call<Record<string, unknown>>('invites.decline', {
+        coworkerId,
+        inviteId,
+      })
+      await this.refreshPeersOverview()
+      return asPendingInvite(value['invite'])
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async sendRoomMemberDm(
+    coworkerId: string,
+    roomId: string,
+    targetMemberId: string,
+    content: string,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return await this.call<Record<string, unknown>>('rooms.memberDm', {
+        coworkerId,
+        roomId,
+        targetMemberId,
+        content,
+      })
+    } catch (error) {
+      throw this.failure(error)
     }
   }
 
@@ -2619,6 +3050,25 @@ export class CoworkerStore {
 
   applyEvent(type: string, rawData: unknown): void {
     const data = record(rawData)
+    if (type === 'coworker.peers.updated') {
+      void this.refreshPeersOverview()
+      return
+    }
+    if (type === 'coworker.peer.invite') {
+      const coworkerId = text(data['coworkerId'])
+      const invite = asPendingInvite(data['invite'])
+      if (!coworkerId || !invite) return
+      const key = `${coworkerId}::${invite.invite_id}`
+      const existing = this.state.pendingInvites.filter(
+        (entry) => `${entry.coworkerId}::${entry.invite.invite_id}` !== key,
+      )
+      const coworkerName =
+        this.state.peersByCoworker[coworkerId]?.displayName ||
+        this.state.coworkers.find((item) => item.id === coworkerId)?.displayName ||
+        coworkerId
+      this.set({ pendingInvites: [{ coworkerId, coworkerName, invite }, ...existing] })
+      return
+    }
     if (type === 'coworker.message') {
       const coworkerId = text(data['coworkerId'])
       const channelId = text(data['channelId'])
@@ -2858,6 +3308,10 @@ export class CoworkerStore {
         return
       }
       this.upsertRoom(coworkerId, merged)
+      if (type === 'coworker.room.updated') {
+        // A member add/remove changes which remote nodes federate this room.
+        void this.refreshPeersOverview()
+      }
       return
     }
     if (type === 'coworker.message.recalled') {

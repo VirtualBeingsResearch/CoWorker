@@ -38,6 +38,7 @@ function status(id: string, online = true): CoworkerConnectionStatus {
     approvalsReviewer: 'user',
     actorId: id,
     local: null,
+    nodeId: null,
   }
 }
 

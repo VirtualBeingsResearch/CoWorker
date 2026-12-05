@@ -27,6 +27,7 @@ import {
 import {
   availableAiMembers,
   memberId,
+  memberKind,
   memberRole,
   notificationLevelOf,
   roleTag,
@@ -78,6 +79,11 @@ export function RoomSettingsPanel(props: {
   const [historyMode, setHistoryMode] = React.useState<HistoryMode>('since_joined')
   const [inviting, setInviting] = React.useState(false)
   const [menuMember, setMenuMember] = React.useState<string | null>(null)
+  const [dmTarget, setDmTarget] = React.useState<{ id: string; name: string } | null>(null)
+  const [dmText, setDmText] = React.useState('')
+  const [dmBusy, setDmBusy] = React.useState(false)
+  const [dmNotice, setDmNotice] = React.useState<string | null>(null)
+  const [pairBusy, setPairBusy] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
   const [analytics, setAnalytics] = React.useState<RoomAnalyticsView | null>(null)
@@ -113,6 +119,17 @@ export function RoomSettingsPanel(props: {
         )
       }),
   )
+  const federation = coworker
+    ? (state.roomFederation[`${coworker.id}::room:${room.id}`] ?? null)
+    : null
+  const unpairedCoworkerIds = federation?.unpairedCoworkerIds ?? []
+  const pairTargetOf = (member: Record<string, unknown>): string | null => {
+    const nodeId = typeof member['node_id'] === 'string' ? member['node_id'] : ''
+    if (!nodeId || !federation) return null
+    const node = federation.remoteNodes.find((remote) => remote.nodeId === nodeId)
+    if (!node?.coworkerId) return null
+    return unpairedCoworkerIds.includes(node.coworkerId) ? node.coworkerId : null
+  }
 
   React.useEffect(() => {
     setName(room.name)
@@ -126,6 +143,9 @@ export function RoomSettingsPanel(props: {
     setError(null)
     setNotice(null)
     setInviteKey('')
+    setDmTarget(null)
+    setDmText('')
+    setDmNotice(null)
   }, [room.id, room.updated_at, room.announcement?.content])
 
   React.useEffect(() => {
@@ -243,6 +263,8 @@ export function RoomSettingsPanel(props: {
         display_name: available.display_name,
         role: 'member',
         ...(available.participant_id ? { participant_id: available.participant_id } : {}),
+        ...(available.node_id ? { node_id: available.node_id } : {}),
+        ...(available.remote_actor ? { remote_actor: available.remote_actor } : {}),
         ...(available.attention_mode ? { attention_mode: available.attention_mode } : {}),
       }
       const updated = await actions.inviteMember(room.id, memberInput, historyMode)
@@ -283,6 +305,47 @@ export function RoomSettingsPanel(props: {
       setNotice(t('room.ownerTransferred'))
     } catch (failure) {
       reportFailure(failure)
+    }
+  }
+
+  const openMemberDm = (targetId: string, name: string): void => {
+    setMenuMember(null)
+    setDmTarget({ id: targetId, name })
+    setDmText('')
+    setDmNotice(null)
+    setError(null)
+  }
+
+  const sendMemberDm = async (): Promise<void> => {
+    if (!coworker || !dmTarget || dmBusy) return
+    const content = dmText.trim()
+    if (!content) return
+    setDmBusy(true)
+    setError(null)
+    try {
+      await actions.sendRoomMemberDm(coworker.id, room.id, dmTarget.id, content)
+      setDmText('')
+      setDmNotice(t('room.memberDmSent', { name: dmTarget.name }))
+      setNotice(null)
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setDmBusy(false)
+    }
+  }
+
+  const connectDirectly = async (targetCoworkerId: string): Promise<void> => {
+    if (!coworker || pairBusy) return
+    setMenuMember(null)
+    setPairBusy(targetCoworkerId)
+    setError(null)
+    try {
+      await actions.pairCoworkers(coworker.id, targetCoworkerId)
+      setNotice(t('room.connectDirectDone'))
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setPairBusy(null)
     }
   }
 
@@ -347,9 +410,13 @@ export function RoomSettingsPanel(props: {
   const memberRow = (member: Record<string, unknown>): React.ReactElement => {
     const role = memberRole(member)
     const id = memberId(member)
+    const kind = memberKind(member)
     const display = roomMemberDisplayName(t, coworker?.id ?? '', member, null, profileName)
     const isSelf = member['kind'] === 'user'
     const manageable = canManage && !isSelf && role !== 'owner'
+    const canDm = !isSelf && room.allow_member_dm === true
+    const pairTarget = kind === 'peer' ? pairTargetOf(member) : null
+    const hasMenu = manageable || canDm || pairTarget !== null
     return React.createElement(
       'div',
       {
@@ -376,6 +443,13 @@ export function RoomSettingsPanel(props: {
         },
         display,
       ),
+      kind === 'peer'
+        ? React.createElement(
+            Badge,
+            { tone: pairTarget ? 'warning' : 'success' },
+            pairTarget ? t('federation.bridgedBadge') : t('federation.directBadge'),
+          )
+        : null,
       React.createElement(
         Badge,
         {
@@ -383,7 +457,7 @@ export function RoomSettingsPanel(props: {
         },
         roleTag(t, role),
       ),
-      manageable
+      hasMenu
         ? React.createElement(
             Menu,
             {
@@ -402,26 +476,43 @@ export function RoomSettingsPanel(props: {
                 '⋯',
               ),
             },
-            role === 'member'
-              ? React.createElement(MenuItemButton, {
-                  onSelect: () => void setRole(id, 'admin'),
-                  children: t('room.makeAdmin'),
-                })
-              : React.createElement(MenuItemButton, {
-                  onSelect: () => void setRole(id, 'member'),
-                  children: t('room.removeAdmin'),
-                }),
-            isOwner
+            manageable
+              ? role === 'member'
+                ? React.createElement(MenuItemButton, {
+                    onSelect: () => void setRole(id, 'admin'),
+                    children: t('room.makeAdmin'),
+                  })
+                : React.createElement(MenuItemButton, {
+                    onSelect: () => void setRole(id, 'member'),
+                    children: t('room.removeAdmin'),
+                  })
+              : null,
+            manageable && isOwner
               ? React.createElement(MenuItemButton, {
                   onSelect: () => void transfer(id),
                   children: t('room.transferOwnerAction'),
                 })
               : null,
-            React.createElement(MenuItemButton, {
-              danger: true,
-              onSelect: () => void kick(id),
-              children: t('room.kick'),
-            }),
+            canDm
+              ? React.createElement(MenuItemButton, {
+                  onSelect: () => openMemberDm(id, display),
+                  children: t('room.memberDm'),
+                })
+              : null,
+            pairTarget
+              ? React.createElement(MenuItemButton, {
+                  disabled: pairBusy !== null,
+                  onSelect: () => void connectDirectly(pairTarget),
+                  children: t('room.connectDirect'),
+                })
+              : null,
+            manageable
+              ? React.createElement(MenuItemButton, {
+                  danger: true,
+                  onSelect: () => void kick(id),
+                  children: t('room.kick'),
+                })
+              : null,
           )
         : null,
     )
@@ -504,6 +595,62 @@ export function RoomSettingsPanel(props: {
         room.members.map(memberRow),
       ),
     ),
+    dmTarget
+      ? React.createElement(
+          'section',
+          { className: 'cw-dm-composer', 'aria-label': t('room.memberDm') },
+          React.createElement(
+            'div',
+            { className: 'cw-dm-composer-title' },
+            t('room.memberDmTitle', { name: dmTarget.name }),
+          ),
+          React.createElement(TextInput, {
+            value: dmText,
+            placeholder: t('room.memberDmPlaceholder'),
+            autoFocus: true,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => setDmText(event.target.value),
+            onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void sendMemberDm()
+              } else if (event.key === 'Escape') {
+                setDmTarget(null)
+              }
+            },
+          }),
+          React.createElement(
+            'div',
+            { style: { display: 'flex', gap: 6 } },
+            React.createElement(
+              Button,
+              {
+                small: true,
+                primary: true,
+                disabled: dmBusy || !dmText.trim(),
+                onClick: () => void sendMemberDm(),
+              },
+              dmBusy ? t('settings.saving') : t('room.memberDmSend'),
+            ),
+            React.createElement(
+              Button,
+              {
+                small: true,
+                variant: 'ghost',
+                disabled: dmBusy,
+                onClick: () => setDmTarget(null),
+              },
+              t('room.cancel'),
+            ),
+          ),
+          dmNotice
+            ? React.createElement(
+                'div',
+                { role: 'status', style: { color: colors.success, fontSize: 11 } },
+                dmNotice,
+              )
+            : null,
+        )
+      : null,
     canManage && !room.archivedReason
       ? React.createElement(
           Field,
@@ -519,7 +666,9 @@ export function RoomSettingsPanel(props: {
                 { value: '__none__', label: t('room.invite.pick') },
                 ...availableToInvite.map((member) => ({
                   value: member.key,
-                  label: `${member.display_name}`,
+                  label: member.groupLabel
+                    ? `${member.display_name} · ${member.groupLabel}`
+                    : member.display_name,
                 })),
               ],
               onChange: (value) => setInviteKey(value === '__none__' ? '' : value),
@@ -611,11 +760,7 @@ export function RoomSettingsPanel(props: {
             className: 'cw-card',
             style: { display: 'flex', flexDirection: 'column', gap: 4 },
           },
-          React.createElement(
-            'strong',
-            { style: { fontSize: 12 } },
-            t('room.features'),
-          ),
+          React.createElement('strong', { style: { fontSize: 12 } }, t('room.features')),
           React.createElement(SwitchControl, {
             label: t('room.allowMemberDm'),
             description: t('room.allowMemberDmHint'),
@@ -639,8 +784,7 @@ export function RoomSettingsPanel(props: {
                 { value: 'owner_only', label: t('room.analyticsVisibility.ownerOnly') },
                 { value: 'admins', label: t('room.analyticsVisibility.admins') },
               ],
-              onChange: (value) =>
-                void featureSwitch({ analytics_visibility: value }),
+              onChange: (value) => void featureSwitch({ analytics_visibility: value }),
             }),
           ),
         )
@@ -674,11 +818,7 @@ export function RoomSettingsPanel(props: {
             className: 'cw-card',
             style: { display: 'flex', flexDirection: 'column', gap: 8 },
           },
-          React.createElement(
-            'strong',
-            { style: { fontSize: 12 } },
-            t('room.analytics'),
-          ),
+          React.createElement('strong', { style: { fontSize: 12 } }, t('room.analytics')),
           analyticsLoading
             ? React.createElement(
                 'div',

@@ -4,6 +4,8 @@ import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
 import type { ConnectionPool, CoworkerAttachment } from '../bridge/connectionPool.js'
 import type { ProactiveHub } from '../bridge/proactiveHub.js'
 import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
+import type { CrossNodeBridge, RoomFederationStatus } from '../bridge/crossNodeBridge.js'
+import type { HumanIdentityStore } from '../storage/humanIdentity.js'
 import type { ClientMessageStore, StoredClientMessage } from '../storage/clientStore.js'
 import type { MediaCache } from '../storage/mediaCache.js'
 import type { StickerStore } from '../storage/stickerStore.js'
@@ -22,6 +24,10 @@ export interface RpcDependencies {
   readonly mediaCache?: MediaCache
   /** Local custom sticker collection served by `/coworker/stickers`. */
   readonly stickerStore?: StickerStore
+  /** Independent human Ed25519 identity (never a local CoWorker node key). */
+  readonly humanIdentity?: HumanIdentityStore
+  /** Online cross-node bridge and peer-roster cache. */
+  readonly crossNodeBridge?: CrossNodeBridge
   readonly tokenConfigured: (id: string) => boolean
   readonly adminTokenConfigured: (id: string) => boolean
   readonly saveConfig: (
@@ -287,6 +293,7 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
     })),
     details,
     hub: deps.hub.baseline(),
+    humanIdentity: humanIdentityInfo(deps),
     capabilities,
     models,
     stickers: deps.stickerStore?.list() ?? [],
@@ -523,6 +530,102 @@ function isRoomArchived(deps: RpcDependencies, coworkerId: string, roomId: strin
   }
 }
 
+/**
+ * Public human identity, or `null` while the store has not initialized.
+ * Never throws into the baseline snapshot.
+ */
+function humanIdentityInfo(deps: RpcDependencies): Record<string, unknown> | null {
+  try {
+    const info = deps.humanIdentity?.getPublicInfo()
+    return info ? { ...info } : null
+  } catch {
+    return null
+  }
+}
+
+/** Accept `all`, `none`, or an explicit sprite-id list from the Client. */
+function exposedSpritesOf(value: unknown): 'all' | 'none' | string[] | undefined {
+  if (value === 'all' || value === 'none') return value
+  if (Array.isArray(value)) return value.map((item) => String(item))
+  return undefined
+}
+
+interface PeerOverviewRow {
+  coworkerId: string
+  displayName: string
+  online: boolean
+  nodeId: string | null
+  supported: boolean
+  adminAuthorized: boolean
+  settings: Record<string, unknown> | null
+  peers: readonly Record<string, unknown>[]
+  invites: readonly Record<string, unknown>[]
+  sprites: readonly Record<string, unknown>[]
+}
+
+/**
+ * Per-teammate peer roster, room federation modes, and pending invites.
+ *
+ * The bridge refreshes its cache first; a server without an admin token still
+ * contributes a node id and communication-auth invites.
+ */
+async function peersOverview(deps: RpcDependencies): Promise<Record<string, unknown>> {
+  const bridge = deps.crossNodeBridge
+  if (!bridge) {
+    return { coworkers: [], roomFederation: {}, pendingInvites: [] }
+  }
+  await bridge.refreshPeersCache()
+  const list = deps.pool.list()
+  const coworkers: PeerOverviewRow[] = await Promise.all(
+    list.map(async (coworker) => {
+      const overview = bridge.cachedOverview(coworker.id)
+      const sprites = coworker.online ? await deps.pool.sprites(coworker.id).catch(() => []) : []
+      return {
+        coworkerId: coworker.id,
+        displayName: coworker.displayName,
+        online: coworker.online,
+        nodeId: coworker.nodeId ?? overview?.node_id ?? null,
+        supported: overview?.supported ?? false,
+        adminAuthorized: overview?.adminAuthorized ?? false,
+        settings: overview?.settings ? { ...overview.settings } : null,
+        peers: (overview?.peers ?? []).map((peer) => ({ ...peer })),
+        invites: (overview?.invites ?? []).map((invite) => ({ ...invite })),
+        sprites,
+      }
+    }),
+  )
+  const roomFederation: Record<string, RoomFederationStatus> = {}
+  for (const coworker of list) {
+    if (!coworker.online) continue
+    if (deps.hub.rooms(coworker.id).length === 0) {
+      await deps.pool
+        .listRooms(coworker.id)
+        .then((rooms) => deps.hub.ingestRooms(coworker.id, rooms))
+        .catch(() => undefined)
+    }
+    for (const room of deps.hub.rooms(coworker.id)) {
+      if (room.archivedReason) continue
+      roomFederation[`${coworker.id}::room:${room.id}`] = bridge.roomFederationStatus(
+        coworker.id,
+        room,
+      )
+    }
+  }
+  const pendingInvites: Array<Record<string, unknown>> = []
+  for (const row of coworkers) {
+    for (const invite of row.invites) {
+      const status = str(record(invite)['status'])
+      if (status && status !== 'pending') continue
+      pendingInvites.push({
+        coworkerId: row.coworkerId,
+        coworkerName: row.displayName,
+        invite,
+      })
+    }
+  }
+  return { coworkers, roomFederation, pendingInvites }
+}
+
 interface MessageSearchQuery {
   q?: string
   speakerId?: string
@@ -592,6 +695,62 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
       switch (endpoint) {
         case 'baseline':
           return ok(await baseline(deps))
+        case 'identity.info': {
+          const store = deps.humanIdentity
+          if (!store) {
+            return fail('coworker/identity_unavailable', 'the human identity store is unavailable')
+          }
+          try {
+            return ok(store.getPublicInfo())
+          } catch {
+            try {
+              return ok(await store.initialize())
+            } catch (error) {
+              return fail(
+                'coworker/identity_invalid',
+                error instanceof Error ? error.message : String(error),
+              )
+            }
+          }
+        }
+        case 'identity.export': {
+          const store = deps.humanIdentity
+          if (!store) {
+            return fail('coworker/identity_unavailable', 'the human identity store is unavailable')
+          }
+          const passphrase = str(payload['passphrase'])
+          if (!passphrase) {
+            return fail('coworker/identity_invalid', 'passphrase is required')
+          }
+          try {
+            return ok(store.exportEncrypted(passphrase))
+          } catch (error) {
+            return fail(
+              'coworker/identity_invalid',
+              error instanceof Error ? error.message : String(error),
+            )
+          }
+        }
+        case 'identity.import': {
+          const store = deps.humanIdentity
+          if (!store) {
+            return fail('coworker/identity_unavailable', 'the human identity store is unavailable')
+          }
+          const bundle = str(payload['bundle']).trim()
+          const passphrase = str(payload['passphrase'])
+          if (!bundle) return fail('coworker/identity_invalid', 'bundle is required')
+          if (!passphrase) {
+            return fail('coworker/identity_invalid', 'passphrase is required')
+          }
+          try {
+            return ok(await store.importEncrypted(bundle, passphrase))
+          } catch (error) {
+            return fail(
+              'coworker/identity_invalid',
+              error instanceof Error ? error.message : String(error),
+            )
+          }
+        }
         case 'coworkers.list':
           return ok({
             coworkers: deps.pool.list().map((coworker) => ({
@@ -711,6 +870,216 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
         }
         case 'models.list':
           return ok(await deps.pool.listDshModels())
+        case 'peers.overview':
+          return ok(await peersOverview(deps))
+        case 'peers.card': {
+          const id = connectionFor(deps, payload)
+          return ok(await deps.pool.getPairingBundle(id))
+        }
+        case 'peers.pairCoworkers': {
+          const bridge = deps.crossNodeBridge
+          if (!bridge) {
+            return fail('coworker/peer_unavailable', 'the cross-node bridge is unavailable')
+          }
+          const coworkerAId = str(payload['coworkerAId'] ?? payload['coworker_a_id']).trim()
+          const coworkerBId = str(payload['coworkerBId'] ?? payload['coworker_b_id']).trim()
+          if (!coworkerAId || !coworkerBId) {
+            return fail('coworker/peer_required', 'coworkerAId and coworkerBId are required')
+          }
+          await bridge.pairCoworkers(coworkerAId, coworkerBId)
+          return ok(await peersOverview(deps))
+        }
+        case 'peers.unpairCoworkers': {
+          const bridge = deps.crossNodeBridge
+          if (!bridge) {
+            return fail('coworker/peer_unavailable', 'the cross-node bridge is unavailable')
+          }
+          const coworkerAId = str(payload['coworkerAId'] ?? payload['coworker_a_id']).trim()
+          const coworkerBId = str(payload['coworkerBId'] ?? payload['coworker_b_id']).trim()
+          if (!coworkerAId || !coworkerBId) {
+            return fail('coworker/peer_required', 'coworkerAId and coworkerBId are required')
+          }
+          await bridge.unpairCoworkers(coworkerAId, coworkerBId)
+          return ok(await peersOverview(deps))
+        }
+        case 'peers.add': {
+          const id = connectionFor(deps, payload)
+          const cardOrBundle =
+            payload['cardOrBundle'] ??
+            payload['card_or_bundle'] ??
+            payload['card'] ??
+            payload['pairing_bundle'] ??
+            payload['bundle']
+          if (
+            typeof cardOrBundle !== 'string' &&
+            (!cardOrBundle || typeof cardOrBundle !== 'object' || Array.isArray(cardOrBundle))
+          ) {
+            return fail('coworker/peer_card_required', 'cardOrBundle is required')
+          }
+          const result = await deps.pool.upsertPeer(id, {
+            cardOrBundle: cardOrBundle as string | Record<string, unknown>,
+            ...(str(payload['displayName'] ?? payload['display_name'])
+              ? { displayName: str(payload['displayName'] ?? payload['display_name']) }
+              : {}),
+            ...(str(payload['authToken'] ?? payload['auth_token'])
+              ? { authToken: str(payload['authToken'] ?? payload['auth_token']) }
+              : {}),
+            ...(exposedSpritesOf(payload['exposedSprites'] ?? payload['exposed_sprites']) !==
+            undefined
+              ? {
+                  exposedSprites: exposedSpritesOf(
+                    payload['exposedSprites'] ?? payload['exposed_sprites'],
+                  )!,
+                }
+              : {}),
+            ...(typeof payload['allowAutoJoinRooms'] === 'boolean' ||
+            typeof payload['allow_auto_join_rooms'] === 'boolean'
+              ? {
+                  allowAutoJoinRooms:
+                    payload['allowAutoJoinRooms'] === true ||
+                    payload['allow_auto_join_rooms'] === true,
+                }
+              : {}),
+          })
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('added', [id])
+          return ok({ peer: result.peer })
+        }
+        case 'peers.update': {
+          const id = connectionFor(deps, payload)
+          const peerNodeId = str(payload['peerNodeId'] ?? payload['peer_node_id']).trim()
+          if (!peerNodeId) {
+            return fail('coworker/peer_required', 'peerNodeId is required')
+          }
+          const enabled = typeof payload['enabled'] === 'boolean' ? payload['enabled'] : undefined
+          const displayName = str(payload['displayName'] ?? payload['display_name']).trim()
+          const exposedSprites = exposedSpritesOf(
+            payload['exposedSprites'] ?? payload['exposed_sprites'],
+          )
+          const allowAutoJoinRooms =
+            typeof payload['allowAutoJoinRooms'] === 'boolean' ||
+            typeof payload['allow_auto_join_rooms'] === 'boolean'
+              ? payload['allowAutoJoinRooms'] === true || payload['allow_auto_join_rooms'] === true
+              : undefined
+          const authTokenValue = payload['authToken'] ?? payload['auth_token']
+          const authToken =
+            typeof authTokenValue === 'string' || authTokenValue === null
+              ? (authTokenValue as string | null)
+              : undefined
+          const result = await deps.pool.updatePeer(id, peerNodeId, {
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(displayName ? { display_name: displayName } : {}),
+            ...(exposedSprites !== undefined ? { exposed_sprites: exposedSprites } : {}),
+            ...(allowAutoJoinRooms !== undefined
+              ? { allow_auto_join_rooms: allowAutoJoinRooms }
+              : {}),
+            ...(authToken !== undefined ? { auth_token: authToken } : {}),
+          })
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('updated', [id])
+          return ok({ peer: result.peer })
+        }
+        case 'peers.remove': {
+          const id = connectionFor(deps, payload)
+          const peerNodeId = str(payload['peerNodeId'] ?? payload['peer_node_id']).trim()
+          if (!peerNodeId) {
+            return fail('coworker/peer_required', 'peerNodeId is required')
+          }
+          const result = await deps.pool.removePeer(id, peerNodeId)
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('removed', [id])
+          return ok({ deleted: true, node_id: result.node_id })
+        }
+        case 'peers.updateSettings': {
+          const id = connectionFor(deps, payload)
+          const publicCardEnabled = payload['publicCardEnabled'] ?? payload['public_card_enabled']
+          const defaultExposedSprites = exposedSpritesOf(
+            payload['defaultExposedSprites'] ?? payload['default_exposed_sprites'],
+          )
+          const result = await deps.pool.updatePeerSettings(id, {
+            ...(typeof publicCardEnabled === 'boolean'
+              ? { public_card_enabled: publicCardEnabled }
+              : {}),
+            ...(defaultExposedSprites !== undefined
+              ? { default_exposed_sprites: defaultExposedSprites }
+              : {}),
+          })
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('settings', [id])
+          return ok({ settings: result.settings })
+        }
+        case 'invites.list': {
+          const requested = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
+          const targets = requested
+            ? [requested]
+            : deps.pool
+                .list()
+                .filter((coworker) => coworker.online)
+                .map((coworker) => coworker.id)
+          const invites: Array<Record<string, unknown>> = []
+          for (const id of targets) {
+            const status = deps.pool.statusOf(id)
+            if (!status) {
+              return fail('coworker/not_found', `unknown coworker ${id}`, { coworkerId: id })
+            }
+            const result = await deps.pool.listInvites(id).catch(() => ({
+              supported: false,
+              invites: [],
+            }))
+            for (const invite of result.invites) {
+              invites.push({
+                coworkerId: id,
+                coworkerName: status.displayName,
+                invite,
+              })
+            }
+          }
+          return ok({ invites })
+        }
+        case 'invites.accept': {
+          const id = connectionFor(deps, payload)
+          const inviteId = str(payload['inviteId'] ?? payload['invite_id']).trim()
+          if (!inviteId) return fail('coworker/invite_required', 'inviteId is required')
+          const result = await deps.pool.acceptInvite(id, inviteId)
+          await deps.pool
+            .listRooms(id)
+            .then((rooms) => deps.hub.ingestRooms(id, rooms))
+            .catch(() => undefined)
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('invite_accepted', [id])
+          return ok({ invite: result.invite })
+        }
+        case 'invites.decline': {
+          const id = connectionFor(deps, payload)
+          const inviteId = str(payload['inviteId'] ?? payload['invite_id']).trim()
+          if (!inviteId) return fail('coworker/invite_required', 'inviteId is required')
+          const result = await deps.pool.declineInvite(id, inviteId)
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('invite_declined', [id])
+          return ok({ invite: result.invite })
+        }
+        case 'rooms.memberDm': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const targetMemberId = str(
+            payload['targetMemberId'] ?? payload['target_member_id'],
+          ).trim()
+          const content = str(payload['content'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!targetMemberId) {
+            return fail('coworker/member_required', 'targetMemberId is required')
+          }
+          if (!content.trim()) return fail('coworker/content_required', 'content is required')
+          return ok(
+            await deps.pool.sendRoomMemberDm(id, roomId, {
+              targetMemberId,
+              content,
+              ...(str(payload['senderId'] ?? payload['sender_id'])
+                ? { senderId: str(payload['senderId'] ?? payload['sender_id']) }
+                : {}),
+            }),
+          )
+        }
         case 'messages.send': {
           const id = connectionFor(deps, payload)
           const text = str(payload['text'] ?? payload['message'])

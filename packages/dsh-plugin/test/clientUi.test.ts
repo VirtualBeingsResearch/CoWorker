@@ -3,9 +3,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
+  availableAiMembers,
+  avatarColor,
   channelDisplayName,
+  memberKind,
   messageDisplayName,
   roomMemberDisplayName,
+  roomMemberMatches,
   secondaryRoleLabel,
 } from '../src/client/components/chat/shared.js'
 import { layoutRooms } from '../src/client/components/chat/spaces.js'
@@ -13,7 +17,13 @@ import { readersOfMessage } from '../src/client/components/chat/receipts.js'
 import { isSafeMediaUrl, previewKind } from '../src/client/components/chat/media.js'
 import { boardItemKind } from '../src/client/components/chat/board.js'
 import { translate } from '../src/client/i18n.js'
-import type { ChannelView, CoworkerDetail, RoomView, UiMessage } from '../src/client/types.js'
+import type {
+  ChannelView,
+  CoworkerDetail,
+  CoworkerUiState,
+  RoomView,
+  UiMessage,
+} from '../src/client/types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..')
@@ -361,6 +371,211 @@ describe('Phase 1B native UI surfaces', () => {
   })
 })
 
+describe('cross-node room member pickers', () => {
+  const t = (key: string, vars?: Record<string, string | number>): string =>
+    translate('en', key, vars)
+
+  const peerCard = (actors: Array<{ id: string; name: string; kind: 'main' | 'sprite' }>) => ({
+    name: 'Extension peer',
+    capabilities: {
+      extensions: [
+        {
+          uri: 'urn:coworker:a2a:peer:v1',
+          params: { actors },
+        },
+      ],
+    },
+  })
+
+  const state = {
+    coworkers: [
+      {
+        id: 'a',
+        displayName: 'Alpha',
+        nodeId: 'cw_aaaaaaaaaaaaaaaa',
+        online: true,
+        status: 'online',
+      },
+      {
+        id: 'b',
+        displayName: 'Beta',
+        nodeId: 'cw_bbbbbbbbbbbbbbbb',
+        online: true,
+        status: 'online',
+      },
+      {
+        id: 'c',
+        displayName: 'Gamma',
+        nodeId: 'cw_cccccccccccccccc',
+        online: true,
+        status: 'online',
+      },
+    ],
+    details: {
+      a: {
+        coworkerId: 'a',
+        channels: [
+          { id: 'main', kind: 'main', label: '', identityName: 'Atlas' },
+          { id: 'sprite:spr_local', kind: 'sprite', label: 'Local Sprite' },
+        ],
+        rooms: [],
+        attention: null,
+      },
+      b: {
+        coworkerId: 'b',
+        channels: [
+          { id: 'main', kind: 'main', label: '', identityName: 'Beta Persona' },
+          { id: 'sprite:s1', kind: 'sprite', label: 'Beta Writer' },
+        ],
+        rooms: [],
+        attention: null,
+      },
+    },
+    peersByCoworker: {
+      a: {
+        coworkerId: 'a',
+        displayName: 'Alpha',
+        online: true,
+        nodeId: 'cw_aaaaaaaaaaaaaaaa',
+        supported: true,
+        adminAuthorized: true,
+        settings: null,
+        invites: [],
+        sprites: [],
+        peers: [
+          {
+            node_id: 'cw_cccccccccccccccc',
+            kind: 'coworker',
+            display_name: 'Gamma',
+            enabled: true,
+            allow_auto_join_rooms: true,
+            exposed_sprites: 'all',
+          },
+          {
+            node_id: 'cw_ext',
+            kind: 'external_a2a',
+            display_name: 'Ext Friend',
+            enabled: true,
+            allow_auto_join_rooms: false,
+            exposed_sprites: 'none',
+            card: peerCard([
+              { id: 'main', name: 'Ext Main', kind: 'main' },
+              { id: 'sprite:e1', name: 'Ext Sprite', kind: 'sprite' },
+            ]),
+          },
+          {
+            node_id: 'cw_disabled',
+            kind: 'external_a2a',
+            display_name: 'Disabled Friend',
+            enabled: false,
+            allow_auto_join_rooms: false,
+            exposed_sprites: 'none',
+          },
+        ],
+      },
+      b: {
+        coworkerId: 'b',
+        displayName: 'Beta',
+        online: true,
+        nodeId: 'cw_bbbbbbbbbbbbbbbb',
+        supported: true,
+        adminAuthorized: false,
+        settings: null,
+        invites: [],
+        sprites: [],
+        peers: [],
+      },
+    },
+  } as unknown as CoworkerUiState
+
+  it('groups host, other CoWorkers, and external A2A peers with routing metadata', () => {
+    const members = availableAiMembers(t, state, 'a')
+    const byKey = (key: string) => members.find((member) => member.key === key)
+
+    expect(byKey('main')).toMatchObject({
+      kind: 'main',
+      groupLabel: 'Alpha',
+    })
+    expect(byKey('main')?.federated).toBeUndefined()
+    expect(byKey('sprite:spr_local')).toMatchObject({
+      kind: 'sprite',
+      groupLabel: 'Alpha',
+    })
+    expect(byKey('main@cw_bbbbbbbbbbbbbbbb')).toMatchObject({
+      kind: 'peer',
+      node_id: 'cw_bbbbbbbbbbbbbbbb',
+      remote_actor: 'main',
+      display_name: 'Beta Persona',
+      groupLabel: 'Beta',
+      federated: true,
+      directPaired: false,
+    })
+    expect(byKey('sprite:s1@cw_bbbbbbbbbbbbbbbb')).toMatchObject({
+      kind: 'peer',
+      remote_actor: 'sprite:s1',
+      display_name: 'Beta Writer',
+      groupLabel: 'Beta',
+      federated: true,
+      directPaired: false,
+    })
+    expect(byKey('main@cw_cccccccccccccccc')).toMatchObject({
+      node_id: 'cw_cccccccccccccccc',
+      directPaired: true,
+      groupLabel: 'Gamma',
+    })
+    expect(byKey('main@cw_ext')).toMatchObject({
+      kind: 'peer',
+      remote_actor: 'main',
+      display_name: 'Ext Main',
+      groupLabel: 'Ext Friend',
+      directPaired: true,
+    })
+    expect(byKey('sprite:e1@cw_ext')).toMatchObject({
+      remote_actor: 'sprite:e1',
+      display_name: 'Ext Sprite',
+      directPaired: true,
+    })
+    expect(members.some((member) => member.node_id === 'cw_disabled')).toBe(false)
+    expect(members.map((member) => member.key)).toContain('main@cw_bbbbbbbbbbbbbbbb')
+  })
+
+  it('matches remote members by node and actor rather than by local id only', () => {
+    const members = availableAiMembers(t, state, 'a')
+    const mainPeer = members.find((member) => member.key === 'main@cw_bbbbbbbbbbbbbbbb')!
+    const spritePeer = members.find((member) => member.key === 'sprite:s1@cw_bbbbbbbbbbbbbbbb')!
+    expect(
+      roomMemberMatches(mainPeer, {
+        id: 'main@cw_bbbbbbbbbbbbbbbb',
+        kind: 'peer',
+        node_id: 'cw_bbbbbbbbbbbbbbbb',
+        remote_actor: 'main',
+      }),
+    ).toBe(true)
+    expect(
+      roomMemberMatches(spritePeer, {
+        id: 'sprite:s1@cw_bbbbbbbbbbbbbbbb',
+        kind: 'peer',
+        node_id: 'cw_bbbbbbbbbbbbbbbb',
+        remote_actor: 'sprite:s1',
+      }),
+    ).toBe(true)
+    expect(
+      roomMemberMatches(mainPeer, {
+        id: 'sprite:s1@cw_bbbbbbbbbbbbbbbb',
+        kind: 'peer',
+        node_id: 'cw_bbbbbbbbbbbbbbbb',
+        remote_actor: 'sprite:s1',
+      }),
+    ).toBe(false)
+  })
+
+  it('recognizes peer members and gives them a distinct avatar accent', () => {
+    expect(memberKind({ kind: 'peer' })).toBe('peer')
+    expect(avatarColor('main@cw_bbbbbbbbbbbbbbbb')).toBe('var(--dsw-static-cyan-450, #14b8a6)')
+    expect(avatarColor('sprite:s1')).not.toBe(avatarColor('main@cw_bbbbbbbbbbbbbbbb'))
+  })
+})
+
 describe('forbidden native controls and locale parity', () => {
   it('never uses raw select, details, or checkbox controls', () => {
     const source = sourceFiles(clientRoot)
@@ -421,6 +636,18 @@ describe('forbidden native controls and locale parity', () => {
       'chat.editRemark',
       'chat.sendFailed',
       'chat.onlineCount',
+      'federation.connectDirectly',
+      'federation.directBadge',
+      'federation.bridgedBadge',
+      'identity.title',
+      'identity.exportAction',
+      'peer.sectionTitle',
+      'peer.connect',
+      'peer.status.direct',
+      'invite.pendingSection',
+      'invite.accept',
+      'room.memberDm',
+      'room.connectDirect',
     ]
     for (const key of newKeys) {
       expect(enUi[key], key).toBeTruthy()

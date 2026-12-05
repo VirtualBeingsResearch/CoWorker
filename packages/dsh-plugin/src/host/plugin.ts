@@ -28,10 +28,12 @@ import type { LocalCoworkerLauncher } from './local/processManager.js'
 import { ProactiveHub, type HubEvent } from './bridge/proactiveHub.js'
 import { ConnectionPool, type ConnectionPoolOptions } from './bridge/connectionPool.js'
 import { CoworkerAgentOrchestrator } from './bridge/agentOrchestrator.js'
+import { CrossNodeBridge } from './bridge/crossNodeBridge.js'
 import { createRpcHandler } from './rpc/endpoints.js'
 import { ClientMessageStore } from './storage/clientStore.js'
 import { MediaCache } from './storage/mediaCache.js'
 import { StickerStore } from './storage/stickerStore.js'
+import { HumanIdentityStore } from './storage/humanIdentity.js'
 
 const EVENT_PATH = '/coworker/events'
 const MEDIA_PATH = '/coworker/media'
@@ -132,6 +134,8 @@ export interface CoworkerHostRuntimeOptions {
   readonly mediaCache?: MediaCache
   /** Test seam: inject an isolated sticker collection. */
   readonly stickerStore?: StickerStore
+  /** Test seam: inject an initialized human identity store. */
+  readonly humanIdentity?: HumanIdentityStore
 }
 
 /**
@@ -145,6 +149,8 @@ export class CoworkerHost {
   private readonly hub: ProactiveHub
   private readonly pool: ConnectionPool
   private readonly orchestrator: CoworkerAgentOrchestrator
+  private readonly humanIdentity: HumanIdentityStore
+  private readonly crossNodeBridge: CrossNodeBridge
   private readonly clientStore: ClientMessageStore
   private readonly mediaCache: MediaCache
   private readonly stickerStore: StickerStore
@@ -205,6 +211,13 @@ export class CoworkerHost {
     this.orchestrator = new CoworkerAgentOrchestrator({
       ctx,
       config: this.configValue,
+      pool: this.pool,
+      hub: this.hub,
+      logger: this.logger,
+    })
+    this.humanIdentity =
+      runtime.humanIdentity ?? new HumanIdentityStore({ ctx, dshHome: this.configValue.dshHome })
+    this.crossNodeBridge = new CrossNodeBridge({
       pool: this.pool,
       hub: this.hub,
       logger: this.logger,
@@ -566,6 +579,8 @@ export class CoworkerHost {
       clientStore: this.clientStore,
       mediaCache: this.mediaCache,
       stickerStore: this.stickerStore,
+      humanIdentity: this.humanIdentity,
+      crossNodeBridge: this.crossNodeBridge,
       tokenConfigured: (id) => Boolean(this.secrets.tokens[id]),
       adminTokenConfigured: (id) => Boolean(this.secrets.adminTokens[id]),
       saveConfig: (next) => this.saveConfig(next),
@@ -685,9 +700,19 @@ export class CoworkerHost {
 
   private async initialize(): Promise<void> {
     try {
+      await this.humanIdentity.initialize().catch((error: unknown) => {
+        this.logger.error(
+          `Human identity initialization failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        )
+      })
       this.secrets = await loadSecrets(this.ctx)
       await this.pool.refreshSecrets(this.secrets)
       await this.pool.start()
+      // Peer metadata only decorates federation badges; a slow or legacy
+      // teammate must not delay Host readiness.
+      void this.crossNodeBridge.refreshPeersCache().catch(() => undefined)
       // Credentials may be mounted after this plugin (activation order); adopt
       // the record as soon as the service becomes available.
       this.withService('credentials', () => {
@@ -733,6 +758,7 @@ export class CoworkerHost {
     }
     this.clients.clear()
     this.orchestrator.dispose()
+    this.crossNodeBridge.dispose()
     const pendingAsyncDisposers: Array<Promise<unknown>> = []
     for (const dispose of this.disposers.splice(0)) {
       try {

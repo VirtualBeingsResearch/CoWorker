@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import {
+  decodePairingBundle,
+  encodePairingBundle,
+  extractPeerExtension,
+  type A2aAgentCard,
+  type PeerRecord,
+  type PeerSettings,
+  type PendingRoomInvite,
+} from '@coworker/core'
 import { createTransport } from '../transport/index.js'
 import {
   TransportError,
@@ -42,6 +51,8 @@ export interface CoworkerConnectionStatus {
   readonly approvalsReviewer: CoworkerConfig['approvalsReviewer']
   readonly actorId: string
   readonly local: LocalCoworkerDiagnosis | null
+  /** Ed25519-derived peer node id reported by `/api/peer/card`, when known. */
+  readonly nodeId: string | null
 }
 
 export interface CoworkerAttachment {
@@ -80,6 +91,45 @@ export interface SendTextInput {
   readonly channelId: string
   readonly attachments?: readonly CoworkerAttachment[]
   readonly quote?: string
+}
+
+/** One trusted peer as returned by `GET /api/admin/peers`. */
+export type PeerRecordValue = PeerRecord
+
+export interface PeerCardResult {
+  readonly supported: boolean
+  readonly card: A2aAgentCard | null
+  readonly nodeId: string | null
+}
+
+export interface PeerAdminOverview {
+  readonly supported: boolean
+  readonly adminAuthorized: boolean
+  readonly node_id: string | null
+  readonly settings: PeerSettings | null
+  readonly peers: readonly PeerRecordValue[]
+  readonly invites: readonly PendingRoomInvite[]
+}
+
+export interface PairingBundleResult {
+  readonly bundle: string
+  readonly card: A2aAgentCard | null
+  readonly nodeId: string | null
+}
+
+export interface PeerInvitesResult {
+  readonly supported: boolean
+  readonly invites: readonly PendingRoomInvite[]
+}
+
+export interface PeerMutationResult {
+  readonly supported: boolean
+  readonly peer: Record<string, unknown> | null
+}
+
+export interface PeerInviteActionResult {
+  readonly supported: boolean
+  readonly invite: Record<string, unknown> | null
 }
 
 export interface ConnectionPoolOptions {
@@ -124,6 +174,8 @@ interface RuntimeConnection {
   identityName: string | null
   /** Default model reported by the teammate, when it exposes one. */
   modelName: string | null
+  /** Cached F2F node id reported by `/api/peer/card`. */
+  nodeId: string | null
 }
 
 function adminTokenOf(secrets: CoworkerSecrets, id: string): string | null {
@@ -132,6 +184,64 @@ function adminTokenOf(secrets: CoworkerSecrets, id: string): string | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Best-effort node id from a card.
+ *
+ * `extractPeerExtension` validates the key/node binding, so a malformed card
+ * throws; the raw extension scan is only a tolerant fallback used for identity
+ * caching, never for trust decisions.
+ */
+function peerNodeIdFromCard(card: A2aAgentCard | null): string | null {
+  if (!card) return null
+  try {
+    const parsed = extractPeerExtension(card)
+    if (parsed?.node_id) return parsed.node_id
+  } catch {
+    // Fall through to the tolerant scan below.
+  }
+  for (const extension of card.capabilities?.extensions ?? []) {
+    const params = isRecord(extension.params) ? extension.params : {}
+    const nodeId = typeof params['node_id'] === 'string' ? params['node_id'].trim() : ''
+    if (nodeId) return nodeId
+  }
+  return null
+}
+
+function stringField(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function isUnsupportedStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 503
+}
+
+/** Extract the assistant text from any common synchronous chat response shape. */
+function replyTextFromValue(value: unknown, depth = 0): string | null {
+  if (typeof value === 'string') return value.trim() || null
+  if (!isRecord(value) || depth > 3) return null
+  for (const key of ['reply', 'text', 'content', 'message', 'response', 'answer']) {
+    const item = value[key]
+    if (typeof item === 'string' && item.trim()) return item.trim()
+    if (isRecord(item)) {
+      const nested = replyTextFromValue(item, depth + 1)
+      if (nested) return nested
+    }
+  }
+  for (const key of ['data', 'result']) {
+    const nested = replyTextFromValue(value[key], depth + 1)
+    if (nested) return nested
+  }
+  return null
+}
+
+function replyTextOf(response: TransportResponse): string | null {
+  try {
+    return replyTextFromValue(response.json())
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -230,6 +340,44 @@ export class ConnectionPool {
     return this.identityInfo(id)
   }
 
+  /**
+   * Best-effort F2F node id for one connected teammate.
+   *
+   * `/api/peer/card` works over Direct, Local, and Relay because it accepts
+   * communication auth. Older servers answer 404/405/503; the connection stays
+   * healthy and `nodeId` simply remains unknown.
+   */
+  async refreshPeerIdentity(id: string): Promise<string | null> {
+    const conn = this.conn(id)
+    const transport = conn?.transport
+    if (!conn || !transport) return conn?.nodeId ?? null
+    try {
+      const response = await transport.fetch('/api/peer/card')
+      if (response.status < 200 || response.status > 299) return conn.nodeId ?? null
+      const card = response.json<A2aAgentCard>()
+      const nodeId = peerNodeIdFromCard(card)
+      if (nodeId) conn.nodeId = nodeId
+    } catch {
+      // Peer metadata decorates the UI; it must never break an older connection.
+    }
+    return conn.nodeId ?? null
+  }
+
+  /**
+   * Translate an inbound peer/room invite frame into the shared hub event.
+   *
+   * The teammate's stream is the only push transport for pending F2F invites;
+   * the Client subscribes to one unified event instead of a second SSE route.
+   */
+  private forwardPeerEvent(coworkerId: string, payload: unknown): void {
+    if (!isRecord(payload)) return
+    const type = stringField(payload['type'])
+    if (type !== 'peer.invite' && type !== 'room.invite') return
+    const data = isRecord(payload['data']) ? payload['data'] : {}
+    const invite = isRecord(data['invite']) ? data['invite'] : data
+    this.hub.emitPeerInvite(coworkerId, invite)
+  }
+
   list(): CoworkerConnectionStatus[] {
     return this.config.coworkers
       .map((config) => this.statusOf(config.id) ?? this.statusFor(config))
@@ -254,6 +402,7 @@ export class ConnectionPool {
       approvalsReviewer: config.approvalsReviewer,
       actorId: config.actorId,
       local: conn?.local?.diagnose() ?? null,
+      nodeId: conn?.nodeId ?? null,
     }
   }
 
@@ -443,6 +592,7 @@ export class ConnectionPool {
       unsubscribeLocal: null,
       identityName: null,
       modelName: null,
+      nodeId: null,
     }
     this.connections.set(config.id, created)
     return created
@@ -688,6 +838,7 @@ export class ConnectionPool {
           } catch {
             return
           }
+          this.forwardPeerEvent(conn.config.id, payload)
           void this.hub.ingest(conn.config.id, payload)
         }
       },
@@ -726,6 +877,9 @@ export class ConnectionPool {
         }`,
       )
     })
+    // F2F metadata is decoration: fetch it after the connection is usable and
+    // never let an older server delay or fail the registration.
+    void this.refreshPeerIdentity(conn.config.id).catch(() => undefined)
   }
 
   /**
@@ -752,6 +906,7 @@ export class ConnectionPool {
         } catch {
           return
         }
+        this.forwardPeerEvent(conn.config.id, payload)
         void this.hub.ingest(conn.config.id, payload)
       },
       abort.signal,
@@ -912,6 +1067,475 @@ export class ConnectionPool {
     if (this.conn(id)?.status !== 'online') {
       throw new TransportError(this.conn(id)?.detail ?? `coworker ${id} is offline`, 'offline')
     }
+  }
+
+  private adminTokenOf(id: string): string | null {
+    return this.conn(id)?.adminToken ?? null
+  }
+
+  /** One admin-authenticated request, or `null` when no admin token is configured. */
+  private async adminFetch(
+    id: string,
+    pathname: string,
+    init: TransportRequest = {},
+  ): Promise<TransportResponse | null> {
+    const adminToken = this.adminTokenOf(id)
+    if (!adminToken) return null
+    const headers: Record<string, string> = {
+      ...(init.headers as Record<string, string> | undefined),
+      authorization: `Bearer ${adminToken}`,
+    }
+    return this.transportOf(id).fetch(pathname, { ...init, headers })
+  }
+
+  /**
+   * `GET /api/peer/card` with communication auth.
+   *
+   * This is the one peer endpoint that works over Direct, Local, and Relay, so
+   * it is also the identity fallback when an older server has no admin token.
+   */
+  async getPeerCard(id: string): Promise<PeerCardResult> {
+    await this.ensureOnline(id)
+    const conn = this.conn(id)
+    try {
+      const response = await this.transportOf(id).fetch('/api/peer/card')
+      if (isUnsupportedStatus(response.status)) {
+        return { supported: false, card: null, nodeId: conn?.nodeId ?? null }
+      }
+      if (response.status < 200 || response.status > 299) {
+        throw new TransportHttpError(response.status, response.text(), 'fetch peer card failed')
+      }
+      const card = response.json<A2aAgentCard>()
+      const nodeId = peerNodeIdFromCard(card)
+      if (conn && nodeId) conn.nodeId = nodeId
+      return { supported: true, card, nodeId }
+    } catch (error) {
+      if (error instanceof TransportHttpError) throw error
+      return { supported: false, card: null, nodeId: conn?.nodeId ?? null }
+    }
+  }
+
+  /**
+   * Admin overview when possible; otherwise a communication-auth fallback that
+   * still exposes the node id and pending invites.
+   */
+  async getPeerAdminOverview(id: string): Promise<PeerAdminOverview> {
+    await this.ensureOnline(id)
+    const adminToken = this.adminTokenOf(id)
+    if (adminToken) {
+      try {
+        const response = await this.adminFetch(id, '/api/admin/peers')
+        if (response && response.status >= 200 && response.status <= 299) {
+          const body = response.json<Record<string, unknown>>()
+          const nodeId = stringField(body['node_id']) || this.conn(id)?.nodeId || null
+          if (this.conn(id) && nodeId) this.conn(id)!.nodeId = nodeId
+          return {
+            supported: true,
+            adminAuthorized: true,
+            node_id: nodeId,
+            settings: isRecord(body['settings'])
+              ? (body['settings'] as unknown as PeerSettings)
+              : null,
+            peers: Array.isArray(body['peers'])
+              ? (body['peers'].filter(isRecord) as unknown as PeerRecord[])
+              : [],
+            invites: Array.isArray(body['invites'])
+              ? (body['invites'].filter(isRecord) as unknown as PendingRoomInvite[])
+              : [],
+          }
+        }
+      } catch {
+        // A 401/403/404 or a transport hiccup falls back to communication auth.
+      }
+    }
+    const [cardResult, invites] = await Promise.all([
+      this.getPeerCard(id).catch(() => ({
+        supported: false,
+        card: null,
+        nodeId: this.conn(id)?.nodeId ?? null,
+      })),
+      this.listInvites(id).catch(() => ({ supported: false, invites: [] })),
+    ])
+    return {
+      supported: cardResult.supported,
+      adminAuthorized: false,
+      node_id: cardResult.nodeId,
+      settings: null,
+      peers: [],
+      invites: [...invites.invites],
+    }
+  }
+
+  /**
+   * Out-of-band `coworker-card:v1:` bundle for pairing.
+   *
+   * Admin tokens produce the node's canonical bundle; without one, the private
+   * communication card is encoded locally with the same core helper.
+   */
+  async getPairingBundle(id: string): Promise<PairingBundleResult> {
+    await this.ensureOnline(id)
+    const adminToken = this.adminTokenOf(id)
+    if (adminToken) {
+      try {
+        const response = await this.adminFetch(id, '/api/admin/peers/card')
+        if (response && response.status >= 200 && response.status <= 299) {
+          const body = response.json<Record<string, unknown>>()
+          const bundle = stringField(body['pairing_bundle']) || stringField(body['bundle'])
+          let card = isRecord(body['card']) ? (body['card'] as unknown as A2aAgentCard) : null
+          if (!card && bundle) {
+            try {
+              card = decodePairingBundle(bundle).card
+            } catch {
+              card = null
+            }
+          }
+          const nodeId = peerNodeIdFromCard(card) ?? this.conn(id)?.nodeId ?? null
+          if (this.conn(id) && nodeId) this.conn(id)!.nodeId = nodeId
+          if (bundle) return { bundle, card, nodeId }
+        }
+      } catch {
+        // Fall through to the communication-auth card.
+      }
+    }
+    const cardResult = await this.getPeerCard(id)
+    if (!cardResult.supported || !cardResult.card) {
+      return { bundle: '', card: null, nodeId: cardResult.nodeId }
+    }
+    return {
+      bundle: encodePairingBundle(cardResult.card),
+      card: cardResult.card,
+      nodeId: cardResult.nodeId,
+    }
+  }
+
+  /** `PATCH /api/admin/peers/settings`; requires a configured admin token. */
+  async updatePeerSettings(
+    id: string,
+    patch: { public_card_enabled?: boolean; default_exposed_sprites?: 'all' | 'none' | string[] },
+  ): Promise<{ settings: PeerSettings | null }> {
+    await this.ensureOnline(id)
+    const response = await this.adminFetch(id, '/api/admin/peers/settings', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...(patch.public_card_enabled !== undefined
+          ? { public_card_enabled: patch.public_card_enabled }
+          : {}),
+        ...(patch.default_exposed_sprites !== undefined
+          ? { default_exposed_sprites: patch.default_exposed_sprites }
+          : {}),
+      }),
+    })
+    if (!response) {
+      throw new TransportError(`peer settings require an admin token for ${id}`, 'admin_required')
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'update peer settings failed')
+    }
+    const body = response.json<Record<string, unknown>>()
+    const settings = isRecord(body['settings'])
+      ? (body['settings'] as unknown as PeerSettings)
+      : isRecord(body)
+        ? (body as unknown as PeerSettings)
+        : null
+    return { settings }
+  }
+
+  /** `POST /api/admin/peers`; accepts a bundle or a raw A2A card object. */
+  async upsertPeer(
+    id: string,
+    input: {
+      cardOrBundle: string | Record<string, unknown>
+      displayName?: string
+      authToken?: string
+      exposedSprites?: 'all' | 'none' | string[]
+      allowAutoJoinRooms?: boolean
+    },
+  ): Promise<PeerMutationResult> {
+    await this.ensureOnline(id)
+    let cardOrBundle: string | Record<string, unknown> = input.cardOrBundle
+    if (typeof cardOrBundle === 'string') {
+      const trimmed = cardOrBundle.trim()
+      if (trimmed.startsWith('{')) {
+        // A pasted raw A2A card is sent as an object so the server can exercise
+        // its normal card validation instead of bundle decoding.
+        cardOrBundle = JSON.parse(trimmed) as Record<string, unknown>
+      } else {
+        cardOrBundle = trimmed
+      }
+    }
+    const body = {
+      ...(typeof cardOrBundle === 'string'
+        ? { pairing_bundle: cardOrBundle }
+        : { card: cardOrBundle }),
+      ...(input.displayName !== undefined ? { display_name: input.displayName } : {}),
+      ...(input.authToken !== undefined ? { auth_token: input.authToken } : {}),
+      ...(input.exposedSprites !== undefined ? { exposed_sprites: input.exposedSprites } : {}),
+      ...(input.allowAutoJoinRooms !== undefined
+        ? { allow_auto_join_rooms: input.allowAutoJoinRooms }
+        : {}),
+    }
+    const response = await this.adminFetch(id, '/api/admin/peers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!response) {
+      throw new TransportError(`adding a peer requires an admin token for ${id}`, 'admin_required')
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'add peer failed')
+    }
+    const result = response.json<Record<string, unknown>>()
+    return { supported: true, peer: isRecord(result) ? result : null }
+  }
+
+  /** `PATCH /api/admin/peers/:node_id`. */
+  async updatePeer(
+    id: string,
+    peerNodeId: string,
+    patch: {
+      enabled?: boolean
+      display_name?: string
+      exposed_sprites?: 'all' | 'none' | string[]
+      allow_auto_join_rooms?: boolean
+      auth_token?: string | null
+    },
+  ): Promise<PeerMutationResult> {
+    await this.ensureOnline(id)
+    const response = await this.adminFetch(
+      id,
+      `/api/admin/peers/${encodeURIComponent(peerNodeId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.display_name !== undefined ? { display_name: patch.display_name } : {}),
+          ...(patch.exposed_sprites !== undefined
+            ? { exposed_sprites: patch.exposed_sprites }
+            : {}),
+          ...(patch.allow_auto_join_rooms !== undefined
+            ? { allow_auto_join_rooms: patch.allow_auto_join_rooms }
+            : {}),
+          ...(patch.auth_token !== undefined ? { auth_token: patch.auth_token } : {}),
+        }),
+      },
+    )
+    if (!response) {
+      throw new TransportError(
+        `updating a peer requires an admin token for ${id}`,
+        'admin_required',
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'update peer failed')
+    }
+    const result = response.json<Record<string, unknown>>()
+    return { supported: true, peer: isRecord(result) ? result : null }
+  }
+
+  /** `DELETE /api/admin/peers/:node_id`. A 404 is reported, not retried. */
+  async removePeer(id: string, peerNodeId: string): Promise<{ deleted: boolean; node_id: string }> {
+    await this.ensureOnline(id)
+    const response = await this.adminFetch(
+      id,
+      `/api/admin/peers/${encodeURIComponent(peerNodeId)}`,
+      { method: 'DELETE' },
+    )
+    if (!response) {
+      throw new TransportError(
+        `removing a peer requires an admin token for ${id}`,
+        'admin_required',
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'remove peer failed')
+    }
+    const body = response.json<Record<string, unknown>>()
+    return {
+      deleted: body['deleted'] !== false,
+      node_id: stringField(body['node_id']) || peerNodeId,
+    }
+  }
+
+  /** `GET /api/peer/invites` with communication auth. */
+  async listInvites(id: string): Promise<PeerInvitesResult> {
+    await this.ensureOnline(id)
+    try {
+      const response = await this.transportOf(id).fetch('/api/peer/invites')
+      if (isUnsupportedStatus(response.status)) return { supported: false, invites: [] }
+      if (response.status < 200 || response.status > 299) {
+        throw new TransportHttpError(response.status, response.text(), 'list peer invites failed')
+      }
+      const body = response.json<Record<string, unknown>>()
+      return {
+        supported: true,
+        invites: Array.isArray(body['invites'])
+          ? (body['invites'].filter(isRecord) as unknown as PendingRoomInvite[])
+          : [],
+      }
+    } catch (error) {
+      if (error instanceof TransportHttpError) throw error
+      return { supported: false, invites: [] }
+    }
+  }
+
+  private async inviteAction(
+    id: string,
+    inviteId: string,
+    action: 'accept' | 'decline',
+  ): Promise<PeerInviteActionResult> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(
+      `/api/peer/invites/${encodeURIComponent(inviteId)}/${action}`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    )
+    if (isUnsupportedStatus(response.status)) return { supported: false, invite: null }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), `${action} peer invite failed`)
+    }
+    const body = response.json<Record<string, unknown>>()
+    return {
+      supported: true,
+      invite: isRecord(body['invite']) ? (body['invite'] as Record<string, unknown>) : null,
+    }
+  }
+
+  async acceptInvite(id: string, inviteId: string): Promise<PeerInviteActionResult> {
+    return this.inviteAction(id, inviteId, 'accept')
+  }
+
+  async declineInvite(id: string, inviteId: string): Promise<PeerInviteActionResult> {
+    return this.inviteAction(id, inviteId, 'decline')
+  }
+
+  /** `POST /api/rooms/:room_id/member-dm` with communication auth. */
+  async sendRoomMemberDm(
+    id: string,
+    roomId: string,
+    input: { targetMemberId: string; content: string; senderId?: string },
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(id)
+    const senderId = input.senderId?.trim() || this.conn(id)?.participantId || ''
+    const response = await this.transportOf(id).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/member-dm`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          target_member_id: input.targetMemberId,
+          content: input.content,
+          ...(senderId ? { sender_id: senderId } : {}),
+        }),
+      },
+    )
+    if (response.status === 404 || response.status === 405) {
+      throw new TransportError(
+        'member direct messages are not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'send member DM failed')
+    }
+    return response.json<Record<string, unknown>>()
+  }
+
+  /**
+   * Deliver one bridged room turn to another online CoWorker.
+   *
+   * `POST /api/chat` (main) and `POST /api/chat/sprites/:id/messages` are the
+   * synchronous chat surfaces; a server that does not expose them still receives
+   * the turn through the normal Desktop/Web Chat envelope, and `null` reports
+   * that no reply text was returned.
+   */
+  async sendBridgedPrompt(
+    targetCoworkerId: string,
+    input: { remoteActor: string; prompt: string; senderName: string; conversationId: string },
+  ): Promise<string | null> {
+    await this.ensureOnline(targetCoworkerId)
+    const actor = input.remoteActor.trim() || 'main'
+    const sprite = actor.startsWith('sprite:') ? actor.slice('sprite:'.length) : ''
+    const pathname = sprite
+      ? `/api/chat/sprites/${encodeURIComponent(sprite)}/messages`
+      : '/api/chat'
+    let response: TransportResponse | null
+    try {
+      response = await this.transportOf(targetCoworkerId).fetch(pathname, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: input.prompt,
+          message: input.prompt,
+          sender_name: input.senderName,
+          conversation_id: input.conversationId,
+          actor,
+          target: sprite ? `sprite:${sprite}` : 'main',
+        }),
+      })
+    } catch {
+      // Treat an unreachable chat surface like an older server below.
+      response = null
+    }
+    if (!response || response.status === 404 || response.status === 405) {
+      // Fallback: deliver as a normal direct message so the online bridge still
+      // works against servers that only implement `/messages`.
+      const channelId = sprite ? `sprite:${sprite}` : 'main'
+      await this.sendText(targetCoworkerId, { text: input.prompt, channelId }).catch(
+        () => undefined,
+      )
+      return null
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'bridged prompt failed')
+    }
+    return replyTextOf(response)
+  }
+
+  /** Post an assistant reply back into the host node's room transcript. */
+  async postBridgedRoomReply(
+    hostCoworkerId: string,
+    roomId: string,
+    input: {
+      senderId: string
+      senderName: string
+      content: string
+      originNodeId: string
+      originActor: string
+      bridgeEventId: string
+    },
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(hostCoworkerId)
+    const response = await this.transportOf(hostCoworkerId).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/messages`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          sender_id: input.senderId,
+          sender_name: input.senderName,
+          content: input.content,
+          extra: {
+            bridged_by_dsh: true,
+            origin_node_id: input.originNodeId,
+            origin_actor: input.originActor,
+            bridge_event_id: input.bridgeEventId,
+          },
+        }),
+      },
+    )
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'post bridged reply failed')
+    }
+    const result = response.json<Record<string, unknown>>()
+    const room = isRecord(result['room']) ? result['room'] : null
+    const message = isRecord(result['message']) ? result['message'] : null
+    if (room && message) {
+      this.hub.applyRoomMessage(hostCoworkerId, room, message, [])
+    }
+    return result
   }
 
   async sendText(id: string, input: SendTextInput): Promise<ProactiveMessage> {

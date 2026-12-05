@@ -5,12 +5,7 @@ import {
   type MarkdownLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../store.js'
-import type {
-  CoworkerUiState,
-  RoomOperationsView,
-  UiAttachment,
-  UiMessage,
-} from '../types.js'
+import type { CoworkerUiState, RoomOperationsView, UiAttachment, UiMessage } from '../types.js'
 import { markdownLabels } from './markdown.js'
 import { CoworkerSettings } from './settings.js'
 import { Button, IconButton, StatusDot, colors, radii } from './ui.js'
@@ -18,6 +13,7 @@ import { AnnouncementBar } from './chat/AnnouncementBar.js'
 import { BoardPanel } from './chat/BoardPanel.js'
 import { ChatHeader, type DrawerMode } from './chat/ChatHeader.js'
 import { Composer } from './chat/Composer.js'
+import { FederationBanner } from './chat/FederationBanner.js'
 import { MediaPreviewPanel } from './chat/MediaPreviewPanel.js'
 import { MessageList } from './chat/MessageList.js'
 import { OnboardingCard } from './chat/OnboardingCard.js'
@@ -84,14 +80,12 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   const [, forceTyping] = React.useReducer((value: number) => value + 1, 0)
   const markdownChrome = React.useMemo<MarkdownLabels>(() => markdownLabels(t), [t])
 
-  const roomKey =
-    room && state.activeCoworkerId
-      ? `${state.activeCoworkerId}::room:${room.id}`
-      : ''
+  const roomKey = room && state.activeCoworkerId ? `${state.activeCoworkerId}::room:${room.id}` : ''
   const operations: RoomOperationsView | null = roomKey
     ? (state.roomOperations[roomKey] ?? null)
     : null
   const readReceipts = roomKey ? (state.roomReadReceipts[roomKey] ?? null) : null
+  const federation = roomKey ? (state.roomFederation[roomKey] ?? null) : null
   const typingEntries = roomKey
     ? (state.roomTyping[roomKey] ?? []).filter((entry) => entry.expiresAt > Date.now())
     : []
@@ -113,10 +107,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           targets.push({
             coworkerId,
             roomId: target.id,
-            label:
-              state.coworkers.length > 1
-                ? `${target.name} · ${coworkerName}`
-                : target.name,
+            label: state.coworkers.length > 1 ? `${target.name} · ${coworkerName}` : target.name,
           })
         }
       }
@@ -299,6 +290,16 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 setDrawerMode((current) => (current === mode ? null : mode)),
             })
           : null,
+        room && federation && state.activeCoworkerId
+          ? React.createElement(FederationBanner, {
+              t,
+              state,
+              actions,
+              hostCoworkerId: state.activeCoworkerId,
+              roomId: room.id,
+              federation,
+            })
+          : null,
         room?.announcement?.content
           ? React.createElement(AnnouncementBar, {
               t,
@@ -390,10 +391,8 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               stickers: state.stickers,
               uploading,
               onSend: send,
-              onSendSticker: (sticker) =>
-                void actions.sendSticker(sticker).catch(() => undefined),
-              onAddSticker: (file) =>
-                void actions.addSticker(file).catch(() => undefined),
+              onSendSticker: (sticker) => void actions.sendSticker(sticker).catch(() => undefined),
+              onAddSticker: (file) => void actions.addSticker(file).catch(() => undefined),
               onRemoveSticker: (stickerId) =>
                 void actions.removeSticker(stickerId).catch(() => undefined),
               onPickFiles: (files) => void pickFiles(files),

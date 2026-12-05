@@ -220,6 +220,22 @@ export type HubEvent =
         readonly recalledBy: string
       }
     }
+  | {
+      /** One pending F2F room invite arrived from a trusted peer. */
+      readonly type: 'coworker.peer.invite'
+      readonly data: {
+        readonly coworkerId: string
+        readonly invite: Record<string, unknown>
+      }
+    }
+  | {
+      /** The peer roster of one or more teammates changed. */
+      readonly type: 'coworker.peers.updated'
+      readonly data: {
+        readonly reason: string
+        readonly coworkerIds?: readonly string[]
+      }
+    }
 
 export interface ProactiveHubOptions {
   readonly broadcast?: (event: HubEvent) => void
@@ -742,6 +758,22 @@ export class ProactiveHub {
         // One broken UI subscriber must not stop the fan-out.
       }
     }
+  }
+
+  /** Forward a peer-room invite received on a teammate's SSE stream. */
+  emitPeerInvite(coworkerId: string, invite: Record<string, unknown>): void {
+    this.emit({ type: 'coworker.peer.invite', data: { coworkerId, invite } })
+  }
+
+  /** Announce a peer roster change so the Client can refresh its overview. */
+  emitPeersUpdated(reason: string, coworkerIds?: readonly string[]): void {
+    this.emit({
+      type: 'coworker.peers.updated',
+      data: {
+        reason,
+        ...(coworkerIds && coworkerIds.length > 0 ? { coworkerIds: [...coworkerIds] } : {}),
+      },
+    })
   }
 
   setDisplayName(coworkerId: string, displayName: string): void {

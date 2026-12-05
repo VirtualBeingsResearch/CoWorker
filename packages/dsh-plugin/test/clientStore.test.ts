@@ -1240,3 +1240,278 @@ describe('CoworkerStore on-screen unread suppression', () => {
     expect(harness.store.getSnapshot().unread['a']?.['main']).toBe(1)
   })
 })
+
+function peerOverview(
+  mode: 'dsh_bridged' | 'direct_peer' = 'dsh_bridged',
+): Record<string, unknown> {
+  const direct = mode === 'direct_peer'
+  return {
+    coworkers: [
+      {
+        coworkerId: 'a',
+        displayName: 'Alpha',
+        online: true,
+        nodeId: 'cw_aaaaaaaaaaaaaaaa',
+        supported: true,
+        adminAuthorized: true,
+        settings: { public_card_enabled: false, default_exposed_sprites: 'none' },
+        peers: [
+          {
+            node_id: 'cw_bbbbbbbbbbbbbbbb',
+            kind: 'coworker',
+            display_name: 'Beta',
+            enabled: true,
+            allow_auto_join_rooms: true,
+            exposed_sprites: 'none',
+          },
+        ],
+        invites: [],
+        sprites: [{ id: 'spr_1', name: 'Writer', status: 'active' }],
+      },
+      {
+        coworkerId: 'b',
+        displayName: 'Beta',
+        online: true,
+        nodeId: 'cw_bbbbbbbbbbbbbbbb',
+        supported: true,
+        adminAuthorized: false,
+        settings: null,
+        peers: [],
+        invites: [],
+        sprites: [],
+      },
+    ],
+    roomFederation: {
+      'a::room:lobby': {
+        mode,
+        hostCoworkerId: 'a',
+        hostNodeId: 'cw_aaaaaaaaaaaaaaaa',
+        remoteNodes: [
+          {
+            nodeId: 'cw_bbbbbbbbbbbbbbbb',
+            coworkerId: 'b',
+            displayName: 'Beta',
+            connectedInDsh: true,
+            directPaired: direct,
+            kind: 'coworker',
+          },
+        ],
+        unpairedCoworkerIds: direct ? [] : ['b'],
+      },
+    },
+    pendingInvites: [
+      {
+        coworkerId: 'a',
+        coworkerName: 'Alpha',
+        invite: {
+          invite_id: 'inv_overview',
+          room_id: 'remote-room',
+          room_name: 'Remote room',
+          inviter_name: 'Beta',
+          status: 'pending',
+        },
+      },
+    ],
+  }
+}
+
+describe('CoworkerStore cross-node federation', () => {
+  it('hydrates the human identity and the non-blocking peer overview from baseline', async () => {
+    const harness = fakeStore(
+      { 'peers.overview': () => ok(peerOverview()) },
+      baseline({
+        humanIdentity: {
+          identityId: 'cw_humanidentity000',
+          publicKey: 'public-key',
+          createdAt: '2026-02-01T00:00:00.000Z',
+          credentialKind: 'local_key',
+          storageBackend: 'dsh_credentials',
+        },
+      }),
+    )
+    await harness.store.loadBaseline()
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().peersByCoworker['a']).toBeDefined()
+    })
+    const state = harness.store.getSnapshot()
+    expect(state.humanIdentity).toMatchObject({
+      identityId: 'cw_humanidentity000',
+      storageBackend: 'dsh_credentials',
+    })
+    expect(JSON.stringify(state.humanIdentity)).not.toContain('privateKey')
+    expect(state.peersByCoworker['a']?.nodeId).toBe('cw_aaaaaaaaaaaaaaaa')
+    expect(state.peersByCoworker['a']?.sprites.map((sprite) => sprite.id)).toEqual(['spr_1'])
+    expect(state.roomFederation['a::room:lobby']).toMatchObject({
+      mode: 'dsh_bridged',
+      unpairedCoworkerIds: ['b'],
+    })
+    expect(state.pendingInvites).toHaveLength(1)
+    expect(state.pendingInvites[0]?.invite.invite_id).toBe('inv_overview')
+  })
+
+  it('merges a peer.invite SSE event exactly once and refreshes on peers.updated', async () => {
+    const harness = fakeStore({
+      'peers.overview': () => ok(peerOverview()),
+    })
+    await harness.store.loadBaseline()
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().peersByCoworker['a']).toBeDefined()
+    })
+    const invite = {
+      coworkerId: 'a',
+      invite: {
+        invite_id: 'inv_sse',
+        room_id: 'sse-room',
+        room_name: 'SSE room',
+        inviter_name: 'Beta',
+        status: 'pending',
+      },
+    }
+    harness.store.applyEvent('coworker.peer.invite', invite)
+    harness.store.applyEvent('coworker.peer.invite', invite)
+    const invites = harness.store.getSnapshot().pendingInvites
+    expect(invites.filter((entry) => entry.invite.invite_id === 'inv_sse')).toHaveLength(1)
+
+    const before = harness.calls.filter((call) => call.endpoint === 'peers.overview').length
+    harness.store.applyEvent('coworker.peers.updated', { reason: 'paired' })
+    await vi.waitFor(() => {
+      const after = harness.calls.filter((call) => call.endpoint === 'peers.overview').length
+      expect(after).toBeGreaterThan(before)
+    })
+    // A room update also reconciles federation membership.
+    const beforeRoomUpdate = harness.calls.filter(
+      (call) => call.endpoint === 'peers.overview',
+    ).length
+    harness.store.applyEvent('coworker.room.updated', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+    })
+    await vi.waitFor(() => {
+      const after = harness.calls.filter((call) => call.endpoint === 'peers.overview').length
+      expect(after).toBeGreaterThan(beforeRoomUpdate)
+    })
+  })
+
+  it('forwards every Phase 2-2 action to RPC and applies the returned overview', async () => {
+    let mode: 'dsh_bridged' | 'direct_peer' = 'dsh_bridged'
+    const harness = fakeStore({
+      'identity.info': () =>
+        ok({
+          identityId: 'cw_humanidentity000',
+          publicKey: 'public-key',
+          createdAt: '2026-02-01T00:00:00.000Z',
+          credentialKind: 'local_key',
+          storageBackend: 'file',
+        }),
+      'identity.export': () =>
+        ok({ bundle: 'coworker-id:v1:abc', identityId: 'cw_humanidentity000', publicKey: 'p' }),
+      'identity.import': () =>
+        ok({
+          identityId: 'cw_importedidentity',
+          publicKey: 'public-key-2',
+          createdAt: '2026-02-02T00:00:00.000Z',
+          credentialKind: 'local_key',
+          storageBackend: 'dsh_credentials',
+        }),
+      'peers.overview': () => ok(peerOverview(mode)),
+      'peers.card': () => ok({ bundle: 'coworker-card:v1:xyz', nodeId: 'cw_aaaaaaaaaaaaaaaa' }),
+      'peers.pairCoworkers': () => {
+        mode = 'direct_peer'
+        return ok(peerOverview(mode))
+      },
+      'peers.unpairCoworkers': () => {
+        mode = 'dsh_bridged'
+        return ok(peerOverview(mode))
+      },
+      'peers.add': () => ok({ peer: { node_id: 'cw_bbbbbbbbbbbbbbbb' } }),
+      'peers.update': () => ok({ peer: { node_id: 'cw_bbbbbbbbbbbbbbbb' } }),
+      'peers.remove': () => ok({ deleted: true, node_id: 'cw_bbbbbbbbbbbbbbbb' }),
+      'peers.updateSettings': () =>
+        ok({ settings: { public_card_enabled: true, default_exposed_sprites: 'all' } }),
+      'invites.accept': () => ok({ invite: { invite_id: 'inv_1', room_id: 'r' } }),
+      'invites.decline': () => ok({ invite: { invite_id: 'inv_2', room_id: 'r' } }),
+      'rooms.memberDm': () => ok({ delivered: true }),
+    })
+    await harness.store.loadBaseline()
+
+    const identity = await harness.store.refreshIdentity()
+    expect(identity?.storageBackend).toBe('file')
+    const exported = await harness.store.exportHumanIdentity('passphrase')
+    expect(exported.bundle).toBe('coworker-id:v1:abc')
+    const imported = await harness.store.importHumanIdentity('bundle', 'passphrase')
+    expect(imported?.identityId).toBe('cw_importedidentity')
+
+    const bundle = await harness.store.getPeerBundle('a')
+    expect(bundle.bundle).toBe('coworker-card:v1:xyz')
+
+    await harness.store.pairCoworkers('a', 'b')
+    expect(harness.store.getSnapshot().roomFederation['a::room:lobby']?.mode).toBe('direct_peer')
+    await harness.store.unpairCoworkers('a', 'b')
+    expect(harness.store.getSnapshot().roomFederation['a::room:lobby']?.mode).toBe('dsh_bridged')
+
+    await harness.store.addPeer('a', {
+      cardOrBundle: 'coworker-card:v1:xyz',
+      displayName: 'Beta',
+      allowAutoJoinRooms: true,
+    })
+    const addCall = harness.calls.filter((call) => call.endpoint === 'peers.add').at(-1)
+    expect(addCall?.payload).toMatchObject({
+      coworkerId: 'a',
+      cardOrBundle: 'coworker-card:v1:xyz',
+      displayName: 'Beta',
+      allowAutoJoinRooms: true,
+    })
+
+    await harness.store.updatePeer('a', 'cw_bbbbbbbbbbbbbbbb', {
+      enabled: false,
+      exposedSprites: 'all',
+      allowAutoJoinRooms: false,
+    })
+    const updateCall = harness.calls.filter((call) => call.endpoint === 'peers.update').at(-1)
+    expect(updateCall?.payload).toMatchObject({
+      coworkerId: 'a',
+      peerNodeId: 'cw_bbbbbbbbbbbbbbbb',
+      enabled: false,
+      exposedSprites: 'all',
+      allowAutoJoinRooms: false,
+    })
+
+    await harness.store.updatePeerSettings('a', {
+      publicCardEnabled: true,
+      defaultExposedSprites: 'all',
+    })
+    const settingsCall = harness.calls
+      .filter((call) => call.endpoint === 'peers.updateSettings')
+      .at(-1)
+    expect(settingsCall?.payload).toMatchObject({
+      coworkerId: 'a',
+      publicCardEnabled: true,
+      defaultExposedSprites: 'all',
+    })
+
+    await harness.store.removePeer('a', 'cw_bbbbbbbbbbbbbbbb')
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'peers.remove').at(-1)?.payload,
+    ).toMatchObject({ coworkerId: 'a', peerNodeId: 'cw_bbbbbbbbbbbbbbbb' })
+
+    await harness.store.acceptInvite('a', 'inv_1')
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'invites.accept').at(-1)?.payload,
+    ).toMatchObject({ coworkerId: 'a', inviteId: 'inv_1' })
+    await harness.store.declineInvite('a', 'inv_2')
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'invites.decline').at(-1)?.payload,
+    ).toMatchObject({ coworkerId: 'a', inviteId: 'inv_2' })
+
+    const dm = await harness.store.sendRoomMemberDm('a', 'lobby', 'main@cw_b', 'hello')
+    expect(dm).toMatchObject({ delivered: true })
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'rooms.memberDm').at(-1)?.payload,
+    ).toMatchObject({
+      coworkerId: 'a',
+      roomId: 'lobby',
+      targetMemberId: 'main@cw_b',
+      content: 'hello',
+    })
+  })
+})

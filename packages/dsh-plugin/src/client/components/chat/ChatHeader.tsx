@@ -8,6 +8,7 @@ import {
   IconUserOutlineRegular,
   Menu,
   MenuItemButton,
+  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
 import type {
@@ -77,6 +78,18 @@ export function ChatHeader(props: {
   // HATEOAS capability gate: a legacy server reports protocol_version 0 and
   // the Phase 1B-only controls stay hidden instead of failing on click.
   const supported = (operations?.protocol_version ?? 0) > 0
+  const federation =
+    coworker && room ? (state.roomFederation[`${coworker.id}::room:${room.id}`] ?? null) : null
+  const federationLabel =
+    federation?.mode === 'direct_peer'
+      ? t('federation.directBadge')
+      : federation?.mode === 'dsh_bridged' || federation?.mode === 'mixed'
+        ? t('federation.bridgedBadge')
+        : null
+  const federationTooltip =
+    federation?.mode === 'direct_peer'
+      ? t('federation.directTooltip')
+      : t('federation.bridgedTooltip')
 
   const startEditing = (): void => {
     setRemark(channel?.alias ?? '')
@@ -134,39 +147,37 @@ export function ChatHeader(props: {
 
   const boardCount = room?.board?.length ?? 0
 
-  const notificationMenu = coworker && channel
-    ? React.createElement(
-        Menu,
-        {
-          open: notifyOpen,
-          onClose: () => setNotifyOpen(false),
-          align: 'end',
-          portal: true,
-          anchor: React.createElement(
-            IconButton,
-            {
-              title: t('chat.notifications'),
-              active: muted,
-              onClick: () => setNotifyOpen((value) => !value),
-            },
-            muted
-              ? React.createElement(BellOffIcon, { size: 14 })
-              : React.createElement(BellIcon, { size: 14 }),
-          ),
-        },
-        (['all', 'mentions', 'off'] as const).map((option) =>
-          React.createElement(
-            MenuItemButton,
-            {
+  const notificationMenu =
+    coworker && channel
+      ? React.createElement(
+          Menu,
+          {
+            open: notifyOpen,
+            onClose: () => setNotifyOpen(false),
+            align: 'end',
+            portal: true,
+            anchor: React.createElement(
+              IconButton,
+              {
+                title: t('chat.notifications'),
+                active: muted,
+                onClick: () => setNotifyOpen((value) => !value),
+              },
+              muted
+                ? React.createElement(BellOffIcon, { size: 14 })
+                : React.createElement(BellIcon, { size: 14 }),
+            ),
+          },
+          (['all', 'mentions', 'off'] as const).map((option) =>
+            React.createElement(MenuItemButton, {
               key: option,
               current: level === option,
               onSelect: () => setNotificationLevel(option),
               children: t(`chat.notificationLevel.${option}`),
-            },
+            }),
           ),
-        ),
-      )
-    : null
+        )
+      : null
 
   return React.createElement(
     'div',
@@ -237,10 +248,30 @@ export function ChatHeader(props: {
             ? React.createElement(
                 Badge,
                 { tone: 'warning' },
-                room.archivedReason === 'kicked' ? t('room.archived.kicked') : t('room.archived.left'),
+                room.archivedReason === 'kicked'
+                  ? t('room.archived.kicked')
+                  : t('room.archived.left'),
               )
             : null,
           room && muted ? React.createElement(Badge, { tone: 'warning' }, t('room.muted')) : null,
+          federationLabel
+            ? React.createElement(Tooltip, {
+                label: federationTooltip,
+                side: 'bottom',
+                portal: true,
+                children: React.createElement(
+                  'span',
+                  { style: { display: 'inline-flex', alignItems: 'center' } },
+                  React.createElement(
+                    Badge,
+                    {
+                      tone: federation?.mode === 'direct_peer' ? 'success' : 'warning',
+                    },
+                    federationLabel,
+                  ),
+                ),
+              })
+            : null,
           !room && modelTag
             ? React.createElement(
                 'span',

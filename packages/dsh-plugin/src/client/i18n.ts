@@ -40,6 +40,8 @@ export function roleLabel(
 ): string {
   if (actor === 'user') return t('roles.user')
   if (actor === 'main') return t('roles.main')
+  if (actor === 'peer') return t('roles.peer')
+  if (actor.includes('@cw_') || actor.includes('@a2a_')) return t('roles.peer')
   if (actor.startsWith('sprite:')) return `${t('roles.sprite')} · ${actor.slice(7)}`
   if (actor.startsWith('bubble:')) return `${t('roles.bubble')} · ${actor.slice(7)}`
   if (actor.startsWith('local_agent:')) {
