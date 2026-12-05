@@ -432,7 +432,7 @@ export class CrossNodeBridge {
     if (extra['bridged_by_dsh'] === true) return
     if (!message.text?.trim()) return
     const eventId = message.eventId || message.id
-    if (!eventId || !this.markSeen(eventId)) return
+    if (!eventId) return
 
     let hostNodeId = this.nodeIdOf(hostCoworkerId)
     if (!hostNodeId) {
@@ -443,6 +443,7 @@ export class CrossNodeBridge {
     if (!this.cache.has(hostCoworkerId)) {
       await this.refreshPeersCache([hostCoworkerId])
     }
+    if (!this.markSeen(eventId)) return
 
     const mentions =
       data.mentions && data.mentions.length > 0 ? data.mentions : (message.mentions ?? [])

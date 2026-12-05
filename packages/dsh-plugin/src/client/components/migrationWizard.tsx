@@ -165,6 +165,8 @@ export function RoomMigrationWizard(props: {
   const [result, setResult] = React.useState<BatchMigrationResultView | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
+  const preflightRequestId = React.useRef(0)
+  const preflightInputRef = React.useRef('')
 
   React.useEffect(() => {
     if (props.lockedSourceCoworkerId) {
@@ -206,6 +208,14 @@ export function RoomMigrationWizard(props: {
   const roomNameOf = (roomId: string): string =>
     rooms.find((room) => room.id === roomId)?.name ?? roomId
   const validMappings = mappings.filter((mapping) => mapping.from.trim() && mapping.to.trim())
+  const preflightInputKey = JSON.stringify({
+    sourceId,
+    targetId,
+    roomIds: chosenRoomIds,
+    mappings: validMappings,
+    probeReachability,
+  })
+  preflightInputRef.current = preflightInputKey
 
   const sourceOptions = state.coworkers.map((coworker) => ({
     value: coworker.id,
@@ -219,6 +229,7 @@ export function RoomMigrationWizard(props: {
     }))
 
   const clearPreflight = (): void => {
+    preflightRequestId.current += 1
     setPreflight(null)
     setAcknowledged(false)
   }
@@ -266,6 +277,7 @@ export function RoomMigrationWizard(props: {
   }
 
   const runPreflight = async (): Promise<void> => {
+    if (preflightInputKey !== preflightInputRef.current) return
     if (!sourceId || !targetId || chosenRoomIds.length === 0) {
       setError(t('migration.error.required'))
       return
@@ -274,6 +286,7 @@ export function RoomMigrationWizard(props: {
       setError(t('migration.error.targetRequired'))
       return
     }
+    const requestId = ++preflightRequestId.current
     setPreflightBusy(true)
     setError(null)
     setNotice(null)
@@ -287,11 +300,21 @@ export function RoomMigrationWizard(props: {
         ...(validMappings.length > 0 ? { addressMappings: validMappings } : {}),
         probeReachability,
       })
-      setPreflight(value)
+      if (
+        requestId === preflightRequestId.current &&
+        preflightInputKey === preflightInputRef.current
+      ) {
+        setPreflight(value)
+      }
     } catch (failure) {
-      setError(errorMessage(failure))
+      if (
+        requestId === preflightRequestId.current &&
+        preflightInputKey === preflightInputRef.current
+      ) {
+        setError(errorMessage(failure))
+      }
     } finally {
-      setPreflightBusy(false)
+      if (requestId === preflightRequestId.current) setPreflightBusy(false)
     }
   }
 
@@ -350,7 +373,7 @@ export function RoomMigrationWizard(props: {
       const value = await actions.executeRoomMigration({
         sourceCoworkerId: preflight.sourceCoworkerId,
         targetCoworkerId: preflight.targetCoworkerId,
-        roomIds: chosenRoomIds,
+        roomIds: preflight.rooms.map((room) => room.roomId),
         ...(validMappings.length > 0 ? { addressMappings: validMappings } : {}),
       })
       setResult(value)

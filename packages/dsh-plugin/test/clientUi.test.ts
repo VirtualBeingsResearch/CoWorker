@@ -568,6 +568,12 @@ describe('cross-node room member pickers', () => {
         remote_actor: 'sprite:s1',
       }),
     ).toBe(false)
+    expect(sourceOf('components/chat/InviteMembersPanel.tsx')).toContain(
+      'roomMemberMatches(member, candidate)',
+    )
+    expect(sourceOf('components/chat/RoomSettingsPanel.tsx')).toContain(
+      'roomMemberMatches(member, candidate)',
+    )
   })
 
   it('recognizes peer members and gives them a distinct avatar accent', () => {
@@ -695,6 +701,8 @@ describe('Phase 3-2 migration UI', () => {
     expect(wizard).toContain('state.migrationProgress')
     expect(wizard).toContain('lockedSourceCoworkerId')
     expect(wizard).toContain('lockedRoomIds')
+    expect(wizard).toContain('preflightRequestId.current')
+    expect(wizard).toContain('roomIds: preflight.rooms.map((room) => room.roomId)')
   })
 
   it('mounts the wizard in room settings and batch peer settings', () => {
@@ -710,6 +718,11 @@ describe('Phase 3-2 migration UI', () => {
     expect(workbench).toContain('TombstoneBanner')
     expect(workbench).toContain('room?.migrated_to')
     expect(workbench).toContain('room.migration.readOnlyHint')
+    expect(roomSettings).toContain(
+      'const readOnly = Boolean(room.archivedReason || room.migrated_to)',
+    )
+    expect(roomSettings).toContain('canManage && !readOnly')
+    expect(roomSettings).toContain('if (readOnly) return')
     expect(header).toContain('room.migratedBadge')
     expect(sidebar).toContain('migratedBadge')
     expect(sidebar).toContain('migration.pendingSection')
@@ -811,6 +824,18 @@ describe('sidebar right-click menu', () => {
     expect(archived).not.toContain('invite')
     expect(archived).not.toContain('delete')
     expect(archived).not.toContain('leave')
+    // Migrated tombstones remain inspectable, but have no server-side mutations.
+    const migratedEntries = rowMenuEntries(t, {
+      ...base,
+      kind: 'room',
+      migrated: true,
+      role: 'owner',
+    })
+    const migrated = ids(migratedEntries)
+    expect(migrated).toContain('settings')
+    expect(migrated).not.toContain('invite')
+    expect(migrated).not.toContain('delete')
+    expect(migrated).not.toContain('leave')
   })
 
   it('toggles a space and creates a room inside it', () => {

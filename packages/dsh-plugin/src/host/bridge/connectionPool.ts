@@ -1759,6 +1759,7 @@ export class ConnectionPool {
       body: JSON.stringify(patch),
     })
     if (response.status < 200 || response.status > 299) {
+      this.applyRoomGoneTombstone(id, roomId, response)
       throw new TransportHttpError(response.status, response.text(), 'update room failed')
     }
     const room = response.json<Record<string, unknown>>()
@@ -1773,6 +1774,7 @@ export class ConnectionPool {
       method: 'DELETE',
     })
     if (response.status < 200 || response.status > 299) {
+      this.applyRoomGoneTombstone(id, roomId, response)
       throw new TransportHttpError(response.status, response.text(), 'delete room failed')
     }
     const body = response.json<Record<string, unknown>>()
@@ -1824,6 +1826,20 @@ export class ConnectionPool {
     }
   }
 
+  private applyRoomGoneTombstone(id: string, roomId: string, response: TransportResponse): void {
+    if (response.status !== 410) return
+    let body: Record<string, unknown>
+    try {
+      body = response.json<Record<string, unknown>>()
+    } catch {
+      return
+    }
+    const tombstone = body['migrated_to']
+    if (!isRecord(tombstone)) return
+    const room = this.hub.rooms(id).find((candidate) => candidate.id === roomId)
+    if (room) this.hub.applyRoomMigrated(id, room, tombstone)
+  }
+
   /**
    * POST/PATCH/DELETE a room action and merge the returned room snapshot.
    * Legacy 404/405 is reported as an explicit `unsupported` transport error so
@@ -1841,11 +1857,20 @@ export class ConnectionPool {
       throw new TransportError(`${context} is not supported by this teammate`, 'unsupported', 404)
     }
     if (response.status < 200 || response.status > 299) {
+      const roomPath = /^\/api\/rooms\/([^/?]+)/.exec(path)
+      const roomId = roomPath?.[1]
+      if (roomId) {
+        try {
+          this.applyRoomGoneTombstone(id, decodeURIComponent(roomId), response)
+        } catch {
+          // Malformed percent-encoding must not replace the original HTTP error.
+        }
+      }
       throw new TransportHttpError(response.status, response.text(), `${context} failed`)
     }
     const body = response.json<Record<string, unknown>>()
     const room = isRecord(body['room']) ? body['room'] : body
-    if (isRecord(room['id'])) this.hub.applyRoomUpdate(id, room)
+    if (typeof room['id'] === 'string' && room['id'].trim()) this.hub.applyRoomUpdate(id, room)
     return body
   }
 
@@ -2388,6 +2413,14 @@ export class ConnectionPool {
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(sourceCoworkerId)
     await this.ensureOnline(targetCoworkerId)
+    if (meta.size === 0) {
+      // The server forbids zero-byte attachment uploads; avoid creating an
+      // upload session that can only fail because its required chunk is empty.
+      throw new TransportError(
+        'zero-byte attachments cannot be transferred',
+        'attachment_invalid_size',
+      )
+    }
     const targetTransport = this.transportOf(targetCoworkerId)
     const base = `/api/rooms/${encodeURIComponent(targetRoomId)}/attachments`
     const init = await targetTransport.fetch(`${base}/init`, {
@@ -2451,6 +2484,13 @@ export class ConnectionPool {
       if (!source.supported || !source.response) {
         throw new TransportError('the source attachment is unavailable', 'attachment_missing', 404)
       }
+      if (source.response.status !== 200 || source.response.body.byteLength !== meta.size) {
+        throw new TransportError(
+          `source attachment response ${source.response.status} with size ${source.response.body.byteLength} does not match expected 200 with size ${meta.size}`,
+          'attachment_incomplete',
+          502,
+        )
+      }
       await putChunk(source.response.body, 0)
     } else {
       for (let offset = 0; offset < meta.size; offset += UPLOAD_CHUNK_BYTES) {
@@ -2468,21 +2508,43 @@ export class ConnectionPool {
             404,
           )
         }
-        // A server without range support answers 200 with the whole body; slice
-        // it locally. A 206 already holds exactly the requested bytes.
-        const body =
-          source.response.status === 206
-            ? source.response.body
-            : source.response.body.subarray(offset, end + 1)
         const expected = end - offset + 1
-        if (body.byteLength < expected) {
+        let body: Buffer
+        if (source.response.status === 206) {
+          const contentRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+            source.response.headers.get('content-range') ?? '',
+          )
+          if (
+            !contentRange ||
+            Number(contentRange[1]) !== offset ||
+            Number(contentRange[2]) !== end ||
+            Number(contentRange[3]) !== meta.size ||
+            source.response.body.byteLength !== expected
+          ) {
+            throw new TransportError(
+              `source attachment range at offset ${offset} does not match the requested bytes`,
+              'attachment_incomplete',
+              502,
+            )
+          }
+          body = source.response.body
+        } else if (source.response.status === 200) {
+          if (source.response.body.byteLength !== meta.size) {
+            throw new TransportError(
+              `source attachment size ${source.response.body.byteLength} does not match expected ${meta.size}`,
+              'attachment_incomplete',
+              502,
+            )
+          }
+          body = source.response.body.subarray(offset, end + 1)
+        } else {
           throw new TransportError(
-            `source attachment ended early at offset ${offset}`,
+            `source attachment returned unexpected HTTP ${source.response.status}`,
             'attachment_incomplete',
             502,
           )
         }
-        await putChunk(body.byteLength === expected ? body : body.subarray(0, expected), offset)
+        await putChunk(body, offset)
       }
     }
 
@@ -2623,24 +2685,19 @@ export class ConnectionPool {
     coworkerId: string,
   ): Promise<{ supported: boolean; requests: Record<string, unknown>[] }> {
     await this.ensureOnline(coworkerId)
-    try {
-      const response = await this.transportOf(coworkerId).fetch('/api/peer/migration-requests')
-      if (isUnsupportedStatus(response.status)) return { supported: false, requests: [] }
-      if (response.status < 200 || response.status > 299) {
-        throw new TransportHttpError(
-          response.status,
-          response.text(),
-          'list migration requests failed',
-        )
-      }
-      const body = response.json<Record<string, unknown>>()
-      return {
-        supported: true,
-        requests: Array.isArray(body['requests']) ? body['requests'].filter(isRecord) : [],
-      }
-    } catch (error) {
-      if (error instanceof TransportHttpError) throw error
-      return { supported: false, requests: [] }
+    const response = await this.transportOf(coworkerId).fetch('/api/peer/migration-requests')
+    if (isUnsupportedStatus(response.status)) return { supported: false, requests: [] }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(
+        response.status,
+        response.text(),
+        'list migration requests failed',
+      )
+    }
+    const body = response.json<Record<string, unknown>>()
+    return {
+      supported: true,
+      requests: Array.isArray(body['requests']) ? body['requests'].filter(isRecord) : [],
     }
   }
 
@@ -2864,6 +2921,7 @@ export class ConnectionPool {
       },
     )
     if (response.status < 200 || response.status > 299) {
+      this.applyRoomGoneTombstone(id, roomId, response)
       throw new TransportHttpError(response.status, response.text(), 'send room message failed')
     }
     const result = response.json<Record<string, unknown>>()

@@ -100,7 +100,7 @@ export class MediaCache {
 
   /** Stable, filesystem-safe key for one attachment in one room. */
   keyFor(coworkerId: string, roomId: string, attachmentId: string): string {
-    return `${coworkerId}::room:${roomId}::${attachmentId}`
+    return JSON.stringify([coworkerId, roomId, attachmentId])
   }
 
   private load(): void {

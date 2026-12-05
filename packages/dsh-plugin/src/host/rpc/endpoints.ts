@@ -638,7 +638,7 @@ async function peersOverview(deps: RpcDependencies): Promise<Record<string, unkn
         ? deps.pool.listMigrationRequests.bind(deps.pool)
         : null
     const result = listRequests
-      ? await listRequests(row.coworkerId).catch(() => ({ supported: false, requests: [] }))
+      ? await listRequests(row.coworkerId)
       : { supported: false, requests: [] as Record<string, unknown>[] }
     for (const request of result.requests) {
       if (str(request['status']) !== 'pending') continue

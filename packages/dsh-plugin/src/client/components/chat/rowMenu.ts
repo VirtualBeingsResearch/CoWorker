@@ -30,6 +30,8 @@ export interface RowMenuModel {
   /** The human seat's role; ownerless rooms resolve to `owner` like the panel. */
   role: RoomMemberRole
   archived: boolean
+  /** The source room has migrated and is now a read-only tombstone. */
+  migrated?: boolean
   /** Current expansion state, only meaningful for a space. */
   spaceOpen?: boolean
 }
@@ -71,10 +73,11 @@ export function rowMenuEntries(t: Translate, model: RowMenuModel): RowMenuEntry[
     ]
   }
   const canManage = model.role === 'owner' || model.role === 'admin'
+  const canMutateRoom = !model.archived && !model.migrated
   const items: RowMenuEntry[] = [{ id: 'open', label: t('nav.menu.open'), disabled: model.active }]
   if (model.kind === 'room') {
     items.push({ id: 'settings', label: t('room.settings') })
-    if (canManage && !model.archived) {
+    if (canManage && canMutateRoom) {
       items.push({ id: 'invite', label: t('room.invite.title') })
     }
   }
@@ -83,7 +86,7 @@ export function rowMenuEntries(t: Translate, model: RowMenuModel): RowMenuEntry[
     { id: 'notify', label: muted ? t('chat.unmute') : t('chat.mute') },
     { id: 'read', label: t('nav.menu.markRead'), disabled: model.unread === 0 },
   )
-  if (model.kind === 'room' && !model.archived) {
+  if (model.kind === 'room' && canMutateRoom) {
     items.push(separator('room-danger-sep'), { id: 'leave', label: t('room.leave'), danger: true })
     if (model.role === 'owner') {
       items.push({ id: 'delete', label: t('room.delete'), danger: true })

@@ -487,6 +487,7 @@ export function Sidebar(props: {
       unread: unreadOf(state, coworkerId, channelId),
       role: roleOfRoom(room),
       archived: Boolean(room?.archivedReason),
+      migrated: Boolean(room?.migrated_to),
       spaceOpen: room ? expandedSpaces[room.id] === true : false,
     })
     return { items: entries, run }

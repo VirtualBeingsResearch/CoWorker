@@ -161,8 +161,12 @@ export class HumanIdentityStore {
           ? payload['createdAt'].trim()
           : null
       return { privateKeyPem, createdAt }
-    } catch {
-      return null
+    } catch (error) {
+      // A Credentials backend failure is not equivalent to a missing identity:
+      // generating a replacement could sever the user's established identity.
+      throw new Error('Unable to read the stored human identity from DSH Credentials', {
+        cause: error,
+      })
     }
   }
 

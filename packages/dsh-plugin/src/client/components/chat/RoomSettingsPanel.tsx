@@ -32,6 +32,7 @@ import {
   memberKind,
   memberRole,
   notificationLevelOf,
+  roomMemberMatches,
   roleTag,
   roomMemberDisplayName,
   silencesMentionAll,
@@ -96,6 +97,7 @@ export function RoomSettingsPanel(props: {
   const userRole: RoomMemberRole = existingUser ? memberRole(existingUser) : 'owner'
   const isOwner = userRole === 'owner'
   const canManage = isOwner || userRole === 'admin'
+  const readOnly = Boolean(room.archivedReason || room.migrated_to)
   const analyticsVisible =
     isOwner || (userRole === 'admin' && room.analytics_visibility === 'admins')
   const profileName = state.userProfile.name.trim()
@@ -108,18 +110,7 @@ export function RoomSettingsPanel(props: {
     [t, state, coworker?.id, room],
   )
   const availableToInvite = aiMembers.filter(
-    (member) =>
-      !room.members.some((candidate) => {
-        const candidateId = memberId(candidate)
-        const participant =
-          typeof candidate['participant_id'] === 'string' ? candidate['participant_id'] : ''
-        return (
-          candidateId === member.id ||
-          participant === member.id ||
-          `sprite:${candidateId}` === member.id ||
-          candidateId === member.id.replace(/^sprite:/, '')
-        )
-      }),
+    (member) => !room.members.some((candidate) => roomMemberMatches(member, candidate)),
   )
   const federation = coworker
     ? (state.roomFederation[`${coworker.id}::room:${room.id}`] ?? null)
@@ -195,7 +186,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const save = async (): Promise<void> => {
-    if (!coworker || saving) return
+    if (readOnly || !coworker || saving) return
     setSaving(true)
     setError(null)
     setNotice(null)
@@ -221,7 +212,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const saveAnnouncement = async (): Promise<void> => {
-    if (announcementSaving) return
+    if (readOnly || announcementSaving) return
     if (!announcement.trim()) return
     setAnnouncementSaving(true)
     setError(null)
@@ -237,7 +228,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const clearAnnouncement = async (): Promise<void> => {
-    if (announcementSaving) return
+    if (readOnly || announcementSaving) return
     setAnnouncementSaving(true)
     setError(null)
     try {
@@ -253,6 +244,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const invite = async (): Promise<void> => {
+    if (readOnly) return
     const available = availableToInvite.find((candidate) => candidate.key === inviteKey)
     if (!available || inviting) return
     setInviting(true)
@@ -281,6 +273,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const kick = async (targetId: string): Promise<void> => {
+    if (readOnly) return
     setMenuMember(null)
     try {
       await actions.kickMember(room.id, targetId)
@@ -291,6 +284,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const setRole = async (targetId: string, role: 'admin' | 'member'): Promise<void> => {
+    if (readOnly) return
     setMenuMember(null)
     try {
       await actions.setMemberRole(room.id, targetId, role)
@@ -301,6 +295,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const transfer = async (targetId: string): Promise<void> => {
+    if (readOnly) return
     setMenuMember(null)
     try {
       await actions.transferOwner(room.id, targetId)
@@ -352,6 +347,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const featureSwitch = async (patch: Record<string, unknown>): Promise<void> => {
+    if (readOnly) return
     setError(null)
     try {
       await actions.updateRoom(room.id, patch)
@@ -361,7 +357,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const leave = async (): Promise<void> => {
-    if (leaving) return
+    if (readOnly || leaving) return
     setLeaving(true)
     setError(null)
     try {
@@ -377,7 +373,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const remove = async (): Promise<void> => {
-    if (deleting) return
+    if (readOnly || deleting) return
     setDeleting(true)
     setError(null)
     try {
@@ -392,6 +388,7 @@ export function RoomSettingsPanel(props: {
   }
 
   const pruneAttachments = async (): Promise<void> => {
+    if (readOnly) return
     setError(null)
     try {
       await actions.pruneRoomAttachments(room.id)
@@ -415,7 +412,7 @@ export function RoomSettingsPanel(props: {
     const kind = memberKind(member)
     const display = roomMemberDisplayName(t, coworker?.id ?? '', member, null, profileName)
     const isSelf = member['kind'] === 'user'
-    const manageable = canManage && !isSelf && role !== 'owner'
+    const manageable = canManage && !readOnly && !isSelf && role !== 'owner'
     const canDm = !isSelf && room.allow_member_dm === true
     const pairTarget = kind === 'peer' ? pairTargetOf(member) : null
     const hasMenu = manageable || canDm || pairTarget !== null
@@ -523,6 +520,13 @@ export function RoomSettingsPanel(props: {
   return React.createElement(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+    room.migrated_to
+      ? React.createElement(
+          'div',
+          { className: 'cw-archive-banner', style: { margin: 0 }, role: 'status' },
+          t('room.migration.readOnlyHint'),
+        )
+      : null,
     room.archivedReason
       ? React.createElement(
           'div',
@@ -541,7 +545,7 @@ export function RoomSettingsPanel(props: {
       { label: t('room.name') },
       React.createElement(TextInput, {
         value: name,
-        disabled: Boolean(room.archivedReason),
+        disabled: readOnly,
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value),
       }),
     ),
@@ -550,7 +554,7 @@ export function RoomSettingsPanel(props: {
       { label: t('room.description') },
       React.createElement(TextInput, {
         value: description,
-        disabled: Boolean(room.archivedReason),
+        disabled: readOnly,
         onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
           setDescription(event.target.value),
       }),
@@ -566,7 +570,7 @@ export function RoomSettingsPanel(props: {
               value: postPolicy,
               ariaLabel: t('room.postPolicy'),
               size: 'sm',
-              disabled: Boolean(room.archivedReason),
+              disabled: readOnly,
               onChange: (value) => setPostPolicy(value as 'all' | 'admins_only'),
               options: [
                 { value: 'all', label: t('room.postPolicy.all') },
@@ -577,7 +581,7 @@ export function RoomSettingsPanel(props: {
           React.createElement(SwitchControl, {
             label: t('room.allowComments'),
             checked: allowComments,
-            disabled: Boolean(room.archivedReason),
+            disabled: readOnly,
             onChange: setAllowComments,
           }),
         )
@@ -653,7 +657,7 @@ export function RoomSettingsPanel(props: {
             : null,
         )
       : null,
-    canManage && !room.archivedReason
+    canManage && !readOnly
       ? React.createElement(
           Field,
           { label: t('room.invite.title') },
@@ -698,7 +702,7 @@ export function RoomSettingsPanel(props: {
           ),
         )
       : null,
-    canManage
+    canManage && !readOnly
       ? React.createElement(
           Field,
           { label: t('room.announcement') },
@@ -767,12 +771,14 @@ export function RoomSettingsPanel(props: {
             label: t('room.allowMemberDm'),
             description: t('room.allowMemberDmHint'),
             checked: room.allow_member_dm === true,
+            disabled: readOnly,
             onChange: (next) => void featureSwitch({ allow_member_dm: next }),
           }),
           React.createElement(SwitchControl, {
             label: t('room.readReceipts'),
             description: t('room.readReceiptsHint'),
             checked: room.read_receipts_enabled === true,
+            disabled: readOnly,
             onChange: (next) => void featureSwitch({ read_receipts_enabled: next }),
           }),
           React.createElement(
@@ -782,6 +788,7 @@ export function RoomSettingsPanel(props: {
               value: room.analytics_visibility ?? 'owner_only',
               ariaLabel: t('room.analyticsVisibility'),
               size: 'sm',
+              disabled: readOnly,
               options: [
                 { value: 'owner_only', label: t('room.analyticsVisibility.ownerOnly') },
                 { value: 'admins', label: t('room.analyticsVisibility.admins') },
@@ -889,7 +896,7 @@ export function RoomSettingsPanel(props: {
                   ),
                   React.createElement(
                     Button,
-                    { small: true, onClick: () => void pruneAttachments() },
+                    { small: true, disabled: readOnly, onClick: () => void pruneAttachments() },
                     t('room.pruneAttachments'),
                   ),
                 )
@@ -919,7 +926,7 @@ export function RoomSettingsPanel(props: {
       { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
       React.createElement(
         Button,
-        { small: true, primary: true, disabled: saving || deleting, onClick: () => void save() },
+        { small: true, primary: true, disabled: saving || deleting || readOnly, onClick: () => void save() },
         saving ? t('settings.saving') : t('settings.save'),
       ),
       React.createElement(
@@ -944,7 +951,7 @@ export function RoomSettingsPanel(props: {
         Button,
         {
           small: true,
-          disabled: leaving || Boolean(room.archivedReason),
+          disabled: leaving || readOnly,
           onClick: () => setConfirmLeave(true),
         },
         t('room.leave'),
@@ -982,7 +989,7 @@ export function RoomSettingsPanel(props: {
             ),
           )
         : null,
-      isOwner && !room.archivedReason
+      isOwner && !readOnly
         ? React.createElement(
             React.Fragment,
             null,

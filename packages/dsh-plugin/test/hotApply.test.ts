@@ -46,6 +46,7 @@ class FakeTransport implements CoworkerTransport {
   closes = 0
   readonly requests: string[] = []
   readonly bodies: Array<{ pathname: string; method: string; body: string | null }> = []
+  readonly responseOverrides = new Map<string, { status: number; body: unknown }>()
   switchStatus = 200
   /** Rooms this teammate reports through `GET /api/rooms` (default: none). */
   rooms: Array<Record<string, unknown>> = []
@@ -95,6 +96,8 @@ class FakeTransport implements CoworkerTransport {
       method,
       body: typeof init.body === 'string' ? init.body : null,
     })
+    const override = this.responseOverrides.get(`${method} ${pathname}`)
+    if (override) return jsonResponse(override.status, override.body)
     if (pathname === '/status') {
       return jsonResponse(200, {
         identity: { name: 'Atlas' },
@@ -169,7 +172,7 @@ class FakeTransport implements CoworkerTransport {
           {},
           {
             id: roomId,
-            name: 'Archived room',
+            name: 'Server snapshot after leave',
             members: [{ id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' }],
           },
         ),
@@ -1108,6 +1111,70 @@ describe('hot config apply', () => {
     })
   })
 
+  it('applies a room migration tombstone when a room action returns HTTP 410', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-room-gone-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const hub = new ProactiveHub()
+    const events: HubEvent[] = []
+    hub.subscribe((event) => events.push(event))
+    const config = normalizeConfig({
+      dshHome: root,
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+        },
+      ],
+    })
+    let transport: FakeTransport | undefined
+    const pool = new ConnectionPool({
+      config,
+      ctx: harness.ctx,
+      hub,
+      secrets: { tokens: { lan: 'lan-token' }, adminTokens: {} },
+      createTransport: ({ baseUrl }) => {
+        transport = new FakeTransport(baseUrl)
+        return transport
+      },
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('lan')
+    hub.ingestRooms('lan', [
+      {
+        id: 'room-1',
+        name: 'Before migration',
+        members: [{ id: 'main', kind: 'main' }],
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ])
+    const tombstone = {
+      new_host_node_id: 'node-target',
+      new_host_name: 'Target',
+      new_host_endpoints: ['https://target.example'],
+      new_room_id: 'room-2',
+      migrated_at: '2026-01-02T00:00:00.000Z',
+      migrated_by: 'owner',
+    }
+    transport!.responseOverrides.set('POST /api/rooms/room-1/members/invite', {
+      status: 410,
+      body: { detail: 'room migrated', code: 'room_migrated', migrated_to: tombstone },
+    })
+    events.length = 0
+
+    await expect(
+      pool.inviteRoomMember('lan', 'room-1', { member: { id: 'new-member', kind: 'sprite' } }),
+    ).rejects.toMatchObject({ status: 410 })
+
+    expect(hub.rooms('lan').find((room) => room.id === 'room-1')?.migratedTo).toMatchObject(
+      tombstone,
+    )
+    expect(events.filter((event) => event.type === 'coworker.room.migrated')).toHaveLength(1)
+    expect(events.find((event) => event.type === 'coworker.room.deleted')).toBeUndefined()
+  })
+
   it('hot-updates the user profile, mute list, and channel aliases without reconnecting', async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-profile-'))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
@@ -1754,7 +1821,9 @@ describe('Phase 1B host routes and graceful compatibility', () => {
     const archivedRooms = detail['archivedRooms'] as Array<Record<string, unknown>>
     expect(archivedRooms.some((room) => room['id'] === 'archived')).toBe(true)
     const rooms = detail['rooms'] as Array<Record<string, unknown>>
-    expect(rooms.find((room) => room['id'] === 'archived')?.['archivedReason']).toBe('left')
+    const archivedRoom = rooms.find((room) => room['id'] === 'archived')
+    expect(archivedRoom?.['archivedReason']).toBe('left')
+    expect(archivedRoom?.['name']).toBe('Server snapshot after leave')
   })
 
   it('lists a direct channel from the durable cache even without unread', async () => {

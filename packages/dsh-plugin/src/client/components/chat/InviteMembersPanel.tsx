@@ -4,7 +4,7 @@ import type { CoworkerView, CoworkerUiState, RoomMemberInput, RoomView } from '.
 import { Badge, Button, CheckboxControl, Field, Select, colors } from '../ui.js'
 import {
   availableAiMembers,
-  memberId,
+  roomMemberMatches,
   type AvailableRoomMember,
   type Translate,
 } from './shared.js'
@@ -37,20 +37,9 @@ export function InviteMembersPanel(props: {
   }, [room.id])
 
   const candidates = React.useMemo<AvailableRoomMember[]>(() => {
-    if (!coworker) return []
+    if (!coworker || room.archivedReason || room.migrated_to) return []
     return availableAiMembers(t, state, coworker.id, room).filter(
-      (member) =>
-        !room.members.some((candidate) => {
-          const candidateId = memberId(candidate)
-          const participant =
-            typeof candidate['participant_id'] === 'string' ? candidate['participant_id'] : ''
-          return (
-            candidateId === member.id ||
-            participant === member.id ||
-            `sprite:${candidateId}` === member.id ||
-            candidateId === member.id.replace(/^sprite:/, '')
-          )
-        }),
+      (member) => !room.members.some((candidate) => roomMemberMatches(member, candidate)),
     )
   }, [t, state, coworker?.id, room])
 
@@ -86,7 +75,7 @@ export function InviteMembersPanel(props: {
   }
 
   const invite = async (): Promise<void> => {
-    if (inviting || selected.length === 0) return
+    if (inviting || selected.length === 0 || room.archivedReason || room.migrated_to) return
     const chosen = candidates.filter((member) => selected.includes(member.key))
     if (chosen.length === 0) return
     setInviting(true)
@@ -127,6 +116,13 @@ export function InviteMembersPanel(props: {
       { style: { fontSize: 12, color: colors.labelSecondary, lineHeight: 1.55 } },
       t('room.invite.hint'),
     ),
+    room.migrated_to
+      ? React.createElement(
+          'div',
+          { className: 'cw-archive-banner', role: 'status', style: { margin: 0 } },
+          t('room.migration.readOnlyHint'),
+        )
+      : null,
     room.archivedReason
       ? React.createElement(
           'div',
@@ -222,7 +218,7 @@ export function InviteMembersPanel(props: {
         {
           small: true,
           primary: true,
-          disabled: inviting || selected.length === 0,
+          disabled: inviting || selected.length === 0 || Boolean(room.archivedReason || room.migrated_to),
           onClick: () => void invite(),
         },
         inviting ? t('settings.saving') : t('room.invite.action'),

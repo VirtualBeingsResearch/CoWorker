@@ -123,6 +123,45 @@ describe('human Ed25519 identity', () => {
     expect(typeof (await provider.signChallenge?.(Buffer.from('challenge')))).toBe('string')
   })
 
+  it('does not generate or overwrite an identity when Credentials reads fail', async () => {
+    const root = tempHome('coworker-human-credential-read-failure-')
+    const { ctx, records } = credentialsContext()
+    const original = await new HumanIdentityStore({ ctx, dshHome: root }).initialize()
+    const stored = records.get(HUMAN_IDENTITY_CREDENTIAL_KEY)
+    const credentialFailure = new Error('credentials temporarily unavailable')
+    ;(ctx as unknown as { get: (name: string) => unknown }).get = (name: string) =>
+      name === 'credentials'
+        ? {
+            readRecord: async () => {
+              throw credentialFailure
+            },
+            modifyRecord: async () => {
+              throw new Error('must not overwrite an unreadable identity')
+            },
+          }
+        : undefined
+
+    const retry = new HumanIdentityStore({ ctx, dshHome: root })
+    await expect(retry.initialize()).rejects.toThrow(/Unable to read the stored human identity/)
+    expect(records.get(HUMAN_IDENTITY_CREDENTIAL_KEY)).toBe(stored)
+    expect(existsSync(retry.fallbackPrivateKeyPath)).toBe(false)
+
+    ;(ctx as unknown as { get: (name: string) => unknown }).get = (name: string) =>
+      name === 'credentials'
+        ? {
+            readRecord: async (key: string) => records.get(key),
+            modifyRecord: async (key: string, mutate: (current: unknown) => Promise<unknown>) => {
+              const next = await mutate(records.get(key))
+              records.set(key, next)
+              return next
+            },
+          }
+        : undefined
+    const recovered = await new HumanIdentityStore({ ctx, dshHome: root }).initialize()
+    expect(recovered.identityId).toBe(original.identityId)
+    expect(recovered.publicKey).toBe(original.publicKey)
+  })
+
   it('is physically and cryptographically separate from a local CoWorker identity', async () => {
     const root = tempHome('coworker-human-isolation-')
     const { ctx } = credentialsContext()
@@ -587,6 +626,26 @@ describe('cross-node bridge', () => {
     )
     await bridge.whenIdle()
     expect(pool.sent).toHaveLength(1)
+  })
+
+  it('bridges a replay after the host node ID becomes available', async () => {
+    const pool = new FakePool()
+    pool.statuses[0] = statusFor('a', null)
+    const hub = new ProactiveHub()
+    const bridge = new CrossNodeBridge({ pool, hub })
+    cleanups.push(() => bridge.dispose())
+    const payload = roomPayload(federationRoom(), { eventId: 'replayed-turn' })
+
+    await hub.ingest('a', payload)
+    await bridge.whenIdle()
+    expect(pool.sent).toHaveLength(0)
+    expect(pool.posts).toHaveLength(0)
+
+    pool.statuses[0] = statusFor('a', 'cw_aaaaaaaaaaaaaaaa')
+    await hub.ingest('a', payload)
+    await bridge.whenIdle()
+    expect(pool.sent.map(({ target }) => target)).toEqual(['b'])
+    expect(pool.posts.map(({ input }) => input.bridgeEventId)).toEqual(['replayed-turn'])
   })
 
   it('pairs both sides in one click, switches the room to direct_peer, and stops bridging', async () => {

@@ -233,6 +233,36 @@ describe('MediaCache', () => {
     expect(cache.stats()).toEqual({ fileCount: 0, totalBytes: 0 })
   })
 
+  it('keeps delimiter-bearing room and attachment IDs distinct across reloads', () => {
+    const dir = path.join(tempRoot(), 'media-ambiguous-ids')
+    const cache = new MediaCache({ cacheDir: dir })
+    cache.putBuffer(
+      {
+        coworkerId: 'c',
+        roomId: 'a',
+        attachmentId: 'b::room:c',
+        filename: 'first.bin',
+        mediaType: 'application/octet-stream',
+      },
+      Buffer.from('first'),
+    )
+    cache.putBuffer(
+      {
+        coworkerId: 'c',
+        roomId: 'a::room:b',
+        attachmentId: 'c',
+        filename: 'second.bin',
+        mediaType: 'application/octet-stream',
+      },
+      Buffer.from('second'),
+    )
+
+    const reopened = new MediaCache({ cacheDir: dir })
+    expect(reopened.getByLocation('c', 'a', 'b::room:c')?.filename).toBe('first.bin')
+    expect(reopened.getByLocation('c', 'a::room:b', 'c')?.filename).toBe('second.bin')
+    expect(reopened.stats()).toEqual({ fileCount: 2, totalBytes: 11 })
+  })
+
   it('drops entries whose file disappeared from disk', () => {
     const dir = path.join(tempRoot(), 'media')
     const cache = new MediaCache({ cacheDir: dir })

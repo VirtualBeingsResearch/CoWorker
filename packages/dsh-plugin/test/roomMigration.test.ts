@@ -582,13 +582,20 @@ class StreamingTransport implements CoworkerTransport {
   initBody: Record<string, unknown> | null = null
   completed = 0
   full: Buffer
+  rangeResponse?: (start: number, end: number) => TransportResponse
+  migrationRequestError?: Error
 
   constructor(
     readonly baseUrl: string,
-    options: { full?: Buffer; rangeSupported?: boolean } = {},
+    options: {
+      full?: Buffer
+      rangeSupported?: boolean
+      rangeResponse?: (start: number, end: number) => TransportResponse
+    } = {},
   ) {
     this.full = options.full ?? Buffer.alloc(0)
     this.rangeSupported = options.rangeSupported !== false
+    this.rangeResponse = options.rangeResponse
   }
 
   private readonly rangeSupported: boolean
@@ -618,6 +625,9 @@ class StreamingTransport implements CoworkerTransport {
     this.requests.push({ pathname, method, headers, body })
     const parsed = new URL(pathname, 'http://localhost')
     const pathOnly = parsed.pathname
+    if (pathOnly === '/api/peer/migration-requests' && this.migrationRequestError) {
+      throw this.migrationRequestError
+    }
     if (pathOnly === '/api/communicate/register') {
       return this.json(200, {
         participant_id: `participant:${this.baseUrl}`,
@@ -656,9 +666,13 @@ class StreamingTransport implements CoworkerTransport {
       if (match && this.rangeSupported) {
         const start = Number(match[1])
         const end = Number(match[2])
+        if (this.rangeResponse) return this.rangeResponse(start, end)
         return transportResponse(
           206,
-          new Headers({ 'content-type': 'application/octet-stream' }),
+          new Headers({
+            'content-type': 'application/octet-stream',
+            'content-range': `bytes ${start}-${end}/${this.full.byteLength}`,
+          }),
           this.full.subarray(start, end + 1),
         )
       }
@@ -690,6 +704,33 @@ class StreamingTransport implements CoworkerTransport {
 }
 
 describe('ConnectionPool migration transport', () => {
+  it('does not hide transient migration-request listing failures as unsupported', async () => {
+    const transport = new StreamingTransport('https://source.example.com')
+    const pool = new ConnectionPool({
+      config: normalizeConfig({
+        dshHome: path.join(os.tmpdir(), 'coworker-migration-test'),
+        coworkers: [
+          {
+            id: 'source',
+            displayName: 'Source',
+            mode: 'direct',
+            baseUrl: 'https://source.example.com',
+          },
+        ],
+      }),
+      ctx: {} as DshContext,
+      hub: new ProactiveHub(),
+      secrets: { tokens: { source: 'source-token' }, adminTokens: {} },
+      createTransport: () => transport,
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('source')
+    const failure = new Error('temporary network failure')
+    transport.migrationRequestError = failure
+
+    await expect(pool.listMigrationRequests('source')).rejects.toBe(failure)
+  })
+
   it('streams >4 MiB in 4 MiB chunks with range fallback and preserves the attachment id', async () => {
     const size = 4 * 1024 * 1024 + 1024
     const full = Buffer.alloc(size, 7)
@@ -753,6 +794,158 @@ describe('ConnectionPool migration transport', () => {
     expect(rangeRequests).toHaveLength(2)
     expect(rangeRequests[0]?.headers['range']).toBe('bytes=0-4194303')
     expect(rangeRequests[1]?.headers['range']).toBe('bytes=4194304-4195327')
+  })
+
+  it('rejects zero-byte transfers without opening an upload or sending an empty chunk', async () => {
+    const source = new StreamingTransport('https://source.example.com')
+    const target = new StreamingTransport('https://target.example.com')
+    const hub = new ProactiveHub()
+    const pool = new ConnectionPool({
+      config: normalizeConfig({
+        dshHome: path.join(os.tmpdir(), 'coworker-migration-test'),
+        coworkers: [
+          {
+            id: 'source',
+            displayName: 'Source',
+            mode: 'direct',
+            baseUrl: 'https://source.example.com',
+          },
+          {
+            id: 'target',
+            displayName: 'Target',
+            mode: 'direct',
+            baseUrl: 'https://target.example.com',
+          },
+        ],
+      }),
+      ctx: {} as DshContext,
+      hub,
+      secrets: { tokens: { source: 'source-token', target: 'target-token' }, adminTokens: {} },
+      createTransport: ({ baseUrl }) => (baseUrl.includes('source') ? source : target),
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('source')
+    await pool.connect('target')
+
+    await expect(
+      pool.transferRoomAttachment('source', 'src-room', 'target', 'dst-room', {
+        attachment_id: 'att_original_001',
+        filename: 'empty.bin',
+        media_type: 'application/octet-stream',
+        size: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'attachment_invalid_size' })
+    expect(target.initBody).toBeNull()
+    expect(target.chunks).toEqual([])
+    expect(target.completed).toBe(0)
+  })
+
+  it.each([
+    ['missing Content-Range', undefined, Buffer.alloc(4 * 1024 * 1024)],
+    ['misaligned start', 'bytes 1-4194304/4194305', Buffer.alloc(4 * 1024 * 1024)],
+    ['misaligned end', 'bytes 0-4194302/4194305', Buffer.alloc(4 * 1024 * 1024)],
+    ['incorrect total', 'bytes 0-4194303/4194306', Buffer.alloc(4 * 1024 * 1024)],
+    ['short range body', 'bytes 0-4194303/4194305', Buffer.alloc(4 * 1024 * 1024 - 1)],
+    ['overlong range body', 'bytes 0-4194303/4194305', Buffer.alloc(4 * 1024 * 1024 + 1)],
+  ])('rejects %s instead of uploading an invalid range', async (_label, contentRange, bytes) => {
+    const size = 4 * 1024 * 1024 + 1
+    const source = new StreamingTransport('https://source.example.com', {
+      full: Buffer.alloc(size),
+      rangeResponse: () =>
+        transportResponse(
+          206,
+          new Headers(contentRange ? { 'content-range': contentRange } : {}),
+          bytes,
+        ),
+    })
+    const target = new StreamingTransport('https://target.example.com')
+    const hub = new ProactiveHub()
+    const pool = new ConnectionPool({
+      config: normalizeConfig({
+        dshHome: path.join(os.tmpdir(), 'coworker-migration-test'),
+        coworkers: [
+          {
+            id: 'source',
+            displayName: 'Source',
+            mode: 'direct',
+            baseUrl: 'https://source.example.com',
+          },
+          {
+            id: 'target',
+            displayName: 'Target',
+            mode: 'direct',
+            baseUrl: 'https://target.example.com',
+          },
+        ],
+      }),
+      ctx: {} as DshContext,
+      hub,
+      secrets: { tokens: { source: 'source-token', target: 'target-token' }, adminTokens: {} },
+      createTransport: ({ baseUrl }) => (baseUrl.includes('source') ? source : target),
+    })
+    cleanups.push(() => pool.stopAll())
+    await pool.connect('source')
+    await pool.connect('target')
+
+    await expect(
+      pool.transferRoomAttachment('source', 'src-room', 'target', 'dst-room', {
+        attachment_id: 'att_original_001',
+        filename: 'video.bin',
+        media_type: 'application/octet-stream',
+        size,
+      }),
+    ).rejects.toMatchObject({ code: 'attachment_incomplete' })
+    expect(target.chunks).toEqual([])
+    expect(target.completed).toBe(0)
+  })
+
+  it('requires exact full-body size for range fallback before slicing', async () => {
+    for (const actualSize of [4 * 1024 * 1024, 4 * 1024 * 1024 + 2]) {
+      const size = 4 * 1024 * 1024 + 1
+      const source = new StreamingTransport('https://source.example.com', {
+        full: Buffer.alloc(actualSize),
+        rangeSupported: false,
+      })
+      const target = new StreamingTransport('https://target.example.com')
+      const hub = new ProactiveHub()
+      const pool = new ConnectionPool({
+        config: normalizeConfig({
+          dshHome: path.join(os.tmpdir(), 'coworker-migration-test'),
+          coworkers: [
+            {
+              id: 'source',
+              displayName: 'Source',
+              mode: 'direct',
+              baseUrl: 'https://source.example.com',
+            },
+            {
+              id: 'target',
+              displayName: 'Target',
+              mode: 'direct',
+              baseUrl: 'https://target.example.com',
+            },
+          ],
+        }),
+        ctx: {} as DshContext,
+        hub,
+        secrets: { tokens: { source: 'source-token', target: 'target-token' }, adminTokens: {} },
+        createTransport: ({ baseUrl }) => (baseUrl.includes('source') ? source : target),
+      })
+      cleanups.push(() => pool.stopAll())
+      await pool.connect('source')
+      await pool.connect('target')
+
+      await expect(
+        pool.transferRoomAttachment('source', 'src-room', 'target', 'dst-room', {
+          attachment_id: 'att_original_001',
+          filename: 'video.bin',
+          media_type: 'application/octet-stream',
+          size,
+        }),
+      ).rejects.toMatchObject({ code: 'attachment_incomplete' })
+      expect(target.chunks).toEqual([])
+      expect(target.completed).toBe(0)
+    }
   })
 
   it('applies room.migrated and peer.migration.request stream frames to the hub', async () => {

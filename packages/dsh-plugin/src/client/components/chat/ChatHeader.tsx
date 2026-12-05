@@ -404,7 +404,7 @@ export function ChatHeader(props: {
             )
           : null,
         notificationMenu,
-        room && canManageRoom && !room.archivedReason
+        room && canManageRoom && !room.archivedReason && !room.migrated_to
           ? React.createElement(
               Button,
               {
