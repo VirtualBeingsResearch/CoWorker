@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -416,6 +417,47 @@ describe('tool_script governance', () => {
     expect(full).toContain('[script_summary]')
   })
 
+  it('spills output larger than the in-memory preview without truncating the file', async () => {
+    const harness = makeHarness()
+    const marker = 'SPILL-TAIL-MARKER'
+    const out = await harness.script.execute({
+      code: `console.log('x'.repeat(1100000) + ${JSON.stringify(marker)})`,
+      output_limit: 80,
+    })
+    expect(isError(out)).toBe(false)
+    const dir = path.join(harness.cwd, '.coworker', 'tool_script')
+    const files = readdirSync(dir)
+    expect(files).toHaveLength(1)
+    const full = readFileSync(path.join(dir, files[0]!), 'utf8')
+    expect(full.length).toBeGreaterThan(1_100_000)
+    expect(full).toContain(marker)
+    expect(full).not.toContain(tr('tool_result.tool_script.output_truncated'))
+  })
+
+  it('prunes old spill files by age and count', async () => {
+    const spillDir = path.join(tempDir(), 'spills')
+    mkdirSync(spillDir, { recursive: true })
+    const old = path.join(spillDir, 'run-old.log')
+    const fresh = path.join(spillDir, 'run-fresh.log')
+    writeFileSync(old, 'old', 'utf8')
+    writeFileSync(fresh, 'fresh', 'utf8')
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000)
+    utimesSync(old, tenMinutesAgo, tenMinutesAgo)
+    const harness = makeHarness({
+      script: { spillDir, spillMaxFiles: 2, spillTtlMs: 60_000 },
+    })
+    const out = await harness.script.execute({
+      code: `console.log('y'.repeat(5000))`,
+      output_limit: 10,
+    })
+    expect(isError(out)).toBe(false)
+    const names = readdirSync(spillDir).sort()
+    expect(names).toHaveLength(2)
+    expect(names).toContain('run-fresh.log')
+    expect(names).not.toContain('run-old.log')
+    expect(names.some((name) => name.startsWith('run-tool_script-'))).toBe(true)
+  })
+
   it('accepts timeout as an alias of timeout_seconds', async () => {
     const harness = makeHarness()
     const out = await harness.script.execute({ code: 'return 1', timeout: '5' })
@@ -626,6 +668,25 @@ describe('tool_script call surface', () => {
     const out = await harness.script.execute({ code: 'return 1', on_error: 'ignore' })
     expect(isError(out)).toBe(true)
     expect(text(out)).toBe(tr('tool_result.tool_script.unsupported_on_error', { value: 'ignore' }))
+  })
+
+  it('aborts after too many refused calls in tolerant mode', async () => {
+    const harness = makeHarness({ script: { maxRefusedCalls: 2 } })
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      on_error: 'return',
+      code: `
+        await tools.call('nope', {})
+        await tools.call('nope', {})
+        await tools.call('nope', {})
+        return 'after'
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(true)
+    expect(body).toContain(tr('tool_result.tool_script.refused_limit', { max: 2 }))
+    expect(body).toContain('status=error')
+    expect(body).toContain('blocked=rejected:2')
   })
 
   it('keeps quota-refused calls visible when the script ignores the reply', async () => {

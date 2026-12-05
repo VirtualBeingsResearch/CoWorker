@@ -1,5 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { tr } from '@coworker/i18n'
@@ -76,6 +88,12 @@ export interface ToolScriptToolOptions {
    * so the model can read a spilled file with the ordinary workspace tools.
    */
   spillDir?: string
+  /** Spill files kept per directory; defaults to 50. */
+  spillMaxFiles?: number
+  /** Spill files older than this are removed; defaults to seven days. */
+  spillTtlMs?: number
+  /** Refused child calls allowed before the script is aborted; defaults to 100. */
+  maxRefusedCalls?: number
   /** Explicit interpreter, ahead of `resolvePython`; tests inject a fake path. */
   pythonExecutable?: string
 }
@@ -103,6 +121,8 @@ interface ScriptRunState {
   recalledMemoryIds: Set<string>
   blocked: Map<ScriptFailureReason, number>
   failures: ScriptFailure[]
+  refusedCalls: number
+  maxRefusedCalls: number
   seq: number
   maxCalls: number
   maxWriteCalls: number
@@ -114,26 +134,158 @@ interface ScriptRunState {
 }
 
 interface CapturedOutput {
-  stdout: string
-  stderr: string
+  stdout: StreamCapture
+  stderr: StreamCapture
+  spool: SpoolArea
   hasResult: boolean
   result?: unknown
   error?: string
 }
 
-/** Per-stream capture bound in the parent process; larger output spills to a file. */
-const OUTPUT_BUFFER_LIMIT = 1024 * 1024
+/** In-memory prefix kept for previews; larger streams are spooled to disk. */
+const STREAM_HEAD_LIMIT = 64 * 1024
+/** Best-effort fallback when a spool file cannot be created. */
+const STREAM_FALLBACK_LIMIT = 1024 * 1024
 /** Blocked calls listed in `[script_errors]`; the summary always counts all of them. */
 const MAX_REPORTED_FAILURES = 12
 const DEFAULT_MAX_CALLS = 50
 const DEFAULT_MAX_WRITE_CALLS = 20
 const DEFAULT_MAX_CONCURRENCY = 6
 const DEFAULT_OUTPUT_LIMIT = 8_000
+const DEFAULT_SPILL_MAX_FILES = 50
+const DEFAULT_SPILL_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const DEFAULT_MAX_REFUSED_CALLS = 100
 
 class ScriptAbortError extends Error {
   constructor() {
     super('tool_script aborted')
     this.name = 'ScriptAbortError'
+  }
+}
+
+/** Lazily created temporary directory holding the stdout/stderr spool files. */
+class SpoolArea {
+  private dir: string | null = null
+  private closed = false
+
+  pathFor(name: string): string | null {
+    if (this.closed) return null
+    try {
+      if (!this.dir) {
+        this.dir = mkdtempSync(path.join(os.tmpdir(), 'coworker-tool-script-spool-'))
+      }
+      return path.join(this.dir, name)
+    } catch {
+      return null
+    }
+  }
+
+  dispose(): void {
+    this.closed = true
+    if (this.dir) {
+      try {
+        rmSync(this.dir, { recursive: true, force: true })
+      } catch {
+        // A leftover spool directory is harmless runtime debris.
+      }
+      this.dir = null
+    }
+  }
+}
+
+function copyFileContents(sourceFd: number, targetFd: number): void {
+  const buffer = Buffer.alloc(64 * 1024)
+  for (;;) {
+    const read = readSync(sourceFd, buffer, 0, buffer.length, null)
+    if (read <= 0) return
+    writeSync(targetFd, buffer, 0, read)
+  }
+}
+
+/**
+ * Captures one script stream. The first 64 KiB stay in memory for previews; the
+ * rest is appended to a spool file so a spilled body can be written in full
+ * without ever holding the whole stream in memory.
+ */
+class StreamCapture {
+  head = ''
+  total = 0
+  private fd: number | null = null
+  private spoolPath: string | null = null
+  private spoolFailed = false
+  private disposed = false
+
+  constructor(
+    private readonly area: SpoolArea,
+    private readonly name: string,
+  ) {}
+
+  append(chunk: string): void {
+    if (this.disposed) return
+    this.total += chunk.length
+    if (this.fd !== null) {
+      writeSync(this.fd, chunk)
+      return
+    }
+    if (!this.spoolFailed && this.head.length + chunk.length <= STREAM_HEAD_LIMIT) {
+      this.head += chunk
+      return
+    }
+    if (!this.spoolFailed) this.openSpool()
+    if (this.fd !== null) {
+      // The spool starts with the prefix already held in memory.
+      writeSync(this.fd, this.head)
+      writeSync(this.fd, chunk)
+      return
+    }
+    // The OS rejected a spool file; keep a bounded prefix and mark the loss.
+    this.spoolFailed = true
+    const room = STREAM_FALLBACK_LIMIT - this.head.length
+    if (room > 0) this.head += chunk.slice(0, room)
+  }
+
+  get lost(): boolean {
+    return this.spoolFailed
+  }
+
+  writeTo(targetFd: number): void {
+    if (this.fd !== null && this.spoolPath) {
+      const sourceFd = openSync(this.spoolPath, 'r')
+      try {
+        copyFileContents(sourceFd, targetFd)
+      } finally {
+        closeSync(sourceFd)
+      }
+      return
+    }
+    if (this.head) writeSync(targetFd, this.head)
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.fd !== null) {
+      try {
+        closeSync(this.fd)
+      } catch {
+        // Best effort.
+      }
+      this.fd = null
+    }
+  }
+
+  private openSpool(): void {
+    const target = this.area.pathFor(`${this.name}.log`)
+    if (!target) {
+      this.spoolFailed = true
+      return
+    }
+    try {
+      this.fd = openSync(target, 'w')
+      this.spoolPath = target
+    } catch {
+      this.fd = null
+      this.spoolFailed = true
+    }
   }
 }
 
@@ -240,13 +392,6 @@ function resultText(result: unknown): string {
   }
 }
 
-function capText(current: string, chunk: string): string {
-  if (current.length >= OUTPUT_BUFFER_LIMIT) return current
-  const room = OUTPUT_BUFFER_LIMIT - current.length
-  if (chunk.length <= room) return current + chunk
-  return current + chunk.slice(0, room) + '\n' + tr('tool_result.tool_script.output_truncated')
-}
-
 function oneLine(text: string, max = 240): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length <= max ? flat : `${flat.slice(0, max)}...`
@@ -266,9 +411,8 @@ function recordFailure(
 
 /**
  * Runs one JS or Python script as a Node.js standard subprocess and bridges its
- * tool calls over newline-delimited JSON on stdin/stdout. No TCP port is opened:
- * the bootstrap redirects the language's own console output into bounded buffers
- * before user code runs, so script output can never corrupt a protocol frame.
+ * tool calls over newline-delimited JSON on a private fd 3. fd 1/fd 2 stay the
+ * script's real stdout/stderr, so native writes cannot corrupt a protocol frame.
  */
 export class ToolScriptBridge {
   private readonly options: ToolScriptToolOptions
@@ -280,6 +424,9 @@ export class ToolScriptBridge {
   private readonly maxTimeoutSeconds: number
   private readonly defaultOutputLimit: number
   private readonly spillDir: string
+  private readonly spillMaxFiles: number
+  private readonly spillTtlMs: number
+  private readonly maxRefusedCalls: number
 
   constructor(options: ToolScriptToolOptions) {
     this.options = options
@@ -300,6 +447,9 @@ export class ToolScriptBridge {
       options.cwd,
       options.spillDir ?? path.join('.coworker', 'tool_script'),
     )
+    this.spillMaxFiles = nonNegativeInt(options.spillMaxFiles, DEFAULT_SPILL_MAX_FILES)
+    this.spillTtlMs = nonNegativeInt(options.spillTtlMs, DEFAULT_SPILL_TTL_MS)
+    this.maxRefusedCalls = nonNegativeInt(options.maxRefusedCalls, DEFAULT_MAX_REFUSED_CALLS)
   }
 
   async execute(args: Record<string, unknown>, ctx: ToolContext = {}): Promise<ToolOutputObject> {
@@ -380,6 +530,8 @@ export class ToolScriptBridge {
       recalledMemoryIds: new Set(),
       blocked: new Map(),
       failures: [],
+      refusedCalls: 0,
+      maxRefusedCalls: this.maxRefusedCalls,
       seq: 0,
       maxCalls: this.maxCalls,
       maxWriteCalls: this.maxWriteCalls,
@@ -389,7 +541,13 @@ export class ToolScriptBridge {
       semaphore: new Semaphore(this.maxConcurrency),
       abort: new AbortController(),
     }
-    const captured: CapturedOutput = { stdout: '', stderr: '', hasResult: false }
+    const spool = new SpoolArea()
+    const captured: CapturedOutput = {
+      stdout: new StreamCapture(spool, 'stdout'),
+      stderr: new StreamCapture(spool, 'stderr'),
+      spool,
+      hasResult: false,
+    }
 
     if (params.ctx.signal?.aborted) {
       return Promise.resolve(
@@ -447,20 +605,34 @@ export class ToolScriptBridge {
         try {
           const parsed: unknown = JSON.parse(trimmed)
           if (!isPlainRecord(parsed)) {
-            captured.stderr = capText(captured.stderr, `${trimmed}\n`)
+            captured.stderr.append(`${trimmed}\n`)
             return
           }
           message = parsed
         } catch {
           // Only the bootstrap writes fd 3; a stray line there is still kept as
           // output rather than allowed to corrupt the protocol.
-          captured.stderr = capText(captured.stderr, `${trimmed}\n`)
+          captured.stderr.append(`${trimmed}\n`)
           return
         }
 
         const type = message['type']
         if (type === 'call') {
-          void this.handleCall(state, child, send, message['id'], message['name'], message['args'])
+          void this.handleCall(
+            state,
+            child,
+            send,
+            message['id'],
+            message['name'],
+            message['args'],
+            () => {
+              settle(
+                'error',
+                tr('tool_result.tool_script.refused_limit', { max: state.maxRefusedCalls }),
+                { kill: true },
+              )
+            },
+          )
           return
         }
         if (type === 'list') {
@@ -528,10 +700,10 @@ export class ToolScriptBridge {
       child.stderr?.setEncoding('utf8')
       protocol?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => {
-        captured.stdout = capText(captured.stdout, chunk)
+        captured.stdout.append(chunk)
       })
       child.stderr?.on('data', (chunk: string) => {
-        captured.stderr = capText(captured.stderr, chunk)
+        captured.stderr.append(chunk)
       })
       protocol?.on('data', (chunk: string) => {
         frameBuffer += chunk
@@ -558,7 +730,7 @@ export class ToolScriptBridge {
       child.on('close', (exitCode) => {
         if (settled) return
         if (frameBuffer.trim()) {
-          captured.stderr = capText(captured.stderr, `${frameBuffer}\n`)
+          captured.stderr.append(`${frameBuffer}\n`)
           frameBuffer = ''
         }
         if (doneStatus !== null) {
@@ -639,6 +811,7 @@ export class ToolScriptBridge {
     id: unknown,
     rawName: unknown,
     rawArgs: unknown,
+    onRefusalLimit: () => void,
   ): Promise<void> {
     const reply = (value: { ok: boolean; is_error: boolean; content: string }): void => {
       send({
@@ -658,6 +831,8 @@ export class ToolScriptBridge {
     const reject = (toolName: string, reason: ScriptFailureReason, content: string): void => {
       recordFailure(state, toolName, reason, content)
       fail(content)
+      state.refusedCalls += 1
+      if (state.refusedCalls >= state.maxRefusedCalls) onRefusalLimit()
     }
 
     if (typeof rawName !== 'string' || rawName.trim() === '') {
@@ -786,59 +961,109 @@ export class ToolScriptBridge {
     status: ScriptStatus,
     errorText: string | null,
   ): ToolOutputObject {
-    const parts: string[] = []
-    if (captured.stdout) parts.push(captured.stdout)
-    if (captured.hasResult) parts.push(resultText(captured.result))
-    let body = parts.join('\n')
-    if (captured.stderr) {
-      body += body ? '\n\n[stderr]\n' : '[stderr]\n'
-      body += captured.stderr
-    }
-    if (status !== 'ok') {
-      const line = errorText || captured.error || tr('tool_result.tool_script.failed')
-      body += body ? `\n${line}` : line
-    }
-    if (body.trim() === '') body = tr('tool_result.tool_script.no_output')
+    try {
+      const stdoutLen = captured.stdout.total
+      const stderrLen = captured.stderr.total
+      const hasStdout = stdoutLen > 0
+      const hasStderr = stderrLen > 0
+      const resultValue = captured.hasResult ? resultText(captured.result) : ''
+      const resultLen = captured.hasResult ? resultValue.length : 0
+      const errorLine =
+        status !== 'ok' ? errorText || captured.error || tr('tool_result.tool_script.failed') : ''
+      const noOutput = tr('tool_result.tool_script.no_output')
 
-    const duration = Math.max(0, (Date.now() - state.startedAt) / 1000).toFixed(1)
-    const tools = [...state.toolCounts.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([name, count]) => `${name}:${count}`)
-      .join(', ')
-    const blocked = [...state.blocked.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([reason, count]) => `${reason}:${count}`)
-      .join(',')
-    const footer =
-      `\n---\n[script_summary] language=${state.language} status=${status} ` +
-      `duration=${duration}s calls=${state.totalCalls} ` +
-      `(ok=${state.okCount}, error=${state.errorCount})` +
-      (blocked ? ` blocked=${blocked}` : '') +
-      ` tools=${tools}`
+      let bodyLen = 0
+      if (hasStdout) bodyLen += stdoutLen
+      if (captured.hasResult) {
+        if (hasStdout) bodyLen += 1
+        bodyLen += resultLen
+      }
+      const beforeStderr = bodyLen
+      if (hasStderr) bodyLen += (bodyLen > 0 ? 2 : 0) + 9 + stderrLen // '\n\n[stderr]\n'
+      const beforeError = bodyLen
+      if (errorLine) bodyLen += (bodyLen > 0 ? 1 : 0) + errorLine.length
+      const emptyBody = bodyLen === 0
+      if (emptyBody) bodyLen = noOutput.length
 
-    // Refused calls (quota, allowlist, bad arguments) are reported after the
-    // summary so the body before `---` stays parseable script output, and they
-    // stay visible even when the script ignores the returned error.
-    const failures = this.failureSection(state)
-    const total = body.length
-    let shown = body
-    if (total > state.outputLimit) {
-      const saved = this.writeSpill(state, `${body}${footer}${failures ? `\n${failures}` : ''}`)
-      const notice = saved
-        ? tr('tool_result.tool_script.truncated_saved', {
-            shown: state.outputLimit,
-            total,
-            path: saved,
-          })
-        : tr('tool_result.tool_script.truncated', { shown: state.outputLimit, total })
-      shown = `${body.slice(0, state.outputLimit)}\n${notice}`
-    }
+      let preview = ''
+      if (hasStdout) preview += captured.stdout.head
+      if (captured.hasResult) {
+        if (hasStdout) preview += '\n'
+        preview += resultValue
+      }
+      if (hasStderr) {
+        if (preview.length > 0) preview += '\n\n'
+        preview += '[stderr]\n'
+        preview += captured.stderr.head
+      }
+      if (errorLine) {
+        if (preview.length > 0) preview += '\n'
+        preview += errorLine
+      }
+      if (emptyBody) preview = noOutput
 
-    const recalled = [...state.recalledMemoryIds]
-    return {
-      content: shown + footer + (failures ? `\n${failures}` : ''),
-      is_error: status !== 'ok',
-      ...(recalled.length > 0 ? { recalled_memory_ids: recalled } : {}),
+      const duration = Math.max(0, (Date.now() - state.startedAt) / 1000).toFixed(1)
+      const tools = [...state.toolCounts.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([name, count]) => `${name}:${count}`)
+        .join(', ')
+      const blocked = [...state.blocked.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([reason, count]) => `${reason}:${count}`)
+        .join(',')
+      const footer =
+        `\n---\n[script_summary] language=${state.language} status=${status} ` +
+        `duration=${duration}s calls=${state.totalCalls} ` +
+        `(ok=${state.okCount}, error=${state.errorCount})` +
+        (blocked ? ` blocked=${blocked}` : '') +
+        ` tools=${tools}`
+
+      // Refused calls (quota, allowlist, bad arguments) are reported after the
+      // summary so the body before `---` stays parseable script output, and they
+      // stay visible even when the script ignores the returned error.
+      const failures = this.failureSection(state)
+      let shown = preview
+      if (bodyLen > state.outputLimit) {
+        const saved =
+          captured.stdout.lost || captured.stderr.lost
+            ? undefined
+            : this.writeSpill(
+                state,
+                captured,
+                {
+                  hasStdout,
+                  hasStderr,
+                  hasResult: captured.hasResult,
+                  resultValue,
+                  errorLine,
+                  beforeStderr,
+                  beforeError,
+                  emptyBody,
+                  noOutput,
+                },
+                footer,
+                failures,
+              )
+        const notice = saved
+          ? tr('tool_result.tool_script.truncated_saved', {
+              shown: state.outputLimit,
+              total: bodyLen,
+              path: saved,
+            })
+          : tr('tool_result.tool_script.truncated', { shown: state.outputLimit, total: bodyLen })
+        shown = `${preview.slice(0, state.outputLimit)}\n${notice}`
+      }
+
+      const recalled = [...state.recalledMemoryIds]
+      return {
+        content: shown + footer + (failures ? `\n${failures}` : ''),
+        is_error: status !== 'ok',
+        ...(recalled.length > 0 ? { recalled_memory_ids: recalled } : {}),
+      }
+    } finally {
+      captured.stdout.dispose()
+      captured.stderr.dispose()
+      captured.spool.dispose()
     }
   }
 
@@ -858,22 +1083,105 @@ export class ToolScriptBridge {
 
   /**
    * Persists an over-limit body next to the workspace so the model can page
-   * through it with `read_file`. The dump is best effort: a read-only workspace
-   * still returns the truncated body and the ordinary truncation notice.
+   * through it with `read_file`. Streams are copied from their spool files, so
+   * the dump is not bounded by the in-memory preview.
    */
-  private writeSpill(state: ScriptRunState, content: string): string | undefined {
+  private writeSpill(
+    state: ScriptRunState,
+    captured: CapturedOutput,
+    meta: {
+      hasStdout: boolean
+      hasStderr: boolean
+      hasResult: boolean
+      resultValue: string
+      errorLine: string
+      beforeStderr: number
+      beforeError: number
+      emptyBody: boolean
+      noOutput: string
+    },
+    footer: string,
+    failures: string,
+  ): string | undefined {
+    let fd: number | null = null
+    let file: string | null = null
     try {
       mkdirSync(this.spillDir, { recursive: true })
       const callId = state.parentCallId.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48)
-      const file = path.join(
+      file = path.join(
         this.spillDir,
         `run-${callId || 'tool_script'}-${state.startedAt.toString(36)}-` +
           `${Math.random().toString(36).slice(2, 8)}.log`,
       )
-      writeFileSync(file, content, { encoding: 'utf8', mode: 0o600 })
+      fd = openSync(file, 'w', 0o600)
+      if (meta.hasStdout) captured.stdout.writeTo(fd)
+      if (meta.hasResult) {
+        if (meta.hasStdout) writeSync(fd, '\n')
+        writeSync(fd, meta.resultValue)
+      }
+      if (meta.hasStderr) {
+        if (meta.beforeStderr > 0) writeSync(fd, '\n\n')
+        writeSync(fd, '[stderr]\n')
+        captured.stderr.writeTo(fd)
+      }
+      if (meta.errorLine) {
+        if (meta.beforeError > 0) writeSync(fd, '\n')
+        writeSync(fd, meta.errorLine)
+      }
+      if (meta.emptyBody) writeSync(fd, meta.noOutput)
+      writeSync(fd, footer)
+      if (failures) writeSync(fd, `\n${failures}`)
+      closeSync(fd)
+      fd = null
+      this.pruneSpills(file)
       return file
     } catch {
+      if (fd !== null) {
+        try {
+          closeSync(fd)
+        } catch {
+          // Best effort.
+        }
+      }
+      if (file !== null) {
+        try {
+          unlinkSync(file)
+        } catch {
+          // The partial file is harmless runtime debris.
+        }
+      }
       return undefined
+    }
+  }
+
+  /** Keeps spill files bounded by both count and age; best effort only. */
+  private pruneSpills(keepPath: string): void {
+    try {
+      const now = Date.now()
+      const entries = readdirSync(this.spillDir)
+        .filter((name) => name.startsWith('run-') && name.endsWith('.log'))
+        .map((name) => {
+          const full = path.join(this.spillDir, name)
+          try {
+            return { full, mtime: statSync(full).mtimeMs }
+          } catch {
+            return null
+          }
+        })
+        .filter((entry): entry is { full: string; mtime: number } => entry !== null)
+        .sort((left, right) => right.mtime - left.mtime)
+      entries.forEach((entry, index) => {
+        if (entry.full === keepPath) return
+        const fresh = index < this.spillMaxFiles && now - entry.mtime < this.spillTtlMs
+        if (fresh) return
+        try {
+          unlinkSync(entry.full)
+        } catch {
+          // A model may be reading it; leaving one file is harmless.
+        }
+      })
+    } catch {
+      // Missing/unreadable spill directory: nothing to prune.
     }
   }
 }

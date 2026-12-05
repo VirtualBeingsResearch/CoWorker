@@ -225,6 +225,8 @@ extra = "Low-frequency channel extensions whose fields and semantics are defined
 path = "File path."
 offset = "Starting line number (1-based); defaults to 1."
 limit = "Maximum lines to read; 0 or omission reads to the end of the file."
+char_offset = "0-based character offset; switches read_file to character paging, useful for a file with one very long line."
+char_limit = "Maximum characters to return in character paging; defaults to 5000, maximum 10000."
 
 [tool_schema.parameter.write_file]
 path = "File path."

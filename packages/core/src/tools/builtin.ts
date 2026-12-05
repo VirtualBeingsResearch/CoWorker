@@ -5,6 +5,7 @@ import type { Tool } from './registry.js'
 
 const IS_WINDOWS = process.platform === 'win32'
 const READ_FILE_CHAR_LIMIT = 5_000
+const READ_FILE_CHAR_MAX = 10_000
 const GREP_OUTPUT_LIMIT = 3_000
 const IGNORED_DIR_NAMES = new Set(['node_modules', '.git'])
 
@@ -290,6 +291,8 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
           path: { type: 'string' },
           offset: { type: 'integer' },
           limit: { type: 'integer' },
+          char_offset: { type: 'integer' },
+          char_limit: { type: 'integer' },
         },
         required: ['path'],
       },
@@ -297,6 +300,21 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     async execute(args) {
       const full = resolver.resolve(strArg(args['path']))
       const text = await fs.readFile(full, 'utf8')
+      if (args['char_offset'] !== undefined || args['char_limit'] !== undefined) {
+        const start = Math.min(text.length, Math.max(0, intArg(args['char_offset'], 0)))
+        const requested = intArg(args['char_limit'], READ_FILE_CHAR_LIMIT)
+        const limit = Math.max(
+          1,
+          Math.min(requested > 0 ? requested : READ_FILE_CHAR_LIMIT, READ_FILE_CHAR_MAX),
+        )
+        const end = Math.min(text.length, start + limit)
+        const chunk = text.slice(start, end)
+        if (start === 0 && end >= text.length) return chunk
+        const notice = tr('tool_result.file.read_chars', { start, end, total: text.length })
+        const next =
+          end < text.length ? ` ${tr('tool_result.file.read_chars_next', { offset: end })}` : ''
+        return `${notice}${next}\n${chunk}`
+      }
       const lines = splitLinesKeepEnds(text)
       const start = Math.max(0, intArg(args['offset'], 1) - 1)
       const limit = intArg(args['limit'], 0)

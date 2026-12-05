@@ -225,6 +225,8 @@ extra = "低频信道扩展；字段与语义由 participant_id 对应的目标�
 path = "文件路径。"
 offset = "起始行号（从 1 开始），默认 1。"
 limit = "最多读取的行数；0 或省略表示读取到文件末尾。"
+char_offset = "从 0 开始的字符偏移；设置后 read_file 切换为按字符分页，适合读取只有一整行的超长文件。"
+char_limit = "按字符分页时最多返回的字符数；默认 5000，最大 10000。"
 
 [tool_schema.parameter.write_file]
 path = "文件路径。"
