@@ -20,8 +20,8 @@ identity prefix remains:
 
 The legacy `coworker-desktop:` prefix and its Actor snapshot registry were retired with the Desktop
 client. Identities carrying that prefix are no longer treated as workbench participants, and
-`desktop.actor.snapshot` is no longer part of the protocol (it is forwarded to the model as an
-unknown event).
+`desktop.actor.snapshot` is no longer part of the protocol (unrecognized or retired `desktop.*`
+events are logged on the server and silently dropped without waking the agent).
 
 `coworker-dsh:*` is governed by the `desktop` channel policy and the communication Bearer token, and
 never falls back to anonymous participant rules. `actor_id` must match
@@ -37,7 +37,7 @@ Register through `POST /api/communicate/register`:
   "client_id": "desk-dsh:dsh:standard",
   "display_name": "DSH Standard",
   "metadata": {
-    "protocol_versions": [1],
+    "protocol_versions": [2],
     "desktop_id": "desk-dsh",
     "actor_id": "dsh:standard"
   }
@@ -45,8 +45,8 @@ Register through `POST /api/communicate/register`:
 ```
 
 - `kind` accepts only `coworker-dsh`; the legacy `coworker-desktop` kind returns 422;
-- `metadata.protocol_versions` must include `1`; the response returns
-  `negotiated_protocol_version: 1`;
+- `metadata.protocol_versions` must include `2`; the response returns
+  `negotiated_protocol_version: 2` (older v1-only plugins are rejected with 422 at registration);
 - registration, listing, and deletion use `POST /api/communicate/register`,
   `GET /api/communicate/register`, and `DELETE /api/communicate/register/{registration_id}`;
 - every registration endpoint, plus `/messages`, `/sse/*`, and `/ws/*` for `coworker-dsh:*`

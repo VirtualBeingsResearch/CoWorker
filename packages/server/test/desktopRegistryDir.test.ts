@@ -79,7 +79,7 @@ describe('Workbench detail directory', () => {
       headers: { 'content-type': 'application/json', authorization: 'Bearer comm-tok' },
       body: JSON.stringify({
         sender_id: 'coworker-dsh:d:standard:x1',
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'ui-1',
         conversation_id: 'sess-1',
         type: 'desktop.user_input.requested',

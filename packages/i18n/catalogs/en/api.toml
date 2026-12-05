@@ -114,12 +114,12 @@ delete_failed = "Failed to delete backup file: {{error}}"
 
 [api.desktop]
 registration_kind_unsupported = "Only coworker-dsh registration is supported (legacy coworker-desktop was retired)"
-protocol_incompatible = "No compatible CoWorker workbench protocol version; Coworker supports [1]"
+protocol_incompatible = "No compatible CoWorker workbench protocol version; Coworker supports [2]"
 registration_missing = "Registration not found"
 connection_rejected = "Connection rejected: '{{participant}}' already has an active SSE/WS connection. Connections with the same name are first-come, first-served; close the existing connection or use a different participant_id."
 
 [api.message]
-protocol_version = "protocol_version must be 1"
+protocol_version = "protocol_version must be 2"
 message_id_required = "message_id is required"
 event_type_required = "Desktop event type is required"
 payload_required = "Desktop payload is required"

@@ -17,8 +17,8 @@ RPC、SSE/WebSocket 与审批语义。唯一保留的身份前缀是：
 - `coworker-dsh:<desktop_id>:<actor>:<rand>`：DSH 插件使用的动态 Actor 地址格式。
 
 旧版 `coworker-desktop:` 前缀及其 Actor 快照注册表已随 Desktop 客户端一并停用；带此前缀的
-身份不再被当作工作台 participant，`desktop.actor.snapshot` 也不再是协议的一部分（会作为
-未知事件转交给模型）。
+身份不再被当作工作台 participant，`desktop.actor.snapshot` 也不再是协议的一部分（未知或已废弃的
+`desktop.*` 事件只记录服务端日志并静默丢弃，不会进入模型收件箱）。
 
 `coworker-dsh:*` 按 `desktop` 信道访问策略和通信 Bearer 鉴权，不会回退到普通 participant 的
 匿名规则。`actor_id` 必须匹配 `^[a-z0-9][a-z0-9._:-]{0,63}$`，且不能包含 `..`、`/` 或 `\`。
@@ -33,7 +33,7 @@ RPC、SSE/WebSocket 与审批语义。唯一保留的身份前缀是：
   "client_id": "desk-dsh:dsh:standard",
   "display_name": "DSH Standard",
   "metadata": {
-    "protocol_versions": [1],
+    "protocol_versions": [2],
     "desktop_id": "desk-dsh",
     "actor_id": "dsh:standard"
   }
@@ -41,7 +41,7 @@ RPC、SSE/WebSocket 与审批语义。唯一保留的身份前缀是：
 ```
 
 - `kind` 只接受 `coworker-dsh`；旧版 `coworker-desktop` 注册返回 422；
-- `metadata.protocol_versions` 必须包含 `1`，响应会返回 `negotiated_protocol_version: 1`；
+- `metadata.protocol_versions` 必须包含 `2`，响应会返回 `negotiated_protocol_version: 2`（只支持 v1 的旧插件会在注册阶段直接收到 422 协议不兼容）；
 - 注册、列表和删除分别使用 `POST /api/communicate/register`、`GET /api/communicate/register`
   与 `DELETE /api/communicate/register/{registration_id}`；
 - 所有注册接口以及 `coworker-dsh:*` 的 `/messages`、`/sse/*`、`/ws/*` 都要求

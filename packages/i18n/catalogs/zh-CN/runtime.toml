@@ -324,7 +324,6 @@ folded = "…（内容过长已折叠，完整内容见文件：{{path}}，可�
 error = '''[CoWorker Desktop 错误]
 {{context}}内容：{{message}}'''
 unknown_operation = "未知操作"
-unknown_event = "未识别的 CoWorker Desktop 事件类型：{{type}}"
 permission_note = '''
 注意：此为权限请求，回复需为完整 permissions response，而非简写 decision。'''
 approval = '''[CoWorker Desktop 审批请求]

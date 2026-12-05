@@ -335,13 +335,13 @@ describe('WS / SSE inbound security parity', () => {
     ])
   })
 
-  it('authenticates coworker-dsh HTTP registration and negotiates protocol version 1', async () => {
+  it('authenticates coworker-dsh HTTP registration and negotiates protocol version 2', async () => {
     const { baseUrl } = await bootTestServer()
     const payload = JSON.stringify({
       kind: 'coworker-dsh',
       client_id: 'desk-dsh:dsh:standard',
       display_name: 'DSH Standard',
-      metadata: { protocol_versions: [1], desktop_id: 'desk-dsh' },
+      metadata: { protocol_versions: [2], desktop_id: 'desk-dsh' },
     })
 
     const unauth = await fetch(`${baseUrl}/api/communicate/register`, {
@@ -367,7 +367,7 @@ describe('WS / SSE inbound security parity', () => {
       active: boolean
     }
     expect(body.participant_id).toMatch(/^coworker-dsh:d:dsh:[A-Za-z0-9_-]+$/)
-    expect(body.negotiated_protocol_version).toBe(1)
+    expect(body.negotiated_protocol_version).toBe(2)
     expect(body.active).toBe(false)
 
     const listed = await fetch(`${baseUrl}/api/communicate/register`, {

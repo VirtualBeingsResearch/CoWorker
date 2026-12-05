@@ -120,7 +120,7 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
       body: JSON.stringify({
         kind: 'coworker-desktop',
         client_id: 'desk-legacy',
-        metadata: { protocol_versions: [1] },
+        metadata: { protocol_versions: [2] },
       }),
     })
     expect(legacyRes.status).toBe(422)
@@ -128,7 +128,20 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
     expect(String(legacyBody.detail)).toContain('coworker-dsh')
     expect(streamHub.registrationRecords()).toHaveLength(0)
 
-    // 2. Register a coworker-dsh client with its actor metadata.
+    // 1b. Outdated v1-only DSH plugins are rejected at registration time.
+    const outdatedProtoRes = await fetch(`${baseUrl}/api/communicate/register`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        kind: 'coworker-dsh',
+        client_id: 'desk-e2e-v1:dsh:standard',
+        metadata: { protocol_versions: [1], actor_id: 'dsh:standard' },
+      }),
+    })
+    expect(outdatedProtoRes.status).toBe(422)
+    expect(streamHub.registrationRecords()).toHaveLength(0)
+
+    // 2. Register a coworker-dsh client with its actor metadata on protocol v2.
     const regRes = await fetch(`${baseUrl}/api/communicate/register`, {
       method: 'POST',
       headers: auth,
@@ -136,7 +149,7 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
         kind: 'coworker-dsh',
         client_id: 'desk-e2e-1:dsh:standard',
         display_name: 'E2E Workbench',
-        metadata: { protocol_versions: [1], actor_id: 'dsh:standard' },
+        metadata: { protocol_versions: [2], actor_id: 'dsh:standard' },
       }),
     })
     expect(regRes.status).toBe(200)
@@ -145,7 +158,7 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
       registration_id: string
       negotiated_protocol_version: number
     }
-    expect(regJson.negotiated_protocol_version).toBe(1)
+    expect(regJson.negotiated_protocol_version).toBe(2)
     expect(regJson.participant_id.startsWith('coworker-dsh:')).toBe(true)
 
     // 3. Connect the WebSocket.
@@ -177,7 +190,7 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
         headers: auth,
         body: JSON.stringify({
           sender_id: regJson.participant_id,
-          protocol_version: 1,
+          protocol_version: 2,
           message_id: messageId,
           type: 'desktop.command.result',
           payload: { request_id: requestId, ...payload },
@@ -270,7 +283,7 @@ describe('E2E: Workbench RPC over HTTP + WebSocket', () => {
       headers: auth,
       body: JSON.stringify({
         sender_id: regJson.participant_id,
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'ui-1',
         conversation_id: 'sess-e2e',
         type: 'desktop.user_input.requested',

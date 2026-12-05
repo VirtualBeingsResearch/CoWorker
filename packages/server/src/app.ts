@@ -11,6 +11,7 @@ import {
 import {
   DesktopDispatcher,
   DetailStore,
+  WORKBENCH_PROTOCOL_VERSION,
   isDesktopProtocolParticipant,
   renderDesktopInbound,
   resolveAttachmentMeta,
@@ -685,7 +686,7 @@ export function createApp(options: ServerAppOptions): Hono {
     }
 
     if (isDesktop) {
-      if (message.protocol_version !== 1) {
+      if (message.protocol_version !== WORKBENCH_PROTOCOL_VERSION) {
         return c.json({ detail: tr('api.message.protocol_version') }, 422)
       }
       if (!message.message_id) {
@@ -1708,7 +1709,7 @@ export function createApp(options: ServerAppOptions): Hono {
         ? (rawMeta as Record<string, unknown>)
         : {}
     const versions = metadata['protocol_versions']
-    if (!Array.isArray(versions) || !versions.includes(1)) {
+    if (!Array.isArray(versions) || !versions.includes(WORKBENCH_PROTOCOL_VERSION)) {
       return c.json({ detail: tr('api.desktop.protocol_incompatible') }, 422)
     }
     try {
@@ -1719,7 +1720,7 @@ export function createApp(options: ServerAppOptions): Hono {
         display_name: displayName,
         metadata,
       })
-      return c.json({ ...result, negotiated_protocol_version: 1 })
+      return c.json({ ...result, negotiated_protocol_version: WORKBENCH_PROTOCOL_VERSION })
     } catch (err) {
       return c.json({ detail: err instanceof Error ? err.message : String(err) }, 422)
     }

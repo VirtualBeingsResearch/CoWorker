@@ -2956,14 +2956,14 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       'content-type': 'application/json',
     }
 
-    // 1. The retired desktop.actor.snapshot is an unknown event now: it reaches
-    // the agent as a protocol notice instead of being consumed by a registry.
+    // 1. The retired desktop.actor.snapshot is silently ignored by the dispatcher
+    // (logged on the server, never enqueued to wake the agent).
     const snapRes = await app.request('/messages', {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({
         sender_id: desktopPid,
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'm-snap-1',
         type: 'desktop.actor.snapshot',
         payload: {
@@ -2980,9 +2980,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       accepted: true,
       duplicate: false,
     })
-    expect(enqueued).toHaveLength(1)
-    expect(enqueued[0]!.content).toContain('desktop.actor.snapshot')
-    enqueued.length = 0
+    expect(enqueued).toHaveLength(0)
 
     // StreamChannelAdapter lists the workbench participant under channel='desktop'
     const listed = streamAdapter.listConnections()
@@ -3001,7 +2999,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       headers: authHeaders,
       body: JSON.stringify({
         sender_id: desktopPid,
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'm-app-1',
         conversation_id: 'conv-1',
         type: 'desktop.approval.requested',
@@ -3023,7 +3021,7 @@ describe('@coworker/server Slice 3 (OpenAI Compat, Admin QR/Tokens, StreamHub WS
       headers: authHeaders,
       body: JSON.stringify({
         sender_id: desktopPid,
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'm-thread-1',
         type: 'desktop.thread.event',
         payload: {

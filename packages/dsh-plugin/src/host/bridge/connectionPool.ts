@@ -21,6 +21,7 @@ import type { ProactiveMessage, ProactiveHub, HubStatus } from './proactiveHub.j
 const RECONNECT_INTERVAL_MS = 30_000
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+const WORKBENCH_PROTOCOL_VERSION = 2
 
 export interface CoworkerConnectionStatus {
   readonly id: string
@@ -763,7 +764,7 @@ export class ConnectionPool {
         client_id: `dsh:${conn.config.actorId}`,
         display_name: conn.config.displayName,
         metadata: {
-          protocol_versions: [1],
+          protocol_versions: [WORKBENCH_PROTOCOL_VERSION],
           client_kind: 'dsh',
           actor_id: conn.config.actorId,
           display_label: conn.config.displayName,
@@ -930,9 +931,9 @@ export class ConnectionPool {
           ...(attachments.length > 0 ? { attachments } : {}),
         }
       : {
-          // Desktop participants must speak the Desktop v1 envelope; a bare
+          // Workbench participants must speak the Workbench v2 envelope; a bare
           // `content` POST is rejected with 422.
-          protocol_version: 1,
+          protocol_version: WORKBENCH_PROTOCOL_VERSION,
           sender_id: participantId,
           message_id: `dsh_${randomUUID()}`,
           type: 'desktop.thread.event',
@@ -1269,7 +1270,7 @@ export class ConnectionPool {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        protocol_version: 1,
+        protocol_version: WORKBENCH_PROTOCOL_VERSION,
         sender_id: participantId,
         message_id: messageId,
         type,

@@ -148,7 +148,7 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
     })
     expect(unauth.status).toBe(401)
 
-    // Invalid desktop protocol version -> 422
+    // Outdated workbench protocol version (v1) -> 422
     const badProto = await fetch(`${srv.baseUrl}/messages`, {
       method: 'POST',
       headers: {
@@ -157,7 +157,7 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
       },
       body: JSON.stringify({
         sender_id: 'coworker-dsh:client-1',
-        protocol_version: 2,
+        protocol_version: 1,
         message_id: 'msg-bad',
         type: 'desktop.chat',
         payload: { text: 'hello' },
@@ -165,10 +165,10 @@ describe(`HTTP API Conformance [${target}] — protected (explicit communication
     })
     expect(badProto.status).toBe(422)
 
-    // Valid desktop message -> accepted, duplicate: false
+    // Valid workbench v2 message -> accepted, duplicate: false
     const desktopBody = JSON.stringify({
       sender_id: 'coworker-dsh:client-1',
-      protocol_version: 1,
+      protocol_version: 2,
       message_id: 'msg-dedup-1',
       type: 'desktop.chat',
       payload: { text: 'hello' },

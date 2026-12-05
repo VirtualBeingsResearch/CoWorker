@@ -1,5 +1,6 @@
 import { getLogger, tr } from '@coworker/core'
 import type { DetailStore } from './detailStore.js'
+import { WORKBENCH_PROTOCOL_VERSION } from './workbenchProtocol.js'
 
 const log = getLogger('channels.desktopDispatcher')
 
@@ -216,7 +217,7 @@ export class DesktopDispatcher {
     if (
       envelope.protocol_version !== undefined &&
       envelope.protocol_version !== null &&
-      envelope.protocol_version !== 1
+      envelope.protocol_version !== WORKBENCH_PROTOCOL_VERSION
     ) {
       log.warn('Ignored unsupported CoWorker Desktop protocol envelope')
       return null
@@ -251,7 +252,11 @@ export class DesktopDispatcher {
       }
       return ''
     }
-    return tr('channel.desktop.unknown_event', { type: eventType })
+    log.warn('Ignored unrecognized CoWorker Workbench event type', {
+      type: eventType,
+      participant_id: participantId,
+    })
+    return null
   }
 
   private maybeFold(text: string, key: string, threshold: number): string {

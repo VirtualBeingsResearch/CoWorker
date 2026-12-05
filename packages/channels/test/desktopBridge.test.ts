@@ -44,7 +44,7 @@ function envelope(
   options: { conversationId?: string; requestId?: string; protocolVersion?: number } = {},
 ): DesktopEnvelope {
   return {
-    protocol_version: options.protocolVersion ?? 1,
+    protocol_version: options.protocolVersion ?? 2,
     message_id: 'msg-1',
     created_at: '2026-07-15T00:00:00Z',
     type,
@@ -91,16 +91,26 @@ describe('workbench protocol helpers', () => {
 })
 
 describe('DesktopDispatcher routing', () => {
-  it('treats the retired snapshot event as unknown and passes malformed frames through', () => {
+  it('silently drops retired snapshot, unknown events, unsupported versions, and malformed frames', () => {
     const { dispatcher } = makeDispatcher()
-    const snapshot = dispatcher.route(
-      envelope('desktop.actor.snapshot', { desktop_id: 'dsh', actor_id: 'local' }),
-      PARTICIPANT,
-    )
-    expect(snapshot).toContain('desktop.actor.snapshot')
+    expect(
+      dispatcher.route(
+        envelope('desktop.actor.snapshot', { desktop_id: 'dsh', actor_id: 'local' }),
+        PARTICIPANT,
+      ),
+    ).toBeNull()
+    expect(
+      dispatcher.route(envelope('desktop.something.new', { foo: 'bar' }), PARTICIPANT),
+    ).toBeNull()
 
     expect(renderDesktopInbound({ not: 'an-envelope' }, PARTICIPANT, dispatcher)).toBeNull()
     expect(parseDesktopEnvelope({ type: 'desktop.error', protocol_version: 'bad' })).toBeNull()
+    expect(
+      dispatcher.route(
+        envelope('desktop.command.result', { ok: true }, { protocolVersion: 1 }),
+        PARTICIPANT,
+      ),
+    ).toBeNull()
     expect(
       dispatcher.route(
         envelope('desktop.command.result', { ok: true }, { protocolVersion: 99 }),
@@ -115,7 +125,7 @@ describe('DesktopDispatcher routing', () => {
     ).toBeNull()
   })
 
-  it('renders errors and unknown events', () => {
+  it('renders errors and command rejections', () => {
     const { dispatcher } = makeDispatcher()
     const shortErr = dispatcher.route(
       envelope('desktop.error', { message: 'boom' }, { requestId: 'err-2' }),
@@ -128,9 +138,6 @@ describe('DesktopDispatcher routing', () => {
       PARTICIPANT,
     )
     expect(rejected).toBe('[CoWorker Desktop 错误]\n内容：denied')
-
-    const unknown = dispatcher.route(envelope('desktop.something.new', { foo: 'bar' }), PARTICIPANT)
-    expect(unknown).toContain('desktop.something.new')
   })
 
   it('prefixes automatically returned thread events', () => {

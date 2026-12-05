@@ -1,4 +1,13 @@
 /**
+ * Current wire protocol version spoken by CoWorker Workbench (`coworker-dsh:`).
+ *
+ * Bumped to `2` when the legacy snapshot registry was replaced by on-demand
+ * `communicate` RPC commands so outdated DSH plugins fail fast at registration
+ * instead of streaming retired `desktop.actor.snapshot` events.
+ */
+export const WORKBENCH_PROTOCOL_VERSION = 2
+
+/**
  * Participant prefixes that speak the Desktop/Workbench protocol.
  *
  * Only `coworker-dsh` remains: the legacy Electron `coworker-desktop:` client

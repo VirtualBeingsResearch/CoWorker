@@ -133,7 +133,7 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
       app,
       {
         sender_id: 'coworker-dsh:desk-1',
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'msg-empty-thread',
         type: 'desktop.thread.event',
         payload: { message: '   ' },
@@ -218,7 +218,7 @@ describe('REST /messages inbound policy namespace and relay authentication', () 
     })
     const desktopMessage = {
       sender_id: 'coworker-dsh:desk-1',
-      protocol_version: 1,
+      protocol_version: 2,
       message_id: 'msg-retried-by-bridge',
       type: 'desktop.thread.event',
       payload: { message: 'check log' },

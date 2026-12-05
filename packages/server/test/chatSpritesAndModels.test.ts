@@ -180,7 +180,7 @@ describe('Web Chat sprite directory and direct messages', () => {
         sender_id: 'coworker-dsh:d:alice:abc',
         content: 'x',
         target: spriteParticipantId(live.manifest.id),
-        protocol_version: 1,
+        protocol_version: 2,
         message_id: 'm1',
         type: 'desktop.thread.event',
         payload: {},
