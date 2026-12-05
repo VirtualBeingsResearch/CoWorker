@@ -44,10 +44,10 @@ import {
   ATTENTION_OWNER_PATTERN,
   ATTENTION_ROUTE_LABEL,
   ATTENTION_RULE_KIND_LABEL,
-  FEEDBACK_VERDICT_LABEL,
   attentionModeLabel,
   buildAttentionChannelRows,
   decisionPreview,
+  focusDraftState,
   formatWeight,
   normalizeMaxAutoHops,
   roomMemberKindLabel,
@@ -236,10 +236,12 @@ function AttentionView({ hostName }: { hostName: string }) {
     </Panel>
 
     <div className="attention-stat-grid">
-      <article><span>{t('有帮助')}</span><b>{feedback.helpful}</b><small>{t(FEEDBACK_VERDICT_LABEL.helpful)}</small></article>
-      <article><span>{t('误报')}</span><b>{feedback.false_positive}</b><small>{t(FEEDBACK_VERDICT_LABEL.false_positive)}</small></article>
-      <article><span>{t('漏掉紧急')}</span><b>{feedback.missed_urgent}</b><small>{t(FEEDBACK_VERDICT_LABEL.missed_urgent)}</small></article>
-      <article><span>{t('延后合适')}</span><b>{feedback.ok_deferred}</b><small>{t(FEEDBACK_VERDICT_LABEL.ok_deferred)}</small></article>
+      {/* The label above each count already names the verdict; repeating it
+          underneath only made the cards look duplicated. */}
+      <article><span>{t('有帮助')}</span><b>{feedback.helpful}</b></article>
+      <article><span>{t('误报')}</span><b>{feedback.false_positive}</b></article>
+      <article><span>{t('漏掉紧急')}</span><b>{feedback.missed_urgent}</b></article>
+      <article><span>{t('延后合适')}</span><b>{feedback.ok_deferred}</b></article>
     </div>
 
     <div className="attention-layout">
@@ -314,17 +316,19 @@ function FocusEditor({
     setDraft('');
   }, [owner.active_focus, owner.owner_id, owner.version]);
 
-  const dirty = focus.join('\u0000') !== owner.active_focus.join('\u0000');
+  const state = focusDraftState(focus, owner.active_focus, draft);
   const add = () => {
-    const value = draft.trim();
-    if (!value) return;
-    setFocus(current => current.includes(value) ? current : [...current, value]);
+    if (!draft.trim() || state.duplicate) return;
+    setFocus(state.next);
     setDraft('');
   };
   const save = async () => {
+    if (busy || !state.canSave) return;
     setBusy(true);
     try {
-      onUpdated(await saveAttentionFocus(owner.owner_id, focus));
+      // A draft that was never added is part of the edit, not noise.
+      onUpdated(await saveAttentionFocus(owner.owner_id, state.next));
+      setDraft('');
     } catch (error) {
       onError(error instanceof Error ? error.message : t('保存失败'));
     } finally {
@@ -333,9 +337,10 @@ function FocusEditor({
   };
 
   return <Panel
+    className="attention-focus-panel"
     title={t('活跃焦点')}
     note={t('主动任务或主题会提高相关信道的显著度；保存后立即生效。')}
-    action={<button className="primary mini" onClick={() => void save()} disabled={busy || !dirty}><Save size={14} />{t(busy ? '正在保存…' : '保存焦点')}</button>}
+    action={<button className="primary mini" onClick={() => void save()} disabled={busy || !state.canSave}><Save size={14} />{busy ? t('正在保存…') : t('保存焦点')}</button>}
   >
     <div className="attention-focus-editor">
       {focus.length
@@ -352,7 +357,12 @@ function FocusEditor({
           placeholder={t('例如：发布前的回归测试')}
           aria-label={t('添加活跃焦点')}
         />
-        <button type="submit" className="ghost mini" disabled={!draft.trim()}><Plus size={14} />{t('添加')}</button>
+        <button
+          type="submit"
+          className="ghost mini"
+          disabled={!draft.trim() || state.duplicate}
+          title={state.duplicate ? t('已在列表中') : undefined}
+        ><Plus size={14} />{t('添加')}</button>
       </form>
       <small className="attention-muted">{t('焦点可以是任务、主题或你希望她优先照看的对象。')}</small>
     </div>
@@ -444,7 +454,7 @@ function ChannelAttentionCard({
         ? <div className="attention-lock-panel">
             <span><Lock size={14} />{t('已锁定：{{mode}}', { mode: t(attentionModeLabel(row.mode)) })}</span>
             <small>{row.reason || t('未填写锁定原因')}</small>
-            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><LockOpen size={14} />{t(lockBusy ? '正在解除…' : '解除 L0 锁')}</button>
+            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><LockOpen size={14} />{lockBusy ? t('正在解除…') : t('解除 L0 锁')}</button>
           </div>
         : <div className="attention-lock-form">
             <label>
@@ -459,7 +469,7 @@ function ChannelAttentionCard({
               <span>{t('锁定原因')}</span>
               <input value={reason} maxLength={200} onChange={event => setReason(event.target.value)} placeholder={t('谁要求锁住这个信道？')} />
             </label>
-            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><KeyRound size={14} />{t(lockBusy ? '正在锁定…' : '锁定 L0')}</button>
+            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><KeyRound size={14} />{lockBusy ? t('正在锁定…') : t('锁定 L0')}</button>
           </div>}
     </div>
     {notice && <small className="attention-inline-success"><Check size={12} />{notice}</small>}
@@ -707,10 +717,10 @@ function RoomCard({
       <div className="room-card-actions">
         <button type="button" className="ghost mini" onClick={onToggle}>
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          {t(expanded ? '收起消息' : '查看消息')}
+          {expanded ? t('收起消息') : t('查看消息')}
         </button>
         <button type="button" className="ghost mini" onClick={onEdit}><Pencil size={14} />{t('编辑')}</button>
-        <button type="button" className="danger-outline mini" onClick={() => void remove()} disabled={deleting}><Trash2 size={14} />{t(deleting ? '正在删除…' : '删除')}</button>
+        <button type="button" className="danger-outline mini" onClick={() => void remove()} disabled={deleting}><Trash2 size={14} />{deleting ? t('正在删除…') : t('删除')}</button>
       </div>
     </header>
     <div className="room-facts">
@@ -846,7 +856,7 @@ function RoomCreateForm({
     </div>
     <div className="room-form-actions">
       <span className="attention-muted">{t('{{count}} 位精灵将被加入', { count: selected.size })}</span>
-      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Plus size={15} />{t(busy ? '正在创建…' : '创建群聊')}</button></div>
+      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Plus size={15} />{busy ? t('正在创建…') : t('创建群聊')}</button></div>
     </div>
   </form>;
 }
@@ -953,7 +963,7 @@ function RoomEditor({
     </div>
     <div className="room-form-actions">
       <span className="attention-muted">{t('自动接力上限：{{count}} 轮', { count: normalizeMaxAutoHops(Number(maxHops)) })}</span>
-      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Save size={15} />{t(busy ? '正在保存…' : '保存群聊')}</button></div>
+      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Save size={15} />{busy ? t('正在保存…') : t('保存群聊')}</button></div>
     </div>
   </form>;
 }

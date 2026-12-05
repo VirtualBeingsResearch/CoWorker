@@ -2327,6 +2327,16 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '还没有群聊房间。新建一个房间，把主线、精灵和照看者放进同一段对话。': 'No rooms yet. Create one to bring the main line, sprites, and caretaker into a shared conversation.',
   '这个群聊还没有消息。': 'This room has no messages yet.',
   '只读视图：照看室不能代替房间成员发言。': 'Read-only: the care station cannot post on behalf of room members.',
+  '已在列表中': 'Already in the list',
+  '保存焦点': 'Save focus',
+  '保存群聊': 'Save room',
+  '创建群聊': 'Create room',
+  '正在解除…': 'Releasing…',
+  '正在锁定…': 'Locking…',
+  '解除 L0 锁': 'Release L0 lock',
+  '锁定 L0': 'Lock L0',
+  '收起消息': 'Hide messages',
+  '查看消息': 'Show messages',
 };
 
 /*

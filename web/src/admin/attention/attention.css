@@ -155,14 +155,45 @@
 }
 .attention-stat-grid span { color: var(--admin-muted); font-size: var(--admin-type-caption); }
 .attention-stat-grid b { display: block; margin-top: 6px; font: 680 25px/1 var(--admin-data); }
-.attention-stat-grid small { display: block; margin-top: 6px; color: var(--admin-vital); font-size: var(--admin-type-micro); }
 
 .attention-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); gap: 16px; align-items: start; }
 .attention-column { display: grid; gap: 16px; min-width: 0; }
 
 .attention-focus-editor { display: grid; gap: 12px; }
-.attention-focus-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.attention-focus-add input { min-width: 0; }
+.attention-focus-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+.attention-focus-add input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--admin-line);
+  border-radius: 9px;
+  outline: 0;
+  color: var(--admin-ink);
+  background: white;
+  font-size: var(--admin-type-caption);
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.attention-focus-add input:focus {
+  border-color: var(--admin-vital);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent);
+}
+.attention-focus-add .ghost.mini { min-height: 38px; padding: 0 14px; border-radius: 9px; }
+/* A control that is waiting for input stays readable instead of fading out. */
+.attention-focus-add .ghost.mini:disabled {
+  opacity: 1;
+  color: var(--admin-muted);
+  border-color: var(--admin-line);
+  background: var(--admin-paper);
+}
+.attention-focus-panel > header .primary:disabled {
+  opacity: 1;
+  color: var(--admin-muted);
+  border-color: var(--admin-line);
+  background: var(--admin-paper);
+  box-shadow: none;
+}
+/* A header action keeps its label on one line beside a long panel note. */
+.attention-rooms-page .admin-panel > header > button { flex: 0 0 auto; white-space: nowrap; }
 .attention-muted { color: var(--admin-muted); font-size: var(--admin-type-caption); line-height: 1.55; }
 
 .attention-channel-list { display: grid; gap: 10px; }

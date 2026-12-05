@@ -844,6 +844,43 @@ export function roomUserMembers(room: RoomRecord): RoomMember[] {
   return room.members.filter(member => member.kind === 'user');
 }
 
+/** Focus list with a pending draft folded in; blanks and repeats are ignored. */
+export function withFocusDraft(focus: readonly string[], draft: string): string[] {
+  const value = draft.trim();
+  if (!value || focus.includes(value)) return [...focus];
+  return [...focus, value];
+}
+
+export type FocusDraftState = {
+  /** List that saving persists, with the pending draft already folded in. */
+  next: string[];
+  /** The draft repeats an entry that is already in the list. */
+  duplicate: boolean;
+  /** Saving would change the stored list. */
+  canSave: boolean;
+};
+
+/**
+ * Editing state of the focus list.
+ *
+ * Text typed into the add field counts as an edit: saving persists it even when
+ * the caretaker never pressed "add", so nothing is silently discarded.
+ */
+export function focusDraftState(
+  focus: readonly string[],
+  saved: readonly string[],
+  draft: string,
+): FocusDraftState {
+  const value = draft.trim();
+  const duplicate = value !== '' && focus.includes(value);
+  const next = withFocusDraft(focus, draft);
+  return {
+    next,
+    duplicate,
+    canSave: next.join('\u0000') !== saved.join('\u0000'),
+  };
+}
+
 export function attentionOwnerPath(ownerId: string, action: 'lock' | 'policy' | 'rollback'): string {
   const owner = ownerId.trim();
   if (!ATTENTION_OWNER_PATTERN.test(owner)) throw new Error('invalid attention owner');

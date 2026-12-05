@@ -18,6 +18,7 @@ import {
   buildRollbackRequest,
   buildRoomCreateRequest,
   buildRoomUpdateRequest,
+  focusDraftState,
   normalizeAttentionSnapshot,
   normalizeRoomMessages,
   normalizeRooms,
@@ -25,6 +26,7 @@ import {
   roomApiPath,
   roomMemberSpriteId,
   unreadTotal,
+  withFocusDraft,
 } from '../src/admin/attention/model.ts';
 
 const catalogSource = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8');
@@ -264,6 +266,30 @@ test('keeps the care-station room transcript read-only', async () => {
   assert.doesNotMatch(page, /postRoomMessage|room-send|发送消息|照看消息/);
   assert.match(page, /room-readonly/);
   assert.match(page, /fetchRoomMessages/);
+});
+
+test('treats a typed focus as an unsaved edit and never duplicates an entry', () => {
+  assert.deepEqual(withFocusDraft([], '  回归测试 '), ['回归测试']);
+  assert.deepEqual(withFocusDraft(['回归测试'], '回归测试'), ['回归测试']);
+  assert.deepEqual(withFocusDraft(['发布检查'], ''), ['发布检查']);
+
+  // Nothing typed, nothing changed: the save button stays idle.
+  assert.deepEqual(focusDraftState([], [], ''), { next: [], duplicate: false, canSave: false });
+
+  // Text that was never "added" is still saved, so it cannot be lost.
+  assert.deepEqual(focusDraftState([], [], '线上告警复盘'), {
+    next: ['线上告警复盘'],
+    duplicate: false,
+    canSave: true,
+  });
+
+  // Typing an entry that already exists asks for no change.
+  const duplicate = focusDraftState(['发布检查'], ['发布检查'], '发布检查');
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.canSave, false);
+
+  // Removing an entry is a change even with an empty draft.
+  assert.equal(focusDraftState([], ['发布检查'], '').canSave, true);
 });
 
 test('catalogs every attention and room label', () => {
