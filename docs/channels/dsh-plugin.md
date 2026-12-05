@@ -54,6 +54,7 @@ dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin
   - `digest`：按时间窗口/条数合并成紧凑摘要批量送达；
   - `badge`：不灌入正文、不打断当前思考，仅静默更新系统管理 Pin `[未读消息托盘]`；
   - `mention_or_badge`（精灵群聊默认）：平时走 `badge` 保持休眠零消耗，被 `@` 时立即唤醒。
+- **房间唤醒边界**：`@all` 广播、以及没有 `@` 到具体成员的线程回复（评论），都只刷新未读托盘，不唤醒任何成员；`default_unmentioned_policy=main_only` 的「主线即时」规则只作用于房间主时间线的新发言。
 - **`attention:control` 负反馈闭环**：主线和精灵无需新增工具，直接通过现有 `communicate(participant_id="attention:control", ...)` 执行 `list_unread`、`read_unread`、`set_attention`、`feedback`、`inspect` 与 `rollback`。回访调度严格绑定短期记忆 `compressGeneration`，记忆压缩后自动放弃旧回访，避免逼迫模型回忆已压缩内容；人类在管理端设置的 L0 锁定规则永远不可被自进化覆盖。
 
 ## 安全与凭据边界

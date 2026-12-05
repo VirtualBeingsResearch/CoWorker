@@ -280,6 +280,41 @@ describe('RoomManager', () => {
     expect(ctx.localForwards).toHaveLength(0)
   })
 
+  it('keeps an unmentioned comment quiet instead of waking the main line', async () => {
+    const ctx = await fixture({ localForward: true })
+    createRoom(ctx)
+    const root = await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: 'release notes',
+    })
+    // The post itself opens a turn on the main line.
+    expect(root.deliveries.find((item) => item.member_id === 'main')?.route).toBe('immediate')
+    const inboxAfterPost = ctx.mainInbox.size
+
+    const comment = await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: 'a note under the post',
+      thread_root_id: root.message.message_id,
+    })
+    // A comment is not addressed to the room, so it only refreshes the unread
+    // tray; it must not wake the member or open another main-line turn.
+    expect(comment.deliveries.find((item) => item.member_id === 'main')?.route).toBe('badge')
+    expect(comment.deliveries.find((item) => item.member_id === 'spr_a')?.route).toBe('badge')
+    expect(ctx.mainInbox.size).toBe(inboxAfterPost)
+
+    const mentioned = await ctx.rooms.postMessage('frontend', {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      content: 'hi @Main, this one is for you',
+      thread_root_id: root.message.message_id,
+    })
+    // An explicit mention in a comment still interrupts that member.
+    expect(mentioned.deliveries.find((item) => item.member_id === 'main')?.route).toBe('immediate')
+    expect(ctx.mainInbox.size).toBe(inboxAfterPost + 1)
+  })
+
   it('follows each member mode under member_modes for unmentioned human speech', async () => {
     const ctx = await fixture()
     ctx.rooms.createRoom({

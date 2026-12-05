@@ -2111,6 +2111,12 @@ export class RoomManager implements RoomDirectory {
         // a message that was addressed to the whole room. A human L0 lock
         // still wins over this room policy.
         attentionMode = 'badge'
+      } else if (threadRootId) {
+        // A thread reply is side discussion under one message. It may still
+        // join a member's digest or unread tray, but only an explicit
+        // `@mention` may interrupt a turn: an unmentioned comment must never
+        // wake the main line (or any other member) the way a room post does.
+        if (!isMention && attentionMode === 'immediate') attentionMode = 'badge'
       } else if (
         !isMention &&
         updatedRoom.default_unmentioned_policy === 'main_only' &&

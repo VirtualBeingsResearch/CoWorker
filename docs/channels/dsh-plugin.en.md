@@ -54,6 +54,7 @@ dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin
   - `digest`: batches messages over a time/count window into a compact summary;
   - `badge`: stores messages without interrupting active work, silently refreshing the system-managed `unread_notifications` pin;
   - `mention_or_badge` (default for Sprites in Rooms): stays quietly on `badge` while sleeping at zero token cost, escalating to `immediate` when `@mentioned`.
+- **Room wake boundaries**: an `@all` broadcast and an unmentioned thread reply (comment) only refresh the unread tray and never wake a member; the `default_unmentioned_policy=main_only` immediate-main rule applies only to new posts on the room's main timeline.
 - **`attention:control` negative feedback loop**: Without adding extra tool schemas, the main line and Sprites use `communicate(participant_id="attention:control", ...)` for `list_unread`, `read_unread`, `set_attention`, `feedback`, `inspect`, and `rollback`. Follow-up checks are bound to short-term `compressGeneration` so items whose context has already been compressed are discarded automatically; human-locked L0 rules can never be overridden by self-evolution.
 
 ## Security and credential boundaries
