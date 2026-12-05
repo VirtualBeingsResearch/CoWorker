@@ -4324,8 +4324,12 @@ html:has(.admin-login),
 .sprite-status-pill.archived { color: var(--admin-muted); background: var(--admin-paper); }
 .sprite-role-line { margin: 4px 0 0; color: var(--admin-ink); font-size: 12px; }
 .sprite-meta-line { display: block; margin-top: 3px; color: var(--admin-muted); font: 11px/1.5 var(--admin-data); overflow-wrap: anywhere; }
-.sprite-state-strip { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 16px; padding: 10px 12px; border: 1px solid var(--admin-line); border-radius: 10px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-paper) 60%, var(--admin-surface)); font-size: 11px; line-height: 1.55; }
+.sprite-state-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 9px; margin-bottom: 16px; padding: 10px 12px; border: 1px solid var(--admin-line); border-radius: 10px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-paper) 60%, var(--admin-surface)); font-size: 11px; line-height: 1.55; }
 .sprite-state-strip > svg { flex: 0 0 auto; margin-top: 1px; }
+.sprite-state-strip > span { flex: 1 1 220px; min-width: 0; }
+.sprite-state-strip .sprite-state-action { flex: 0 0 auto; align-self: center; margin-left: auto; }
+/* A strip that carries an action is a single bar: the notice and its button share one center line. */
+.sprite-state-strip:has(.sprite-state-action) { align-items: center; }
 .sprite-state-strip.sleeping { border-color: color-mix(in oklch, var(--admin-amber) 32%, var(--admin-line)); color: color-mix(in oklch, var(--admin-amber) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 9%, var(--admin-surface)); }
 .sprite-state-strip.archived { background: color-mix(in oklch, var(--admin-paper) 55%, var(--admin-surface)); }
 .sprite-detail > .notice { margin-bottom: 16px; }

@@ -256,6 +256,7 @@ export const SPRITE_ERROR_TEXT: Record<string, string> = {
   'api.admin.sprite_exists': '精灵已存在',
   'api.admin.sprite_archived': '精灵已归档，请先唤醒它',
   'api.admin.sprite_not_archived': '精灵尚未归档',
+  'api.admin.sprite_not_loaded': '精灵当前未加载：{{sprite}}。请稍后重试。',
   'api.admin.sprite_capacity': '活跃精灵数量已达上限',
   'api.admin.sprite_authorize_control': '不能向宿主控制通道 {{participant}} 授权',
 };

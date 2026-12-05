@@ -199,6 +199,7 @@ test('words every refusal the server names by code', () => {
     'sprite.transfer_archived', 'sprite.transfer_bubble_owns', 'sprite.transfer_other_sprite', 'sprite.max_active',
     'sprite.provider_unknown', 'sprite.not_found', 'sprite.already_exists', 'sprite.messaging.archived', 'sprite.messaging.not_loaded',
     'api.admin.sprite_capacity', 'api.admin.sprite_archived', 'api.admin.sprite_authorize_control',
+    'api.admin.sprite_not_loaded',
   ]) {
     assert.ok(SPRITE_ERROR_TEXT[code], `code ${code}`);
   }

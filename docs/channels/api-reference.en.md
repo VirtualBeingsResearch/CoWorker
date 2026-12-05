@@ -293,6 +293,7 @@ recorded in the administrator audit log.
 | `PUT /api/admin/sprites/:sprite_id/identity` | Update name, role, `system_prompt_overlay`, and related fields, refreshing the prompt at once |
 | `POST /api/admin/sprites/:sprite_id/archive` | Archive a sprite and release its runtime |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | Wake an archived sprite |
+| `POST /api/admin/sprites/:sprite_id/resume` | Wake a passively sleeping sprite for one more round (a system notice tells it the caretaker continued it); `409` when archived or not loaded |
 | `POST /api/admin/sprites/:sprite_id/authorize` | Grant or revoke an external communication allow-list entry |
 | `POST /api/admin/sprites/:sprite_id/transfer` | Hand a participant conversation to a sprite; body `{ participant_id, conversation_id?, handover_note? }`. `409` while a bubble handles it or another sprite holds it |
 | `POST /api/admin/sprites/:sprite_id/release` | Take the conversation back for the main line; body `{ participant_id, conversation_id? }` |

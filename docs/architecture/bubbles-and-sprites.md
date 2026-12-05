@@ -133,7 +133,7 @@ stateDiagram-v2
 ### 3.2 状态机、事件驱动与分层提示词
 
 - **状态机**：`active`（运行中） ↔ `sleeping`（空闲休眠，零模型调用） ↔ `archived`（归档封存，停循环、取消其泡泡、保存快照并释放内存，随时可 `unarchive` 恢复）。归档时它接手的会话全部交还主线，唤醒后不会自动收回。
-- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已接手会话的外部消息或精灵自己的触发器命中唤醒；潜意识默认仅启用压缩前 `summarize`。
+- **防空转原则**：精灵默认 `allow_tick=false`、`passiveMode=true`，不接收主线 `<tick>`，仅由主线消息、同伴精灵消息、本机照看者直聊、已接手会话的外部消息、精灵自己的触发器命中，或照看者在精灵详情页点击“继续运行”来唤醒。潜意识默认仅启用压缩前 `summarize`。
 - **分层 System Prompt**：`SpriteSystemPromptBuilder` 组合共享底座（工具协议、`LANGUAGE_POLICY`、环境、信道说明 `[CHANNELS]`、Skills/Palaces 注册表）与精灵专属层（名字与寓意、「由宿主所取」、职责、性格、`system_prompt_overlay`、搭档关系说明、授权范围、自有文件路径、独立 `thinking.md`），默认不注入主动 `<tick>` 生存本能。身份段末尾有一行不可删的锚定（自己的地址 `sprite:<id>` 与宿主地址），无论模板如何调整都成立；准则沿用主线里同样适用的纪律（思考完直接行动、回复前核对焦点、按人建立认知、任务工具）。精灵与主线共用同一套工具协议，只输出正文同样会收到「必须调用工具」的纠正（连续 5 次后休息），而不是让回复无声丢失。
 - **提示词模板**：每个精灵可以有自己的模板（清单字段 `prompt_template`，空串为默认布局）。模板每行一个 `{{变量}}`，变量取 `OVERLAY`、`IDENTITY`、`PARTNERSHIP`、`GUIDELINES`、`AUTHORIZATION`、`THINKING`、`ENVIRONMENT`、`LANGUAGE_POLICY`、`SKILLS`、`PALACES`（也可用 `{{变量_CONTENT}}` 只取正文），规则与主线模板相同：变量单独占一行、只出现一次；此外必须包含 `IDENTITY`、`GUIDELINES`、`LANGUAGE_POLICY`。默认布局把 `OVERLAY`（主线为它写的专属定位）放在最前面；自定义模板若没有给 `OVERLAY` 留位置，这段文字并入身份段而不是丢失。模板可经 `sprite(action='update', prompt_template=...)`、`PATCH /api/admin/sprites/:id` 或 `PUT /api/admin/sprites/:id/system-prompt` 修改，从精灵的下一轮开始生效。
 

@@ -1974,6 +1974,8 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   '已归档：所有接手的会话已交还主线；唤醒后不会自动收回。': 'Archived: all handed-over conversations returned to the main line and are not reclaimed on wake.',
   '已归档：授权会保存，唤醒后才生效。': 'Archived: changes to authorizations are saved and take effect after waking.',
   '休眠中：零模型调用，收到消息、闹钟或接手会话的新消息时唤醒。': 'Sleeping with no model calls; a message, an alarm, or a new handed-over conversation wakes it.',
+  '不用发消息，直接唤醒它开始新一轮': 'Wake it for another round without sending a message.',
+  '已让 {{name}} 继续运行': '{{name}} is continuing.',
   '归档于 {{time}}：运行态与泡泡已释放，接手的会话已交还主线，唤醒后不会自动收回。': 'Archived {{time}}: its runtime and bubbles are released. Handed-over conversations returned to the main line and are not reclaimed on wake.',
   '名字寓意': 'Name meaning',
   '精灵状态统计': 'Sprite status counts',
