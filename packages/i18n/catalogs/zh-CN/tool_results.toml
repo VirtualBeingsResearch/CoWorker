@@ -541,6 +541,7 @@ serialization_failed = "脚本返回值无法序列化。"
 unsupported_on_error = "不支持的 on_error 取值 {{value}}；请使用 return 或 throw。"
 tool_failed = "工具 {{name}} 调用失败：{{content}}"
 unknown_tool = "未知工具 {{name}}；可调用 tools.list() 查看本脚本允许使用的工具。"
+args_serialization_failed = "工具参数无法序列化为 JSON；请检查循环引用、BigInt 或其他不可序列化的值。"
 errors_header = "[script_errors]"
 errors_more = "……另有 {{count}} 次调用被拒绝"
 

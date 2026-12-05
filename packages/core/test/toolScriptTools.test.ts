@@ -517,6 +517,8 @@ describe('tool_script call surface', () => {
           hasEcho: tools.has('echo'),
           hasNope: tools.has('nope'),
           namesEcho: tools.names.includes('echo'),
+          keysEcho: Object.keys(tools).includes('echo'),
+          keysNope: Object.keys(tools).includes('nope'),
           callType: typeof tools.call,
         }
         let unknownError = ''
@@ -542,6 +544,8 @@ describe('tool_script call surface', () => {
     expect(parsed.probe.hasEcho).toBe(true)
     expect(parsed.probe.hasNope).toBe(false)
     expect(parsed.probe.namesEcho).toBe(true)
+    expect(parsed.probe.keysEcho).toBe(true)
+    expect(parsed.probe.keysNope).toBe(false)
     expect(parsed.probe.callType).toBe('function')
     expect(parsed.unknownError).toContain('tools.nope is not a function')
     expect(parsed.viaCall.is_error).toBe(true)
@@ -561,6 +565,26 @@ describe('tool_script call surface', () => {
     expect(body).toContain('boom')
     expect(body).not.toContain('after-failure')
     expect(body).toContain('status=error')
+  })
+
+  it('returns a serialization error instead of hanging on unserializable arguments', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      on_error: 'return',
+      code: `
+        const circular = {}
+        circular.self = circular
+        const result = await tools.echo(circular)
+        return { isError: result.is_error, content: result.content }
+      `,
+      timeout_seconds: 5,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('"isError": true')
+    expect(body).toContain(tr('tool_result.tool_script.args_serialization_failed'))
+    expect(body).toContain('status=ok')
   })
 
   it('stops at the first failure with tools.require and with on_error=throw', async () => {
@@ -715,6 +739,8 @@ result = {
     "nope": hasattr(tools, "nope"),
     "has_echo": tools.has("echo"),
     "names_has_echo": "echo" in tools.names,
+    "dir_has_echo": "echo" in dir(tools),
+    "dir_has_nope": "nope" in dir(tools),
     "call_type": callable(tools.call),
 }
 try:
@@ -733,6 +759,8 @@ except Exception as error:
     expect(body).toContain('"nope": false')
     expect(body).toContain('"has_echo": true')
     expect(body).toContain('"names_has_echo": true')
+    expect(body).toContain('"dir_has_echo": true')
+    expect(body).toContain('"dir_has_nope": false')
     expect(body).toContain('"call_type": true')
     expect(body).toContain(tr('tool_result.tool_script.unknown_tool', { name: 'nope' }))
     expect(body).toContain('boom')
@@ -753,6 +781,42 @@ result = "after-failure"
     expect(text(out)).toContain('boom')
     expect(text(out)).not.toContain('after-failure')
     expect(text(out)).toContain('status=error')
+  })
+
+  it('returns a serialization error instead of hanging on unserializable arguments', async () => {
+    const harness = makeHarness()
+    registerBaseTools(harness.registry)
+    const out = await harness.script.execute({
+      language: 'python',
+      on_error: 'return',
+      code: `
+circular = {}
+circular["self"] = circular
+result = tools.echo(circular)
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body).toContain('"is_error": true')
+    expect(body).toContain(tr('tool_result.tool_script.args_serialization_failed'))
+    expect(body).toContain('status=ok')
+  })
+
+  it('keeps print and os.write output in call order', async () => {
+    const harness = makeHarness()
+    const out = await harness.script.execute({
+      language: 'python',
+      code: `
+import os
+print("first", end="")
+os.write(1, b"-direct")
+print("-last")
+      `,
+    })
+    const body = text(out)
+    expect(isError(out)).toBe(false)
+    expect(body.indexOf('first')).toBeLessThan(body.indexOf('-direct'))
+    expect(body.indexOf('-direct')).toBeLessThan(body.indexOf('-last'))
   })
 
   it('reports quota-refused writes in the summary', async () => {

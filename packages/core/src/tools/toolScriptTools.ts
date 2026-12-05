@@ -507,7 +507,10 @@ export class ToolScriptBridge {
       try {
         child = spawn(command, args, {
           cwd: this.options.cwd,
-          env: params.language === 'python' ? { ...process.env, ...UTF8_ENV } : process.env,
+          env:
+            params.language === 'python'
+              ? { ...process.env, ...UTF8_ENV, PYTHONUNBUFFERED: '1' }
+              : process.env,
           // fd 3 is the private JSON-line protocol channel. fd 1/fd 2 stay the
           // script's real stdout/stderr, so native writes and inherited child
           // processes cannot interleave with a protocol frame.
@@ -592,6 +595,7 @@ export class ToolScriptBridge {
           aborted: tr('tool_result.tool_script.aborted'),
           tool_failed: tr('tool_result.tool_script.tool_failed'),
           unknown_tool: tr('tool_result.tool_script.unknown_tool'),
+          args_serialization_failed: tr('tool_result.tool_script.args_serialization_failed'),
         },
       }
       send(init)
@@ -937,6 +941,7 @@ const labels = {
   aborted: '',
   tool_failed: '',
   unknown_tool: '',
+  args_serialization_failed: '',
 };
 let allowed = new Set();
 let throwOnError = false;
@@ -961,19 +966,28 @@ function writeProtocol(text) {
 }
 let nextId = 1;
 const pending = new Map();
-function writeLine(message) {
-  try {
-    writeProtocol(JSON.stringify(message) + '\\n');
-  } catch (_err) {
-    // A closed protocol pipe means the parent is gone; nothing useful remains.
-  }
-}
 function request(message) {
+  const id = nextId++;
+  message.id = id;
+  let line;
+  try {
+    line = JSON.stringify(message) + '\\n';
+  } catch (_err) {
+    // Circular/BigInt args would otherwise leave this promise pending forever.
+    return Promise.resolve({
+      ok: false,
+      is_error: true,
+      content: labels.args_serialization_failed,
+    });
+  }
   return new Promise((resolve) => {
-    const id = nextId++;
     pending.set(id, resolve);
-    message.id = id;
-    writeLine(message);
+    try {
+      writeProtocol(line);
+    } catch (_err) {
+      pending.delete(id);
+      resolve({ ok: false, is_error: true, content: labels.aborted });
+    }
   });
 }
 function normalizeCall(reply) {
@@ -1013,26 +1027,47 @@ function requireTool(name, args) {
     return result;
   });
 }
-const helpers = new Set(['call', 'require', 'list', 'names', 'has']);
+const helperNames = ['call', 'require', 'list', 'names', 'has'];
+const helpers = new Set(helperNames);
+function isExposed(property) {
+  return (
+    typeof property === 'string' &&
+    property !== 'then' &&
+    (helpers.has(property) || allowed.has(property))
+  );
+}
 // Only names in the init list exist as properties, so an unknown name reads as
 // undefined and typeof tools.x === 'function' is truthful. tools.call('x') still
 // reaches the parent for an authoritative unknown-tool error.
-const tools = new Proxy({}, {
-  get(_target, property) {
-    if (typeof property === 'symbol') return undefined;
-    if (property === 'then') return undefined;
-    if (property === 'call') return invoke;
-    if (property === 'require') return requireTool;
-    if (property === 'list') return () => request({ type: 'list' }).then(normalizeList);
-    if (property === 'names') return Object.freeze([...allowed]);
-    if (property === 'has') return (name) => allowed.has(String(name));
-    if (!allowed.has(property)) return undefined;
-    return (args) => invoke(property, args);
+function lookup(property) {
+  if (typeof property === 'symbol') return undefined;
+  if (property === 'then') return undefined;
+  if (property === 'call') return invoke;
+  if (property === 'require') return requireTool;
+  if (property === 'list') return () => request({ type: 'list' }).then(normalizeList);
+  if (property === 'names') return Object.freeze([...allowed]);
+  if (property === 'has') return (name) => allowed.has(String(name));
+  if (!allowed.has(property)) return undefined;
+  return (args) => invoke(property, args);
+}
+const tools = new Proxy(
+  {},
+  {
+    get(_target, property) {
+      return lookup(property);
+    },
+    has(_target, property) {
+      return isExposed(property);
+    },
+    ownKeys() {
+      return [...new Set([...helperNames, ...allowed])].filter(isExposed);
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      if (!isExposed(property)) return undefined;
+      return { configurable: true, enumerable: true, value: lookup(property) };
+    },
   },
-  has(_target, property) {
-    return typeof property === 'string' && (helpers.has(property) || allowed.has(property));
-  },
-});
+);
 function serialize(value) {
   if (value === undefined) return { hasResult: false };
   if (typeof value === 'string') return { hasResult: true, result: value };
@@ -1159,6 +1194,7 @@ _labels = {
     "aborted": "",
     "tool_failed": "",
     "unknown_tool": "",
+    "args_serialization_failed": "",
 }
 _allowed = set()
 _throw_on_error = False
@@ -1222,7 +1258,18 @@ def _start_request(message):
     with _pending_lock:
         _pending[request_id] = item
     message["id"] = request_id
-    _write_line(message)
+    try:
+        _write_line(message)
+    except (TypeError, ValueError):
+        # Circular or otherwise non-JSON arguments must not leave a hung request.
+        with _pending_lock:
+            _pending.pop(request_id, None)
+        item["reply"] = {
+            "ok": False,
+            "is_error": True,
+            "content": _labels["args_serialization_failed"],
+        }
+        item["event"].set()
     return request_id, item
 
 def _wait_request(request_id, item):
@@ -1285,6 +1332,9 @@ class _Tools:
     @property
     def names(self):
         return list(_allowed)
+
+    def __dir__(self):
+        return sorted(set(super().__dir__()) | set(_allowed))
 
     def parallel(self, calls):
         started = []

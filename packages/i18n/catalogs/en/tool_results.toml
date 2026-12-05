@@ -541,6 +541,7 @@ serialization_failed = "The script return value could not be serialized."
 unsupported_on_error = "Unsupported on_error value {{value}}; use return or throw."
 tool_failed = "Tool {{name}} failed: {{content}}"
 unknown_tool = "Unknown tool {{name}}; call tools.list() to see what this script may use."
+args_serialization_failed = "Tool arguments could not be serialized as JSON; check for circular references, BigInt, or other non-serializable values."
 errors_header = "[script_errors]"
 errors_more = "... plus {{count}} more omitted"
 
