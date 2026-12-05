@@ -3,12 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  AnalyticsStore,
   AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
   HeuristicAttentionScorer,
   InboxWatcher,
   MailboxStore,
+  RoomAttachmentStore,
   RoomManager,
   ShortTermMemory,
   createCommunicateTools,
@@ -21,6 +23,7 @@ import {
   spriteParticipantId,
   tr,
   type ConnectionSummary,
+  type RoomBroadcastEvent,
   type RoomMemberInput,
   type SpriteManifest,
 } from '../src/index.js'
@@ -40,6 +43,9 @@ interface Fixture {
   scheduler: AttentionFeedbackScheduler
   control: AttentionControl
   rooms: RoomManager
+  roomEvents: RoomBroadcastEvent[]
+  attachments: RoomAttachmentStore
+  analytics: AnalyticsStore
   mainScorer: HeuristicAttentionScorer
   spriteScorer: HeuristicAttentionScorer
   mainInbox: InboxWatcher
@@ -58,11 +64,13 @@ async function fixture(options: { localForward?: boolean } = {}): Promise<Fixtur
     feedbackScheduler: scheduler,
     digestWindowMs: 600_000,
   })
+  let roomsRef: RoomManager | null = null
   const control = new AttentionControl({
     mailbox,
     router,
     scheduler,
     dumpDir: path.join(dataDir, 'outbox'),
+    getRooms: () => roomsRef,
   })
   const mainShortTerm = new ShortTermMemory(':memory:')
   const spriteShortTerm = new ShortTermMemory(':memory:')
@@ -88,10 +96,18 @@ async function fixture(options: { localForward?: boolean } = {}): Promise<Fixtur
     getIsSleeping: () => false,
   })
   const localForwards: Array<Record<string, unknown>> = []
+  const roomEvents: RoomBroadcastEvent[] = []
+  const attachments = new RoomAttachmentStore({ dataDir })
+  const analytics = new AnalyticsStore({ dataDir })
   const rooms = new RoomManager({
     dataDir,
     mailbox,
     router,
+    onRoomEvent: (event) => {
+      roomEvents.push(event)
+    },
+    analytics,
+    attachments,
     ...(options.localForward
       ? {
           forwardLocalAgent: async (request) => {
@@ -104,12 +120,15 @@ async function fixture(options: { localForward?: boolean } = {}): Promise<Fixtur
         }
       : {}),
   })
+  roomsRef = rooms
   cleanups.push(() => {
     router.shutdown()
     scheduler.close()
     mailbox.close()
     mainShortTerm.close()
     spriteShortTerm.close()
+    attachments.close()
+    analytics.close()
     rmSync(dataDir, { recursive: true, force: true })
   })
   return {
@@ -119,6 +138,9 @@ async function fixture(options: { localForward?: boolean } = {}): Promise<Fixtur
     scheduler,
     control,
     rooms,
+    roomEvents,
+    attachments,
+    analytics,
     mainScorer,
     spriteScorer,
     mainInbox,
@@ -699,5 +721,695 @@ describe('RoomManager', () => {
       history_visible_from_seq: 2,
     })
     expect(updated.members.find((member) => member.id === 'main')?.role).toBe('owner')
+  })
+})
+
+async function postAs(
+  ctx: Fixture,
+  roomId: string,
+  content: string,
+  extra: Partial<Parameters<Fixture['rooms']['postMessage']>[1]> = {},
+) {
+  return await ctx.rooms.postMessage(roomId, {
+    speaker_kind: 'user',
+    speaker_id: 'alice',
+    content,
+    ...extra,
+  })
+}
+
+describe('RoomManager unified rooms, governance, threads, and actions', () => {
+  it('supports group, channel, and space kinds with space linking and settings', () => {
+    const ctxPromise = fixture()
+    return ctxPromise.then(async (ctx) => {
+      const space = ctx.rooms.createRoom({
+        id: 'all-hands',
+        name: 'All hands',
+        kind: 'space',
+        members: [{ id: 'alice', kind: 'user' }],
+      })
+      expect(space.kind).toBe('space')
+      expect(space.space_id).toBeNull()
+      const channel = ctx.rooms.createRoom({
+        id: 'news',
+        name: 'News',
+        kind: 'channel',
+        space_id: 'all-hands',
+        members: MEMBERS,
+        channel_post_policy: 'admins_only',
+        allow_comments: false,
+        allow_member_dm: true,
+        read_receipts_enabled: true,
+        analytics_visibility: 'admins',
+        max_attachment_bytes: 1024,
+        max_room_storage_bytes: 4096,
+      })
+      expect(channel.kind).toBe('channel')
+      expect(channel.space_id).toBe('all-hands')
+      expect(channel.channel_post_policy).toBe('admins_only')
+      expect(channel.allow_comments).toBe(false)
+      expect(channel.allow_member_dm).toBe(true)
+      expect(channel.read_receipts_enabled).toBe(true)
+      expect(channel.analytics_visibility).toBe('admins')
+      expect(channel.max_attachment_bytes).toBe(1024)
+      expect(channel.max_room_storage_bytes).toBe(4096)
+      expect(ctx.rooms.getRoom('all-hands')?.child_room_ids).toContain('news')
+
+      const patched = ctx.rooms.updateRoom('news', {
+        space_id: null,
+        kind: 'group',
+        allow_comments: true,
+      })
+      expect(patched.kind).toBe('group')
+      expect(patched.space_id).toBeNull()
+      expect(patched.allow_comments).toBe(true)
+      expect(ctx.rooms.getRoom('all-hands')?.child_room_ids).not.toContain('news')
+      expect(() =>
+        ctx.rooms.createRoom({ id: 'orphan', name: 'Orphan', space_id: 'missing' }),
+      ).toThrow(tr('room.space_missing', { id: 'missing' }))
+      expect(ctx.roomEvents.some((event) => event.type === 'room.updated')).toBe(true)
+    })
+  })
+
+  it('enforces admins_only channel posting, comment policy, and one-level threads', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'broadcast',
+      name: 'Broadcast',
+      kind: 'channel',
+      members: MEMBERS,
+      channel_post_policy: 'admins_only',
+      allow_comments: false,
+    })
+    const root = await postAs(ctx, 'broadcast', 'release notes')
+    expect(root.message.seq).toBe(1)
+    await expect(
+      ctx.rooms.postMessage('broadcast', {
+        speaker_kind: 'main',
+        speaker_id: 'main',
+        content: 'not allowed in the main timeline',
+      }),
+    ).rejects.toThrow(tr('room.channel_post_forbidden', { room: 'Broadcast' }))
+    await expect(
+      ctx.rooms.postMessage('broadcast', {
+        speaker_kind: 'main',
+        speaker_id: 'main',
+        content: 'comment attempt',
+        thread_root_id: root.message.message_id,
+      }),
+    ).rejects.toThrow(tr('room.comments_disabled', { room: 'Broadcast' }))
+
+    ctx.rooms.updateRoom('broadcast', { allow_comments: true })
+    const comment = await ctx.rooms.postMessage('broadcast', {
+      speaker_kind: 'main',
+      speaker_id: 'main',
+      content: 'first comment',
+      thread_root_id: root.message.message_id,
+    })
+    expect(comment.message.thread_root_id).toBe(root.message.message_id)
+    const nested = await ctx.rooms.postMessage('broadcast', {
+      speaker_kind: 'main',
+      speaker_id: 'main',
+      content: 'reply to a comment',
+      thread_root_id: comment.message.message_id,
+      reply_to_id: comment.message.message_id,
+    })
+    // Threads stay one level deep: a reply to a comment joins the root thread.
+    expect(nested.message.thread_root_id).toBe(root.message.message_id)
+    expect(nested.message.reply_to_id).toBe(comment.message.message_id)
+
+    const all = ctx.rooms.listMessages('broadcast')
+    expect(all).toHaveLength(3)
+    const topLevel = ctx.rooms.listMessages('broadcast', { includeThreads: false })
+    expect(topLevel.map((message) => message.seq)).toEqual([1])
+    const threaded = ctx.rooms.listMessages('broadcast', {
+      threadRootId: root.message.message_id,
+    })
+    expect(threaded.map((message) => message.seq)).toEqual([2, 3])
+    const parent = ctx.rooms.listMessages('broadcast', { includeThreads: false })[0]!
+    expect(parent.thread_reply_count).toBe(2)
+    expect(parent.thread_latest_speaker).toBe('Main')
+  })
+
+  it('invites with history boundaries, then kicks, leaves, changes roles, and transfers ownership', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'gov',
+      name: 'Governance',
+      members: [
+        { id: 'alice', kind: 'user', role: 'owner' },
+        { id: 'bob', kind: 'user', role: 'admin', display_name: 'Bob' },
+        { id: 'main', kind: 'main' },
+        { id: 'spr_a', kind: 'sprite', participant_id: 'sprite:spr_a' },
+      ],
+    })
+    for (let index = 1; index <= 25; index += 1) {
+      await postAs(ctx, 'gov', `history ${index}`)
+    }
+    const carol = ctx.rooms.inviteMember('gov', 'alice', {
+      member: { id: 'carol', kind: 'user', display_name: 'Carol' },
+      history_mode: 'since_joined',
+    })
+    const dave = ctx.rooms.inviteMember('gov', 'alice', {
+      member: { id: 'dave', kind: 'user', display_name: 'Dave' },
+      history_mode: 'recent_20',
+    })
+    const erin = ctx.rooms.inviteMember('gov', 'alice', {
+      member: { id: 'erin', kind: 'user', display_name: 'Erin' },
+      history_mode: 'all',
+    })
+    expect(carol.members.find((member) => member.id === 'carol')).toMatchObject({
+      joined_at_seq: 25,
+      history_visible_from_seq: 26,
+    })
+    expect(dave.members.find((member) => member.id === 'dave')?.history_visible_from_seq).toBe(6)
+    expect(erin.members.find((member) => member.id === 'erin')?.history_visible_from_seq).toBe(0)
+
+    expect(ctx.rooms.listMessages('gov', { viewerOwnerId: 'user:carol' })).toHaveLength(0)
+    expect(ctx.rooms.listMessages('gov', { viewerOwnerId: 'user:dave' })[0]?.seq).toBe(6)
+    await postAs(ctx, 'gov', 'history 26')
+    expect(ctx.rooms.listMessages('gov', { viewerOwnerId: 'user:carol' })).toHaveLength(1)
+
+    const afterKick = ctx.rooms.kickMember('gov', 'bob', 'carol')
+    expect(afterKick.members.some((member) => member.id === 'carol')).toBe(false)
+    expect(afterKick.revoked_member_ids).toContain('carol')
+    await expect(
+      ctx.rooms.postMessage('gov', {
+        speaker_kind: 'user',
+        speaker_id: 'carol',
+        content: 'still here?',
+      }),
+    ).rejects.toThrow()
+    expect(() => ctx.rooms.kickMember('gov', 'bob', 'alice')).toThrow(tr('room.cannot_kick_owner'))
+    expect(() => ctx.rooms.kickMember('gov', 'bob', 'bob')).toThrow(tr('room.cannot_kick_self'))
+
+    const demoted = ctx.rooms.setMemberRole('gov', 'alice', 'bob', 'member')
+    expect(demoted.members.find((member) => member.id === 'bob')?.role).toBe('member')
+    const transferred = ctx.rooms.transferOwner('gov', 'alice', 'bob')
+    expect(transferred.members.find((member) => member.id === 'bob')?.role).toBe('owner')
+    expect(transferred.members.find((member) => member.id === 'alice')?.role).toBe('admin')
+    expect(() => ctx.rooms.leaveRoom('gov', 'bob')).toThrow(
+      tr('room.owner_must_transfer_before_leave', { room: 'Governance' }),
+    )
+    const left = ctx.rooms.leaveRoom('gov', 'alice')
+    expect(left.members.some((member) => member.id === 'alice')).toBe(false)
+    expect(left.revoked_member_ids).toContain('alice')
+    expect(ctx.roomEvents.some((event) => event.type === 'room.member.changed')).toBe(true)
+  })
+
+  it('advertises HATEOAS operations per role and only with the allowed dm capability', () => {
+    const ctxPromise = fixture()
+    return ctxPromise.then((ctx) => {
+      ctx.rooms.createRoom({
+        id: 'ops',
+        name: 'Ops',
+        members: [
+          { id: 'alice', kind: 'user', role: 'owner' },
+          { id: 'bob', kind: 'user', role: 'admin' },
+          { id: 'main', kind: 'main' },
+        ],
+      })
+      const member = ctx.rooms.describeOperations('ops', 'main')
+      const memberIds = member.operations.map((operation) => operation.id)
+      expect(member).toMatchObject({
+        protocol_version: 1,
+        room_kind: 'group',
+        caller_role: 'member',
+      })
+      expect(memberIds).toEqual(
+        expect.arrayContaining([
+          'members.list',
+          'messages.search',
+          'board.list',
+          'board.upsert',
+          'react',
+          'edit_message',
+          'recall_message',
+          'forward_messages',
+          'room.leave',
+        ]),
+      )
+      expect(memberIds).not.toContain('members.invite')
+      expect(memberIds).not.toContain('room.delete')
+      expect(memberIds).not.toContain('dm')
+
+      const admin = ctx.rooms.describeOperations('ops', 'bob')
+      const adminIds = admin.operations.map((operation) => operation.id)
+      expect(adminIds).toEqual(
+        expect.arrayContaining([
+          'announcement.set',
+          'announcement.clear',
+          'members.invite',
+          'members.kick',
+          'board.delete',
+          'room.update_meta',
+        ]),
+      )
+      expect(adminIds).not.toContain('members.set_role')
+      expect(adminIds).not.toContain('room.delete')
+
+      const owner = ctx.rooms.describeOperations('ops', 'alice')
+      const ownerIds = owner.operations.map((operation) => operation.id)
+      expect(ownerIds).toEqual(
+        expect.arrayContaining([
+          'members.set_role',
+          'room.transfer_owner',
+          'room.settings',
+          'room.analytics',
+          'room.delete',
+        ]),
+      )
+      expect(
+        owner.operations.find((operation) => operation.id === 'react')?.params_schema,
+      ).toBeTruthy()
+
+      ctx.rooms.updateRoom('ops', { allow_member_dm: true })
+      expect(
+        ctx.rooms
+          .describeOperations('ops', 'main')
+          .operations.some((operation) => operation.id === 'dm'),
+      ).toBe(true)
+    })
+  })
+
+  it('renders the announcement and reply/thread context only in room-scoped inbound text', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'ann',
+      name: 'Announcements',
+      members: MEMBERS,
+    })
+    const root = await postAs(ctx, 'ann', 'root message')
+    const updated = await ctx.rooms.setAnnouncement('ann', 'alice', {
+      content: 'Freeze deploys until Friday',
+      mention_all: true,
+    })
+    expect(updated.announcement).toMatchObject({
+      content: 'Freeze deploys until Friday',
+      version: 1,
+      updated_by: 'alice',
+    })
+    // The mention_all announcement notice is ambient: AI members stay awake-safe.
+    expect(ctx.spriteInbox.size).toBe(0)
+    expect(
+      ctx.mailbox
+        .getUnreadSummaries('sprite:spr_a')
+        .find((summary) => summary.channel_key === 'room:ann')?.mention_count,
+    ).toBeGreaterThan(0)
+
+    ctx.mainInbox.getPending()
+    ctx.spriteInbox.getPending()
+    await postAs(ctx, 'ann', 'now can we deploy?', {
+      reply_to_id: root.message.message_id,
+    })
+    const expectedHeader = tr('room.inbound_announcement', {
+      version: 1,
+      content: 'Freeze deploys until Friday',
+    })
+    const mainPending = ctx.mainInbox
+      .getPending()
+      .map((event) => event.content)
+      .join('\n')
+    expect(mainPending).toContain(expectedHeader)
+    expect(mainPending).toContain(
+      tr('room.inbound_reply_context', {
+        seq: root.message.seq,
+        speaker: 'Alice',
+        excerpt: 'root message',
+      }),
+    )
+    expect(mainPending).toContain(tr('room.inbound_role_hint', { role: 'member' }))
+    // Never a global system pin.
+    expect(
+      ctx.mainShortTerm
+        .listPinned()
+        .some((pin) => pin.content.includes('Freeze deploys until Friday')),
+    ).toBe(false)
+
+    const read = await ctx.control.handle('sprite:spr_a', {
+      participant_id: 'attention:control',
+      message: '',
+      extra: { action: 'read_unread', channel_key: 'room:ann' },
+    })
+    expect(read).toContain(expectedHeader)
+
+    await expect(
+      ctx.rooms.setAnnouncement('ann', 'main', { content: 'not allowed' }),
+    ).rejects.toThrow()
+    const cleared = await ctx.rooms.setAnnouncement('ann', 'alice', { content: '   ' })
+    expect(cleared.announcement).toBeNull()
+    expect(ctx.roomEvents.some((event) => event.type === 'room.announcement.updated')).toBe(true)
+  })
+
+  it('supports stateless and stateful board items with creator-scoped deletion', () => {
+    const ctxPromise = fixture()
+    return ctxPromise.then((ctx) => {
+      ctx.rooms.createRoom({
+        id: 'board',
+        name: 'Board room',
+        members: [
+          { id: 'alice', kind: 'user', role: 'owner' },
+          { id: 'main', kind: 'main' },
+        ],
+      })
+      const stateless = ctx.rooms.upsertBoardItem('board', 'main', {
+        title: 'Pinned context',
+        content: 'Everything you need',
+        status: null,
+        pinned_message_id: 'msg-1',
+      })
+      expect(stateless.board[0]).toMatchObject({
+        title: 'Pinned context',
+        status: null,
+        pinned_message_id: 'msg-1',
+        created_by: 'main',
+      })
+      const stateful = ctx.rooms.upsertBoardItem('board', 'main', {
+        title: 'Ship phase 1B-1',
+        status: 'todo',
+        assignee_id: 'main',
+      })
+      const item = stateful.board.find((entry) => entry.title === 'Ship phase 1B-1')!
+      expect(item.status).toBe('todo')
+      expect(item.assignee_id).toBe('main')
+      const done = ctx.rooms.upsertBoardItem('board', 'main', {
+        id: item.id,
+        title: item.title,
+        status: 'done',
+      })
+      expect(done.board.find((entry) => entry.id === item.id)?.status).toBe('done')
+      const aliceItem = ctx.rooms.upsertBoardItem('board', 'alice', { title: 'Alice owned' })
+      expect(() =>
+        ctx.rooms.deleteBoardItem(
+          'board',
+          'main',
+          aliceItem.board.find((entry) => entry.title === 'Alice owned')!.id,
+        ),
+      ).toThrow()
+      const afterDelete = ctx.rooms.deleteBoardItem('board', 'main', item.id)
+      expect(afterDelete.board.some((entry) => entry.id === item.id)).toBe(false)
+      expect(ctx.roomEvents.some((event) => event.type === 'room.board.updated')).toBe(true)
+    })
+  })
+
+  it('edits with version history and a light AI notice, recalls out of search, and toggles reactions', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'editor',
+      name: 'Editor',
+      members: MEMBERS,
+    })
+    const original = await postAs(ctx, 'editor', 'draft 项目周报总结')
+    ctx.mainInbox.getPending()
+    ctx.spriteInbox.getPending()
+    const edited = await ctx.rooms.editMessage(
+      'editor',
+      'alice',
+      original.message.message_id,
+      'final 项目周报总结',
+    )
+    expect(edited.message.edit_version).toBe(1)
+    expect(edited.message.edited_at).toBeTruthy()
+    expect(edited.message.edit_history?.map((record) => record.version)).toEqual([0, 1])
+    expect(edited.message.edit_history?.[0]?.content).toBe('draft 项目周报总结')
+    expect(edited.message.edit_history?.[1]?.content).toBe('final 项目周报总结')
+    expect(ctx.roomEvents.some((event) => event.type === 'room.message.edited')).toBe(true)
+    const notice = tr('room.edit_notice', { seq: original.message.seq, version: 1 })
+    expect(ctx.mainInbox.getPending().map((event) => event.content)).toContain(notice)
+    expect(ctx.spriteInbox.getPending().map((event) => event.content)).toContain(notice)
+    expect(
+      ctx.rooms.listMessages('editor', { includeHistory: false })[0]?.edit_history,
+    ).toBeUndefined()
+    await expect(
+      ctx.rooms.editMessage('editor', 'alice', 'missing-message', 'nope'),
+    ).rejects.toThrow()
+    await expect(
+      ctx.rooms.editMessage('editor', 'main', original.message.message_id, 'nope'),
+    ).rejects.toThrow(tr('room.edit_forbidden', { id: original.message.message_id }))
+
+    ctx.rooms.updateRoom('editor', {})
+    const searchable = ctx.rooms.searchMessages('editor', { q: '周报' })
+    expect(searchable).toHaveLength(1)
+    const reacted = ctx.rooms.toggleReaction('editor', 'main', original.message.message_id, '👍')
+    expect(reacted.added).toBe(true)
+    expect(reacted.message.reactions?.['👍']).toEqual(['main'])
+    const removed = ctx.rooms.toggleReaction('editor', 'main', original.message.message_id, '👍')
+    expect(removed.added).toBe(false)
+    expect(removed.message.reactions?.['👍']).toBeUndefined()
+
+    const recalled = ctx.rooms.recallMessage('editor', 'alice', original.message.message_id)
+    expect(recalled.message.content).toBe('')
+    expect(recalled.message.recalled_at).toBeTruthy()
+    expect(recalled.message.attachments).toEqual([])
+    expect(ctx.rooms.searchMessages('editor', { q: '周报' })).toHaveLength(0)
+    expect(ctx.rooms.searchMessages('editor', { q: 'final' })).toHaveLength(0)
+    expect(ctx.roomEvents.some((event) => event.type === 'room.message.recalled')).toBe(true)
+  })
+
+  it('searches English and CJK substrings while enforcing the viewer history boundary', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'searchroom',
+      name: 'Search room',
+      members: [{ id: 'alice', kind: 'user', role: 'owner' }],
+    })
+    await postAs(ctx, 'searchroom', '项目周报总结 alpha launch')
+    await postAs(ctx, 'searchroom', 'unrelated beta note')
+    ctx.rooms.inviteMember('searchroom', 'alice', {
+      member: { id: 'main', kind: 'main' },
+      history_mode: 'since_joined',
+    })
+    expect(ctx.rooms.searchMessages('searchroom', { q: '周报' })).toHaveLength(1)
+    expect(ctx.rooms.searchMessages('searchroom', { q: 'alpha' })).toHaveLength(1)
+    expect(() =>
+      ctx.rooms.searchMessages('searchroom', { q: 'alpha * (beta) "quote' }),
+    ).not.toThrow()
+    expect(
+      ctx.rooms.searchMessages('searchroom', { q: '周报' }, { id: 'main', kind: 'main' }),
+    ).toHaveLength(0)
+    expect(ctx.rooms.searchMessages('searchroom', { q: '周报' }, 'alice')).toHaveLength(1)
+    // An invalid viewer is rejected instead of silently broadening the scope.
+    expect(() => ctx.rooms.searchMessages('searchroom', { viewerOwnerId: 'user:ghost' })).toThrow()
+  })
+
+  it('forwards only messages visible to the source-room caller', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'source',
+      name: 'Source',
+      members: [{ id: 'alice', kind: 'user', role: 'owner', display_name: 'Alice' }],
+    })
+    const first = await postAs(ctx, 'source', 'forward me one')
+    await postAs(ctx, 'source', 'forward me two')
+    ctx.rooms.inviteMember('source', 'alice', {
+      member: { id: 'main', kind: 'main' },
+      history_mode: 'since_joined',
+    })
+    ctx.rooms.createRoom({
+      id: 'target',
+      name: 'Target',
+      members: [
+        { id: 'alice', kind: 'user', role: 'owner' },
+        { id: 'main', kind: 'main' },
+      ],
+    })
+    await expect(
+      ctx.rooms.forwardMessages(
+        'target',
+        { id: 'main', kind: 'main' },
+        {
+          sourceRoomId: 'source',
+          messageIds: [first.message.message_id],
+        },
+      ),
+    ).rejects.toThrow(tr('room.forward_empty'))
+
+    const forwarded = await ctx.rooms.forwardMessages('target', 'alice', {
+      sourceRoomId: 'source',
+      messageIds: [first.message.message_id],
+      note: 'see this',
+    })
+    expect(forwarded.forwarded_count).toBe(1)
+    expect(forwarded.message.content).toBe('see this')
+    expect(forwarded.message.forwarded_items).toEqual([
+      expect.objectContaining({
+        source_channel: 'Source',
+        source_message_id: first.message.message_id,
+        speaker_name: 'Alice',
+        content: 'forward me one',
+      }),
+    ])
+    // A recalled source message is never forwarded.
+    ctx.rooms.recallMessage('source', 'alice', first.message.message_id)
+    await expect(
+      ctx.rooms.forwardMessages('target', 'alice', {
+        sourceRoomId: 'source',
+        messageIds: [first.message.message_id],
+      }),
+    ).rejects.toThrow(tr('room.forward_empty'))
+  })
+
+  it('tracks read receipts only while enabled and marks AI/human cursors separately', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'receipts',
+      name: 'Receipts',
+      members: MEMBERS,
+      read_receipts_enabled: true,
+    })
+    expect(ctx.rooms.getReadReceipts('receipts').enabled).toBe(true)
+    const posted = await postAs(ctx, 'receipts', 'read me')
+    const marked = ctx.rooms.markMemberRead(
+      'receipts',
+      { id: 'main', kind: 'main' },
+      posted.message.seq,
+    )
+    expect(marked.enabled).toBe(true)
+    expect(marked.cursor.last_read_seq).toBe(posted.message.seq)
+    const receipts = ctx.rooms.getReadReceipts('receipts', 'alice')
+    expect(receipts.cursors.find((cursor) => cursor.member_id === 'main')).toMatchObject({
+      owner_id: 'main',
+      last_read_seq: posted.message.seq,
+    })
+    expect(receipts.cursors.find((cursor) => cursor.member_id === 'alice')?.owner_id).toBe(
+      'user:alice',
+    )
+    expect(ctx.roomEvents.some((event) => event.type === 'room.read_receipts')).toBe(true)
+    ctx.rooms.updateRoom('receipts', { read_receipts_enabled: false })
+    expect(ctx.rooms.getReadReceipts('receipts')).toEqual({ enabled: false, cursors: [] })
+  })
+
+  it('dispatches communicate extra.action room helpers and keeps connections compact', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'actions',
+      name: 'Actions',
+      members: [
+        { id: 'alice', kind: 'user', role: 'owner' },
+        { id: 'main', kind: 'main', role: 'admin', display_name: 'Main' },
+        { id: 'spr_a', kind: 'sprite', participant_id: 'sprite:spr_a' },
+      ],
+      allow_member_dm: true,
+    })
+    const adapter = createMainCommunicateAdapter({
+      fallback: { send: async () => 'external', listConnections: () => [] },
+      getRegistry: () => null,
+      getBubbles: () => null,
+      getAttentionControl: () => ctx.control,
+      getRooms: () => ctx.rooms,
+      getMainDisplayName: () => 'Main',
+    })
+    const tools = createCommunicateTools(adapter)
+    const communicate = tools.find((tool) => tool.definition.name === 'communicate')!
+    const run = async (extra: Record<string, unknown>, message = '') =>
+      String(
+        await communicate.execute(
+          { participant_id: roomParticipantId('actions'), message, extra },
+          {},
+        ),
+      )
+
+    const help = await run({ action: 'help' })
+    expect(help).toContain('members.list')
+    expect(help).toContain('board.upsert')
+    expect(help).toContain('announcement.set')
+
+    const upserted = await run({ action: 'board.upsert', title: 'Action item', status: 'todo' })
+    expect(upserted).toContain('Action item')
+    const listed = await run({ action: 'board.list' })
+    expect(listed).toContain('Action item')
+    expect(listed).toContain('todo')
+
+    const posted = await ctx.rooms.postMessage('actions', {
+      speaker_kind: 'main',
+      speaker_id: 'main',
+      content: 'hello searchable world',
+    })
+    const search = await run({ action: 'messages.search', q: 'searchable' })
+    expect(search).toContain('hello searchable world')
+    const reacted = await run({
+      action: 'react',
+      message_id: posted.message.message_id,
+      emoji: '🎉',
+    })
+    expect(reacted).toContain('🎉')
+
+    const announcement = await run({ action: 'announcement.set', content: 'All hands Friday' })
+    expect(announcement).toContain('1')
+    expect(ctx.rooms.getRoom('actions')?.announcement?.content).toBe('All hands Friday')
+    const members = await run({ action: 'members.list' })
+    expect(members).toContain('alice')
+    expect(members).toContain('Main')
+
+    const connection = ctx.rooms.listConnectionsForOwner('main')[0]!
+    expect(connection.display_name).toBe(
+      tr('room.connection_label', {
+        room: 'Actions',
+        kind: 'group',
+        role: 'admin',
+        dm: tr('room.connection_member_dm_suffix'),
+      }),
+    )
+    expect(
+      ctx.rooms
+        .listConnectionsForOwner('main')
+        .some((item) => item.participant_id.includes('room_dm')),
+    ).toBe(false)
+
+    const left = await run({ action: 'room.leave' })
+    expect(left).toContain('Actions')
+    expect(ctx.rooms.getRoom('actions')?.members.some((member) => member.id === 'main')).toBe(false)
+  })
+
+  it('delivers temporary DMs only when the room allows member DMs', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'dmroom',
+      name: 'DM room',
+      members: [
+        { id: 'alice', kind: 'user', role: 'owner' },
+        { id: 'main', kind: 'main', role: 'admin' },
+        { id: 'spr_a', kind: 'sprite', participant_id: 'sprite:spr_a' },
+      ],
+      allow_member_dm: false,
+    })
+    const adapter = createMainCommunicateAdapter({
+      fallback: { send: async () => 'external', listConnections: () => [] },
+      getRegistry: () => null,
+      getBubbles: () => null,
+      getAttentionControl: () => ctx.control,
+      getRooms: () => ctx.rooms,
+      getMainDisplayName: () => 'Main',
+    })
+    const communicate = createCommunicateTools(adapter).find(
+      (tool) => tool.definition.name === 'communicate',
+    )!
+    await expect(
+      communicate.execute(
+        {
+          participant_id: roomParticipantId('dmroom'),
+          message: 'secret',
+          extra: { action: 'dm', member_id: 'spr_a' },
+        },
+        {},
+      ),
+    ).rejects.toThrow(tr('room.dm_disabled', { room: 'DM room' }))
+
+    ctx.rooms.updateRoom('dmroom', { allow_member_dm: true })
+    ctx.spriteInbox.getPending()
+    const sent = String(
+      await communicate.execute(
+        {
+          participant_id: roomParticipantId('dmroom'),
+          message: 'secret ping',
+          extra: { action: 'dm', member_id: 'spr_a' },
+        },
+        {},
+      ),
+    )
+    expect(sent).toContain('spr_a')
+    expect(
+      ctx.spriteInbox.getPending().some((event) => event.content.includes('secret ping')),
+    ).toBe(true)
   })
 })

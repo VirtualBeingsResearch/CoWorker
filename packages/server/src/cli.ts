@@ -29,6 +29,7 @@ import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
+  AnalyticsStore,
   AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
@@ -77,6 +78,7 @@ import {
   defaultModelForType,
   MailboxStore,
   MarkdownAssetLoader,
+  RoomAttachmentStore,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
   migrateModelId,
@@ -589,6 +591,8 @@ export async function createRuntimeFromConfig(
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
   roomManager: RoomManager
+  roomAttachments: RoomAttachmentStore
+  analytics: AnalyticsStore
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -1210,12 +1214,14 @@ export async function createRuntimeFromConfig(
     mailbox,
     feedbackScheduler: attentionFeedback,
   })
+  let roomManagerRef: RoomManager | null = null
   const attentionControl = new AttentionControl({
     mailbox,
     router: attentionRouter,
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
+    getRooms: () => roomManagerRef,
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1259,10 +1265,18 @@ export async function createRuntimeFromConfig(
     })
   }
 
+  const roomAttachments = new RoomAttachmentStore({ dataDir: config.dataDir })
+  const nodeAnalytics = new AnalyticsStore({ dataDir: config.dataDir })
+  runtime.addCloseHook(() => {
+    roomAttachments.close()
+    nodeAnalytics.close()
+  })
   const roomManager = new RoomManager({
     dataDir: config.dataDir,
     mailbox,
     router: attentionRouter,
+    analytics: nodeAnalytics,
+    attachments: roomAttachments,
     onRoomMessage: (event) => {
       streamHub.broadcast({
         type: 'room.message',
@@ -1271,6 +1285,12 @@ export async function createRuntimeFromConfig(
           message: event.message,
           mentions: event.mentions,
         },
+      })
+    },
+    onRoomEvent: (event) => {
+      streamHub.broadcast({
+        type: event.type,
+        data: event,
       })
     },
     forwardLocalAgent: async (request) => {
@@ -1282,6 +1302,7 @@ export async function createRuntimeFromConfig(
       })
     },
   })
+  roomManagerRef = roomManager
 
   // Folded Workbench prompts and command results live under
   // `<dataDir>/workbench/detail`; no registry directory/config knob remains.
@@ -1758,6 +1779,8 @@ export async function createRuntimeFromConfig(
     attentionRouter,
     attentionControl,
     roomManager,
+    roomAttachments,
+    analytics: nodeAnalytics,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -2198,6 +2221,8 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     roomManager,
+    roomAttachments,
+    analytics: nodeAnalytics,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2246,6 +2271,8 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     rooms: roomManager,
+    roomAttachments,
+    analytics: nodeAnalytics,
     relayClient,
     tunnelManager,
     auditStore,

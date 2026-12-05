@@ -2,9 +2,25 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { tr } from '@coworker/i18n'
 import { isAttentionMode, type AttentionMode } from './types.js'
 
 export type MailboxSpeakerKind = 'user' | 'main' | 'sprite' | 'bubble' | 'local_agent' | 'system'
+
+export interface MessageEditRecord {
+  version: number
+  content: string
+  edited_at: string
+  edited_by: string
+}
+
+export interface ForwardedMessageSnapshot {
+  source_channel?: string
+  source_message_id?: string
+  speaker_name: string
+  content: string
+  timestamp: string
+}
 
 export interface MailboxMessage {
   id: number
@@ -20,6 +36,19 @@ export interface MailboxMessage {
   mentions: string[]
   extra: Record<string, unknown>
   created_at: string
+  event_id: string
+  reply_to_id: string | null
+  thread_root_id: string | null
+  edited_at: string | null
+  edit_version: number
+  edit_history?: MessageEditRecord[]
+  recalled_at: string | null
+  recalled_by: string | null
+  forwarded_items?: ForwardedMessageSnapshot[]
+  reactions?: Record<string, string[]>
+  thread_reply_count?: number
+  thread_latest_at?: string | null
+  thread_latest_speaker?: string | null
 }
 
 export interface MailboxMessageInput {
@@ -34,6 +63,29 @@ export interface MailboxMessageInput {
   extra?: Record<string, unknown>
   message_id?: string
   created_at?: string
+  event_id?: string
+  reply_to_id?: string | null
+  thread_root_id?: string | null
+  forwarded_items?: ForwardedMessageSnapshot[]
+}
+
+export interface MailboxListOptions {
+  afterSeq?: number
+  limit?: number
+  minSeq?: number
+  threadRootId?: string | null
+  includeThreads?: boolean
+  includeHistory?: boolean
+}
+
+export interface MailboxSearchQuery {
+  q?: string
+  speakerId?: string
+  hasAttachments?: boolean
+  minSeq?: number
+  afterTs?: string
+  beforeTs?: string
+  limit?: number
 }
 
 export interface MailboxCursor {
@@ -75,6 +127,7 @@ export interface MailboxStoreOptions {
 
 const DEFAULT_ATTENTION_MODE: AttentionMode = 'immediate'
 const ATTENTION_PIN_ID = 'unread_notifications'
+const MAILBOX_USER_VERSION = 2
 
 /** The canonical mailbox database location for an instance. */
 export function mailboxDatabasePath(dataDir: string): string {
@@ -120,6 +173,36 @@ function parseRecord(raw: unknown): Record<string, unknown> {
   }
 }
 
+function parseForwarded(raw: unknown): ForwardedMessageSnapshot[] {
+  if (typeof raw !== 'string' || !raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const out: ForwardedMessageSnapshot[] = []
+    for (const item of parsed) {
+      const record = asRecord(item)
+      const speakerName = typeof record['speaker_name'] === 'string' ? record['speaker_name'] : ''
+      const content = typeof record['content'] === 'string' ? record['content'] : ''
+      const timestamp = typeof record['timestamp'] === 'string' ? record['timestamp'] : ''
+      if (!speakerName && !content) continue
+      out.push({
+        ...(typeof record['source_channel'] === 'string'
+          ? { source_channel: record['source_channel'] }
+          : {}),
+        ...(typeof record['source_message_id'] === 'string'
+          ? { source_message_id: record['source_message_id'] }
+          : {}),
+        speaker_name: speakerName,
+        content,
+        timestamp,
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 function normalizeMode(raw: unknown): AttentionMode {
   return isAttentionMode(raw) ? raw : DEFAULT_ATTENTION_MODE
 }
@@ -140,11 +223,18 @@ function mentionsOwner(mentions: readonly string[], ownerId: string): boolean {
 }
 
 function rowToMessage(row: Record<string, unknown>): MailboxMessage {
+  const messageId = String(row['message_id'] ?? '')
+  const eventId = String(row['event_id'] ?? '').trim() || messageId
+  const replyToId = row['reply_to_id']
+  const threadRootId = row['thread_root_id']
+  const editedAt = row['edited_at']
+  const recalledAt = row['recalled_at']
+  const recalledBy = row['recalled_by']
   return {
     id: Number(row['id'] ?? 0),
     channel_key: String(row['channel_key'] ?? ''),
     seq: Number(row['seq'] ?? 0),
-    message_id: String(row['message_id'] ?? ''),
+    message_id: messageId,
     channel_label: String(row['channel_label'] ?? ''),
     speaker_kind: String(row['speaker_kind'] ?? 'system') as MailboxSpeakerKind,
     speaker_id: String(row['speaker_id'] ?? ''),
@@ -154,6 +244,15 @@ function rowToMessage(row: Record<string, unknown>): MailboxMessage {
     mentions: parseStringArray(row['mentions_json']),
     extra: parseRecord(row['extra_json']),
     created_at: String(row['created_at'] ?? ''),
+    event_id: eventId,
+    reply_to_id: typeof replyToId === 'string' && replyToId ? replyToId : null,
+    thread_root_id: typeof threadRootId === 'string' && threadRootId ? threadRootId : null,
+    edited_at: typeof editedAt === 'string' && editedAt ? editedAt : null,
+    edit_version: Math.max(0, Math.trunc(Number(row['edit_version'] ?? 0) || 0)),
+    recalled_at: typeof recalledAt === 'string' && recalledAt ? recalledAt : null,
+    recalled_by: typeof recalledBy === 'string' && recalledBy ? recalledBy : null,
+    forwarded_items: parseForwarded(row['forwarded_json']),
+    reactions: {},
   }
 }
 
@@ -166,6 +265,24 @@ function rowToCursor(row: Record<string, unknown>): MailboxCursor {
     locked: Number(row['locked'] ?? 0) !== 0,
     updated_at: String(row['updated_at'] ?? ''),
   }
+}
+
+/** Escape `%`, `_`, and the escape character itself for a LIKE predicate. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`)
+}
+
+/**
+ * Wrap each whitespace-separated token as an FTS5 phrase. Quoting keeps
+ * punctuation, operators (`* - : ( )`) and CJK text from being parsed as
+ * syntax, so an arbitrary user query can never raise a SQLite syntax error.
+ */
+function sanitizeFtsQuery(raw: string): string {
+  const tokens = raw
+    .split(/\s+/u)
+    .map((token) => token.replace(/"/g, '').trim())
+    .filter(Boolean)
+  return tokens.map((token) => `"${token}"`).join(' ')
 }
 
 /**
@@ -201,6 +318,8 @@ export class MailboxStore {
       this.db.exec('PRAGMA journal_mode = WAL')
       this.db.exec('PRAGMA synchronous = NORMAL')
     }
+    this.db.exec('PRAGMA foreign_keys = ON')
+    this.db.exec('PRAGMA busy_timeout = 5000')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS mailbox_messages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -216,6 +335,14 @@ export class MailboxStore {
         mentions_json TEXT NOT NULL DEFAULT '[]',
         extra_json TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL,
+        event_id TEXT NOT NULL DEFAULT '',
+        reply_to_id TEXT,
+        thread_root_id TEXT,
+        edited_at TEXT,
+        edit_version INTEGER NOT NULL DEFAULT 0,
+        recalled_at TEXT,
+        recalled_by TEXT,
+        forwarded_json TEXT NOT NULL DEFAULT '[]',
         UNIQUE(channel_key, seq)
       );
       CREATE INDEX IF NOT EXISTS idx_mailbox_messages_channel_seq
@@ -232,6 +359,102 @@ export class MailboxStore {
         PRIMARY KEY (owner_id, channel_key)
       );
     `)
+    this.migrate()
+  }
+
+  /**
+   * Incremental `PRAGMA user_version` migration. The column check is defensive:
+   * a pre-versioned database may already carry some columns (or none), and
+   * `ALTER TABLE` must never throw a duplicate-column error.
+   */
+  private migrate(): void {
+    const versionRow = this.db.prepare('PRAGMA user_version').get() as
+      Record<string, unknown> | undefined
+    const version = Math.max(0, Math.trunc(Number(versionRow?.['user_version'] ?? 0)))
+    const columns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(mailbox_messages)').all() as Array<
+          Record<string, unknown>
+        >
+      ).map((row) => String(row['name'] ?? '')),
+    )
+    const additions: Array<{ name: string; ddl: string }> = [
+      { name: 'event_id', ddl: "event_id TEXT NOT NULL DEFAULT ''" },
+      { name: 'reply_to_id', ddl: 'reply_to_id TEXT' },
+      { name: 'thread_root_id', ddl: 'thread_root_id TEXT' },
+      { name: 'edited_at', ddl: 'edited_at TEXT' },
+      { name: 'edit_version', ddl: 'edit_version INTEGER NOT NULL DEFAULT 0' },
+      { name: 'recalled_at', ddl: 'recalled_at TEXT' },
+      { name: 'recalled_by', ddl: 'recalled_by TEXT' },
+      { name: 'forwarded_json', ddl: "forwarded_json TEXT NOT NULL DEFAULT '[]'" },
+    ]
+    for (const addition of additions) {
+      if (columns.has(addition.name)) continue
+      this.db.exec(`ALTER TABLE mailbox_messages ADD COLUMN ${addition.ddl}`)
+    }
+    this.db.exec(`UPDATE mailbox_messages SET event_id = message_id WHERE event_id = ''`)
+    this.db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_mailbox_messages_event_id
+         ON mailbox_messages(event_id)`,
+    )
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_mailbox_messages_thread_root
+         ON mailbox_messages(channel_key, thread_root_id, seq)`,
+    )
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS mailbox_message_edits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        edited_at TEXT NOT NULL,
+        edited_by TEXT NOT NULL,
+        UNIQUE(message_id, version)
+      );
+      CREATE TABLE IF NOT EXISTS mailbox_reactions (
+        message_id TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (message_id, emoji, actor_id)
+      );
+      CREATE VIRTUAL TABLE IF NOT EXISTS mailbox_messages_fts USING fts5(
+        content,
+        speaker_name,
+        channel_key UNINDEXED,
+        message_id UNINDEXED,
+        content='mailbox_messages',
+        content_rowid='id',
+        tokenize='unicode61'
+      );
+      CREATE TRIGGER IF NOT EXISTS mailbox_messages_fts_ai AFTER INSERT ON mailbox_messages BEGIN
+        INSERT INTO mailbox_messages_fts(rowid, content, speaker_name, channel_key, message_id)
+        VALUES (new.id, new.content, new.speaker_name, new.channel_key, new.message_id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS mailbox_messages_fts_ad AFTER DELETE ON mailbox_messages BEGIN
+        INSERT INTO mailbox_messages_fts(
+          mailbox_messages_fts, rowid, content, speaker_name, channel_key, message_id
+        ) VALUES (
+          'delete', old.id, old.content, old.speaker_name, old.channel_key, old.message_id
+        );
+      END;
+      CREATE TRIGGER IF NOT EXISTS mailbox_messages_fts_au
+        AFTER UPDATE OF content, speaker_name, recalled_at ON mailbox_messages BEGIN
+        INSERT INTO mailbox_messages_fts(
+          mailbox_messages_fts, rowid, content, speaker_name, channel_key, message_id
+        ) VALUES (
+          'delete', old.id, old.content, old.speaker_name, old.channel_key, old.message_id
+        );
+        INSERT INTO mailbox_messages_fts(rowid, content, speaker_name, channel_key, message_id)
+        VALUES (new.id, new.content, new.speaker_name, new.channel_key, new.message_id);
+      END;
+    `)
+    if (version < MAILBOX_USER_VERSION) {
+      // Rebuild once so rows that predate the FTS table are searchable, and so
+      // a partially synced index converges instead of drifting.
+      this.db.exec(`INSERT INTO mailbox_messages_fts(mailbox_messages_fts) VALUES('rebuild')`)
+      this.db.exec(`PRAGMA user_version = ${MAILBOX_USER_VERSION}`)
+    }
   }
 
   get databasePath(): string {
@@ -242,11 +465,115 @@ export class MailboxStore {
     if (this.closed) throw new Error('MailboxStore is closed')
   }
 
-  private findMessageById(messageId: string): MailboxMessage | null {
+  /**
+   * Batched hydration: reactions, edit history, and thread roll-ups are loaded
+   * with a bounded number of queries regardless of page size.
+   */
+  private hydrate(rows: Array<Record<string, unknown>>, includeHistory = true): MailboxMessage[] {
+    const messages = rows.map(rowToMessage)
+    if (messages.length === 0) return messages
+    const messageIds = messages.map((message) => message.message_id)
+    const placeholders = messageIds.map(() => '?').join(', ')
+
+    const reactionRows = this.db
+      .prepare(
+        `SELECT message_id, emoji, actor_id FROM mailbox_reactions
+         WHERE message_id IN (${placeholders})
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all(...messageIds) as Array<Record<string, unknown>>
+    for (const row of reactionRows) {
+      const message = messages.find(
+        (candidate) => candidate.message_id === String(row['message_id'] ?? ''),
+      )
+      if (!message) continue
+      const emoji = String(row['emoji'] ?? '')
+      const actor = String(row['actor_id'] ?? '')
+      if (!emoji || !actor) continue
+      const bucket = (message.reactions ??= {})
+      ;(bucket[emoji] ??= []).push(actor)
+    }
+
+    const editRows = includeHistory
+      ? (this.db
+          .prepare(
+            `SELECT message_id, version, content, edited_at, edited_by
+             FROM mailbox_message_edits
+             WHERE message_id IN (${placeholders})
+             ORDER BY version ASC`,
+          )
+          .all(...messageIds) as Array<Record<string, unknown>>)
+      : []
+    for (const row of editRows) {
+      const message = messages.find(
+        (candidate) => candidate.message_id === String(row['message_id'] ?? ''),
+      )
+      if (!message || message.edit_version <= 0) continue
+      ;(message.edit_history ??= []).push({
+        version: Math.max(0, Math.trunc(Number(row['version'] ?? 0))),
+        content: String(row['content'] ?? ''),
+        edited_at: String(row['edited_at'] ?? ''),
+        edited_by: String(row['edited_by'] ?? ''),
+      })
+    }
+
+    // Thread roll-ups are computed from live rows so a recall or delete cannot
+    // leave a stale reply counter behind.
+    const channels = [...new Set(messages.map((message) => message.channel_key))]
+    for (const channel of channels) {
+      const channelMessages = messages.filter((message) => message.channel_key === channel)
+      const channelIds = channelMessages.map((message) => message.message_id)
+      const channelPlaceholders = channelIds.map(() => '?').join(', ')
+      const threadRows = this.db
+        .prepare(
+          `SELECT thread_root_id, speaker_name, created_at
+           FROM mailbox_messages
+           WHERE channel_key = ? AND thread_root_id IN (${channelPlaceholders})
+             AND recalled_at IS NULL
+           ORDER BY seq ASC`,
+        )
+        .all(channel, ...channelIds) as Array<Record<string, unknown>>
+      const stats = new Map<string, { count: number; speaker: string; at: string }>()
+      for (const row of threadRows) {
+        const rootId = String(row['thread_root_id'] ?? '')
+        if (!rootId) continue
+        const entry = stats.get(rootId) ?? { count: 0, speaker: '', at: '' }
+        entry.count += 1
+        entry.speaker = String(row['speaker_name'] ?? '')
+        entry.at = String(row['created_at'] ?? '')
+        stats.set(rootId, entry)
+      }
+      for (const message of channelMessages) {
+        const entry = stats.get(message.message_id)
+        if (!entry || entry.count <= 0) continue
+        message.thread_reply_count = entry.count
+        message.thread_latest_at = entry.at
+        message.thread_latest_speaker = entry.speaker
+      }
+    }
+    return messages
+  }
+
+  private findMessageRow(messageId: string): Record<string, unknown> | null {
     const row = this.db
       .prepare('SELECT * FROM mailbox_messages WHERE message_id = ?')
       .get(messageId) as Record<string, unknown> | undefined
-    return row ? rowToMessage(row) : null
+    return row ?? null
+  }
+
+  private findMessageByEventId(eventId: string): Record<string, unknown> | null {
+    const row = this.db
+      .prepare('SELECT * FROM mailbox_messages WHERE event_id = ?')
+      .get(eventId) as Record<string, unknown> | undefined
+    return row ?? null
+  }
+
+  /** Full message enriched with reactions, edit history, and thread roll-ups. */
+  getMessage(messageId: string): MailboxMessage | null {
+    this.assertOpen()
+    const row = this.findMessageRow(messageId.trim())
+    if (!row) return null
+    return this.hydrate([row])[0] ?? null
   }
 
   appendMessage(input: MailboxMessageInput): MailboxMessage {
@@ -259,14 +586,23 @@ export class MailboxStore {
     if (!speakerId) throw new Error('mailbox message requires speaker_id')
     const requestedId = input.message_id?.trim()
     if (requestedId) {
-      const existing = this.findMessageById(requestedId)
-      if (existing) return existing
+      const existing = this.findMessageRow(requestedId)
+      if (existing) return this.hydrate([existing])[0]!
+    }
+    const requestedEvent = input.event_id?.trim()
+    if (requestedEvent) {
+      const existing = this.findMessageByEventId(requestedEvent)
+      if (existing) return this.hydrate([existing])[0]!
     }
     const messageId = requestedId || `mbx_${randomBytes(10).toString('hex')}`
+    const eventId = requestedEvent || requestedId || messageId
     const createdAt = input.created_at?.trim() || nowIso()
     const attachments = Array.isArray(input.attachments) ? input.attachments : []
     const mentions = (input.mentions ?? []).map((value) => String(value).trim()).filter(Boolean)
     const extra = asRecord(input.extra)
+    const replyToId = input.reply_to_id?.trim() || null
+    const threadRootId = input.thread_root_id?.trim() || null
+    const forwarded = Array.isArray(input.forwarded_items) ? input.forwarded_items : []
 
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -280,8 +616,9 @@ export class MailboxStore {
         .prepare(
           `INSERT INTO mailbox_messages (
             channel_key, seq, message_id, channel_label, speaker_kind, speaker_id,
-            speaker_name, content, attachments_json, mentions_json, extra_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            speaker_name, content, attachments_json, mentions_json, extra_json, created_at,
+            event_id, reply_to_id, thread_root_id, forwarded_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           channelKey,
@@ -296,6 +633,10 @@ export class MailboxStore {
           JSON.stringify(mentions),
           JSON.stringify(extra),
           createdAt,
+          eventId,
+          replyToId,
+          threadRootId,
+          JSON.stringify(forwarded),
         )
       this.db.exec('COMMIT')
       return {
@@ -312,6 +653,15 @@ export class MailboxStore {
         mentions,
         extra,
         created_at: createdAt,
+        event_id: eventId,
+        reply_to_id: replyToId,
+        thread_root_id: threadRootId,
+        edited_at: null,
+        edit_version: 0,
+        recalled_at: null,
+        recalled_by: null,
+        forwarded_items: forwarded,
+        reactions: {},
       }
     } catch (err) {
       this.db.exec('ROLLBACK')
@@ -319,23 +669,29 @@ export class MailboxStore {
     }
   }
 
-  listMessages(
-    channelKey: string,
-    options: { afterSeq?: number; limit?: number } = {},
-  ): MailboxMessage[] {
+  listMessages(channelKey: string, options: MailboxListOptions = {}): MailboxMessage[] {
     this.assertOpen()
     const afterSeq = Number.isFinite(options.afterSeq) ? Math.max(0, Number(options.afterSeq)) : 0
+    const minSeq = Number.isFinite(options.minSeq) ? Math.max(0, Number(options.minSeq)) : 0
     const rawLimit = Number(options.limit)
     const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100
+    const where: string[] = ['channel_key = ?', 'seq > ?', 'seq >= ?']
+    const params: Array<string | number> = [channelKey.trim(), afterSeq, minSeq]
+    if (typeof options.threadRootId === 'string' && options.threadRootId.trim()) {
+      where.push('thread_root_id = ?')
+      params.push(options.threadRootId.trim())
+    } else if (options.threadRootId === null || options.includeThreads === false) {
+      where.push('thread_root_id IS NULL')
+    }
     const rows = this.db
       .prepare(
         `SELECT * FROM mailbox_messages
-         WHERE channel_key = ? AND seq > ?
+         WHERE ${where.join(' AND ')}
          ORDER BY seq ASC
          LIMIT ?`,
       )
-      .all(channelKey.trim(), afterSeq, limit) as Array<Record<string, unknown>>
-    return rows.map(rowToMessage)
+      .all(...params, limit) as Array<Record<string, unknown>>
+    return this.hydrate(rows, options.includeHistory !== false)
   }
 
   latestSeq(channelKey: string): number {
@@ -512,7 +868,7 @@ export class MailboxStore {
   readUnread(
     ownerId: string,
     channelKey: string,
-    options: { limit?: number; markRead?: boolean } = {},
+    options: { limit?: number; markRead?: boolean; minSeq?: number } = {},
   ): ReadUnreadResult {
     this.assertOpen()
     const owner = ownerId.trim()
@@ -520,8 +876,13 @@ export class MailboxStore {
     const rawLimit = Number(options.limit)
     const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 20
     const before = this.getCursor(owner, channel)
+    // A member with `history_visible_from_seq` must never read a message that
+    // predates its join boundary, even if its cursor is older.
+    const floor = Math.max(0, (Number.isFinite(options.minSeq) ? Number(options.minSeq) : 1) - 1)
+    const afterSeq = Math.max(before.last_read_seq, floor)
     const messages = this.listMessages(channel, {
-      afterSeq: before.last_read_seq,
+      afterSeq,
+      ...(Number.isFinite(options.minSeq) ? { minSeq: Number(options.minSeq) } : {}),
       limit: limit + 1,
     })
     const hasMore = messages.length > limit
@@ -531,6 +892,242 @@ export class MailboxStore {
       cursor = this.markRead(owner, channel, page[page.length - 1]!.seq)
     }
     return { messages: page, cursor, has_more: hasMore }
+  }
+
+  /** Appends one edit snapshot and returns the enriched message. */
+  editMessage(
+    messageId: string,
+    input: { content: string; editedBy: string; editedAt?: string },
+  ): MailboxMessage {
+    this.assertOpen()
+    const id = messageId.trim()
+    if (!id) throw new Error(tr('room.message_missing', { id: messageId }))
+    const editedBy = input.editedBy?.trim()
+    if (!editedBy) throw new Error(tr('room.editor_required'))
+    const content = String(input.content ?? '')
+    const editedAt = input.editedAt?.trim() || nowIso()
+    const row = this.findMessageRow(id)
+    if (!row) throw new Error(tr('room.message_missing', { id }))
+    const original = rowToMessage(row)
+    if (original.recalled_at) throw new Error(tr('room.message_recalled', { id }))
+    const nextVersion = original.edit_version + 1
+
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      if (original.edit_version === 0) {
+        this.db
+          .prepare(
+            `INSERT INTO mailbox_message_edits
+              (message_id, version, content, edited_at, edited_by)
+             VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(id, 0, original.content, original.created_at || editedAt, editedBy)
+      }
+      this.db
+        .prepare(
+          `INSERT INTO mailbox_message_edits
+            (message_id, version, content, edited_at, edited_by)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, nextVersion, content, editedAt, editedBy)
+      this.db
+        .prepare(
+          `UPDATE mailbox_messages
+           SET content = ?, edited_at = ?, edit_version = ?
+           WHERE message_id = ?`,
+        )
+        .run(content, editedAt, nextVersion, id)
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+    return this.getMessage(id)!
+  }
+
+  /** Hides a message's text from listings and search while preserving its tombstone. */
+  recallMessage(
+    messageId: string,
+    input: { recalledBy: string; recalledAt?: string },
+  ): MailboxMessage {
+    this.assertOpen()
+    const id = messageId.trim()
+    if (!id) throw new Error(tr('room.message_missing', { id: messageId }))
+    const recalledBy = input.recalledBy?.trim()
+    if (!recalledBy) throw new Error(tr('room.recaller_required'))
+    const row = this.findMessageRow(id)
+    if (!row) throw new Error(tr('room.message_missing', { id }))
+    const existing = rowToMessage(row)
+    if (existing.recalled_at) return this.getMessage(id)!
+    const recalledAt = input.recalledAt?.trim() || nowIso()
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db
+        .prepare(
+          `UPDATE mailbox_messages
+           SET recalled_at = ?, recalled_by = ?, content = '',
+               attachments_json = '[]', forwarded_json = '[]'
+           WHERE message_id = ?`,
+        )
+        .run(recalledAt, recalledBy, id)
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+    return this.getMessage(id)!
+  }
+
+  toggleReaction(
+    messageId: string,
+    emoji: string,
+    actorId: string,
+    mode: 'toggle' | 'add' | 'remove' = 'toggle',
+  ): { message: MailboxMessage; added: boolean } {
+    this.assertOpen()
+    const id = messageId.trim()
+    const normalizedEmoji = String(emoji ?? '').trim()
+    const actor = actorId.trim()
+    if (!normalizedEmoji || normalizedEmoji.length > 32) {
+      throw new Error(tr('room.reaction_invalid'))
+    }
+    if (!actor) throw new Error(tr('room.reaction_actor_required'))
+    const row = this.findMessageRow(id)
+    if (!row) throw new Error(tr('room.message_missing', { id }))
+    if (rowToMessage(row).recalled_at) throw new Error(tr('room.message_recalled', { id }))
+    if (mode !== 'toggle' && mode !== 'add' && mode !== 'remove') {
+      throw new Error(tr('room.reaction_mode_invalid', { mode: String(mode) }))
+    }
+    const current = this.db
+      .prepare(
+        'SELECT 1 AS present FROM mailbox_reactions WHERE message_id = ? AND emoji = ? AND actor_id = ?',
+      )
+      .get(id, normalizedEmoji, actor) as Record<string, unknown> | undefined
+    let added = Boolean(current)
+    if (mode === 'add') {
+      if (!current) {
+        this.db
+          .prepare(
+            `INSERT INTO mailbox_reactions (message_id, emoji, actor_id, created_at)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(id, normalizedEmoji, actor, nowIso())
+        added = true
+      }
+    } else if (mode === 'remove') {
+      if (current) {
+        this.db
+          .prepare(
+            'DELETE FROM mailbox_reactions WHERE message_id = ? AND emoji = ? AND actor_id = ?',
+          )
+          .run(id, normalizedEmoji, actor)
+        added = false
+      }
+    } else if (current) {
+      this.db
+        .prepare(
+          'DELETE FROM mailbox_reactions WHERE message_id = ? AND emoji = ? AND actor_id = ?',
+        )
+        .run(id, normalizedEmoji, actor)
+      added = false
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO mailbox_reactions (message_id, emoji, actor_id, created_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(id, normalizedEmoji, actor, nowIso())
+      added = true
+    }
+    return { message: this.getMessage(id)!, added }
+  }
+
+  /**
+   * Room-scoped full-text search.
+   *
+   * The privacy boundary (`channel_key`, `recalled_at`, `seq >= minSeq`) is
+   * always applied. Word-like queries use the maintained FTS5 index; because
+   * the `unicode61` tokenizer treats a whole CJK run as one token, the same
+   * predicate also falls back to `LIKE` so a substring such as `周报` still
+   * matches `项目周报总结`.
+   */
+  searchMessages(channelKey: string, query: MailboxSearchQuery): MailboxMessage[] {
+    this.assertOpen()
+    const channel = channelKey.trim()
+    const minSeq = Number.isFinite(query.minSeq) ? Math.max(0, Number(query.minSeq)) : 0
+    const rawLimit = Number(query.limit)
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 50
+    const where: string[] = ['channel_key = ?', 'recalled_at IS NULL', 'seq >= ?']
+    const params: Array<string | number> = [channel, minSeq]
+    const q = typeof query.q === 'string' ? query.q.trim() : ''
+    if (q) {
+      const ftsQuery = sanitizeFtsQuery(q)
+      const like = `%${escapeLike(q)}%`
+      if (ftsQuery) {
+        where.push(
+          `(id IN (SELECT rowid FROM mailbox_messages_fts WHERE mailbox_messages_fts MATCH ?)
+            OR content LIKE ? ESCAPE '\\'
+            OR speaker_name LIKE ? ESCAPE '\\')`,
+        )
+        params.push(ftsQuery, like, like)
+      } else {
+        where.push(`(content LIKE ? ESCAPE '\\' OR speaker_name LIKE ? ESCAPE '\\')`)
+        params.push(like, like)
+      }
+    }
+    if (query.speakerId?.trim()) {
+      const speaker = query.speakerId.trim()
+      where.push(`(speaker_id = ? OR json_extract(extra_json, '$.member_id') = ?)`)
+      params.push(speaker, speaker)
+    }
+    if (query.hasAttachments !== undefined) {
+      where.push(query.hasAttachments ? `attachments_json <> '[]'` : `attachments_json = '[]'`)
+    }
+    if (query.afterTs?.trim()) {
+      where.push('created_at > ?')
+      params.push(query.afterTs.trim())
+    }
+    if (query.beforeTs?.trim()) {
+      where.push('created_at < ?')
+      params.push(query.beforeTs.trim())
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM mailbox_messages
+         WHERE ${where.join(' AND ')}
+         ORDER BY seq DESC
+         LIMIT ?`,
+      )
+      .all(...params, limit) as Array<Record<string, unknown>>
+    return this.hydrate(rows)
+  }
+
+  /** Removes a deleted room's transcript, edits, reactions, and cursors. */
+  deleteChannelMessages(channelKey: string): void {
+    this.assertOpen()
+    const channel = channelKey.trim()
+    if (!channel) return
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db
+        .prepare(
+          `DELETE FROM mailbox_reactions
+           WHERE message_id IN (SELECT message_id FROM mailbox_messages WHERE channel_key = ?)`,
+        )
+        .run(channel)
+      this.db
+        .prepare(
+          `DELETE FROM mailbox_message_edits
+           WHERE message_id IN (SELECT message_id FROM mailbox_messages WHERE channel_key = ?)`,
+        )
+        .run(channel)
+      this.db.prepare('DELETE FROM mailbox_messages WHERE channel_key = ?').run(channel)
+      this.db.prepare('DELETE FROM mailbox_cursors WHERE channel_key = ?').run(channel)
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
   }
 
   close(): void {

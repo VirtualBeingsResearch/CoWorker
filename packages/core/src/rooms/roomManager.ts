@@ -5,18 +5,66 @@ import { tr } from '@coworker/i18n'
 import { atomicWriteJsonSync, readJsonFileSync } from '../jsonPersistence.js'
 import { getLogger } from '../logger.js'
 import type { ConnectionSummary } from '../tools/communicateTools.js'
-import type { MailboxMessage, MailboxStore } from '../attention/mailbox.js'
+import type { MailboxMessage, MailboxSearchQuery, MailboxStore } from '../attention/mailbox.js'
 import type { AttentionRouter } from '../attention/router.js'
 import type { AttentionMode, AttentionRoute } from '../attention/types.js'
+import type { AnalyticsStore } from '../analytics/analyticsStore.js'
+import type { RoomAttachmentStore } from './attachmentStore.js'
 const log = getLogger('core.rooms')
 
 export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const MEMBER_ID_PATTERN = /^[^\s@]{1,64}$/
+const BOARD_ITEM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 export type RoomMemberKind = 'user' | 'main' | 'sprite' | 'local_agent'
 export type RoomDefaultUnmentionedPolicy = 'main_only' | 'member_modes'
 export type RoomMemberAttentionMode = AttentionMode | 'mention_only'
 export type RoomMemberRole = 'owner' | 'admin' | 'member'
+export type RoomKind = 'group' | 'channel' | 'space'
+export type RoomChannelPostPolicy = 'all' | 'admins_only'
+export type RoomHistoryMode = 'since_joined' | 'recent_20' | 'all'
+export type RoomMemberStatus = 'active' | 'left' | 'kicked'
+export type RoomAnalyticsVisibility = 'owner_only' | 'admins'
+export type RoomBoardItemStatus = null | 'todo' | 'in_progress' | 'done'
+
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024 * 1024
+export const DEFAULT_MAX_ROOM_STORAGE_BYTES = 10 * 1024 * 1024 * 1024
+
+export interface RoomAnnouncement {
+  content: string
+  updated_by: string
+  updated_by_name: string
+  updated_at: string
+  version: number
+}
+
+export interface RoomBoardItem {
+  id: string
+  title: string
+  content: string
+  status: RoomBoardItemStatus
+  assignee_id?: string
+  pinned_message_id?: string
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RoomOperationDescriptor {
+  id: string
+  summary: string
+  params_schema: Record<string, unknown>
+  guide: string
+}
+
+export interface RoomOperationsSnapshot {
+  protocol_version: number
+  room_id: string
+  room_kind: RoomKind
+  caller_id: string
+  caller_role: RoomMemberRole
+  operations: RoomOperationDescriptor[]
+}
 
 export interface RoomMember {
   id: string
@@ -26,6 +74,8 @@ export interface RoomMember {
   participant_id?: string
   /** Room-scoped authority; loaded rooms without a role default to `member`. */
   role: RoomMemberRole
+  /** Only active members remain in `RoomRecord.members`. */
+  status: RoomMemberStatus
   joined_at_seq: number
   history_visible_from_seq: number
 }
@@ -38,6 +88,20 @@ export interface RoomRecord {
   default_unmentioned_policy: RoomDefaultUnmentionedPolicy
   max_auto_hops: number
   auto_hops_count: number
+  kind: RoomKind
+  space_id: string | null
+  child_room_ids: string[]
+  announcement: RoomAnnouncement | null
+  board: RoomBoardItem[]
+  /** Ids explicitly removed by kick/leave/update; they never regain access by accident. */
+  revoked_member_ids?: string[]
+  channel_post_policy: RoomChannelPostPolicy
+  allow_comments: boolean
+  allow_member_dm: boolean
+  read_receipts_enabled: boolean
+  analytics_visibility: RoomAnalyticsVisibility
+  max_attachment_bytes: number
+  max_room_storage_bytes: number
   created_at: string
   updated_at: string
 }
@@ -49,6 +113,16 @@ export interface RoomCreateInput {
   members?: RoomMemberInput[]
   default_unmentioned_policy?: RoomDefaultUnmentionedPolicy
   max_auto_hops?: number
+  kind?: RoomKind
+  space_id?: string | null
+  child_room_ids?: string[]
+  channel_post_policy?: RoomChannelPostPolicy
+  allow_comments?: boolean
+  allow_member_dm?: boolean
+  read_receipts_enabled?: boolean
+  analytics_visibility?: RoomAnalyticsVisibility
+  max_attachment_bytes?: number
+  max_room_storage_bytes?: number
 }
 
 export interface RoomMemberInput {
@@ -58,6 +132,7 @@ export interface RoomMemberInput {
   attention_mode?: RoomMemberAttentionMode
   participant_id?: string
   role?: RoomMemberRole
+  status?: RoomMemberStatus
   joined_at_seq?: number
   history_visible_from_seq?: number
 }
@@ -68,6 +143,16 @@ export interface RoomUpdatePatch {
   members?: RoomMemberInput[]
   default_unmentioned_policy?: RoomDefaultUnmentionedPolicy
   max_auto_hops?: number
+  kind?: RoomKind
+  space_id?: string | null
+  child_room_ids?: string[]
+  channel_post_policy?: RoomChannelPostPolicy
+  allow_comments?: boolean
+  allow_member_dm?: boolean
+  read_receipts_enabled?: boolean
+  analytics_visibility?: RoomAnalyticsVisibility
+  max_attachment_bytes?: number
+  max_room_storage_bytes?: number
 }
 
 export interface RoomPostInput {
@@ -80,6 +165,15 @@ export interface RoomPostInput {
   extra?: Record<string, unknown>
   message_id?: string
   created_at?: string
+  reply_to_id?: string | null
+  thread_root_id?: string | null
+  forwarded_items?: Array<{
+    source_channel?: string
+    source_message_id?: string
+    speaker_name: string
+    content: string
+    timestamp: string
+  }>
 }
 
 export interface RoomMessageEvent {
@@ -88,6 +182,50 @@ export interface RoomMessageEvent {
   message: MailboxMessage
   mentions: string[]
 }
+
+export type RoomBroadcastEvent =
+  | { type: 'room.updated'; room: RoomRecord }
+  | { type: 'room.deleted'; room_id: string }
+  | { type: 'room.message.edited'; room: RoomRecord; message: MailboxMessage }
+  | { type: 'room.message.recalled'; room: RoomRecord; message: MailboxMessage }
+  | {
+      type: 'room.message.reaction'
+      room: RoomRecord
+      message: MailboxMessage
+      emoji: string
+      actor_id: string
+      added: boolean
+    }
+  | {
+      type: 'room.announcement.updated'
+      room: RoomRecord
+      announcement: RoomAnnouncement | null
+    }
+  | { type: 'room.board.updated'; room: RoomRecord; board: RoomBoardItem[] }
+  | {
+      type: 'room.member.changed'
+      room: RoomRecord
+      action: 'invited' | 'kicked' | 'left' | 'role_changed' | 'owner_transferred'
+      member_id: string
+    }
+  | {
+      type: 'room.read_receipts'
+      room_id: string
+      cursors: Array<{
+        member_id: string
+        owner_id: string
+        last_read_seq: number
+        updated_at: string
+      }>
+    }
+  | {
+      type: 'room.typing'
+      room_id: string
+      actor_id: string
+      actor_name: string
+      active: boolean
+      timestamp: string
+    }
 
 export interface RoomDelivery {
   member_id: string
@@ -105,6 +243,73 @@ export interface RoomPostResult {
   loop_breaker: boolean
 }
 
+export interface RoomMessageActionResult {
+  room: RoomRecord
+  message: MailboxMessage
+}
+
+export interface RoomReactionResult extends RoomMessageActionResult {
+  emoji: string
+  actor_id: string
+  added: boolean
+}
+
+export interface RoomReadReceiptCursor {
+  member_id: string
+  owner_id: string
+  last_read_seq: number
+  updated_at: string
+}
+
+export interface RoomReadReceiptsResult {
+  enabled: boolean
+  cursors: RoomReadReceiptCursor[]
+}
+
+export interface RoomForwardInput {
+  sourceRoomId: string
+  messageIds: string[]
+  note?: string
+}
+
+export interface RoomForwardResult extends RoomPostResult {
+  forwarded_count: number
+}
+
+export interface RoomListMessagesOptions {
+  afterSeq?: number
+  limit?: number
+  minSeq?: number
+  threadRootId?: string | null
+  includeThreads?: boolean
+  includeHistory?: boolean
+  viewerMemberId?: string
+  viewerOwnerId?: string
+}
+
+export interface RoomSearchQuery extends MailboxSearchQuery {
+  viewerMemberId?: string
+  viewerOwnerId?: string
+}
+
+export interface RoomInviteInput {
+  member: RoomMemberInput
+  history_mode?: RoomHistoryMode
+}
+
+export interface RoomActionSpeaker {
+  kind: 'main' | 'sprite'
+  id: string
+  name: string
+}
+
+export interface RoomCaller {
+  id: string
+  kind?: RoomMemberKind
+}
+
+export type RoomCallerInput = string | RoomCaller
+
 export interface LocalAgentForwardRequest {
   room: RoomRecord
   member: RoomMember
@@ -121,8 +326,14 @@ export interface RoomManagerOptions {
   now?: () => Date
   /** Broadcast callback used to fan `room.message` out to DSH/Stream clients. */
   onRoomMessage?: (event: RoomMessageEvent) => void | Promise<void>
+  /** Broadcast callback for governance, edit, reaction, and receipt events. */
+  onRoomEvent?: (event: RoomBroadcastEvent) => void | Promise<void>
   /** Bridges an explicitly mentioned local agent; room chatter never reaches it. */
   forwardLocalAgent?: (request: LocalAgentForwardRequest) => void | Promise<void>
+  /** Metadata-only room/member analytics. Never receives message text. */
+  analytics?: AnalyticsStore
+  /** Content-addressed room attachment storage used for cascade deletion. */
+  attachments?: RoomAttachmentStore
 }
 
 export interface RoomDirectory {
@@ -136,6 +347,11 @@ interface PersistedRooms {
 
 const MEMBER_KINDS: ReadonlySet<string> = new Set(['user', 'main', 'sprite', 'local_agent'])
 const MEMBER_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'member'])
+const MEMBER_STATUSES: ReadonlySet<string> = new Set(['active', 'left', 'kicked'])
+const ROOM_KINDS: ReadonlySet<string> = new Set(['group', 'channel', 'space'])
+const POST_POLICIES: ReadonlySet<string> = new Set(['all', 'admins_only'])
+const ANALYTICS_VISIBILITIES: ReadonlySet<string> = new Set(['owner_only', 'admins'])
+const BOARD_STATUSES: ReadonlySet<string> = new Set(['todo', 'in_progress', 'done'])
 const MENTION_ALL_ALIASES: ReadonlySet<string> = new Set(['all', 'everyone', '所有人'])
 const MENTION_ALL_PATTERN = /(?:^|[\s,，。!?！？(（])@(?:all|everyone|所有人)(?![A-Za-z0-9_:-])/iu
 const MEMBER_MODES: ReadonlySet<string> = new Set([
@@ -145,6 +361,8 @@ const MEMBER_MODES: ReadonlySet<string> = new Set([
   'mention_or_badge',
   'mention_only',
 ])
+
+const ROLE_RANK: Record<RoomMemberRole, number> = { member: 0, admin: 1, owner: 2 }
 
 function nowIso(now: () => Date): string {
   return now().toISOString()
@@ -172,10 +390,74 @@ function isMemberRole(value: unknown): value is RoomMemberRole {
   return typeof value === 'string' && MEMBER_ROLES.has(value)
 }
 
+function isRoomKind(value: unknown): value is RoomKind {
+  return typeof value === 'string' && ROOM_KINDS.has(value)
+}
+
 function normalizeSeq(raw: unknown): number {
   const value = Number(raw)
   if (!Number.isFinite(value) || value < 0) return 0
   return Math.trunc(value)
+}
+
+function normalizeMemberStatus(raw: unknown): RoomMemberStatus {
+  return typeof raw === 'string' && MEMBER_STATUSES.has(raw) ? (raw as RoomMemberStatus) : 'active'
+}
+
+function normalizeRoomKind(raw: unknown, fallback: RoomKind = 'group'): RoomKind {
+  if (raw === undefined) return fallback
+  if (isRoomKind(raw)) return raw
+  throw new Error(tr('room.kind_invalid', { kind: String(raw) }))
+}
+
+function normalizePostPolicy(
+  raw: unknown,
+  fallback: RoomChannelPostPolicy = 'all',
+): RoomChannelPostPolicy {
+  if (raw === undefined) return fallback
+  if (typeof raw === 'string' && POST_POLICIES.has(raw)) {
+    return raw as RoomChannelPostPolicy
+  }
+  throw new Error(tr('room.channel_post_policy_invalid', { policy: String(raw) }))
+}
+
+function normalizeHistoryMode(raw: unknown): RoomHistoryMode {
+  if (raw === undefined) return 'since_joined'
+  if (raw === 'since_joined' || raw === 'recent_20' || raw === 'all') return raw
+  throw new Error(tr('room.history_mode_invalid', { mode: String(raw) }))
+}
+
+function normalizeAnalyticsVisibility(
+  raw: unknown,
+  fallback: RoomAnalyticsVisibility = 'owner_only',
+): RoomAnalyticsVisibility {
+  if (raw === undefined) return fallback
+  if (typeof raw === 'string' && ANALYTICS_VISIBILITIES.has(raw)) {
+    return raw as RoomAnalyticsVisibility
+  }
+  throw new Error(tr('room.analytics_visibility_invalid', { visibility: String(raw) }))
+}
+
+function normalizeBoolean(raw: unknown, fallback: boolean): boolean {
+  if (raw === undefined || raw === null) return fallback
+  return Boolean(raw)
+}
+
+function normalizePositiveBytes(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null) return fallback
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(tr('room.byte_limit_invalid', { value: String(raw) }))
+  }
+  return Math.trunc(value)
+}
+
+function normalizeBoardStatus(raw: unknown): RoomBoardItemStatus {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'string' && BOARD_STATUSES.has(raw)) {
+    return raw as Exclude<RoomBoardItemStatus, null>
+  }
+  throw new Error(tr('room.board_status_invalid', { status: String(raw) }))
 }
 
 function normalizeMember(raw: unknown): RoomMember {
@@ -210,6 +492,7 @@ function normalizeMember(raw: unknown): RoomMember {
       (attentionMode as RoomMemberAttentionMode | undefined) ?? defaultMemberMode(kind),
     ...(participant ? { participant_id: participant } : {}),
     role: isMemberRole(role) ? role : 'member',
+    status: normalizeMemberStatus(record['status']),
     joined_at_seq: normalizeSeq(record['joined_at_seq'] ?? record['joinedAtSeq']),
     history_visible_from_seq: normalizeSeq(
       record['history_visible_from_seq'] ?? record['historyVisibleFromSeq'],
@@ -255,6 +538,7 @@ function normalizeMembersForUpdate(
     if (!previous) continue
     const source = rawById.get(member.id) ?? {}
     if (source['role'] === undefined) member.role = previous.role
+    if (source['status'] === undefined) member.status = previous.status
     if (source['joined_at_seq'] === undefined && source['joinedAtSeq'] === undefined) {
       member.joined_at_seq = previous.joined_at_seq
     }
@@ -283,6 +567,80 @@ function normalizeMaxHops(raw: unknown): number {
   return Math.min(100, Math.trunc(value))
 }
 
+function normalizeChildRoomIds(raw: unknown): string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error(tr('room.child_rooms_invalid'))
+  const ids: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error(tr('room.child_rooms_invalid'))
+    const id = item.trim()
+    if (!id || !ROOM_ID_PATTERN.test(id)) throw new Error(tr('room.invalid_id', { id }))
+    if (!ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
+function normalizeAnnouncement(raw: unknown): RoomAnnouncement | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const content = typeof record['content'] === 'string' ? record['content'].trim() : ''
+  if (!content) return null
+  return {
+    content,
+    updated_by: typeof record['updated_by'] === 'string' ? record['updated_by'] : 'system',
+    updated_by_name:
+      typeof record['updated_by_name'] === 'string' && record['updated_by_name'].trim()
+        ? record['updated_by_name'].trim()
+        : 'system',
+    updated_at:
+      typeof record['updated_at'] === 'string' && record['updated_at']
+        ? record['updated_at']
+        : new Date().toISOString(),
+    version: Math.max(1, Math.trunc(Number(record['version']) || 1)),
+  }
+}
+
+function normalizeBoard(raw: unknown): RoomBoardItem[] {
+  if (!Array.isArray(raw)) return []
+  const items: RoomBoardItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const id = typeof record['id'] === 'string' ? record['id'].trim() : ''
+    const title = typeof record['title'] === 'string' ? record['title'].trim() : ''
+    if (!id || !BOARD_ITEM_ID_PATTERN.test(id) || !title) continue
+    let status: RoomBoardItemStatus
+    try {
+      status = normalizeBoardStatus(record['status'])
+    } catch {
+      status = null
+    }
+    const createdAt =
+      typeof record['created_at'] === 'string' && record['created_at']
+        ? record['created_at']
+        : new Date().toISOString()
+    items.push({
+      id,
+      title,
+      content: typeof record['content'] === 'string' ? record['content'] : '',
+      status,
+      ...(typeof record['assignee_id'] === 'string' && record['assignee_id'].trim()
+        ? { assignee_id: record['assignee_id'].trim() }
+        : {}),
+      ...(typeof record['pinned_message_id'] === 'string' && record['pinned_message_id'].trim()
+        ? { pinned_message_id: record['pinned_message_id'].trim() }
+        : {}),
+      created_by: typeof record['created_by'] === 'string' ? record['created_by'] : 'system',
+      created_at: createdAt,
+      updated_at:
+        typeof record['updated_at'] === 'string' && record['updated_at']
+          ? record['updated_at']
+          : createdAt,
+    })
+  }
+  return items
+}
+
 function roomSlug(name: string): string {
   const slug = name
     .normalize('NFKD')
@@ -304,13 +662,37 @@ function memberOwnerId(member: RoomMember): string | null {
   return `sprite:${memberId}`
 }
 
+/**
+ * Stable mailbox owner id for read cursors and receipts. Human seats use the
+ * `user:` namespace so a room member id can never collide with `main` or a
+ * sprite address.
+ */
+function roomOwnerIdForMember(member: RoomMember): string | null {
+  if (member.kind === 'main') return 'main'
+  if (member.kind === 'sprite') return memberOwnerId(member)
+  if (member.kind === 'user') return member.id.startsWith('user:') ? member.id : `user:${member.id}`
+  return null
+}
+
 function ownerMatchesMember(member: RoomMember, ownerId: string): boolean {
   if (member.kind === 'main') return ownerId === 'main'
+  if (member.kind === 'user') {
+    return (
+      ownerId === member.id ||
+      ownerId === `user:${member.id}` ||
+      (Boolean(member.participant_id) && ownerId === member.participant_id)
+    )
+  }
   if (member.kind !== 'sprite') return false
   const memberId = member.id.trim()
   if (ownerId === memberId) return true
   if (ownerId === `sprite:${memberId}`) return true
   return Boolean(member.participant_id && member.participant_id === ownerId)
+}
+
+function truncateExcerpt(content: string, max = 120): string {
+  const text = content.replace(/\s+/gu, ' ').trim()
+  return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
 /**
@@ -341,7 +723,9 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
   const name = typeof record['name'] === 'string' ? record['name'].trim() : ''
   if (!name) return null
   try {
-    const members = normalizeMembers(record['members'])
+    const members = normalizeMembers(record['members']).filter(
+      (member) => member.status === 'active',
+    )
     const createdAt =
       typeof record['created_at'] === 'string' && record['created_at']
         ? record['created_at']
@@ -350,6 +734,11 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
       typeof record['updated_at'] === 'string' && record['updated_at']
         ? record['updated_at']
         : createdAt
+    const kind = normalizeRoomKind(record['kind'])
+    const spaceId =
+      typeof record['space_id'] === 'string' && record['space_id'].trim()
+        ? record['space_id'].trim()
+        : null
     return {
       id,
       name,
@@ -358,6 +747,32 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
       default_unmentioned_policy: normalizePolicy(record['default_unmentioned_policy']),
       max_auto_hops: normalizeMaxHops(record['max_auto_hops']),
       auto_hops_count: Math.max(0, Math.trunc(Number(record['auto_hops_count']) || 0)),
+      kind,
+      space_id: spaceId,
+      child_room_ids: kind === 'space' ? normalizeChildRoomIds(record['child_room_ids']) : [],
+      announcement: normalizeAnnouncement(record['announcement']),
+      board: normalizeBoard(record['board']),
+      revoked_member_ids: Array.isArray(record['revoked_member_ids'])
+        ? record['revoked_member_ids']
+            .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+            .map((item) => item.trim())
+        : [],
+      channel_post_policy: normalizePostPolicy(
+        record['channel_post_policy'],
+        kind === 'channel' ? 'admins_only' : 'all',
+      ),
+      allow_comments: normalizeBoolean(record['allow_comments'], true),
+      allow_member_dm: normalizeBoolean(record['allow_member_dm'], false),
+      read_receipts_enabled: normalizeBoolean(record['read_receipts_enabled'], false),
+      analytics_visibility: normalizeAnalyticsVisibility(record['analytics_visibility']),
+      max_attachment_bytes: normalizePositiveBytes(
+        record['max_attachment_bytes'],
+        DEFAULT_MAX_ATTACHMENT_BYTES,
+      ),
+      max_room_storage_bytes: normalizePositiveBytes(
+        record['max_room_storage_bytes'],
+        DEFAULT_MAX_ROOM_STORAGE_BYTES,
+      ),
       created_at: createdAt,
       updated_at: updatedAt,
     }
@@ -366,10 +781,261 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
   }
 }
 
+interface RoomOperationDefinition {
+  id: string
+  minRole: RoomMemberRole
+  params_schema: Record<string, unknown>
+  summaryKey: string
+  guideKey: string
+}
+
+const EMPTY_SCHEMA: Record<string, unknown> = { type: 'object', properties: {} }
+
+const ROOM_OPERATIONS: readonly RoomOperationDefinition[] = [
+  {
+    id: 'members.list',
+    minRole: 'member',
+    params_schema: EMPTY_SCHEMA,
+    summaryKey: 'room.ops.members_list_summary',
+    guideKey: 'room.ops.members_list_guide',
+  },
+  {
+    id: 'messages.search',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string' },
+        speaker_id: { type: 'string' },
+        has_attachments: { type: 'boolean' },
+        limit: { type: 'integer' },
+      },
+    },
+    summaryKey: 'room.ops.messages_search_summary',
+    guideKey: 'room.ops.messages_search_guide',
+  },
+  {
+    id: 'board.list',
+    minRole: 'member',
+    params_schema: EMPTY_SCHEMA,
+    summaryKey: 'room.ops.board_list_summary',
+    guideKey: 'room.ops.board_list_guide',
+  },
+  {
+    id: 'board.upsert',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        content: { type: 'string' },
+        status: { type: ['string', 'null'] },
+      },
+      required: ['title'],
+    },
+    summaryKey: 'room.ops.board_upsert_summary',
+    guideKey: 'room.ops.board_upsert_guide',
+  },
+  {
+    id: 'react',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: {
+        message_id: { type: 'string' },
+        emoji: { type: 'string' },
+        mode: { type: 'string', enum: ['toggle', 'add', 'remove'] },
+      },
+      required: ['message_id', 'emoji'],
+    },
+    summaryKey: 'room.ops.react_summary',
+    guideKey: 'room.ops.react_guide',
+  },
+  {
+    id: 'edit_message',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: { message_id: { type: 'string' }, content: { type: 'string' } },
+      required: ['message_id', 'content'],
+    },
+    summaryKey: 'room.ops.edit_message_summary',
+    guideKey: 'room.ops.edit_message_guide',
+  },
+  {
+    id: 'recall_message',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: { message_id: { type: 'string' } },
+      required: ['message_id'],
+    },
+    summaryKey: 'room.ops.recall_message_summary',
+    guideKey: 'room.ops.recall_message_guide',
+  },
+  {
+    id: 'forward_messages',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: {
+        source_room_id: { type: 'string' },
+        message_ids: { type: 'array', items: { type: 'string' } },
+        note: { type: 'string' },
+      },
+      required: ['source_room_id', 'message_ids'],
+    },
+    summaryKey: 'room.ops.forward_messages_summary',
+    guideKey: 'room.ops.forward_messages_guide',
+  },
+  {
+    id: 'room.leave',
+    minRole: 'member',
+    params_schema: EMPTY_SCHEMA,
+    summaryKey: 'room.ops.room_leave_summary',
+    guideKey: 'room.ops.room_leave_guide',
+  },
+  {
+    id: 'dm',
+    minRole: 'member',
+    params_schema: {
+      type: 'object',
+      properties: { member_id: { type: 'string' }, message: { type: 'string' } },
+      required: ['member_id', 'message'],
+    },
+    summaryKey: 'room.ops.dm_summary',
+    guideKey: 'room.ops.dm_guide',
+  },
+  {
+    id: 'announcement.set',
+    minRole: 'admin',
+    params_schema: {
+      type: 'object',
+      properties: { content: { type: 'string' }, mention_all: { type: 'boolean' } },
+      required: ['content'],
+    },
+    summaryKey: 'room.ops.announcement_set_summary',
+    guideKey: 'room.ops.announcement_set_guide',
+  },
+  {
+    id: 'announcement.clear',
+    minRole: 'admin',
+    params_schema: EMPTY_SCHEMA,
+    summaryKey: 'room.ops.announcement_clear_summary',
+    guideKey: 'room.ops.announcement_clear_guide',
+  },
+  {
+    id: 'members.invite',
+    minRole: 'admin',
+    params_schema: {
+      type: 'object',
+      properties: {
+        member: { type: 'object' },
+        history_mode: { type: 'string', enum: ['since_joined', 'recent_20', 'all'] },
+      },
+      required: ['member'],
+    },
+    summaryKey: 'room.ops.members_invite_summary',
+    guideKey: 'room.ops.members_invite_guide',
+  },
+  {
+    id: 'members.kick',
+    minRole: 'admin',
+    params_schema: {
+      type: 'object',
+      properties: { member_id: { type: 'string' } },
+      required: ['member_id'],
+    },
+    summaryKey: 'room.ops.members_kick_summary',
+    guideKey: 'room.ops.members_kick_guide',
+  },
+  {
+    id: 'board.delete',
+    minRole: 'admin',
+    params_schema: {
+      type: 'object',
+      properties: { item_id: { type: 'string' } },
+      required: ['item_id'],
+    },
+    summaryKey: 'room.ops.board_delete_summary',
+    guideKey: 'room.ops.board_delete_guide',
+  },
+  {
+    id: 'room.update_meta',
+    minRole: 'admin',
+    params_schema: {
+      type: 'object',
+      properties: { name: { type: 'string' }, description: { type: 'string' } },
+    },
+    summaryKey: 'room.ops.room_update_meta_summary',
+    guideKey: 'room.ops.room_update_meta_guide',
+  },
+  {
+    id: 'members.set_role',
+    minRole: 'owner',
+    params_schema: {
+      type: 'object',
+      properties: {
+        member_id: { type: 'string' },
+        role: { type: 'string', enum: ['admin', 'member'] },
+      },
+      required: ['member_id', 'role'],
+    },
+    summaryKey: 'room.ops.members_set_role_summary',
+    guideKey: 'room.ops.members_set_role_guide',
+  },
+  {
+    id: 'room.transfer_owner',
+    minRole: 'owner',
+    params_schema: {
+      type: 'object',
+      properties: { target_member_id: { type: 'string' } },
+      required: ['target_member_id'],
+    },
+    summaryKey: 'room.ops.room_transfer_owner_summary',
+    guideKey: 'room.ops.room_transfer_owner_guide',
+  },
+  {
+    id: 'room.settings',
+    minRole: 'owner',
+    params_schema: {
+      type: 'object',
+      properties: {
+        channel_post_policy: { type: 'string', enum: ['all', 'admins_only'] },
+        allow_comments: { type: 'boolean' },
+        allow_member_dm: { type: 'boolean' },
+        read_receipts_enabled: { type: 'boolean' },
+        analytics_visibility: { type: 'string', enum: ['owner_only', 'admins'] },
+      },
+    },
+    summaryKey: 'room.ops.room_settings_summary',
+    guideKey: 'room.ops.room_settings_guide',
+  },
+  {
+    id: 'room.analytics',
+    minRole: 'owner',
+    params_schema: {
+      type: 'object',
+      properties: { days: { type: 'integer' } },
+    },
+    summaryKey: 'room.ops.room_analytics_summary',
+    guideKey: 'room.ops.room_analytics_guide',
+  },
+  {
+    id: 'room.delete',
+    minRole: 'owner',
+    params_schema: EMPTY_SCHEMA,
+    summaryKey: 'room.ops.room_delete_summary',
+    guideKey: 'room.ops.room_delete_guide',
+  },
+]
+
 /**
- * Server-native sprite rooms. Rooms persist only configuration here; every
- * message is appended to the unified `MailboxStore` under `room:<id>`, from
- * which the same `AttentionRouter` delivers it to each AI member independently.
+ * Server-native rooms (group / channel / space). Rooms persist only
+ * configuration here; every message is appended to the unified `MailboxStore`
+ * under `room:<id>`, from which the same `AttentionRouter` delivers it to each
+ * AI member independently.
  */
 export class RoomManager implements RoomDirectory {
   readonly dataDir: string
@@ -378,8 +1044,11 @@ export class RoomManager implements RoomDirectory {
   private readonly router: AttentionRouter
   private readonly now: () => Date
   private readonly onRoomMessage: ((event: RoomMessageEvent) => void | Promise<void>) | null
+  private readonly onRoomEvent: ((event: RoomBroadcastEvent) => void | Promise<void>) | null
   private readonly forwardLocalAgent:
     ((request: LocalAgentForwardRequest) => void | Promise<void>) | null
+  private readonly analytics: AnalyticsStore | null
+  private readonly attachments: RoomAttachmentStore | null
   private rooms = new Map<string, RoomRecord>()
 
   constructor(options: RoomManagerOptions) {
@@ -389,9 +1058,13 @@ export class RoomManager implements RoomDirectory {
     this.router = options.router
     this.now = options.now ?? (() => new Date())
     this.onRoomMessage = options.onRoomMessage ?? null
+    this.onRoomEvent = options.onRoomEvent ?? null
     this.forwardLocalAgent = options.forwardLocalAgent ?? null
+    this.analytics = options.analytics ?? null
+    this.attachments = options.attachments ?? null
     mkdirSync(path.dirname(this.roomsPath), { recursive: true })
     this.load()
+    this.reconcileSpaces()
   }
 
   private load(): void {
@@ -408,6 +1081,31 @@ export class RoomManager implements RoomDirectory {
     }
   }
 
+  /**
+   * Repairs the two-way space link in either direction so a hand-edited or
+   * legacy `rooms.json` cannot leave a child orphaned from its space.
+   */
+  private reconcileSpaces(): void {
+    for (const room of this.rooms.values()) {
+      if (room.kind === 'space') {
+        room.child_room_ids = room.child_room_ids.filter((childId) => {
+          if (childId === room.id || !this.rooms.has(childId)) return false
+          const child = this.rooms.get(childId)!
+          return child.space_id === null || child.space_id === room.id
+        })
+      }
+    }
+    for (const room of this.rooms.values()) {
+      if (!room.space_id) continue
+      const parent = this.rooms.get(room.space_id)
+      if (!parent || parent.kind !== 'space' || parent.id === room.id) {
+        room.space_id = null
+        continue
+      }
+      if (!parent.child_room_ids.includes(room.id)) parent.child_room_ids.push(room.id)
+    }
+  }
+
   private persist(): void {
     atomicWriteJsonSync(this.roomsPath, {
       rooms: [...this.rooms.values()].sort((a, b) => a.id.localeCompare(b.id)),
@@ -416,6 +1114,20 @@ export class RoomManager implements RoomDirectory {
 
   private copyRoom(room: RoomRecord): RoomRecord {
     return deepClone(room)
+  }
+
+  private emitRoomEvent(event: RoomBroadcastEvent): void {
+    if (!this.onRoomEvent) return
+    try {
+      const result = this.onRoomEvent(event)
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        ;(result as Promise<void>).catch((err: unknown) => {
+          log.warn(`room event ${event.type} broadcast failed:`, err)
+        })
+      }
+    } catch (err) {
+      log.warn(`room event ${event.type} broadcast failed:`, err)
+    }
   }
 
   listRooms(): RoomRecord[] {
@@ -427,6 +1139,81 @@ export class RoomManager implements RoomDirectory {
   getRoom(roomId: string): RoomRecord | null {
     const room = this.rooms.get(roomId.trim())
     return room ? this.copyRoom(room) : null
+  }
+
+  private requireRoom(roomId: string): RoomRecord {
+    const id = roomId.trim()
+    const room = this.rooms.get(id)
+    if (!room) throw new Error(tr('room.missing', { id }))
+    return room
+  }
+
+  /**
+   * Resolve an API/agent caller against the active member list.
+   *
+   * The human `'user'` fallback mirrors `findSender`: it applies only when an
+   * active user seat exists, so a human who explicitly left or was kicked can
+   * never keep acting through a stale participant id.
+   */
+  resolveCaller(room: RoomRecord, caller: RoomCallerInput | undefined | null): RoomMember {
+    const id = typeof caller === 'string' ? caller.trim() : (caller?.id?.trim() ?? '')
+    if (!id) throw new Error(tr('room.caller_required'))
+    const kind = caller && typeof caller !== 'string' ? caller.kind : undefined
+    if (room.revoked_member_ids?.includes(id)) {
+      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+    }
+    const active = room.members.filter((member) => member.status === 'active')
+    const exact = active.find((member) => member.id === id || member.participant_id === id)
+    if (exact) return exact
+    if (kind === 'main') {
+      const main = active.find((member) => member.kind === 'main')
+      if (main) return main
+      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+    }
+    if (kind === 'sprite' || id.startsWith('sprite:')) {
+      const spriteId = id.startsWith('sprite:') ? id.slice('sprite:'.length) : id
+      const sprite = active.find(
+        (member) =>
+          member.kind === 'sprite' && (member.id === spriteId || member.participant_id === id),
+      )
+      if (sprite) return sprite
+      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+    }
+    if (kind === 'local_agent') {
+      throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+    }
+    const user = active.find((member) => member.kind === 'user')
+    if (user) return user
+    throw new Error(tr('room.caller_missing', { caller: id, room: room.name }))
+  }
+
+  /** Resolves the active member that owns a mailbox cursor (main/sprite/user). */
+  resolveOwnerMember(roomId: string, ownerId: string): RoomMember | null {
+    const room = this.rooms.get(roomId.trim())
+    if (!room) return null
+    const owner = ownerId.trim()
+    if (!owner) return null
+    return (
+      room.members.find(
+        (member) => member.status === 'active' && ownerMatchesMember(member, owner),
+      ) ?? null
+    )
+  }
+
+  private requireRole(
+    room: RoomRecord,
+    member: RoomMember,
+    roles: readonly RoomMemberRole[],
+  ): void {
+    if (!roles.includes(member.role)) {
+      throw new Error(
+        tr('room.role_forbidden', {
+          role: member.role,
+          room: room.name,
+          allowed: roles.join(', '),
+        }),
+      )
+    }
   }
 
   createRoom(input: RoomCreateInput): RoomRecord {
@@ -442,6 +1229,14 @@ export class RoomManager implements RoomDirectory {
         id = `${base}-${suffix}`
         suffix += 1
       } while (this.rooms.has(id))
+    }
+    const kind = normalizeRoomKind(input.kind)
+    const spaceId = input.space_id === null ? null : input.space_id?.trim() || null
+    if (spaceId) {
+      if (spaceId === id) throw new Error(tr('room.space_self', { id }))
+      const parent = this.rooms.get(spaceId)
+      if (!parent) throw new Error(tr('room.space_missing', { id: spaceId }))
+      if (parent.kind !== 'space') throw new Error(tr('room.space_not_space', { id: spaceId }))
     }
     const now = nowIso(this.now)
     const members = normalizeMembers(input.members)
@@ -460,10 +1255,33 @@ export class RoomManager implements RoomDirectory {
       default_unmentioned_policy: normalizePolicy(input.default_unmentioned_policy),
       max_auto_hops: normalizeMaxHops(input.max_auto_hops),
       auto_hops_count: 0,
+      kind,
+      space_id: spaceId,
+      child_room_ids: kind === 'space' ? normalizeChildRoomIds(input.child_room_ids) : [],
+      announcement: null,
+      board: [],
+      revoked_member_ids: [],
+      channel_post_policy: normalizePostPolicy(input.channel_post_policy),
+      allow_comments: normalizeBoolean(input.allow_comments, true),
+      allow_member_dm: normalizeBoolean(input.allow_member_dm, false),
+      read_receipts_enabled: normalizeBoolean(input.read_receipts_enabled, false),
+      analytics_visibility: normalizeAnalyticsVisibility(input.analytics_visibility),
+      max_attachment_bytes: normalizePositiveBytes(
+        input.max_attachment_bytes,
+        DEFAULT_MAX_ATTACHMENT_BYTES,
+      ),
+      max_room_storage_bytes: normalizePositiveBytes(
+        input.max_room_storage_bytes,
+        DEFAULT_MAX_ROOM_STORAGE_BYTES,
+      ),
       created_at: now,
       updated_at: now,
     }
     this.rooms.set(room.id, room)
+    if (spaceId) {
+      const parent = this.rooms.get(spaceId)!
+      if (!parent.child_room_ids.includes(room.id)) parent.child_room_ids.push(room.id)
+    }
     this.persist()
     return this.copyRoom(room)
   }
@@ -474,6 +1292,19 @@ export class RoomManager implements RoomDirectory {
     if (!existing) throw new Error(tr('room.missing', { id }))
     const name = patch.name === undefined ? existing.name : patch.name.trim()
     if (!name) throw new Error(tr('room.name_required'))
+    const kind = patch.kind === undefined ? existing.kind : normalizeRoomKind(patch.kind)
+    let spaceId = existing.space_id
+    if (patch.space_id !== undefined) {
+      spaceId = patch.space_id === null ? null : patch.space_id.trim() || null
+      if (spaceId === id) throw new Error(tr('room.space_self', { id }))
+      if (spaceId) {
+        const parent = this.rooms.get(spaceId)
+        if (!parent) throw new Error(tr('room.space_missing', { id: spaceId }))
+        if (parent.kind !== 'space') {
+          throw new Error(tr('room.space_not_space', { id: spaceId }))
+        }
+      }
+    }
     const updated: RoomRecord = {
       ...existing,
       name,
@@ -491,43 +1322,413 @@ export class RoomManager implements RoomDirectory {
         patch.max_auto_hops === undefined
           ? existing.max_auto_hops
           : normalizeMaxHops(patch.max_auto_hops),
+      kind,
+      space_id: spaceId,
+      child_room_ids:
+        kind === 'space'
+          ? patch.child_room_ids === undefined
+            ? existing.child_room_ids
+            : normalizeChildRoomIds(patch.child_room_ids)
+          : [],
+      channel_post_policy:
+        patch.channel_post_policy === undefined
+          ? existing.channel_post_policy
+          : normalizePostPolicy(patch.channel_post_policy),
+      allow_comments:
+        patch.allow_comments === undefined
+          ? existing.allow_comments
+          : Boolean(patch.allow_comments),
+      allow_member_dm:
+        patch.allow_member_dm === undefined
+          ? existing.allow_member_dm
+          : Boolean(patch.allow_member_dm),
+      read_receipts_enabled:
+        patch.read_receipts_enabled === undefined
+          ? existing.read_receipts_enabled
+          : Boolean(patch.read_receipts_enabled),
+      analytics_visibility:
+        patch.analytics_visibility === undefined
+          ? existing.analytics_visibility
+          : normalizeAnalyticsVisibility(patch.analytics_visibility),
+      max_attachment_bytes:
+        patch.max_attachment_bytes === undefined
+          ? existing.max_attachment_bytes
+          : normalizePositiveBytes(patch.max_attachment_bytes, existing.max_attachment_bytes),
+      max_room_storage_bytes:
+        patch.max_room_storage_bytes === undefined
+          ? existing.max_room_storage_bytes
+          : normalizePositiveBytes(patch.max_room_storage_bytes, existing.max_room_storage_bytes),
       updated_at: nowIso(this.now),
+    }
+    if (patch.members !== undefined) {
+      const activeMembers = updated.members.filter((member) => member.status === 'active')
+      const nextIds = new Set(activeMembers.map((member) => member.id))
+      const removed = existing.members
+        .filter((member) => !nextIds.has(member.id))
+        .map((member) => member.id)
+      updated.members = activeMembers
+      updated.revoked_member_ids = [
+        ...new Set([...(existing.revoked_member_ids ?? []), ...removed]),
+      ].filter((memberId) => !nextIds.has(memberId))
+    }
+    if (spaceId !== existing.space_id) {
+      if (existing.space_id) {
+        const oldParent = this.rooms.get(existing.space_id)
+        if (oldParent) {
+          oldParent.child_room_ids = oldParent.child_room_ids.filter((child) => child !== id)
+        }
+      }
+      if (spaceId) {
+        const parent = this.rooms.get(spaceId)
+        if (parent && !parent.child_room_ids.includes(id)) parent.child_room_ids.push(id)
+      }
     }
     this.rooms.set(id, updated)
     this.persist()
+    this.emitRoomEvent({ type: 'room.updated', room: this.copyRoom(updated) })
     return this.copyRoom(updated)
   }
 
-  deleteRoom(roomId: string): boolean {
+  deleteRoom(roomId: string, caller?: RoomCallerInput): boolean {
     const id = roomId.trim()
-    const deleted = this.rooms.delete(id)
-    if (deleted) this.persist()
-    return deleted
+    const existing = this.rooms.get(id)
+    if (!existing) return false
+    if (caller !== undefined) {
+      const member = this.resolveCaller(existing, caller)
+      this.requireRole(existing, member, ['owner'])
+    }
+    if (existing.space_id) {
+      const parent = this.rooms.get(existing.space_id)
+      if (parent) {
+        parent.child_room_ids = parent.child_room_ids.filter((child) => child !== id)
+      }
+    }
+    this.rooms.delete(id)
+    this.persist()
+    try {
+      this.mailbox.deleteChannelMessages(roomChannelKey(id))
+    } catch (err) {
+      log.warn(`room ${id}: mailbox cleanup failed:`, err)
+    }
+    try {
+      this.attachments?.deleteRoomAttachments(id)
+    } catch (err) {
+      log.warn(`room ${id}: attachment cleanup failed:`, err)
+    }
+    try {
+      this.analytics?.deleteRoomAnalytics(id)
+    } catch (err) {
+      log.warn(`room ${id}: analytics cleanup failed:`, err)
+    }
+    this.emitRoomEvent({ type: 'room.deleted', room_id: id })
+    return true
   }
 
-  listMessages(
+  inviteMember(roomId: string, caller: RoomCallerInput, input: RoomInviteInput): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner', 'admin'])
+    const invite = normalizeMember(input.member)
+    if (invite.role === 'owner') throw new Error(tr('room.owner_role_forbidden'))
+    const historyMode = normalizeHistoryMode(input.history_mode)
+    const currentSeq = this.latestSeq(room.id)
+    const joinedAtSeq = currentSeq
+    const historyVisibleFromSeq =
+      historyMode === 'all'
+        ? 0
+        : historyMode === 'recent_20'
+          ? Math.max(1, currentSeq - 19)
+          : currentSeq + 1
+    const existing = room.members.find((member) => member.id === invite.id)
+    room.revoked_member_ids = (room.revoked_member_ids ?? []).filter((id) => id !== invite.id)
+    if (existing) {
+      existing.display_name = invite.display_name
+      existing.attention_mode = invite.attention_mode
+      existing.role = invite.role === 'admin' ? 'admin' : existing.role
+      existing.status = 'active'
+      if (invite.participant_id) existing.participant_id = invite.participant_id
+      else delete existing.participant_id
+    } else {
+      room.members.push({
+        ...invite,
+        role: invite.role === 'admin' ? 'admin' : 'member',
+        status: 'active',
+        joined_at_seq: joinedAtSeq,
+        history_visible_from_seq: historyVisibleFromSeq,
+      })
+    }
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.member.changed',
+      room: this.copyRoom(room),
+      action: 'invited',
+      member_id: invite.id,
+    })
+    return this.copyRoom(room)
+  }
+
+  kickMember(roomId: string, caller: RoomCallerInput, targetMemberId: string): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner', 'admin'])
+    const targetId = targetMemberId.trim()
+    const target = room.members.find((member) => member.id === targetId)
+    if (!target)
+      throw new Error(tr('room.member_not_active', { member: targetId, room: room.name }))
+    if (target.id === actor.id) throw new Error(tr('room.cannot_kick_self'))
+    if (target.role === 'owner') throw new Error(tr('room.cannot_kick_owner'))
+    if (actor.role === 'admin' && target.role !== 'member') {
+      throw new Error(
+        tr('room.role_forbidden', { role: actor.role, room: room.name, allowed: 'member' }),
+      )
+    }
+    room.members = room.members.filter((member) => member.id !== target.id)
+    room.revoked_member_ids = [...new Set([...(room.revoked_member_ids ?? []), target.id])]
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.member.changed',
+      room: this.copyRoom(room),
+      action: 'kicked',
+      member_id: target.id,
+    })
+    return this.copyRoom(room)
+  }
+
+  leaveRoom(roomId: string, caller: RoomCallerInput): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    if (actor.role === 'owner' && room.members.length > 1) {
+      throw new Error(tr('room.owner_must_transfer_before_leave', { room: room.name }))
+    }
+    room.members = room.members.filter((member) => member.id !== actor.id)
+    room.revoked_member_ids = [...new Set([...(room.revoked_member_ids ?? []), actor.id])]
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.member.changed',
+      room: this.copyRoom(room),
+      action: 'left',
+      member_id: actor.id,
+    })
+    return this.copyRoom(room)
+  }
+
+  setMemberRole(
     roomId: string,
-    options: { afterSeq?: number; limit?: number } = {},
-  ): MailboxMessage[] {
-    const id = roomId.trim()
-    if (!this.rooms.has(id)) throw new Error(tr('room.missing', { id }))
-    return this.mailbox.listMessages(roomChannelKey(id), options)
+    caller: RoomCallerInput,
+    targetMemberId: string,
+    role: 'admin' | 'member',
+  ): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner'])
+    if (role !== 'admin' && role !== 'member') {
+      throw new Error(tr('room.role_invalid', { role: String(role) }))
+    }
+    const target = room.members.find((member) => member.id === targetMemberId.trim())
+    if (!target) {
+      throw new Error(
+        tr('room.member_not_active', { member: targetMemberId.trim(), room: room.name }),
+      )
+    }
+    if (target.id === actor.id) throw new Error(tr('room.cannot_change_own_role'))
+    if (target.role === 'owner') throw new Error(tr('room.cannot_change_owner_role'))
+    target.role = role
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.member.changed',
+      room: this.copyRoom(room),
+      action: 'role_changed',
+      member_id: target.id,
+    })
+    return this.copyRoom(room)
   }
 
-  /**
-   * Highest sequence number stored for a room, or `0` for an empty room.
-   *
-   * A chat wants the newest page of a transcript, while `listMessages` pages
-   * forward from `after_seq`; callers use this to turn "last N" into a window.
-   */
-  latestSeq(roomId: string): number {
-    const id = roomId.trim()
-    if (!this.rooms.has(id)) throw new Error(tr('room.missing', { id }))
-    return this.mailbox.latestSeq(roomChannelKey(id))
+  transferOwner(roomId: string, caller: RoomCallerInput, targetMemberId: string): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner'])
+    const target = room.members.find((member) => member.id === targetMemberId.trim())
+    if (!target) {
+      throw new Error(
+        tr('room.member_not_active', { member: targetMemberId.trim(), room: room.name }),
+      )
+    }
+    if (target.id === actor.id) throw new Error(tr('room.transfer_self'))
+    target.role = 'owner'
+    actor.role = 'admin'
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.member.changed',
+      room: this.copyRoom(room),
+      action: 'owner_transferred',
+      member_id: target.id,
+    })
+    return this.copyRoom(room)
+  }
+
+  async setAnnouncement(
+    roomId: string,
+    caller: RoomCallerInput,
+    input: { content: string; mention_all?: boolean },
+  ): Promise<RoomRecord> {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner', 'admin'])
+    const content = String(input.content ?? '').trim()
+    if (!content) return this.clearAnnouncement(room.id, caller)
+    room.announcement = {
+      content,
+      updated_by: actor.id,
+      updated_by_name: actor.display_name,
+      updated_at: nowIso(this.now),
+      version: (room.announcement?.version ?? 0) + 1,
+    }
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.announcement.updated',
+      room: this.copyRoom(room),
+      announcement: deepClone(room.announcement),
+    })
+    if (input.mention_all === true) {
+      await this.postMessage(room.id, {
+        speaker_kind: actor.kind,
+        speaker_id: actor.participant_id?.trim() || actor.id,
+        speaker_name: actor.display_name,
+        content: tr('room.announcement_notice', {
+          version: room.announcement.version,
+          content,
+        }),
+        mentions: ['all'],
+      })
+    }
+    return this.copyRoom(this.requireRoom(room.id))
+  }
+
+  clearAnnouncement(roomId: string, caller: RoomCallerInput): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    this.requireRole(room, actor, ['owner', 'admin'])
+    room.announcement = null
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.announcement.updated',
+      room: this.copyRoom(room),
+      announcement: null,
+    })
+    return this.copyRoom(room)
+  }
+
+  upsertBoardItem(
+    roomId: string,
+    caller: RoomCallerInput,
+    input: {
+      id?: string
+      title: string
+      content?: string
+      status?: RoomBoardItemStatus
+      assignee_id?: string
+      pinned_message_id?: string
+    },
+  ): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const title = String(input.title ?? '').trim()
+    if (!title) throw new Error(tr('room.board_title_required'))
+    const status =
+      input.status === undefined
+        ? null
+        : input.status === null
+          ? null
+          : normalizeBoardStatus(input.status)
+    const itemId = input.id?.trim() || `bi_${randomBytes(6).toString('hex')}`
+    if (!BOARD_ITEM_ID_PATTERN.test(itemId)) {
+      throw new Error(tr('room.board_item_id_invalid', { id: itemId }))
+    }
+    const now = nowIso(this.now)
+    const existing = room.board.find((item) => item.id === itemId)
+    if (existing) {
+      existing.title = title
+      if (input.content !== undefined) existing.content = String(input.content)
+      if (input.status !== undefined) existing.status = status
+      if (input.assignee_id !== undefined) {
+        if (input.assignee_id.trim()) existing.assignee_id = input.assignee_id.trim()
+        else delete existing.assignee_id
+      }
+      if (input.pinned_message_id !== undefined) {
+        if (input.pinned_message_id.trim()) {
+          existing.pinned_message_id = input.pinned_message_id.trim()
+        } else {
+          delete existing.pinned_message_id
+        }
+      }
+      existing.updated_at = now
+    } else {
+      room.board.push({
+        id: itemId,
+        title,
+        content: input.content === undefined ? '' : String(input.content),
+        status,
+        ...(input.assignee_id?.trim() ? { assignee_id: input.assignee_id.trim() } : {}),
+        ...(input.pinned_message_id?.trim()
+          ? { pinned_message_id: input.pinned_message_id.trim() }
+          : {}),
+        created_by: actor.id,
+        created_at: now,
+        updated_at: now,
+      })
+    }
+    room.updated_at = now
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.board.updated',
+      room: this.copyRoom(room),
+      board: deepClone(room.board),
+    })
+    return this.copyRoom(room)
+  }
+
+  deleteBoardItem(roomId: string, caller: RoomCallerInput, itemId: string): RoomRecord {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const id = itemId.trim()
+    const item = room.board.find((candidate) => candidate.id === id)
+    if (!item) throw new Error(tr('room.board_item_missing', { id }))
+    const allowed = actor.role === 'owner' || actor.role === 'admin' || item.created_by === actor.id
+    if (!allowed) {
+      throw new Error(tr('room.board_delete_forbidden', { id }))
+    }
+    room.board = room.board.filter((candidate) => candidate.id !== id)
+    room.updated_at = nowIso(this.now)
+    this.rooms.set(room.id, room)
+    this.persist()
+    this.emitRoomEvent({
+      type: 'room.board.updated',
+      room: this.copyRoom(room),
+      board: deepClone(room.board),
+    })
+    return this.copyRoom(room)
   }
 
   private findSender(room: RoomRecord, input: RoomPostInput): RoomMember {
     const speakerId = input.speaker_id.trim()
+    if (room.revoked_member_ids?.includes(speakerId)) {
+      throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
+    }
     if (input.speaker_kind === 'user') {
       const exact = room.members.find(
         (candidate) =>
@@ -544,6 +1745,7 @@ export class RoomManager implements RoomDirectory {
         id: speakerId || 'user',
         kind: 'user',
         role: 'member',
+        status: 'active',
         display_name: input.speaker_name?.trim() || 'User',
         attention_mode: 'immediate',
         joined_at_seq: 0,
@@ -609,12 +1811,112 @@ export class RoomManager implements RoomDirectory {
     return [...tokens]
   }
 
-  private renderInbound(room: RoomRecord, speaker: string, content: string): string {
-    return tr('room.inbound_message', {
-      room: room.name,
-      speaker,
-      content,
+  /**
+   * Room-scoped inbound rendering for AI members. An active announcement is a
+   * per-room prefix rather than a global system pin, so it only enters context
+   * when this room is actually read or wakes its member.
+   */
+  private renderInbound(
+    room: RoomRecord,
+    speaker: string,
+    content: string,
+    context: {
+      replyToId?: string | null
+      threadRootId?: string | null
+      role?: RoomMemberRole
+    } = {},
+  ): string {
+    const lines: string[] = []
+    if (room.announcement?.content) {
+      lines.push(
+        tr('room.inbound_announcement', {
+          version: room.announcement.version,
+          content: room.announcement.content,
+        }),
+      )
+    }
+    if (context.replyToId) {
+      const target = this.mailbox.getMessage(context.replyToId)
+      if (target) {
+        lines.push(
+          tr('room.inbound_reply_context', {
+            seq: target.seq,
+            speaker: target.speaker_name,
+            excerpt: truncateExcerpt(target.content),
+          }),
+        )
+      }
+    }
+    if (context.threadRootId) {
+      const target = this.mailbox.getMessage(context.threadRootId)
+      if (target) {
+        lines.push(
+          tr('room.inbound_thread_context', {
+            seq: target.seq,
+            speaker: target.speaker_name,
+            excerpt: truncateExcerpt(target.content),
+          }),
+        )
+      }
+    }
+    if (context.role) {
+      lines.push(tr('room.inbound_role_hint', { role: context.role }))
+    }
+    lines.push(tr('room.inbound_message', { room: room.name, speaker, content }))
+    return lines.join('\n')
+  }
+
+  private requireRoomMessage(room: RoomRecord, messageId: string): MailboxMessage {
+    const id = messageId.trim()
+    const message = this.mailbox.getMessage(id)
+    if (!message || message.channel_key !== roomChannelKey(room.id)) {
+      throw new Error(tr('room.message_missing', { id }))
+    }
+    return message
+  }
+
+  private messageBelongsToMember(message: MailboxMessage, member: RoomMember): boolean {
+    if (message.extra['member_id'] === member.id) return true
+    if (message.speaker_id === member.id) return true
+    if (member.participant_id && message.speaker_id === member.participant_id) return true
+    if (member.kind === 'sprite' && message.speaker_id === `sprite:${member.id}`) return true
+    return false
+  }
+
+  /** Light, non-waking inbox notice so an AI does not act on stale text. */
+  private notifyAiAboutEdit(room: RoomRecord, message: MailboxMessage): void {
+    const notice = tr('room.edit_notice', {
+      seq: message.seq,
+      version: message.edit_version,
     })
+    for (const member of room.members) {
+      if (member.kind !== 'main' && member.kind !== 'sprite') continue
+      const ownerId = memberOwnerId(member)
+      if (!ownerId) continue
+      const target = this.router.getOwner(ownerId)
+      if (!target) continue
+      try {
+        target.inbox.push(
+          {
+            participant_id: roomChannelKey(room.id),
+            content: notice,
+            conversation_id: null,
+            source: 'room',
+            raw: {
+              channel_key: roomChannelKey(room.id),
+              room_id: room.id,
+              mailbox_seq: message.seq,
+              message_id: message.message_id,
+              edit_version: message.edit_version,
+              attention_route: 'edit_notice',
+            },
+          },
+          { wake: false },
+        )
+      } catch (err) {
+        log.warn(`room ${room.id}: edit notice for ${ownerId} failed:`, err)
+      }
+    }
   }
 
   async postMessage(roomId: string, input: RoomPostInput): Promise<RoomPostResult> {
@@ -625,6 +1927,27 @@ export class RoomManager implements RoomDirectory {
     const sender = this.findSender(room, input)
     const speakerName = input.speaker_name?.trim() || sender.display_name
     const content = input.content ?? ''
+    let threadRootId = input.thread_root_id?.trim() || null
+    const replyToId = input.reply_to_id?.trim() || null
+    if (threadRootId) {
+      const root = this.requireRoomMessage(room, threadRootId)
+      if (room.kind === 'channel' && room.allow_comments === false) {
+        throw new Error(tr('room.comments_disabled', { room: room.name }))
+      }
+      // Threads are strictly one level: a reply to a reply joins the root's
+      // thread instead of building a nested chain.
+      threadRootId = root.thread_root_id ?? root.message_id
+    }
+    if (replyToId) this.requireRoomMessage(room, replyToId)
+    if (
+      room.kind === 'channel' &&
+      room.channel_post_policy === 'admins_only' &&
+      !threadRootId &&
+      sender.role !== 'owner' &&
+      sender.role !== 'admin'
+    ) {
+      throw new Error(tr('room.channel_post_forbidden', { room: room.name }))
+    }
     const mentionAll = isMentionAll(content, input.mentions)
     const mentionedMembers = this.resolveMentions(room, content, input.mentions).filter(
       (member) => !mentionAll || member.id !== sender.id,
@@ -643,14 +1966,44 @@ export class RoomManager implements RoomDirectory {
       mentions: mailboxMentions,
       ...(input.message_id ? { message_id: input.message_id } : {}),
       ...(input.created_at ? { created_at: input.created_at } : {}),
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
+      ...(threadRootId ? { thread_root_id: threadRootId } : {}),
+      ...(input.forwarded_items && input.forwarded_items.length > 0
+        ? { forwarded_items: input.forwarded_items }
+        : {}),
       extra: {
         ...(input.extra ?? {}),
         room_id: room.id,
         member_id: sender.id,
         mention_member_ids: mentionIds,
         ...(mentionAll ? { mention_all: true } : {}),
+        ...(replyToId ? { reply_to_id: replyToId } : {}),
+        ...(threadRootId ? { thread_root_id: threadRootId } : {}),
       },
     })
+    try {
+      this.analytics?.recordRoomMessage({
+        roomId: room.id,
+        memberId: sender.id,
+        speakerKind: input.speaker_kind,
+        isThread: Boolean(threadRootId),
+        createdAt: message.created_at,
+      })
+      for (const attachment of input.attachments ?? []) {
+        const bytes =
+          attachment && typeof attachment === 'object'
+            ? Number((attachment as Record<string, unknown>)['size'])
+            : Number.NaN
+        this.analytics?.recordRoomEvent({
+          roomId: room.id,
+          kind: 'attachment',
+          ...(Number.isFinite(bytes) && bytes > 0 ? { bytes: Math.trunc(bytes) } : {}),
+          createdAt: message.created_at,
+        })
+      }
+    } catch (err) {
+      log.warn(`room ${id}: analytics recording failed:`, err)
+    }
 
     const isUser = input.speaker_kind === 'user'
     const nextHops = isUser ? 0 : existing.auto_hops_count + 1
@@ -679,6 +2032,13 @@ export class RoomManager implements RoomDirectory {
     for (const member of updatedRoom.members) {
       if (member.id === sender.id) continue
       const isMention = mentionedMembers.some((item) => item.id === member.id)
+      // The role hint is recipient-scoped: the same message renders a different
+      // hint for an owner, an administrator, and a regular member.
+      const renderedInbound = this.renderInbound(visibleRoom, speakerName, content, {
+        replyToId,
+        threadRootId,
+        role: member.role,
+      })
       if (member.kind === 'local_agent') {
         if (!isMention || loopBreaker || !this.forwardLocalAgent) continue
         const participantId = member.participant_id?.trim() || member.id
@@ -687,7 +2047,7 @@ export class RoomManager implements RoomDirectory {
             room: visibleRoom,
             member: { ...member },
             participant_id: participantId,
-            content: this.renderInbound(visibleRoom, speakerName, content),
+            content: renderedInbound,
             message,
             mentions: mentionIds,
           })
@@ -720,7 +2080,7 @@ export class RoomManager implements RoomDirectory {
           is_system_alert: false,
           attention_mode: attentionMode,
           force_badge: loopBreaker,
-          render_content: this.renderInbound(visibleRoom, speakerName, content),
+          render_content: renderedInbound,
           source: 'room',
           room_id: id,
         })
@@ -746,25 +2106,616 @@ export class RoomManager implements RoomDirectory {
     }
   }
 
+  async editMessage(
+    roomId: string,
+    caller: RoomCallerInput,
+    messageId: string,
+    content: string,
+  ): Promise<RoomMessageActionResult> {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const message = this.requireRoomMessage(room, messageId)
+    if (!this.messageBelongsToMember(message, actor)) {
+      throw new Error(tr('room.edit_forbidden', { id: messageId }))
+    }
+    const trimmed = String(content ?? '').trim()
+    if (!trimmed) throw new Error(tr('room.message_content_required'))
+    const updated = this.mailbox.editMessage(message.message_id, {
+      content,
+      editedBy: actor.id,
+      editedAt: nowIso(this.now),
+    })
+    try {
+      this.analytics?.recordRoomEvent({
+        roomId: room.id,
+        kind: 'edit',
+        createdAt: nowIso(this.now),
+      })
+    } catch (err) {
+      log.warn(`room ${room.id}: analytics edit recording failed:`, err)
+    }
+    const visibleRoom = this.copyRoom(room)
+    this.notifyAiAboutEdit(visibleRoom, updated)
+    this.emitRoomEvent({
+      type: 'room.message.edited',
+      room: visibleRoom,
+      message: updated,
+    })
+    return { room: visibleRoom, message: updated }
+  }
+
+  recallMessage(
+    roomId: string,
+    caller: RoomCallerInput,
+    messageId: string,
+  ): RoomMessageActionResult {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const message = this.requireRoomMessage(room, messageId)
+    const allowed =
+      this.messageBelongsToMember(message, actor) ||
+      actor.role === 'owner' ||
+      actor.role === 'admin'
+    if (!allowed) throw new Error(tr('room.recall_forbidden', { id: messageId }))
+    const updated = this.mailbox.recallMessage(message.message_id, {
+      recalledBy: actor.id,
+      recalledAt: nowIso(this.now),
+    })
+    const visibleRoom = this.copyRoom(room)
+    this.emitRoomEvent({
+      type: 'room.message.recalled',
+      room: visibleRoom,
+      message: updated,
+    })
+    return { room: visibleRoom, message: updated }
+  }
+
+  toggleReaction(
+    roomId: string,
+    caller: RoomCallerInput,
+    messageId: string,
+    emoji: string,
+    mode: 'toggle' | 'add' | 'remove' = 'toggle',
+  ): RoomReactionResult {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const message = this.requireRoomMessage(room, messageId)
+    const result = this.mailbox.toggleReaction(message.message_id, emoji, actor.id, mode)
+    try {
+      this.analytics?.recordRoomEvent({
+        roomId: room.id,
+        kind: 'reaction',
+        createdAt: nowIso(this.now),
+      })
+    } catch (err) {
+      log.warn(`room ${room.id}: analytics reaction recording failed:`, err)
+    }
+    const visibleRoom = this.copyRoom(room)
+    this.emitRoomEvent({
+      type: 'room.message.reaction',
+      room: visibleRoom,
+      message: result.message,
+      emoji: emoji.trim(),
+      actor_id: actor.id,
+      added: result.added,
+    })
+    return {
+      room: visibleRoom,
+      message: result.message,
+      emoji: emoji.trim(),
+      actor_id: actor.id,
+      added: result.added,
+    }
+  }
+
+  async forwardMessages(
+    targetRoomId: string,
+    caller: RoomCallerInput,
+    input: RoomForwardInput,
+  ): Promise<RoomForwardResult> {
+    const targetRoom = this.requireRoom(targetRoomId)
+    this.resolveCaller(targetRoom, caller)
+    const sourceRoom = this.requireRoom(input.sourceRoomId)
+    const sourceMember = this.resolveCaller(sourceRoom, caller)
+    const snapshots: Array<{
+      source_channel?: string
+      source_message_id?: string
+      speaker_name: string
+      content: string
+      timestamp: string
+    }> = []
+    for (const messageId of input.messageIds ?? []) {
+      const id = String(messageId).trim()
+      if (!id) continue
+      const message = this.mailbox.getMessage(id)
+      if (!message || message.channel_key !== roomChannelKey(sourceRoom.id)) continue
+      if (message.recalled_at) continue
+      if (message.seq < sourceMember.history_visible_from_seq) continue
+      snapshots.push({
+        source_channel: sourceRoom.name,
+        source_message_id: message.message_id,
+        speaker_name: message.speaker_name,
+        content: message.content,
+        timestamp: message.created_at,
+      })
+    }
+    if (snapshots.length === 0) throw new Error(tr('room.forward_empty'))
+    const note = input.note?.trim() || tr('room.forward_note_default', { count: snapshots.length })
+    const result = await this.postMessage(targetRoom.id, {
+      speaker_kind: sourceMember.kind,
+      speaker_id: sourceMember.participant_id?.trim() || sourceMember.id,
+      speaker_name: sourceMember.display_name,
+      content: note,
+      forwarded_items: snapshots,
+    })
+    return { ...result, forwarded_count: snapshots.length }
+  }
+
+  private applyViewerBoundary(
+    room: RoomRecord,
+    minSeq: number | undefined,
+    options: { viewerMemberId?: string; viewerOwnerId?: string },
+  ): number | undefined {
+    let floor = Number.isFinite(minSeq) ? Math.max(0, Number(minSeq)) : 0
+    const viewerMemberId = options.viewerMemberId?.trim()
+    if (viewerMemberId) {
+      const member = room.members.find((candidate) => candidate.id === viewerMemberId)
+      if (!member) {
+        throw new Error(tr('room.caller_missing', { caller: viewerMemberId, room: room.name }))
+      }
+      floor = Math.max(floor, member.history_visible_from_seq)
+    }
+    const viewerOwnerId = options.viewerOwnerId?.trim()
+    if (viewerOwnerId) {
+      const member = this.resolveOwnerMember(room.id, viewerOwnerId)
+      if (!member) {
+        throw new Error(tr('room.caller_missing', { caller: viewerOwnerId, room: room.name }))
+      }
+      floor = Math.max(floor, member.history_visible_from_seq)
+    }
+    return minSeq === undefined && floor === 0 ? undefined : floor
+  }
+
+  listMessages(roomId: string, options: RoomListMessagesOptions = {}): MailboxMessage[] {
+    const room = this.requireRoom(roomId)
+    const minSeq = this.applyViewerBoundary(room, options.minSeq, options)
+    return this.mailbox.listMessages(roomChannelKey(room.id), {
+      ...(options.afterSeq !== undefined ? { afterSeq: options.afterSeq } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+      ...(minSeq !== undefined ? { minSeq } : {}),
+      ...(options.threadRootId !== undefined ? { threadRootId: options.threadRootId } : {}),
+      ...(options.includeThreads !== undefined ? { includeThreads: options.includeThreads } : {}),
+      ...(options.includeHistory !== undefined ? { includeHistory: options.includeHistory } : {}),
+    })
+  }
+
+  searchMessages(
+    roomId: string,
+    query: RoomSearchQuery = {},
+    caller?: RoomCallerInput,
+  ): MailboxMessage[] {
+    const room = this.requireRoom(roomId)
+    const boundaryOptions: { viewerMemberId?: string; viewerOwnerId?: string } = {
+      ...(query.viewerMemberId ? { viewerMemberId: query.viewerMemberId } : {}),
+      ...(query.viewerOwnerId ? { viewerOwnerId: query.viewerOwnerId } : {}),
+    }
+    let floor = query.minSeq
+    if (caller !== undefined) {
+      const member = this.resolveCaller(room, caller)
+      floor = Math.max(floor ?? 0, member.history_visible_from_seq)
+    }
+    const minSeq = this.applyViewerBoundary(room, floor, boundaryOptions)
+    return this.mailbox.searchMessages(roomChannelKey(room.id), {
+      ...query,
+      ...(minSeq !== undefined ? { minSeq } : { minSeq: 0 }),
+    })
+  }
+
+  /**
+   * Highest sequence number stored for a room, or `0` for an empty room.
+   *
+   * A chat wants the newest page of a transcript, while `listMessages` pages
+   * forward from `after_seq`; callers use this to turn "last N" into a window.
+   */
+  latestSeq(roomId: string): number {
+    const id = roomId.trim()
+    if (!this.rooms.has(id)) throw new Error(tr('room.missing', { id }))
+    return this.mailbox.latestSeq(roomChannelKey(id))
+  }
+
+  getReadReceipts(roomId: string, caller?: RoomCallerInput): RoomReadReceiptsResult {
+    const room = this.requireRoom(roomId)
+    if (caller !== undefined) this.resolveCaller(room, caller)
+    if (!room.read_receipts_enabled) return { enabled: false, cursors: [] }
+    const cursors: RoomReadReceiptCursor[] = []
+    for (const member of room.members) {
+      if (member.status !== 'active') continue
+      const ownerId = roomOwnerIdForMember(member)
+      if (!ownerId) continue
+      const cursor = this.mailbox.getCursor(ownerId, roomChannelKey(room.id))
+      cursors.push({
+        member_id: member.id,
+        owner_id: ownerId,
+        last_read_seq: cursor.last_read_seq,
+        updated_at: cursor.updated_at,
+      })
+    }
+    cursors.sort((a, b) => a.member_id.localeCompare(b.member_id))
+    return { enabled: true, cursors }
+  }
+
+  markMemberRead(
+    roomId: string,
+    caller: RoomCallerInput,
+    upToSeq: number,
+  ): { enabled: boolean; cursor: ReturnType<MailboxStore['markRead']> } {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const ownerId = roomOwnerIdForMember(actor)
+    if (!ownerId) throw new Error(tr('room.read_receipt_owner_unsupported', { member: actor.id }))
+    const cursor = this.mailbox.markRead(ownerId, roomChannelKey(room.id), upToSeq)
+    if (room.read_receipts_enabled) {
+      this.emitRoomEvent({
+        type: 'room.read_receipts',
+        room_id: room.id,
+        cursors: this.getReadReceipts(room.id).cursors,
+      })
+    }
+    return { enabled: room.read_receipts_enabled, cursor }
+  }
+
+  describeOperations(roomId: string, caller: RoomCallerInput): RoomOperationsSnapshot {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    const rank = ROLE_RANK[actor.role]
+    const operations: RoomOperationDescriptor[] = []
+    for (const definition of ROOM_OPERATIONS) {
+      if (ROLE_RANK[definition.minRole] > rank) continue
+      if (definition.id === 'dm' && !room.allow_member_dm) continue
+      operations.push({
+        id: definition.id,
+        summary: tr(definition.summaryKey),
+        params_schema: deepClone(definition.params_schema),
+        guide: tr(definition.guideKey),
+      })
+    }
+    return {
+      protocol_version: 1,
+      room_id: room.id,
+      room_kind: room.kind,
+      caller_id: actor.id,
+      caller_role: actor.role,
+      operations,
+    }
+  }
+
+  /** Ephemeral typing indicator; never persisted to the transcript. */
+  broadcastTyping(
+    roomId: string,
+    input: { actor_id?: string; actor_name?: string; active?: boolean },
+  ): RoomBroadcastEvent {
+    const room = this.requireRoom(roomId)
+    const actorId = input.actor_id?.trim() || 'anonymous'
+    const actorName = input.actor_name?.trim() || actorId
+    const event: RoomBroadcastEvent = {
+      type: 'room.typing',
+      room_id: room.id,
+      actor_id: actorId,
+      actor_name: actorName,
+      active: input.active !== false,
+      timestamp: nowIso(this.now),
+    }
+    this.emitRoomEvent(event)
+    return event
+  }
+
   listRoomsForOwner(ownerId: string): RoomRecord[] {
     const owner = ownerId.trim()
     return this.listRooms().filter((room) =>
       room.members.some(
         (member) =>
-          (member.kind === 'user' && member.id === owner) || ownerMatchesMember(member, owner),
+          member.status === 'active' &&
+          ((member.kind === 'user' && member.id === owner) || ownerMatchesMember(member, owner)),
       ),
     )
   }
 
   listConnectionsForOwner(ownerId: string): ConnectionSummary[] {
-    return this.listRoomsForOwner(ownerId).map((room) => ({
-      participant_id: roomChannelKey(room.id),
-      channel: 'room',
-      kind: 'room',
-      display_name: room.name,
-      active: true,
-      last_sent_at: null,
-      last_received_at: null,
-    }))
+    const owner = ownerId.trim()
+    const connections: ConnectionSummary[] = []
+    for (const room of this.listRooms()) {
+      const member =
+        room.members.find(
+          (candidate) =>
+            candidate.status === 'active' &&
+            ((candidate.kind === 'user' && candidate.id === owner) ||
+              ownerMatchesMember(candidate, owner)),
+        ) ?? null
+      if (!member) continue
+      connections.push({
+        participant_id: roomChannelKey(room.id),
+        channel: 'room',
+        kind: 'room',
+        display_name: tr('room.connection_label', {
+          room: room.name,
+          kind: room.kind,
+          role: member.role,
+          dm: room.allow_member_dm ? tr('room.connection_member_dm_suffix') : '',
+        }),
+        active: true,
+        last_sent_at: null,
+        last_received_at: null,
+      })
+    }
+    return connections
+  }
+
+  /**
+   * Dispatch a `communicate("room:<id>", extra.action=...)` call and format a
+   * concise, localized result for the model. A missing action is a normal post
+   * and is handled by `deliverToRoom`.
+   */
+  async handleCommunicationAction(
+    roomId: string,
+    speaker: RoomActionSpeaker,
+    action: string,
+    request: { message: string; extra: Record<string, unknown> },
+  ): Promise<string> {
+    const room = this.requireRoom(roomId)
+    const caller: RoomCaller = { id: speaker.id, kind: speaker.kind }
+    const extra = request.extra ?? {}
+    const readString = (key: string): string =>
+      typeof extra[key] === 'string' ? (extra[key] as string) : ''
+    switch (action) {
+      case 'help':
+      case 'operations': {
+        const snapshot = this.describeOperations(room.id, caller)
+        const lines = [
+          tr('room.action.help_header', {
+            room: snapshot.room_id,
+            kind: snapshot.room_kind,
+            role: snapshot.caller_role,
+          }),
+        ]
+        for (const operation of snapshot.operations) {
+          lines.push(
+            tr('room.action.help_line', {
+              id: operation.id,
+              summary: operation.summary,
+            }),
+          )
+        }
+        return lines.join('\n')
+      }
+      case 'members.list': {
+        const lines = [
+          tr('room.action.members_header', { room: room.name, count: room.members.length }),
+        ]
+        for (const member of room.members) {
+          lines.push(
+            tr('room.action.members_line', {
+              id: member.id,
+              name: member.display_name,
+              kind: member.kind,
+              role: member.role,
+            }),
+          )
+        }
+        return lines.join('\n')
+      }
+      case 'board.list': {
+        if (room.board.length === 0) return tr('room.action.board_empty', { room: room.name })
+        const lines = [
+          tr('room.action.board_header', { room: room.name, count: room.board.length }),
+        ]
+        for (const item of room.board) {
+          lines.push(
+            tr('room.action.board_line', {
+              id: item.id,
+              status: item.status ?? tr('room.action.board_stateless'),
+              title: item.title,
+              assignee: item.assignee_id ?? tr('room.action.none'),
+            }),
+          )
+        }
+        return lines.join('\n')
+      }
+      case 'board.upsert': {
+        const updated = this.upsertBoardItem(room.id, caller, {
+          ...(readString('id') ? { id: readString('id') } : {}),
+          title: readString('title'),
+          ...(extra['content'] !== undefined ? { content: String(extra['content']) } : {}),
+          ...(extra['status'] !== undefined
+            ? { status: extra['status'] === null ? null : (String(extra['status']) as never) }
+            : {}),
+          ...(readString('assignee_id') ? { assignee_id: readString('assignee_id') } : {}),
+          ...(readString('pinned_message_id')
+            ? { pinned_message_id: readString('pinned_message_id') }
+            : {}),
+        })
+        const item = readString('id')
+          ? updated.board.find((candidate) => candidate.id === readString('id'))
+          : updated.board[updated.board.length - 1]
+        return tr('room.action.board_upserted', {
+          id: item?.id ?? '',
+          title: item?.title ?? readString('title'),
+        })
+      }
+      case 'board.delete': {
+        const itemId = readString('item_id')
+        this.deleteBoardItem(room.id, caller, itemId)
+        return tr('room.action.board_deleted', { id: itemId })
+      }
+      case 'announcement.set': {
+        const updated = await this.setAnnouncement(room.id, caller, {
+          content: readString('content') || request.message,
+          mention_all: extra['mention_all'] === true,
+        })
+        return tr('room.action.announcement_set', {
+          version: updated.announcement?.version ?? 0,
+        })
+      }
+      case 'announcement.clear': {
+        this.clearAnnouncement(room.id, caller)
+        return tr('room.action.announcement_cleared', { room: room.name })
+      }
+      case 'members.invite': {
+        const rawMember = extra['member']
+        const member =
+          rawMember && typeof rawMember === 'object' && !Array.isArray(rawMember)
+            ? (rawMember as Record<string, unknown>)
+            : {
+                id: readString('member_id'),
+                kind: readString('kind') || 'sprite',
+                ...(readString('display_name') ? { display_name: readString('display_name') } : {}),
+                ...(readString('role') ? { role: readString('role') } : {}),
+              }
+        const historyMode = readString('history_mode')
+        const updated = this.inviteMember(room.id, caller, {
+          member: member as never,
+          ...(historyMode ? { history_mode: historyMode as never } : {}),
+        })
+        const invited = updated.members.find(
+          (candidate) => candidate.id === String((member as Record<string, unknown>)['id'] ?? ''),
+        )
+        return tr('room.action.members_invited', {
+          member: invited?.id ?? String((member as Record<string, unknown>)['id'] ?? ''),
+          role: invited?.role ?? 'member',
+        })
+      }
+      case 'members.kick': {
+        const memberId = readString('member_id')
+        this.kickMember(room.id, caller, memberId)
+        return tr('room.action.members_kicked', { member: memberId })
+      }
+      case 'members.set_role': {
+        const memberId = readString('member_id')
+        const role = readString('role')
+        this.setMemberRole(room.id, caller, memberId, role as 'admin' | 'member')
+        return tr('room.action.members_role_changed', { member: memberId, role })
+      }
+      case 'room.leave': {
+        this.leaveRoom(room.id, caller)
+        return tr('room.action.left', { room: room.name })
+      }
+      case 'room.transfer_owner': {
+        const target = readString('target_member_id')
+        this.transferOwner(room.id, caller, target)
+        return tr('room.action.owner_transferred', { member: target })
+      }
+      case 'edit_message': {
+        const result = await this.editMessage(
+          room.id,
+          caller,
+          readString('message_id'),
+          readString('content') || request.message,
+        )
+        return tr('room.action.edited', {
+          seq: result.message.seq,
+          version: result.message.edit_version,
+        })
+      }
+      case 'recall_message': {
+        const result = this.recallMessage(room.id, caller, readString('message_id'))
+        return tr('room.action.recalled', { seq: result.message.seq })
+      }
+      case 'forward_messages': {
+        const sourceRoomId = readString('source_room_id')
+        const rawIds = extra['message_ids']
+        const messageIds = Array.isArray(rawIds)
+          ? rawIds.map((item) => String(item))
+          : readString('message_id')
+            ? [readString('message_id')]
+            : []
+        const result = await this.forwardMessages(room.id, caller, {
+          sourceRoomId,
+          messageIds,
+          ...(readString('note') ? { note: readString('note') } : {}),
+        })
+        return tr('room.action.forwarded', {
+          count: result.forwarded_count,
+          target: room.name,
+        })
+      }
+      case 'react': {
+        const result = this.toggleReaction(
+          room.id,
+          caller,
+          readString('message_id'),
+          readString('emoji'),
+          (readString('mode') || 'toggle') as 'toggle' | 'add' | 'remove',
+        )
+        return tr(result.added ? 'room.action.reaction_added' : 'room.action.reaction_removed', {
+          emoji: result.emoji,
+          seq: result.message.seq,
+        })
+      }
+      case 'messages.search': {
+        const q = readString('q') || request.message
+        const results = this.searchMessages(
+          room.id,
+          {
+            q,
+            ...(readString('speaker_id') ? { speakerId: readString('speaker_id') } : {}),
+            ...(extra['has_attachments'] === true ? { hasAttachments: true } : {}),
+            limit: Number.isFinite(Number(extra['limit'])) ? Number(extra['limit']) : 20,
+          },
+          caller,
+        )
+        if (results.length === 0) {
+          return tr('room.action.search_empty', { query: q })
+        }
+        const lines = [tr('room.action.search_header', { count: results.length, query: q })]
+        for (const message of results) {
+          lines.push(
+            tr('room.action.search_line', {
+              seq: message.seq,
+              speaker: message.speaker_name,
+              content: truncateExcerpt(message.content, 200),
+            }),
+          )
+        }
+        return lines.join('\n')
+      }
+      case 'dm': {
+        if (!room.allow_member_dm) {
+          throw new Error(tr('room.dm_disabled', { room: room.name }))
+        }
+        const targetId = readString('member_id') || readString('to')
+        const target = room.members.find((member) => member.id === targetId)
+        if (!target) {
+          throw new Error(tr('room.member_not_active', { member: targetId, room: room.name }))
+        }
+        const ownerId = memberOwnerId(target)
+        if (!ownerId) throw new Error(tr('room.dm_target_unavailable', { member: target.id }))
+        const actor = this.resolveCaller(room, caller)
+        const channelKey = `room_dm:${room.id}:${target.id}`
+        const message = this.mailbox.appendMessage({
+          channel_key: channelKey,
+          channel_label: room.name,
+          speaker_kind: actor.kind,
+          speaker_id: actor.participant_id?.trim() || actor.id,
+          speaker_name: actor.display_name,
+          content: request.message,
+          extra: { room_id: room.id, member_id: actor.id, direct_message: true },
+        })
+        await this.router.routeInbound(ownerId, message, {
+          is_mention: true,
+          is_direct: true,
+          is_system_alert: false,
+          attention_mode: 'immediate',
+          render_content: tr('room.dm_inbound', {
+            room: room.name,
+            speaker: actor.display_name,
+            content: request.message,
+          }),
+          source: 'room',
+          room_id: room.id,
+        })
+        return tr('room.action.dm_sent', { member: target.id })
+      }
+      default:
+        throw new Error(tr('room.unknown_action', { action }))
+    }
   }
 }

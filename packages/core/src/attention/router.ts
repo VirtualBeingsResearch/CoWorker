@@ -442,7 +442,7 @@ export class AttentionRouter {
   readUnread(
     ownerId: string,
     channelKey: string,
-    options: { limit?: number; markRead?: boolean } = {},
+    options: { limit?: number; markRead?: boolean; minSeq?: number } = {},
   ): ReadUnreadResult {
     const target = this.targets.get(ownerId.trim())
     const result = this.mailbox.readUnread(ownerId, channelKey, options)

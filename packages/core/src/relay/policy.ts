@@ -1,6 +1,8 @@
 const REGISTRATION_PATH = /^\/api\/communicate\/register\/[^/%\\]+$/
 const SSE_PATH = /^\/sse\/[^/%\\]+$/
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)(\/messages)?$/
+const ROOM_SUBPATH =
+  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
 
 /**
  * A single room identifier. Percent-encoded characters are rejected so an
@@ -14,16 +16,60 @@ function isSafeRoomSegment(segment: string): boolean {
 
 /**
  * Rooms API routes the Desktop/Workbench surface needs. `/api/rooms` is the
- * collection; a room ID may be read, updated, or deleted, and its messages are
- * listable/appendable. Nothing here reaches administration or configuration.
+ * collection; a room ID may be read, updated, or deleted, and its messages,
+ * governance, attachment, search, and analytics sub-resources are reachable.
+ * Every route is still guarded by the communication token; node-private
+ * administrator analytics lives under `/api/admin/*` and is never allowed.
  */
 function roomRouteAllowed(method: string, pathname: string): boolean {
   if (pathname === '/api/rooms') return method === 'GET' || method === 'POST'
   const match = ROOM_PATH.exec(pathname)
-  if (!match) return false
-  if (!isSafeRoomSegment(match[1]!)) return false
-  if (match[2]) return method === 'GET' || method === 'POST'
-  return method === 'GET' || method === 'PATCH' || method === 'DELETE'
+  if (match) {
+    if (!isSafeRoomSegment(match[1]!)) return false
+    if (match[2]) return method === 'GET' || method === 'POST'
+    return method === 'GET' || method === 'PATCH' || method === 'DELETE'
+  }
+  const sub = ROOM_SUBPATH.exec(pathname)
+  if (!sub) return false
+  if (!isSafeRoomSegment(sub[1]!)) return false
+  const resource = sub[2]!
+  const second = sub[3]
+  const third = sub[4]
+  switch (resource) {
+    case 'messages':
+      if (!second) return method === 'GET' || method === 'POST'
+      if (third === 'recall' || third === 'reactions') return method === 'POST'
+      return method === 'PATCH'
+    case 'members':
+      if (second === 'invite') return method === 'POST'
+      if (third === 'kick') return method === 'POST'
+      if (third === 'role') return method === 'PATCH'
+      return false
+    case 'announcement':
+      return method === 'PUT' || method === 'DELETE'
+    case 'board':
+      if (!second) return method === 'GET' || method === 'POST'
+      return !third && method === 'DELETE'
+    case 'leave':
+    case 'transfer-owner':
+      return !second && method === 'POST'
+    case 'forward':
+    case 'read':
+    case 'typing':
+      return method === 'POST'
+    case 'search':
+    case 'read-receipts':
+    case 'operations':
+    case 'analytics':
+      return method === 'GET'
+    case 'attachments':
+      if (second === 'init' || second === 'prune') return method === 'POST'
+      if (third === 'chunk') return method === 'PUT'
+      if (third === 'complete') return method === 'POST'
+      return !third && method === 'GET'
+    default:
+      return false
+  }
 }
 
 /**

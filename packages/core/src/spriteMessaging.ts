@@ -517,10 +517,20 @@ async function deliverToRoom(
   const room = rooms.getRoom(roomId)
   if (!room) throw new Error(tr('room.missing', { id: roomId }))
   const extra = request.extra ?? {}
+  const action = typeof extra['action'] === 'string' ? extra['action'].trim() : ''
+  if (action) {
+    return await rooms.handleCommunicationAction(roomId, speaker, action, {
+      message: request.message,
+      extra,
+    })
+  }
   const mentions = Array.isArray(extra['mentions'])
     ? extra['mentions'].map((item) => String(item))
     : undefined
   const messageId = typeof extra['message_id'] === 'string' ? extra['message_id'] : undefined
+  const replyToId = typeof extra['reply_to_id'] === 'string' ? extra['reply_to_id'].trim() : ''
+  const threadRootId =
+    typeof extra['thread_root_id'] === 'string' ? extra['thread_root_id'].trim() : ''
   await rooms.postMessage(roomId, {
     speaker_kind: speaker.kind,
     speaker_id: speaker.id,
@@ -531,6 +541,8 @@ async function deliverToRoom(
       ? { attachments: request.attachments }
       : {}),
     ...(messageId ? { message_id: messageId } : {}),
+    ...(replyToId ? { reply_to_id: replyToId } : {}),
+    ...(threadRootId ? { thread_root_id: threadRootId } : {}),
   })
   return tr('room.sent', { room: room.name })
 }

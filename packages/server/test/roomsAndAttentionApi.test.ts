@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  AnalyticsStore,
   AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
   CommunicationTokenRegistry,
   HeuristicAttentionScorer,
   MailboxStore,
+  RoomAttachmentStore,
   RoomManager,
   relayRouteAllowed,
   type MailboxStore as MailboxStoreType,
@@ -29,6 +31,8 @@ interface Fixture {
   scheduler: AttentionFeedbackScheduler
   control: AttentionControl
   rooms: RoomManagerType
+  roomAttachments: RoomAttachmentStore
+  analytics: AnalyticsStore
   app: ReturnType<typeof mountApp>
   events: Array<Record<string, unknown>>
 }
@@ -83,15 +87,22 @@ async function boot(): Promise<Fixture> {
     scorer: mainScorer,
     getIsSleeping: () => harness.runtime.state.is_sleeping,
   })
+  const roomAttachments = new RoomAttachmentStore({ dataDir: harness.config.dataDir })
+  const analytics = new AnalyticsStore({ dataDir: harness.config.dataDir })
   const rooms = new RoomManager({
     dataDir: harness.config.dataDir,
     mailbox,
     router,
+    attachments: roomAttachments,
+    analytics,
     onRoomMessage: (event) => {
       harness.streamHub.broadcast({
         type: 'room.message',
         data: { room: event.room, message: event.message, mentions: event.mentions },
       })
+    },
+    onRoomEvent: (event) => {
+      harness.streamHub.broadcast({ type: event.type, data: event })
     },
   })
   harness.streamHub.registerSse('dsh-client', (payload) => {
@@ -102,15 +113,30 @@ async function boot(): Promise<Fixture> {
     attentionRouter: router,
     attentionControl: control,
     rooms,
+    roomAttachments,
+    analytics,
     adminToken: 'adm-tok',
   })
   cleanups.push(async () => {
     router.shutdown()
     scheduler.close()
+    roomAttachments.close()
+    analytics.close()
     mailbox.close()
     await harness.close()
   })
-  return { harness, mailbox, router, scheduler, control, rooms, app, events }
+  return {
+    harness,
+    mailbox,
+    router,
+    scheduler,
+    control,
+    rooms,
+    roomAttachments,
+    analytics,
+    app,
+    events,
+  }
 }
 
 function roomBody() {
@@ -382,6 +408,593 @@ describe('rooms, mailbox, and attention HTTP API', () => {
     expect(await waitFor(() => events.some((event) => event['type'] === 'attention.updated'))).toBe(
       true,
     )
+  })
+})
+
+describe('room governance, threads, actions, attachments, and analytics API', () => {
+  const createRoom = async (
+    app: Fixture['app'],
+    body: Record<string, unknown>,
+  ): Promise<Response> =>
+    await app.request('/api/rooms', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify(body),
+    })
+
+  const postMessage = async (
+    app: Fixture['app'],
+    roomId: string,
+    body: Record<string, unknown>,
+  ): Promise<Response> =>
+    await app.request(`/api/rooms/${roomId}/messages`, {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify(body),
+    })
+
+  it('creates spaces, channels, governance changes, and role-scoped operations', async () => {
+    const { app } = await boot()
+    const space = await createRoom(app, {
+      id: 'space1',
+      name: 'Space one',
+      kind: 'space',
+      members: [{ id: 'alice', kind: 'user', display_name: 'Alice' }],
+    })
+    expect(space.status).toBe(201)
+    expect(((await space.json()) as Record<string, unknown>)['kind']).toBe('space')
+
+    const channel = await createRoom(app, {
+      id: 'chan',
+      name: 'Channel one',
+      kind: 'channel',
+      space_id: 'space1',
+      members: [
+        { id: 'alice', kind: 'user', display_name: 'Alice' },
+        { id: 'main', kind: 'main', display_name: 'Main' },
+      ],
+      channel_post_policy: 'admins_only',
+      allow_comments: false,
+      allow_member_dm: true,
+      read_receipts_enabled: true,
+      analytics_visibility: 'admins',
+      max_attachment_bytes: 1000,
+      max_room_storage_bytes: 2000,
+    })
+    expect(channel.status).toBe(201)
+    const channelBody = (await channel.json()) as Record<string, unknown>
+    expect(channelBody).toMatchObject({
+      kind: 'channel',
+      space_id: 'space1',
+      channel_post_policy: 'admins_only',
+      allow_comments: false,
+      allow_member_dm: true,
+      read_receipts_enabled: true,
+      analytics_visibility: 'admins',
+      max_attachment_bytes: 1000,
+      max_room_storage_bytes: 2000,
+    })
+    const spaceBody = (await (
+      await app.request('/api/rooms/space1', { headers: COMM })
+    ).json()) as {
+      child_room_ids: string[]
+    }
+    expect(spaceBody.child_room_ids).toContain('chan')
+
+    expect(
+      (
+        await postMessage(app, 'chan', {
+          content: 'member cannot broadcast',
+          sender_id: 'main',
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (await postMessage(app, 'chan', { content: 'owner broadcast', sender_id: 'alice' })).status,
+    ).toBe(201)
+    expect(
+      (
+        await postMessage(app, 'chan', {
+          content: 'comment is disabled',
+          sender_id: 'main',
+          thread_root_id: 'x',
+        })
+      ).status,
+    ).toBe(400)
+
+    const invited = await app.request('/api/rooms/chan/members/invite', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({
+        caller_id: 'alice',
+        member: { id: 'bob', kind: 'user', display_name: 'Bob' },
+        history_mode: 'recent_20',
+      }),
+    })
+    expect(invited.status).toBe(201)
+    const invitedRoom = (await invited.json()) as {
+      members: Array<Record<string, unknown>>
+    }
+    expect(invitedRoom.members.find((member) => member['id'] === 'bob')).toMatchObject({
+      role: 'member',
+      joined_at_seq: 1,
+      history_visible_from_seq: 1,
+    })
+
+    expect(
+      (
+        await app.request('/api/rooms/chan/members/bob/kick', {
+          method: 'POST',
+          headers: COMM,
+          body: JSON.stringify({ caller_id: 'alice' }),
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await app.request('/api/rooms/chan/members/invite', {
+          method: 'POST',
+          headers: COMM,
+          body: JSON.stringify({
+            caller_id: 'alice',
+            member: { id: 'bob', kind: 'user', display_name: 'Bob' },
+            history_mode: 'all',
+          }),
+        })
+      ).status,
+    ).toBe(201)
+    const promoted = await app.request('/api/rooms/chan/members/bob/role', {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'alice', role: 'admin' }),
+    })
+    expect(promoted.status).toBe(200)
+    const transferred = await app.request('/api/rooms/chan/transfer-owner', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'alice', target_member_id: 'bob' }),
+    })
+    expect(transferred.status).toBe(200)
+    const transferredRoom = (await transferred.json()) as {
+      members: Array<Record<string, unknown>>
+    }
+    expect(transferredRoom.members.find((member) => member['id'] === 'bob')?.['role']).toBe('owner')
+    expect(transferredRoom.members.find((member) => member['id'] === 'alice')?.['role']).toBe(
+      'admin',
+    )
+
+    const ownerOps = (await (
+      await app.request('/api/rooms/chan/operations?caller_id=alice', { headers: COMM })
+    ).json()) as { operations: Array<{ id: string }>; caller_role: string }
+    expect(ownerOps.caller_role).toBe('admin')
+    expect(ownerOps.operations.map((operation) => operation.id)).toContain('room.update_meta')
+    expect(ownerOps.operations.map((operation) => operation.id)).not.toContain('room.delete')
+    const memberOps = (await (
+      await app.request('/api/rooms/chan/operations?caller_id=main', { headers: COMM })
+    ).json()) as { operations: Array<{ id: string }> }
+    expect(memberOps.operations.map((operation) => operation.id)).not.toContain('members.invite')
+    expect(memberOps.operations.map((operation) => operation.id)).toContain('messages.search')
+  })
+
+  it('updates and clears announcements and manages the shared board over HTTP', async () => {
+    const { app } = await boot()
+    await createRoom(app, roomBody())
+    const set = await app.request('/api/rooms/frontend/announcement', {
+      method: 'PUT',
+      headers: COMM,
+      body: JSON.stringify({
+        caller_id: 'alice',
+        content: 'No deploys before the review',
+        mention_all: true,
+      }),
+    })
+    expect(set.status).toBe(200)
+    const withAnnouncement = (await set.json()) as {
+      announcement: Record<string, unknown> | null
+    }
+    expect(withAnnouncement.announcement).toMatchObject({
+      content: 'No deploys before the review',
+      version: 1,
+      updated_by: 'alice',
+    })
+    const messages = (await (
+      await app.request('/api/rooms/frontend/messages', { headers: COMM })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(messages.messages.at(-1)?.['content']).toContain('No deploys before the review')
+    expect(messages.messages.at(-1)?.['mentions']).toContain('all')
+
+    expect(
+      (
+        await app.request('/api/rooms/frontend/announcement', {
+          method: 'DELETE',
+          headers: COMM,
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        (await (await app.request('/api/rooms/frontend', { headers: COMM })).json()) as {
+          announcement: unknown
+        }
+      ).announcement,
+    ).toBeNull()
+
+    const boardItem = await app.request('/api/rooms/frontend/board', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'main', title: 'Publish notes', status: 'in_progress' }),
+    })
+    expect(boardItem.status).toBe(201)
+    const boardRoom = (await boardItem.json()) as { board: Array<Record<string, unknown>> }
+    const item = boardRoom.board[0]!
+    expect(item).toMatchObject({
+      title: 'Publish notes',
+      status: 'in_progress',
+      created_by: 'main',
+    })
+    const listed = (await (
+      await app.request('/api/rooms/frontend/board', { headers: COMM })
+    ).json()) as { board: Array<Record<string, unknown>> }
+    expect(listed.board).toHaveLength(1)
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/board/${String(item['id'])}`, {
+          method: 'DELETE',
+          headers: COMM,
+          body: JSON.stringify({ caller_id: 'main' }),
+        })
+      ).status,
+    ).toBe(200)
+  })
+
+  it('supports threads, edits, reactions, CJK search, history boundaries, and recall', async () => {
+    const { app, events } = await boot()
+    await createRoom(app, roomBody())
+    const rootResponse = await postMessage(app, 'frontend', {
+      content: '项目周报总结 alpha',
+      sender_id: 'alice',
+    })
+    expect(rootResponse.status).toBe(201)
+    const root = (await rootResponse.json()) as { message: Record<string, unknown> }
+    const rootId = String(root.message['message_id'])
+    const replyResponse = await postMessage(app, 'frontend', {
+      content: 'thread reply',
+      sender_id: 'alice',
+      thread_root_id: rootId,
+    })
+    expect(replyResponse.status).toBe(201)
+
+    const topLevel = (await (
+      await app.request('/api/rooms/frontend/messages?include_threads=false', { headers: COMM })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(topLevel.messages).toHaveLength(1)
+    expect(topLevel.messages[0]?.['thread_reply_count']).toBe(1)
+    const threaded = (await (
+      await app.request(`/api/rooms/frontend/messages?thread_root_id=${rootId}`, {
+        headers: COMM,
+      })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(threaded.messages.map((message) => message['content'])).toEqual(['thread reply'])
+
+    const edited = await app.request(`/api/rooms/frontend/messages/${rootId}`, {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'alice', content: '项目周报总结 alpha v2' }),
+    })
+    expect(edited.status).toBe(200)
+    const editedBody = (await edited.json()) as { message: Record<string, unknown> }
+    expect(editedBody.message['edit_version']).toBe(1)
+    expect(
+      await waitFor(() => events.some((event) => event['type'] === 'room.message.edited')),
+    ).toBe(true)
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/messages/${rootId}`, {
+          method: 'PATCH',
+          headers: COMM,
+          body: JSON.stringify({ caller_id: 'main', content: 'nope' }),
+        })
+      ).status,
+    ).toBe(400)
+
+    const reaction = await app.request(`/api/rooms/frontend/messages/${rootId}/reactions`, {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'main', emoji: '👍' }),
+    })
+    expect(reaction.status).toBe(200)
+    expect(((await reaction.json()) as { added: boolean }).added).toBe(true)
+
+    const chinese = (await (
+      await app.request(
+        `/api/rooms/frontend/search?q=${encodeURIComponent('周报')}&viewer_id=alice`,
+        { headers: COMM },
+      )
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(chinese.messages).toHaveLength(1)
+    const english = (await (
+      await app.request(`/api/rooms/frontend/search?q=alpha&viewer_id=alice`, { headers: COMM })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(english.messages).toHaveLength(1)
+
+    await app.request('/api/rooms/frontend/members/invite', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({
+        caller_id: 'alice',
+        member: { id: 'bob', kind: 'user', display_name: 'Bob' },
+        history_mode: 'since_joined',
+      }),
+    })
+    const hiddenForBob = (await (
+      await app.request(
+        `/api/rooms/frontend/search?q=${encodeURIComponent('周报')}&viewer_id=bob`,
+        { headers: COMM },
+      )
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(hiddenForBob.messages).toHaveLength(0)
+    const hiddenMessages = (await (
+      await app.request('/api/rooms/frontend/messages?viewer_id=bob', { headers: COMM })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(hiddenMessages.messages).toHaveLength(0)
+
+    const recalled = await app.request(`/api/rooms/frontend/messages/${rootId}/recall`, {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'alice' }),
+    })
+    expect(recalled.status).toBe(200)
+    expect(((await recalled.json()) as { message: { content: string } }).message.content).toBe('')
+    const afterRecall = (await (
+      await app.request(`/api/rooms/frontend/search?q=${encodeURIComponent('周报')}`, {
+        headers: COMM,
+      })
+    ).json()) as { messages: Array<Record<string, unknown>> }
+    expect(afterRecall.messages).toHaveLength(0)
+  })
+
+  it('records and exposes read receipts only when the room enables them', async () => {
+    const { app } = await boot()
+    await createRoom(app, roomBody())
+    expect(
+      (
+        await app.request('/api/rooms/frontend', {
+          method: 'PATCH',
+          headers: COMM,
+          body: JSON.stringify({ read_receipts_enabled: true }),
+        })
+      ).status,
+    ).toBe(200)
+    const posted = await postMessage(app, 'frontend', {
+      content: 'read receipt target',
+      sender_id: 'alice',
+    })
+    const message = (await posted.json()) as { message: { seq: number } }
+    const marked = await app.request('/api/rooms/frontend/read', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'main', up_to_seq: message.message.seq }),
+    })
+    expect(marked.status).toBe(200)
+    expect(((await marked.json()) as { enabled: boolean }).enabled).toBe(true)
+    const receipts = (await (
+      await app.request('/api/rooms/frontend/read-receipts?caller_id=alice', { headers: COMM })
+    ).json()) as {
+      enabled: boolean
+      cursors: Array<{ member_id: string; owner_id: string; last_read_seq: number }>
+    }
+    expect(receipts.enabled).toBe(true)
+    expect(receipts.cursors.find((cursor) => cursor.member_id === 'main')).toMatchObject({
+      owner_id: 'main',
+      last_read_seq: message.message.seq,
+    })
+    await app.request('/api/rooms/frontend', {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ read_receipts_enabled: false }),
+    })
+    const disabled = (await (
+      await app.request('/api/rooms/frontend/read-receipts', { headers: COMM })
+    ).json()) as { enabled: boolean; cursors: unknown[] }
+    expect(disabled).toEqual({ enabled: false, cursors: [] })
+  })
+
+  it('uploads chunked binary attachments and downloads them with HTTP Range', async () => {
+    const { app } = await boot()
+    await createRoom(app, roomBody())
+    const init = await app.request('/api/rooms/frontend/attachments/init', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({
+        filename: 'hello.txt',
+        media_type: 'text/plain',
+        expected_size: 11,
+        caller_id: 'alice',
+      }),
+    })
+    expect(init.status).toBe(201)
+    const upload = (await init.json()) as { upload_id: string; chunk_size: number }
+    expect(upload.chunk_size).toBe(4 * 1024 * 1024)
+    const uploadId = upload.upload_id
+
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/attachments/${uploadId}/chunk?offset=0`, {
+          method: 'PUT',
+          headers: { ...COMM, 'x-upload-offset': '0' },
+          body: new TextEncoder().encode('hello '),
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/attachments/${uploadId}/chunk`, {
+          method: 'PUT',
+          headers: { ...COMM, 'x-upload-offset': '0' },
+          body: new TextEncoder().encode('xx'),
+        })
+      ).status,
+    ).toBe(400)
+    const second = await app.request(`/api/rooms/frontend/attachments/${uploadId}/chunk?offset=6`, {
+      method: 'PUT',
+      headers: COMM,
+      body: new TextEncoder().encode('world'),
+    })
+    expect(second.status).toBe(200)
+    expect(((await second.json()) as { uploaded_bytes: number }).uploaded_bytes).toBe(11)
+
+    const complete = await app.request(`/api/rooms/frontend/attachments/${uploadId}/complete`, {
+      method: 'POST',
+      headers: COMM,
+    })
+    expect(complete.status).toBe(201)
+    const attachment = (await complete.json()) as {
+      attachment_id: string
+      sha256: string
+      size: number
+    }
+    expect(attachment.size).toBe(11)
+    expect(attachment.sha256).toMatch(/^[a-f0-9]{64}$/)
+
+    const download = await app.request(
+      `/api/rooms/frontend/attachments/${attachment.attachment_id}?viewer_id=alice`,
+      { headers: COMM },
+    )
+    expect(download.status).toBe(200)
+    expect(download.headers.get('accept-ranges')).toBe('bytes')
+    expect(download.headers.get('content-type')).toBe('text/plain')
+    expect(await download.text()).toBe('hello world')
+
+    const ranged = await app.request(
+      `/api/rooms/frontend/attachments/${attachment.attachment_id}`,
+      { headers: { ...COMM, range: 'bytes=0-4' } },
+    )
+    expect(ranged.status).toBe(206)
+    expect(ranged.headers.get('content-range')).toBe('bytes 0-4/11')
+    expect(ranged.headers.get('content-length')).toBe('5')
+    expect(await ranged.text()).toBe('hello')
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/attachments/${attachment.attachment_id}`, {
+          headers: { ...COMM, range: 'bytes=20-30' },
+        })
+      ).status,
+    ).toBe(416)
+    expect(
+      (
+        await app.request(
+          `/api/rooms/frontend/attachments/${attachment.attachment_id}?viewer_id=ghost`,
+          { headers: COMM },
+        )
+      ).status,
+    ).toBe(403)
+
+    await app.request('/api/rooms/frontend', {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ max_attachment_bytes: 5 }),
+    })
+    expect(
+      (
+        await app.request('/api/rooms/frontend/attachments/init', {
+          method: 'POST',
+          headers: COMM,
+          body: JSON.stringify({
+            filename: 'too-big.bin',
+            expected_size: 6,
+            caller_id: 'alice',
+          }),
+        })
+      ).status,
+    ).toBe(400)
+
+    expect(
+      (
+        await app.request('/api/rooms/frontend/attachments/prune', {
+          method: 'POST',
+          headers: COMM,
+          body: JSON.stringify({ caller_id: 'main', max_bytes: 0 }),
+        })
+      ).status,
+    ).toBe(403)
+    const pruned = await app.request('/api/rooms/frontend/attachments/prune', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({ caller_id: 'alice', max_bytes: 0 }),
+    })
+    expect(pruned.status).toBe(200)
+    expect(((await pruned.json()) as { evicted: number }).evicted).toBe(1)
+    expect(
+      (
+        await app.request(`/api/rooms/frontend/attachments/${attachment.attachment_id}`, {
+          headers: COMM,
+        })
+      ).status,
+    ).toBe(404)
+  })
+
+  it('enforces room analytics visibility and keeps node analytics content-free', async () => {
+    const { app } = await boot()
+    await createRoom(app, roomBody())
+    const secret = 'secret analytics text'
+    await postMessage(app, 'frontend', { content: `${secret} one`, sender_id: 'alice' })
+    await postMessage(app, 'frontend', { content: `${secret} two`, sender_id: 'alice' })
+    await app.request('/api/rooms/frontend', {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ analytics_visibility: 'owner_only' }),
+    })
+    expect(
+      (await app.request('/api/rooms/frontend/analytics?caller_id=main', { headers: COMM })).status,
+    ).toBe(403)
+    const owner = await app.request('/api/rooms/frontend/analytics?caller_id=alice&days=7', {
+      headers: COMM,
+    })
+    expect(owner.status).toBe(200)
+    const report = (await owner.json()) as {
+      totals: { message_count: number }
+      daily: unknown[]
+    }
+    expect(report.totals.message_count).toBe(2)
+    expect(report.daily).toHaveLength(7)
+
+    expect((await app.request('/api/admin/analytics/summary')).status).toBe(401)
+    expect(
+      (
+        await app.request('/api/admin/analytics/summary', {
+          headers: { authorization: 'Bearer wrong' },
+        })
+      ).status,
+    ).toBe(403)
+    const summary = await app.request('/api/admin/analytics/summary?days=7', { headers: ADMIN })
+    expect(summary.status).toBe(200)
+    const summaryBody = (await summary.json()) as {
+      token_usage: { total_tokens: number }
+      room_activity: { message_count: number }
+      storage: { total_bytes: number; file_count: number }
+    }
+    expect(summaryBody.token_usage.total_tokens).toBe(0)
+    expect(summaryBody.room_activity.message_count).toBe(2)
+    expect(summaryBody.storage).toMatchObject({ total_bytes: 0, file_count: 0 })
+    expect(JSON.stringify(summaryBody)).not.toContain(secret)
+
+    // Administrator visibility lets an admin read the room report.
+    await app.request('/api/rooms/frontend', {
+      method: 'PATCH',
+      headers: COMM,
+      body: JSON.stringify({ analytics_visibility: 'admins' }),
+    })
+    await app.request('/api/rooms/frontend/members/invite', {
+      method: 'POST',
+      headers: COMM,
+      body: JSON.stringify({
+        caller_id: 'alice',
+        member: { id: 'bob', kind: 'user', display_name: 'Bob', role: 'admin' },
+      }),
+    })
+    expect(
+      (await app.request('/api/rooms/frontend/analytics?caller_id=bob', { headers: COMM })).status,
+    ).toBe(200)
   })
 })
 

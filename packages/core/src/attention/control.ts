@@ -8,6 +8,7 @@ import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
 import type { MailboxMessage, MailboxStore, UnreadChannelSummary } from './mailbox.js'
 import type { AttentionRouter } from './router.js'
 import type { AttentionRuleInput } from './heuristicScorer.js'
+import type { RoomManager } from '../rooms/roomManager.js'
 import {
   isAttentionFeedbackVerdict,
   isAttentionMode,
@@ -36,6 +37,8 @@ export interface AttentionControlOptions {
   scheduler?: AttentionFeedbackScheduler | null
   /** Directory that receives oversized `read_unread` dumps; inline only without it. */
   dumpDir?: string | null
+  /** Resolved per read so a room created after startup is still enforced. */
+  getRooms?: () => RoomManager | null
   now?: () => Date
 }
 
@@ -65,6 +68,7 @@ export class AttentionControl {
   private readonly router: AttentionRouter
   private readonly scheduler: AttentionFeedbackScheduler | null
   private readonly dumpDir: string | null
+  private readonly getRooms: (() => RoomManager | null) | null
   private readonly now: () => Date
 
   constructor(options: AttentionControlOptions) {
@@ -73,6 +77,7 @@ export class AttentionControl {
     this.scheduler = options.scheduler ?? null
     const dumpDir = options.dumpDir?.trim()
     this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
+    this.getRooms = options.getRooms ?? null
     this.now = options.now ?? (() => new Date())
   }
 
@@ -148,11 +153,37 @@ export class AttentionControl {
     if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
     const rawLimit = Number(extra['limit'])
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 20
-    const result = this.router.readUnread(ownerId, channel, { limit, markRead: true })
+    // A room member may only read from its own join boundary; the announcement
+    // is room-scoped context and never a global system pin.
+    const rooms = this.getRooms?.() ?? null
+    const room = channel.startsWith('room:') ? rooms?.getRoom(channel.slice('room:'.length)) : null
+    const member = room ? (rooms?.resolveOwnerMember(room.id, ownerId) ?? null) : null
+    const minSeq = member?.history_visible_from_seq
+    const result = this.router.readUnread(ownerId, channel, {
+      limit,
+      markRead: true,
+      ...(minSeq !== undefined ? { minSeq } : {}),
+    })
     if (result.messages.length === 0) {
-      return tr('attention.control.read_empty', { channel })
+      const empty = tr('attention.control.read_empty', { channel })
+      if (!room?.announcement?.content) return empty
+      return [
+        tr('room.inbound_announcement', {
+          version: room.announcement.version,
+          content: room.announcement.content,
+        }),
+        empty,
+      ].join('\n')
     }
     const lines = [tr('attention.control.read_header', { count: result.messages.length, channel })]
+    if (room?.announcement?.content) {
+      lines.push(
+        tr('room.inbound_announcement', {
+          version: room.announcement.version,
+          content: room.announcement.content,
+        }),
+      )
+    }
     for (const message of result.messages) {
       lines.push(
         tr('attention.control.read_line', {
