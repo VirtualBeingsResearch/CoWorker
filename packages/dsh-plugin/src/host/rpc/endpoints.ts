@@ -367,12 +367,30 @@ function roomChannel(
   }
 }
 
+/**
+ * Direct channels that are neither `main` nor a sprite: bubbles, bridged DSH
+ * sessions, and any other conversation id a teammate addressed.
+ *
+ * The directory comes from the durable cache as well as the unread counters.
+ * A direct chat with no unread still exists after a restart; deriving the list
+ * from unread alone used to hide its transcript until a new message arrived.
+ */
 function extraChannels(deps: RpcDependencies, coworkerId: string): Array<Record<string, unknown>> {
   const known = new Set(['main'])
   for (const room of deps.hub.rooms(coworkerId)) known.add(`room:${room.id}`)
+  const keys: string[] = [...Object.keys(deps.hub.unreadByChannel(coworkerId))]
+  try {
+    for (const channel of deps.clientStore?.listMessageChannels(coworkerId) ?? []) {
+      keys.push(channel.channelId)
+    }
+  } catch {
+    // A cache read must never break the baseline.
+  }
   const out: Array<Record<string, unknown>> = []
-  for (const key of Object.keys(deps.hub.unreadByChannel(coworkerId))) {
-    if (known.has(key)) continue
+  for (const key of keys) {
+    // Sprites are listed from the teammate's live directory; rooms and the
+    // main line already have their own entries.
+    if (!key || known.has(key) || key.startsWith('room:') || key.startsWith('sprite:')) continue
     known.add(key)
     const alias = aliasFor(deps, coworkerId, key)
     out.push({
@@ -503,6 +521,51 @@ function isRoomArchived(deps: RpcDependencies, coworkerId: string, roomId: strin
   } catch {
     return false
   }
+}
+
+interface MessageSearchQuery {
+  q?: string
+  speakerId?: string
+  hasAttachments?: boolean
+  limit?: number
+}
+
+/** Read a search query shared by the room and direct-chat routes. */
+function messageSearchQuery(payload: Record<string, unknown>): MessageSearchQuery {
+  const query: MessageSearchQuery = {}
+  if (payload['q'] !== undefined) query.q = str(payload['q'])
+  const speaker = str(payload['speakerId'] ?? payload['speaker_id']).trim()
+  if (speaker) query.speakerId = speaker
+  if (payload['hasAttachments'] !== undefined || payload['has_attachments'] !== undefined) {
+    query.hasAttachments = payload['hasAttachments'] === true || payload['has_attachments'] === true
+  }
+  if (Number.isFinite(Number(payload['limit']))) query.limit = Number(payload['limit'])
+  return query
+}
+
+/**
+ * Search one room: the teammate's persisted index merged with the local cache.
+ *
+ * An archived room is read-only locally, so its remote index is not queried.
+ */
+async function searchRoomChannel(
+  deps: RpcDependencies,
+  coworkerId: string,
+  roomId: string,
+  query: MessageSearchQuery,
+): Promise<Array<Record<string, unknown>>> {
+  const local =
+    deps.clientStore
+      ?.searchMessages(coworkerId, `room:${roomId}`, query)
+      .map(storedMessageSummary) ?? []
+  let remote: Array<Record<string, unknown>> = []
+  if (!isRoomArchived(deps, coworkerId, roomId)) {
+    remote = await deps.pool
+      .searchRoomMessages(coworkerId, roomId, query)
+      .then((list) => list.map(roomMessageSummary))
+      .catch(() => [])
+  }
+  return mergeMessageSummaries([remote, local])
 }
 
 /** Extract a filename from a `Content-Disposition` header (RFC 5987 first). */
@@ -684,7 +747,63 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             }
             return ok({ messages: [...merged.values()] })
           }
-          return ok({ messages: deps.hub.messages(id, channelId, limit) })
+          // A direct chat has no remote history route: the Host answers from
+          // its own cache, in full, so the Client can scroll to the first
+          // retained line instead of stopping at the newest page.
+          return ok({ messages: deps.hub.fullChannelMessages(id, channelId) })
+        }
+        case 'messages.search': {
+          const id = connectionFor(deps, payload)
+          const channelId = str(payload['channelId'] ?? payload['channel_id'], 'main')
+          const query = messageSearchQuery(payload)
+          if (channelId.startsWith('room:')) {
+            const roomId = channelId.slice('room:'.length)
+            return ok({ messages: await searchRoomChannel(deps, id, roomId, query) })
+          }
+          const local =
+            deps.clientStore?.searchMessages(id, channelId, query).map(storedMessageSummary) ?? []
+          return ok({ messages: local })
+        }
+        case 'messages.recall': {
+          const id = connectionFor(deps, payload)
+          const channelId = str(payload['channelId'] ?? payload['channel_id']).trim()
+          const messageId = str(payload['messageId'] ?? payload['message_id']).trim()
+          if (!channelId) return fail('coworker/channel_required', 'channelId is required')
+          if (channelId.startsWith('room:')) {
+            return fail('coworker/room_recall', 'use rooms.messages.recall for room messages')
+          }
+          if (!messageId) return fail('coworker/message_required', 'messageId is required')
+          const stored = deps.clientStore?.getMessage(id, channelId, messageId) ?? null
+          if (deps.clientStore && !stored) {
+            return fail('coworker/message_unknown', 'the message is not in the local cache')
+          }
+          // A direct chat has no server-side transcript, so the recall only
+          // retracts the local copy; the human may only retract their own line.
+          if (stored && !stored.fromUser) {
+            return fail('coworker/recall_forbidden', 'only your own messages can be recalled')
+          }
+          const recalledAt = new Date().toISOString()
+          const recalledBy = 'user'
+          try {
+            deps.clientStore?.applyRecall(id, channelId, messageId, { recalledAt, recalledBy })
+          } catch (error) {
+            return fail(
+              'coworker/recall_failed',
+              error instanceof Error ? error.message : String(error),
+            )
+          }
+          deps.hub.applyLocalRecall(id, channelId, messageId, recalledAt, recalledBy)
+          return ok({
+            message: {
+              id: messageId,
+              channelId,
+              text: '',
+              attachments: [],
+              fromUser: true,
+              recalledAt,
+              recalledBy,
+            },
+          })
         }
         case 'messages.markRead': {
           const id = connectionFor(deps, payload)
@@ -1064,33 +1183,9 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const id = connectionFor(deps, payload)
           const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
           if (!roomId) return fail('coworker/room_required', 'roomId is required')
-          const query = {
-            ...(payload['q'] !== undefined ? { q: str(payload['q']) } : {}),
-            ...(str(payload['speakerId'] ?? payload['speaker_id'])
-              ? { speakerId: str(payload['speakerId'] ?? payload['speaker_id']) }
-              : {}),
-            ...(payload['hasAttachments'] !== undefined || payload['has_attachments'] !== undefined
-              ? {
-                  hasAttachments:
-                    payload['hasAttachments'] === true || payload['has_attachments'] === true,
-                }
-              : {}),
-            ...(Number.isFinite(Number(payload['limit']))
-              ? { limit: Number(payload['limit']) }
-              : {}),
-          }
-          const local =
-            deps.clientStore
-              ?.searchMessages(id, `room:${roomId}`, query)
-              .map(storedMessageSummary) ?? []
-          let remote: Array<Record<string, unknown>> = []
-          if (!isRoomArchived(deps, id, roomId)) {
-            remote = await deps.pool
-              .searchRoomMessages(id, roomId, query)
-              .then((list) => list.map(roomMessageSummary))
-              .catch(() => [])
-          }
-          return ok({ messages: mergeMessageSummaries([remote, local]) })
+          return ok({
+            messages: await searchRoomChannel(deps, id, roomId, messageSearchQuery(payload)),
+          })
         }
         case 'rooms.messages.thread': {
           const id = connectionFor(deps, payload)

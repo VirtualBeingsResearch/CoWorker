@@ -314,6 +314,7 @@
     "chat.removeSticker": "Remove sticker",
     "chat.reply": "Reply",
     "chat.saveEdit": "Save edit",
+    "chat.searchHint": "Searches this conversation's locally cached history.",
     "chat.stickersTab": "Stickers",
     "chat.thread": "Comments",
     "chat.threadEmpty": "No comments yet",

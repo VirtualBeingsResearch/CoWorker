@@ -311,7 +311,7 @@ export function ChatHeader(props: {
       React.createElement(
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: 4, flex: '0 0 auto' } },
-        room && supported
+        channel
           ? React.createElement(
               IconButton,
               {

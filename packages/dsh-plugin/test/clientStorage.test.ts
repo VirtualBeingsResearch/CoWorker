@@ -65,6 +65,34 @@ describe('ClientMessageStore', () => {
     reopened.close()
   })
 
+  it('returns the whole channel transcript, its directory, and one message', () => {
+    const store = new ClientMessageStore(':memory:')
+    store.upsertMessages(
+      Array.from({ length: 150 }, (_, index) =>
+        message({
+          messageId: `m${index + 1}`,
+          seq: index + 1,
+          timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+        }),
+      ),
+    )
+    expect(store.listMessages('c1', 'room:lobby')).toHaveLength(100)
+    const all = store.listAllMessages('c1', 'room:lobby')
+    expect(all).toHaveLength(150)
+    expect(all[0]?.messageId).toBe('m1')
+    expect(all.at(-1)?.messageId).toBe('m150')
+
+    store.upsertMessage(message({ channelId: 'main', messageId: 'dm1', seq: 1, fromUser: true }))
+    const channels = store.listMessageChannels('c1')
+    expect(channels.map((entry) => entry.channelId).sort()).toEqual(['main', 'room:lobby'])
+    expect(channels.find((entry) => entry.channelId === 'main')?.messageCount).toBe(1)
+
+    expect(store.getMessage('c1', 'main', 'dm1')?.messageId).toBe('dm1')
+    expect(store.getMessage('c1', 'main', 'dm1')?.fromUser).toBe(true)
+    expect(store.getMessage('c1', 'main', 'missing')).toBeNull()
+    store.close()
+  })
+
   it('searches with FTS5 and a CJK substring fallback', () => {
     const store = new ClientMessageStore(':memory:')
     store.upsertMessages([

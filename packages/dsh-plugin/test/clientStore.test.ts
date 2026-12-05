@@ -522,6 +522,140 @@ describe('CoworkerStore profile and remark actions', () => {
   })
 })
 
+describe('CoworkerStore direct-chat local actions', () => {
+  it('searches a direct chat through the Host search route', async () => {
+    const harness = fakeStore({
+      'messages.search': () =>
+        ok({
+          messages: [
+            {
+              id: 'm1',
+              actor: 'main',
+              actorName: 'Atlas',
+              text: 'needle',
+              timestamp: '2026-01-02T00:00:00.000Z',
+              fromUser: false,
+            },
+          ],
+        }),
+    })
+    await harness.store.loadBaseline()
+
+    const found = await harness.store.searchMessages('a', 'main', { q: 'needle' })
+
+    expect(found.map((entry) => entry.id)).toEqual(['m1'])
+    expect(
+      harness.calls.find((call) => call.endpoint === 'messages.search')?.payload,
+    ).toMatchObject({ coworkerId: 'a', channelId: 'main', q: 'needle' })
+  })
+
+  it('recalls a direct message locally and clears the transcript body', async () => {
+    const harness = fakeStore({
+      'messages.history': () =>
+        ok({
+          messages: [
+            {
+              id: 'm1',
+              actor: 'user',
+              text: 'secret',
+              timestamp: '2026-01-02T00:00:00.000Z',
+              fromUser: true,
+            },
+          ],
+        }),
+      'messages.recall': () =>
+        ok({
+          message: {
+            id: 'm1',
+            channelId: 'main',
+            text: '',
+            recalledAt: '2026-01-02T02:00:00.000Z',
+            recalledBy: 'user',
+          },
+        }),
+    })
+    await harness.store.loadBaseline()
+    await harness.store.loadChannelHistory('a', 'main')
+    const target = harness.store
+      .getSnapshot()
+      .messages['a::main']!.find((entry) => entry.id === 'm1')!
+
+    await harness.store.recallMessage(target)
+
+    const recalled = harness.store
+      .getSnapshot()
+      .messages['a::main']!.find((entry) => entry.id === 'm1')!
+    expect(recalled.text).toBe('')
+    expect(recalled.attachments).toEqual([])
+    expect(recalled.recalledAt).toBe('2026-01-02T02:00:00.000Z')
+    expect(
+      harness.calls.find((call) => call.endpoint === 'messages.recall')?.payload,
+    ).toMatchObject({ coworkerId: 'a', channelId: 'main', messageId: 'm1' })
+  })
+
+  it('reloads a direct chat from the local cache when it opens', async () => {
+    const harness = fakeStore({
+      'messages.history': () =>
+        ok({
+          messages: [
+            {
+              id: 'old',
+              actor: 'main',
+              text: 'first line',
+              timestamp: '2026-01-01T00:00:00.000Z',
+              fromUser: false,
+            },
+          ],
+        }),
+    })
+    await harness.store.loadBaseline()
+
+    harness.store.selectConversation('a', 'main')
+
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().messages['a::main']?.map((entry) => entry.id)).toContain(
+        'old',
+      )
+    })
+    expect(
+      harness.calls.find((call) => call.endpoint === 'messages.history')?.payload,
+    ).toMatchObject({ coworkerId: 'a', channelId: 'main' })
+  })
+
+  it('applies a direct-chat recall broadcast from another tab', async () => {
+    const harness = fakeStore({
+      'messages.history': () =>
+        ok({
+          messages: [
+            {
+              id: 'm1',
+              actor: 'user',
+              text: 'secret',
+              timestamp: '2026-01-02T00:00:00.000Z',
+              fromUser: true,
+            },
+          ],
+        }),
+    })
+    await harness.store.loadBaseline()
+    await harness.store.loadChannelHistory('a', 'main')
+
+    harness.store.applyEvent('coworker.message.recalled', {
+      coworkerId: 'a',
+      channelId: 'main',
+      messageId: 'm1',
+      recalledAt: '2026-01-02T03:00:00.000Z',
+      recalledBy: 'user',
+    })
+
+    const recalled = harness.store
+      .getSnapshot()
+      .messages['a::main']!.find((entry) => entry.id === 'm1')!
+    expect(recalled.text).toBe('')
+    expect(recalled.recalledAt).toBe('2026-01-02T03:00:00.000Z')
+  })
+})
+
 describe('CoworkerStore room history backfill', () => {
   const historyMessage = (
     id: string,
@@ -560,7 +694,9 @@ describe('CoworkerStore room history backfill', () => {
 
     await harness.store.loadChannelHistory('a', 'room:lobby')
 
-    const request = harness.calls.find((call) => call.endpoint === 'messages.history')
+    const request = harness.calls.find(
+      (call) => call.endpoint === 'messages.history' && call.payload['channelId'] === 'room:lobby',
+    )
     expect(request?.payload).toMatchObject({ coworkerId: 'a', channelId: 'room:lobby' })
     expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual([
       'h1',
@@ -591,7 +727,7 @@ describe('CoworkerStore room history backfill', () => {
     ])
   })
 
-  it('opens a room with its persisted page and never asks for direct-chat history', async () => {
+  it('opens a room with its persisted page and a direct chat from the local cache', async () => {
     const harness = fakeStore({
       'messages.history': () => ok({ messages: [historyMessage('h1')] }),
     })
@@ -605,8 +741,16 @@ describe('CoworkerStore room history backfill', () => {
     })
 
     harness.store.selectConversation('a', 'main')
-    await Promise.resolve()
-    expect(harness.calls.filter((call) => call.endpoint === 'messages.history')).toHaveLength(1)
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().messages['a::main']?.map((item) => item.id)).toEqual([
+        'h1',
+      ])
+    })
+    const channels = harness.calls
+      .filter((call) => call.endpoint === 'messages.history')
+      .map((call) => call.payload['channelId'])
+    expect(channels).toContain('room:lobby')
+    expect(channels).toContain('main')
   })
 
   it('keeps the live transcript and the error banner quiet when history fails', async () => {
@@ -945,7 +1089,7 @@ describe('CoworkerStore Phase 1B room state', () => {
           },
         }),
       'rooms.leave': () => ok({ room: room('lobby', 'Lobby') }),
-      'rooms.messages.search': () =>
+      'messages.search': () =>
         ok({
           messages: [
             {

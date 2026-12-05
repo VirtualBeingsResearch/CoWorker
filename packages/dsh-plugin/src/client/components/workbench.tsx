@@ -344,8 +344,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
             setEditingMessage(message)
             setDraft(message.text)
           },
-          onRecall: (message) =>
-            void actions.recallRoomMessage(message).catch(() => undefined),
+          onRecall: (message) => void actions.recallMessage(message).catch(() => undefined),
           onOpenThread: (message) => {
             setThreadRoot(message)
             setDrawerMode('thread')
@@ -427,7 +426,24 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   })()
 
   const drawerContent = (() => {
-    if (!room || !activeChannel) return null
+    if (!activeChannel) return null
+    if (drawerMode === 'search') {
+      return React.createElement(SearchPanel, {
+        t,
+        state,
+        actions,
+        channel: activeChannel,
+        room,
+        detail,
+        profileName: state.userProfile.name,
+        onJump: (messageId) => {
+          setFocusMessageId(messageId)
+          setDrawerMode(null)
+        },
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    if (!room) return null
     if (drawerMode === 'settings') {
       return React.createElement(RoomSettingsPanel, {
         t,
@@ -467,21 +483,6 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
         message: preview.message,
         attachment: preview.attachment,
         url: preview.url,
-        onClose: () => setDrawerMode(null),
-      })
-    }
-    if (drawerMode === 'search') {
-      return React.createElement(SearchPanel, {
-        t,
-        state,
-        actions,
-        room,
-        detail,
-        profileName: state.userProfile.name,
-        onJump: (messageId) => {
-          setFocusMessageId(messageId)
-          setDrawerMode(null)
-        },
         onClose: () => setDrawerMode(null),
       })
     }
@@ -534,7 +535,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           )
         : chatBody,
     ),
-    state.view !== 'settings' && room && activeChannel
+    state.view !== 'settings' && activeChannel && (drawerMode === 'search' || room)
       ? React.createElement(
           RightDrawer,
           {

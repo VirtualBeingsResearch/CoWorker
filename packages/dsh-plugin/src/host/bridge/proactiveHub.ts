@@ -210,6 +210,16 @@ export type HubEvent =
         readonly total: number
       }
     }
+  | {
+      readonly type: 'coworker.message.recalled'
+      readonly data: {
+        readonly coworkerId: string
+        readonly channelId: string
+        readonly messageId: string
+        readonly recalledAt: string
+        readonly recalledBy: string
+      }
+    }
 
 export interface ProactiveHubOptions {
   readonly broadcast?: (event: HubEvent) => void
@@ -844,6 +854,73 @@ export class ProactiveHub {
       }
     }
     return list.slice(Math.max(0, list.length - limit))
+  }
+
+  /**
+   * Every retained message of one direct channel, oldest first.
+   *
+   * `messages()` answers with the newest page for the live UI; opening a
+   * direct chat asks for the whole local transcript instead so scrolling up
+   * reaches the first line this installation still caches. A live (in-memory)
+   * copy wins over its stored row because a recall is applied to both.
+   */
+  fullChannelMessages(coworkerId: string, channelId: string): readonly ProactiveMessage[] {
+    const live = this.state(coworkerId).channels.get(channelId) ?? []
+    if (!this.store || channelId.startsWith('room:')) return live
+    let stored: ProactiveMessage[] = []
+    try {
+      stored = this.store
+        .listAllMessages(coworkerId, channelId, { includeThreads: true })
+        .map((message) => this.storedToMessage(message))
+    } catch {
+      // An unreadable cache simply leaves the live list in place.
+    }
+    if (stored.length === 0) return live
+    const liveById = new Map(live.map((message) => [message.id, message]))
+    const merged = stored.map((message) => liveById.get(message.id) ?? message)
+    const storedIds = new Set(stored.map((message) => message.id))
+    for (const message of live) {
+      if (!storedIds.has(message.id)) merged.push(message)
+    }
+    return merged
+  }
+
+  /**
+   * Apply a direct-chat recall to the live cache and tell every open tab.
+   *
+   * A direct chat has no server-side transcript, so the recall is a local
+   * retraction: the cached row loses its body and the partner's own memory is
+   * untouched.
+   */
+  applyLocalRecall(
+    coworkerId: string,
+    channelId: string,
+    messageId: string,
+    recalledAt: string,
+    recalledBy: string,
+  ): void {
+    const state = this.states.get(coworkerId)
+    const list = state?.channels.get(channelId)
+    if (state && list) {
+      const index = list.findIndex((message) => message.id === messageId)
+      if (index >= 0) {
+        const next = [...list]
+        next[index] = {
+          ...next[index]!,
+          text: '',
+          attachments: [],
+          forwardedItems: [],
+          recalledAt,
+          recalledBy,
+          editedAt: null,
+        }
+        state.channels.set(channelId, next)
+      }
+    }
+    this.emit({
+      type: 'coworker.message.recalled',
+      data: { coworkerId, channelId, messageId, recalledAt, recalledBy },
+    })
   }
 
   rooms(coworkerId: string): readonly ProactiveRoom[] {

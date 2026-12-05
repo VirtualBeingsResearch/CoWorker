@@ -581,6 +581,70 @@ export class ClientMessageStore {
     return this.hydrateThreads(rows)
   }
 
+  /**
+   * Every cached message of one channel, oldest first.
+   *
+   * A direct chat opens with the whole retained transcript instead of a newest
+   * page, so scrolling to the top reaches the first line this installation
+   * still has. Rooms page from the server instead and do not use this.
+   */
+  listAllMessages(
+    coworkerId: string,
+    channelId: string,
+    options: { includeThreads?: boolean } = {},
+  ): StoredClientMessage[] {
+    const filters = ['coworker_id = ?', 'channel_id = ?']
+    if (options.includeThreads !== true) filters.push('thread_root_id IS NULL')
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM client_messages
+         WHERE ${filters.join(' AND ')}
+         ORDER BY seq ASC, id ASC`,
+      )
+      .all(coworkerId, channelId) as Array<Record<string, unknown>>
+    return this.hydrateThreads(rows)
+  }
+
+  /**
+   * One cached message, or `null` when the channel never received it.
+   *
+   * Used to authorize a local recall: only the human's own line may be
+   * retracted from the cache.
+   */
+  getMessage(coworkerId: string, channelId: string, messageId: string): StoredClientMessage | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM client_messages
+         WHERE coworker_id = ? AND channel_id = ? AND message_id = ?
+         LIMIT 1`,
+      )
+      .get(coworkerId, channelId, messageId) as Record<string, unknown> | undefined
+    if (!row) return null
+    return this.hydrateThreads([row])[0] ?? null
+  }
+
+  /** Channels that still hold at least one message, most recently used first. */
+  listMessageChannels(
+    coworkerId: string,
+  ): Array<{ channelId: string; messageCount: number; latestAt: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT channel_id, COUNT(*) AS message_count, MAX(timestamp) AS latest_at
+         FROM client_messages
+         WHERE coworker_id = ?
+         GROUP BY channel_id
+         ORDER BY latest_at DESC`,
+      )
+      .all(coworkerId) as Array<Record<string, unknown>>
+    return rows
+      .map((row) => ({
+        channelId: text(row['channel_id']),
+        messageCount: numberValue(row['message_count']),
+        latestAt: text(row['latest_at']),
+      }))
+      .filter((entry) => entry.channelId !== '')
+  }
+
   private hydrateThreads(rows: Array<Record<string, unknown>>): StoredClientMessage[] {
     if (rows.length === 0) return []
     const hydrated = this.db

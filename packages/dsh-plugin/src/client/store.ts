@@ -727,9 +727,9 @@ export class CoworkerStore {
         onlineCount: this.onlineCountOf(coworkers),
       })
       this.hostRouteGone = false
-      // A restored room selection still needs its persisted transcript: the
-      // Host cache only holds messages received since this process started.
-      if (active && activeChannelId.startsWith('room:')) {
+      // A restored selection still needs its full transcript: `baseline`
+      // carries the newest page, and the Host answers the rest from its cache.
+      if (active && activeChannelId) {
         void this.loadChannelHistory(active, activeChannelId)
       }
       return true
@@ -792,7 +792,8 @@ export class CoworkerStore {
     this.markRead(channelId, false, coworkerId)
     if (!this.state.details[coworkerId]) void this.refreshCoworker(coworkerId)
     // A room transcript is only as old as this DSH process; pull the persisted
-    // page so reopening or restarting does not blank the conversation.
+    // page (rooms) or the full local history (direct chats) so reopening or
+    // restarting does not blank the conversation.
     void this.loadChannelHistory(coworkerId, channelId)
     // Phase 1B capabilities, receipts, and the local read cursor are loaded
     // when a room is opened; a legacy server reports protocol_version 0 and the
@@ -876,15 +877,16 @@ export class CoworkerStore {
   }
 
   /**
-   * Backfill one room transcript from the teammate's persisted mailbox.
+   * Backfill one conversation from the Host's durable cache.
    *
-   * `baseline` only carries the Host's in-memory cache, so a freshly started
-   * DSH would otherwise show an empty room even though the room itself and its
-   * messages still exist on the teammate. Direct messages have no history
-   * route and stay cache-only; non-room channels are ignored here.
+   * A room merges the teammate's persisted page; a direct chat has no remote
+   * history route and the Host returns its whole local transcript, so scrolling
+   * up reaches the first line this DSH installation still retains. The call is
+   * best-effort: an offline teammate or an older Host must never replace the
+   * live transcript with an error.
    */
   async loadChannelHistory(coworkerId: string, channelId: string, limit = 300): Promise<void> {
-    if (this.disposed || !channelId.startsWith('room:')) return
+    if (this.disposed) return
     const key = messageKey(coworkerId, channelId)
     if (this.historyLoads.has(key)) return
     this.historyLoads.add(key)
@@ -1378,6 +1380,40 @@ export class CoworkerStore {
     }
   }
 
+  /**
+   * Recall one message in whatever conversation it belongs to.
+   *
+   * A room recalls through the teammate and keeps a server-side tombstone; a
+   * direct chat has no server-side transcript, so the Host retracts only its
+   * local cache and tells every open tab.
+   */
+  async recallMessage(message: UiMessage): Promise<void> {
+    if (message.channelId.startsWith('room:')) {
+      return this.recallRoomMessage(message)
+    }
+    try {
+      const result = await this.call<Record<string, unknown>>('messages.recall', {
+        coworkerId: message.coworkerId,
+        channelId: message.channelId,
+        messageId: message.id,
+      })
+      const updated = asMessage(
+        {
+          ...record(result['message']),
+          id: message.id,
+          text: '',
+          attachments: [],
+          fromUser: message.fromUser,
+        },
+        message.coworkerId,
+        message.channelId,
+      )
+      if (updated) this.replaceMessageEverywhere(updated)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
   /** Toggle one emoji reaction with an optimistic transcript update. */
   async reactToMessage(message: UiMessage, emoji: string): Promise<void> {
     const roomId = message.channelId.startsWith('room:')
@@ -1438,24 +1474,32 @@ export class CoworkerStore {
     }
   }
 
-  /** Local + remote search over one room, including archived read-only rooms. */
+  /** Search one conversation: rooms merge the remote index, direct chats are local-only. */
+  async searchMessages(
+    coworkerId: string,
+    channelId: string,
+    query: { q?: string; hasAttachments?: boolean; speakerId?: string; limit?: number },
+  ): Promise<UiMessage[]> {
+    try {
+      const result = await this.call<Record<string, unknown>>('messages.search', {
+        coworkerId,
+        channelId,
+        ...query,
+      })
+      return array(result['messages'])
+        .map((item) => asMessage(item, coworkerId, channelId))
+        .filter((item): item is UiMessage => item !== null)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
   async searchRoomMessages(
     coworkerId: string,
     roomId: string,
     query: { q?: string; hasAttachments?: boolean; speakerId?: string; limit?: number },
   ): Promise<UiMessage[]> {
-    try {
-      const result = await this.call<Record<string, unknown>>('rooms.messages.search', {
-        coworkerId,
-        roomId,
-        ...query,
-      })
-      return array(result['messages'])
-        .map((item) => asMessage(item, coworkerId, `room:${roomId}`))
-        .filter((item): item is UiMessage => item !== null)
-    } catch (error) {
-      throw this.failure(error)
-    }
+    return this.searchMessages(coworkerId, `room:${roomId}`, query)
   }
 
   async loadThreadMessages(
@@ -2814,6 +2858,33 @@ export class CoworkerStore {
         return
       }
       this.upsertRoom(coworkerId, merged)
+      return
+    }
+    if (type === 'coworker.message.recalled') {
+      const coworkerId = text(data['coworkerId'])
+      const channelId = text(data['channelId'] ?? data['channel_id'])
+      const messageId = text(data['messageId'] ?? data['message_id'])
+      if (!coworkerId || !channelId || !messageId) return
+      const existing = (this.state.messages[messageKey(coworkerId, channelId)] ?? []).find(
+        (item) => item.id === messageId,
+      )
+      const updated: UiMessage = {
+        ...(existing ?? {
+          id: messageId,
+          coworkerId,
+          channelId,
+          actor: 'user',
+          text: '',
+          timestamp: new Date().toISOString(),
+          fromUser: true,
+        }),
+        text: '',
+        attachments: [],
+        editedAt: null,
+        recalledAt: text(data['recalledAt'] ?? data['recalled_at']) || new Date().toISOString(),
+        recalledBy: text(data['recalledBy'] ?? data['recalled_by']) || 'user',
+      }
+      this.replaceMessageEverywhere(updated)
       return
     }
     if (

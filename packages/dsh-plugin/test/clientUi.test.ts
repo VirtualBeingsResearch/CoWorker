@@ -175,6 +175,15 @@ describe('aggregated chat UI', () => {
     expect(messageRow).toContain('secondaryRoleLabel')
   })
 
+  it('searches and recalls direct chats from the local cache', () => {
+    // Search is no longer a room-only header action, and a direct recall goes
+    // through the local store instead of the room RPC.
+    expect(header).toContain("t('room.search')")
+    expect(workbench).toContain('channel: activeChannel')
+    expect(workbench).toContain('recallMessage')
+    expect(messageRow).toContain('props.room')
+  })
+
   it('keeps the composer free of upload-pipeline instructions', () => {
     // The composer attaches files directly; it never advertises chunking or a
     // room attachment store the user does not act on.
@@ -332,7 +341,8 @@ describe('Phase 1B native UI surfaces', () => {
     expect(thread).toContain('loadThreadMessages')
     expect(thread).toContain('sendThreadReply')
     expect(thread).toContain('threadMessages')
-    expect(search).toContain('searchRoomMessages')
+    expect(search).toContain('searchMessages')
+    expect(search).toContain('chat.searchHint')
     expect(search).toContain('room.searchAttachments')
     expect(preview).toContain('previewKind')
     expect(preview).toContain("createElement('video'")

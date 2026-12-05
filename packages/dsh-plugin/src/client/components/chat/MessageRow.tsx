@@ -216,7 +216,9 @@ export function MessageRow(props: {
               React.createElement(PinIcon, { size: 14 }),
             )
           : null,
-        message.fromUser
+        // Editing is a room operation; a direct chat has no server-side
+        // transcript to rewrite, so it only offers recall.
+        message.fromUser && props.room
           ? React.createElement(
               IconButton,
               { title: t('chat.edit'), onClick: () => props.onEdit(message) },

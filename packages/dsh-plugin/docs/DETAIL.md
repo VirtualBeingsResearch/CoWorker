@@ -56,10 +56,16 @@ communication token, and records the child URL at runtime.
 - The Relay route policy is read-only outside rooms, profile, status, sprites,
   mailbox unread, and the attention snapshot. Attention writes require a direct
   local/admin connection.
-- Opening a room backfills the newest page of its persisted transcript through
-  `messages.history`, so a restarted DSH still shows the recent room messages.
-  Direct messages have no history route and stay the in-memory cache of this
-  plugin session.
+- Every conversation is cached locally in `client.sqlite`. Opening a direct
+  chat loads its whole retained transcript from that cache, so scrolling up
+  reaches the first line this installation still has; opening a room also
+  merges the newest page of the teammate's persisted transcript through
+  `messages.history`. The cache belongs to this DSH installation: another
+  device or a cleared cache starts without the earlier transcript.
+- Direct messages are local-only. The teammate keeps no per-message direct
+  transcript, so searching and recalling a direct message act on the local
+  cache: a recall retracts the local copy and never edits what the partner has
+  already stored.
 - DSH notifications require an explicit settings toggle; the plugin never asks
   for the browser notification permission on load.
 
@@ -84,5 +90,8 @@ communication token, and records the child URL at runtime.
   本地，显式调用工具才上报搭档；未显式回复的轮次在结束时自动回传最终回答。
 - 审批遵循 `permissions_mode × approvals_reviewer`：本机用户、直接拒绝或搭档代审，
   超时 fail-closed。
-- 打开群聊房间时通过 `messages.history` 回补服务端最近一页已持久化的历史，DSH 重启后
-  仍能看到最近的群聊消息；私聊没有历史路由，仍只保留本插件会话的内存缓存。
+- 每个会话都缓存在本地 `client.sqlite`：打开私聊会从该缓存载入全部保留的转录，向上滚动
+  可以一直看到本机仍保留的第一条；打开群聊还会通过 `messages.history` 合并搭档已持久化
+  的最近一页。缓存仅属于本机 DSH 安装，换设备或清除缓存后不会带回早先记录。
+- 私聊只保存在本地。搭档侧没有逐条的私聊消息库，因此私聊的搜索与撤回都作用于本地缓存：
+  撤回只收回本机副本，不会改写搭档已经存下的内容。

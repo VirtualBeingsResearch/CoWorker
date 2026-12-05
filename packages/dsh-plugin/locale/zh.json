@@ -314,6 +314,7 @@
     "chat.removeSticker": "删除贴纸",
     "chat.reply": "引用",
     "chat.saveEdit": "保存修改",
+    "chat.searchHint": "搜索这段会话的本地缓存历史。",
     "chat.stickersTab": "贴纸",
     "chat.thread": "评论",
     "chat.threadEmpty": "还没有评论",

@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { CoworkerStore } from '../../store.js'
-import type { CoworkerDetail, CoworkerUiState, RoomView, UiMessage } from '../../types.js'
+import type { ChannelView, CoworkerDetail, CoworkerUiState, RoomView, UiMessage } from '../../types.js'
 import {
   Badge,
   Button,
@@ -13,18 +13,19 @@ import {
 } from '../ui.js'
 import { formatTime, messageDisplayName, type Translate } from './shared.js'
 
-/** Room search; the Host merges remote FTS results with the local cache. */
+/** Conversation search; rooms merge the remote index, direct chats stay local. */
 export function SearchPanel(props: {
   t: Translate
   state: CoworkerUiState
   actions: CoworkerStore
-  room: RoomView
+  channel: ChannelView | null
+  room: RoomView | null
   detail: CoworkerDetail | null
   profileName: string
   onJump: (messageId: string) => void
   onClose: () => void
 }): React.ReactElement {
-  const { t, state, actions, room, detail, profileName } = props
+  const { t, state, actions, channel, room, detail, profileName } = props
   const [query, setQuery] = React.useState('')
   const [onlyAttachments, setOnlyAttachments] = React.useState(false)
   const [results, setResults] = React.useState<UiMessage[]>([])
@@ -33,11 +34,11 @@ export function SearchPanel(props: {
   const [searched, setSearched] = React.useState(false)
 
   const run = async (): Promise<void> => {
-    if (!state.activeCoworkerId || loading) return
+    if (!state.activeCoworkerId || !channel || loading) return
     setLoading(true)
     setError(null)
     try {
-      const found = await actions.searchRoomMessages(state.activeCoworkerId, room.id, {
+      const found = await actions.searchMessages(state.activeCoworkerId, channel.id, {
         ...(query.trim() ? { q: query.trim() } : {}),
         ...(onlyAttachments ? { hasAttachments: true } : {}),
         limit: 100,
@@ -89,7 +90,7 @@ export function SearchPanel(props: {
         )
       : null,
     !searched && !loading
-      ? React.createElement(EmptyState, null, t('room.searchHint'))
+      ? React.createElement(EmptyState, null, t(room ? 'room.searchHint' : 'chat.searchHint'))
       : results.length === 0 && searched
         ? React.createElement(EmptyState, null, t('room.searchEmpty'))
         : React.createElement(
@@ -122,7 +123,7 @@ export function SearchPanel(props: {
                   React.createElement(
                     'strong',
                     { style: { fontSize: 11 } },
-                    messageDisplayName(t, message, null, room, detail, profileName),
+                    messageDisplayName(t, message, channel, room, detail, profileName),
                   ),
                   React.createElement(
                     'span',

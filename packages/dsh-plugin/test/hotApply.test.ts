@@ -1757,6 +1757,127 @@ describe('Phase 1B host routes and graceful compatibility', () => {
     expect(rooms.find((room) => room['id'] === 'archived')?.['archivedReason']).toBe('left')
   })
 
+  it('lists a direct channel from the durable cache even without unread', async () => {
+    const { harness, store } = await setup('coworker-phase1b-dm-dir-')
+    const handler = harness.rpc()
+    store.upsertMessage({
+      coworkerId: 'lan',
+      channelId: 'bubble:b1',
+      messageId: 'dm1',
+      seq: 1,
+      actor: 'main',
+      actorName: 'Atlas',
+      text: 'hello from a bubble',
+      timestamp: '2026-01-02T00:00:00.000Z',
+    })
+
+    const baseline = await call(handler, 'baseline')
+    if (!baseline.ok) throw new Error(baseline.error.message)
+    const details = (baseline.value as Record<string, unknown>)['details'] as Array<
+      Record<string, unknown>
+    >
+    const detail = details.find((entry) => entry['coworkerId'] === 'lan')!
+    const channels = detail['channels'] as Array<Record<string, unknown>>
+    // No unread exists in a fresh Host; the cached transcript alone keeps the
+    // conversation reachable after a restart.
+    expect(channels.some((channel) => channel['id'] === 'bubble:b1')).toBe(true)
+    expect(detail['messages']).toMatchObject({ 'bubble:b1': [{ id: 'dm1' }] })
+  })
+
+  it('returns the full direct-chat transcript from the local cache', async () => {
+    const { harness, store } = await setup('coworker-phase1b-dm-history-')
+    const handler = harness.rpc()
+    store.upsertMessages(
+      Array.from({ length: 150 }, (_, index) => ({
+        coworkerId: 'lan',
+        channelId: 'main',
+        messageId: `m${index + 1}`,
+        seq: index + 1,
+        actor: index % 2 === 0 ? 'main' : 'user',
+        actorName: 'Atlas',
+        text: `line ${index + 1}`,
+        timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+        fromUser: index % 2 === 1,
+      })),
+    )
+
+    const history = await call(handler, 'messages.history', {
+      coworkerId: 'lan',
+      channelId: 'main',
+    })
+
+    expect(history.ok).toBe(true)
+    if (!history.ok) throw new Error(history.error.message)
+    const messages = (history.value as { messages: Array<Record<string, unknown>> }).messages
+    // The live UI used to stop at the newest 100; a direct chat opens with the
+    // whole retained transcript so scrolling up reaches the first line.
+    expect(messages).toHaveLength(150)
+    expect(messages[0]?.['id']).toBe('m1')
+    expect(messages.at(-1)?.['id']).toBe('m150')
+  })
+
+  it('searches and recalls a direct message in the local cache', async () => {
+    const { harness, store } = await setup('coworker-phase1b-dm-actions-')
+    const handler = harness.rpc()
+    store.upsertMessages([
+      {
+        coworkerId: 'lan',
+        channelId: 'main',
+        messageId: 'u1',
+        seq: 1,
+        actor: 'user',
+        actorName: 'Alice',
+        text: 'the needle',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: true,
+      },
+      {
+        coworkerId: 'lan',
+        channelId: 'main',
+        messageId: 'p1',
+        seq: 2,
+        actor: 'main',
+        actorName: 'Atlas',
+        text: 'partner line',
+        timestamp: '2026-01-02T00:01:00.000Z',
+      },
+    ])
+
+    const found = await call(handler, 'messages.search', {
+      coworkerId: 'lan',
+      channelId: 'main',
+      q: 'needle',
+    })
+    expect(found.ok).toBe(true)
+    if (!found.ok) throw new Error(found.error.message)
+    const hits = (found.value as { messages: Array<Record<string, unknown>> }).messages
+    expect(hits.map((message) => message['id'])).toEqual(['u1'])
+
+    const recalled = await call(handler, 'messages.recall', {
+      coworkerId: 'lan',
+      channelId: 'main',
+      messageId: 'u1',
+    })
+    expect(recalled.ok).toBe(true)
+    expect(store.getMessage('lan', 'main', 'u1')?.text).toBe('')
+    expect(store.getMessage('lan', 'main', 'u1')?.recalledAt).toBeTruthy()
+    expect(store.searchMessages('lan', 'main', { q: 'needle' })).toHaveLength(0)
+
+    // The partner's line and a room channel are outside this local route.
+    const partner = await call(handler, 'messages.recall', {
+      coworkerId: 'lan',
+      channelId: 'main',
+      messageId: 'p1',
+    })
+    expect(partner.ok).toBe(false)
+    const room = await call(handler, 'messages.recall', {
+      coworkerId: 'lan',
+      channelId: 'room:x',
+      messageId: 'u1',
+    })
+    expect(room.ok).toBe(false)
+  })
+
   it('serves cached media with Range, caches small remote files, and returns 410 for uncached archives', async () => {
     const { harness, store, media, stickers } = await setup('coworker-phase1b-media-')
     store.archiveChannel('lan', 'room:archived', 'kicked')
