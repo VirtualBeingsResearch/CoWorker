@@ -786,6 +786,7 @@ transfer_other_sprite = "{{participant}} 的这段会话已经交给精灵 {{nam
 provider_unknown = "精灵配置的 provider 未注册：{{provider}}"
 tool_forbidden = "精灵不能使用宿主级工具 {{name}}；该操作只能由主线或人类照看者执行。"
 role_required = "创建精灵需要提供非空职责说明。"
+continue_notice = "照看者在管理端点击了“继续运行”。先看看自己的处境与待办，再决定这一轮要做什么。"
 
 [sprite.handoff]
 start = "{{host}} 已把这段对话交给 {{name}} 来处理，之后由 {{name}} 直接回复。"

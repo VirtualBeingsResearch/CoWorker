@@ -84,6 +84,21 @@ test('explains sleeping and archived sprites in place', () => {
   assert.match(spriteAdmin, /已归档：授权会保存，唤醒后才生效。/);
 });
 
+test('lets the caretaker continue a passively sleeping sprite from its strip', () => {
+  assert.match(spriteAdmin, /className="primary mini sprite-state-action"/);
+  assert.match(spriteAdmin, /spriteApiPath\(manifest\.id, 'resume'\)/);
+  assert.match(spriteAdmin, /t\('不用发消息，直接唤醒它开始新一轮'\)/);
+  assert.match(spriteAdmin, /t\(resumeBusy \? '正在继续…' : '继续运行'\)/);
+  assert.match(
+    styles,
+    /\.sprite-state-strip \.sprite-state-action \{[^}]*margin-left:\s*auto;/,
+  );
+  assert.match(
+    styles,
+    /\.sprite-state-strip:has\(\.sprite-state-action\) \{ align-items: center; \}/,
+  );
+});
+
 test('keeps every sprite header action on the same compact scale', () => {
   assert.match(
     styles,

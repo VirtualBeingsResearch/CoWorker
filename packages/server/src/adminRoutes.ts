@@ -4116,6 +4116,43 @@ export function createAdminRouter(options: {
     }
   })
 
+  /**
+   * Wakes a passively sleeping sprite for one more round, the sprite
+   * counterpart of `POST /resume` for the main line. A passive sprite wakes on
+   * an external event, so the caretaker's click is delivered as one: a
+   * message-free wake would leave a brand-new sprite with an empty transcript,
+   * which some providers refuse. The sleeping strip on the sprite's detail
+   * view is where the caretaker sees the state and the matching button.
+   */
+  app.post('/sprites/:sprite_id/resume', (c) => {
+    if (!sprites) {
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
+    if (manifest.status === 'archived') {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    const handle = sprites.get(id)
+    if (!handle) return c.json(spriteFail('api.admin.sprite_not_loaded', { sprite: id }), 409)
+    const runtime = handle.runtime
+    const resumed = runtime.state.is_running && runtime.state.is_sleeping
+    if (resumed) {
+      runtime.pushEvent({
+        participant_id: 'system',
+        content: tr('sprite.continue_notice'),
+        source: 'system',
+      })
+    } else {
+      // Already awake: resuming only clears a paused rest, without a new event.
+      runtime.resume()
+    }
+    audit(c, 'sprite.resume', id, 'ok', `resumed=${resumed}`)
+    return c.json({ resumed, sprite: spriteListItem(handle.manifest) })
+  })
+
   app.post('/sprites/:sprite_id/authorize', async (c) => {
     if (!sprites) {
       return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
