@@ -128,6 +128,140 @@ export function BellOffIcon(props: { size?: number; className?: string }): React
   )
 }
 
+export type IconProps = { size?: number; className?: string }
+
+/** Shared 14px 1.5px currentColor SVG shell for the Coworker icon set. */
+function StrokeIcon(props: IconProps & { children: React.ReactNode }): React.ReactElement {
+  const size = props.size ?? 14
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={props.className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {props.children}
+    </svg>
+  )
+}
+
+export function SearchIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.15 10.15 13.5 13.5" />
+    </StrokeIcon>
+  )
+}
+
+export function BoardIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="3" y="2.75" width="10" height="10.75" rx="1.5" />
+      <path d="M5.75 1.75h4.5v2h-4.5z" />
+      <path d="M5.5 7h5M5.5 9.75h3.5" />
+    </StrokeIcon>
+  )
+}
+
+export function ThreadIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M13.5 9.25a2 2 0 0 1-2 2H6.5L3 13.75v-8.5a2 2 0 0 1 2-2h6.5a2 2 0 0 1 2 2Z" />
+      <path d="M5.75 6.25h4.5M5.75 8.25h2.75" />
+    </StrokeIcon>
+  )
+}
+
+export function PinIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M9.25 1.75 14.25 6.75l-2.1 1.2-2.2 2.2-.45 2.85-4.5-4.5 2.85-.45 2.2-2.2Z" />
+      <path d="M6.25 9.75 1.75 14.25" />
+    </StrokeIcon>
+  )
+}
+
+export function ReplyIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M6.5 3.5 2.5 7.5l4 4" />
+      <path d="M2.5 7.5h5.25a5 5 0 0 1 5 5v.75" />
+    </StrokeIcon>
+  )
+}
+
+export function ForwardIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m9.5 3.5 4 4-4 4" />
+      <path d="M13.5 7.5H8.25a5 5 0 0 0-5 5v.75" />
+    </StrokeIcon>
+  )
+}
+
+export function SmileIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M5.75 9.25c.65.9 1.4 1.35 2.25 1.35s1.6-.45 2.25-1.35" />
+      <path d="M6 6.25h.01M10 6.25h.01" strokeWidth={2} />
+    </StrokeIcon>
+  )
+}
+
+export function DownloadIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M8 2.5v7.5" />
+      <path d="m5 7 3 3 3-3" />
+      <path d="M3 12.5v1h10v-1" />
+    </StrokeIcon>
+  )
+}
+
+export function ChannelIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M6 2.5 4.5 13.5M11 2.5 9.5 13.5" />
+      <path d="M2.5 6h11M2 10h11" />
+    </StrokeIcon>
+  )
+}
+
+export function SpaceIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M1.75 4.5A1.75 1.75 0 0 1 3.5 2.75h2.6l1.5 1.5h4.9a1.75 1.75 0 0 1 1.75 1.75v5.5a1.75 1.75 0 0 1-1.75 1.75h-9A1.75 1.75 0 0 1 1.75 11.5Z" />
+    </StrokeIcon>
+  )
+}
+
+export function EyeIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M1.5 8s2.5-4 6.5-4 6.5 4 6.5 4-2.5 4-6.5 4S1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </StrokeIcon>
+  )
+}
+
+export function EditIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m11.25 2.25 2.5 2.5L6.25 12.25l-3 .75.75-3Z" />
+      <path d="m9.5 4.5 2 2" />
+    </StrokeIcon>
+  )
+}
+
 export type ButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className'> & {
   primary?: boolean
   danger?: boolean
@@ -949,5 +1083,299 @@ export const sharedCss = `
   height: 18px;
   padding: 0;
   border-radius: 999px;
+}
+
+/* --- Phase 1B message affordances --------------------------------------- */
+
+.cw-message-row {
+  position: relative;
+  border-radius: var(--dsw-radius-md, 12px);
+  transition: background-color .12s ease;
+}
+.cw-message-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.05)); }
+
+/* Hover-only toolbar: zero resting visual noise, keyboard accessible. */
+.cw-message-actions {
+  position: absolute;
+  top: -12px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 3px;
+  border: 0.5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.24));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  box-shadow: var(--dsw-elevation-soft, 0 4px 14px rgba(0, 0, 0, 0.08));
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity .12s ease, transform .12s ease;
+}
+.cw-message-row:hover > .cw-message-actions,
+.cw-message-row:focus-within > .cw-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.cw-message-actions .cw-icon-button.cw-icon-button {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  font-size: 13px;
+}
+.cw-quick-emoji.cw-quick-emoji {
+  width: 26px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-quick-emoji.cw-quick-emoji:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+
+.cw-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  padding: 0 7px;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.18));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  color: var(--dsw-alias-label-secondary, #646a73);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.cw-reaction-pill:hover { border-color: var(--dsw-alias-border-l3, rgba(128,128,128,.3)); }
+.cw-reaction-pill.is-active {
+  border-color: var(--dsw-alias-button-primary-fill, #4d6bfe);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.1));
+  color: var(--dsw-alias-button-primary-fill, #4d6bfe);
+}
+
+.cw-thread-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  padding: 2px 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.18));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-button-primary-fill, #4d6bfe);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.cw-thread-bar:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(77, 107, 254, 0.08)); }
+
+.cw-announcement-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+.cw-announcement-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-announcement-body { padding-top: 4px; }
+.cw-announcement-meta {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+}
+
+.cw-file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  box-sizing: border-box;
+}
+.cw-file-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-file-card-meta { font-size: 10px; color: var(--dsw-alias-label-tertiary); }
+
+.cw-sticker-img {
+  display: block;
+  max-width: 140px;
+  max-height: 140px;
+  border: none;
+  background: transparent;
+  object-fit: contain;
+}
+.cw-inline-media {
+  display: block;
+  max-width: 260px;
+  max-height: 220px;
+  border-radius: var(--dsw-radius-md, 12px);
+  object-fit: cover;
+  cursor: zoom-in;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.cw-quota-bar {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  overflow: hidden;
+}
+.cw-quota-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--dsw-alias-button-primary-fill, #4d6bfe);
+  transition: width .2s ease;
+}
+.cw-quota-bar-fill.is-warning { background: var(--dsw-alias-state-warn-primary, #d97706); }
+
+.cw-message-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 520px;
+  margin-bottom: 4px;
+  padding: 3px 8px;
+  border-left: 2px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.3));
+  border-radius: 4px;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.06));
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  text-align: left;
+}
+.cw-message-reply:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+.cw-forward-card {
+  margin-bottom: 5px;
+  padding: 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-read-receipts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+.cw-read-receipts:hover { color: var(--dsw-alias-label-secondary); }
+.cw-edited-pill {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  cursor: pointer;
+}
+.cw-edit-history {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  gap: 2px;
+  padding: 4px;
+}
+.cw-emoji-cell.cw-emoji-cell {
+  width: 32px;
+  min-width: 32px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  font-size: 17px;
+  line-height: 30px;
+  cursor: pointer;
+}
+.cw-emoji-cell.cw-emoji-cell:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.cw-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 6px;
+  padding: 6px;
+}
+.cw-sticker-cell {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  padding: 2px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.cw-sticker-cell img { width: 100%; height: 100%; object-fit: contain; }
+.cw-sticker-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  padding: 0;
+  border-radius: 999px;
+}
+.cw-typing-bar {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 24px 4px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.cw-archive-banner {
+  margin: 8px 16px 0;
+  padding: 7px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 `

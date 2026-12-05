@@ -1,4 +1,6 @@
-import type { ServerResponse } from 'node:http'
+import { createReadStream, mkdirSync, statSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import path from 'node:path'
 import type {
   ApprovalWaterfall,
   DshAttachments,
@@ -27,9 +29,16 @@ import { ProactiveHub, type HubEvent } from './bridge/proactiveHub.js'
 import { ConnectionPool, type ConnectionPoolOptions } from './bridge/connectionPool.js'
 import { CoworkerAgentOrchestrator } from './bridge/agentOrchestrator.js'
 import { createRpcHandler } from './rpc/endpoints.js'
+import { ClientMessageStore } from './storage/clientStore.js'
+import { MediaCache } from './storage/mediaCache.js'
+import { StickerStore } from './storage/stickerStore.js'
 
 const EVENT_PATH = '/coworker/events'
+const MEDIA_PATH = '/coworker/media'
+const STICKER_PATH = '/coworker/stickers'
 const HEARTBEAT_MS = 15_000
+/** Files up to this size are cached automatically; larger ones stream through. */
+const AUTO_CACHE_MAX_BYTES = 25 * 1024 * 1024
 
 interface PluginLogger {
   info(...args: unknown[]): void
@@ -49,6 +58,54 @@ function loggerOf(ctx: DshContext): PluginLogger {
   return { info: () => {}, warn: () => {}, error: () => {} }
 }
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function filenameFromDisposition(value: string | null): string {
+  if (!value) return ''
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(value)
+  if (extended?.[1]) {
+    try {
+      return decodeURIComponent(extended[1].trim())
+    } catch {
+      return extended[1].trim()
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"/i.exec(value) ?? /filename\s*=\s*([^;]+)/i.exec(value)
+  return plain?.[1]?.trim() ?? ''
+}
+
+/**
+ * Parse one RFC 7233 byte-range. Multi-range requests are rejected with 416,
+ * which is the documented response for an unsatisfiable range.
+ */
+function parseByteRange(
+  header: string,
+  size: number,
+): { start: number; end: number } | 'invalid' | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (!match) return 'invalid'
+  const startRaw = match[1] ?? ''
+  const endRaw = match[2] ?? ''
+  if (!startRaw && !endRaw) return 'invalid'
+  if (!startRaw) {
+    const suffix = Number(endRaw)
+    if (!Number.isFinite(suffix) || suffix <= 0 || size <= 0) return 'invalid'
+    return { start: Math.max(0, size - suffix), end: size - 1 }
+  }
+  const start = Number(startRaw)
+  const end = endRaw ? Number(endRaw) : size - 1
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+    return 'invalid'
+  }
+  return { start, end: Math.min(end, size - 1) }
+}
+
 function writeEvent(res: ServerResponse, event: HubEvent | { type: string; data?: unknown }): void {
   if (res.writableEnded || res.destroyed) return
   const data = 'data' in event ? event.data : undefined
@@ -60,6 +117,12 @@ export interface CoworkerHostRuntimeOptions {
   readonly createTransport?: ConnectionPoolOptions['createTransport']
   /** Test seam: use a fake local child launcher. */
   readonly launcher?: LocalCoworkerLauncher
+  /** Test seam: inject an in-memory Client cache instead of the SQLite file. */
+  readonly clientStore?: ClientMessageStore
+  /** Test seam: inject an isolated media cache directory. */
+  readonly mediaCache?: MediaCache
+  /** Test seam: inject an isolated sticker collection. */
+  readonly stickerStore?: StickerStore
 }
 
 /**
@@ -73,6 +136,9 @@ export class CoworkerHost {
   private readonly hub: ProactiveHub
   private readonly pool: ConnectionPool
   private readonly orchestrator: CoworkerAgentOrchestrator
+  private readonly clientStore: ClientMessageStore
+  private readonly mediaCache: MediaCache
+  private readonly stickerStore: StickerStore
   private readonly clients = new Set<ServerResponse>()
   private secrets: CoworkerSecrets = { tokens: {}, adminTokens: {} }
   private ready: Promise<void>
@@ -83,6 +149,14 @@ export class CoworkerHost {
     this.ctx = ctx
     this.logger = loggerOf(ctx)
     this.configValue = resolveInitialConfig(rawConfig)
+    const cacheRoot = path.join(this.configValue.dshHome, 'coworker', 'cache')
+    mkdirSync(cacheRoot, { recursive: true })
+    this.clientStore =
+      runtime.clientStore ?? new ClientMessageStore(path.join(cacheRoot, 'client.sqlite'))
+    this.mediaCache =
+      runtime.mediaCache ?? new MediaCache({ cacheDir: path.join(cacheRoot, 'media') })
+    this.stickerStore =
+      runtime.stickerStore ?? new StickerStore({ directory: path.join(cacheRoot, 'stickers') })
     const workspaceRoot = process.cwd()
     const llm = createDshLlmAdapter({
       get llm() {
@@ -102,6 +176,7 @@ export class CoworkerHost {
       channelNotifications: this.configValue.channelNotifications,
       silentMentionAll: this.configValue.silentMentionAll,
       userName: this.configValue.userProfile.name,
+      store: this.clientStore,
       onCommand: (coworkerId, payload) => this.orchestrator.handleCommand(coworkerId, payload),
       onSessionMessage: (coworkerId, payload) =>
         this.orchestrator.handleSessionMessage(coworkerId, payload),
@@ -174,7 +249,11 @@ export class CoworkerHost {
     this.withService('tools', (scope) => {
       this.orchestrator.registerTools(serviceOf<DshTools>(scope, 'tools'))
     })
-    this.withService('webServer', (scope) => this.registerSse(scope))
+    this.withService('webServer', (scope) => {
+      this.registerSse(scope)
+      this.registerMedia(scope)
+      this.registerStickers(scope)
+    })
     // The RPC registry registers its physical route through the caller's
     // webServer, so the injected scope must carry both services.
     this.withServices(['connection', 'webServer'], (scope) => this.registerRpc(scope))
@@ -244,6 +323,228 @@ export class CoworkerHost {
     this.disposers.push(dispose)
   }
 
+  /** Browser-trust admission shared by the SSE and binary routes. */
+  private rejected(req: IncomingMessage, res: ServerResponse): boolean {
+    const rejection = serviceOf<DshConnection>(this.ctx, 'connection')?.requestRejection({
+      headers: req.headers,
+    })
+    if (rejection === undefined) return false
+    res.writeHead(rejection)
+    res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+    return true
+  }
+
+  private registerMedia(scope: DshContext): void {
+    const webServer = serviceOf<DshWebServer>(scope, 'webServer')
+    if (!webServer) return
+    const dispose = webServer.register({
+      kind: 'prefix',
+      path: MEDIA_PATH,
+      handler: (req, res) => this.handleMedia(req, res),
+    })
+    this.disposers.push(dispose)
+  }
+
+  private registerStickers(scope: DshContext): void {
+    const webServer = serviceOf<DshWebServer>(scope, 'webServer')
+    if (!webServer) return
+    const dispose = webServer.register({
+      kind: 'prefix',
+      path: STICKER_PATH,
+      handler: (req, res) => this.handleSticker(req, res),
+    })
+    this.disposers.push(dispose)
+  }
+
+  private handleSticker(req: IncomingMessage, res: ServerResponse): void {
+    if (this.rejected(req, res)) return
+    const method = (req.method ?? 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD' })
+      res.end()
+      return
+    }
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const stickerId = safeDecode(
+      pathname.slice(STICKER_PATH.length).replace(/^\/+/, '').split('/')[0] ?? '',
+    )
+    const binary = stickerId ? this.stickerStore.readBinary(stickerId) : null
+    if (!binary) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('sticker not found')
+      return
+    }
+    res.writeHead(200, {
+      'content-type': binary.record.mediaType,
+      'content-length': String(binary.data.byteLength),
+      // Sticker ids are immutable, so a browser may cache them indefinitely.
+      'cache-control': 'public, max-age=31536000, immutable',
+      'x-content-type-options': 'nosniff',
+    })
+    if (method === 'HEAD') res.end()
+    else res.end(binary.data)
+    return
+  }
+
+  /**
+   * `GET /coworker/media/:coworkerId/:roomId/:attachmentId`
+   *
+   * Cached files are streamed from disk with full `Range` support. Uncached
+   * files are fetched from the teammate and cached when small. An archived
+   * (left/kicked) room may only serve files that were downloaded before the
+   * archive; everything else is `410 Gone`, matching the local-first policy.
+   */
+  private async handleMedia(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.rejected(req, res)) return
+    const method = (req.method ?? 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET, HEAD' })
+      res.end()
+      return
+    }
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+    const segments = pathname
+      .slice(MEDIA_PATH.length)
+      .replace(/^\/+/, '')
+      .split('/')
+      .map((segment) => safeDecode(segment))
+    const [coworkerId, roomId, attachmentId] = segments
+    if (!coworkerId || !roomId || !attachmentId) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('attachment not found')
+      return
+    }
+    const key = this.mediaCache.keyFor(coworkerId, roomId, attachmentId)
+    const cached = this.mediaCache.get(key)
+    if (cached) {
+      this.serveFile(req, res, cached.localPath, cached.mediaType, cached.filename)
+      return
+    }
+    const archived = this.clientStore.isArchived(coworkerId, `room:${roomId}`)
+    if (archived) {
+      res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('attachment is not available in this archived room')
+      return
+    }
+    const range = typeof req.headers.range === 'string' ? req.headers.range : undefined
+    let fetched: Awaited<ReturnType<ConnectionPool['fetchRoomAttachment']>>
+    try {
+      fetched = await this.pool.fetchRoomAttachment(coworkerId, roomId, attachmentId, range)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.logger.warn(`media proxy ${coworkerId}/${roomId}/${attachmentId} failed: ${message}`)
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('media fetch failed')
+      return
+    }
+    if (!fetched.supported || !fetched.response) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('attachment is unavailable')
+      return
+    }
+    const response = fetched.response
+    const mediaType =
+      response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
+    const filename =
+      filenameFromDisposition(response.headers.get('content-disposition')) || attachmentId
+    const body = Buffer.from(response.body)
+    // A remote 206 is already a partial response; forward it without caching
+    // so a large video starts immediately.
+    if (response.status === 206 && range) {
+      this.sendBuffer(req, res, body, 206, mediaType, filename, {
+        'content-range': response.headers.get('content-range') ?? undefined,
+      })
+      return
+    }
+    if (body.byteLength <= AUTO_CACHE_MAX_BYTES) {
+      const entry = this.mediaCache.putBuffer(
+        { coworkerId, roomId, attachmentId, filename, mediaType },
+        body,
+      )
+      this.serveFile(req, res, entry.localPath, entry.mediaType, entry.filename)
+      return
+    }
+    this.sendBuffer(req, res, body, 200, mediaType, filename, {})
+  }
+
+  private serveFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    filePath: string,
+    mediaType: string,
+    filename: string,
+  ): void {
+    let size: number
+    try {
+      size = statSync(filePath).size
+    } catch {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('attachment is unavailable')
+      return
+    }
+    const range = typeof req.headers.range === 'string' ? req.headers.range : undefined
+    const parsed = range ? parseByteRange(range, size) : null
+    if (parsed === 'invalid') {
+      res.writeHead(416, {
+        'content-range': `bytes */${size}`,
+        'accept-ranges': 'bytes',
+      })
+      res.end()
+      return
+    }
+    const headers: Record<string, string> = {
+      'content-type': mediaType,
+      'accept-ranges': 'bytes',
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'cache-control': 'private, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    }
+    if (parsed) {
+      headers['content-range'] = `bytes ${parsed.start}-${parsed.end}/${size}`
+      headers['content-length'] = String(parsed.end - parsed.start + 1)
+    } else {
+      headers['content-length'] = String(size)
+    }
+    res.writeHead(parsed ? 206 : 200, headers)
+    if ((req.method ?? 'GET').toUpperCase() === 'HEAD') {
+      res.end()
+      return
+    }
+    const stream = createReadStream(
+      filePath,
+      parsed ? { start: parsed.start, end: parsed.end } : {},
+    )
+    stream.on('error', () => {
+      if (!res.writableEnded) res.destroy()
+    })
+    stream.pipe(res)
+  }
+
+  private sendBuffer(
+    req: IncomingMessage,
+    res: ServerResponse,
+    body: Buffer,
+    status: number,
+    mediaType: string,
+    filename: string,
+    extra: Record<string, string | undefined>,
+  ): void {
+    const headers: Record<string, string> = {
+      'content-type': mediaType,
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      'x-content-type-options': 'nosniff',
+      ...(status === 206 ? { 'accept-ranges': 'bytes' } : {}),
+    }
+    if (status !== 206) headers['accept-ranges'] = 'bytes'
+    for (const [name, value] of Object.entries(extra)) {
+      if (value) headers[name] = value
+    }
+    headers['content-length'] = String(body.byteLength)
+    res.writeHead(status, headers)
+    if ((req.method ?? 'GET').toUpperCase() === 'HEAD') res.end()
+    else res.end(body)
+  }
+
   private registerRpc(scope: DshContext): void {
     const connection = serviceOf<DshConnection>(scope, 'connection')
     if (!connection) return
@@ -253,6 +554,9 @@ export class CoworkerHost {
       pool: this.pool,
       hub: this.hub,
       orchestrator: this.orchestrator,
+      clientStore: this.clientStore,
+      mediaCache: this.mediaCache,
+      stickerStore: this.stickerStore,
       tokenConfigured: (id) => Boolean(this.secrets.tokens[id]),
       adminTokenConfigured: (id) => Boolean(this.secrets.adminTokens[id]),
       saveConfig: (next) => this.saveConfig(next),
@@ -400,6 +704,8 @@ export class CoworkerHost {
       config: configForRpc(this.config),
       coworkers: this.pool.list(),
       hub: this.hub.baseline(),
+      stickers: this.stickerStore.list(),
+      cacheStats: this.mediaCache.stats(),
       capabilities: await this.orchestrator.capabilities().catch(() => ({
         presets: [],
         subagents: [],
@@ -430,6 +736,11 @@ export class CoworkerHost {
       }
     }
     await Promise.all([this.pool.stopAll().catch(() => undefined), ...pendingAsyncDisposers])
+    try {
+      this.clientStore.close()
+    } catch {
+      // A store that closed during a failed migration is harmless on teardown.
+    }
   }
 }
 

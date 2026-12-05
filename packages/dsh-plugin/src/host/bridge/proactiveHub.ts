@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import type { ChannelNotificationLevel } from '../config.js'
+import type {
+  ClientEditRecord,
+  ClientForwardedItem,
+  ClientMessageStore,
+  StoredClientMessage,
+} from '../storage/clientStore.js'
 
 export type HubStatus = 'online' | 'offline' | 'connecting' | 'error'
+
+export type RoomArchivedReason = 'left' | 'kicked'
 
 export interface ProactiveMessage {
   readonly id: string
@@ -17,6 +25,20 @@ export interface ProactiveMessage {
   readonly roomId?: string
   readonly mentions?: readonly string[]
   readonly pending?: boolean
+  readonly seq?: number
+  readonly eventId?: string
+  readonly replyToId?: string | null
+  readonly threadRootId?: string | null
+  readonly editedAt?: string | null
+  readonly editVersion?: number
+  readonly editHistory?: readonly ClientEditRecord[]
+  readonly recalledAt?: string | null
+  readonly recalledBy?: string | null
+  readonly forwardedItems?: readonly ClientForwardedItem[]
+  readonly reactions?: Readonly<Record<string, readonly string[]>>
+  readonly threadReplyCount?: number
+  readonly threadLatestAt?: string | null
+  readonly threadLatestSpeaker?: string | null
 }
 
 export interface ProactiveRoom {
@@ -27,6 +49,19 @@ export interface ProactiveRoom {
   readonly defaultUnmentionedPolicy: string
   readonly maxAutoHops: number
   readonly updatedAt: string
+  readonly kind?: 'group' | 'channel' | 'space'
+  readonly spaceId?: string | null
+  readonly childRoomIds?: readonly string[]
+  readonly announcement?: Record<string, unknown> | null
+  readonly board?: readonly Record<string, unknown>[]
+  readonly channelPostPolicy?: 'all' | 'admins_only'
+  readonly allowComments?: boolean
+  readonly allowMemberDm?: boolean
+  readonly readReceiptsEnabled?: boolean
+  readonly analyticsVisibility?: 'owner_only' | 'admins'
+  readonly maxAttachmentBytes?: number
+  readonly maxRoomStorageBytes?: number
+  readonly archivedReason?: RoomArchivedReason | null
 }
 
 export type HubEvent =
@@ -67,6 +102,93 @@ export type HubEvent =
       }
     }
   | {
+      readonly type: 'coworker.room.updated'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+      }
+    }
+  | {
+      readonly type: 'coworker.room.archived'
+      readonly data: {
+        readonly coworkerId: string
+        readonly roomId: string
+        readonly reason: RoomArchivedReason
+        readonly room: ProactiveRoom
+      }
+    }
+  | {
+      readonly type: 'coworker.room.message.edited'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly message: ProactiveMessage
+      }
+    }
+  | {
+      readonly type: 'coworker.room.message.recalled'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly message: ProactiveMessage
+      }
+    }
+  | {
+      readonly type: 'coworker.room.message.reaction'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly message: ProactiveMessage
+        readonly emoji: string
+        readonly actorId: string
+        readonly added: boolean
+      }
+    }
+  | {
+      readonly type: 'coworker.room.announcement.updated'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly announcement: Record<string, unknown> | null
+      }
+    }
+  | {
+      readonly type: 'coworker.room.board.updated'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly board: readonly Record<string, unknown>[]
+      }
+    }
+  | {
+      readonly type: 'coworker.room.member.changed'
+      readonly data: {
+        readonly coworkerId: string
+        readonly room: ProactiveRoom
+        readonly action: string
+        readonly memberId: string
+      }
+    }
+  | {
+      readonly type: 'coworker.room.read_receipts'
+      readonly data: {
+        readonly coworkerId: string
+        readonly roomId: string
+        readonly cursors: readonly Record<string, unknown>[]
+      }
+    }
+  | {
+      readonly type: 'coworker.room.typing'
+      readonly data: {
+        readonly coworkerId: string
+        readonly roomId: string
+        readonly actorId: string
+        readonly actorName: string
+        readonly active: boolean
+        readonly timestamp: string
+      }
+    }
+  | {
       readonly type: 'coworker.attention.updated'
       readonly data: Record<string, unknown>
     }
@@ -104,6 +226,8 @@ export interface ProactiveHubOptions {
   readonly displayName?: (coworkerId: string) => string
   readonly toast?: boolean
   readonly now?: () => Date
+  /** Durable local Client cache; messages survive a DSH restart when present. */
+  readonly store?: ClientMessageStore
   /** `${coworkerId}::${channelId}` -> how much that channel may interrupt. */
   readonly channelNotifications?: Readonly<Record<string, ChannelNotificationLevel>>
   /** `${coworkerId}::${channelId}` keys where `@所有人` does not count as a mention. */
@@ -138,8 +262,21 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+function numberValue(value: unknown): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 function newId(): string {
   return randomBytes(9).toString('base64url')
+}
+
+function boolValue(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)) : []
 }
 
 function normalizeRoom(value: unknown): ProactiveRoom | null {
@@ -152,6 +289,20 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
           Boolean(member) && typeof member === 'object' && !Array.isArray(member),
       )
     : []
+  const kindRaw = text(room['kind']) || 'group'
+  const kind: 'group' | 'channel' | 'space' =
+    kindRaw === 'channel' || kindRaw === 'space' ? kindRaw : 'group'
+  const postPolicyRaw = text(room['channel_post_policy'] ?? room['channelPostPolicy'])
+  const visibilityRaw = text(room['analytics_visibility'] ?? room['analyticsVisibility'])
+  const archivedRaw = text(room['archived_reason'] ?? room['archivedReason'])
+  const announcement = record(room['announcement'])
+  const board = Array.isArray(room['board'])
+    ? room['board'].filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+      )
+    : []
+  const spaceId = text(room['space_id'] ?? room['spaceId'])
   return {
     id,
     name: text(room['name']) || id,
@@ -161,6 +312,26 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
       text(room['default_unmentioned_policy'] ?? room['defaultUnmentionedPolicy']) || 'main_only',
     maxAutoHops: Number(room['max_auto_hops'] ?? room['maxAutoHops'] ?? 0) || 0,
     updatedAt: text(room['updated_at'] ?? room['updatedAt']),
+    kind,
+    spaceId: spaceId || null,
+    childRoomIds: stringList(room['child_room_ids'] ?? room['childRoomIds']),
+    announcement: Object.keys(announcement).length > 0 ? announcement : null,
+    board,
+    channelPostPolicy:
+      postPolicyRaw === 'admins_only' ? 'admins_only' : kind === 'channel' ? 'admins_only' : 'all',
+    allowComments: boolValue(room['allow_comments'] ?? room['allowComments'], true),
+    allowMemberDm: boolValue(room['allow_member_dm'] ?? room['allowMemberDm'], false),
+    readReceiptsEnabled: boolValue(
+      room['read_receipts_enabled'] ?? room['readReceiptsEnabled'],
+      false,
+    ),
+    analyticsVisibility: visibilityRaw === 'admins' ? 'admins' : 'owner_only',
+    maxAttachmentBytes:
+      Number(room['max_attachment_bytes'] ?? room['maxAttachmentBytes']) || 5 * 1024 * 1024 * 1024,
+    maxRoomStorageBytes:
+      Number(room['max_room_storage_bytes'] ?? room['maxRoomStorageBytes']) ||
+      10 * 1024 * 1024 * 1024,
+    archivedReason: archivedRaw === 'left' || archivedRaw === 'kicked' ? archivedRaw : null,
   }
 }
 
@@ -260,6 +431,7 @@ export class ProactiveHub {
   private channelNotifications: Map<string, ChannelNotificationLevel>
   private silentMentionAll: Set<string>
   private userName: string
+  private readonly store: ClientMessageStore | undefined
 
   constructor(options: ProactiveHubOptions = {}) {
     this.options = options
@@ -273,6 +445,7 @@ export class ProactiveHub {
       (options.silentMentionAll ?? []).map((key) => String(key).trim()).filter(Boolean),
     )
     this.userName = (options.userName ?? '').trim()
+    this.store = options.store
   }
 
   /** Refresh settings that affect future notifications without a restart. */
@@ -337,6 +510,212 @@ export class ProactiveHub {
     }
     this.states.set(coworkerId, created)
     return created
+  }
+
+  /** Full channel key used by the durable cache (`room:<id>` for rooms). */
+  private channelKeyOf(message: ProactiveMessage): string {
+    return message.roomId ? `room:${message.roomId}` : message.channelId
+  }
+
+  private roomJson(room: ProactiveRoom): Record<string, unknown> {
+    return {
+      id: room.id,
+      name: room.name,
+      description: room.description,
+      members: room.members,
+      default_unmentioned_policy: room.defaultUnmentionedPolicy,
+      max_auto_hops: room.maxAutoHops,
+      updated_at: room.updatedAt,
+      kind: room.kind ?? 'group',
+      space_id: room.spaceId ?? null,
+      child_room_ids: room.childRoomIds ?? [],
+      announcement: room.announcement ?? null,
+      board: room.board ?? [],
+      channel_post_policy: room.channelPostPolicy ?? 'all',
+      allow_comments: room.allowComments ?? true,
+      allow_member_dm: room.allowMemberDm ?? false,
+      read_receipts_enabled: room.readReceiptsEnabled ?? false,
+      analytics_visibility: room.analyticsVisibility ?? 'owner_only',
+      max_attachment_bytes: room.maxAttachmentBytes ?? 5 * 1024 * 1024 * 1024,
+      max_room_storage_bytes: room.maxRoomStorageBytes ?? 10 * 1024 * 1024 * 1024,
+      archived_reason: room.archivedReason ?? null,
+    }
+  }
+
+  /** Persist one room's metadata when a durable Client store is attached. */
+  private persistRoom(coworkerId: string, room: ProactiveRoom, latestSeq?: number): void {
+    if (!this.store) return
+    try {
+      this.store.upsertChannel(coworkerId, `room:${room.id}`, {
+        kind: room.kind ?? 'group',
+        label: room.name,
+        room: this.roomJson(room),
+        ...(latestSeq !== undefined
+          ? { latestSeq }
+          : { latestSeq: this.store.latestSeq(coworkerId, `room:${room.id}`) }),
+        ...(room.archivedReason ? { archivedReason: room.archivedReason } : {}),
+      })
+    } catch {
+      // A local cache write must never break message delivery.
+    }
+  }
+
+  private messageToStored(message: ProactiveMessage) {
+    return {
+      coworkerId: message.coworkerId,
+      channelId: this.channelKeyOf(message),
+      messageId: message.id,
+      ...(message.eventId ? { eventId: message.eventId } : {}),
+      seq: message.seq ?? 0,
+      actor: message.actor,
+      actorName: message.actorName ?? '',
+      text: message.text,
+      timestamp: message.timestamp,
+      fromUser: message.fromUser,
+      replyToId: message.replyToId ?? null,
+      threadRootId: message.threadRootId ?? null,
+      editedAt: message.editedAt ?? null,
+      editVersion: message.editVersion ?? 0,
+      editHistory: message.editHistory ?? [],
+      recalledAt: message.recalledAt ?? null,
+      recalledBy: message.recalledBy ?? null,
+      forwardedItems: message.forwardedItems ?? [],
+      reactions: message.reactions ?? {},
+      attachments: message.attachments,
+      mentions: message.mentions ?? [],
+      extra: message.extra,
+    }
+  }
+
+  /** Persist one message; a cache failure never interrupts the live stream. */
+  private persistMessage(message: ProactiveMessage): void {
+    if (!this.store) return
+    try {
+      this.store.upsertMessage(this.messageToStored(message))
+    } catch {
+      // Local persistence is best-effort and must not block the fan-out.
+    }
+  }
+
+  private storedToMessage(stored: StoredClientMessage): ProactiveMessage {
+    const roomId = stored.channelId.startsWith('room:')
+      ? stored.channelId.slice('room:'.length)
+      : undefined
+    return {
+      id: stored.messageId,
+      coworkerId: stored.coworkerId,
+      channelId: stored.channelId,
+      actor: stored.actor,
+      actorName: stored.actorName,
+      text: stored.text,
+      attachments: stored.attachments ?? [],
+      extra: stored.extra ?? {},
+      timestamp: stored.timestamp,
+      fromUser: stored.fromUser,
+      ...(roomId ? { roomId } : {}),
+      ...(stored.mentions && stored.mentions.length > 0 ? { mentions: stored.mentions } : {}),
+      seq: stored.seq ?? 0,
+      ...(stored.eventId ? { eventId: stored.eventId } : {}),
+      replyToId: stored.replyToId ?? null,
+      threadRootId: stored.threadRootId ?? null,
+      editedAt: stored.editedAt ?? null,
+      editVersion: stored.editVersion ?? 0,
+      ...(stored.editHistory && stored.editHistory.length > 0
+        ? { editHistory: stored.editHistory }
+        : {}),
+      recalledAt: stored.recalledAt ?? null,
+      recalledBy: stored.recalledBy ?? null,
+      ...(stored.forwardedItems && stored.forwardedItems.length > 0
+        ? { forwardedItems: stored.forwardedItems }
+        : {}),
+      ...(stored.reactions && Object.keys(stored.reactions).length > 0
+        ? { reactions: stored.reactions }
+        : {}),
+      ...(stored.threadReplyCount > 0 ? { threadReplyCount: stored.threadReplyCount } : {}),
+      threadLatestAt: stored.threadLatestAt ?? null,
+      threadLatestSpeaker: stored.threadLatestSpeaker ?? null,
+    }
+  }
+
+  /** Rebuild one room transcript from the durable cache after a restart. */
+  private hydrateRoomMessages(
+    coworkerId: string,
+    roomId: string,
+    limit: number,
+  ): ProactiveMessage[] {
+    if (!this.store) return []
+    try {
+      return this.store
+        .listMessages(coworkerId, `room:${roomId}`, {
+          limit: Math.max(limit, 1),
+          includeThreads: true,
+        })
+        .map((stored) => this.storedToMessage(stored))
+    } catch {
+      return []
+    }
+  }
+
+  private hydrateChannelMessages(
+    coworkerId: string,
+    channelId: string,
+    limit: number,
+  ): ProactiveMessage[] {
+    if (!this.store || channelId.startsWith('room:')) return []
+    try {
+      return this.store
+        .listMessages(coworkerId, channelId, { limit: Math.max(limit, 1) })
+        .map((stored) => this.storedToMessage(stored))
+    } catch {
+      return []
+    }
+  }
+
+  /** Replace a cached message in place, or append it when the event is newer. */
+  private replaceRoomMessage(
+    state: CoworkerState,
+    roomId: string,
+    message: ProactiveMessage,
+  ): void {
+    const list = state.roomMessages.get(roomId) ?? []
+    const index = list.findIndex((item) => item.id === message.id)
+    if (index >= 0) {
+      const next = [...list]
+      next[index] = message
+      state.roomMessages.set(roomId, next)
+    } else {
+      list.push(message)
+      if (list.length > ROOM_LIMIT) list.splice(0, list.length - ROOM_LIMIT)
+      state.roomMessages.set(roomId, list)
+    }
+  }
+
+  private applyRoomSnapshot(coworkerId: string, rawRoom: unknown): ProactiveRoom | null {
+    const raw = record(rawRoom)
+    const room = normalizeRoom(rawRoom)
+    if (!room) return null
+    const state = this.state(coworkerId)
+    const cached = state.rooms.get(room.id)
+    // A partial legacy event may omit fields it does not own (for example a
+    // member change without the announcement). Keep the cached value then.
+    const merged: ProactiveRoom = cached
+      ? {
+          ...room,
+          announcement: 'announcement' in raw ? room.announcement : (cached.announcement ?? null),
+          board: 'board' in raw ? room.board : (cached.board ?? []),
+          childRoomIds:
+            'child_room_ids' in raw || 'childRoomIds' in raw
+              ? room.childRoomIds
+              : (cached.childRoomIds ?? []),
+          archivedReason:
+            'archived_reason' in raw || 'archivedReason' in raw
+              ? room.archivedReason
+              : (cached.archivedReason ?? null),
+        }
+      : room
+    state.rooms.set(room.id, merged)
+    this.persistRoom(coworkerId, merged)
+    return merged
   }
 
   subscribe(listener: (event: HubEvent) => void): () => void {
@@ -442,20 +821,58 @@ export class ProactiveHub {
   }
 
   messages(coworkerId: string, channelId: string, limit = 100): readonly ProactiveMessage[] {
-    const state = this.states.get(coworkerId)
-    const list = state?.channels.get(channelId) ?? []
+    const state = this.state(coworkerId)
+    let list = state.channels.get(channelId) ?? []
+    if (list.length === 0) {
+      const hydrated = this.hydrateChannelMessages(coworkerId, channelId, Math.max(limit, 1))
+      if (hydrated.length > 0) {
+        list = hydrated
+        state.channels.set(channelId, list)
+      }
+    }
     return list.slice(Math.max(0, list.length - limit))
   }
 
   roomMessages(coworkerId: string, roomId: string, limit = 100): readonly ProactiveMessage[] {
-    const state = this.states.get(coworkerId)
-    const list = state?.roomMessages.get(roomId) ?? []
+    const state = this.state(coworkerId)
+    let list = state.roomMessages.get(roomId) ?? []
+    if (list.length === 0) {
+      const hydrated = this.hydrateRoomMessages(coworkerId, roomId, Math.max(limit, 1))
+      if (hydrated.length > 0) {
+        list = hydrated
+        state.roomMessages.set(roomId, list)
+      }
+    }
     return list.slice(Math.max(0, list.length - limit))
   }
 
   rooms(coworkerId: string): readonly ProactiveRoom[] {
-    const state = this.states.get(coworkerId)
-    return state ? [...state.rooms.values()] : []
+    const state = this.state(coworkerId)
+    if (this.store) {
+      try {
+        for (const channel of this.store.listChannels(coworkerId)) {
+          if (!channel.channelId.startsWith('room:')) continue
+          const roomId = channel.channelId.slice('room:'.length)
+          const cached = state.rooms.get(roomId)
+          const room = normalizeRoom({
+            ...channel.room,
+            id: roomId,
+            name: text(channel.room['name']) || channel.label || roomId,
+            kind: text(channel.room['kind']) || channel.kind,
+            archived_reason: channel.archivedReason ?? null,
+          })
+          if (!room) continue
+          if (!cached) {
+            state.rooms.set(roomId, room)
+          } else if (channel.archivedReason && !cached.archivedReason) {
+            state.rooms.set(roomId, { ...cached, archivedReason: channel.archivedReason })
+          }
+        }
+      } catch {
+        // A missing cache row simply leaves the in-memory directory untouched.
+      }
+    }
+    return [...state.rooms.values()]
   }
 
   /**
@@ -475,6 +892,12 @@ export class ProactiveHub {
         if (text(cursor['channel_key']) === channelId) state.readCursors.delete(key)
       }
     }
+    try {
+      this.store?.deleteChannel(coworkerId, channelId)
+    } catch {
+      // The in-memory removal already happened; a stuck cache row is repaired
+      // by the next successful delete.
+    }
     this.emit({
       type: 'coworker.unread',
       data: {
@@ -485,6 +908,62 @@ export class ProactiveHub {
       },
     })
     this.emit({ type: 'coworker.room.deleted', data: { coworkerId, roomId } })
+  }
+
+  /**
+   * Keep a left/kicked room's transcript readable while marking the room
+   * archived. The remote server is gone from this seat's perspective, but all
+   * locally downloaded history and media remain available.
+   */
+  archiveRoom(
+    coworkerId: string,
+    roomId: string,
+    reason: RoomArchivedReason,
+  ): ProactiveRoom | null {
+    const state = this.state(coworkerId)
+    const cached = state.rooms.get(roomId) ?? null
+    if (cached) {
+      const archived: ProactiveRoom = { ...cached, archivedReason: reason }
+      state.rooms.set(roomId, archived)
+      try {
+        this.store?.upsertChannel(coworkerId, `room:${roomId}`, {
+          kind: archived.kind ?? 'group',
+          label: archived.name,
+          room: this.roomJson(archived),
+          latestSeq: this.store.latestSeq(coworkerId, `room:${roomId}`),
+          archivedReason: reason,
+        })
+      } catch {
+        // Keep the archive event flowing even when the local disk is read-only.
+      }
+      this.emit({
+        type: 'coworker.room.archived',
+        data: { coworkerId, roomId, reason, room: archived },
+      })
+      return archived
+    }
+    try {
+      this.store?.archiveChannel(coworkerId, `room:${roomId}`, reason)
+    } catch {
+      // No cached room and no writable store: nothing else to archive.
+    }
+    const fallback: ProactiveRoom = {
+      id: roomId,
+      name: roomId,
+      description: '',
+      members: [],
+      defaultUnmentionedPolicy: 'main_only',
+      maxAutoHops: 0,
+      updatedAt: '',
+      kind: 'group',
+      archivedReason: reason,
+    }
+    state.rooms.set(roomId, fallback)
+    this.emit({
+      type: 'coworker.room.archived',
+      data: { coworkerId, roomId, reason, room: fallback },
+    })
+    return fallback
   }
 
   attention(coworkerId: string): Record<string, unknown> | undefined {
@@ -535,6 +1014,7 @@ export class ProactiveHub {
     }
     if (input.roomId) {
       this.appendRoom(state, input.roomId, message)
+      this.persistMessage(message)
       this.emit({
         type: 'coworker.room.message',
         data: {
@@ -554,8 +1034,256 @@ export class ProactiveHub {
       })
     } else {
       this.appendChannel(state, channelId, message)
+      this.persistMessage(message)
       this.emit({ type: 'coworker.message', data: message })
     }
+    return message
+  }
+
+  /** Convert one raw `MailboxMessage` into the Client-facing message shape. */
+  private messageFromRaw(
+    coworkerId: string,
+    room: ProactiveRoom,
+    rawMessage: Record<string, unknown>,
+    mentions: readonly string[] = [],
+  ): ProactiveMessage {
+    const speakerKind = text(rawMessage['speaker_kind'])
+    const speakerId = text(rawMessage['speaker_id'])
+    const editHistory: ClientEditRecord[] = Array.isArray(rawMessage['edit_history'])
+      ? rawMessage['edit_history'].map((item) => {
+          const entry = record(item)
+          return {
+            version: numberValue(entry['version']),
+            content: text(entry['content']),
+            edited_at: text(entry['edited_at']),
+            edited_by: text(entry['edited_by']),
+          }
+        })
+      : []
+    const forwardedItems: ClientForwardedItem[] = Array.isArray(rawMessage['forwarded_items'])
+      ? rawMessage['forwarded_items'].map((item) => {
+          const entry = record(item)
+          return {
+            speaker_name: text(entry['speaker_name']),
+            content: text(entry['content']),
+            timestamp: text(entry['timestamp']),
+            ...(text(entry['source_channel'])
+              ? { source_channel: text(entry['source_channel']) }
+              : {}),
+            ...(text(entry['source_message_id'])
+              ? { source_message_id: text(entry['source_message_id']) }
+              : {}),
+          }
+        })
+      : []
+    const reactions = record(rawMessage['reactions'])
+    return {
+      id: text(rawMessage['message_id']) || newId(),
+      coworkerId,
+      channelId: `room:${room.id}`,
+      actor: speakerKind === 'sprite' ? speakerId : speakerKind || 'main',
+      actorName: text(rawMessage['speaker_name']) || speakerId || speakerKind || 'member',
+      text: text(rawMessage['content']),
+      attachments: Array.isArray(rawMessage['attachments']) ? rawMessage['attachments'] : [],
+      extra: record(rawMessage['extra']),
+      timestamp: text(rawMessage['created_at']) || this.now().toISOString(),
+      fromUser: speakerKind === 'user',
+      roomId: room.id,
+      mentions,
+      seq: numberValue(rawMessage['seq']),
+      ...(text(rawMessage['event_id']) ? { eventId: text(rawMessage['event_id']) } : {}),
+      replyToId: typeof rawMessage['reply_to_id'] === 'string' ? rawMessage['reply_to_id'] : null,
+      threadRootId:
+        typeof rawMessage['thread_root_id'] === 'string' ? rawMessage['thread_root_id'] : null,
+      editedAt: typeof rawMessage['edited_at'] === 'string' ? rawMessage['edited_at'] : null,
+      editVersion: numberValue(rawMessage['edit_version']),
+      ...(editHistory.length > 0 ? { editHistory } : {}),
+      recalledAt: typeof rawMessage['recalled_at'] === 'string' ? rawMessage['recalled_at'] : null,
+      recalledBy: typeof rawMessage['recalled_by'] === 'string' ? rawMessage['recalled_by'] : null,
+      ...(forwardedItems.length > 0 ? { forwardedItems } : {}),
+      ...(Object.keys(reactions).length > 0
+        ? { reactions: reactions as Record<string, string[]> }
+        : {}),
+      ...(numberValue(rawMessage['thread_reply_count']) > 0
+        ? { threadReplyCount: numberValue(rawMessage['thread_reply_count']) }
+        : {}),
+      threadLatestAt:
+        typeof rawMessage['thread_latest_at'] === 'string' ? rawMessage['thread_latest_at'] : null,
+      threadLatestSpeaker:
+        typeof rawMessage['thread_latest_speaker'] === 'string'
+          ? rawMessage['thread_latest_speaker']
+          : null,
+    }
+  }
+
+  /** Apply a room-wide broadcast (`room.updated`, announcement, board, member). */
+  private ingestRoomControl(
+    state: CoworkerState,
+    payload: Record<string, unknown>,
+    kind: 'updated' | 'announcement' | 'board' | 'member' | 'edited' | 'recalled' | 'reaction',
+  ): ProactiveMessage | null {
+    const data = record(payload['data'])
+    const room = this.applyRoomSnapshot(state.coworkerId, data['room'])
+    if (!room) return null
+    if (kind === 'updated') {
+      this.emit({
+        type: 'coworker.room.updated',
+        data: { coworkerId: state.coworkerId, room },
+      })
+      return null
+    }
+    if (kind === 'announcement') {
+      const announcement = record(data['announcement'])
+      const next = {
+        ...room,
+        announcement: Object.keys(announcement).length > 0 ? announcement : null,
+      }
+      state.rooms.set(room.id, next)
+      this.persistRoom(state.coworkerId, next)
+      this.emit({
+        type: 'coworker.room.announcement.updated',
+        data: {
+          coworkerId: state.coworkerId,
+          room: next,
+          announcement: next.announcement ?? null,
+        },
+      })
+      return null
+    }
+    if (kind === 'board') {
+      const board = Array.isArray(data['board'])
+        ? data['board'].filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+          )
+        : []
+      const next = { ...room, board }
+      state.rooms.set(room.id, next)
+      this.persistRoom(state.coworkerId, next)
+      this.emit({
+        type: 'coworker.room.board.updated',
+        data: { coworkerId: state.coworkerId, room: next, board },
+      })
+      return null
+    }
+    if (kind === 'member') {
+      this.emit({
+        type: 'coworker.room.member.changed',
+        data: {
+          coworkerId: state.coworkerId,
+          room,
+          action: text(data['action']),
+          memberId: text(data['member_id']),
+        },
+      })
+      return null
+    }
+    const mentions = Array.isArray(data['mentions']) ? data['mentions'].map(String) : []
+    const message = this.messageFromRaw(state.coworkerId, room, record(data['message']), mentions)
+    if (kind === 'edited') {
+      try {
+        this.store?.applyEdit(state.coworkerId, `room:${room.id}`, message.id, {
+          text: message.text,
+          editedAt: message.editedAt ?? this.now().toISOString(),
+          editVersion: message.editVersion ?? 0,
+          ...(message.editHistory ? { editHistory: message.editHistory } : {}),
+        })
+      } catch {
+        // Keep the live cache correct even when the local write failed.
+      }
+    } else if (kind === 'recalled') {
+      try {
+        this.store?.applyRecall(state.coworkerId, `room:${room.id}`, message.id, {
+          recalledAt: message.recalledAt ?? this.now().toISOString(),
+          recalledBy: message.recalledBy ?? message.actor,
+        })
+      } catch {
+        // Same as above: persistence is best-effort.
+      }
+    } else {
+      try {
+        this.store?.applyReactions(
+          state.coworkerId,
+          `room:${room.id}`,
+          message.id,
+          (message.reactions ?? {}) as Record<string, string[]>,
+        )
+      } catch {
+        // Same as above: persistence is best-effort.
+      }
+    }
+    this.replaceRoomMessage(state, room.id, message)
+    if (kind === 'edited') {
+      this.emit({
+        type: 'coworker.room.message.edited',
+        data: { coworkerId: state.coworkerId, room, message },
+      })
+    } else if (kind === 'recalled') {
+      this.emit({
+        type: 'coworker.room.message.recalled',
+        data: { coworkerId: state.coworkerId, room, message },
+      })
+    } else {
+      this.emit({
+        type: 'coworker.room.message.reaction',
+        data: {
+          coworkerId: state.coworkerId,
+          room,
+          message,
+          emoji: text(data['emoji']),
+          actorId: text(data['actor_id']),
+          added: data['added'] === true,
+        },
+      })
+    }
+    return message
+  }
+
+  /**
+   * Apply the result of a Host-issued room action without waiting for the SSE
+   * echo. This keeps the UI correct against servers whose broadcast may be
+   * delayed, and keeps offline tests deterministic.
+   */
+  applyRoomUpdate(coworkerId: string, roomValue: unknown): ProactiveRoom | null {
+    const room = this.applyRoomSnapshot(coworkerId, roomValue)
+    if (room) {
+      this.emit({
+        type: 'coworker.room.updated',
+        data: { coworkerId, room },
+      })
+    }
+    return room
+  }
+
+  applyRoomMessageAction(
+    coworkerId: string,
+    kind: 'edited' | 'recalled' | 'reaction',
+    data: Record<string, unknown>,
+  ): ProactiveMessage | null {
+    return this.ingestRoomControl(this.state(coworkerId), { data }, kind)
+  }
+
+  /**
+   * Merge a server-echoed new message without treating it as an edit, so the
+   * transcript is current even when the SSE echo is delayed or unavailable.
+   */
+  applyRoomMessage(
+    coworkerId: string,
+    roomValue: unknown,
+    messageValue: unknown,
+    mentions: readonly string[] = [],
+  ): ProactiveMessage | null {
+    const state = this.state(coworkerId)
+    const room = this.applyRoomSnapshot(coworkerId, roomValue)
+    if (!room) return null
+    const message = this.messageFromRaw(coworkerId, room, record(messageValue), mentions)
+    this.replaceRoomMessage(state, room.id, message)
+    this.persistMessage(message)
+    this.persistRoom(coworkerId, room, message.seq)
+    this.emit({
+      type: 'coworker.room.message',
+      data: { coworkerId, room, message, mentions },
+    })
     return message
   }
 
@@ -570,6 +1298,70 @@ export class ProactiveHub {
     }
     if (type === 'room.message') {
       this.ingestRoom(state, payload)
+      return
+    }
+    if (type === 'room.updated') {
+      this.ingestRoomControl(state, payload, 'updated')
+      return
+    }
+    if (type === 'room.deleted') {
+      const data = record(payload['data'])
+      const roomId = text(data['room_id'] ?? data['roomId'])
+      if (roomId) this.removeRoom(coworkerId, roomId)
+      return
+    }
+    if (type === 'room.message.edited') {
+      this.ingestRoomControl(state, payload, 'edited')
+      return
+    }
+    if (type === 'room.message.recalled') {
+      this.ingestRoomControl(state, payload, 'recalled')
+      return
+    }
+    if (type === 'room.message.reaction') {
+      this.ingestRoomControl(state, payload, 'reaction')
+      return
+    }
+    if (type === 'room.announcement.updated') {
+      this.ingestRoomControl(state, payload, 'announcement')
+      return
+    }
+    if (type === 'room.board.updated') {
+      this.ingestRoomControl(state, payload, 'board')
+      return
+    }
+    if (type === 'room.member.changed') {
+      this.ingestRoomControl(state, payload, 'member')
+      return
+    }
+    if (type === 'room.read_receipts') {
+      const data = record(payload['data'])
+      const roomId = text(data['room_id'] ?? data['roomId'])
+      const cursors = Array.isArray(data['cursors'])
+        ? data['cursors'].filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+          )
+        : []
+      this.emit({
+        type: 'coworker.room.read_receipts',
+        data: { coworkerId, roomId, cursors },
+      })
+      return
+    }
+    if (type === 'room.typing') {
+      const data = record(payload['data'])
+      this.emit({
+        type: 'coworker.room.typing',
+        data: {
+          coworkerId,
+          roomId: text(data['room_id'] ?? data['roomId']),
+          actorId: text(data['actor_id']),
+          actorName: text(data['actor_name']),
+          active: data['active'] !== false,
+          timestamp: text(data['timestamp']) || this.now().toISOString(),
+        },
+      })
       return
     }
     if (type === 'room.read_cursor') {
@@ -640,6 +1432,7 @@ export class ProactiveHub {
       fromUser: false,
     }
     this.appendChannel(state, channelId, message)
+    this.persistMessage(message)
     this.addUnread(state, channelId)
     this.emit({ type: 'coworker.message', data: message })
     if (
@@ -670,26 +1463,13 @@ export class ProactiveHub {
     const rawMessage = record(data['message'])
     if (!room) return
     state.rooms.set(room.id, room)
+    this.persistRoom(state.coworkerId, room, numberValue(rawMessage['seq']))
     const mentions = Array.isArray(data['mentions'])
       ? data['mentions'].map((item) => String(item))
       : []
-    const speakerKind = text(rawMessage['speaker_kind'])
-    const speakerId = text(rawMessage['speaker_id'])
-    const message: ProactiveMessage = {
-      id: text(rawMessage['message_id']) || newId(),
-      coworkerId: state.coworkerId,
-      channelId: `room:${room.id}`,
-      actor: speakerKind === 'sprite' ? speakerId : speakerKind || 'main',
-      actorName: text(rawMessage['speaker_name']) || speakerId || speakerKind || 'member',
-      text: text(rawMessage['content']),
-      attachments: Array.isArray(rawMessage['attachments']) ? rawMessage['attachments'] : [],
-      extra: record(rawMessage['extra']),
-      timestamp: text(rawMessage['created_at']) || this.now().toISOString(),
-      fromUser: speakerKind === 'user',
-      roomId: room.id,
-      mentions,
-    }
+    const message = this.messageFromRaw(state.coworkerId, room, rawMessage, mentions)
     this.appendRoom(state, room.id, message)
+    this.persistMessage(message)
     if (!message.fromUser) this.addUnread(state, `room:${room.id}`)
     this.emit({
       type: 'coworker.room.message',
@@ -734,7 +1514,9 @@ export class ProactiveHub {
     const state = this.state(coworkerId)
     for (const raw of rooms) {
       const room = normalizeRoom(raw)
-      if (room) state.rooms.set(room.id, room)
+      if (!room) continue
+      state.rooms.set(room.id, room)
+      this.persistRoom(coworkerId, room)
     }
   }
 
@@ -753,7 +1535,7 @@ export class ProactiveHub {
       participantId: state.participantId ?? null,
       unread: Object.fromEntries(state.unread),
       totalUnread: this.unreadFor(coworkerId),
-      rooms: [...state.rooms.values()],
+      rooms: this.rooms(coworkerId),
       attention: state.attention ?? null,
     }
   }

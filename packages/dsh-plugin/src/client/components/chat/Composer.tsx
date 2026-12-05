@@ -2,32 +2,54 @@ import * as React from 'react'
 import {
   IconCloseOutlineRegular,
   IconPaperclipOutlineRegular,
+  IconPlusOutlineRegular,
   IconSendOutlineRegular,
+  Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ChannelView, CoworkerDetail, RoomView, UiAttachment, UiMessage } from '../../types.js'
-import { Badge, Button, IconButton, colors, radii } from '../ui.js'
+import type {
+  ChannelView,
+  CoworkerDetail,
+  RoomOperationsView,
+  RoomView,
+  StickerView,
+  UiAttachment,
+  UiMessage,
+} from '../../types.js'
+import {
+  Badge,
+  Button,
+  DownloadIcon,
+  IconButton,
+  SmileIcon,
+  colors,
+  radii,
+} from '../ui.js'
 import { memberId, memberKind, roomMemberDisplayName, type Translate } from './shared.js'
 
 const MENTION_TRIGGER = /(?:^|\s)@([^\s@]*)$/
 
-function readFileAsAttachment(file: File): Promise<UiAttachment> {
-  return new Promise<UiAttachment>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(reader.error ?? new Error('failed to read file'))
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : ''
-      const comma = result.indexOf(',')
-      resolve({
-        filename: file.name || 'attachment',
-        media_type: file.type || 'application/octet-stream',
-        data: comma >= 0 ? result.slice(comma + 1) : result,
-      })
-    }
-    reader.readAsDataURL(file)
-  })
-}
+const QUICK_EMOJI = [
+  '😀',
+  '😂',
+  '🥰',
+  '😎',
+  '🤔',
+  '👍',
+  '👏',
+  '🙏',
+  '🎉',
+  '❤️',
+  '🔥',
+  '👀',
+  '✅',
+  '❌',
+  '💡',
+  '🚀',
+  '📌',
+  '☕',
+] as const
 
-/** Composer with Unicode `@` completion and room-wide mention-all support. */
+/** Composer with mentions, reply/edit banners, emoji, stickers, and uploads. */
 export function Composer(props: {
   t: Translate
   channel: ChannelView | null
@@ -39,9 +61,19 @@ export function Composer(props: {
   setDraft: (value: string) => void
   attachments: readonly UiAttachment[]
   setAttachments: (value: readonly UiAttachment[]) => void
-  quote: UiMessage | null
-  setQuote: (value: UiMessage | null) => void
+  replyTo: UiMessage | null
+  setReplyTo: (value: UiMessage | null) => void
+  editingMessage: UiMessage | null
+  onCancelEdit: () => void
+  stickers: StickerView[]
+  operations: RoomOperationsView | null
+  uploading: boolean
   onSend: () => void
+  onSendSticker: (sticker: StickerView) => void
+  onAddSticker: (file: File) => void
+  onRemoveSticker: (stickerId: string) => void
+  onPickFiles: (files: File[]) => void
+  onTyping?: () => void
 }): React.ReactElement {
   const {
     t,
@@ -54,13 +86,26 @@ export function Composer(props: {
     setDraft,
     attachments,
     setAttachments,
-    quote,
-    setQuote,
+    replyTo,
+    setReplyTo,
+    editingMessage,
+    onCancelEdit,
+    stickers,
+    operations,
+    uploading,
     onSend,
+    onSendSticker,
+    onAddSticker,
+    onRemoveSticker,
+    onPickFiles,
   } = props
   const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const stickerInputRef = React.useRef<HTMLInputElement | null>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null)
+  const lastTypingRef = React.useRef(0)
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = React.useState(false)
+  const [pickerTab, setPickerTab] = React.useState<'emoji' | 'stickers'>('emoji')
 
   const rawMembers = (channel?.members ?? room?.members ?? []).filter(
     (member) => member && typeof member === 'object',
@@ -89,6 +134,13 @@ export function Composer(props: {
     setDraft(value)
     const match = MENTION_TRIGGER.exec(value)
     setMentionQuery(match ? (match[1] ?? '') : null)
+    if (room && !room.archivedReason && props.onTyping) {
+      const now = Date.now()
+      if (now - lastTypingRef.current >= 3_000) {
+        lastTypingRef.current = now
+        props.onTyping()
+      }
+    }
   }
 
   const replaceTrigger = (insertion: string): void => {
@@ -103,11 +155,137 @@ export function Composer(props: {
 
   const insertMention = (member: Record<string, unknown>): void => {
     const display = resolveName(member)
-    // Prefer the readable name when it is a single token; otherwise use the id.
     replaceTrigger(/\s/.test(display) ? memberId(member) : display)
   }
 
+  const insertEmoji = (emoji: string): void => {
+    setDraft(`${draft}${emoji}`)
+    textareaRef.current?.focus()
+  }
+
   const showMenu = mentionAllMatches || filtered.length > 0
+  const roomAttachmentsSupported =
+    Boolean(room) && (operations?.protocol_version ?? 0) > 0 && !room?.archivedReason
+
+  const picker = React.createElement(
+    Menu,
+    {
+      open: pickerOpen,
+      onClose: () => setPickerOpen(false),
+      align: 'start',
+      side: 'top',
+      portal: true,
+      anchor: React.createElement(
+        IconButton,
+        {
+          title: t('chat.emoji'),
+          onClick: () => setPickerOpen((value) => !value),
+        },
+        React.createElement(SmileIcon, { size: 15 }),
+      ),
+    },
+    React.createElement(
+      'div',
+      { style: { display: 'flex', gap: 4, padding: '4px 6px 0' } },
+      React.createElement(
+        Button,
+        {
+          small: true,
+          variant: pickerTab === 'emoji' ? 'outline' : 'ghost',
+          onClick: () => setPickerTab('emoji'),
+        },
+        t('chat.emojiTab'),
+      ),
+      React.createElement(
+        Button,
+        {
+          small: true,
+          variant: pickerTab === 'stickers' ? 'outline' : 'ghost',
+          onClick: () => setPickerTab('stickers'),
+        },
+        t('chat.stickersTab'),
+      ),
+    ),
+    pickerTab === 'emoji'
+      ? React.createElement(
+          'div',
+          { className: 'cw-emoji-grid' },
+          QUICK_EMOJI.map((emoji) =>
+            React.createElement(
+              'button',
+              {
+                key: emoji,
+                type: 'button',
+                className: 'cw-emoji-cell',
+                onClick: () => insertEmoji(emoji),
+              },
+              emoji,
+            ),
+          ),
+        )
+      : React.createElement(
+          'div',
+          { style: { padding: 6, minWidth: 220 } },
+          stickers.length === 0
+            ? React.createElement(
+                'div',
+                { style: { fontSize: 11, color: colors.labelSecondary, padding: 6 } },
+                t('chat.noStickers'),
+              )
+            : React.createElement(
+                'div',
+                { className: 'cw-sticker-grid' },
+                stickers.map((sticker) =>
+                  React.createElement(
+                    'div',
+                    { key: sticker.id, style: { position: 'relative' } },
+                    React.createElement(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'cw-sticker-cell',
+                        title: sticker.name,
+                        onClick: () => {
+                          setPickerOpen(false)
+                          onSendSticker(sticker)
+                        },
+                      },
+                      React.createElement('img', {
+                        src: `/coworker/stickers/${encodeURIComponent(sticker.id)}`,
+                        alt: sticker.name,
+                        loading: 'lazy',
+                      }),
+                    ),
+                    React.createElement(
+                      IconButton,
+                      {
+                        title: t('chat.removeSticker'),
+                        className: 'cw-sticker-remove',
+                        onClick: () => onRemoveSticker(sticker.id),
+                      },
+                      React.createElement(IconCloseOutlineRegular, { size: 10 }),
+                    ),
+                  ),
+                ),
+              ),
+          React.createElement(
+            'div',
+            { style: { display: 'flex', gap: 6, padding: '6px 6px 2px' } },
+            React.createElement(
+              Button,
+              {
+                small: true,
+                icon: React.createElement(IconPlusOutlineRegular, { size: 12 }),
+                onClick: () => {
+                  setPickerOpen(false)
+                  stickerInputRef.current?.click()
+                },
+              },
+              t('chat.addSticker'),
+            ),
+          ),
+        ),
+  )
 
   return React.createElement(
     'div',
@@ -116,13 +294,14 @@ export function Composer(props: {
         padding: '10px 24px 16px',
         background: colors.bg,
         display: 'flex',
+        flexDirection: 'column',
         justifyContent: 'center',
       },
     },
     React.createElement(
       'div',
       { className: 'cw-composer' },
-      quote
+      editingMessage
         ? React.createElement(
             'div',
             {
@@ -142,15 +321,43 @@ export function Composer(props: {
             React.createElement(
               'span',
               { style: { flex: 1 } },
-              `${t('chat.quoteReply')}: ${quote.text.slice(0, 120)}`,
+              `${t('chat.editing')}: ${editingMessage.text.slice(0, 120)}`,
             ),
             React.createElement(
               IconButton,
-              { title: t('common.close'), onClick: () => setQuote(null) },
+              { title: t('common.cancel'), onClick: onCancelEdit },
               React.createElement(IconCloseOutlineRegular, { size: 14 }),
             ),
           )
-        : null,
+        : replyTo
+          ? React.createElement(
+              'div',
+              {
+                style: {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  margin: '10px 14px 0',
+                  borderLeft: `3px solid ${colors.brand}`,
+                  padding: '2px 8px',
+                  fontSize: 12,
+                  color: colors.labelSecondary,
+                  background: colors.bgHover,
+                  borderRadius: 4,
+                },
+              },
+              React.createElement(
+                'span',
+                { style: { flex: 1 } },
+                `${t('chat.quoteReply')}: ${replyTo.text.slice(0, 120)}`,
+              ),
+              React.createElement(
+                IconButton,
+                { title: t('common.close'), onClick: () => setReplyTo(null) },
+                React.createElement(IconCloseOutlineRegular, { size: 14 }),
+              ),
+            )
+          : null,
       attachments.length > 0
         ? React.createElement(
             'div',
@@ -175,6 +382,16 @@ export function Composer(props: {
                 ),
               ),
             ),
+          )
+        : null,
+      uploading
+        ? React.createElement(
+            'div',
+            {
+              style: { padding: '6px 14px 0', fontSize: 11, color: colors.labelSecondary },
+              role: 'status',
+            },
+            t('chat.uploading'),
           )
         : null,
       showMenu
@@ -241,6 +458,11 @@ export function Composer(props: {
           updateDraft(event.target.value),
         onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
           if (event.key === 'Escape') {
+            if (editingMessage) {
+              event.preventDefault()
+              onCancelEdit()
+              return
+            }
             setMentionQuery(null)
             return
           }
@@ -256,7 +478,7 @@ export function Composer(props: {
           style: {
             display: 'flex',
             alignItems: 'center',
-            gap: 10,
+            gap: 6,
             padding: '4px 10px 8px 14px',
             minHeight: 40,
             boxSizing: 'border-box',
@@ -270,6 +492,7 @@ export function Composer(props: {
           },
           React.createElement(IconPaperclipOutlineRegular, { size: 14 }),
         ),
+        picker,
         React.createElement(
           'span',
           {
@@ -283,9 +506,11 @@ export function Composer(props: {
               whiteSpace: 'nowrap',
             },
           },
-          channel?.kind === 'room' && roomMembers.length > 0
-            ? `${rawMembers.length} ${t('room.members')} · ${t('chat.composerHint')}`
-            : t('chat.composerHint'),
+          roomAttachmentsSupported
+            ? t('chat.uploadHint')
+            : channel?.kind === 'room' && roomMembers.length > 0
+              ? `${rawMembers.length} ${t('room.members')} · ${t('chat.composerHint')}`
+              : t('chat.composerHint'),
         ),
         React.createElement(
           Button,
@@ -293,10 +518,10 @@ export function Composer(props: {
             primary: true,
             icon: React.createElement(IconSendOutlineRegular, { size: 14 }),
             onClick: onSend,
-            disabled: !draft.trim() && attachments.length === 0,
+            disabled: (!draft.trim() && attachments.length === 0) || uploading,
             style: { borderRadius: 999, padding: '4px 16px' },
           },
-          t('chat.send'),
+          editingMessage ? t('chat.saveEdit') : t('chat.send'),
         ),
       ),
       React.createElement('input', {
@@ -307,12 +532,43 @@ export function Composer(props: {
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
           const files = Array.from(event.target.files ?? []).slice(0, 5)
           event.target.value = ''
-          if (files.length === 0) return
-          void Promise.all(files.map(readFileAsAttachment)).then((items) => {
-            setAttachments([...attachments, ...items].slice(0, 5))
-          })
+          if (files.length > 0) onPickFiles(files)
         },
       }),
+      React.createElement('input', {
+        ref: stickerInputRef,
+        type: 'file',
+        accept: 'image/png,image/jpeg,image/gif,image/webp',
+        style: { display: 'none' },
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) onAddSticker(file)
+        },
+      }),
+    ),
+    React.createElement(
+      'div',
+      {
+        style: {
+          maxWidth: 820,
+          width: '100%',
+          margin: '4px auto 0',
+          fontSize: 10,
+          color: colors.labelTertiary,
+          display: 'flex',
+          justifyContent: 'flex-end',
+          gap: 6,
+        },
+      },
+      roomAttachmentsSupported
+        ? React.createElement(
+            'span',
+            null,
+            React.createElement(DownloadIcon, { size: 10 }),
+            ` ${t('chat.uploadHintShort')}`,
+          )
+        : null,
     ),
   )
 }

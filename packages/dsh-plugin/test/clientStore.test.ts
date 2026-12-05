@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CoworkerStore, extractMentions } from '../src/client/store.js'
-import type { ClientContext, RpcResult } from '../src/client/types.js'
+import type { ClientContext, RoomView, RpcResult } from '../src/client/types.js'
 
 type Handler = (payload: Record<string, unknown>) => RpcResult
 
@@ -546,6 +546,417 @@ describe('CoworkerStore room history backfill', () => {
       expect(harness.store.getSnapshot().messages['a::room:lobby']?.map((item) => item.id)).toEqual(
         ['h1', 'h2'],
       )
+    })
+  })
+})
+
+describe('CoworkerStore Phase 1B room state', () => {
+  it('loads operations, receipts, and the read cursor when a room opens', async () => {
+    const receipts = {
+      enabled: true,
+      cursors: [
+        {
+          member_id: 'main',
+          owner_id: 'main',
+          last_read_seq: 3,
+          updated_at: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+    }
+    const harness = fakeStore(
+      {
+        'rooms.operations': () =>
+          ok({
+            protocol_version: 1,
+            operations: [{ id: 'thread', summary: 'Open a thread' }],
+            caller_role: 'owner',
+          }),
+        'rooms.readReceipts': () => ok(receipts),
+        'rooms.markReadSeq': () => ok({ enabled: true }),
+        'messages.markRead': () => ok({}),
+      },
+      baseline({
+        details: [
+          {
+            coworkerId: 'a',
+            channels: [{ id: 'room:lobby', kind: 'room', label: 'Lobby' }],
+            rooms: [room('lobby', 'Lobby')].map((entry) => ({
+              ...entry,
+              read_receipts_enabled: true,
+            })),
+            messages: {},
+          },
+        ],
+      }),
+    )
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: { ...room('lobby', 'Lobby'), read_receipts_enabled: true },
+      message: {
+        id: 'm7',
+        actor: 'main',
+        actorName: 'Main',
+        text: 'sequenced',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 7,
+      },
+      mentions: [],
+    })
+
+    harness.store.selectConversation('a', 'room:lobby')
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().roomOperations['a::room:lobby']?.protocol_version).toBe(1)
+      expect(harness.store.getSnapshot().roomReadReceipts['a::room:lobby']?.enabled).toBe(true)
+    })
+    expect(
+      harness.calls.some(
+        (call) =>
+          call.endpoint === 'rooms.markReadSeq' &&
+          call.payload['coworkerId'] === 'a' &&
+          call.payload['upToSeq'] === 7,
+      ),
+    ).toBe(true)
+  })
+
+  it('keeps the Phase 1B controls hidden when a legacy server rejects operations', async () => {
+    const harness = fakeStore(
+      {
+        'rooms.operations': () => fail('HTTP 404'),
+        'messages.markRead': () => ok({}),
+      },
+      baseline({
+        details: [
+          {
+            coworkerId: 'a',
+            channels: [{ id: 'room:lobby', kind: 'room', label: 'Lobby' }],
+            rooms: [room('lobby', 'Lobby')],
+            messages: {},
+          },
+        ],
+      }),
+    )
+    await harness.store.loadBaseline()
+    harness.store.selectConversation('a', 'room:lobby')
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().roomOperations['a::room:lobby']).toEqual({
+        protocol_version: 0,
+        operations: [],
+      })
+    })
+    expect(harness.calls.some((call) => call.endpoint === 'rooms.readReceipts')).toBe(false)
+    expect(harness.calls.some((call) => call.endpoint === 'rooms.markReadSeq')).toBe(false)
+  })
+
+  it('applies every Phase 1B SSE event to the local view', async () => {
+    const harness = fakeStore()
+    await harness.store.loadBaseline()
+    const baseRoom = room('lobby', 'Lobby') as unknown as RoomView
+    let currentRoom: RoomView = baseRoom
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: currentRoom,
+      message: {
+        id: 'm1',
+        actor: 'main',
+        actorName: 'Main',
+        text: 'original',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 1,
+      },
+      mentions: [],
+    })
+
+    harness.store.applyEvent('coworker.room.updated', {
+      coworkerId: 'a',
+      room: { ...baseRoom, name: 'Renamed' },
+    })
+    currentRoom = { ...baseRoom, name: 'Renamed' }
+    harness.store.applyEvent('coworker.room.announcement.updated', {
+      coworkerId: 'a',
+      room: currentRoom,
+      announcement: {
+        content: 'Heads up',
+        updated_by_name: 'Alice',
+        updated_at: '2026-01-02T00:00:00.000Z',
+        version: 2,
+      },
+    })
+    harness.store.applyEvent('coworker.room.board.updated', {
+      coworkerId: 'a',
+      room: currentRoom,
+      board: [{ id: 'b1', title: 'Plan', status: 'todo', content: 'details' }],
+    })
+    const invitedRoom = {
+      ...currentRoom,
+      members: [
+        ...currentRoom.members,
+        { id: 'sprite:s1', kind: 'sprite', display_name: 'Sprite 1' },
+      ],
+    }
+    harness.store.applyEvent('coworker.room.member.changed', {
+      coworkerId: 'a',
+      room: invitedRoom,
+      action: 'invited',
+      memberId: 'sprite:s1',
+    })
+    currentRoom = invitedRoom
+    harness.store.applyEvent('coworker.room.message.edited', {
+      coworkerId: 'a',
+      room: currentRoom,
+      message: {
+        id: 'm1',
+        actor: 'main',
+        actorName: 'Main',
+        text: 'edited text',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 1,
+        editedAt: '2026-01-02T01:00:00.000Z',
+        editVersion: 2,
+        editHistory: [
+          {
+            version: 1,
+            content: 'edited text',
+            edited_at: '2026-01-02T01:00:00.000Z',
+            edited_by: 'main',
+          },
+        ],
+      },
+    })
+    harness.store.applyEvent('coworker.room.message.reaction', {
+      coworkerId: 'a',
+      room: currentRoom,
+      message: {
+        id: 'm1',
+        actor: 'main',
+        text: 'edited text',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 1,
+        reactions: { '👍': ['user'] },
+      },
+    })
+    harness.store.applyEvent('coworker.room.read_receipts', {
+      coworkerId: 'a',
+      roomId: 'lobby',
+      cursors: [
+        {
+          member_id: 'main',
+          owner_id: 'main',
+          last_read_seq: 1,
+          updated_at: '2026-01-02T02:00:00.000Z',
+        },
+      ],
+    })
+    harness.store.applyEvent('coworker.room.typing', {
+      coworkerId: 'a',
+      roomId: 'lobby',
+      actorId: 'main',
+      actorName: 'Atlas',
+      active: true,
+      timestamp: '2026-01-02T03:00:00.000Z',
+    })
+    harness.store.applyEvent('coworker.room.archived', {
+      coworkerId: 'a',
+      roomId: 'lobby',
+      reason: 'kicked',
+      room: currentRoom,
+    })
+
+    const state = harness.store.getSnapshot()
+    const detail = state.details['a']!
+    const lobby = detail.rooms.find((entry) => entry.id === 'lobby')!
+    expect(lobby.name).toBe('Renamed')
+    expect(lobby.announcement?.content).toBe('Heads up')
+    expect(lobby.announcement?.version).toBe(2)
+    expect(lobby.board).toHaveLength(1)
+    expect(lobby.members.some((member) => member['kind'] === 'sprite')).toBe(true)
+    expect(lobby.archivedReason).toBe('kicked')
+    const message = state.messages['a::room:lobby']?.find((entry) => entry.id === 'm1')
+    expect(message?.text).toBe('edited text')
+    expect(message?.editVersion).toBe(2)
+    expect(message?.editHistory).toHaveLength(1)
+    expect(message?.reactions?.['👍']).toEqual(['user'])
+    expect(state.roomReadReceipts['a::room:lobby']?.cursors[0]?.last_read_seq).toBe(1)
+    expect(state.roomTyping['a::room:lobby']?.[0]?.actorName).toBe('Atlas')
+
+    harness.store.applyEvent('coworker.room.typing', {
+      coworkerId: 'a',
+      roomId: 'lobby',
+      actorId: 'main',
+      actorName: 'Atlas',
+      active: false,
+      timestamp: '2026-01-02T03:00:01.000Z',
+    })
+    expect(harness.store.getSnapshot().roomTyping['a::room:lobby']).toBeUndefined()
+
+    harness.store.applyEvent('coworker.room.message.recalled', {
+      coworkerId: 'a',
+      room: currentRoom,
+      message: {
+        id: 'm1',
+        actor: 'main',
+        text: '',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 1,
+        recalledAt: '2026-01-02T04:00:00.000Z',
+        recalledBy: 'user',
+      },
+    })
+    const recalled = harness.store
+      .getSnapshot()
+      .messages['a::room:lobby']?.find((entry) => entry.id === 'm1')
+    expect(recalled?.recalledAt).toBe('2026-01-02T04:00:00.000Z')
+    expect(recalled?.text).toBe('')
+  })
+
+  it('optimistically reacts and updates through the room action RPCs', async () => {
+    const harness = fakeStore({
+      'rooms.messages.react': () =>
+        ok({
+          room: room('lobby', 'Lobby'),
+          message: {
+            message_id: 'm1',
+            speaker_kind: 'main',
+            content: 'hi',
+            created_at: '2026-01-02T00:00:00.000Z',
+            reactions: { '👍': ['user'] },
+          },
+          emoji: '👍',
+          actor_id: 'user',
+          added: true,
+        }),
+      'rooms.messages.edit': () =>
+        ok({
+          room: room('lobby', 'Lobby'),
+          message: {
+            message_id: 'm1',
+            speaker_kind: 'main',
+            content: 'edited',
+            created_at: '2026-01-02T00:00:00.000Z',
+            edited_at: '2026-01-02T01:00:00.000Z',
+            edit_version: 1,
+          },
+        }),
+      'rooms.messages.recall': () =>
+        ok({
+          room: room('lobby', 'Lobby'),
+          message: {
+            message_id: 'm1',
+            speaker_kind: 'main',
+            content: '',
+            created_at: '2026-01-02T00:00:00.000Z',
+            recalled_at: '2026-01-02T02:00:00.000Z',
+            recalled_by: 'user',
+          },
+        }),
+      'rooms.leave': () => ok({ room: room('lobby', 'Lobby') }),
+      'rooms.messages.search': () =>
+        ok({
+          messages: [
+            {
+              id: 'm1',
+              actor: 'main',
+              actorName: 'Main',
+              text: 'needle',
+              timestamp: '2026-01-02T00:00:00.000Z',
+              fromUser: false,
+            },
+          ],
+        }),
+    })
+    await harness.store.loadBaseline()
+    harness.store.applyEvent('coworker.room.message', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      message: {
+        id: 'm1',
+        actor: 'main',
+        actorName: 'Main',
+        text: 'hi',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+        seq: 1,
+      },
+      mentions: [],
+    })
+    const target = harness.store
+      .getSnapshot()
+      .messages['a::room:lobby']!.find((entry) => entry.id === 'm1')!
+
+    await harness.store.reactToMessage(target, '👍')
+    let updated = harness.store
+      .getSnapshot()
+      .messages['a::room:lobby']!.find((entry) => entry.id === 'm1')!
+    expect(updated.reactions?.['👍']).toEqual(['user'])
+
+    await harness.store.editRoomMessage(updated, 'edited')
+    updated = harness.store
+      .getSnapshot()
+      .messages['a::room:lobby']!.find((entry) => entry.id === 'm1')!
+    expect(updated.text).toBe('edited')
+    expect(updated.editedAt).toBe('2026-01-02T01:00:00.000Z')
+
+    await harness.store.recallRoomMessage(updated)
+    updated = harness.store
+      .getSnapshot()
+      .messages['a::room:lobby']!.find((entry) => entry.id === 'm1')!
+    expect(updated.recalledAt).toBe('2026-01-02T02:00:00.000Z')
+
+    const found = await harness.store.searchRoomMessages('a', 'lobby', { q: 'needle' })
+    expect(found.map((entry) => entry.id)).toEqual(['m1'])
+
+    expect(await harness.store.leaveRoom('lobby')).toBe(true)
+    expect(
+      harness.store.getSnapshot().details['a']?.rooms.find((entry) => entry.id === 'lobby')
+        ?.archivedReason,
+    ).toBe('left')
+  })
+
+  it('sends room type, parent space, and forwarded bundles through the Host', async () => {
+    const harness = fakeStore({
+      'rooms.create': () => ok({ room: room('new-channel', 'New channel') }),
+      'rooms.messages.forward': () => ok({ room: room('lobby', 'Lobby'), forwarded_count: 1 }),
+    })
+    await harness.store.loadBaseline()
+    await harness.store.createRoom({
+      coworkerId: 'a',
+      name: 'New channel',
+      kind: 'channel',
+      spaceId: 'space-1',
+      channelPostPolicy: 'admins_only',
+      allowComments: false,
+    })
+    const create = harness.calls.find((call) => call.endpoint === 'rooms.create')
+    expect(create?.payload).toMatchObject({
+      kind: 'channel',
+      spaceId: 'space-1',
+      channelPostPolicy: 'admins_only',
+      allowComments: false,
+    })
+
+    await harness.store.forwardMessages({ coworkerId: 'a', roomId: 'beta' }, [
+      {
+        id: 'm1',
+        coworkerId: 'a',
+        channelId: 'room:lobby',
+        actor: 'main',
+        actorName: 'Main',
+        text: 'forward me',
+        timestamp: '2026-01-02T00:00:00.000Z',
+        fromUser: false,
+      },
+    ])
+    const forward = harness.calls.find((call) => call.endpoint === 'rooms.messages.forward')
+    expect(forward?.payload).toMatchObject({
+      coworkerId: 'a',
+      roomId: 'beta',
+      sourceRoomId: 'lobby',
+      messageIds: ['m1'],
     })
   })
 })

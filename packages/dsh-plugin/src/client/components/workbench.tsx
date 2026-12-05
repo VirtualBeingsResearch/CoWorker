@@ -5,23 +5,56 @@ import {
   type MarkdownLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../store.js'
-import type { CoworkerUiState, UiAttachment, UiMessage } from '../types.js'
+import type {
+  CoworkerUiState,
+  RoomOperationsView,
+  UiAttachment,
+  UiMessage,
+} from '../types.js'
 import { markdownLabels } from './markdown.js'
 import { CoworkerSettings } from './settings.js'
 import { Button, IconButton, StatusDot, colors, radii } from './ui.js'
+import { AnnouncementBar } from './chat/AnnouncementBar.js'
+import { BoardPanel } from './chat/BoardPanel.js'
 import { ChatHeader, type DrawerMode } from './chat/ChatHeader.js'
 import { Composer } from './chat/Composer.js'
+import { MediaPreviewPanel } from './chat/MediaPreviewPanel.js'
 import { MessageList } from './chat/MessageList.js'
 import { OnboardingCard } from './chat/OnboardingCard.js'
 import { RightDrawer } from './chat/RightDrawer.js'
 import { RoomSettingsPanel } from './chat/RoomSettingsPanel.js'
+import { SearchPanel } from './chat/SearchPanel.js'
 import { Sidebar } from './chat/Sidebar.js'
-import { channelKey, formatTime, type Translate } from './chat/shared.js'
+import { ThreadPanel } from './chat/ThreadPanel.js'
+import { channelKey, formatTime, memberRole, type Translate } from './chat/shared.js'
 
 export interface WorkbenchProps {
   t: Translate
   useCoworker: <T>(selector: (state: CoworkerUiState) => T) => T
   actions: CoworkerStore
+}
+
+interface PreviewState {
+  message: UiMessage
+  attachment: Record<string, unknown>
+  url: string
+}
+
+function readFileAsAttachment(file: File): Promise<UiAttachment> {
+  return new Promise<UiAttachment>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(reader.error ?? new Error('failed to read file'))
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      const comma = result.indexOf(',')
+      resolve({
+        filename: file.name || 'attachment',
+        media_type: file.type || 'application/octet-stream',
+        data: comma >= 0 ? result.slice(comma + 1) : result,
+      })
+    }
+    reader.readAsDataURL(file)
+  })
 }
 
 export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
@@ -41,15 +74,65 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     : []
   const [draft, setDraft] = React.useState('')
   const [attachments, setAttachments] = React.useState<readonly UiAttachment[]>([])
-  const [quote, setQuote] = React.useState<UiMessage | null>(null)
+  const [replyTo, setReplyTo] = React.useState<UiMessage | null>(null)
+  const [editingMessage, setEditingMessage] = React.useState<UiMessage | null>(null)
   const [drawerMode, setDrawerMode] = React.useState<DrawerMode | null>(null)
+  const [threadRoot, setThreadRoot] = React.useState<UiMessage | null>(null)
+  const [preview, setPreview] = React.useState<PreviewState | null>(null)
+  const [focusMessageId, setFocusMessageId] = React.useState<string | null>(null)
+  const [uploading, setUploading] = React.useState(false)
+  const [, forceTyping] = React.useReducer((value: number) => value + 1, 0)
   const markdownChrome = React.useMemo<MarkdownLabels>(() => markdownLabels(t), [t])
+
+  const roomKey =
+    room && state.activeCoworkerId
+      ? `${state.activeCoworkerId}::room:${room.id}`
+      : ''
+  const operations: RoomOperationsView | null = roomKey
+    ? (state.roomOperations[roomKey] ?? null)
+    : null
+  const readReceipts = roomKey ? (state.roomReadReceipts[roomKey] ?? null) : null
+  const typingEntries = roomKey
+    ? (state.roomTyping[roomKey] ?? []).filter((entry) => entry.expiresAt > Date.now())
+    : []
+  const userRole = room
+    ? (() => {
+        const member = room.members.find((candidate) => candidate['kind'] === 'user')
+        return member ? memberRole(member) : 'owner'
+      })()
+    : 'member'
+  const isAdmin = userRole === 'owner' || userRole === 'admin'
+
+  const forwardTargets = React.useMemo(() => {
+    const targets: Array<{ coworkerId: string; roomId: string; label: string }> = []
+    for (const [coworkerId, coworkerDetail] of Object.entries(state.details)) {
+      const coworkerName =
+        state.coworkers.find((item) => item.id === coworkerId)?.displayName ?? coworkerId
+      for (const target of coworkerDetail.rooms) {
+        if (!target.archivedReason) {
+          targets.push({
+            coworkerId,
+            roomId: target.id,
+            label:
+              state.coworkers.length > 1
+                ? `${target.name} · ${coworkerName}`
+                : target.name,
+          })
+        }
+      }
+    }
+    return targets
+  }, [state.details, state.coworkers])
 
   React.useEffect(() => {
     setDraft('')
     setAttachments([])
-    setQuote(null)
+    setReplyTo(null)
+    setEditingMessage(null)
     setDrawerMode(null)
+    setThreadRoot(null)
+    setPreview(null)
+    setFocusMessageId(null)
   }, [state.activeCoworkerId, state.activeChannelId])
 
   // The panel is mounted only while its DSH main slot is active; the store uses
@@ -59,18 +142,104 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     return () => actions.setPanelVisible(false)
   }, [actions])
 
+  React.useEffect(() => {
+    void actions.loadStickers()
+    void actions.refreshCacheStats()
+  }, [actions])
+
+  React.useEffect(() => {
+    if (typingEntries.length === 0) return
+    const timer = setInterval(() => forceTyping(), 1_000)
+    return () => clearInterval(timer)
+  }, [typingEntries.length])
+
   const send = (): void => {
+    if (editingMessage) {
+      const text = draft.trim()
+      if (!text) return
+      void actions
+        .editRoomMessage(editingMessage, text)
+        .then(() => {
+          setEditingMessage(null)
+          setDraft('')
+        })
+        .catch(() => undefined)
+      return
+    }
     const text = draft.trim()
     if (!text && attachments.length === 0) return
     const payload = {
       text: draft,
       ...(attachments.length > 0 ? { attachments } : {}),
-      ...(quote ? { quote: quote.text } : {}),
+      ...(replyTo ? { quote: replyTo.text, replyToId: replyTo.id } : {}),
     }
     setDraft('')
     setAttachments([])
-    setQuote(null)
+    setReplyTo(null)
     void actions.sendMessage(payload)
+  }
+
+  const pickFiles = async (files: File[]): Promise<void> => {
+    if (files.length === 0) return
+    const supported =
+      Boolean(room) && (operations?.protocol_version ?? 0) > 0 && !room?.archivedReason
+    if (!supported) {
+      const inline = await Promise.all(files.map(readFileAsAttachment))
+      setAttachments([...attachments, ...inline].slice(0, 5))
+      return
+    }
+    setUploading(true)
+    try {
+      const uploaded: UiAttachment[] = []
+      for (const file of files) {
+        const attachment = await actions.uploadRoomAttachment(file)
+        uploaded.push(attachment ?? (await readFileAsAttachment(file)))
+      }
+      setAttachments([...attachments, ...uploaded].slice(0, 5))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const pinToBoard = (message: UiMessage): void => {
+    if (!room) return
+    setDrawerMode('board')
+    void actions
+      .saveBoardItem(room.id, {
+        title: `${t('room.board.pinned')}: ${message.text.slice(0, 60) || message.id}`,
+        content: message.text,
+        status: null,
+        pinnedMessageId: message.id,
+      })
+      .catch(() => undefined)
+  }
+
+  const download = (message: UiMessage, attachment: Record<string, unknown>): void => {
+    const directUrl = typeof attachment['url'] === 'string' ? attachment['url'] : ''
+    const inlineData = typeof attachment['data'] === 'string' ? attachment['data'] : ''
+    if (inlineData) {
+      const mediaType =
+        (typeof attachment['media_type'] === 'string' && attachment['media_type']) ||
+        'application/octet-stream'
+      const anchor = document.createElement('a')
+      anchor.href = `data:${mediaType};base64,${inlineData}`
+      anchor.download =
+        (typeof attachment['filename'] === 'string' && attachment['filename']) || 'attachment'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      return
+    }
+    if (directUrl) {
+      window.open(directUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
+    void actions
+      .downloadAttachment(message, attachment)
+      .then((result) => {
+        if (result?.url) window.open(result.url, '_blank', 'noopener,noreferrer')
+      })
+      .catch(() => undefined)
   }
 
   const onboarding = state.ready && !state.userProfile.prompted && state.view !== 'settings'
@@ -120,9 +289,26 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               channel: activeChannel,
               room,
               drawerMode,
-              onToggleRoomSettings: () =>
-                setDrawerMode((current) => (current === 'settings' ? null : 'settings')),
+              operations,
+              onOpenDrawer: (mode: DrawerMode) =>
+                setDrawerMode((current) => (current === mode ? null : mode)),
             })
+          : null,
+        room?.announcement?.content
+          ? React.createElement(AnnouncementBar, {
+              t,
+              announcement: room.announcement,
+              labels: markdownChrome,
+            })
+          : null,
+        room?.archivedReason
+          ? React.createElement(
+              'div',
+              { className: 'cw-archive-banner', role: 'status' },
+              room.archivedReason === 'kicked'
+                ? t('room.archivedSummary.kicked')
+                : t('room.archivedSummary.left'),
+            )
           : null,
         React.createElement(MessageList, {
           t,
@@ -135,26 +321,168 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           error: state.error,
           emptyText: activeCoworker ? t('chat.empty') : t('nav.empty'),
           showSettingsCta: state.coworkers.length === 0,
+          operations,
+          readReceipts,
+          forwardTargets,
+          isAdmin,
+          focusMessageId,
           onRetry: () => void actions.loadBaseline(),
           onOpenSettings: () => actions.setView('settings'),
-          onQuote: setQuote,
+          onQuote: (message) => {
+            setEditingMessage(null)
+            setReplyTo(message)
+          },
+          onReact: (message, emoji) =>
+            void actions.reactToMessage(message, emoji).catch(() => undefined),
+          onEdit: (message) => {
+            setReplyTo(null)
+            setEditingMessage(message)
+            setDraft(message.text)
+          },
+          onRecall: (message) =>
+            void actions.recallRoomMessage(message).catch(() => undefined),
+          onOpenThread: (message) => {
+            setThreadRoot(message)
+            setDrawerMode('thread')
+          },
+          onPin: pinToBoard,
+          onForward: (target, message) =>
+            void actions.forwardMessages(target, [message]).catch(() => undefined),
+          onPreview: (message, attachment, url) => {
+            setPreview({ message, attachment, url })
+            setDrawerMode('preview')
+          },
+          onDownload: download,
         }),
-        React.createElement(Composer, {
-          t,
-          channel: activeChannel,
-          room,
-          detail,
-          coworkerId: state.activeCoworkerId,
-          profileName: state.userProfile.name,
-          draft,
-          setDraft,
-          attachments,
-          setAttachments,
-          quote,
-          setQuote,
-          onSend: send,
-        }),
+        typingEntries.length > 0
+          ? React.createElement(
+              'div',
+              { className: 'cw-typing-bar', role: 'status' },
+              t('chat.typingMembers', {
+                names: typingEntries.map((entry) => entry.actorName).join(', '),
+              }),
+            )
+          : null,
+        room?.archivedReason
+          ? null
+          : React.createElement(Composer, {
+              t,
+              channel: activeChannel,
+              room,
+              detail,
+              coworkerId: state.activeCoworkerId,
+              profileName: state.userProfile.name,
+              draft,
+              setDraft,
+              attachments,
+              setAttachments,
+              replyTo,
+              setReplyTo,
+              editingMessage,
+              onCancelEdit: () => {
+                setEditingMessage(null)
+                setDraft('')
+              },
+              stickers: state.stickers,
+              operations,
+              uploading,
+              onSend: send,
+              onSendSticker: (sticker) =>
+                void actions.sendSticker(sticker).catch(() => undefined),
+              onAddSticker: (file) =>
+                void actions.addSticker(file).catch(() => undefined),
+              onRemoveSticker: (stickerId) =>
+                void actions.removeSticker(stickerId).catch(() => undefined),
+              onPickFiles: (files) => void pickFiles(files),
+              ...(room && state.activeCoworkerId
+                ? {
+                    onTyping: () => {
+                      const coworkerId = state.activeCoworkerId
+                      if (coworkerId) void actions.sendRoomTyping(coworkerId, room.id)
+                    },
+                  }
+                : {}),
+            }),
       )
+
+  const drawerTitle = (() => {
+    switch (drawerMode) {
+      case 'settings':
+        return t('room.settings')
+      case 'board':
+        return t('room.board')
+      case 'thread':
+        return t('chat.thread')
+      case 'preview':
+        return t('chat.preview')
+      case 'search':
+        return t('room.search')
+      default:
+        return ''
+    }
+  })()
+
+  const drawerContent = (() => {
+    if (!room || !activeChannel) return null
+    if (drawerMode === 'settings') {
+      return React.createElement(RoomSettingsPanel, {
+        t,
+        state,
+        actions,
+        coworker: activeCoworker,
+        channel: activeChannel,
+        room,
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    if (drawerMode === 'board') {
+      return React.createElement(BoardPanel, {
+        t,
+        state,
+        actions,
+        room,
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    if (drawerMode === 'thread' && threadRoot) {
+      return React.createElement(ThreadPanel, {
+        t,
+        state,
+        actions,
+        room,
+        root: threadRoot,
+        detail,
+        profileName: state.userProfile.name,
+        labels: markdownChrome,
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    if (drawerMode === 'preview' && preview) {
+      return React.createElement(MediaPreviewPanel, {
+        t,
+        message: preview.message,
+        attachment: preview.attachment,
+        url: preview.url,
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    if (drawerMode === 'search') {
+      return React.createElement(SearchPanel, {
+        t,
+        state,
+        actions,
+        room,
+        detail,
+        profileName: state.userProfile.name,
+        onJump: (messageId) => {
+          setFocusMessageId(messageId)
+          setDrawerMode(null)
+        },
+        onClose: () => setDrawerMode(null),
+      })
+    }
+    return null
+  })()
 
   return React.createElement(
     'div',
@@ -208,18 +536,10 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           {
             t,
             mode: drawerMode,
-            title: t('room.settings'),
+            title: drawerTitle,
             onClose: () => setDrawerMode(null),
           },
-          React.createElement(RoomSettingsPanel, {
-            t,
-            state,
-            actions,
-            coworker: activeCoworker,
-            channel: activeChannel,
-            room,
-            onClose: () => setDrawerMode(null),
-          }),
+          drawerContent,
         )
       : null,
   )

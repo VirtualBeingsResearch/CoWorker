@@ -1,11 +1,15 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Writable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { settingsFilePath, normalizeConfig } from '../src/host/config.js'
 import { CoworkerHost } from '../src/host/plugin.js'
 import { ConnectionPool } from '../src/host/bridge/connectionPool.js'
 import { ProactiveHub, type HubEvent } from '../src/host/bridge/proactiveHub.js'
+import { ClientMessageStore } from '../src/host/storage/clientStore.js'
+import { MediaCache } from '../src/host/storage/mediaCache.js'
+import { StickerStore } from '../src/host/storage/stickerStore.js'
 import type { DshContext, RpcHandler, RpcResult } from '../src/host/dsh/types.js'
 import {
   transportResponse,
@@ -47,6 +51,8 @@ class FakeTransport implements CoworkerTransport {
   rooms: Array<Record<string, unknown>> = []
   /** Messages returned by `GET /api/rooms/:id/messages` (default: none). */
   roomHistory: Array<Record<string, unknown>> = []
+  /** Simulate a Phase 1B endpoint missing from an older teammate. */
+  unsupportedPhase1b = false
 
   constructor(readonly baseUrl: string) {}
 
@@ -103,6 +109,36 @@ class FakeTransport implements CoworkerTransport {
     }
     if (pathname === '/api/rooms' && method === 'GET') {
       return jsonResponse(200, { rooms: this.rooms })
+    }
+    if (this.unsupportedPhase1b && /\/operations$/.test(pathname)) {
+      return jsonResponse(404, { detail: 'not found' })
+    }
+    if (method === 'GET' && /^\/api\/rooms\/[^/]+\/attachments\/[^/]+$/.test(pathname)) {
+      return transportResponse(
+        200,
+        new Headers({
+          'content-type': 'text/plain; charset=utf-8',
+          'content-length': '6',
+          'content-disposition': "inline; filename*=UTF-8''remote.txt",
+        }),
+        Buffer.from('remote'),
+      )
+    }
+    if (/^\/api\/rooms\/[^/]+\/leave$/.test(pathname) && method === 'POST') {
+      const roomId = decodeURIComponent(
+        pathname.slice('/api/rooms/'.length, pathname.length - '/leave'.length),
+      )
+      return jsonResponse(
+        200,
+        this.roomFrom(
+          {},
+          {
+            id: roomId,
+            name: 'Archived room',
+            members: [{ id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' }],
+          },
+        ),
+      )
     }
     if (method === 'GET' && /^\/api\/rooms\/[^/]+\/messages(?:\?|$)/.test(pathname)) {
       return jsonResponse(200, { messages: this.roomHistory })
@@ -164,6 +200,7 @@ interface Harness {
   readonly ctx: DshContext
   readonly rpc: () => RpcHandler
   readonly transports: FakeTransport[]
+  readonly routes: Map<string, CapturedRoute>
   readonly launcher: {
     launcher: (options: LocalLauncherOptions) => Promise<LocalCoworkerHandleLike>
     starts: string[]
@@ -171,6 +208,42 @@ interface Harness {
     models: string[]
   }
   readonly persisted: Array<Record<string, unknown>>
+}
+
+interface CapturedRoute {
+  readonly kind: 'exact' | 'prefix'
+  readonly path: string
+  readonly handler: (req: never, res: never) => void | Promise<void>
+}
+
+/** Minimal ServerResponse stand-in that records status, headers, and bytes. */
+class FakeResponse extends Writable {
+  statusCode = 0
+  headers: Record<string, string | string[]> = {}
+  private chunks: Buffer[] = []
+
+  writeHead(status: number, headers: Record<string, string | string[]> = {}): this {
+    this.statusCode = status
+    this.headers = headers
+    return this
+  }
+
+  override _write(
+    chunk: Buffer | string,
+    _encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    this.chunks.push(Buffer.from(chunk))
+    callback()
+  }
+
+  get body(): Buffer {
+    return Buffer.concat(this.chunks)
+  }
+
+  get text(): string {
+    return this.body.toString('utf8')
+  }
 }
 
 function fakeContext(options: { llm?: unknown } = {}): Harness {
@@ -181,6 +254,7 @@ function fakeContext(options: { llm?: unknown } = {}): Harness {
   const persisted: Array<Record<string, unknown>> = []
   const secrets = new Map<string, unknown>()
   const generated: string[] = []
+  const routes = new Map<string, CapturedRoute>()
   let rpcHandler: RpcHandler | undefined
   const services: Record<string, unknown> = {}
 
@@ -225,7 +299,14 @@ function fakeContext(options: { llm?: unknown } = {}): Harness {
       },
     },
   }
-  services['webServer'] = { register: () => () => {} }
+  services['webServer'] = {
+    register: (route: CapturedRoute) => {
+      routes.set(route.path, route)
+      return () => {
+        routes.delete(route.path)
+      }
+    },
+  }
   if (options.llm) services['llm'] = options.llm
 
   const launcher = async (options: LocalLauncherOptions): Promise<LocalCoworkerHandleLike> => {
@@ -259,6 +340,7 @@ function fakeContext(options: { llm?: unknown } = {}): Harness {
       return rpcHandler
     },
     transports,
+    routes,
     launcher: { launcher, starts, stops, models },
     persisted,
   }
@@ -1337,5 +1419,204 @@ describe('hot config apply', () => {
     if (!history.ok) throw new Error(history.error.message)
     const page = history.value as { messages: Array<Record<string, unknown>> }
     expect(page.messages[0]).toMatchObject({ id: 'm-newest', text: 'the newest line' })
+  })
+})
+
+async function invokeRoute(
+  harness: Harness,
+  routePath: string,
+  url: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+): Promise<FakeResponse> {
+  const route = harness.routes.get(routePath)
+  if (!route) throw new Error(`route ${routePath} was not registered`)
+  const response = new FakeResponse()
+  const finished = new Promise<void>((resolve, reject) => {
+    response.once('finish', () => resolve())
+    response.once('error', reject)
+  })
+  const request = {
+    method: options.method ?? 'GET',
+    url,
+    headers: options.headers ?? {},
+  }
+  await route.handler(request as never, response as never)
+  await finished
+  return response
+}
+
+describe('Phase 1B host routes and graceful compatibility', () => {
+  async function setup(prefix: string): Promise<{
+    root: string
+    harness: Harness
+    host: CoworkerHost
+    store: ClientMessageStore
+    media: MediaCache
+    stickers: StickerStore
+  }> {
+    const root = mkdtempSync(path.join(os.tmpdir(), prefix))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const store = new ClientMessageStore(':memory:')
+    const media = new MediaCache({ cacheDir: path.join(root, 'media') })
+    const stickers = new StickerStore({ directory: path.join(root, 'stickers') })
+    const host = new CoworkerHost(
+      harness.ctx,
+      { coworkers: [], dshHome: root },
+      {
+        createTransport: ({ baseUrl }) => {
+          const transport = new FakeTransport(baseUrl)
+          harness.transports.push(transport)
+          return transport
+        },
+        clientStore: store,
+        mediaCache: media,
+        stickerStore: stickers,
+      },
+    )
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+    await call(handler, 'coworkers.upsert', {
+      coworkers: [
+        {
+          id: 'lan',
+          displayName: 'LAN',
+          mode: 'direct',
+          baseUrl: 'http://127.0.0.1:8000',
+          enabled: true,
+          token: 'lan-token',
+        },
+      ],
+    })
+    return { root, harness, host, store, media, stickers }
+  }
+
+  it('falls back to an empty operations document on a legacy teammate', async () => {
+    const { harness, store } = await setup('coworker-phase1b-ops-')
+    const transport = harness.transports[0]!
+    transport.unsupportedPhase1b = true
+    const handler = harness.rpc()
+    store.upsertChannel('lan', 'room:legacy', {
+      kind: 'group',
+      label: 'Legacy room',
+      room: { id: 'legacy', name: 'Legacy room', kind: 'group' },
+    })
+    const result = await call(handler, 'rooms.operations', {
+      coworkerId: 'lan',
+      roomId: 'legacy',
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error.message)
+    expect(result.value).toMatchObject({ protocol_version: 0, operations: [] })
+  })
+
+  it('leaves a room and keeps its transcript and archived metadata locally', async () => {
+    const { harness, store } = await setup('coworker-phase1b-leave-')
+    const handler = harness.rpc()
+    store.upsertChannel('lan', 'room:archived', {
+      kind: 'group',
+      label: 'Archived room',
+      room: { id: 'archived', name: 'Archived room', kind: 'group' },
+      latestSeq: 1,
+    })
+    store.upsertMessage({
+      coworkerId: 'lan',
+      channelId: 'room:archived',
+      messageId: 'm-kept',
+      seq: 1,
+      actor: 'main',
+      actorName: 'Atlas',
+      text: 'kept after leaving',
+      timestamp: '2026-01-02T00:00:00.000Z',
+    })
+
+    const left = await call(handler, 'rooms.leave', {
+      coworkerId: 'lan',
+      roomId: 'archived',
+    })
+    expect(left.ok).toBe(true)
+    expect(store.isArchived('lan', 'room:archived')).toBe(true)
+    expect(store.listMessages('lan', 'room:archived')).toHaveLength(1)
+
+    const history = await call(handler, 'messages.history', {
+      coworkerId: 'lan',
+      channelId: 'room:archived',
+    })
+    expect(history.ok).toBe(true)
+    if (!history.ok) throw new Error(history.error.message)
+    const page = history.value as { messages: Array<Record<string, unknown>> }
+    expect(page.messages.map((message) => message['id'])).toContain('m-kept')
+
+    const baseline = await call(handler, 'baseline')
+    if (!baseline.ok) throw new Error(baseline.error.message)
+    const details = (baseline.value as Record<string, unknown>)['details'] as Array<
+      Record<string, unknown>
+    >
+    const detail = details.find((entry) => entry['coworkerId'] === 'lan')!
+    const archivedRooms = detail['archivedRooms'] as Array<Record<string, unknown>>
+    expect(archivedRooms.some((room) => room['id'] === 'archived')).toBe(true)
+    const rooms = detail['rooms'] as Array<Record<string, unknown>>
+    expect(rooms.find((room) => room['id'] === 'archived')?.['archivedReason']).toBe('left')
+  })
+
+  it('serves cached media with Range, caches small remote files, and returns 410 for uncached archives', async () => {
+    const { harness, store, media, stickers } = await setup('coworker-phase1b-media-')
+    store.archiveChannel('lan', 'room:archived', 'kicked')
+    media.putBuffer(
+      {
+        coworkerId: 'lan',
+        roomId: 'archived',
+        attachmentId: 'a1',
+        filename: 'cached.txt',
+        mediaType: 'text/plain',
+      },
+      Buffer.from('cached-body'),
+    )
+    const cached = await invokeRoute(harness, '/coworker/media', '/coworker/media/lan/archived/a1')
+    expect(cached.statusCode).toBe(200)
+    expect(cached.text).toBe('cached-body')
+    expect(cached.headers['accept-ranges']).toBe('bytes')
+
+    const ranged = await invokeRoute(
+      harness,
+      '/coworker/media',
+      '/coworker/media/lan/archived/a1',
+      { headers: { range: 'bytes=0-5' } },
+    )
+    expect(ranged.statusCode).toBe(206)
+    expect(ranged.text).toBe('cached')
+    expect(ranged.headers['content-range']).toBe('bytes 0-5/11')
+
+    const gone = await invokeRoute(
+      harness,
+      '/coworker/media',
+      '/coworker/media/lan/archived/missing',
+    )
+    expect(gone.statusCode).toBe(410)
+
+    // A live room fetches through the teammate and caches files ≤ 25 MiB.
+    const remote = await invokeRoute(
+      harness,
+      '/coworker/media',
+      '/coworker/media/lan/frontend/remote-file',
+    )
+    expect(remote.statusCode).toBe(200)
+    expect(remote.text).toBe('remote')
+    expect(media.getByLocation('lan', 'frontend', 'remote-file')?.filename).toBe('remote.txt')
+
+    const sticker = stickers.add({
+      name: 'wave',
+      mediaType: 'image/png',
+      dataBase64: Buffer.from('PNGDATA').toString('base64'),
+    })
+    const served = await invokeRoute(
+      harness,
+      '/coworker/stickers',
+      `/coworker/stickers/${sticker.id}`,
+    )
+    expect(served.statusCode).toBe(200)
+    expect(served.headers['content-type']).toBe('image/png')
+    expect(served.text).toBe('PNGDATA')
   })
 })

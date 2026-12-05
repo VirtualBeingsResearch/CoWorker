@@ -6,6 +6,7 @@ import {
   TransportHttpError,
   type CoworkerTransport,
   type TransportDiagnosis,
+  type TransportRequest,
   type TransportResponse,
 } from '../transport/types.js'
 import type { DshContext } from '../dsh/types.js'
@@ -21,6 +22,8 @@ import type { ProactiveMessage, ProactiveHub, HubStatus } from './proactiveHub.j
 const RECONNECT_INTERVAL_MS = 30_000
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+/** 4 MiB binary chunks keep each Relay E2EE frame comfortably small. */
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024
 const WORKBENCH_PROTOCOL_VERSION = 2
 
 export interface CoworkerConnectionStatus {
@@ -1005,6 +1008,16 @@ export class ConnectionPool {
       members?: readonly Record<string, unknown>[]
       defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
       maxAutoHops?: number
+      kind?: 'group' | 'channel' | 'space'
+      spaceId?: string | null
+      childRoomIds?: readonly string[]
+      channelPostPolicy?: 'all' | 'admins_only'
+      allowComments?: boolean
+      allowMemberDm?: boolean
+      readReceiptsEnabled?: boolean
+      analyticsVisibility?: 'owner_only' | 'admins'
+      maxAttachmentBytes?: number
+      maxRoomStorageBytes?: number
     },
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
@@ -1020,6 +1033,22 @@ export class ConnectionPool {
           ? { default_unmentioned_policy: input.defaultUnmentionedPolicy }
           : {}),
         ...(input.maxAutoHops !== undefined ? { max_auto_hops: input.maxAutoHops } : {}),
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.spaceId !== undefined ? { space_id: input.spaceId } : {}),
+        ...(input.childRoomIds ? { child_room_ids: [...input.childRoomIds] } : {}),
+        ...(input.channelPostPolicy ? { channel_post_policy: input.channelPostPolicy } : {}),
+        ...(input.allowComments !== undefined ? { allow_comments: input.allowComments } : {}),
+        ...(input.allowMemberDm !== undefined ? { allow_member_dm: input.allowMemberDm } : {}),
+        ...(input.readReceiptsEnabled !== undefined
+          ? { read_receipts_enabled: input.readReceiptsEnabled }
+          : {}),
+        ...(input.analyticsVisibility ? { analytics_visibility: input.analyticsVisibility } : {}),
+        ...(input.maxAttachmentBytes !== undefined
+          ? { max_attachment_bytes: input.maxAttachmentBytes }
+          : {}),
+        ...(input.maxRoomStorageBytes !== undefined
+          ? { max_room_storage_bytes: input.maxRoomStorageBytes }
+          : {}),
       }),
     })
     if (response.status < 200 || response.status > 299) {
@@ -1037,6 +1066,25 @@ export class ConnectionPool {
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
     const patch: Record<string, unknown> = { ...input }
+    // The Client may speak camelCase for legacy fields; the server only reads
+    // snake_case. Translate both spellings without overriding an explicit one.
+    const aliases: Array<[string, string]> = [
+      ['defaultUnmentionedPolicy', 'default_unmentioned_policy'],
+      ['maxAutoHops', 'max_auto_hops'],
+      ['spaceId', 'space_id'],
+      ['childRoomIds', 'child_room_ids'],
+      ['channelPostPolicy', 'channel_post_policy'],
+      ['allowComments', 'allow_comments'],
+      ['allowMemberDm', 'allow_member_dm'],
+      ['readReceiptsEnabled', 'read_receipts_enabled'],
+      ['analyticsVisibility', 'analytics_visibility'],
+      ['maxAttachmentBytes', 'max_attachment_bytes'],
+      ['maxRoomStorageBytes', 'max_room_storage_bytes'],
+    ]
+    for (const [camel, snake] of aliases) {
+      if (input[camel] !== undefined && patch[snake] === undefined) patch[snake] = input[camel]
+      delete patch[camel]
+    }
     if (Array.isArray(input['members'])) {
       patch['members'] = this.membersWithUser(id, input['members'])
     }
@@ -1049,7 +1097,7 @@ export class ConnectionPool {
       throw new TransportHttpError(response.status, response.text(), 'update room failed')
     }
     const room = response.json<Record<string, unknown>>()
-    this.hub.ingestRooms(id, [room])
+    this.hub.applyRoomUpdate(id, room)
     return room
   }
 
@@ -1088,6 +1136,578 @@ export class ConnectionPool {
     return Array.isArray(body['messages']) ? body['messages'].filter(isRecord) : []
   }
 
+  /**
+   * GET a read-only Phase 1B endpoint. A legacy teammate that never mounted the
+   * route returns 404/405; that is a capability answer, not an error, so the
+   * caller receives its fallback and the UI can hide unsupported controls.
+   */
+  private async optionalRoomGet(
+    id: string,
+    path: string,
+    fallback: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(path)
+    if (response.status === 404 || response.status === 405) return fallback
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'room request failed')
+    }
+    try {
+      return response.json<Record<string, unknown>>()
+    } catch {
+      return fallback
+    }
+  }
+
+  /**
+   * POST/PATCH/DELETE a room action and merge the returned room snapshot.
+   * Legacy 404/405 is reported as an explicit `unsupported` transport error so
+   * the Client can show a capability message instead of a raw HTTP failure.
+   */
+  private async roomAction(
+    id: string,
+    path: string,
+    init: TransportRequest,
+    context: string,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(path, init)
+    if (response.status === 404 || response.status === 405) {
+      throw new TransportError(`${context} is not supported by this teammate`, 'unsupported', 404)
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), `${context} failed`)
+    }
+    const body = response.json<Record<string, unknown>>()
+    const room = isRecord(body['room']) ? body['room'] : body
+    if (isRecord(room['id'])) this.hub.applyRoomUpdate(id, room)
+    return body
+  }
+
+  /** POST JSON helper for the governance/announcement/board routes. */
+  private async roomActionJson(
+    id: string,
+    roomId: string,
+    suffix: string,
+    method: string,
+    body: Record<string, unknown>,
+    context: string,
+  ): Promise<Record<string, unknown>> {
+    return this.roomAction(
+      id,
+      `/api/rooms/${encodeURIComponent(roomId)}${suffix}`,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      context,
+    )
+  }
+
+  async inviteRoomMember(
+    id: string,
+    roomId: string,
+    input: { member: Record<string, unknown>; historyMode?: 'since_joined' | 'recent_20' | 'all' },
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/members/invite',
+      'POST',
+      {
+        member: input.member,
+        ...(input.historyMode ? { history_mode: input.historyMode } : {}),
+      },
+      'invite room member',
+    )
+  }
+
+  async kickRoomMember(
+    id: string,
+    roomId: string,
+    memberId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      `/members/${encodeURIComponent(memberId)}/kick`,
+      'POST',
+      {},
+      'kick room member',
+    )
+  }
+
+  async setRoomMemberRole(
+    id: string,
+    roomId: string,
+    memberId: string,
+    role: 'admin' | 'member',
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      `/members/${encodeURIComponent(memberId)}/role`,
+      'PATCH',
+      { role },
+      'set room member role',
+    )
+  }
+
+  async transferRoomOwner(
+    id: string,
+    roomId: string,
+    targetMemberId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/transfer-owner',
+      'POST',
+      { target_member_id: targetMemberId },
+      'transfer room owner',
+    )
+  }
+
+  /** Leave a room and keep its local transcript as a read-only archive. */
+  async leaveRoom(id: string, roomId: string): Promise<Record<string, unknown>> {
+    const body = await this.roomActionJson(id, roomId, '/leave', 'POST', {}, 'leave room')
+    this.hub.archiveRoom(id, roomId, 'left')
+    return body
+  }
+
+  async setRoomAnnouncement(
+    id: string,
+    roomId: string,
+    input: { content: string; mentionAll?: boolean },
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/announcement',
+      'PUT',
+      { content: input.content, mention_all: input.mentionAll === true },
+      'set room announcement',
+    )
+  }
+
+  async clearRoomAnnouncement(id: string, roomId: string): Promise<Record<string, unknown>> {
+    return this.roomAction(
+      id,
+      `/api/rooms/${encodeURIComponent(roomId)}/announcement`,
+      { method: 'DELETE' },
+      'clear room announcement',
+    )
+  }
+
+  async listRoomBoard(id: string, roomId: string): Promise<readonly Record<string, unknown>[]> {
+    const body = await this.optionalRoomGet(id, `/api/rooms/${encodeURIComponent(roomId)}/board`, {
+      board: [],
+    })
+    return Array.isArray(body['board']) ? body['board'].filter(isRecord) : []
+  }
+
+  async upsertRoomBoardItem(
+    id: string,
+    roomId: string,
+    item: {
+      id?: string
+      title: string
+      content?: string
+      status?: 'todo' | 'in_progress' | 'done' | null
+      assigneeId?: string
+      pinnedMessageId?: string
+    },
+  ): Promise<readonly Record<string, unknown>[]> {
+    const body = await this.roomActionJson(
+      id,
+      roomId,
+      '/board',
+      'POST',
+      {
+        title: item.title,
+        ...(item.id ? { id: item.id } : {}),
+        ...(item.content !== undefined ? { content: item.content } : {}),
+        ...(item.status !== undefined ? { status: item.status } : {}),
+        ...(item.assigneeId ? { assignee_id: item.assigneeId } : {}),
+        ...(item.pinnedMessageId ? { pinned_message_id: item.pinnedMessageId } : {}),
+      },
+      'update room board',
+    )
+    return Array.isArray(body['board']) ? body['board'].filter(isRecord) : []
+  }
+
+  async deleteRoomBoardItem(
+    id: string,
+    roomId: string,
+    itemId: string,
+  ): Promise<readonly Record<string, unknown>[]> {
+    const body = await this.roomAction(
+      id,
+      `/api/rooms/${encodeURIComponent(roomId)}/board/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+      'delete room board item',
+    )
+    return Array.isArray(body['board']) ? body['board'].filter(isRecord) : []
+  }
+
+  async editRoomMessage(
+    id: string,
+    roomId: string,
+    messageId: string,
+    content: string,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      `/messages/${encodeURIComponent(messageId)}`,
+      'PATCH',
+      { content },
+      'edit room message',
+    )
+  }
+
+  async recallRoomMessage(
+    id: string,
+    roomId: string,
+    messageId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      `/messages/${encodeURIComponent(messageId)}/recall`,
+      'POST',
+      {},
+      'recall room message',
+    )
+  }
+
+  async toggleRoomReaction(
+    id: string,
+    roomId: string,
+    messageId: string,
+    emoji: string,
+    mode: 'add' | 'remove' | 'toggle' = 'toggle',
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      `/messages/${encodeURIComponent(messageId)}/reactions`,
+      'POST',
+      { emoji, mode },
+      'react to room message',
+    )
+  }
+
+  async forwardRoomMessages(
+    id: string,
+    roomId: string,
+    input: {
+      sourceRoomId: string
+      messageIds: readonly string[]
+      note?: string
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/forward',
+      'POST',
+      {
+        source_room_id: input.sourceRoomId,
+        message_ids: [...input.messageIds],
+        ...(input.note ? { note: input.note } : {}),
+      },
+      'forward room messages',
+    )
+  }
+
+  async searchRoomMessages(
+    id: string,
+    roomId: string,
+    query: {
+      q?: string
+      speakerId?: string
+      hasAttachments?: boolean
+      limit?: number
+    } = {},
+  ): Promise<readonly Record<string, unknown>[]> {
+    await this.ensureOnline(id)
+    const params = new URLSearchParams()
+    if (query.q !== undefined) params.set('q', query.q)
+    if (query.speakerId) params.set('speaker_id', query.speakerId)
+    if (query.hasAttachments !== undefined) {
+      params.set('has_attachments', query.hasAttachments ? 'true' : 'false')
+    }
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    const suffix = params.size > 0 ? `?${params.toString()}` : ''
+    const response = await this.transportOf(id).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/search${suffix}`,
+    )
+    if (response.status === 404 || response.status === 405) return []
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'search room messages failed')
+    }
+    const body = response.json<Record<string, unknown>>()
+    return Array.isArray(body['messages']) ? body['messages'].filter(isRecord) : []
+  }
+
+  async roomThreadMessages(
+    id: string,
+    roomId: string,
+    threadRootId: string,
+    limit = 100,
+  ): Promise<readonly Record<string, unknown>[]> {
+    await this.ensureOnline(id)
+    const params = new URLSearchParams({
+      thread_root_id: threadRootId,
+      limit: String(Math.min(Math.max(1, Math.trunc(limit)), 500)),
+    })
+    const response = await this.transportOf(id).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/messages?${params.toString()}`,
+    )
+    if (response.status === 404 || response.status === 405) return []
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'load room thread failed')
+    }
+    const body = response.json<Record<string, unknown>>()
+    return Array.isArray(body['messages']) ? body['messages'].filter(isRecord) : []
+  }
+
+  async getRoomReadReceipts(
+    id: string,
+    roomId: string,
+  ): Promise<{ enabled: boolean; cursors: readonly Record<string, unknown>[] }> {
+    const body = await this.optionalRoomGet(
+      id,
+      `/api/rooms/${encodeURIComponent(roomId)}/read-receipts`,
+      { enabled: false, cursors: [] },
+    )
+    return {
+      enabled: body['enabled'] === true,
+      cursors: Array.isArray(body['cursors']) ? body['cursors'].filter(isRecord) : [],
+    }
+  }
+
+  async markRoomRead(
+    id: string,
+    roomId: string,
+    upToSeq?: number,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/read',
+      'POST',
+      upToSeq !== undefined ? { up_to_seq: upToSeq } : {},
+      'mark room read',
+    )
+  }
+
+  async sendRoomTyping(
+    id: string,
+    roomId: string,
+    active = true,
+  ): Promise<Record<string, unknown>> {
+    return this.roomActionJson(
+      id,
+      roomId,
+      '/typing',
+      'POST',
+      {
+        actor_id: 'user',
+        actor_name: this.userDisplayName(),
+        active,
+      },
+      'send room typing',
+    )
+  }
+
+  /** HATEOAS capability document; legacy servers answer with an empty v0 doc. */
+  async getRoomOperations(id: string, roomId: string): Promise<Record<string, unknown>> {
+    const body = await this.optionalRoomGet(
+      id,
+      `/api/rooms/${encodeURIComponent(roomId)}/operations`,
+      { protocol_version: 0, operations: [] },
+    )
+    return {
+      ...body,
+      protocol_version: Number(body['protocol_version'] ?? 0) || 0,
+      operations: Array.isArray(body['operations']) ? body['operations'].filter(isRecord) : [],
+    }
+  }
+
+  /**
+   * Chunked attachment upload through the teammate's CAS-backed endpoint.
+   *
+   * A legacy server that predates the route answers 404/405 for `init`; the
+   * caller reports `supported: false` and the Composer falls back to inline
+   * attachments instead of surfacing an HTTP error.
+   */
+  async uploadRoomAttachment(
+    id: string,
+    roomId: string,
+    input: { filename: string; mediaType: string; data: Buffer; kind?: string },
+  ): Promise<{ supported: boolean; attachment?: Record<string, unknown>; reason?: string }> {
+    await this.ensureOnline(id)
+    const transport = this.transportOf(id)
+    const base = `/api/rooms/${encodeURIComponent(roomId)}/attachments`
+    const init = await transport.fetch(`${base}/init`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        filename: input.filename,
+        expected_size: input.data.byteLength,
+        media_type: input.mediaType,
+        ...(input.kind ? { kind: input.kind } : {}),
+      }),
+    })
+    if (init.status === 404 || init.status === 405) {
+      return { supported: false, reason: 'attachments are not supported by this teammate' }
+    }
+    if (init.status < 200 || init.status > 299) {
+      throw new TransportHttpError(init.status, init.text(), 'start attachment upload failed')
+    }
+    const upload = init.json<Record<string, unknown>>()
+    const uploadId = String(upload['upload_id'] ?? '')
+    if (!uploadId) {
+      return { supported: false, reason: 'the teammate did not return an upload id' }
+    }
+    for (let offset = 0; offset < input.data.byteLength; offset += UPLOAD_CHUNK_BYTES) {
+      const chunk = input.data.subarray(offset, offset + UPLOAD_CHUNK_BYTES)
+      const response = await transport.fetch(
+        `${base}/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: chunk,
+        },
+      )
+      if (response.status === 404 || response.status === 405) {
+        return { supported: false, reason: 'attachment chunk upload is not supported' }
+      }
+      if (response.status < 200 || response.status > 299) {
+        throw new TransportHttpError(
+          response.status,
+          response.text(),
+          `attachment chunk at offset ${offset} failed`,
+        )
+      }
+    }
+    const complete = await transport.fetch(`${base}/${encodeURIComponent(uploadId)}/complete`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    if (complete.status === 404 || complete.status === 405) {
+      return { supported: false, reason: 'attachment completion is not supported' }
+    }
+    if (complete.status < 200 || complete.status > 299) {
+      throw new TransportHttpError(
+        complete.status,
+        complete.text(),
+        'complete attachment upload failed',
+      )
+    }
+    return { supported: true, attachment: complete.json<Record<string, unknown>>() }
+  }
+
+  /** Fetch one attachment binary, forwarding a `Range` header when present. */
+  async fetchRoomAttachment(
+    id: string,
+    roomId: string,
+    attachmentId: string,
+    rangeHeader?: string,
+  ): Promise<{ supported: boolean; response?: TransportResponse }> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      {
+        ...(rangeHeader ? { headers: { range: rangeHeader } } : {}),
+      },
+    )
+    if (response.status === 404 || response.status === 405) {
+      return { supported: false, response }
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(
+        response.status,
+        response.text().slice(0, 500),
+        `download attachment failed with HTTP ${response.status}`,
+      )
+    }
+    return { supported: true, response }
+  }
+
+  async pruneRoomAttachments(
+    id: string,
+    roomId: string,
+    options: { maxBytes?: number; olderThanIso?: string; excludeIds?: readonly string[] } = {},
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(id)
+    const response = await this.transportOf(id).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/attachments/prune`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
+          ...(options.olderThanIso ? { older_than_iso: options.olderThanIso } : {}),
+          ...(options.excludeIds ? { exclude_ids: [...options.excludeIds] } : {}),
+        }),
+      },
+    )
+    if (response.status === 404 || response.status === 405) {
+      return { supported: false, removed_count: 0, freed_bytes: 0 }
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'prune attachments failed')
+    }
+    return { supported: true, ...response.json<Record<string, unknown>>() }
+  }
+
+  /** Room analytics report, or `null` on a teammate that does not provide it. */
+  async getRoomAnalytics(
+    id: string,
+    roomId: string,
+    days = 14,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      const body = await this.optionalRoomGet(
+        id,
+        `/api/rooms/${encodeURIComponent(roomId)}/analytics?days=${Math.trunc(days)}`,
+        {},
+      )
+      return Object.keys(body).length > 0 ? body : null
+    } catch (error) {
+      // 403 is a real authorization answer and must reach the UI; a missing
+      // analytics backend (503) is a capability gap and stays quiet.
+      if (error instanceof TransportHttpError && error.status === 503) return null
+      throw error
+    }
+  }
+
+  /** Node-private analytics summary; `null` when unavailable or unauthorized. */
+  async getNodeAnalytics(id: string, days = 14): Promise<Record<string, unknown> | null> {
+    await this.ensureOnline(id)
+    const conn = this.conn(id)
+    const adminToken = conn?.adminToken ?? null
+    if (!adminToken) return null
+    const response = await this.transportOf(id).fetch(
+      `/api/admin/analytics/summary?days=${Math.trunc(days)}`,
+      {
+        headers: { authorization: `Bearer ${adminToken}` },
+      },
+    )
+    if (response.status < 200 || response.status > 299) return null
+    try {
+      const body = response.json<Record<string, unknown>>()
+      return Object.keys(body).length > 0 ? body : null
+    } catch {
+      return null
+    }
+  }
+
   /** Cached or freshly-listed room snapshot, including an empty legacy room. */
   private async roomSnapshotFor(
     id: string,
@@ -1117,6 +1737,9 @@ export class ConnectionPool {
       text: string
       mentions?: readonly string[]
       attachments?: readonly CoworkerAttachment[]
+      replyToId?: string | null
+      threadRootId?: string | null
+      forwardedItems?: readonly Record<string, unknown>[]
     },
   ): Promise<Record<string, unknown>> {
     await this.ensureOnline(id)
@@ -1183,13 +1806,26 @@ export class ConnectionPool {
           content: input.text,
           ...(input.mentions && input.mentions.length > 0 ? { mentions: input.mentions } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
+          ...(input.replyToId ? { reply_to_id: input.replyToId } : {}),
+          ...(input.threadRootId ? { thread_root_id: input.threadRootId } : {}),
+          ...(input.forwardedItems && input.forwardedItems.length > 0
+            ? { forwarded_items: input.forwardedItems }
+            : {}),
         }),
       },
     )
     if (response.status < 200 || response.status > 299) {
       throw new TransportHttpError(response.status, response.text(), 'send room message failed')
     }
-    return response.json<Record<string, unknown>>()
+    const result = response.json<Record<string, unknown>>()
+    // Apply the response immediately so a server without a live SSE stream (or
+    // a relay with a delayed broadcast) still updates the local transcript.
+    const room = isRecord(result['room']) ? result['room'] : null
+    const rawMessage = isRecord(result['message']) ? result['message'] : null
+    if (room && rawMessage) {
+      this.hub.applyRoomMessage(id, room, rawMessage, input.mentions ?? [])
+    }
+    return result
   }
 
   async sprites(id: string): Promise<readonly Record<string, unknown>[]> {

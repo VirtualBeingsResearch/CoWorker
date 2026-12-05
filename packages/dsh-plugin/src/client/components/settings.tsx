@@ -5,6 +5,7 @@ import type {
   CoworkerView,
   DshConversationSummary,
   DshModelsCatalog,
+  NodeAnalyticsView,
 } from '../types.js'
 import { AttentionPanel } from './attention.js'
 import {
@@ -160,6 +161,14 @@ function sanitizeDraftId(value: string): string {
     .replace(/^[.-]+/, '')
     .slice(0, 64)
     .replace(/[.-]+$/, '')
+}
+
+function formatCacheBytes(size: number): string {
+  if (!Number.isFinite(size) || size <= 0) return '0 B'
+  if (size < 1024) return `${Math.trunc(size)} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
 function rawEntry(
@@ -1179,6 +1188,10 @@ export function CoworkerSettings(props: {
   const [copiedComm, setCopiedComm] = React.useState<Record<string, boolean>>({})
   const [pageError, setPageError] = React.useState<string | null>(null)
   const [modelsLoading, setModelsLoading] = React.useState(false)
+  const [nodeAnalytics, setNodeAnalytics] = React.useState<NodeAnalyticsView | null>(null)
+  const [nodeAnalyticsLoading, setNodeAnalyticsLoading] = React.useState(false)
+  const [cacheBusy, setCacheBusy] = React.useState(false)
+  const [cacheError, setCacheError] = React.useState<string | null>(null)
   const saveRun = React.useRef<Promise<boolean> | null>(null)
   const saving = busy['__save__'] === 'save'
   const busyAny = Object.keys(busy).length > 0
@@ -1255,6 +1268,41 @@ export function CoworkerSettings(props: {
     if (!initialized || bridgeMode === 'none') return
     void loadConversations()
   }, [bridgeMode, initialized, loadConversations])
+
+  const loadNodeAnalytics = React.useCallback(async (): Promise<void> => {
+    const coworkerId = state.activeCoworkerId ?? state.coworkers[0]?.id ?? ''
+    if (!coworkerId) {
+      setNodeAnalytics(null)
+      return
+    }
+    setNodeAnalyticsLoading(true)
+    try {
+      setNodeAnalytics(await actions.loadNodeAnalytics(coworkerId))
+    } catch {
+      setNodeAnalytics(null)
+    } finally {
+      setNodeAnalyticsLoading(false)
+    }
+  }, [actions, state.activeCoworkerId, state.coworkers])
+
+  React.useEffect(() => {
+    if (!initialized) return
+    void loadNodeAnalytics()
+  }, [initialized, loadNodeAnalytics])
+
+  const pruneLocalCache = async (): Promise<void> => {
+    if (cacheBusy) return
+    setCacheBusy(true)
+    setCacheError(null)
+    try {
+      await actions.pruneCache()
+      await actions.refreshCacheStats()
+    } catch (error) {
+      setCacheError(errorMessage(error))
+    } finally {
+      setCacheBusy(false)
+    }
+  }
 
   const saveUserName = async (): Promise<void> => {
     if (userNameSaving) return
@@ -1982,6 +2030,151 @@ export function CoworkerSettings(props: {
         },
         bordered: false,
       }),
+    ),
+    React.createElement(
+      CollapsibleSection,
+      {
+        variant: 'row',
+        title: t('settings.nodeCache'),
+        description: t('settings.nodeCacheHint'),
+        icon: React.createElement(IconInspectOutlineRegular, { size: 16 }),
+      },
+      React.createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            fontSize: 12,
+            lineHeight: 1.55,
+            color: colors.labelSecondary,
+          },
+        },
+        nodeAnalyticsLoading
+          ? React.createElement('div', null, t('common.loading'))
+          : nodeAnalytics
+            ? React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(
+                  'div',
+                  { style: { display: 'flex', gap: 12, flexWrap: 'wrap' } },
+                  React.createElement(
+                    'span',
+                    null,
+                    `${t('settings.nodeTokens')}: ${(nodeAnalytics.token_usage?.prompt_tokens ?? 0) + (nodeAnalytics.token_usage?.completion_tokens ?? 0)}`,
+                  ),
+                  React.createElement(
+                    'span',
+                    null,
+                    `${t('settings.nodeCalls')}: ${nodeAnalytics.token_usage?.call_count ?? 0}`,
+                  ),
+                  React.createElement(
+                    'span',
+                    null,
+                    `${t('settings.nodeWindow')}: ${nodeAnalytics.days ?? 14}`,
+                  ),
+                ),
+                nodeAnalytics.by_owner && nodeAnalytics.by_owner.length > 0
+                  ? React.createElement(
+                      'div',
+                      null,
+                      React.createElement(
+                        'div',
+                        { style: { fontWeight: 600, color: colors.label } },
+                        t('settings.nodeByOwner'),
+                      ),
+                      nodeAnalytics.by_owner.slice(0, 5).map((entry) =>
+                        React.createElement(
+                          'div',
+                          { key: entry.owner_id },
+                          `${entry.owner_id} · ${entry.prompt_tokens + entry.completion_tokens} tokens · ${entry.call_count}`,
+                        ),
+                      ),
+                    )
+                  : null,
+                nodeAnalytics.by_channel && nodeAnalytics.by_channel.length > 0
+                  ? React.createElement(
+                      'div',
+                      null,
+                      React.createElement(
+                        'div',
+                        { style: { fontWeight: 600, color: colors.label } },
+                        t('settings.nodeByChannel'),
+                      ),
+                      nodeAnalytics.by_channel.slice(0, 5).map((entry) =>
+                        React.createElement(
+                          'div',
+                          { key: entry.channel_key },
+                          `${entry.channel_key} · ${entry.prompt_tokens + entry.completion_tokens} tokens`,
+                        ),
+                      ),
+                    )
+                  : null,
+                nodeAnalytics.attention_routes && nodeAnalytics.attention_routes.length > 0
+                  ? React.createElement(
+                      'div',
+                      null,
+                      React.createElement(
+                        'div',
+                        { style: { fontWeight: 600, color: colors.label } },
+                        t('settings.nodeAttentionRoutes'),
+                      ),
+                      nodeAnalytics.attention_routes.slice(0, 5).map((entry) =>
+                        React.createElement(
+                          'div',
+                          { key: entry.route },
+                          `${entry.route} · ${entry.count}`,
+                        ),
+                      ),
+                    )
+                  : null,
+              )
+            : React.createElement('div', null, t('settings.nodeAnalyticsUnavailable')),
+        React.createElement(
+          'div',
+          {
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              paddingTop: 8,
+              borderTop: `0.5px solid ${colors.border}`,
+            },
+          },
+          React.createElement(
+            'div',
+            { style: { fontWeight: 600, color: colors.label } },
+            t('settings.localCache'),
+          ),
+          React.createElement(
+            'div',
+            null,
+            t('settings.cacheStats', {
+              count: state.cacheStats.fileCount,
+              size: formatCacheBytes(state.cacheStats.totalBytes),
+            }),
+          ),
+          React.createElement(
+            Button,
+            {
+              small: true,
+              disabled: cacheBusy,
+              icon: React.createElement(IconTrashOutlineRegular, { size: 13 }),
+              onClick: () => void pruneLocalCache(),
+            },
+            cacheBusy ? t('settings.saving') : t('settings.pruneCache'),
+          ),
+          cacheError
+            ? React.createElement(
+                'div',
+                { role: 'alert', style: { color: colors.danger } },
+                cacheError,
+              )
+            : null,
+        ),
+      ),
     ),
     React.createElement(
       CollapsibleSection,

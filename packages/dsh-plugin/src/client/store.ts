@@ -10,9 +10,18 @@ import type {
   DshConversationSummary,
   DshModelProvider,
   DshModelsCatalog,
+  ForwardedItemView,
+  MessageEditView,
+  NodeAnalyticsView,
+  RoomAnalyticsView,
+  RoomBoardItemView,
   RoomMemberInput,
+  RoomOperationsView,
+  RoomReadReceiptsView,
+  RoomTypingView,
   RoomUpdatePatch,
   RoomView,
+  StickerView,
   ToastView,
   UiAttachment,
   UiMessage,
@@ -44,6 +53,12 @@ const EMPTY_STATE: CoworkerUiState = {
   silentMentionAll: {},
   channelAliases: {},
   mentionedChannels: {},
+  roomOperations: {},
+  roomReadReceipts: {},
+  roomTyping: {},
+  threadMessages: {},
+  stickers: [],
+  cacheStats: { fileCount: 0, totalBytes: 0 },
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -62,6 +77,14 @@ function text(value: unknown, fallback = ''): string {
 
 function messageKey(coworkerId: string, channelId: string): string {
   return `${coworkerId}::${channelId}`
+}
+
+function roomStateKey(coworkerId: string, roomId: string): string {
+  return `${coworkerId}::room:${roomId}`
+}
+
+function threadStateKey(coworkerId: string, roomId: string, threadRootId: string): string {
+  return `${roomStateKey(coworkerId, roomId)}::${threadRootId}`
 }
 
 const MENTION_ALL_TOKENS = new Set(['all', 'everyone', '所有人'])
@@ -124,6 +147,33 @@ function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessa
   const item = record(raw)
   const id = text(item['id']) || text(item['message_id'])
   if (!id) return null
+  const editHistory = array(item['editHistory'] ?? item['edit_history'])
+    .map((entry) => record(entry))
+    .map<MessageEditView>((entry) => ({
+      version: Number(entry['version'] ?? 0) || 0,
+      content: text(entry['content']),
+      edited_at: text(entry['edited_at'] ?? entry['editedAt']),
+      edited_by: text(entry['edited_by'] ?? entry['editedBy']),
+    }))
+    .filter((entry) => entry.version > 0 || entry.content)
+  const forwardedItems = array(item['forwardedItems'] ?? item['forwarded_items'])
+    .map((entry) => record(entry))
+    .map<ForwardedItemView>((entry) => ({
+      speaker_name: text(entry['speaker_name'] ?? entry['speakerName']),
+      content: text(entry['content']),
+      timestamp: text(entry['timestamp']),
+      ...(text(entry['source_channel'] ?? entry['sourceChannel'])
+        ? { source_channel: text(entry['source_channel'] ?? entry['sourceChannel']) }
+        : {}),
+      ...(text(entry['source_message_id'] ?? entry['sourceMessageId'])
+        ? { source_message_id: text(entry['source_message_id'] ?? entry['sourceMessageId']) }
+        : {}),
+    }))
+    .filter((entry) => entry.content || entry.speaker_name)
+  const reactions: Record<string, string[]> = {}
+  for (const [emoji, actors] of Object.entries(record(item['reactions']))) {
+    if (Array.isArray(actors)) reactions[emoji] = actors.map(String)
+  }
   return {
     id,
     coworkerId,
@@ -140,6 +190,40 @@ function asMessage(raw: unknown, coworkerId: string, channelId: string): UiMessa
     ...(item['pending'] === true ? { pending: true } : {}),
     ...(item['failed'] === true ? { failed: true } : {}),
     ...(text(item['error']) ? { error: text(item['error']) } : {}),
+    ...(Number.isFinite(Number(item['seq'])) ? { seq: Number(item['seq']) } : {}),
+    ...(item['replyToId'] !== undefined || item['reply_to_id'] !== undefined
+      ? { replyToId: text(item['replyToId'] ?? item['reply_to_id']) || null }
+      : {}),
+    ...(item['threadRootId'] !== undefined || item['thread_root_id'] !== undefined
+      ? { threadRootId: text(item['threadRootId'] ?? item['thread_root_id']) || null }
+      : {}),
+    ...(item['editedAt'] !== undefined || item['edited_at'] !== undefined
+      ? { editedAt: text(item['editedAt'] ?? item['edited_at']) || null }
+      : {}),
+    ...(Number.isFinite(Number(item['editVersion'] ?? item['edit_version']))
+      ? { editVersion: Number(item['editVersion'] ?? item['edit_version']) }
+      : {}),
+    ...(editHistory.length > 0 ? { editHistory } : {}),
+    ...(item['recalledAt'] !== undefined || item['recalled_at'] !== undefined
+      ? { recalledAt: text(item['recalledAt'] ?? item['recalled_at']) || null }
+      : {}),
+    ...(item['recalledBy'] !== undefined || item['recalled_by'] !== undefined
+      ? { recalledBy: text(item['recalledBy'] ?? item['recalled_by']) || null }
+      : {}),
+    ...(forwardedItems.length > 0 ? { forwardedItems } : {}),
+    ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
+    ...(Number(item['threadReplyCount'] ?? item['thread_reply_count'] ?? 0) > 0
+      ? { threadReplyCount: Number(item['threadReplyCount'] ?? item['thread_reply_count']) }
+      : {}),
+    ...(item['threadLatestAt'] !== undefined || item['thread_latest_at'] !== undefined
+      ? { threadLatestAt: text(item['threadLatestAt'] ?? item['thread_latest_at']) || null }
+      : {}),
+    ...(item['threadLatestSpeaker'] !== undefined || item['thread_latest_speaker'] !== undefined
+      ? {
+          threadLatestSpeaker:
+            text(item['threadLatestSpeaker'] ?? item['thread_latest_speaker']) || null,
+        }
+      : {}),
   }
 }
 
@@ -187,6 +271,38 @@ function asRoom(raw: unknown): RoomView | null {
   const item = record(raw)
   const id = text(item['id'])
   if (!id) return null
+  const kindRaw = text(item['kind'], 'group')
+  const kind: RoomView['kind'] = kindRaw === 'channel' || kindRaw === 'space' ? kindRaw : 'group'
+  const archivedRaw = text(item['archivedReason'] ?? item['archived_reason'])
+  const announcementRaw = record(item['announcement'])
+  const board = array(item['board'])
+    .map((entry) => record(entry))
+    .map<RoomBoardItemView>((entry) => {
+      const statusRaw = entry['status']
+      return {
+        id: text(entry['id']),
+        title: text(entry['title']),
+        ...(text(entry['content']) ? { content: text(entry['content']) } : {}),
+        status:
+          statusRaw === 'todo' || statusRaw === 'in_progress' || statusRaw === 'done'
+            ? statusRaw
+            : null,
+        ...(text(entry['assignee_id'] ?? entry['assigneeId'])
+          ? { assignee_id: text(entry['assignee_id'] ?? entry['assigneeId']) }
+          : {}),
+        ...(text(entry['pinned_message_id'] ?? entry['pinnedMessageId'])
+          ? { pinned_message_id: text(entry['pinned_message_id'] ?? entry['pinnedMessageId']) }
+          : {}),
+        ...(text(entry['created_by']) ? { created_by: text(entry['created_by']) } : {}),
+        ...(text(entry['created_at']) ? { created_at: text(entry['created_at']) } : {}),
+        ...(text(entry['updated_at']) ? { updated_at: text(entry['updated_at']) } : {}),
+      }
+    })
+    .filter((entry) => entry.id && entry.title)
+  const spaceId = text(item['space_id'] ?? item['spaceId'])
+  const childIds = array(item['child_room_ids'] ?? item['childRoomIds']).map(String)
+  const analyticsRaw = text(item['analytics_visibility'] ?? item['analyticsVisibility'])
+  const postPolicyRaw = text(item['channel_post_policy'] ?? item['channelPostPolicy'])
   return {
     id,
     name: text(item['name'], id),
@@ -209,6 +325,158 @@ function asRoom(raw: unknown): RoomView | null {
         ? { maxAutoHops: item['maxAutoHops'] }
         : {}),
     ...(text(item['updated_at']) ? { updated_at: text(item['updated_at']) } : {}),
+    kind,
+    space_id: spaceId || null,
+    child_room_ids: childIds,
+    announcement:
+      Object.keys(announcementRaw).length > 0
+        ? {
+            content: text(announcementRaw['content']),
+            ...(text(announcementRaw['updated_by'])
+              ? { updated_by: text(announcementRaw['updated_by']) }
+              : {}),
+            ...(text(announcementRaw['updated_by_name'])
+              ? { updated_by_name: text(announcementRaw['updated_by_name']) }
+              : {}),
+            ...(text(announcementRaw['updated_at'])
+              ? { updated_at: text(announcementRaw['updated_at']) }
+              : {}),
+            ...(Number.isFinite(Number(announcementRaw['version']))
+              ? { version: Number(announcementRaw['version']) }
+              : {}),
+          }
+        : null,
+    board,
+    channel_post_policy: postPolicyRaw === 'admins_only' ? 'admins_only' : 'all',
+    allow_comments: item['allow_comments'] !== false && item['allowComments'] !== false,
+    allow_member_dm: item['allow_member_dm'] === true || item['allowMemberDm'] === true,
+    read_receipts_enabled:
+      item['read_receipts_enabled'] === true || item['readReceiptsEnabled'] === true,
+    analytics_visibility: analyticsRaw === 'admins' ? 'admins' : 'owner_only',
+    ...(Number.isFinite(Number(item['max_attachment_bytes'] ?? item['maxAttachmentBytes']))
+      ? {
+          max_attachment_bytes: Number(item['max_attachment_bytes'] ?? item['maxAttachmentBytes']),
+        }
+      : {}),
+    ...(Number.isFinite(Number(item['max_room_storage_bytes'] ?? item['maxRoomStorageBytes']))
+      ? {
+          max_room_storage_bytes: Number(
+            item['max_room_storage_bytes'] ?? item['maxRoomStorageBytes'],
+          ),
+        }
+      : {}),
+    archivedReason: archivedRaw === 'left' || archivedRaw === 'kicked' ? archivedRaw : null,
+  }
+}
+
+function asSticker(raw: unknown): StickerView | null {
+  const item = record(raw)
+  const id = text(item['id'])
+  if (!id) return null
+  return {
+    id,
+    name: text(item['name'], id),
+    filename: text(item['filename']),
+    mediaType: text(item['mediaType'] ?? item['media_type'], 'image/png'),
+    size: Number(item['size'] ?? 0) || 0,
+    createdAt: text(item['createdAt'] ?? item['created_at']),
+  }
+}
+
+function asRoomOperations(raw: unknown): RoomOperationsView {
+  const item = record(raw)
+  const protocolVersion = Number(item['protocol_version'] ?? item['protocolVersion'] ?? 0) || 0
+  return {
+    protocol_version: protocolVersion,
+    operations: array(item['operations'])
+      .map((entry) => record(entry))
+      .map((entry) => ({
+        id: text(entry['id']),
+        summary: text(entry['summary']),
+        ...(entry['params_schema'] && typeof entry['params_schema'] === 'object'
+          ? { params_schema: record(entry['params_schema']) }
+          : {}),
+        ...(text(entry['guide']) ? { guide: text(entry['guide']) } : {}),
+      }))
+      .filter((entry) => entry.id),
+    ...(text(item['caller_role']) === 'owner' ||
+    text(item['caller_role']) === 'admin' ||
+    text(item['caller_role']) === 'member'
+      ? { caller_role: text(item['caller_role']) as 'owner' | 'admin' | 'member' }
+      : {}),
+    ...(text(item['room_kind']) === 'channel' ||
+    text(item['room_kind']) === 'space' ||
+    text(item['room_kind']) === 'group'
+      ? { room_kind: text(item['room_kind']) as 'group' | 'channel' | 'space' }
+      : {}),
+    ...(item['archived'] === true ? { archived: true } : {}),
+  }
+}
+
+function asReadReceipts(raw: unknown): RoomReadReceiptsView {
+  const item = record(raw)
+  return {
+    enabled: item['enabled'] === true,
+    cursors: array(item['cursors'])
+      .map((entry) => record(entry))
+      .map((entry) => ({
+        member_id: text(entry['member_id']),
+        owner_id: text(entry['owner_id']),
+        last_read_seq: Number(entry['last_read_seq'] ?? 0) || 0,
+        updated_at: text(entry['updated_at']),
+      }))
+      .filter((entry) => entry.member_id),
+  }
+}
+
+interface BrowserFileReader {
+  result: string | ArrayBuffer | null
+  error: unknown
+  onerror: (() => void) | null
+  onload: (() => void) | null
+  readAsDataURL(blob: Blob): void
+}
+
+type BrowserFileReaderCtor = new () => BrowserFileReader
+
+/**
+ * Read a Blob as raw base64 without referencing the DOM `FileReader` type.
+ * The Client bundle runs in the browser, while the repository's Node test
+ * tsconfig compiles this module without DOM lib; the constructor is resolved
+ * at runtime and a missing one rejects cleanly.
+ */
+function readAsBase64(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const Ctor = (globalThis as unknown as { FileReader?: BrowserFileReaderCtor }).FileReader
+    if (!Ctor) {
+      reject(new Error('FileReader is unavailable'))
+      return
+    }
+    const reader = new Ctor()
+    reader.onerror = () =>
+      reject(reader.error instanceof Error ? reader.error : new Error('failed to read file'))
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : ''
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.readAsDataURL(blob)
+  })
+}
+
+/** Read a browser File as raw base64 (no data-URL prefix). */
+function readFileBase64(file: File): Promise<string> {
+  return readAsBase64(file)
+}
+
+/** Fetch a Host sticker binary and return it as base64 for legacy DM sends. */
+async function fetchStickerBase64(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, { credentials: 'same-origin' })
+    if (!response.ok) return null
+    return await readAsBase64(await response.blob())
+  } catch {
+    return null
   }
 }
 
@@ -411,6 +679,14 @@ export class CoworkerStore {
       }
       const capabilities = record(value['capabilities'])
       const dshModels = asDshModels(value['models'])
+      const stickers = array(value['stickers'])
+        .map(asSticker)
+        .filter((item): item is StickerView => item !== null)
+      const rawCache = record(value['cacheStats'])
+      const cacheStats = {
+        fileCount: Number(rawCache['fileCount'] ?? rawCache['file_count'] ?? 0) || 0,
+        totalBytes: Number(rawCache['totalBytes'] ?? rawCache['total_bytes'] ?? 0) || 0,
+      }
       const activeExists = coworkers.some((coworker) => coworker.id === this.state.activeCoworkerId)
       const active =
         (activeExists ? this.state.activeCoworkerId : null) ??
@@ -441,6 +717,8 @@ export class CoworkerStore {
           subagents: array(capabilities['subagents']).map(String),
         },
         dshModels,
+        stickers,
+        cacheStats,
         activeCoworkerId: active,
         activeChannelId,
         messages,
@@ -516,6 +794,16 @@ export class CoworkerStore {
     // A room transcript is only as old as this DSH process; pull the persisted
     // page so reopening or restarting does not blank the conversation.
     void this.loadChannelHistory(coworkerId, channelId)
+    // Phase 1B capabilities, receipts, and the local read cursor are loaded
+    // when a room is opened; a legacy server reports protocol_version 0 and the
+    // unsupported controls stay hidden.
+    if (channelId.startsWith('room:')) {
+      const roomId = channelId.slice('room:'.length)
+      void this.loadRoomOperations(coworkerId, roomId)
+      void this.loadRoomReadReceipts(coworkerId, roomId)
+      void this.markRoomReadSeq(coworkerId, roomId)
+      this.clearTyping(coworkerId, roomId)
+    }
   }
 
   setView(view: ActiveView): void {
@@ -711,6 +999,9 @@ export class CoworkerStore {
     text: string
     attachments?: readonly UiAttachment[]
     quote?: string
+    replyToId?: string | null
+    threadRootId?: string | null
+    forwardedItems?: readonly ForwardedItemView[]
   }): Promise<void> {
     const coworkerId = this.state.activeCoworkerId
     const channelId = this.state.activeChannelId
@@ -730,20 +1021,39 @@ export class CoworkerStore {
       ...(input.attachments && input.attachments.length > 0
         ? { attachments: input.attachments }
         : {}),
+      ...(input.replyToId ? { replyToId: input.replyToId } : {}),
+      ...(input.threadRootId ? { threadRootId: input.threadRootId } : {}),
+      ...(input.forwardedItems && input.forwardedItems.length > 0
+        ? { forwardedItems: [...input.forwardedItems] }
+        : {}),
     }
     this.appendMessage(coworkerId, channelId, local)
+    if (input.threadRootId && channelId.startsWith('room:')) {
+      this.appendThreadMessage(
+        coworkerId,
+        channelId.slice('room:'.length),
+        input.threadRootId,
+        local,
+      )
+    }
     this.set({ pendingSends: this.state.pendingSends + 1 })
     try {
       if (channelId.startsWith('room:')) {
+        const roomId = channelId.slice('room:'.length)
         const result = await this.call<Record<string, unknown>>('rooms.send', {
           coworkerId,
-          roomId: channelId.slice('room:'.length),
+          roomId,
           text: input.text,
           ...(input.attachments && input.attachments.length > 0
             ? { attachments: input.attachments }
             : {}),
           ...(this.mentionsFrom(input.text).length > 0
             ? { mentions: this.mentionsFrom(input.text) }
+            : {}),
+          ...(input.replyToId ? { replyToId: input.replyToId } : {}),
+          ...(input.threadRootId ? { threadRootId: input.threadRootId } : {}),
+          ...(input.forwardedItems && input.forwardedItems.length > 0
+            ? { forwardedItems: input.forwardedItems }
             : {}),
         })
         const rawMessage = record(result['message'])
@@ -757,11 +1067,17 @@ export class CoworkerStore {
             timestamp: text(rawMessage['created_at']),
             fromUser: true,
             attachments: array(rawMessage['attachments']),
+            seq: rawMessage['seq'],
+            replyToId: rawMessage['reply_to_id'] ?? input.replyToId ?? null,
+            threadRootId: rawMessage['thread_root_id'] ?? input.threadRootId ?? null,
           },
           coworkerId,
           channelId,
         )
         this.replaceMessage(coworkerId, channelId, localId, message)
+        if (message && input.threadRootId) {
+          this.replaceThreadMessage(coworkerId, roomId, input.threadRootId, localId, message)
+        }
         if (room) this.upsertRoom(coworkerId, room)
       } else {
         const result = await this.call<Record<string, unknown>>('messages.send', {
@@ -769,7 +1085,11 @@ export class CoworkerStore {
           channelId,
           text: input.text,
           ...(input.attachments && input.attachments.length > 0
-            ? { attachments: input.attachments }
+            ? {
+                attachments: input.attachments.filter(
+                  (attachment) => typeof attachment.data === 'string' && attachment.data,
+                ),
+              }
             : {}),
           ...(input.quote ? { quote: input.quote } : {}),
         })
@@ -790,6 +1110,15 @@ export class CoworkerStore {
     } catch (error) {
       const errorText = error instanceof Error ? error.message : String(error)
       this.replaceMessage(coworkerId, channelId, localId, null, true, errorText)
+      if (input.threadRootId && channelId.startsWith('room:')) {
+        this.markThreadMessageFailed(
+          coworkerId,
+          channelId.slice('room:'.length),
+          input.threadRootId,
+          localId,
+          errorText,
+        )
+      }
       this.set({
         pendingSends: Math.max(0, this.state.pendingSends - 1),
         error: errorText,
@@ -801,9 +1130,847 @@ export class CoworkerStore {
     return extractMentions(textValue)
   }
 
-  private upsertRoom(coworkerId: string, room: RoomView): void {
+  private roomOf(coworkerId: string, roomId: string): RoomView | null {
+    return this.state.details[coworkerId]?.rooms.find((room) => room.id === roomId) ?? null
+  }
+
+  private appendThreadMessage(
+    coworkerId: string,
+    roomId: string,
+    threadRootId: string,
+    message: UiMessage,
+  ): void {
+    const key = threadStateKey(coworkerId, roomId, threadRootId)
+    const list = this.state.threadMessages[key] ?? []
+    const index = list.findIndex((item) => item.id === message.id)
+    const next =
+      index >= 0
+        ? list.map((item) => (item.id === message.id ? message : item))
+        : [...list, message]
+    this.set({ threadMessages: { ...this.state.threadMessages, [key]: next } })
+  }
+
+  private replaceThreadMessage(
+    coworkerId: string,
+    roomId: string,
+    threadRootId: string,
+    localId: string,
+    message: UiMessage | null,
+    failed = false,
+    error?: string,
+  ): void {
+    const key = threadStateKey(coworkerId, roomId, threadRootId)
+    const list = this.state.threadMessages[key] ?? []
+    if (failed) {
+      this.set({
+        threadMessages: {
+          ...this.state.threadMessages,
+          [key]: list.map((item) =>
+            item.id === localId
+              ? { ...item, pending: false, failed: true, ...(error ? { error } : {}) }
+              : item,
+          ),
+        },
+      })
+      return
+    }
+    if (!message) {
+      this.set({
+        threadMessages: {
+          ...this.state.threadMessages,
+          [key]: list.filter((item) => item.id !== localId),
+        },
+      })
+      return
+    }
+    const next = list.filter((item) => item.id !== localId && item.id !== message.id)
+    next.push(message)
+    this.set({ threadMessages: { ...this.state.threadMessages, [key]: next } })
+  }
+
+  private markThreadMessageFailed(
+    coworkerId: string,
+    roomId: string,
+    threadRootId: string,
+    localId: string,
+    error: string,
+  ): void {
+    const key = threadStateKey(coworkerId, roomId, threadRootId)
+    const list = this.state.threadMessages[key] ?? []
+    this.set({
+      threadMessages: {
+        ...this.state.threadMessages,
+        [key]: list.map((item) =>
+          item.id === localId ? { ...item, pending: false, failed: true, error } : item,
+        ),
+      },
+    })
+  }
+
+  /** Replace one message in the transcript and any open thread copy. */
+  private replaceMessageEverywhere(message: UiMessage): void {
+    const key = messageKey(message.coworkerId, message.channelId)
+    const list = this.state.messages[key] ?? []
+    const index = list.findIndex((item) => item.id === message.id)
+    const messages =
+      index >= 0
+        ? {
+            ...this.state.messages,
+            [key]: list.map((item) => (item.id === message.id ? message : item)),
+          }
+        : this.state.messages
+    const threadMessages = { ...this.state.threadMessages }
+    if (message.channelId.startsWith('room:') && message.threadRootId) {
+      const roomId = message.channelId.slice('room:'.length)
+      const threadKey = threadStateKey(message.coworkerId, roomId, message.threadRootId)
+      const thread = threadMessages[threadKey]
+      if (thread) {
+        threadMessages[threadKey] = thread.map((item) => (item.id === message.id ? message : item))
+      }
+    }
+    this.set({ messages, threadMessages })
+  }
+
+  async loadRoomOperations(coworkerId: string, roomId: string): Promise<RoomOperationsView | null> {
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.operations', {
+        coworkerId,
+        roomId,
+      })
+      const operations = asRoomOperations(result)
+      this.set({
+        roomOperations: {
+          ...this.state.roomOperations,
+          [roomStateKey(coworkerId, roomId)]: operations,
+        },
+      })
+      return operations
+    } catch {
+      // A legacy teammate reports this route as unavailable; hiding the
+      // Phase 1B controls is the correct degraded state.
+      const fallback: RoomOperationsView = { protocol_version: 0, operations: [] }
+      this.set({
+        roomOperations: {
+          ...this.state.roomOperations,
+          [roomStateKey(coworkerId, roomId)]: fallback,
+        },
+      })
+      return fallback
+    }
+  }
+
+  async loadRoomReadReceipts(
+    coworkerId: string,
+    roomId: string,
+  ): Promise<RoomReadReceiptsView | null> {
+    const room = this.roomOf(coworkerId, roomId)
+    if (room && room.read_receipts_enabled !== true) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.readReceipts', {
+        coworkerId,
+        roomId,
+      })
+      const receipts = asReadReceipts(result)
+      this.set({
+        roomReadReceipts: {
+          ...this.state.roomReadReceipts,
+          [roomStateKey(coworkerId, roomId)]:
+            receipts.enabled || room?.read_receipts_enabled === true
+              ? { ...receipts, enabled: true }
+              : receipts,
+        },
+      })
+      return receipts
+    } catch {
+      return null
+    }
+  }
+
+  /** Send the local read cursor to the teammate when receipts are enabled. */
+  async markRoomReadSeq(coworkerId: string, roomId: string, upToSeq?: number): Promise<void> {
+    const room = this.roomOf(coworkerId, roomId)
+    if (!room || room.read_receipts_enabled !== true) return
+    const seq =
+      upToSeq ??
+      (this.state.messages[messageKey(coworkerId, `room:${roomId}`)] ?? []).reduce(
+        (max, message) => Math.max(max, message.seq ?? 0),
+        0,
+      )
+    if (seq <= 0) return
+    await this.call('rooms.markReadSeq', { coworkerId, roomId, upToSeq: seq }).catch(
+      () => undefined,
+    )
+  }
+
+  /** Throttled typing signal; the caller keeps the 3s cadence. */
+  async sendRoomTyping(coworkerId: string, roomId: string, active = true): Promise<void> {
+    const room = this.roomOf(coworkerId, roomId)
+    if (!room || room.archivedReason) return
+    await this.call('rooms.typing', { coworkerId, roomId, active }).catch(() => undefined)
+  }
+
+  /** Drop a member from `roomTyping` once their indicator expires. */
+  pruneTyping(now = Date.now()): void {
+    let changed = false
+    const roomTyping: Record<string, RoomTypingView[]> = {}
+    for (const [key, list] of Object.entries(this.state.roomTyping)) {
+      const alive = list.filter((entry) => entry.expiresAt > now)
+      if (alive.length !== list.length) changed = true
+      if (alive.length > 0) roomTyping[key] = alive
+    }
+    if (changed) this.set({ roomTyping })
+  }
+
+  clearTyping(coworkerId: string, roomId: string): void {
+    const key = roomStateKey(coworkerId, roomId)
+    if (!this.state.roomTyping[key]) return
+    const roomTyping = { ...this.state.roomTyping }
+    delete roomTyping[key]
+    this.set({ roomTyping })
+  }
+
+  async editRoomMessage(message: UiMessage, content: string): Promise<void> {
+    const roomId = message.channelId.startsWith('room:')
+      ? message.channelId.slice('room:'.length)
+      : ''
+    if (!roomId) throw new Error('editing is only available in rooms')
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.messages.edit', {
+        coworkerId: message.coworkerId,
+        roomId,
+        messageId: message.id,
+        content,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(message.coworkerId, room)
+      const updated = asMessage(
+        { ...record(result['message']), id: message.id },
+        message.coworkerId,
+        message.channelId,
+      )
+      if (updated) this.replaceMessageEverywhere(updated)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async recallRoomMessage(message: UiMessage): Promise<void> {
+    const roomId = message.channelId.startsWith('room:')
+      ? message.channelId.slice('room:'.length)
+      : ''
+    if (!roomId) throw new Error('recalling is only available in rooms')
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.messages.recall', {
+        coworkerId: message.coworkerId,
+        roomId,
+        messageId: message.id,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(message.coworkerId, room)
+      const updated = asMessage(
+        { ...record(result['message']), id: message.id, text: '', attachments: [] },
+        message.coworkerId,
+        message.channelId,
+      )
+      if (updated) this.replaceMessageEverywhere(updated)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Toggle one emoji reaction with an optimistic transcript update. */
+  async reactToMessage(message: UiMessage, emoji: string): Promise<void> {
+    const roomId = message.channelId.startsWith('room:')
+      ? message.channelId.slice('room:'.length)
+      : ''
+    if (!roomId) return
+    const previous = message.reactions ?? {}
+    const actors = new Set(previous[emoji] ?? [])
+    const has = actors.has('user')
+    if (has) actors.delete('user')
+    else actors.add('user')
+    const optimistic: Record<string, string[]> = { ...previous }
+    if (actors.size > 0) optimistic[emoji] = [...actors]
+    else delete optimistic[emoji]
+    this.replaceMessageEverywhere({ ...message, reactions: optimistic })
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.messages.react', {
+        coworkerId: message.coworkerId,
+        roomId,
+        messageId: message.id,
+        emoji,
+        mode: has ? 'remove' : 'add',
+      })
+      const updated = asMessage(
+        { ...record(result['message']), id: message.id },
+        message.coworkerId,
+        message.channelId,
+      )
+      if (updated) this.replaceMessageEverywhere(updated)
+    } catch (error) {
+      this.replaceMessageEverywhere(message)
+      throw this.failure(error)
+    }
+  }
+
+  /** Forward one or more messages into another room on the same teammate. */
+  async forwardMessages(
+    target: { coworkerId: string; roomId: string },
+    messages: readonly UiMessage[],
+    note?: string,
+  ): Promise<void> {
+    if (messages.length === 0) return
+    const source = messages[0]!
+    const sourceRoomId = source.channelId.startsWith('room:')
+      ? source.channelId.slice('room:'.length)
+      : ''
+    if (!sourceRoomId) throw new Error('only room messages can be forwarded')
+    try {
+      await this.call<Record<string, unknown>>('rooms.messages.forward', {
+        coworkerId: target.coworkerId,
+        roomId: target.roomId,
+        sourceRoomId,
+        messageIds: messages.map((message) => message.id),
+        ...(note ? { note } : {}),
+      })
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Local + remote search over one room, including archived read-only rooms. */
+  async searchRoomMessages(
+    coworkerId: string,
+    roomId: string,
+    query: { q?: string; hasAttachments?: boolean; speakerId?: string; limit?: number },
+  ): Promise<UiMessage[]> {
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.messages.search', {
+        coworkerId,
+        roomId,
+        ...query,
+      })
+      return array(result['messages'])
+        .map((item) => asMessage(item, coworkerId, `room:${roomId}`))
+        .filter((item): item is UiMessage => item !== null)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async loadThreadMessages(
+    coworkerId: string,
+    roomId: string,
+    threadRootId: string,
+    limit = 100,
+  ): Promise<UiMessage[]> {
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.messages.thread', {
+        coworkerId,
+        roomId,
+        threadRootId,
+        limit,
+      })
+      const list = array(result['messages'])
+        .map((item) => asMessage(item, coworkerId, `room:${roomId}`))
+        .filter((item): item is UiMessage => item !== null)
+      this.set({
+        threadMessages: {
+          ...this.state.threadMessages,
+          [threadStateKey(coworkerId, roomId, threadRootId)]: list,
+        },
+      })
+      return list
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Send one thread reply, keeping the main transcript's rollup in sync. */
+  async sendThreadReply(root: UiMessage, body: string): Promise<void> {
+    const roomId = root.channelId.startsWith('room:') ? root.channelId.slice('room:'.length) : ''
+    const trimmed = body.trim()
+    if (!roomId || !trimmed) return
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const local: UiMessage = {
+      id: localId,
+      coworkerId: root.coworkerId,
+      channelId: root.channelId,
+      actor: 'user',
+      actorName: '',
+      text: trimmed,
+      timestamp: new Date().toISOString(),
+      fromUser: true,
+      pending: true,
+      threadRootId: root.threadRootId ?? root.id,
+      replyToId: root.id,
+    }
+    this.appendMessage(root.coworkerId, root.channelId, local)
+    this.appendThreadMessage(root.coworkerId, roomId, root.id, local)
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.send', {
+        coworkerId: root.coworkerId,
+        roomId,
+        text: trimmed,
+        threadRootId: root.id,
+        replyToId: root.id,
+      })
+      const rawMessage = record(result['message'])
+      const message = asMessage(
+        {
+          id: text(rawMessage['message_id']) || `${Date.now()}`,
+          actor: 'user',
+          actorName: '',
+          text: text(rawMessage['content']),
+          timestamp: text(rawMessage['created_at']),
+          fromUser: true,
+          seq: rawMessage['seq'],
+          threadRootId: root.id,
+          replyToId: root.id,
+        },
+        root.coworkerId,
+        root.channelId,
+      )
+      this.replaceMessage(root.coworkerId, root.channelId, localId, message)
+      this.replaceThreadMessage(root.coworkerId, roomId, root.id, localId, message)
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(root.coworkerId, room)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.replaceMessage(root.coworkerId, root.channelId, localId, null, true, message)
+      this.markThreadMessageFailed(root.coworkerId, roomId, root.id, localId, message)
+      this.set({ error: message })
+    }
+  }
+
+  async setRoomAnnouncement(
+    roomId: string,
+    content: string,
+    mentionAll = false,
+  ): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.announcement.set', {
+        coworkerId,
+        roomId,
+        content,
+        mentionAll,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async clearRoomAnnouncement(roomId: string): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.announcement.clear', {
+        coworkerId,
+        roomId,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async saveBoardItem(
+    roomId: string,
+    item: {
+      id?: string
+      title: string
+      content?: string
+      status?: 'todo' | 'in_progress' | 'done' | null
+      assigneeId?: string
+      pinnedMessageId?: string
+    },
+  ): Promise<RoomBoardItemView[]> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return []
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.board.upsert', {
+        coworkerId,
+        roomId,
+        item,
+      })
+      const board = array(result['board'])
+        .map((entry) => asRoom({ board: [entry], id: '__board__' })?.board?.[0])
+        .filter((entry): entry is RoomBoardItemView => entry !== undefined)
+      const room = this.roomOf(coworkerId, roomId)
+      if (room) this.upsertRoom(coworkerId, { ...room, board })
+      return board
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async deleteBoardItem(roomId: string, itemId: string): Promise<RoomBoardItemView[]> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return []
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.board.delete', {
+        coworkerId,
+        roomId,
+        itemId,
+      })
+      const board = array(result['board'])
+        .map((entry) => asRoom({ board: [entry], id: '__board__' })?.board?.[0])
+        .filter((entry): entry is RoomBoardItemView => entry !== undefined)
+      const room = this.roomOf(coworkerId, roomId)
+      if (room) this.upsertRoom(coworkerId, { ...room, board })
+      return board
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async inviteMember(
+    roomId: string,
+    member: RoomMemberInput,
+    historyMode: 'since_joined' | 'recent_20' | 'all' = 'since_joined',
+  ): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.invite', {
+        coworkerId,
+        roomId,
+        member,
+        historyMode,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async kickMember(roomId: string, memberId: string): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.kick', {
+        coworkerId,
+        roomId,
+        memberId,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async setMemberRole(
+    roomId: string,
+    memberId: string,
+    role: 'admin' | 'member',
+  ): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.setRole', {
+        coworkerId,
+        roomId,
+        memberId,
+        role,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async transferOwner(roomId: string, targetMemberId: string): Promise<RoomView | null> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.transferOwner', {
+        coworkerId,
+        roomId,
+        targetMemberId,
+      })
+      const room = asRoom(result['room'])
+      if (room) this.upsertRoom(coworkerId, room)
+      return room
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Leave a room; its cached transcript becomes a read-only local archive. */
+  async leaveRoom(roomId: string): Promise<boolean> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return false
+    try {
+      await this.call<Record<string, unknown>>('rooms.leave', { coworkerId, roomId })
+      const room = this.roomOf(coworkerId, roomId)
+      if (room) {
+        this.upsertRoom(coworkerId, { ...room, archivedReason: 'left' })
+      }
+      return true
+    } catch (error) {
+      this.failure(error)
+      return false
+    }
+  }
+
+  async loadRoomAnalytics(
+    coworkerId: string,
+    roomId: string,
+    days = 14,
+  ): Promise<RoomAnalyticsView | null> {
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.analytics', {
+        coworkerId,
+        roomId,
+        days,
+      })
+      const analytics = record(result['analytics'])
+      return Object.keys(analytics).length > 0 ? (analytics as RoomAnalyticsView) : null
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async loadNodeAnalytics(coworkerId: string, days = 14): Promise<NodeAnalyticsView | null> {
+    try {
+      const result = await this.call<Record<string, unknown>>('analytics.nodeSummary', {
+        coworkerId,
+        days,
+      })
+      const analytics = record(result['analytics'])
+      return Object.keys(analytics).length > 0 ? (analytics as NodeAnalyticsView) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Upload one file in chunks. Returns `null` when the teammate is a legacy
+   * server without the attachment routes, so the Composer can fall back to an
+   * inline base64 attachment.
+   */
+  async uploadRoomAttachment(file: File): Promise<UiAttachment | null> {
+    const coworkerId = this.state.activeCoworkerId
+    const channelId = this.state.activeChannelId
+    if (!coworkerId || !channelId.startsWith('room:')) return null
+    const roomId = channelId.slice('room:'.length)
+    const base64 = await readFileBase64(file)
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.attachments.upload', {
+        coworkerId,
+        roomId,
+        filename: file.name || 'attachment',
+        mediaType: file.type || 'application/octet-stream',
+        dataBase64: base64,
+        kind: file.type.startsWith('image/')
+          ? 'image'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : file.type.startsWith('audio/')
+              ? 'audio'
+              : 'file',
+      })
+      if (result['supported'] !== true) return null
+      const attachment = record(result['attachment'])
+      const attachmentId = text(attachment['attachment_id'])
+      if (!attachmentId) return null
+      return {
+        filename: text(attachment['filename'], file.name || 'attachment'),
+        media_type: text(attachment['media_type'], file.type || 'application/octet-stream'),
+        attachment_id: attachmentId,
+        size: Number(attachment['size'] ?? file.size) || file.size,
+        kind: text(attachment['kind'], file.type.startsWith('image/') ? 'image' : 'file'),
+        url: `/coworker/media/${encodeURIComponent(coworkerId)}/${encodeURIComponent(
+          roomId,
+        )}/${encodeURIComponent(attachmentId)}`,
+      }
+    } catch {
+      // An older teammate answers 404; fall back to inline data.
+      return null
+    }
+  }
+
+  /** Download (and cache) one attachment, returning the Host media URL. */
+  async downloadAttachment(
+    message: UiMessage,
+    attachment: Record<string, unknown>,
+  ): Promise<{ url: string; size: number; filename: string; mediaType: string } | null> {
+    const roomId = message.channelId.startsWith('room:')
+      ? message.channelId.slice('room:'.length)
+      : ''
+    const attachmentId = text(
+      attachment['attachment_id'] ?? attachment['attachmentId'] ?? attachment['id'],
+    )
+    if (!roomId || !attachmentId) return null
+    try {
+      const result = await this.call<Record<string, unknown>>('rooms.attachments.download', {
+        coworkerId: message.coworkerId,
+        roomId,
+        attachmentId,
+      })
+      return {
+        url: text(result['url']),
+        size: Number(result['size'] ?? 0) || 0,
+        filename: text(result['filename'], text(attachment['filename'])),
+        mediaType: text(result['mediaType'] ?? result['media_type'], 'application/octet-stream'),
+      }
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async pruneRoomAttachments(
+    roomId: string,
+    options: { maxBytes?: number; olderThanIso?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    const coworkerId = this.state.activeCoworkerId
+    if (!coworkerId) return { supported: false }
+    try {
+      return await this.call<Record<string, unknown>>('rooms.attachments.prune', {
+        coworkerId,
+        roomId,
+        ...options,
+      })
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async loadStickers(): Promise<StickerView[]> {
+    try {
+      const result = await this.call<Record<string, unknown>>('stickers.list')
+      const stickers = array(result['stickers'])
+        .map(asSticker)
+        .filter((item): item is StickerView => item !== null)
+      this.set({ stickers })
+      return stickers
+    } catch {
+      return this.state.stickers
+    }
+  }
+
+  async addSticker(file: File): Promise<StickerView | null> {
+    try {
+      const dataBase64 = await readFileBase64(file)
+      const result = await this.call<Record<string, unknown>>('stickers.add', {
+        name: file.name.replace(/\.[A-Za-z0-9]+$/, '') || 'sticker',
+        filename: file.name || 'sticker',
+        mediaType: file.type || 'image/png',
+        dataBase64,
+      })
+      const stickers = array(result['stickers'])
+        .map(asSticker)
+        .filter((item): item is StickerView => item !== null)
+      this.set({ stickers })
+      return asSticker(result['sticker'])
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async removeSticker(stickerId: string): Promise<void> {
+    try {
+      const result = await this.call<Record<string, unknown>>('stickers.remove', {
+        id: stickerId,
+      })
+      const stickers = array(result['stickers'])
+        .map(asSticker)
+        .filter((item): item is StickerView => item !== null)
+      this.set({ stickers })
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Send one sticker as a structured attachment (base64 fallback for DMs). */
+  async sendSticker(sticker: StickerView): Promise<void> {
+    const coworkerId = this.state.activeCoworkerId
+    const channelId = this.state.activeChannelId
+    if (!coworkerId) return
+    const url = `/coworker/stickers/${encodeURIComponent(sticker.id)}`
+    if (!channelId.startsWith('room:')) {
+      const data = await fetchStickerBase64(url)
+      if (!data) return
+      await this.sendMessage({
+        text: '',
+        attachments: [
+          {
+            filename: sticker.filename || sticker.name,
+            media_type: sticker.mediaType,
+            data,
+          },
+        ],
+      })
+      return
+    }
+    await this.sendMessage({
+      text: '',
+      attachments: [
+        {
+          filename: sticker.filename || sticker.name,
+          media_type: sticker.mediaType,
+          kind: 'sticker',
+          sticker_id: sticker.id,
+          size: sticker.size,
+          url,
+        },
+      ],
+    })
+  }
+
+  async pruneCache(options: { maxBytes?: number; olderThanMs?: number } = {}): Promise<void> {
+    try {
+      const result = await this.call<Record<string, unknown>>('cache.prune', options)
+      const stats = record(result['stats'])
+      this.set({
+        cacheStats: {
+          fileCount: Number(stats['fileCount'] ?? 0) || 0,
+          totalBytes: Number(stats['totalBytes'] ?? 0) || 0,
+        },
+      })
+      await this.loadBaseline().catch(() => false)
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async refreshCacheStats(): Promise<{ fileCount: number; totalBytes: number }> {
+    try {
+      const result = await this.call<Record<string, unknown>>('cache.stats')
+      const stats = record(result['stats'])
+      const cacheStats = {
+        fileCount: Number(stats['fileCount'] ?? 0) || 0,
+        totalBytes: Number(stats['totalBytes'] ?? 0) || 0,
+      }
+      this.set({ cacheStats })
+      return cacheStats
+    } catch {
+      return this.state.cacheStats
+    }
+  }
+
+  private upsertRoom(coworkerId: string, incoming: RoomView): void {
     const detail = this.state.details[coworkerId]
     if (!detail) return
+    const previous = detail.rooms.find((item) => item.id === incoming.id)
+    // A live room update must never silently clear a local left/kicked archive.
+    const room: RoomView =
+      incoming.archivedReason || !previous?.archivedReason
+        ? incoming
+        : { ...incoming, archivedReason: previous.archivedReason }
     const rooms = detail.rooms.some((item) => item.id === room.id)
       ? detail.rooms.map((item) => (item.id === room.id ? room : item))
       : [...detail.rooms, room]
@@ -848,6 +2015,10 @@ export class CoworkerStore {
     description?: string
     members?: RoomMemberInput[]
     defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
+    kind?: 'group' | 'channel' | 'space'
+    spaceId?: string | null
+    channelPostPolicy?: 'all' | 'admins_only'
+    allowComments?: boolean
     /** Host node selected in the aggregated sidebar. */
     coworkerId?: string
   }): Promise<RoomView | null> {
@@ -861,6 +2032,10 @@ export class CoworkerStore {
       ...(input.defaultUnmentionedPolicy
         ? { defaultUnmentionedPolicy: input.defaultUnmentionedPolicy }
         : {}),
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.spaceId !== undefined ? { spaceId: input.spaceId } : {}),
+      ...(input.channelPostPolicy ? { channelPostPolicy: input.channelPostPolicy } : {}),
+      ...(input.allowComments !== undefined ? { allowComments: input.allowComments } : {}),
     })
     const room = asRoom(result['room'])
     if (room) {
@@ -1031,7 +2206,13 @@ export class CoworkerStore {
         patch,
       })
       const room = asRoom(result['room'])
-      if (room) this.upsertRoom(coworkerId, room)
+      if (room) {
+        this.upsertRoom(coworkerId, room)
+        if (room.read_receipts_enabled === true) {
+          void this.loadRoomReadReceipts(coworkerId, room.id)
+          void this.markRoomReadSeq(coworkerId, room.id)
+        }
+      }
       void this.loadBaseline()
       return room
     } catch (error) {
@@ -1072,6 +2253,16 @@ export class CoworkerStore {
     delete mentionedChannels[messageKey(coworkerId, channelId)]
     const roomCursors = { ...this.state.roomCursors }
     delete roomCursors[channelId]
+    const roomOperations = { ...this.state.roomOperations }
+    delete roomOperations[roomStateKey(coworkerId, roomId)]
+    const roomReadReceipts = { ...this.state.roomReadReceipts }
+    delete roomReadReceipts[roomStateKey(coworkerId, roomId)]
+    const roomTyping = { ...this.state.roomTyping }
+    delete roomTyping[roomStateKey(coworkerId, roomId)]
+    const threadMessages = { ...this.state.threadMessages }
+    for (const key of Object.keys(threadMessages)) {
+      if (key.startsWith(`${roomStateKey(coworkerId, roomId)}::`)) delete threadMessages[key]
+    }
     const activeCoworkerId = this.state.activeCoworkerId
     const activeChannelId = this.state.activeChannelId
     this.set({
@@ -1092,6 +2283,10 @@ export class CoworkerStore {
       mentionedChannels,
       totalUnread: this.totalUnreadOf(unread, this.state.notificationLevels, mentionedChannels),
       roomCursors,
+      roomOperations,
+      roomReadReceipts,
+      roomTyping,
+      threadMessages,
       ...(activeCoworkerId === coworkerId && activeChannelId === channelId
         ? { activeChannelId: 'main' }
         : {}),
@@ -1394,6 +2589,7 @@ export class CoworkerStore {
       const extra = { ...record(data['extra']), ...record(rawMessage['extra']) }
       const message = asMessage(
         {
+          ...rawMessage,
           id: text(rawMessage['id']) || `${Date.now()}`,
           actor: text(rawMessage['actor'], 'main'),
           actorName: text(rawMessage['actorName']),
@@ -1408,6 +2604,22 @@ export class CoworkerStore {
       )
       if (!message) return
       this.appendMessage(coworkerId, `room:${room.id}`, message)
+      // A thread reply updates the parent's compact rollup and any open panel.
+      if (message.threadRootId) {
+        const key = messageKey(coworkerId, `room:${room.id}`)
+        const parent = (this.state.messages[key] ?? []).find(
+          (item) => item.id === message.threadRootId,
+        )
+        if (parent) {
+          this.appendMessage(coworkerId, `room:${room.id}`, {
+            ...parent,
+            threadReplyCount: (parent.threadReplyCount ?? 0) + 1,
+            threadLatestAt: message.timestamp,
+            threadLatestSpeaker: message.actorName ?? message.actor,
+          })
+        }
+        this.appendThreadMessage(coworkerId, room.id, message.threadRootId, message)
+      }
       const channelId = `room:${room.id}`
       const inactive =
         this.state.activeCoworkerId !== coworkerId || this.state.activeChannelId !== channelId
@@ -1529,6 +2741,203 @@ export class CoworkerStore {
           [coworkerId]: { ...detail, attention: snapshot },
         },
       })
+      return
+    }
+    if (
+      type === 'coworker.room.updated' ||
+      type === 'coworker.room.archived' ||
+      type === 'coworker.room.announcement.updated' ||
+      type === 'coworker.room.board.updated' ||
+      type === 'coworker.room.member.changed'
+    ) {
+      const coworkerId = text(data['coworkerId'])
+      const rawRoom = record(data['room'])
+      if (!coworkerId) return
+      const archivedReason = text(data['reason'])
+      const room = asRoom(
+        type === 'coworker.room.archived' &&
+          archivedReason !== 'left' &&
+          archivedReason !== 'kicked'
+          ? rawRoom
+          : type === 'coworker.room.archived'
+            ? { ...rawRoom, archivedReason }
+            : rawRoom,
+      )
+      if (!room) return
+      // Broadcast snapshots normally carry the full record, but a partial
+      // event (member change, legacy server) must not erase cached metadata.
+      const existing = this.roomOf(coworkerId, room.id)
+      const merged: RoomView = existing
+        ? {
+            ...existing,
+            ...room,
+            name: 'name' in rawRoom ? room.name : existing.name,
+            description: 'description' in rawRoom ? room.description : existing.description,
+            members: 'members' in rawRoom ? room.members : existing.members,
+            announcement: 'announcement' in rawRoom ? room.announcement : existing.announcement,
+            board: 'board' in rawRoom ? room.board : existing.board,
+            kind: 'kind' in rawRoom ? room.kind : existing.kind,
+            space_id:
+              'space_id' in rawRoom || 'spaceId' in rawRoom ? room.space_id : existing.space_id,
+            child_room_ids:
+              'child_room_ids' in rawRoom || 'childRoomIds' in rawRoom
+                ? room.child_room_ids
+                : existing.child_room_ids,
+            archivedReason:
+              type === 'coworker.room.archived'
+                ? room.archivedReason
+                : 'archived_reason' in rawRoom || 'archivedReason' in rawRoom
+                  ? room.archivedReason
+                  : existing.archivedReason,
+          }
+        : room
+      if (type === 'coworker.room.announcement.updated') {
+        const announcement = record(data['announcement'])
+        this.upsertRoom(coworkerId, {
+          ...merged,
+          announcement:
+            Object.keys(announcement).length > 0
+              ? (asRoom({ id: merged.id, announcement })?.announcement ?? null)
+              : null,
+        })
+        return
+      }
+      if (type === 'coworker.room.board.updated') {
+        const board = array(data['board'])
+          .map((entry) => asRoom({ id: merged.id, board: [entry] })?.board?.[0])
+          .filter((entry): entry is NonNullable<RoomView['board']>[number] => entry !== undefined)
+        this.upsertRoom(coworkerId, { ...merged, board })
+        return
+      }
+      this.upsertRoom(coworkerId, merged)
+      return
+    }
+    if (
+      type === 'coworker.room.message.edited' ||
+      type === 'coworker.room.message.recalled' ||
+      type === 'coworker.room.message.reaction'
+    ) {
+      const coworkerId = text(data['coworkerId'])
+      const room = asRoom(data['room'])
+      if (!coworkerId || !room) return
+      const rawRoom = record(data['room'])
+      const existingRoom = this.roomOf(coworkerId, room.id)
+      this.upsertRoom(
+        coworkerId,
+        existingRoom
+          ? {
+              ...existingRoom,
+              ...room,
+              name: 'name' in rawRoom ? room.name : existingRoom.name,
+              members: 'members' in rawRoom ? room.members : existingRoom.members,
+              announcement:
+                'announcement' in rawRoom ? room.announcement : existingRoom.announcement,
+              board: 'board' in rawRoom ? room.board : existingRoom.board,
+            }
+          : room,
+      )
+      const channelId = `room:${room.id}`
+      const existing = (this.state.messages[messageKey(coworkerId, channelId)] ?? []).find(
+        (item) =>
+          item.id === text(record(data['message'])['id']) ||
+          item.id === text(record(data['message'])['message_id']),
+      )
+      if (type === 'coworker.room.message.recalled') {
+        const raw = record(data['message'])
+        const id = text(raw['id'] ?? raw['message_id']) || existing?.id || ''
+        if (!id) return
+        const updated: UiMessage = {
+          ...(existing ?? {
+            id,
+            coworkerId,
+            channelId,
+            actor: text(raw['actor'], 'main'),
+            text: '',
+            timestamp: new Date().toISOString(),
+            fromUser: false,
+          }),
+          text: '',
+          attachments: [],
+          recalledAt: text(raw['recalledAt'] ?? raw['recalled_at']) || new Date().toISOString(),
+          recalledBy: text(raw['recalledBy'] ?? raw['recalled_by']) || null,
+          editedAt: null,
+        }
+        this.replaceMessageEverywhere(updated)
+        return
+      }
+      const rawMessage = record(data['message'])
+      const updated = asMessage(
+        {
+          ...rawMessage,
+          id: existing?.id ?? text(rawMessage['id']),
+        },
+        coworkerId,
+        channelId,
+      )
+      if (!updated) return
+      // A reaction/edited broadcast may be partial; keep fields it did not
+      // carry (a reaction must not clear the edited badge or the body).
+      const merged: UiMessage = existing
+        ? type === 'coworker.room.message.reaction'
+          ? {
+              ...existing,
+              ...updated,
+              text: existing.text,
+              attachments: existing.attachments,
+              editedAt: existing.editedAt,
+              editVersion: existing.editVersion,
+              editHistory: existing.editHistory,
+              recalledAt: existing.recalledAt,
+              recalledBy: existing.recalledBy,
+              reactions: updated.reactions ?? existing.reactions,
+            }
+          : {
+              ...existing,
+              ...updated,
+              attachments:
+                updated.attachments && updated.attachments.length > 0
+                  ? updated.attachments
+                  : existing.attachments,
+              reactions: updated.reactions ?? existing.reactions,
+            }
+        : updated
+      this.replaceMessageEverywhere(merged)
+      return
+    }
+    if (type === 'coworker.room.read_receipts') {
+      const coworkerId = text(data['coworkerId'])
+      const roomId = text(data['roomId'] ?? data['room_id'])
+      if (!coworkerId || !roomId) return
+      const receipts = asReadReceipts({ enabled: true, cursors: data['cursors'] })
+      this.set({
+        roomReadReceipts: {
+          ...this.state.roomReadReceipts,
+          [roomStateKey(coworkerId, roomId)]: receipts,
+        },
+      })
+      return
+    }
+    if (type === 'coworker.room.typing') {
+      const coworkerId = text(data['coworkerId'])
+      const roomId = text(data['roomId'] ?? data['room_id'])
+      const actorId = text(data['actorId'] ?? data['actor_id'])
+      if (!coworkerId || !roomId || !actorId) return
+      const key = roomStateKey(coworkerId, roomId)
+      const now = Date.now()
+      const current = (this.state.roomTyping[key] ?? []).filter(
+        (entry) => entry.expiresAt > now && entry.actorId !== actorId,
+      )
+      if (data['active'] !== false) {
+        current.push({
+          actorId,
+          actorName: text(data['actorName'] ?? data['actor_name'], actorId),
+          expiresAt: now + 5_000,
+        })
+      }
+      const roomTyping = { ...this.state.roomTyping }
+      if (current.length > 0) roomTyping[key] = current
+      else delete roomTyping[key]
+      this.set({ roomTyping })
       return
     }
     if (type === 'coworker.room.deleted') {

@@ -6,21 +6,27 @@ import {
   IconSlidersTwoOutlineRegular,
   IconSparkleRegular,
   IconUserOutlineRegular,
+  Menu,
+  MenuItemButton,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
 import type {
+  ChannelNotificationLevel,
   ChannelView,
   CoworkerDetail,
   CoworkerUiState,
   CoworkerView,
+  RoomOperationsView,
   RoomView,
 } from '../../types.js'
 import {
   Badge,
   BellIcon,
   BellOffIcon,
+  BoardIcon,
   Button,
   IconButton,
+  SearchIcon,
   StatusDot,
   TextInput,
   colors,
@@ -30,14 +36,15 @@ import {
   isMuted,
   memberKind,
   memberRole,
+  notificationLevelOf,
   roleTag,
   roomMemberDisplayName,
   type Translate,
 } from './shared.js'
 
-export type DrawerMode = 'settings' | 'thread' | 'board' | 'preview'
+export type DrawerMode = 'settings' | 'board' | 'thread' | 'preview' | 'search'
 
-/** Chat/room header with remark editing, mute, and read actions. */
+/** Chat/room header with remark editing, notification level, and room tools. */
 export function ChatHeader(props: {
   t: Translate
   state: CoworkerUiState
@@ -47,22 +54,29 @@ export function ChatHeader(props: {
   channel: ChannelView | null
   room: RoomView | null
   drawerMode: DrawerMode | null
-  onToggleRoomSettings: () => void
+  operations: RoomOperationsView | null
+  onOpenDrawer: (mode: DrawerMode) => void
 }): React.ReactElement {
-  const { t, state, actions, coworker, detail, channel, room, drawerMode } = props
+  const { t, state, actions, coworker, detail, channel, room, drawerMode, operations } = props
   const [editing, setEditing] = React.useState(false)
   const [remark, setRemark] = React.useState('')
   const [saving, setSaving] = React.useState(false)
+  const [notifyOpen, setNotifyOpen] = React.useState(false)
 
   React.useEffect(() => {
     setEditing(false)
     setRemark('')
     setSaving(false)
+    setNotifyOpen(false)
   }, [coworker?.id, channel?.id])
 
+  const level = coworker && channel ? notificationLevelOf(state, coworker.id, channel.id) : 'all'
   const muted = coworker && channel ? isMuted(state, coworker.id, channel.id) : false
   const profileName = state.userProfile.name.trim()
   const name = channel ? channelDisplayName(t, channel) : t('panel.title')
+  // HATEOAS capability gate: a legacy server reports protocol_version 0 and
+  // the Phase 1B-only controls stay hidden instead of failing on click.
+  const supported = (operations?.protocol_version ?? 0) > 0
 
   const startEditing = (): void => {
     setRemark(channel?.alias ?? '')
@@ -82,17 +96,16 @@ export function ChatHeader(props: {
     }
   }
 
-  const toggleMute = (): void => {
+  const setNotificationLevel = (next: ChannelNotificationLevel): void => {
     if (!coworker || !channel) return
-    // The bell is the quick switch between "everything" and "mentions only";
-    // the room settings panel exposes the third level and the `@all` switch.
-    const next = muted ? 'all' : 'mentions'
+    setNotifyOpen(false)
     void actions.setChannelNotify(coworker.id, channel.id, { level: next }).catch(() => undefined)
   }
 
   const markRead = (): void => {
     if (!channel) return
     actions.markRead(channel.id)
+    if (coworker && room) void actions.markRoomReadSeq(coworker.id, room.id)
   }
 
   const roomMemberCount = room
@@ -118,6 +131,42 @@ export function ChatHeader(props: {
       attention_mode: 'immediate',
     })
   }
+
+  const boardCount = room?.board?.length ?? 0
+
+  const notificationMenu = coworker && channel
+    ? React.createElement(
+        Menu,
+        {
+          open: notifyOpen,
+          onClose: () => setNotifyOpen(false),
+          align: 'end',
+          portal: true,
+          anchor: React.createElement(
+            IconButton,
+            {
+              title: t('chat.notifications'),
+              active: muted,
+              onClick: () => setNotifyOpen((value) => !value),
+            },
+            muted
+              ? React.createElement(BellOffIcon, { size: 14 })
+              : React.createElement(BellIcon, { size: 14 }),
+          ),
+        },
+        (['all', 'mentions', 'off'] as const).map((option) =>
+          React.createElement(
+            MenuItemButton,
+            {
+              key: option,
+              current: level === option,
+              onSelect: () => setNotificationLevel(option),
+              children: t(`chat.notificationLevel.${option}`),
+            },
+          ),
+        ),
+      )
+    : null
 
   return React.createElement(
     'div',
@@ -177,6 +226,19 @@ export function ChatHeader(props: {
             : null,
           room && coworker
             ? React.createElement(Badge, { tone: 'brand' }, coworker.displayName)
+            : null,
+          room?.kind === 'channel'
+            ? React.createElement(Badge, { tone: 'neutral' }, t('room.kind.channel'))
+            : null,
+          room?.kind === 'space'
+            ? React.createElement(Badge, { tone: 'neutral' }, t('room.kind.space'))
+            : null,
+          room?.archivedReason
+            ? React.createElement(
+                Badge,
+                { tone: 'warning' },
+                room.archivedReason === 'kicked' ? t('room.archived.kicked') : t('room.archived.left'),
+              )
             : null,
           room && muted ? React.createElement(Badge, { tone: 'warning' }, t('room.muted')) : null,
           !room && modelTag
@@ -249,19 +311,57 @@ export function ChatHeader(props: {
       React.createElement(
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: 4, flex: '0 0 auto' } },
-        coworker && channel
+        room && supported
           ? React.createElement(
               IconButton,
               {
-                title: muted ? t('chat.unmute') : t('chat.mute'),
-                active: muted,
-                onClick: toggleMute,
+                title: t('room.search'),
+                active: drawerMode === 'search',
+                onClick: () => props.onOpenDrawer('search'),
               },
-              muted
-                ? React.createElement(BellOffIcon, { size: 14 })
-                : React.createElement(BellIcon, { size: 14 }),
+              React.createElement(SearchIcon, { size: 14 }),
             )
           : null,
+        room && supported
+          ? React.createElement(
+              'span',
+              { style: { position: 'relative', display: 'inline-flex' } },
+              React.createElement(
+                IconButton,
+                {
+                  title: t('room.board'),
+                  active: drawerMode === 'board',
+                  onClick: () => props.onOpenDrawer('board'),
+                },
+                React.createElement(BoardIcon, { size: 14 }),
+              ),
+              boardCount > 0
+                ? React.createElement(
+                    'span',
+                    {
+                      style: {
+                        position: 'absolute',
+                        top: -2,
+                        right: -2,
+                        minWidth: 14,
+                        height: 14,
+                        padding: '0 3px',
+                        borderRadius: 999,
+                        background: colors.brand,
+                        color: colors.brandFg,
+                        fontSize: 9,
+                        lineHeight: '14px',
+                        textAlign: 'center',
+                        pointerEvents: 'none',
+                        boxSizing: 'border-box',
+                      },
+                    },
+                    boardCount > 99 ? '99+' : boardCount,
+                  )
+                : null,
+            )
+          : null,
+        notificationMenu,
         room
           ? React.createElement(
               Button,
@@ -269,7 +369,7 @@ export function ChatHeader(props: {
                 small: true,
                 variant: drawerMode === 'settings' ? 'outline' : 'ghost',
                 icon: React.createElement(IconSlidersTwoOutlineRegular, { size: 14 }),
-                onClick: props.onToggleRoomSettings,
+                onClick: () => props.onOpenDrawer('settings'),
                 className: drawerMode === 'settings' ? 'is-active' : undefined,
                 style:
                   drawerMode === 'settings'

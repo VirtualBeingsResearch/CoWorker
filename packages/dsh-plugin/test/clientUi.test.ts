@@ -8,8 +8,12 @@ import {
   roomMemberDisplayName,
   secondaryRoleLabel,
 } from '../src/client/components/chat/shared.js'
+import { layoutRooms } from '../src/client/components/chat/spaces.js'
+import { readersOfMessage } from '../src/client/components/chat/receipts.js'
+import { isSafeMediaUrl, previewKind } from '../src/client/components/chat/media.js'
+import { boardItemKind } from '../src/client/components/chat/board.js'
 import { translate } from '../src/client/i18n.js'
-import type { ChannelView, CoworkerDetail, UiMessage } from '../src/client/types.js'
+import type { ChannelView, CoworkerDetail, RoomView, UiMessage } from '../src/client/types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..')
@@ -185,6 +189,157 @@ describe('aggregated chat UI', () => {
 
   it('re-saves live member names instead of pinning the stored snapshot', () => {
     expect(roomSettings).toContain('display_name: available.display_name')
+  })
+})
+
+describe('Phase 1B native UI surfaces', () => {
+  const room = (overrides: Partial<RoomView> = {}): RoomView => ({
+    id: 'lobby',
+    name: 'Lobby',
+    description: '',
+    members: [
+      { id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' },
+      { id: 'main', kind: 'main', role: 'member', display_name: 'Atlas' },
+    ],
+    ...overrides,
+  })
+
+  it('hides the space tree when no spaces exist and nests children when they do', () => {
+    const flat = layoutRooms([room(), room({ id: 'frontend', name: 'Frontend' })])
+    expect(flat.hasSpaces).toBe(false)
+    expect(flat.spaces).toEqual([])
+    expect(flat.standalone.map((item) => item.id)).toEqual(['lobby', 'frontend'])
+
+    const nested = layoutRooms([
+      room({ id: 'space-1', name: 'Product', kind: 'space', child_room_ids: ['child-b'] }),
+      room({ id: 'child-a', name: 'Child A', kind: 'channel', space_id: 'space-1' }),
+      room({ id: 'child-b', name: 'Child B', kind: 'group' }),
+      room({ id: 'loose', name: 'Loose' }),
+    ])
+    expect(nested.hasSpaces).toBe(true)
+    expect(nested.spaces.map((item) => item.id)).toEqual(['space-1'])
+    expect(nested.childrenBySpace['space-1']?.map((item) => item.id)).toEqual([
+      'child-a',
+      'child-b',
+    ])
+    expect(nested.standalone.map((item) => item.id)).toEqual(['loose'])
+  })
+
+  it('distinguishes stateless board info from stateful tasks', () => {
+    expect(boardItemKind({ status: null })).toBe('info')
+    expect(boardItemKind({ status: 'todo' })).toBe('task')
+    expect(boardItemKind({ status: 'in_progress' })).toBe('task')
+    expect(boardItemKind({ status: 'done' })).toBe('task')
+  })
+
+  it('computes read receipts only for the human own sequenced messages', () => {
+    const target = message({ id: 'm1', fromUser: true, seq: 5, actor: 'user' })
+    const displayName = (member: Record<string, unknown>): string =>
+      String(member['display_name'] ?? '')
+    const enabledRoom = room({
+      read_receipts_enabled: true,
+      members: [
+        { id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' },
+        { id: 'main', kind: 'main', role: 'member', display_name: 'Atlas' },
+        { id: 'sprite:s1', kind: 'sprite', role: 'member', display_name: 'Sprite 1' },
+      ],
+    })
+    expect(
+      readersOfMessage({
+        room: enabledRoom,
+        receipts: {
+          enabled: true,
+          cursors: [
+            { member_id: 'main', owner_id: 'main', last_read_seq: 5, updated_at: '' },
+            { member_id: 'sprite:s1', owner_id: 's1', last_read_seq: 2, updated_at: '' },
+          ],
+        },
+        message: target,
+        displayName,
+      }),
+    ).toEqual({ read: ['Atlas'], unread: ['Sprite 1'], all: false })
+
+    expect(
+      readersOfMessage({
+        room: enabledRoom,
+        receipts: null,
+        message: target,
+        displayName,
+      }),
+    ).toBeNull()
+    expect(
+      readersOfMessage({
+        room: room({ read_receipts_enabled: false }),
+        receipts: { enabled: false, cursors: [] },
+        message: target,
+        displayName,
+      }),
+    ).toBeNull()
+    expect(
+      readersOfMessage({
+        room: enabledRoom,
+        receipts: { enabled: true, cursors: [] },
+        message: message({ fromUser: false, seq: 5 }),
+        displayName,
+      }),
+    ).toBeNull()
+  })
+
+  it('classifies previews and allows only safe media URLs', () => {
+    expect(previewKind('image/png')).toBe('image')
+    expect(previewKind('video/mp4')).toBe('video')
+    expect(previewKind('audio/ogg')).toBe('audio')
+    expect(previewKind('application/pdf')).toBe('pdf')
+    expect(previewKind('application/zip')).toBe('file')
+    expect(isSafeMediaUrl('/coworker/media/c/r/a')).toBe(true)
+    expect(isSafeMediaUrl('https://example.com/a.png')).toBe(true)
+    expect(isSafeMediaUrl('javascript:alert(1)')).toBe(false)
+    expect(isSafeMediaUrl('data:text/html,<script>alert(1)</script>')).toBe(false)
+  })
+
+  it('wires the new panels and hover actions into the native UI', () => {
+    const sidebar = sourceOf('components/chat/Sidebar.tsx')
+    const announcement = sourceOf('components/chat/AnnouncementBar.tsx')
+    const board = sourceOf('components/chat/BoardPanel.tsx')
+    const thread = sourceOf('components/chat/ThreadPanel.tsx')
+    const search = sourceOf('components/chat/SearchPanel.tsx')
+    const preview = sourceOf('components/chat/MediaPreviewPanel.tsx')
+    const row = sourceOf('components/chat/MessageRow.tsx')
+    const header = sourceOf('components/chat/ChatHeader.tsx')
+
+    expect(sidebar).toContain('layoutRooms')
+    expect(sidebar).toContain("t('nav.spaces')")
+    expect(sidebar).toContain('SpaceIcon')
+    expect(sidebar).toContain('ChannelIcon')
+    expect(sidebar).toContain("t('room.type')")
+    expect(sidebar).toContain("t('room.parentSpace')")
+    expect(sidebar).toContain('room.archived.left')
+    expect(announcement).toContain('cw-announcement-bar')
+    expect(announcement).toContain('Markdown')
+    expect(announcement).toContain('room.announcementHide')
+    expect(board).toContain('boardItemKind')
+    expect(board).toContain('room.board.info')
+    expect(board).toContain('room.board.asTask')
+    expect(board).toContain('Select')
+    expect(thread).toContain('loadThreadMessages')
+    expect(thread).toContain('sendThreadReply')
+    expect(thread).toContain('threadMessages')
+    expect(search).toContain('searchRoomMessages')
+    expect(search).toContain('room.searchAttachments')
+    expect(preview).toContain('previewKind')
+    expect(preview).toContain("createElement('video'")
+    expect(preview).toContain("createElement('audio'")
+    expect(preview).toContain("createElement('iframe'")
+    expect(row).toContain('cw-message-actions')
+    expect(row).toContain('readersOfMessage')
+    expect(row).toContain('cw-reaction-pill')
+    expect(row).toContain('cw-thread-bar')
+    expect(row).toContain('cw-file-card')
+    expect(row).toContain('cw-sticker-img')
+    expect(row).toContain('onRecall')
+    expect(header).toContain('SearchIcon')
+    expect(header).toContain('BoardIcon')
+    expect(header).toContain('operations?.protocol_version ?? 0')
   })
 })
 

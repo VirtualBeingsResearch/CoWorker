@@ -4,6 +4,10 @@ import type { DshContext, RpcHandler, RpcResult } from '../dsh/types.js'
 import type { ConnectionPool, CoworkerAttachment } from '../bridge/connectionPool.js'
 import type { ProactiveHub } from '../bridge/proactiveHub.js'
 import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
+import type { ClientMessageStore, StoredClientMessage } from '../storage/clientStore.js'
+import type { MediaCache } from '../storage/mediaCache.js'
+import type { StickerStore } from '../storage/stickerStore.js'
+import { TransportError } from '../transport/types.js'
 
 export interface RpcDependencies {
   readonly ctx: DshContext
@@ -12,6 +16,12 @@ export interface RpcDependencies {
   readonly pool: ConnectionPool
   readonly hub: ProactiveHub
   readonly orchestrator: CoworkerAgentOrchestrator
+  /** Durable local cache of room metadata and transcripts. */
+  readonly clientStore?: ClientMessageStore
+  /** Downloaded-media cache used by the `/coworker/media` route. */
+  readonly mediaCache?: MediaCache
+  /** Local custom sticker collection served by `/coworker/stickers`. */
+  readonly stickerStore?: StickerStore
   readonly tokenConfigured: (id: string) => boolean
   readonly adminTokenConfigured: (id: string) => boolean
   readonly saveConfig: (
@@ -125,31 +135,105 @@ function configInvalid(rawCoworkers: readonly unknown[], developmentMode: boolea
   )
 }
 
+function roomIdOfChannel(channelId: string): string {
+  return channelId.startsWith('room:') ? channelId.slice('room:'.length) : channelId
+}
+
+/** Archived rooms from the durable cache, shaped like server room records. */
+function archivedRoomRows(
+  deps: RpcDependencies,
+  coworkerId: string,
+): Array<Record<string, unknown>> {
+  if (!deps.clientStore) return []
+  try {
+    return deps.clientStore.listArchivedChannels(coworkerId).map((channel) => {
+      const roomId = roomIdOfChannel(channel.channelId)
+      return {
+        ...channel.room,
+        id: roomId,
+        name: str(channel.room['name']) || channel.label || roomId,
+        kind: str(channel.room['kind']) || channel.kind || 'group',
+        archivedReason: channel.archivedReason,
+        archived_reason: channel.archivedReason,
+        archivedAt: channel.archivedAt,
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/** Merge server rooms with archived local rooms, preferring the server copy. */
+function mergeRooms(
+  primary: readonly unknown[],
+  archived: readonly Record<string, unknown>[],
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = []
+  const seen = new Set<string>()
+  for (const raw of primary) {
+    const room = record(raw)
+    const id = str(room['id'])
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(room)
+  }
+  for (const room of archived) {
+    const id = str(room['id'])
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(room)
+  }
+  return out
+}
+
+function dedupeChannels(channels: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const seen = new Set<string>()
+  return channels.filter((channel) => {
+    const id = str(channel['id'])
+    if (!id || seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
 async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>> {
   const coworkers = deps.pool.list()
   const details = await Promise.all(
     coworkers.map(async (coworker) => {
+      const archivedRooms = archivedRoomRows(deps, coworker.id)
       if (!coworker.online) {
+        const rooms = mergeRooms(deps.hub.rooms(coworker.id), archivedRooms)
+        const channels = dedupeChannels([
+          mainChannel(deps, coworker.id),
+          ...rooms.map((rawRoom) => roomChannel(deps, coworker.id, rawRoom)),
+          ...extraChannels(deps, coworker.id),
+        ])
         return {
           coworkerId: coworker.id,
-          channels: defaultChannels(deps, coworker.id),
-          messages: messagesFor(deps, coworker.id, ['main']),
-          rooms: deps.hub.rooms(coworker.id),
+          channels,
+          messages: messagesFor(
+            deps,
+            coworker.id,
+            channels.map((channel) => String(channel.id)),
+          ),
+          rooms,
+          archivedRooms,
           attention: deps.hub.attention(coworker.id) ?? null,
         }
       }
-      const [sprites, rooms, attention] = await Promise.all([
+      const [sprites, remoteRooms, attention] = await Promise.all([
         deps.pool.sprites(coworker.id).catch(() => []),
         deps.pool.listRooms(coworker.id).catch(() => [...deps.hub.rooms(coworker.id)]),
         deps.pool.attention(coworker.id).catch(() => null),
         deps.pool.refreshIdentity(coworker.id).catch(() => null),
       ])
-      const channels = [
+      const rooms = mergeRooms(remoteRooms, archivedRooms)
+      const channels = dedupeChannels([
         mainChannel(deps, coworker.id),
         ...sprites.map((sprite) => spriteChannel(deps, coworker.id, sprite)),
         ...rooms.map((rawRoom) => roomChannel(deps, coworker.id, rawRoom)),
         ...extraChannels(deps, coworker.id),
-      ]
+      ])
       return {
         coworkerId: coworker.id,
         channels,
@@ -159,6 +243,7 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
           channels.map((channel) => String(channel.id)),
         ),
         rooms,
+        archivedRooms,
         attention,
       }
     }),
@@ -178,6 +263,8 @@ async function baseline(deps: RpcDependencies): Promise<Record<string, unknown>>
     hub: deps.hub.baseline(),
     capabilities,
     models,
+    stickers: deps.stickerStore?.list() ?? [],
+    cacheStats: deps.mediaCache?.stats() ?? { fileCount: 0, totalBytes: 0 },
     generatedAt: new Date().toISOString(),
   }
 }
@@ -254,13 +341,6 @@ function roomChannel(
   }
 }
 
-function defaultChannels(
-  deps: RpcDependencies,
-  coworkerId: string,
-): Array<Record<string, unknown>> {
-  return [mainChannel(deps, coworkerId), ...extraChannels(deps, coworkerId)]
-}
-
 function extraChannels(deps: RpcDependencies, coworkerId: string): Array<Record<string, unknown>> {
   const known = new Set(['main'])
   for (const room of deps.hub.rooms(coworkerId)) known.add(`room:${room.id}`)
@@ -307,7 +387,111 @@ function roomMessageSummary(raw: Record<string, unknown>): Record<string, unknow
     fromUser: speakerKind === 'user',
     mentions: Array.isArray(raw['mentions']) ? raw['mentions'] : [],
     attachments: Array.isArray(raw['attachments']) ? raw['attachments'] : [],
+    seq: Number(raw['seq'] ?? 0) || 0,
+    ...(str(raw['event_id']) ? { eventId: str(raw['event_id']) } : {}),
+    replyToId: typeof raw['reply_to_id'] === 'string' ? raw['reply_to_id'] : null,
+    threadRootId: typeof raw['thread_root_id'] === 'string' ? raw['thread_root_id'] : null,
+    editedAt: typeof raw['edited_at'] === 'string' ? raw['edited_at'] : null,
+    editVersion: Number(raw['edit_version'] ?? 0) || 0,
+    ...(Array.isArray(raw['edit_history']) ? { editHistory: raw['edit_history'] } : {}),
+    recalledAt: typeof raw['recalled_at'] === 'string' ? raw['recalled_at'] : null,
+    recalledBy: typeof raw['recalled_by'] === 'string' ? raw['recalled_by'] : null,
+    ...(Array.isArray(raw['forwarded_items']) ? { forwardedItems: raw['forwarded_items'] } : {}),
+    ...(raw['reactions'] && typeof raw['reactions'] === 'object'
+      ? { reactions: raw['reactions'] }
+      : {}),
+    ...(Number(raw['thread_reply_count'] ?? 0) > 0
+      ? { threadReplyCount: Number(raw['thread_reply_count']) }
+      : {}),
+    threadLatestAt: typeof raw['thread_latest_at'] === 'string' ? raw['thread_latest_at'] : null,
+    threadLatestSpeaker:
+      typeof raw['thread_latest_speaker'] === 'string' ? raw['thread_latest_speaker'] : null,
   }
+}
+
+/** Convert one locally cached message into the same transport summary. */
+function storedMessageSummary(message: StoredClientMessage): Record<string, unknown> {
+  return {
+    id: message.messageId,
+    actor: message.actor,
+    actorName: message.actorName,
+    text: message.text,
+    timestamp: message.timestamp,
+    fromUser: message.fromUser,
+    mentions: message.mentions ?? [],
+    attachments: message.attachments ?? [],
+    seq: message.seq ?? 0,
+    ...(message.eventId ? { eventId: message.eventId } : {}),
+    replyToId: message.replyToId ?? null,
+    threadRootId: message.threadRootId ?? null,
+    editedAt: message.editedAt ?? null,
+    editVersion: message.editVersion ?? 0,
+    ...(message.editHistory && message.editHistory.length > 0
+      ? { editHistory: message.editHistory }
+      : {}),
+    recalledAt: message.recalledAt ?? null,
+    recalledBy: message.recalledBy ?? null,
+    ...(message.forwardedItems && message.forwardedItems.length > 0
+      ? { forwardedItems: message.forwardedItems }
+      : {}),
+    ...(message.reactions && Object.keys(message.reactions).length > 0
+      ? { reactions: message.reactions }
+      : {}),
+    ...(message.threadReplyCount > 0 ? { threadReplyCount: message.threadReplyCount } : {}),
+    threadLatestAt: message.threadLatestAt,
+    threadLatestSpeaker: message.threadLatestSpeaker,
+  }
+}
+
+function mergeMessageSummaries(
+  lists: ReadonlyArray<readonly Record<string, unknown>[]>,
+): Array<Record<string, unknown>> {
+  const merged = new Map<string, Record<string, unknown>>()
+  for (const list of lists) {
+    for (const message of list) {
+      const id = str(message['id'])
+      if (id) merged.set(id, message)
+    }
+  }
+  return [...merged.values()].sort((left, right) => {
+    const leftTime = Date.parse(str(left['timestamp']))
+    const rightTime = Date.parse(str(right['timestamp']))
+    const a = Number.isFinite(leftTime) ? leftTime : 0
+    const b = Number.isFinite(rightTime) ? rightTime : 0
+    if (a !== b) return a - b
+    return Number(left['seq'] ?? 0) - Number(right['seq'] ?? 0)
+  })
+}
+
+/** Router-safe media URL emitted to the Client and used by the Host route. */
+function mediaUrl(coworkerId: string, roomId: string, attachmentId: string): string {
+  return `/coworker/media/${encodeURIComponent(coworkerId)}/${encodeURIComponent(
+    roomId,
+  )}/${encodeURIComponent(attachmentId)}`
+}
+
+/** Whether a room is a read-only local archive (left or kicked). */
+function isRoomArchived(deps: RpcDependencies, coworkerId: string, roomId: string): boolean {
+  try {
+    return deps.clientStore?.isArchived(coworkerId, `room:${roomId}`) === true
+  } catch {
+    return false
+  }
+}
+
+/** Extract a filename from a `Content-Disposition` header (RFC 5987 first). */
+function filenameFromDisposition(value: string | null): string {
+  if (!value) return ''
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(value)
+  if (extended?.[1]) {
+    try {
+      return decodeURIComponent(extended[1].trim())
+    } catch {
+      return extended[1].trim()
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"/i.exec(value) ?? /filename\s*=\s*([^;]+)/i.exec(value)
+  return plain?.[1]?.trim() ?? ''
 }
 
 /** Complete Client ↔ Host RPC surface mounted at `/coworker`. */
@@ -493,6 +677,11 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           const id = connectionFor(deps, payload)
           const name = str(payload['name']).trim()
           if (!name) return fail('coworker/room_name_required', 'name is required')
+          const kindRaw = str(payload['kind'])
+          const kind =
+            kindRaw === 'channel' || kindRaw === 'space' || kindRaw === 'group'
+              ? kindRaw
+              : undefined
           const room = await deps.pool.createRoom(id, {
             name,
             ...(str(payload['description']) ? { description: str(payload['description']) } : {}),
@@ -508,6 +697,43 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
               : {}),
             ...(Number.isFinite(Number(payload['maxAutoHops']))
               ? { maxAutoHops: Number(payload['maxAutoHops']) }
+              : {}),
+            ...(kind ? { kind } : {}),
+            ...(payload['spaceId'] !== undefined || payload['space_id'] !== undefined
+              ? {
+                  spaceId: str(payload['spaceId'] ?? payload['space_id']).trim() || null,
+                }
+              : {}),
+            ...(Array.isArray(payload['childRoomIds'] ?? payload['child_room_ids'])
+              ? {
+                  childRoomIds: (
+                    (payload['childRoomIds'] ?? payload['child_room_ids']) as unknown[]
+                  ).map(String),
+                }
+              : {}),
+            ...(str(payload['channelPostPolicy'] ?? payload['channel_post_policy']) ===
+            'admins_only'
+              ? { channelPostPolicy: 'admins_only' as const }
+              : str(payload['channelPostPolicy'] ?? payload['channel_post_policy']) === 'all'
+                ? { channelPostPolicy: 'all' as const }
+                : {}),
+            ...(typeof payload['allowComments'] === 'boolean'
+              ? { allowComments: payload['allowComments'] }
+              : typeof payload['allow_comments'] === 'boolean'
+                ? { allowComments: payload['allow_comments'] }
+                : {}),
+            ...(typeof payload['allowMemberDm'] === 'boolean'
+              ? { allowMemberDm: payload['allowMemberDm'] }
+              : typeof payload['allow_member_dm'] === 'boolean'
+                ? { allowMemberDm: payload['allow_member_dm'] }
+                : {}),
+            ...(typeof payload['readReceiptsEnabled'] === 'boolean'
+              ? { readReceiptsEnabled: payload['readReceiptsEnabled'] }
+              : typeof payload['read_receipts_enabled'] === 'boolean'
+                ? { readReceiptsEnabled: payload['read_receipts_enabled'] }
+                : {}),
+            ...(str(payload['analyticsVisibility'] ?? payload['analytics_visibility']) === 'admins'
+              ? { analyticsVisibility: 'admins' as const }
               : {}),
           })
           return ok({ room })
@@ -558,6 +784,24 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             text,
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(mentions.length > 0 ? { mentions } : {}),
+            ...(str(payload['replyToId'] ?? payload['reply_to_id'])
+              ? { replyToId: str(payload['replyToId'] ?? payload['reply_to_id']) }
+              : {}),
+            ...(str(payload['threadRootId'] ?? payload['thread_root_id'])
+              ? { threadRootId: str(payload['threadRootId'] ?? payload['thread_root_id']) }
+              : {}),
+            ...(Array.isArray(payload['forwardedItems'] ?? payload['forwarded_items'])
+              ? {
+                  forwardedItems: (
+                    (payload['forwardedItems'] ?? payload['forwarded_items']) as unknown[]
+                  )
+                    .filter(
+                      (item): item is Record<string, unknown> =>
+                        Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+                    )
+                    .map((item) => ({ ...item })),
+                }
+              : {}),
           })
           return ok(result)
         }
@@ -577,6 +821,490 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             mentions: memberIds,
           })
           return ok(result)
+        }
+        case 'rooms.invite': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const member = record(payload['member'])
+          if (Object.keys(member).length === 0) {
+            return fail('coworker/member_required', 'member is required')
+          }
+          const historyMode = str(payload['historyMode'] ?? payload['history_mode'])
+          const result = await deps.pool.inviteRoomMember(id, roomId, {
+            member,
+            ...(historyMode === 'recent_20' ||
+            historyMode === 'all' ||
+            historyMode === 'since_joined'
+              ? { historyMode }
+              : {}),
+          })
+          return ok({
+            room: record(result['room'] ?? result),
+          })
+        }
+        case 'rooms.kick': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const memberId = str(payload['memberId'] ?? payload['member_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!memberId) return fail('coworker/member_required', 'memberId is required')
+          const result = await deps.pool.kickRoomMember(id, roomId, memberId)
+          return ok({ room: record(result['room'] ?? result) })
+        }
+        case 'rooms.leave': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const result = await deps.pool.leaveRoom(id, roomId)
+          return ok({
+            room: record(result['room'] ?? result),
+            archived: true,
+            archivedReason: 'left',
+          })
+        }
+        case 'rooms.setRole': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const memberId = str(payload['memberId'] ?? payload['member_id']).trim()
+          const role = str(payload['role'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!memberId) return fail('coworker/member_required', 'memberId is required')
+          if (role !== 'admin' && role !== 'member') {
+            return fail('coworker/role_invalid', 'role must be admin or member')
+          }
+          const result = await deps.pool.setRoomMemberRole(id, roomId, memberId, role)
+          return ok({ room: record(result['room'] ?? result) })
+        }
+        case 'rooms.transferOwner': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const target = str(payload['targetMemberId'] ?? payload['target_member_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!target) return fail('coworker/member_required', 'targetMemberId is required')
+          const result = await deps.pool.transferRoomOwner(id, roomId, target)
+          return ok({ room: record(result['room'] ?? result) })
+        }
+        case 'rooms.announcement.set': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const content = str(payload['content'])
+          if (!content.trim()) return fail('coworker/content_required', 'content is required')
+          const result = await deps.pool.setRoomAnnouncement(id, roomId, {
+            content,
+            mentionAll: payload['mentionAll'] === true || payload['mention_all'] === true,
+          })
+          const room = record(result['room'] ?? result)
+          return ok({ room, announcement: room['announcement'] ?? null })
+        }
+        case 'rooms.announcement.clear': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const result = await deps.pool.clearRoomAnnouncement(id, roomId)
+          return ok({ room: record(result['room'] ?? result), announcement: null })
+        }
+        case 'rooms.board.list': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const board = await deps.pool.listRoomBoard(id, roomId)
+          return ok({ board })
+        }
+        case 'rooms.board.upsert': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const item = record(payload['item'] ?? payload)
+          const title = str(item['title']).trim()
+          if (!title) return fail('coworker/board_title_required', 'title is required')
+          const statusRaw = item['status']
+          const status =
+            statusRaw === 'todo' || statusRaw === 'in_progress' || statusRaw === 'done'
+              ? statusRaw
+              : statusRaw === null
+                ? null
+                : undefined
+          const board = await deps.pool.upsertRoomBoardItem(id, roomId, {
+            ...(str(item['id']) ? { id: str(item['id']) } : {}),
+            title,
+            ...(item['content'] !== undefined ? { content: str(item['content']) } : {}),
+            ...(status !== undefined ? { status } : {}),
+            ...(str(item['assigneeId'] ?? item['assignee_id'])
+              ? { assigneeId: str(item['assigneeId'] ?? item['assignee_id']) }
+              : {}),
+            ...(str(item['pinnedMessageId'] ?? item['pinned_message_id'])
+              ? {
+                  pinnedMessageId: str(item['pinnedMessageId'] ?? item['pinned_message_id']),
+                }
+              : {}),
+          })
+          return ok({ board })
+        }
+        case 'rooms.board.delete': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const itemId = str(payload['itemId'] ?? payload['item_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!itemId) return fail('coworker/board_item_required', 'itemId is required')
+          const board = await deps.pool.deleteRoomBoardItem(id, roomId, itemId)
+          return ok({ board })
+        }
+        case 'rooms.messages.edit': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const messageId = str(payload['messageId'] ?? payload['message_id']).trim()
+          const content = str(payload['content'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!messageId) return fail('coworker/message_required', 'messageId is required')
+          if (!content.trim()) return fail('coworker/content_required', 'content is required')
+          const result = await deps.pool.editRoomMessage(id, roomId, messageId, content)
+          deps.hub.applyRoomMessageAction(id, 'edited', {
+            room: result['room'],
+            message: result['message'],
+          })
+          return ok({
+            room: record(result['room']),
+            message: roomMessageSummary(record(result['message'])),
+          })
+        }
+        case 'rooms.messages.recall': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const messageId = str(payload['messageId'] ?? payload['message_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!messageId) return fail('coworker/message_required', 'messageId is required')
+          const result = await deps.pool.recallRoomMessage(id, roomId, messageId)
+          deps.hub.applyRoomMessageAction(id, 'recalled', {
+            room: result['room'],
+            message: result['message'],
+          })
+          return ok({
+            room: record(result['room']),
+            message: roomMessageSummary(record(result['message'])),
+          })
+        }
+        case 'rooms.messages.react': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const messageId = str(payload['messageId'] ?? payload['message_id']).trim()
+          const emoji = str(payload['emoji']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!messageId) return fail('coworker/message_required', 'messageId is required')
+          if (!emoji) return fail('coworker/emoji_required', 'emoji is required')
+          const modeRaw = str(payload['mode'], 'toggle')
+          const mode = modeRaw === 'add' || modeRaw === 'remove' ? modeRaw : 'toggle'
+          const result = await deps.pool.toggleRoomReaction(id, roomId, messageId, emoji, mode)
+          deps.hub.applyRoomMessageAction(id, 'reaction', {
+            room: result['room'],
+            message: result['message'],
+            emoji: result['emoji'] ?? emoji,
+            actor_id: result['actor_id'] ?? 'user',
+            added: result['added'],
+          })
+          return ok({
+            room: record(result['room']),
+            message: roomMessageSummary(record(result['message'])),
+            emoji: str(result['emoji'], emoji),
+            actorId: str(result['actor_id'], 'user'),
+            added: result['added'] === true,
+          })
+        }
+        case 'rooms.messages.forward': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const sourceRoomId = str(payload['sourceRoomId'] ?? payload['source_room_id']).trim()
+          const messageIds = Array.isArray(payload['messageIds'] ?? payload['message_ids'])
+            ? ((payload['messageIds'] ?? payload['message_ids']) as unknown[]).map(String)
+            : []
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!sourceRoomId) return fail('coworker/room_required', 'sourceRoomId is required')
+          if (messageIds.length === 0) {
+            return fail('coworker/messages_required', 'messageIds is required')
+          }
+          const result = await deps.pool.forwardRoomMessages(id, roomId, {
+            sourceRoomId,
+            messageIds,
+            ...(str(payload['note']) ? { note: str(payload['note']) } : {}),
+          })
+          return ok({
+            room: record(result['room']),
+            message: roomMessageSummary(record(result['message'])),
+            forwardedCount: Number(result['forwarded_count'] ?? messageIds.length),
+          })
+        }
+        case 'rooms.messages.search': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          const query = {
+            ...(payload['q'] !== undefined ? { q: str(payload['q']) } : {}),
+            ...(str(payload['speakerId'] ?? payload['speaker_id'])
+              ? { speakerId: str(payload['speakerId'] ?? payload['speaker_id']) }
+              : {}),
+            ...(payload['hasAttachments'] !== undefined || payload['has_attachments'] !== undefined
+              ? {
+                  hasAttachments:
+                    payload['hasAttachments'] === true || payload['has_attachments'] === true,
+                }
+              : {}),
+            ...(Number.isFinite(Number(payload['limit']))
+              ? { limit: Number(payload['limit']) }
+              : {}),
+          }
+          const local =
+            deps.clientStore
+              ?.searchMessages(id, `room:${roomId}`, query)
+              .map(storedMessageSummary) ?? []
+          let remote: Array<Record<string, unknown>> = []
+          if (!isRoomArchived(deps, id, roomId)) {
+            remote = await deps.pool
+              .searchRoomMessages(id, roomId, query)
+              .then((list) => list.map(roomMessageSummary))
+              .catch(() => [])
+          }
+          return ok({ messages: mergeMessageSummaries([remote, local]) })
+        }
+        case 'rooms.messages.thread': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const threadRootId = str(payload['threadRootId'] ?? payload['thread_root_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!threadRootId) {
+            return fail('coworker/thread_required', 'threadRootId is required')
+          }
+          const limit = Math.min(Math.max(Number(payload['limit'] ?? 100), 1), 500)
+          const local =
+            deps.clientStore
+              ?.listMessages(id, `room:${roomId}`, {
+                threadRootId,
+                limit,
+              })
+              .map(storedMessageSummary) ?? []
+          let remote: Array<Record<string, unknown>> = []
+          if (!isRoomArchived(deps, id, roomId)) {
+            remote = await deps.pool
+              .roomThreadMessages(id, roomId, threadRootId, limit)
+              .then((list) => list.map(roomMessageSummary))
+              .catch(() => [])
+          }
+          return ok({ messages: mergeMessageSummaries([remote, local]) })
+        }
+        case 'rooms.readReceipts': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) {
+            return ok({ enabled: false, cursors: [], archived: true })
+          }
+          const result = await deps.pool.getRoomReadReceipts(id, roomId)
+          return ok(result)
+        }
+        case 'rooms.markReadSeq': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) {
+            return ok({ enabled: false, skipped: 'archived' })
+          }
+          const upToSeq = Number(payload['upToSeq'] ?? payload['up_to_seq'])
+          return ok(
+            await deps.pool.markRoomRead(
+              id,
+              roomId,
+              Number.isFinite(upToSeq) ? Math.trunc(upToSeq) : undefined,
+            ),
+          )
+        }
+        case 'rooms.typing': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) return ok({ active: false, skipped: 'archived' })
+          return ok(await deps.pool.sendRoomTyping(id, roomId, payload['active'] !== false))
+        }
+        case 'rooms.operations': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) {
+            return ok({ protocol_version: 0, operations: [], archived: true })
+          }
+          return ok(await deps.pool.getRoomOperations(id, roomId))
+        }
+        case 'rooms.attachments.upload': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const filename = str(payload['filename']).trim()
+          const dataBase64 = str(payload['dataBase64'] ?? payload['data_base64'])
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!filename) return fail('coworker/filename_required', 'filename is required')
+          if (!dataBase64) return fail('coworker/data_required', 'dataBase64 is required')
+          const data = Buffer.from(dataBase64, 'base64')
+          if (data.byteLength === 0) {
+            return fail('coworker/data_required', 'dataBase64 is empty')
+          }
+          const result = await deps.pool.uploadRoomAttachment(id, roomId, {
+            filename,
+            mediaType: str(
+              payload['mediaType'] ?? payload['media_type'],
+              'application/octet-stream',
+            ),
+            data,
+            ...(str(payload['kind']) ? { kind: str(payload['kind']) } : {}),
+          })
+          if (!result.supported) {
+            return ok({ supported: false, reason: result.reason ?? '' })
+          }
+          return ok({ supported: true, attachment: result.attachment ?? {} })
+        }
+        case 'rooms.attachments.download': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const attachmentId = str(payload['attachmentId'] ?? payload['attachment_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (!attachmentId) {
+            return fail('coworker/attachment_required', 'attachmentId is required')
+          }
+          const cache = deps.mediaCache
+          if (!cache) return fail('coworker/cache_unavailable', 'the media cache is unavailable')
+          const key = cache.keyFor(id, roomId, attachmentId)
+          const cached = cache.get(key)
+          if (cached) {
+            return ok({
+              cached: true,
+              url: mediaUrl(id, roomId, attachmentId),
+              size: cached.size,
+              filename: cached.filename,
+              mediaType: cached.mediaType,
+            })
+          }
+          if (isRoomArchived(deps, id, roomId)) {
+            return fail(
+              'coworker/attachment_unavailable',
+              'this attachment was not downloaded before the room was archived',
+              { archived: true, attachmentId },
+            )
+          }
+          const fetched = await deps.pool.fetchRoomAttachment(id, roomId, attachmentId)
+          if (!fetched.supported || !fetched.response) {
+            return fail(
+              'coworker/attachment_unavailable',
+              'this teammate does not provide room attachments',
+              { attachmentId },
+            )
+          }
+          const response = fetched.response
+          const headers = response.headers
+          const filename =
+            filenameFromDisposition(headers.get('content-disposition')) || `${attachmentId}`
+          const mediaType =
+            headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
+          const entry = cache.putBuffer(
+            {
+              coworkerId: id,
+              roomId,
+              attachmentId,
+              filename,
+              mediaType,
+            },
+            Buffer.from(response.body),
+          )
+          return ok({
+            cached: true,
+            url: mediaUrl(id, roomId, attachmentId),
+            size: entry.size,
+            filename: entry.filename,
+            mediaType: entry.mediaType,
+          })
+        }
+        case 'rooms.attachments.prune': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) {
+            return ok({ supported: false, removed_count: 0, freed_bytes: 0, archived: true })
+          }
+          return ok(
+            await deps.pool.pruneRoomAttachments(id, roomId, {
+              ...(Number.isFinite(Number(payload['maxBytes'] ?? payload['max_bytes']))
+                ? { maxBytes: Number(payload['maxBytes'] ?? payload['max_bytes']) }
+                : {}),
+              ...(str(payload['olderThanIso'] ?? payload['older_than_iso'])
+                ? { olderThanIso: str(payload['olderThanIso'] ?? payload['older_than_iso']) }
+                : {}),
+              ...(Array.isArray(payload['excludeIds'] ?? payload['exclude_ids'])
+                ? {
+                    excludeIds: (
+                      (payload['excludeIds'] ?? payload['exclude_ids']) as unknown[]
+                    ).map(String),
+                  }
+                : {}),
+            }),
+          )
+        }
+        case 'rooms.analytics': {
+          const id = connectionFor(deps, payload)
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (isRoomArchived(deps, id, roomId)) return ok({ analytics: null, archived: true })
+          const days = Number(payload['days'] ?? 14)
+          return ok({
+            analytics: await deps.pool.getRoomAnalytics(
+              id,
+              roomId,
+              Number.isFinite(days) ? Math.trunc(days) : 14,
+            ),
+          })
+        }
+        case 'analytics.nodeSummary': {
+          const id = connectionFor(deps, payload)
+          const days = Number(payload['days'] ?? 14)
+          return ok({
+            analytics: await deps.pool.getNodeAnalytics(
+              id,
+              Number.isFinite(days) ? Math.trunc(days) : 14,
+            ),
+          })
+        }
+        case 'stickers.list':
+          return ok({ stickers: deps.stickerStore?.list() ?? [] })
+        case 'stickers.add': {
+          const store = deps.stickerStore
+          if (!store) return fail('coworker/cache_unavailable', 'the sticker cache is unavailable')
+          const sticker = store.add({
+            name: str(payload['name']),
+            ...(str(payload['filename']) ? { filename: str(payload['filename']) } : {}),
+            mediaType: str(payload['mediaType'] ?? payload['media_type']),
+            dataBase64: str(payload['dataBase64'] ?? payload['data_base64']),
+          })
+          return ok({ sticker, stickers: store.list() })
+        }
+        case 'stickers.remove': {
+          const store = deps.stickerStore
+          if (!store) return fail('coworker/cache_unavailable', 'the sticker cache is unavailable')
+          const id = str(payload['id'] ?? payload['stickerId'] ?? payload['sticker_id']).trim()
+          if (!id) return fail('coworker/sticker_required', 'id is required')
+          return ok({ removed: store.remove(id), stickers: store.list() })
+        }
+        case 'cache.stats':
+          return ok({
+            stats: deps.mediaCache?.stats() ?? { fileCount: 0, totalBytes: 0 },
+            stickers: deps.stickerStore?.stats() ?? { fileCount: 0, totalBytes: 0 },
+          })
+        case 'cache.prune': {
+          const cache = deps.mediaCache
+          if (!cache) return fail('coworker/cache_unavailable', 'the media cache is unavailable')
+          const result = cache.prune({
+            ...(Number.isFinite(Number(payload['maxBytes'] ?? payload['max_bytes']))
+              ? { maxBytes: Number(payload['maxBytes'] ?? payload['max_bytes']) }
+              : {}),
+            ...(Number.isFinite(Number(payload['olderThanMs'] ?? payload['older_than_ms']))
+              ? { olderThanMs: Number(payload['olderThanMs'] ?? payload['older_than_ms']) }
+              : {}),
+          })
+          return ok({ media: result, stats: cache.stats() })
         }
         case 'attention.snapshot': {
           const id = connectionFor(deps, payload)
@@ -794,7 +1522,12 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             ? error.message
             : String(error)
       deps.logger?.warn(`RPC ${endpoint} failed: ${message}`)
-      return fail('coworker/rpc_failed', message)
+      const transportCode = error instanceof TransportError ? error.code : ''
+      return fail(
+        transportCode ? `coworker/${transportCode}` : 'coworker/rpc_failed',
+        message,
+        transportCode === 'unsupported' ? { unsupported: true } : {},
+      )
     }
   }
 }

@@ -103,12 +103,154 @@ export interface RoomView {
   max_auto_hops?: number
   maxAutoHops?: number
   updated_at?: string
+  kind?: 'group' | 'channel' | 'space'
+  space_id?: string | null
+  child_room_ids?: string[]
+  announcement?: RoomAnnouncementView | null
+  board?: RoomBoardItemView[]
+  channel_post_policy?: 'all' | 'admins_only'
+  allow_comments?: boolean
+  allow_member_dm?: boolean
+  read_receipts_enabled?: boolean
+  analytics_visibility?: 'owner_only' | 'admins'
+  max_attachment_bytes?: number
+  max_room_storage_bytes?: number
+  archivedReason?: 'left' | 'kicked' | null
 }
 
 export interface UiAttachment {
   filename: string
   media_type: string
-  data: string
+  data?: string
+  /** CAS attachment id when the Host uploaded the file in chunks. */
+  attachment_id?: string
+  /** Byte size reported by the upload record. */
+  size?: number
+  kind?: 'file' | 'image' | 'video' | 'audio' | 'sticker' | string
+  /** Host media or sticker URL when the attachment is already stored. */
+  url?: string
+  sticker_id?: string
+  /** True once the Host confirms the file exists in the local media cache. */
+  cached?: boolean
+}
+
+export interface MessageEditView {
+  version: number
+  content: string
+  edited_at: string
+  edited_by: string
+}
+
+export interface ForwardedItemView {
+  speaker_name: string
+  content: string
+  timestamp: string
+  source_channel?: string
+  source_message_id?: string
+}
+
+export interface RoomAnnouncementView {
+  content: string
+  updated_by?: string
+  updated_by_name?: string
+  updated_at?: string
+  version?: number
+}
+
+export interface RoomBoardItemView {
+  id: string
+  title: string
+  content?: string
+  status: 'todo' | 'in_progress' | 'done' | null
+  assignee_id?: string
+  pinned_message_id?: string
+  created_by?: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface RoomOperationView {
+  id: string
+  summary: string
+  params_schema?: Record<string, unknown>
+  guide?: string
+}
+
+export interface RoomOperationsView {
+  protocol_version: number
+  operations: RoomOperationView[]
+  caller_role?: 'owner' | 'admin' | 'member'
+  room_kind?: 'group' | 'channel' | 'space'
+  archived?: boolean
+}
+
+export interface RoomReadReceiptCursorView {
+  member_id: string
+  owner_id: string
+  last_read_seq: number
+  updated_at: string
+}
+
+export interface RoomReadReceiptsView {
+  enabled: boolean
+  cursors: RoomReadReceiptCursorView[]
+}
+
+export interface RoomTypingView {
+  actorId: string
+  actorName: string
+  expiresAt: number
+}
+
+export interface StickerView {
+  id: string
+  name: string
+  filename: string
+  mediaType: string
+  size: number
+  createdAt: string
+}
+
+export interface RoomAnalyticsView {
+  room_id?: string
+  days?: number
+  totals?: {
+    message_count?: number
+    thread_message_count?: number
+    edit_count?: number
+    reaction_count?: number
+    attachment_count?: number
+    attachment_bytes?: number
+  }
+  top_members?: Array<{ member_id: string; message_count: number; last_active_at: string }>
+  storage?: {
+    total_bytes?: number
+    file_count?: number
+    by_kind?: Record<string, { count: number; bytes: number }>
+  }
+}
+
+export interface NodeAnalyticsView {
+  days?: number
+  since_day?: string
+  token_usage?: {
+    prompt_tokens?: number
+    completion_tokens?: number
+    call_count?: number
+  }
+  by_owner?: Array<{
+    owner_id: string
+    prompt_tokens: number
+    completion_tokens: number
+    call_count: number
+  }>
+  by_channel?: Array<{
+    channel_key: string
+    prompt_tokens: number
+    completion_tokens: number
+    call_count: number
+  }>
+  attention_routes?: Array<{ route: string; count: number }>
 }
 
 export interface UiMessage {
@@ -126,6 +268,19 @@ export interface UiMessage {
   failed?: boolean
   /** Localized or server-provided reason a send failed. */
   error?: string
+  seq?: number
+  replyToId?: string | null
+  threadRootId?: string | null
+  editedAt?: string | null
+  editVersion?: number
+  editHistory?: MessageEditView[]
+  recalledAt?: string | null
+  recalledBy?: string | null
+  forwardedItems?: ForwardedItemView[]
+  reactions?: Record<string, string[]>
+  threadReplyCount?: number
+  threadLatestAt?: string | null
+  threadLatestSpeaker?: string | null
 }
 
 export interface ToastView {
@@ -180,6 +335,16 @@ export interface RoomUpdatePatch {
   members?: RoomMemberInput[]
   defaultUnmentionedPolicy?: 'main_only' | 'member_modes'
   maxAutoHops?: number
+  kind?: 'group' | 'channel' | 'space'
+  space_id?: string | null
+  child_room_ids?: string[]
+  channel_post_policy?: 'all' | 'admins_only'
+  allow_comments?: boolean
+  allow_member_dm?: boolean
+  read_receipts_enabled?: boolean
+  analytics_visibility?: 'owner_only' | 'admins'
+  max_attachment_bytes?: number
+  max_room_storage_bytes?: number
 }
 
 export interface DshConversationSummary {
@@ -234,4 +399,14 @@ export interface CoworkerUiState {
   channelAliases: Record<string, string>
   /** `${coworkerId}::${channelId}` -> a mention arrived on an inactive channel. */
   mentionedChannels: Record<string, boolean>
+  /** `${coworkerId}::room:${roomId}` -> HATEOAS capability document. */
+  roomOperations: Record<string, RoomOperationsView>
+  /** `${coworkerId}::room:${roomId}` -> read receipt cursors. */
+  roomReadReceipts: Record<string, RoomReadReceiptsView>
+  /** `${coworkerId}::room:${roomId}` -> currently typing members (5s TTL). */
+  roomTyping: Record<string, RoomTypingView[]>
+  /** `${coworkerId}::room:${roomId}::${threadRootId}` -> thread replies. */
+  threadMessages: Record<string, UiMessage[]>
+  stickers: StickerView[]
+  cacheStats: { fileCount: number; totalBytes: number }
 }

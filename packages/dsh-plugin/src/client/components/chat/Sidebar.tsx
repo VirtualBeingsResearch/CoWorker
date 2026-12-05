@@ -1,5 +1,7 @@
 import * as React from 'react'
 import {
+  IconChevronDownOutlineRegular,
+  IconChevronRightOutlineRegular,
   IconPlusOutlineRegular,
   IconRefreshOutlineRegular,
   IconSettingsOutlineRegular,
@@ -8,15 +10,19 @@ import {
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
-import type { ChannelView, CoworkerUiState, RoomMemberInput } from '../../types.js'
+import type { ChannelView, CoworkerUiState, RoomMemberInput, RoomView } from '../../types.js'
 import {
+  Badge,
   BellOffIcon,
   Button,
+  ChannelIcon,
   CheckboxControl,
   Field,
   IconButton,
   Select,
+  SpaceIcon,
   StatusDot,
+  SwitchControl,
   TextInput,
   colors,
 } from '../ui.js'
@@ -29,6 +35,7 @@ import {
   type AvailableRoomMember,
   type Translate,
 } from './shared.js'
+import { layoutRooms } from './spaces.js'
 
 interface DirectEntry {
   coworkerId: string
@@ -42,7 +49,10 @@ interface RoomEntry {
   coworkerName: string
   status: string
   channel: ChannelView
+  room: RoomView | null
 }
+
+type RoomKind = 'group' | 'channel' | 'space'
 
 function unreadPill(count: number): React.ReactElement {
   return React.createElement(
@@ -117,6 +127,15 @@ function MutedIndicator(): React.ReactElement {
   )
 }
 
+function archivedBadge(t: Translate, room: RoomView): React.ReactElement | null {
+  if (!room.archivedReason) return null
+  return React.createElement(
+    Badge,
+    { tone: 'warning' },
+    room.archivedReason === 'kicked' ? t('room.archived.kicked') : t('room.archived.left'),
+  )
+}
+
 /** Aggregated navigation across every teammate, DM, sprite, and room. */
 export function Sidebar(props: {
   t: Translate
@@ -127,11 +146,16 @@ export function Sidebar(props: {
   const [creating, setCreating] = React.useState(false)
   const [roomName, setRoomName] = React.useState('')
   const [roomDescription, setRoomDescription] = React.useState('')
+  const [roomKind, setRoomKind] = React.useState<RoomKind>('group')
+  const [parentSpaceId, setParentSpaceId] = React.useState('')
+  const [adminsOnly, setAdminsOnly] = React.useState(false)
+  const [allowComments, setAllowComments] = React.useState(true)
   const [hostId, setHostId] = React.useState('')
   const [ownerKey, setOwnerKey] = React.useState('self')
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>(['main'])
   const [submitting, setSubmitting] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
+  const [expandedSpaces, setExpandedSpaces] = React.useState<Record<string, boolean>>({})
 
   const defaultHostId = (): string => {
     const onlineRemote = state.coworkers.find(
@@ -153,6 +177,10 @@ export function Sidebar(props: {
     setSelectedKeys(['main'])
     setRoomName('')
     setRoomDescription('')
+    setRoomKind('group')
+    setParentSpaceId('')
+    setAdminsOnly(false)
+    setAllowComments(true)
     setFormError(null)
     setCreating(true)
   }
@@ -168,6 +196,8 @@ export function Sidebar(props: {
           coworkerName: coworker.displayName,
           status: coworker.status,
           channel,
+          room:
+            detail?.rooms.find((item) => `room:${item.id}` === channel.id) ?? null,
         })
       } else {
         directEntries.push({
@@ -179,6 +209,22 @@ export function Sidebar(props: {
       }
     }
   }
+
+  const layout = layoutRooms(
+    roomEntries.flatMap((entry) => (entry.room ? [entry.room] : [])),
+  )
+  const spaces = layout.spaces.map(
+    (space) => roomEntries.find((entry) => entry.room?.id === space.id)!,
+  )
+  const entryOfRoom = (room: RoomView): RoomEntry | undefined =>
+    roomEntries.find((entry) => entry.room?.id === room.id)
+  const childrenOf = (spaceId: string): RoomEntry[] =>
+    (layout.childrenBySpace[spaceId] ?? [])
+      .map(entryOfRoom)
+      .filter((entry): entry is RoomEntry => entry !== undefined)
+  const standaloneRooms = layout.standalone
+    .map(entryOfRoom)
+    .filter((entry): entry is RoomEntry => entry !== undefined)
 
   const directName = (entry: DirectEntry): string => {
     const channel = entry.channel
@@ -208,6 +254,8 @@ export function Sidebar(props: {
     icon: React.ReactNode,
     sourceTag: string | null,
     status?: string,
+    extra?: React.ReactNode,
+    indent?: number,
   ): React.ReactElement => {
     const key = channelKey(coworkerId, channel.id)
     const level = notificationLevelOf(state, coworkerId, channel.id)
@@ -223,7 +271,11 @@ export function Sidebar(props: {
         title: label,
         onClick: () => actions.selectConversation(coworkerId, channel.id),
         className: `cw-nav-row${active ? ' is-active' : ''}`,
-        style: { minHeight: 32, fontSize: 13 },
+        style: {
+          minHeight: 32,
+          fontSize: 13,
+          ...(indent ? { paddingLeft: 10 + indent } : {}),
+        },
       },
       React.createElement('span', { className: 'cw-nav-icon' }, icon),
       status ? React.createElement(StatusDot, { status, title: t(`status.${status}`) }) : null,
@@ -240,6 +292,7 @@ export function Sidebar(props: {
         },
         label,
       ),
+      extra ?? null,
       sourceTag
         ? React.createElement(
             'span',
@@ -269,6 +322,23 @@ export function Sidebar(props: {
           : unread > 0
             ? unreadPill(unread)
             : null,
+    )
+  }
+
+  const roomRow = (entry: RoomEntry, indent?: number): React.ReactElement => {
+    const icon =
+      entry.room?.kind === 'channel'
+        ? React.createElement(ChannelIcon, { size: 15 })
+        : React.createElement(IconUsersOutlineRegular, { size: 15 })
+    return rowActions(
+      entry.coworkerId,
+      entry.channel,
+      roomNameOf(entry),
+      icon,
+      state.coworkers.length > 1 ? entry.coworkerName : null,
+      undefined,
+      entry.room ? archivedBadge(t, entry.room) : null,
+      indent,
     )
   }
 
@@ -324,6 +394,14 @@ export function Sidebar(props: {
         coworkerId: hostId,
         name: roomName.trim(),
         ...(roomDescription.trim() ? { description: roomDescription.trim() } : {}),
+        kind: roomKind,
+        ...(roomKind !== 'space' && parentSpaceId ? { spaceId: parentSpaceId } : {}),
+        ...(roomKind === 'channel'
+          ? {
+              channelPostPolicy: adminsOnly ? ('admins_only' as const) : ('all' as const),
+              allowComments,
+            }
+          : {}),
         members,
         // Agents own their attention; the room creator never dictates it.
         defaultUnmentionedPolicy: 'member_modes',
@@ -332,6 +410,10 @@ export function Sidebar(props: {
       setCreating(false)
       setRoomName('')
       setRoomDescription('')
+      setRoomKind('group')
+      setParentSpaceId('')
+      setAdminsOnly(false)
+      setAllowComments(true)
       setSelectedKeys(['main'])
       setOwnerKey('self')
     } catch (error) {
@@ -339,6 +421,74 @@ export function Sidebar(props: {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const sectionLabel = (text: string): React.ReactElement =>
+    React.createElement(
+      'div',
+      {
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: '6px 2px 2px',
+          fontSize: 10,
+          textTransform: 'uppercase',
+          letterSpacing: 0.4,
+          color: colors.labelSecondary,
+        },
+      },
+      text,
+    )
+
+  const renderSpace = (entry: RoomEntry): React.ReactElement => {
+    const roomId = entry.room?.id ?? entry.channel.id
+    const open = expandedSpaces[roomId] === true
+    const childEntries = childrenOf(roomId)
+    return React.createElement(
+      React.Fragment,
+      { key: `space-${entry.coworkerId}-${roomId}` },
+      Button({
+        variant: 'ghost',
+        className: 'cw-nav-row',
+        onClick: () => setExpandedSpaces((current) => ({ ...current, [roomId]: !open })),
+        style: { minHeight: 32, fontSize: 13 },
+        'aria-expanded': open,
+        children: [
+          React.createElement(
+            'span',
+            { className: 'cw-nav-icon' },
+            React.createElement(SpaceIcon, { size: 15 }),
+          ),
+          React.createElement(
+            'span',
+            {
+              style: {
+                flex: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              },
+            },
+            roomNameOf(entry),
+          ),
+          archivedBadge(t, entry.room ?? { id: roomId, name: '', description: '', members: [] }),
+          open
+            ? React.createElement(IconChevronDownOutlineRegular, { size: 13 })
+            : React.createElement(IconChevronRightOutlineRegular, { size: 13 }),
+        ],
+      }),
+      open && childEntries.length === 0
+        ? React.createElement(
+            'div',
+            { style: { fontSize: 11, color: colors.labelSecondary, padding: '2px 12px 4px 22px' } },
+            t('room.spaceEmpty'),
+          )
+        : open
+          ? childEntries.map((child) => roomRow(child, 18))
+          : null,
+    )
   }
 
   return React.createElement(
@@ -412,22 +562,7 @@ export function Sidebar(props: {
           padding: '0 8px 8px',
         },
       },
-      React.createElement(
-        'div',
-        {
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            padding: '6px 2px 2px',
-            fontSize: 10,
-            textTransform: 'uppercase',
-            letterSpacing: 0.4,
-            color: colors.labelSecondary,
-          },
-        },
-        t('nav.direct'),
-      ),
+      sectionLabel(t('nav.direct')),
       state.coworkers.length === 0
         ? React.createElement(
             'div',
@@ -478,21 +613,23 @@ export function Sidebar(props: {
           React.createElement(IconPlusOutlineRegular, { size: 14 }),
         ),
       ),
-      roomEntries.length === 0
-        ? React.createElement(
-            'div',
-            { style: { fontSize: 11, color: colors.labelSecondary, padding: '2px 4px' } },
-            t('room.empty'),
-          )
-        : roomEntries.map((entry) =>
-            rowActions(
-              entry.coworkerId,
-              entry.channel,
-              roomNameOf(entry),
-              React.createElement(IconUsersOutlineRegular, { size: 15 }),
-              state.coworkers.length > 1 ? entry.coworkerName : null,
-              undefined,
-            ),
+      // Spaces only appear when at least one exists, so a new installation
+      // keeps the exact flat Phase 1A room list.
+      spaces.length === 0
+        ? roomEntries.length === 0
+          ? React.createElement(
+              'div',
+              { style: { fontSize: 11, color: colors.labelSecondary, padding: '2px 4px' } },
+              t('room.empty'),
+            )
+          : roomEntries.map((entry) => roomRow(entry))
+        : React.createElement(
+            React.Fragment,
+            null,
+            sectionLabel(t('nav.spaces')),
+            spaces.map(renderSpace),
+            standaloneRooms.length > 0 ? sectionLabel(t('nav.groups')) : null,
+            standaloneRooms.map((entry) => roomRow(entry)),
           ),
       creating
         ? React.createElement(
@@ -512,6 +649,57 @@ export function Sidebar(props: {
               { style: { fontSize: 12, fontWeight: 600 } },
               t('room.create'),
             ),
+            React.createElement(
+              Field,
+              { label: t('room.type') },
+              React.createElement(Select, {
+                value: roomKind,
+                ariaLabel: t('room.type'),
+                size: 'sm',
+                onChange: (value) => setRoomKind(value as RoomKind),
+                options: [
+                  { value: 'group', label: t('room.kind.group') },
+                  { value: 'channel', label: t('room.kind.channel') },
+                  { value: 'space', label: t('room.kind.space') },
+                ],
+              }),
+            ),
+            spaces.length > 0 && roomKind !== 'space'
+              ? React.createElement(
+                  Field,
+                  { label: t('room.parentSpace') },
+                  React.createElement(Select, {
+                    value: parentSpaceId || '__none__',
+                    ariaLabel: t('room.parentSpace'),
+                    size: 'sm',
+                    onChange: (value) =>
+                      setParentSpaceId(value === '__none__' ? '' : value),
+                    options: [
+                      { value: '__none__', label: t('room.standalone') },
+                      ...spaces.map((space) => ({
+                        value: space.room?.id ?? '',
+                        label: roomNameOf(space),
+                      })),
+                    ],
+                  }),
+                )
+              : null,
+            roomKind === 'channel'
+              ? React.createElement(
+                  React.Fragment,
+                  null,
+                  React.createElement(SwitchControl, {
+                    label: t('room.postPolicyAdminsOnly'),
+                    checked: adminsOnly,
+                    onChange: setAdminsOnly,
+                  }),
+                  React.createElement(SwitchControl, {
+                    label: t('room.allowComments'),
+                    checked: allowComments,
+                    onChange: setAllowComments,
+                  }),
+                )
+              : null,
             React.createElement(
               Field,
               { label: t('room.name') },

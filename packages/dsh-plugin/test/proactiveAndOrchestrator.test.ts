@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ClientMessageStore } from '../src/host/storage/clientStore.js'
 import {
   ProactiveHub,
   type HubEvent,
@@ -1568,6 +1569,210 @@ describe('agent orchestrator tools and approvals', () => {
       actorName: 'Changgeng',
     })
     orchestrator.dispose()
+  })
+})
+
+describe('ProactiveHub local persistence and Phase 1B events', () => {
+  const stores: ClientMessageStore[] = []
+  afterEach(() => {
+    while (stores.length > 0) stores.pop()!.close()
+  })
+
+  const room = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 'room-1',
+    name: 'Room One',
+    description: '',
+    members: [
+      { id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' },
+      { id: 'main', kind: 'main', role: 'member', display_name: 'Atlas' },
+    ],
+    default_unmentioned_policy: 'member_modes',
+    max_auto_hops: 2,
+    updated_at: '2026-01-02T00:00:00.000Z',
+    kind: 'group',
+    ...overrides,
+  })
+
+  const rawMessage = (
+    id: string,
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    message_id: id,
+    seq: 1,
+    speaker_kind: 'main',
+    speaker_id: 'main',
+    speaker_name: 'Atlas',
+    content: `body ${id}`,
+    created_at: '2026-01-02T00:00:01.000Z',
+    mentions: [],
+    attachments: [],
+    extra: {},
+    ...overrides,
+  })
+
+  it('persists messages and rehydrates a cold cache after a restart', async () => {
+    const store = new ClientMessageStore(':memory:')
+    stores.push(store)
+    const first = new ProactiveHub({ store })
+    await first.ingest('c1', {
+      type: 'room.message',
+      data: { room: room(), message: rawMessage('m1'), mentions: [] },
+    })
+    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(1)
+    expect(first.roomMessages('c1', 'room-1')).toHaveLength(1)
+
+    // A new Host process starts with an empty in-memory cache but the same DB.
+    const second = new ProactiveHub({ store })
+    const hydrated = second.roomMessages('c1', 'room-1')
+    expect(hydrated.map((message) => message.id)).toEqual(['m1'])
+    expect(second.rooms('c1').map((item) => item.id)).toContain('room-1')
+  })
+
+  it('ingests every Phase 1B SSE event and updates the durable cache', async () => {
+    const store = new ClientMessageStore(':memory:')
+    stores.push(store)
+    const hub = new ProactiveHub({ store })
+    const events: HubEvent[] = []
+    hub.subscribe((event) => events.push(event))
+
+    await hub.ingest('c1', {
+      type: 'room.message',
+      data: { room: room(), message: rawMessage('m1'), mentions: [] },
+    })
+    await hub.ingest('c1', {
+      type: 'room.updated',
+      data: { room: room({ name: 'Renamed' }) },
+    })
+    await hub.ingest('c1', {
+      type: 'room.message.edited',
+      data: {
+        room: room(),
+        message: rawMessage('m1', {
+          content: 'edited body',
+          edited_at: '2026-01-02T01:00:00.000Z',
+          edit_version: 1,
+          edit_history: [
+            {
+              version: 1,
+              content: 'edited body',
+              edited_at: '2026-01-02T01:00:00.000Z',
+              edited_by: 'main',
+            },
+          ],
+        }),
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.message.reaction',
+      data: {
+        room: room(),
+        message: rawMessage('m1', { reactions: { '👍': ['user'] } }),
+        emoji: '👍',
+        actor_id: 'user',
+        added: true,
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.announcement.updated',
+      data: {
+        room: room({
+          announcement: {
+            content: 'Heads up',
+            updated_by: 'user',
+            updated_by_name: 'Alice',
+            updated_at: '2026-01-02T02:00:00.000Z',
+            version: 1,
+          },
+        }),
+        announcement: { content: 'Heads up', version: 1 },
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.board.updated',
+      data: {
+        room: room(),
+        board: [{ id: 'b1', title: 'Plan', status: 'todo', content: '' }],
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.member.changed',
+      data: { room: room(), action: 'invited', member_id: 'sprite:s1' },
+    })
+    await hub.ingest('c1', {
+      type: 'room.read_receipts',
+      data: {
+        room_id: 'room-1',
+        cursors: [
+          {
+            member_id: 'main',
+            owner_id: 'main',
+            last_read_seq: 1,
+            updated_at: '2026-01-02T03:00:00.000Z',
+          },
+        ],
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.typing',
+      data: {
+        room_id: 'room-1',
+        actor_id: 'main',
+        actor_name: 'Atlas',
+        active: true,
+        timestamp: '2026-01-02T03:00:01.000Z',
+      },
+    })
+    await hub.ingest('c1', {
+      type: 'room.message.recalled',
+      data: {
+        room: room(),
+        message: rawMessage('m1', {
+          content: '',
+          recalled_at: '2026-01-02T04:00:00.000Z',
+          recalled_by: 'user',
+        }),
+      },
+    })
+
+    const types = events.map((event) => event.type)
+    for (const expected of [
+      'coworker.room.updated',
+      'coworker.room.message.edited',
+      'coworker.room.message.reaction',
+      'coworker.room.announcement.updated',
+      'coworker.room.board.updated',
+      'coworker.room.member.changed',
+      'coworker.room.read_receipts',
+      'coworker.room.typing',
+      'coworker.room.message.recalled',
+    ]) {
+      expect(types, expected).toContain(expected)
+    }
+    const stored = store.listMessages('c1', 'room:room-1')[0]!
+    expect(stored.text).toBe('')
+    expect(stored.recalledAt).toBe('2026-01-02T04:00:00.000Z')
+    expect(hub.rooms('c1')[0]?.announcement?.['content']).toBe('Heads up')
+    expect(hub.rooms('c1')[0]?.board).toHaveLength(1)
+
+    await hub.ingest('c1', { type: 'room.deleted', data: { room_id: 'room-1' } })
+    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(0)
+  })
+
+  it('archives a left/kicked room locally without dropping its transcript', async () => {
+    const store = new ClientMessageStore(':memory:')
+    stores.push(store)
+    const hub = new ProactiveHub({ store })
+    const events: HubEvent[] = []
+    hub.subscribe((event) => events.push(event))
+    await hub.ingest('c1', {
+      type: 'room.message',
+      data: { room: room(), message: rawMessage('m1'), mentions: [] },
+    })
+    hub.archiveRoom('c1', 'room-1', 'left')
+    expect(store.isArchived('c1', 'room:room-1')).toBe(true)
+    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'coworker.room.archived')).toBe(true)
+    expect(hub.rooms('c1')[0]?.archivedReason).toBe('left')
   })
 })
 

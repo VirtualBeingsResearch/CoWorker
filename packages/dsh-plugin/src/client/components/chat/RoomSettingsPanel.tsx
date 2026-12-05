@@ -1,35 +1,56 @@
 import * as React from 'react'
-import { IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  IconTrashOutlineRegular,
+  Menu,
+  MenuItemButton,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../../store.js'
 import type {
   ChannelNotificationLevel,
   ChannelView,
   CoworkerUiState,
   CoworkerView,
+  RoomAnalyticsView,
   RoomMemberInput,
   RoomView,
 } from '../../types.js'
-import { Button, CheckboxControl, Field, Select, SwitchControl, TextInput, colors } from '../ui.js'
+import {
+  Badge,
+  Button,
+  CheckboxControl,
+  Field,
+  Select,
+  SwitchControl,
+  TextInput,
+  colors,
+} from '../ui.js'
 import {
   availableAiMembers,
-  notificationLevelOf,
   memberId,
   memberRole,
+  notificationLevelOf,
   roleTag,
-  roomMemberMatches,
+  roomMemberDisplayName,
   silencesMentionAll,
   type AvailableRoomMember,
   type RoomMemberRole,
   type Translate,
 } from './shared.js'
 
-interface MemberSelection {
-  selected: boolean
-  attention_mode?: RoomMemberInput['attention_mode']
-  role: RoomMemberRole
+type HistoryMode = 'since_joined' | 'recent_20' | 'all'
+
+function formatBytes(size: number): string {
+  if (!Number.isFinite(size) || size <= 0) return '0 B'
+  if (size < 1024) return `${Math.trunc(size)} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
-/** Room metadata, equal membership, mute, and destructive deletion. */
+/**
+ * Room metadata, announcement, governance, feature switches, analytics and
+ * storage quota, notification level, and destructive actions.
+ */
 export function RoomSettingsPanel(props: {
   t: Translate
   state: CoworkerUiState
@@ -43,55 +64,95 @@ export function RoomSettingsPanel(props: {
   const { t, state, actions, coworker, channel, room, onClose, onSaved } = props
   const [name, setName] = React.useState(room.name)
   const [description, setDescription] = React.useState(room.description)
-  const [selections, setSelections] = React.useState<Record<string, MemberSelection>>({})
+  const [postPolicy, setPostPolicy] = React.useState(room.channel_post_policy ?? 'all')
+  const [allowComments, setAllowComments] = React.useState(room.allow_comments !== false)
+  const [announcement, setAnnouncement] = React.useState(room.announcement?.content ?? '')
+  const [mentionAll, setMentionAll] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  const [announcementSaving, setAnnouncementSaving] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
+  const [leaving, setLeaving] = React.useState(false)
   const [confirmDelete, setConfirmDelete] = React.useState(false)
+  const [confirmLeave, setConfirmLeave] = React.useState(false)
+  const [inviteKey, setInviteKey] = React.useState('')
+  const [historyMode, setHistoryMode] = React.useState<HistoryMode>('since_joined')
+  const [inviting, setInviting] = React.useState(false)
+  const [menuMember, setMenuMember] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
+  const [analytics, setAnalytics] = React.useState<RoomAnalyticsView | null>(null)
+  const [analyticsLoading, setAnalyticsLoading] = React.useState(false)
+  const [analyticsError, setAnalyticsError] = React.useState<string | null>(null)
 
-  const aiMembers = React.useMemo<AvailableRoomMember[]>(
-    () => (coworker ? availableAiMembers(t, state, coworker.id, room) : []),
-    [t, state, coworker?.id, room],
-  )
   const existingUser = room.members.find((member) => member['kind'] === 'user')
   const userRole: RoomMemberRole = existingUser ? memberRole(existingUser) : 'owner'
+  const isOwner = userRole === 'owner'
+  const canManage = isOwner || userRole === 'admin'
+  const analyticsVisible =
+    isOwner || (userRole === 'admin' && room.analytics_visibility === 'admins')
   const profileName = state.userProfile.name.trim()
   const level: ChannelNotificationLevel = coworker
     ? notificationLevelOf(state, coworker.id, channel.id)
     : 'all'
   const silentAll = coworker ? silencesMentionAll(state, coworker.id, channel.id) : false
+  const aiMembers = React.useMemo<AvailableRoomMember[]>(
+    () => (coworker ? availableAiMembers(t, state, coworker.id, room) : []),
+    [t, state, coworker?.id, room],
+  )
+  const availableToInvite = aiMembers.filter(
+    (member) =>
+      !room.members.some((candidate) => {
+        const candidateId = memberId(candidate)
+        const participant =
+          typeof candidate['participant_id'] === 'string' ? candidate['participant_id'] : ''
+        return (
+          candidateId === member.id ||
+          participant === member.id ||
+          `sprite:${candidateId}` === member.id ||
+          candidateId === member.id.replace(/^sprite:/, '')
+        )
+      }),
+  )
 
   React.useEffect(() => {
     setName(room.name)
     setDescription(room.description)
+    setPostPolicy(room.channel_post_policy ?? 'all')
+    setAllowComments(room.allow_comments !== false)
+    setAnnouncement(room.announcement?.content ?? '')
+    setMentionAll(false)
     setConfirmDelete(false)
+    setConfirmLeave(false)
     setError(null)
     setNotice(null)
-    const next: Record<string, MemberSelection> = {}
-    for (const available of aiMembers) {
-      const existing = room.members.find((member) => roomMemberMatches(available, member))
-      next[available.key] = {
-        selected: Boolean(existing),
-        ...(existing && typeof existing['attention_mode'] === 'string'
-          ? { attention_mode: existing['attention_mode'] as RoomMemberInput['attention_mode'] }
-          : available.attention_mode
-            ? { attention_mode: available.attention_mode }
-            : {}),
-        role: existing ? memberRole(existing) : 'member',
-      }
-    }
-    setSelections(next)
-  }, [room.id, room.updated_at, aiMembers.length])
+    setInviteKey('')
+  }, [room.id, room.updated_at, room.announcement?.content])
 
-  const toggleMember = (key: string, next: boolean): void => {
-    setSelections((current) => ({
-      ...current,
-      [key]: current[key]
-        ? { ...current[key], selected: next }
-        : { selected: next, role: 'member' },
-    }))
-  }
+  React.useEffect(() => {
+    if (!analyticsVisible || !coworker) {
+      setAnalytics(null)
+      return
+    }
+    let cancelled = false
+    setAnalyticsLoading(true)
+    setAnalyticsError(null)
+    actions
+      .loadRoomAnalytics(coworker.id, room.id)
+      .then((value) => {
+        if (!cancelled) setAnalytics(value)
+      })
+      .catch((failure: unknown) => {
+        if (!cancelled) {
+          setAnalyticsError(failure instanceof Error ? failure.message : String(failure))
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAnalyticsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [actions, coworker?.id, room.id, analyticsVisible])
 
   const reportFailure = (failure: unknown): void => {
     setError(failure instanceof Error ? failure.message : String(failure))
@@ -100,9 +161,7 @@ export function RoomSettingsPanel(props: {
   const setLevel = (next: string): void => {
     if (!coworker) return
     void actions
-      .setChannelNotify(coworker.id, channel.id, {
-        level: next as ChannelNotificationLevel,
-      })
+      .setChannelNotify(coworker.id, channel.id, { level: next as ChannelNotificationLevel })
       .catch(reportFailure)
   }
 
@@ -119,60 +178,136 @@ export function RoomSettingsPanel(props: {
     setError(null)
     setNotice(null)
     try {
-      const members: RoomMemberInput[] = [
-        {
-          id: existingUser ? memberId(existingUser) : 'user',
-          kind: 'user',
-          display_name:
-            profileName ||
-            (existingUser && typeof existingUser['display_name'] === 'string'
-              ? existingUser['display_name']
-              : ''),
-          role: userRole,
-          ...(existingUser && typeof existingUser['attention_mode'] === 'string'
-            ? {
-                attention_mode: existingUser['attention_mode'] as RoomMemberInput['attention_mode'],
-              }
-            : {}),
-          ...(existingUser && typeof existingUser['participant_id'] === 'string'
-            ? { participant_id: existingUser['participant_id'] }
-            : coworker.participantId
-              ? { participant_id: coworker.participantId }
-              : {}),
-        },
-      ]
-      for (const available of aiMembers) {
-        const selection = selections[available.key]
-        if (!selection?.selected) continue
-        const existing = room.members.find((member) => roomMemberMatches(available, member))
-        members.push({
-          id: available.id,
-          kind: available.kind,
-          // Re-save the live name rather than the stored snapshot, so a room
-          // created from the web console (which stored the generic 「主线」)
-          // heals on the next save instead of pinning the old label.
-          display_name: available.display_name,
-          role: existing ? memberRole(existing) : selection.role,
-          ...(existing && typeof existing['attention_mode'] === 'string'
-            ? {
-                attention_mode: existing['attention_mode'] as RoomMemberInput['attention_mode'],
-              }
-            : {}),
-          ...(available.participant_id ? { participant_id: available.participant_id } : {}),
-        })
-      }
       const updated = await actions.updateRoom(room.id, {
         name: name.trim(),
         description,
-        members,
+        ...(room.kind === 'channel'
+          ? {
+              channel_post_policy: postPolicy,
+              allow_comments: allowComments,
+            }
+          : {}),
       })
       if (!updated) throw new Error(t('common.error'))
       setNotice(t('room.saved'))
       onSaved?.()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      reportFailure(failure)
     } finally {
       setSaving(false)
+    }
+  }
+
+  const saveAnnouncement = async (): Promise<void> => {
+    if (announcementSaving) return
+    if (!announcement.trim()) return
+    setAnnouncementSaving(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await actions.setRoomAnnouncement(room.id, announcement.trim(), mentionAll)
+      setNotice(t('room.announcementSaved'))
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setAnnouncementSaving(false)
+    }
+  }
+
+  const clearAnnouncement = async (): Promise<void> => {
+    if (announcementSaving) return
+    setAnnouncementSaving(true)
+    setError(null)
+    try {
+      await actions.clearRoomAnnouncement(room.id)
+      setAnnouncement('')
+      setMentionAll(false)
+      setNotice(t('room.announcementCleared'))
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setAnnouncementSaving(false)
+    }
+  }
+
+  const invite = async (): Promise<void> => {
+    const available = availableToInvite.find((candidate) => candidate.key === inviteKey)
+    if (!available || inviting) return
+    setInviting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const memberInput: RoomMemberInput = {
+        id: available.id,
+        kind: available.kind,
+        display_name: available.display_name,
+        role: 'member',
+        ...(available.participant_id ? { participant_id: available.participant_id } : {}),
+        ...(available.attention_mode ? { attention_mode: available.attention_mode } : {}),
+      }
+      const updated = await actions.inviteMember(room.id, memberInput, historyMode)
+      if (!updated) throw new Error(t('common.error'))
+      setInviteKey('')
+      setNotice(t('room.invite.saved'))
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setInviting(false)
+    }
+  }
+
+  const kick = async (targetId: string): Promise<void> => {
+    setMenuMember(null)
+    try {
+      await actions.kickMember(room.id, targetId)
+      setNotice(t('room.memberKicked'))
+    } catch (failure) {
+      reportFailure(failure)
+    }
+  }
+
+  const setRole = async (targetId: string, role: 'admin' | 'member'): Promise<void> => {
+    setMenuMember(null)
+    try {
+      await actions.setMemberRole(room.id, targetId, role)
+      setNotice(t('room.roleSaved'))
+    } catch (failure) {
+      reportFailure(failure)
+    }
+  }
+
+  const transfer = async (targetId: string): Promise<void> => {
+    setMenuMember(null)
+    try {
+      await actions.transferOwner(room.id, targetId)
+      setNotice(t('room.ownerTransferred'))
+    } catch (failure) {
+      reportFailure(failure)
+    }
+  }
+
+  const featureSwitch = async (patch: Record<string, unknown>): Promise<void> => {
+    setError(null)
+    try {
+      await actions.updateRoom(room.id, patch)
+    } catch (failure) {
+      reportFailure(failure)
+    }
+  }
+
+  const leave = async (): Promise<void> => {
+    if (leaving) return
+    setLeaving(true)
+    setError(null)
+    try {
+      const left = await actions.leaveRoom(room.id)
+      if (!left) throw new Error(t('common.error'))
+      setNotice(t('room.left'))
+      onClose()
+    } catch (failure) {
+      reportFailure(failure)
+    } finally {
+      setLeaving(false)
     }
   }
 
@@ -185,20 +320,135 @@ export function RoomSettingsPanel(props: {
       if (!deleted) throw new Error(t('common.error'))
       onClose()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      reportFailure(failure)
     } finally {
       setDeleting(false)
     }
   }
 
+  const pruneAttachments = async (): Promise<void> => {
+    setError(null)
+    try {
+      await actions.pruneRoomAttachments(room.id)
+      if (coworker) {
+        const next = await actions.loadRoomAnalytics(coworker.id, room.id)
+        setAnalytics(next)
+      }
+      setNotice(t('room.storagePruned'))
+    } catch (failure) {
+      reportFailure(failure)
+    }
+  }
+
+  const quotaBytes = room.max_room_storage_bytes ?? 10 * 1024 * 1024 * 1024
+  const usedBytes = analytics?.storage?.total_bytes ?? 0
+  const quotaPercent = Math.min(100, Math.round((usedBytes / quotaBytes) * 1000) / 10)
+
+  const memberRow = (member: Record<string, unknown>): React.ReactElement => {
+    const role = memberRole(member)
+    const id = memberId(member)
+    const display = roomMemberDisplayName(t, coworker?.id ?? '', member, null, profileName)
+    const isSelf = member['kind'] === 'user'
+    const manageable = canManage && !isSelf && role !== 'owner'
+    return React.createElement(
+      'div',
+      {
+        key: id,
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '5px 0',
+          borderBottom: `0.5px solid ${colors.border}`,
+        },
+      },
+      React.createElement(
+        'span',
+        {
+          style: {
+            flex: 1,
+            minWidth: 0,
+            fontSize: 12,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          },
+        },
+        display,
+      ),
+      React.createElement(
+        Badge,
+        {
+          tone: role === 'owner' ? 'brand' : role === 'admin' ? 'success' : 'neutral',
+        },
+        roleTag(t, role),
+      ),
+      manageable
+        ? React.createElement(
+            Menu,
+            {
+              open: menuMember === id,
+              onClose: () => setMenuMember(null),
+              align: 'end',
+              portal: true,
+              anchor: React.createElement(
+                Button,
+                {
+                  small: true,
+                  variant: 'ghost',
+                  onClick: () => setMenuMember((current) => (current === id ? null : id)),
+                  'aria-label': t('room.memberActions'),
+                },
+                '⋯',
+              ),
+            },
+            role === 'member'
+              ? React.createElement(MenuItemButton, {
+                  onSelect: () => void setRole(id, 'admin'),
+                  children: t('room.makeAdmin'),
+                })
+              : React.createElement(MenuItemButton, {
+                  onSelect: () => void setRole(id, 'member'),
+                  children: t('room.removeAdmin'),
+                }),
+            isOwner
+              ? React.createElement(MenuItemButton, {
+                  onSelect: () => void transfer(id),
+                  children: t('room.transferOwnerAction'),
+                })
+              : null,
+            React.createElement(MenuItemButton, {
+              danger: true,
+              onSelect: () => void kick(id),
+              children: t('room.kick'),
+            }),
+          )
+        : null,
+    )
+  }
+
   return React.createElement(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+    room.archivedReason
+      ? React.createElement(
+          'div',
+          {
+            className: 'cw-archive-banner',
+            style: { margin: 0 },
+            role: 'status',
+          },
+          room.archivedReason === 'kicked'
+            ? t('room.archivedSummary.kicked')
+            : t('room.archivedSummary.left'),
+        )
+      : null,
     React.createElement(
       Field,
       { label: t('room.name') },
       React.createElement(TextInput, {
         value: name,
+        disabled: Boolean(room.archivedReason),
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => setName(event.target.value),
       }),
     ),
@@ -207,49 +457,194 @@ export function RoomSettingsPanel(props: {
       { label: t('room.description') },
       React.createElement(TextInput, {
         value: description,
+        disabled: Boolean(room.archivedReason),
         onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
           setDescription(event.target.value),
       }),
     ),
+    room.kind === 'channel'
+      ? React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(
+            Field,
+            { label: t('room.postPolicy') },
+            React.createElement(Select, {
+              value: postPolicy,
+              ariaLabel: t('room.postPolicy'),
+              size: 'sm',
+              disabled: Boolean(room.archivedReason),
+              onChange: (value) => setPostPolicy(value as 'all' | 'admins_only'),
+              options: [
+                { value: 'all', label: t('room.postPolicy.all') },
+                { value: 'admins_only', label: t('room.postPolicy.adminsOnly') },
+              ],
+            }),
+          ),
+          React.createElement(SwitchControl, {
+            label: t('room.allowComments'),
+            checked: allowComments,
+            disabled: Boolean(room.archivedReason),
+            onChange: setAllowComments,
+          }),
+        )
+      : null,
     React.createElement(
       Field,
       { label: t('room.memberList') },
       React.createElement(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        { style: { display: 'flex', flexDirection: 'column' } },
         React.createElement(CheckboxControl, {
           checked: true,
           disabled: true,
           label: t('room.youInRoom', { role: roleTag(t, userRole) }),
           onChange: () => undefined,
         }),
-        aiMembers.length === 0
-          ? React.createElement(
-              'span',
-              { style: { fontSize: 11, color: colors.labelSecondary } },
-              t('room.noMembers'),
-            )
-          : aiMembers.map((member) =>
-              React.createElement(
-                'div',
-                {
-                  key: member.key,
-                  style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-                },
-                React.createElement(CheckboxControl, {
-                  checked: selections[member.key]?.selected === true,
-                  label: member.display_name,
-                  onChange: (next: boolean) => toggleMember(member.key, next),
-                }),
-                React.createElement(
-                  'span',
-                  { style: { fontSize: 10, color: colors.labelTertiary } },
-                  roleTag(t, selections[member.key]?.role ?? 'member'),
-                ),
-              ),
-            ),
+        room.members.map(memberRow),
       ),
     ),
+    canManage && !room.archivedReason
+      ? React.createElement(
+          Field,
+          { label: t('room.invite.title') },
+          React.createElement(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            React.createElement(Select, {
+              value: inviteKey || '__none__',
+              ariaLabel: t('room.invite.title'),
+              size: 'sm',
+              options: [
+                { value: '__none__', label: t('room.invite.pick') },
+                ...availableToInvite.map((member) => ({
+                  value: member.key,
+                  label: `${member.display_name}`,
+                })),
+              ],
+              onChange: (value) => setInviteKey(value === '__none__' ? '' : value),
+            }),
+            React.createElement(Select, {
+              value: historyMode,
+              ariaLabel: t('room.invite.historyMode'),
+              size: 'sm',
+              options: [
+                { value: 'since_joined', label: t('room.invite.sinceJoined') },
+                { value: 'recent_20', label: t('room.invite.recent20') },
+                { value: 'all', label: t('room.invite.all') },
+              ],
+              onChange: (value) => setHistoryMode(value as HistoryMode),
+            }),
+            React.createElement(
+              Button,
+              {
+                small: true,
+                disabled: !inviteKey || inviting,
+                onClick: () => void invite(),
+              },
+              inviting ? t('settings.saving') : t('room.invite.action'),
+            ),
+          ),
+        )
+      : null,
+    canManage
+      ? React.createElement(
+          Field,
+          { label: t('room.announcement') },
+          React.createElement(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            React.createElement(TextInput, {
+              value: announcement,
+              placeholder: t('room.announcementPlaceholder'),
+              onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                setAnnouncement(event.target.value),
+            }),
+            React.createElement(CheckboxControl, {
+              label: t('room.announcementMentionAll'),
+              checked: mentionAll,
+              onChange: setMentionAll,
+            }),
+            React.createElement(
+              'div',
+              { style: { display: 'flex', gap: 6 } },
+              React.createElement(
+                Button,
+                {
+                  small: true,
+                  primary: true,
+                  disabled: !announcement.trim() || announcementSaving,
+                  onClick: () => void saveAnnouncement(),
+                },
+                t('settings.save'),
+              ),
+              room.announcement
+                ? React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      variant: 'ghost',
+                      disabled: announcementSaving,
+                      onClick: () => void clearAnnouncement(),
+                    },
+                    t('room.announcementClear'),
+                  )
+                : null,
+            ),
+          ),
+        )
+      : room.announcement?.content
+        ? React.createElement(
+            Field,
+            { label: t('room.announcement') },
+            React.createElement(
+              'div',
+              { style: { fontSize: 12, color: colors.labelSecondary, lineHeight: 1.55 } },
+              room.announcement.content,
+            ),
+          )
+        : null,
+    isOwner
+      ? React.createElement(
+          'section',
+          {
+            className: 'cw-card',
+            style: { display: 'flex', flexDirection: 'column', gap: 4 },
+          },
+          React.createElement(
+            'strong',
+            { style: { fontSize: 12 } },
+            t('room.features'),
+          ),
+          React.createElement(SwitchControl, {
+            label: t('room.allowMemberDm'),
+            description: t('room.allowMemberDmHint'),
+            checked: room.allow_member_dm === true,
+            onChange: (next) => void featureSwitch({ allow_member_dm: next }),
+          }),
+          React.createElement(SwitchControl, {
+            label: t('room.readReceipts'),
+            description: t('room.readReceiptsHint'),
+            checked: room.read_receipts_enabled === true,
+            onChange: (next) => void featureSwitch({ read_receipts_enabled: next }),
+          }),
+          React.createElement(
+            Field,
+            { label: t('room.analyticsVisibility'), hint: t('room.analyticsVisibilityHint') },
+            React.createElement(Select, {
+              value: room.analytics_visibility ?? 'owner_only',
+              ariaLabel: t('room.analyticsVisibility'),
+              size: 'sm',
+              options: [
+                { value: 'owner_only', label: t('room.analyticsVisibility.ownerOnly') },
+                { value: 'admins', label: t('room.analyticsVisibility.admins') },
+              ],
+              onChange: (value) =>
+                void featureSwitch({ analytics_visibility: value }),
+            }),
+          ),
+        )
+      : null,
     React.createElement(
       Field,
       { label: t('chat.notifications'), hint: t('chat.notificationsHint') },
@@ -272,6 +667,79 @@ export function RoomSettingsPanel(props: {
       disabled: !coworker,
       onChange: toggleSilentMentionAll,
     }),
+    analyticsVisible
+      ? React.createElement(
+          'section',
+          {
+            className: 'cw-card',
+            style: { display: 'flex', flexDirection: 'column', gap: 8 },
+          },
+          React.createElement(
+            'strong',
+            { style: { fontSize: 12 } },
+            t('room.analytics'),
+          ),
+          analyticsLoading
+            ? React.createElement(
+                'div',
+                { style: { fontSize: 11, color: colors.labelSecondary } },
+                t('common.loading'),
+              )
+            : analytics
+              ? React.createElement(
+                  React.Fragment,
+                  null,
+                  React.createElement(
+                    'div',
+                    { style: { display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11 } },
+                    React.createElement(
+                      'span',
+                      null,
+                      `${t('room.analytics.messages')}: ${analytics.totals?.message_count ?? 0}`,
+                    ),
+                    React.createElement(
+                      'span',
+                      null,
+                      `${t('room.analytics.activeMembers')}: ${analytics.top_members?.length ?? 0}`,
+                    ),
+                    React.createElement(
+                      'span',
+                      null,
+                      `${t('room.analytics.reactions')}: ${analytics.totals?.reaction_count ?? 0}`,
+                    ),
+                  ),
+                  React.createElement(
+                    'div',
+                    { style: { fontSize: 10, color: colors.labelTertiary } },
+                    `${formatBytes(usedBytes)} / ${formatBytes(quotaBytes)}`,
+                  ),
+                  React.createElement(
+                    'div',
+                    {
+                      className: 'cw-quota-bar',
+                      role: 'progressbar',
+                      'aria-valuemin': 0,
+                      'aria-valuemax': 100,
+                      'aria-valuenow': quotaPercent,
+                    },
+                    React.createElement('div', {
+                      className: `cw-quota-bar-fill${quotaPercent > 80 ? ' is-warning' : ''}`,
+                      style: { width: `${quotaPercent}%` },
+                    }),
+                  ),
+                  React.createElement(
+                    Button,
+                    { small: true, onClick: () => void pruneAttachments() },
+                    t('room.pruneAttachments'),
+                  ),
+                )
+              : React.createElement(
+                  'div',
+                  { style: { fontSize: 11, color: colors.labelSecondary } },
+                  analyticsError ?? t('room.analyticsUnavailable'),
+                ),
+        )
+      : null,
     error
       ? React.createElement(
           'div',
@@ -316,55 +784,104 @@ export function RoomSettingsPanel(props: {
         Button,
         {
           small: true,
-          danger: true,
-          icon: React.createElement(IconTrashOutlineRegular, { size: 14 }),
-          disabled: deleting,
-          onClick: () => setConfirmDelete(true),
+          disabled: leaving || Boolean(room.archivedReason),
+          onClick: () => setConfirmLeave(true),
         },
-        t('room.delete'),
+        t('room.leave'),
       ),
-      confirmDelete
+      confirmLeave
         ? React.createElement(
             'div',
             {
               role: 'alertdialog',
-              'aria-label': t('room.delete'),
+              'aria-label': t('room.leave'),
               style: {
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
                 padding: 10,
                 borderRadius: 8,
-                border: `0.5px solid ${colors.danger}`,
-                background: 'var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.06))',
+                border: `0.5px solid ${colors.borderStrong}`,
                 fontSize: 12,
               },
             },
-            React.createElement('div', null, t('room.deleteConfirm', { name: room.name })),
+            React.createElement('div', null, t('room.leaveConfirm', { name: room.name })),
             React.createElement(
               'div',
               { style: { display: 'flex', gap: 6 } },
               React.createElement(
                 Button,
-                {
-                  small: true,
-                  danger: true,
-                  disabled: deleting,
-                  onClick: () => void remove(),
-                },
-                deleting ? t('room.deleting') : t('room.delete'),
+                { small: true, danger: true, disabled: leaving, onClick: () => void leave() },
+                leaving ? t('settings.saving') : t('room.leave'),
               ),
               React.createElement(
                 Button,
-                {
-                  small: true,
-                  variant: 'ghost',
-                  disabled: deleting,
-                  onClick: () => setConfirmDelete(false),
-                },
+                { small: true, variant: 'ghost', onClick: () => setConfirmLeave(false) },
                 t('room.cancel'),
               ),
             ),
+          )
+        : null,
+      isOwner && !room.archivedReason
+        ? React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(
+              Button,
+              {
+                small: true,
+                danger: true,
+                icon: React.createElement(IconTrashOutlineRegular, { size: 14 }),
+                disabled: deleting,
+                onClick: () => setConfirmDelete(true),
+              },
+              t('room.delete'),
+            ),
+            confirmDelete
+              ? React.createElement(
+                  'div',
+                  {
+                    role: 'alertdialog',
+                    'aria-label': t('room.delete'),
+                    style: {
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: 10,
+                      borderRadius: 8,
+                      border: `0.5px solid ${colors.danger}`,
+                      background:
+                        'var(--dsw-alias-interactive-bg-hover-danger, rgba(229, 72, 77, 0.06))',
+                      fontSize: 12,
+                    },
+                  },
+                  React.createElement('div', null, t('room.deleteConfirm', { name: room.name })),
+                  React.createElement(
+                    'div',
+                    { style: { display: 'flex', gap: 6 } },
+                    React.createElement(
+                      Button,
+                      {
+                        small: true,
+                        danger: true,
+                        disabled: deleting,
+                        onClick: () => void remove(),
+                      },
+                      deleting ? t('room.deleting') : t('room.delete'),
+                    ),
+                    React.createElement(
+                      Button,
+                      {
+                        small: true,
+                        variant: 'ghost',
+                        disabled: deleting,
+                        onClick: () => setConfirmDelete(false),
+                      },
+                      t('room.cancel'),
+                    ),
+                  ),
+                )
+              : null,
           )
         : null,
     ),
