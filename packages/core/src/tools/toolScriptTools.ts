@@ -231,11 +231,14 @@ class StreamCapture {
       this.head += chunk
       return
     }
+    const prefix = this.head
     if (!this.spoolFailed) this.openSpool()
     if (this.fd !== null) {
-      // The spool starts with the prefix already held in memory.
-      writeSync(this.fd, this.head)
+      // The spool starts with the prefix already held in memory; the head keeps
+      // the first 64 KiB as the preview even when the very first chunk is huge.
+      writeSync(this.fd, prefix)
       writeSync(this.fd, chunk)
+      this.head = (prefix + chunk).slice(0, STREAM_HEAD_LIMIT)
       return
     }
     // The OS rejected a spool file; keep a bounded prefix and mark the loss.

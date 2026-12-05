@@ -425,6 +425,7 @@ describe('tool_script governance', () => {
       output_limit: 80,
     })
     expect(isError(out)).toBe(false)
+    expect(text(out)).toContain('x'.repeat(80))
     const dir = path.join(harness.cwd, '.coworker', 'tool_script')
     const files = readdirSync(dir)
     expect(files).toHaveLength(1)
