@@ -1,4 +1,4 @@
-import { promises as fs, realpathSync, type Stats } from 'node:fs'
+import { createReadStream, promises as fs, realpathSync, type Stats } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { Tool } from './registry.js'
@@ -255,6 +255,29 @@ async function statOrNull(fullPath: string): Promise<Stats | null> {
 }
 
 /**
+ * Character paging without materializing the whole file. UTF-8 decoding is
+ * handled by the stream, and counts stay in UTF-16 code units so offsets match
+ * `String.prototype.slice`; the scan still reaches EOF to report the total.
+ */
+async function readCharPage(
+  filePath: string,
+  requestedStart: number,
+  limit: number,
+): Promise<{ chunk: string; start: number; total: number }> {
+  let total = 0
+  let chunk = ''
+  for await (const part of createReadStream(filePath, { encoding: 'utf8' })) {
+    const text = typeof part === 'string' ? part : part.toString('utf8')
+    const partStart = total
+    total += text.length
+    if (chunk.length >= limit || partStart + text.length <= requestedStart) continue
+    const from = Math.max(0, requestedStart - partStart)
+    chunk += text.slice(from, from + (limit - chunk.length))
+  }
+  return { chunk, start: Math.min(requestedStart, total), total }
+}
+
+/**
  * File tools (`read_file`, `write_file`, `list_directory`, `find_files`,
  * `grep_files`) aligned with Python's `tools/file_tools.py`.
  *
@@ -299,22 +322,22 @@ export function createFileTools(workspaceRoot: string, options: FileToolsOptions
     },
     async execute(args) {
       const full = resolver.resolve(strArg(args['path']))
-      const text = await fs.readFile(full, 'utf8')
       if (args['char_offset'] !== undefined || args['char_limit'] !== undefined) {
-        const start = Math.min(text.length, Math.max(0, intArg(args['char_offset'], 0)))
+        const requestedStart = Math.max(0, intArg(args['char_offset'], 0))
         const requested = intArg(args['char_limit'], READ_FILE_CHAR_LIMIT)
         const limit = Math.max(
           1,
           Math.min(requested > 0 ? requested : READ_FILE_CHAR_LIMIT, READ_FILE_CHAR_MAX),
         )
-        const end = Math.min(text.length, start + limit)
-        const chunk = text.slice(start, end)
-        if (start === 0 && end >= text.length) return chunk
-        const notice = tr('tool_result.file.read_chars', { start, end, total: text.length })
+        const { chunk, start, total } = await readCharPage(full, requestedStart, limit)
+        const end = start + chunk.length
+        if (start === 0 && end >= total) return chunk
+        const notice = tr('tool_result.file.read_chars', { start, end, total })
         const next =
-          end < text.length ? ` ${tr('tool_result.file.read_chars_next', { offset: end })}` : ''
+          end < total ? ` ${tr('tool_result.file.read_chars_next', { offset: end })}` : ''
         return `${notice}${next}\n${chunk}`
       }
+      const text = await fs.readFile(full, 'utf8')
       const lines = splitLinesKeepEnds(text)
       const start = Math.max(0, intArg(args['offset'], 1) - 1)
       const limit = intArg(args['limit'], 0)

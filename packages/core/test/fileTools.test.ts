@@ -150,6 +150,22 @@ describe('file tools aligned with Python file_tools.py (T1)', () => {
     expect(last.slice(last.indexOf('\n') + 1)).toBe('x'.repeat(2000))
   })
 
+  it('read_file character paging decodes multibyte text across stream chunks', async () => {
+    const root = tempDir('read-utf8')
+    // 30,000 CJK characters are 90 KB of UTF-8, so the window crosses the
+    // stream's internal read boundary.
+    writeFileSync(path.join(root, 'long.txt'), '中'.repeat(30_000), 'utf8')
+    const { readFile } = toolsFor(root)
+
+    const page = text(
+      await readFile.execute({ path: 'long.txt', char_offset: 25_000, char_limit: 10 }, {}),
+    )
+    expect(page).toContain(
+      tr('tool_result.file.read_chars', { start: 25_000, end: 25_010, total: 30_000 }),
+    )
+    expect(page.slice(page.indexOf('\n') + 1)).toBe('中'.repeat(10))
+  })
+
   it('write_file appends, overwrites by default and creates parent directories', async () => {
     const root = tempDir('write')
     const { writeFile } = toolsFor(root)
