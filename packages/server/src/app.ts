@@ -52,6 +52,8 @@ import type {
   RoomMemberKind,
   RoomPostInput,
   RoomRecord,
+  RoomSnapshot,
+  EndpointAddressMapping,
   A2aAgentCard,
   NodeIdentity,
   PeerManager,
@@ -74,6 +76,7 @@ import {
   readIdentityField,
   readIdentitySnapshot,
   type RelayClient,
+  RoomMigratedError,
   RuntimeEventCollector,
   type RuntimeConfig,
   type SpriteManager,
@@ -142,6 +145,32 @@ function readProfileReadme(readmePath: string): { readme: string | null; needsUp
  */
 function isRelayRequest(c: { req: { header: (name: string) => string | undefined } }): boolean {
   return Boolean(c.req.header('x-coworker-relay'))
+}
+
+const MIGRATION_PROBE_TIMEOUT_MS = 3_000
+
+/**
+ * Network-level reachability probe for a migration target. Any HTTP response
+ * below 500 (including 401/404) proves the endpoint is on the network; a
+ * connection error or the short timeout means it is unreachable.
+ */
+async function probeMigrationEndpoint(baseUrl: string): Promise<boolean> {
+  const base = baseUrl.trim().replace(/\/+$/g, '')
+  if (!base) return false
+  for (const probePath of ['/status', '/.well-known/agent-card.json']) {
+    try {
+      const response = await fetch(`${base}${probePath}`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(MIGRATION_PROBE_TIMEOUT_MS),
+      })
+      // Drain the body so the connection can be reused/closed promptly.
+      await response.arrayBuffer().catch(() => undefined)
+      if (response.status < 500) return true
+    } catch {
+      // Try the alternate well-known path before declaring the host offline.
+    }
+  }
+  return false
 }
 
 class LruIdSet {
@@ -981,7 +1010,7 @@ export function createApp(options: ServerAppOptions): Hono {
           active_changed: updated.activeChanged,
         })
       } catch (err) {
-        return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+        return roomMutationError(c, err)
       }
     }
     if (!parsed.data.provider.trim()) {
@@ -997,7 +1026,7 @@ export function createApp(options: ServerAppOptions): Hono {
         model_id: runtime.brain.currentModel,
       })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1482,6 +1511,29 @@ export function createApp(options: ServerAppOptions): Hono {
     return room.members.find((member) => member.kind === 'user')?.id || 'user'
   }
 
+  /**
+   * A migrated room is a tombstone: every mutation answers HTTP 410 with the
+   * redirect payload so a late client can follow the new host immediately.
+   */
+  const roomMutationError = (c: Context, err: unknown): Response => {
+    if (err instanceof RoomMigratedError) {
+      return c.json({ detail: err.message, code: err.code, migrated_to: err.migratedTo }, 410)
+    }
+    return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+  }
+
+  const roomMutationErrorForStatus = (c: Context, err: unknown, status: 400 | 404): Response => {
+    if (err instanceof RoomMigratedError) return roomMutationError(c, err)
+    return c.json({ detail: err instanceof Error ? err.message : String(err) }, status)
+  }
+
+  /** Communicate-token auth, but a valid admin bearer token is also accepted. */
+  const roomAdminOrCommunicationAuth = (c: Context): Response | null => {
+    const auth = communicationEndpointAuth(c)
+    if (!auth) return null
+    return requireAdminAuth(c.req.header('authorization')).ok ? null : auth
+  }
+
   app.get('/api/rooms', (c) => {
     const auth = communicationEndpointAuth(c)
     if (auth) return auth
@@ -1522,7 +1574,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(room, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1569,7 +1621,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(room)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1632,7 +1684,7 @@ export function createApp(options: ServerAppOptions): Hono {
         }),
       })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1694,7 +1746,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(result, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1724,7 +1776,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(updated, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1745,7 +1797,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1762,7 +1814,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const updated = options.rooms.leaveRoom(room.id, roomCallerFromBody(room, payload))
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1788,7 +1840,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1807,7 +1859,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const updated = options.rooms.transferOwner(room.id, roomCallerFromBody(room, body), target)
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1830,7 +1882,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1848,7 +1900,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1887,7 +1939,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(updated, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1906,7 +1958,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(updated)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1931,7 +1983,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(result)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1952,7 +2004,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(result)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -1978,7 +2030,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(result)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2002,7 +2054,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(result, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2034,7 +2086,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json({ room_id: room.id, messages })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2051,7 +2103,7 @@ export function createApp(options: ServerAppOptions): Hono {
         options.rooms.getReadReceipts(room.id, caller ? caller : roomCallerFromQuery(room, caller)),
       )
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2077,7 +2129,7 @@ export function createApp(options: ServerAppOptions): Hono {
         options.rooms.markMemberRead(room.id, roomCallerFromBody(room, body), Math.trunc(upToSeq)),
       )
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2098,7 +2150,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(event)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2117,7 +2169,7 @@ export function createApp(options: ServerAppOptions): Hono {
         ),
       )
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2141,7 +2193,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       member = options.rooms.resolveCaller(room, caller)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
     try {
       const upload = options.roomAttachments.initUpload({
@@ -2154,10 +2206,19 @@ export function createApp(options: ServerAppOptions): Hono {
         ...(typeof body['media_type'] === 'string' ? { mediaType: body['media_type'] } : {}),
         ...(typeof body['sha256'] === 'string' ? { sha256: body['sha256'] } : {}),
         ...(typeof body['kind'] === 'string' ? { kind: body['kind'] } : {}),
+        ...(typeof body['attachment_id'] === 'string'
+          ? { attachmentId: body['attachment_id'] }
+          : {}),
+        ...(body['message_seq'] !== undefined
+          ? {
+              messageSeq: body['message_seq'] === null ? null : Number(body['message_seq']),
+            }
+          : {}),
+        ...(typeof body['created_at'] === 'string' ? { createdAt: body['created_at'] } : {}),
       })
       return c.json({ room_id: room.id, ...upload }, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2187,7 +2248,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(options.roomAttachments.appendChunk(uploadId, Number(offsetRaw), data))
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2210,7 +2271,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const record = await options.roomAttachments.completeUpload(uploadId)
       return c.json(record, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2301,7 +2362,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       member = options.rooms.resolveCaller(room, roomCallerFromBody(room, payload))
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
     if (member.role !== 'owner' && member.role !== 'admin') {
       return c.json({ detail: tr('room.api.analytics_forbidden') }, 403)
@@ -2323,7 +2384,7 @@ export function createApp(options: ServerAppOptions): Hono {
         storage: options.roomAttachments.getRoomStorageStats(room.id),
       })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2349,7 +2410,7 @@ export function createApp(options: ServerAppOptions): Hono {
         roomCallerFromQuery(room, c.req.query('caller_id')),
       )
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
     const allowed =
       room.analytics_visibility === 'owner_only'
@@ -2364,6 +2425,288 @@ export function createApp(options: ServerAppOptions): Hono {
       }),
     )
   })
+
+  // ---------------------------------------------------------------------------
+  // Room host migration: snapshot, preflight, tombstone, and peer consent.
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/rooms/:room_id/snapshot', (c) => {
+    const auth = roomAdminOrCommunicationAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const admin = requireAdminAuth(c.req.header('authorization')).ok
+    const callerId = admin ? undefined : roomCallerFromQuery(room, c.req.query('caller_id'))
+    try {
+      return c.json(options.rooms.exportRoomSnapshot(room.id, callerId))
+    } catch (err) {
+      return roomMutationError(c, err)
+    }
+  })
+
+  app.post('/api/rooms/import', async (c) => {
+    const auth = roomAdminOrCommunicationAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const rawSnapshot =
+      body['snapshot'] && typeof body['snapshot'] === 'object' && !Array.isArray(body['snapshot'])
+        ? body['snapshot']
+        : body
+    const rawOptions =
+      body['options'] && typeof body['options'] === 'object' && !Array.isArray(body['options'])
+        ? (body['options'] as Record<string, unknown>)
+        : body
+    const newRoomId =
+      typeof rawOptions['new_room_id'] === 'string' ? rawOptions['new_room_id'] : undefined
+    const newHostNodeId =
+      typeof rawOptions['new_host_node_id'] === 'string'
+        ? rawOptions['new_host_node_id']
+        : undefined
+    const addressMappings: EndpointAddressMapping[] | undefined = Array.isArray(
+      rawOptions['address_mappings'],
+    )
+      ? (rawOptions['address_mappings'] as unknown[]).map((item) => {
+          const record =
+            item && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : {}
+          return {
+            from: typeof record['from'] === 'string' ? record['from'] : '',
+            to: typeof record['to'] === 'string' ? record['to'] : '',
+          }
+        })
+      : undefined
+    try {
+      const result = options.rooms.importRoomSnapshot(rawSnapshot as unknown as RoomSnapshot, {
+        ...(newRoomId ? { newRoomId } : {}),
+        ...(newHostNodeId ? { newHostNodeId } : {}),
+        ...(addressMappings ? { addressMappings } : {}),
+        ...(rawOptions['remap_members'] !== undefined
+          ? { remapMembers: Boolean(rawOptions['remap_members']) }
+          : {}),
+      })
+      return c.json(result, 201)
+    } catch (err) {
+      return roomMutationError(c, err)
+    }
+  })
+
+  app.post('/api/rooms/:room_id/migrate/preflight', async (c) => {
+    const auth = roomAdminOrCommunicationAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const targetHostNodeId =
+      typeof body['target_host_node_id'] === 'string' ? body['target_host_node_id'].trim() : ''
+    if (!targetHostNodeId) {
+      return c.json({ detail: tr('room.migration_target_required') }, 422)
+    }
+    const stringList = (key: string): string[] =>
+      Array.isArray(body[key])
+        ? (body[key] as unknown[])
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : []
+    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
+      ? (body['address_mappings'] as unknown[]).map((item) => {
+          const record =
+            item && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : {}
+          return {
+            from: typeof record['from'] === 'string' ? record['from'] : '',
+            to: typeof record['to'] === 'string' ? record['to'] : '',
+          }
+        })
+      : []
+    const probeReachability = body['probe_reachability'] === true
+    try {
+      const report = await options.peers.preflightRoomMigration({
+        room,
+        target_host_node_id: targetHostNodeId,
+        target_endpoints: stringList('target_endpoints'),
+        target_peer_node_ids: stringList('target_peer_node_ids'),
+        owned_node_ids: stringList('owned_node_ids'),
+        nodes_trusting_target: stringList('nodes_trusting_target'),
+        address_mappings: addressMappings,
+        ...(probeReachability ? { probeEndpoint: probeMigrationEndpoint } : {}),
+        ...(body['attachment_count'] !== undefined
+          ? { attachment_count: Number(body['attachment_count']) }
+          : {}),
+        ...(body['attachment_bytes'] !== undefined
+          ? { attachment_bytes: Number(body['attachment_bytes']) }
+          : {}),
+        ...(body['message_count'] !== undefined
+          ? { message_count: Number(body['message_count']) }
+          : {}),
+      })
+      return c.json(report)
+    } catch (err) {
+      return roomMutationError(c, err)
+    }
+  })
+
+  app.post('/api/rooms/:room_id/migrate/mark-migrated', async (c) => {
+    const auth = roomAdminOrCommunicationAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const newHostNodeId =
+      typeof body['new_host_node_id'] === 'string' ? body['new_host_node_id'].trim() : ''
+    if (!newHostNodeId) {
+      return c.json({ detail: tr('room.migration_target_required') }, 422)
+    }
+    const endpoints = Array.isArray(body['new_host_endpoints'])
+      ? (body['new_host_endpoints'] as unknown[])
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : []
+    if (endpoints.length === 0) {
+      return c.json({ detail: tr('room.migration_endpoints_required') }, 422)
+    }
+    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
+      ? (body['address_mappings'] as unknown[]).map((item) => {
+          const record =
+            item && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : {}
+          return {
+            from: typeof record['from'] === 'string' ? record['from'] : '',
+            to: typeof record['to'] === 'string' ? record['to'] : '',
+          }
+        })
+      : []
+    const admin = requireAdminAuth(c.req.header('authorization')).ok
+    const callerId = admin
+      ? undefined
+      : roomCallerFromQuery(
+          room,
+          typeof body['caller_id'] === 'string' ? body['caller_id'] : undefined,
+        )
+    try {
+      const result = await options.rooms.markRoomMigrated(
+        room.id,
+        {
+          new_host_node_id: newHostNodeId,
+          ...(typeof body['new_host_name'] === 'string'
+            ? { new_host_name: body['new_host_name'] }
+            : {}),
+          new_host_endpoints: endpoints,
+          ...(typeof body['new_room_id'] === 'string' ? { new_room_id: body['new_room_id'] } : {}),
+          ...(addressMappings.length > 0 ? { address_mappings: addressMappings } : {}),
+          ...(typeof body['reason'] === 'string' ? { reason: body['reason'] } : {}),
+          ...(typeof body['migrated_by'] === 'string' ? { migrated_by: body['migrated_by'] } : {}),
+        },
+        callerId,
+      )
+      return c.json(result)
+    } catch (err) {
+      return roomMutationError(c, err)
+    }
+  })
+
+  app.post('/api/rooms/:room_id/migrate/request-peer-trust', async (c) => {
+    const auth = roomAdminOrCommunicationAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const targetPeerNodeId =
+      typeof body['target_peer_node_id'] === 'string' ? body['target_peer_node_id'].trim() : ''
+    const newHostNodeId =
+      typeof body['new_host_node_id'] === 'string' ? body['new_host_node_id'].trim() : ''
+    const newHostCardBundle =
+      (typeof body['new_host_card_bundle'] === 'string'
+        ? body['new_host_card_bundle']
+        : typeof body['card_bundle'] === 'string'
+          ? body['card_bundle']
+          : '') || ''
+    if (!targetPeerNodeId || !newHostNodeId || !newHostCardBundle.trim()) {
+      return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    }
+    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
+      ? (body['address_mappings'] as unknown[]).map((item) => {
+          const record =
+            item && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : {}
+          return {
+            from: typeof record['from'] === 'string' ? record['from'] : '',
+            to: typeof record['to'] === 'string' ? record['to'] : '',
+          }
+        })
+      : []
+    try {
+      const result = await options.peers.sendMigrationTrustRequest(targetPeerNodeId, {
+        room_id: room.id,
+        room_name: room.name,
+        new_host_node_id: newHostNodeId,
+        ...(typeof body['new_host_name'] === 'string'
+          ? { new_host_name: body['new_host_name'] }
+          : {}),
+        new_host_card_bundle: newHostCardBundle,
+        new_host_endpoints: Array.isArray(body['new_host_endpoints'])
+          ? (body['new_host_endpoints'] as unknown[])
+              .filter((item): item is string => typeof item === 'string')
+              .map((item) => item.trim())
+              .filter(Boolean)
+          : [],
+        ...(addressMappings.length > 0 ? { address_mappings: addressMappings } : {}),
+        ...(typeof body['requester_name'] === 'string'
+          ? { requester_name: body['requester_name'] }
+          : {}),
+      })
+      return c.json(result, 202)
+    } catch (err) {
+      return roomMutationError(c, err)
+    }
+  })
+
+  app.get('/api/peer/migration-requests', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    return c.json({ requests: options.peers.listMigrationRequests() })
+  })
+
+  const migrationRequestAction = (action: 'accept' | 'decline') => (c: Context) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const requestId = c.req.param('request_id') ?? ''
+    try {
+      if (action === 'accept') {
+        return c.json(options.peers.acceptMigrationRequest(requestId))
+      }
+      return c.json({ request: options.peers.declineMigrationRequest(requestId) })
+    } catch (err) {
+      const missing =
+        err instanceof Error &&
+        err.message === tr('peer.migration_request_missing', { id: requestId })
+      return roomMutationErrorForStatus(c, err, missing ? 404 : 400)
+    }
+  }
+  app.post('/api/peer/migration-requests/:request_id/accept', migrationRequestAction('accept'))
+  app.post('/api/peer/migration-requests/:request_id/decline', migrationRequestAction('decline'))
 
   app.get('/api/admin/analytics/summary', (c) => {
     const auth = requireAdminAuth(c.req.header('authorization'))
@@ -2455,7 +2798,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(inspection)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2546,7 +2889,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(options.attentionControl.updatePolicy(owner, patch))
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2569,7 +2912,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(options.attentionControl.adminRollback(owner, version))
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2627,7 +2970,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (err instanceof RegistrationActiveError) {
         return c.json({ detail: err.message }, 409)
       }
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -2950,7 +3293,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(await options.rooms.relayMemberDm(room.id, caller, targetId, content), 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -3002,7 +3345,7 @@ export function createApp(options: ServerAppOptions): Hono {
       const settings = options.peers.updateSettings(patch)
       return c.json({ ...settings, settings })
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -3041,7 +3384,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(peer, 201)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 
@@ -3071,7 +3414,7 @@ export function createApp(options: ServerAppOptions): Hono {
       })
       return c.json(peer)
     } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+      return roomMutationError(c, err)
     }
   })
 

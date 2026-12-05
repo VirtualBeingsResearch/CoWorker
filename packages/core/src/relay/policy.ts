@@ -2,14 +2,22 @@ const REGISTRATION_PATH = /^\/api\/communicate\/register\/[^/%\\]+$/
 const SSE_PATH = /^\/sse\/[^/%\\]+$/
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)(\/messages)?$/
 const ROOM_SUBPATH =
-  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics|member-dm)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
+  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics|member-dm|snapshot|migrate)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
 const PEER_INVITE_ACTION = /^\/api\/peer\/invites\/([^/%\\]+)\/(accept|decline)$/
+const PEER_MIGRATION_ACTION = /^\/api\/peer\/migration-requests\/([^/%\\]+)\/(accept|decline)$/
 
 /** Paths that carry F2F peer traffic (and stay token protected). */
 function peerRouteAllowed(method: string, pathname: string): boolean {
   if (pathname === '/a2a') return method === 'POST'
   if (pathname === '/api/peer/card' || pathname === '/api/peer/stream') return method === 'GET'
   if (pathname === '/api/peer/invites') return method === 'GET'
+  if (pathname === '/api/peer/migration-requests') return method === 'GET'
+  const migration = PEER_MIGRATION_ACTION.exec(pathname)
+  if (migration) {
+    const requestId = migration[1]!
+    if (!requestId || requestId === '.' || requestId === '..') return false
+    return method === 'POST'
+  }
   const invite = PEER_INVITE_ACTION.exec(pathname)
   if (!invite) return false
   const inviteId = invite[1]!
@@ -36,6 +44,7 @@ function isSafeRoomSegment(segment: string): boolean {
  */
 function roomRouteAllowed(method: string, pathname: string): boolean {
   if (pathname === '/api/rooms') return method === 'GET' || method === 'POST'
+  if (pathname === '/api/rooms/import') return method === 'POST'
   const match = ROOM_PATH.exec(pathname)
   if (match) {
     if (!isSafeRoomSegment(match[1]!)) return false
@@ -77,6 +86,14 @@ function roomRouteAllowed(method: string, pathname: string): boolean {
       return method === 'GET'
     case 'member-dm':
       return !second && method === 'POST'
+    case 'snapshot':
+      return !second && method === 'GET'
+    case 'migrate':
+      if (!second || third) return false
+      return (
+        method === 'POST' &&
+        (second === 'preflight' || second === 'mark-migrated' || second === 'request-peer-trust')
+      )
     case 'attachments':
       if (second === 'init' || second === 'prune') return method === 'POST'
       if (third === 'chunk') return method === 'PUT'

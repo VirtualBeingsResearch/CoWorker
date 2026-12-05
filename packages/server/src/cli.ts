@@ -1310,6 +1310,9 @@ export async function createRuntimeFromConfig(
         data: event,
       })
     },
+    onRoomMigrated: async (room, tombstone) => {
+      await peerManagerRef?.broadcastRoomMigrated(room, tombstone)
+    },
     forwardPeerRoomMessage: async (targetNodeId, event) => {
       await peerManagerRef?.forwardRoomMessageToPeer(targetNodeId, event)
     },

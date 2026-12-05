@@ -5,11 +5,16 @@ import { tr } from '@coworker/i18n'
 import { atomicWriteJsonSync, readJsonFileSync } from '../jsonPersistence.js'
 import { getLogger } from '../logger.js'
 import type { ConnectionSummary } from '../tools/communicateTools.js'
-import type { MailboxMessage, MailboxSearchQuery, MailboxStore } from '../attention/mailbox.js'
+import type {
+  MailboxCursor,
+  MailboxMessage,
+  MailboxSearchQuery,
+  MailboxStore,
+} from '../attention/mailbox.js'
 import type { AttentionRouter } from '../attention/router.js'
 import type { AttentionMode, AttentionRoute } from '../attention/types.js'
 import type { AnalyticsStore } from '../analytics/analyticsStore.js'
-import type { RoomAttachmentStore } from './attachmentStore.js'
+import type { RoomAttachmentRecord, RoomAttachmentStore } from './attachmentStore.js'
 const log = getLogger('core.rooms')
 
 export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
@@ -64,6 +69,58 @@ export interface RoomOperationsSnapshot {
   caller_id: string
   caller_role: RoomMemberRole
   operations: RoomOperationDescriptor[]
+  /** Present only for a migrated room; every operation list is empty. */
+  migrated_to?: RoomMigrationTombstone | null
+}
+
+/** A source→target endpoint rewrite used when a host moves to a new address. */
+export interface EndpointAddressMapping {
+  from: string
+  to: string
+}
+
+/** Read-only redirect installed on the old host after a room migration. */
+export interface RoomMigrationTombstone {
+  new_host_node_id: string
+  new_host_name?: string
+  new_host_endpoints: string[]
+  new_room_id: string
+  address_mappings?: EndpointAddressMapping[]
+  migrated_at: string
+  migrated_by: string
+  reason?: string
+}
+
+export const ROOM_SNAPSHOT_VERSION = 1
+
+/** Portable, host-to-host room migration payload. */
+export interface RoomSnapshot {
+  snapshot_version: number
+  exported_at: string
+  source_host_node_id: string | null
+  room: RoomRecord
+  messages: MailboxMessage[]
+  cursors: MailboxCursor[]
+  attachments: RoomAttachmentRecord[]
+}
+
+/** Raised by every room mutation while the room is a migration tombstone. */
+export class RoomMigratedError extends Error {
+  readonly code = 'room_migrated' as const
+  readonly roomId: string
+  readonly migratedTo: RoomMigrationTombstone
+
+  constructor(roomId: string, migratedTo: RoomMigrationTombstone) {
+    super(
+      tr('room.migrated_read_only', {
+        id: roomId,
+        target: migratedTo.new_host_name || migratedTo.new_host_node_id,
+      }),
+    )
+    this.name = 'RoomMigratedError'
+    this.roomId = roomId
+    this.migratedTo = migratedTo
+  }
 }
 
 export interface RoomMember {
@@ -110,6 +167,8 @@ export interface RoomRecord {
   max_room_storage_bytes: number
   created_at: string
   updated_at: string
+  /** Set on the old host after a migration; all mutations are rejected. */
+  migrated_to?: RoomMigrationTombstone | null
 }
 
 export interface RoomCreateInput {
@@ -198,6 +257,7 @@ export interface RoomMessageEvent {
 export type RoomBroadcastEvent =
   | { type: 'room.updated'; room: RoomRecord }
   | { type: 'room.deleted'; room_id: string }
+  | { type: 'room.migrated'; room: RoomRecord; tombstone: RoomMigrationTombstone }
   | { type: 'room.message.edited'; room: RoomRecord; message: MailboxMessage }
   | { type: 'room.message.recalled'; room: RoomRecord; message: MailboxMessage }
   | {
@@ -352,6 +412,8 @@ export interface RoomManagerOptions {
   analytics?: AnalyticsStore
   /** Content-addressed room attachment storage used for cascade deletion. */
   attachments?: RoomAttachmentStore
+  /** Host-side hook: notify peers that this room now lives on another node. */
+  onRoomMigrated?: (room: RoomRecord, tombstone: RoomMigrationTombstone) => void | Promise<void>
 }
 
 export interface PeerMemberDmForwardRequest {
@@ -408,6 +470,74 @@ function nowIso(now: () => Date): string {
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+/** Normalize a human-supplied endpoint rewrite table, dropping empty entries. */
+export function normalizeEndpointAddressMappings(raw: unknown): EndpointAddressMapping[] {
+  if (!Array.isArray(raw)) return []
+  const out: EndpointAddressMapping[] = []
+  for (const item of raw) {
+    const record = asRecord(item)
+    if (!record) continue
+    const from = typeof record['from'] === 'string' ? record['from'].trim() : ''
+    const to = typeof record['to'] === 'string' ? record['to'].trim() : ''
+    if (!from || !to) continue
+    if (out.some((mapping) => mapping.from === from && mapping.to === to)) continue
+    out.push({ from, to })
+  }
+  return out
+}
+
+/** Safely parse a persisted tombstone; a malformed entry is ignored. */
+export function normalizeRoomMigrationTombstone(
+  raw: unknown,
+  fallbackRoomId = '',
+): RoomMigrationTombstone | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  const newHostNodeId =
+    typeof record['new_host_node_id'] === 'string' ? record['new_host_node_id'].trim() : ''
+  if (!newHostNodeId) return null
+  const rawRoomId = typeof record['new_room_id'] === 'string' ? record['new_room_id'].trim() : ''
+  const newRoomId = rawRoomId && ROOM_ID_PATTERN.test(rawRoomId) ? rawRoomId : fallbackRoomId
+  if (!newRoomId) return null
+  const endpoints = Array.isArray(record['new_host_endpoints'])
+    ? [
+        ...new Set(
+          record['new_host_endpoints']
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean),
+        ),
+      ]
+    : []
+  const mappings = normalizeEndpointAddressMappings(record['address_mappings'])
+  const newHostName =
+    typeof record['new_host_name'] === 'string' ? record['new_host_name'].trim() : ''
+  const reason = typeof record['reason'] === 'string' ? record['reason'].trim() : ''
+  return {
+    new_host_node_id: newHostNodeId,
+    ...(newHostName ? { new_host_name: newHostName } : {}),
+    new_host_endpoints: endpoints,
+    new_room_id: newRoomId,
+    ...(mappings.length > 0 ? { address_mappings: mappings } : {}),
+    migrated_at: typeof record['migrated_at'] === 'string' ? record['migrated_at'] : '',
+    migrated_by: typeof record['migrated_by'] === 'string' ? record['migrated_by'] : 'admin',
+    ...(reason ? { reason } : {}),
+  }
+}
+
+function normalizeRevokedMemberIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+    .map((item) => item.trim())
 }
 
 function defaultMemberMode(kind: RoomMemberKind): RoomMemberAttentionMode {
@@ -700,6 +830,12 @@ function roomSlug(name: string): string {
   return slug || `room-${randomBytes(3).toString('hex')}`
 }
 
+/** Node suffix of a `member@node` id, or an empty string for a local id. */
+function memberNodeIdFromId(memberId: string): string {
+  const index = memberId.lastIndexOf('@')
+  return index > 0 ? memberId.slice(index + 1) : ''
+}
+
 function memberOwnerId(member: RoomMember): string | null {
   if (member.kind === 'main') return 'main'
   if (member.kind !== 'sprite') return null
@@ -806,11 +942,7 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
       child_room_ids: kind === 'space' ? normalizeChildRoomIds(record['child_room_ids']) : [],
       announcement: normalizeAnnouncement(record['announcement']),
       board: normalizeBoard(record['board']),
-      revoked_member_ids: Array.isArray(record['revoked_member_ids'])
-        ? record['revoked_member_ids']
-            .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-            .map((item) => item.trim())
-        : [],
+      revoked_member_ids: normalizeRevokedMemberIds(record['revoked_member_ids']),
       channel_post_policy: normalizePostPolicy(
         record['channel_post_policy'],
         kind === 'channel' ? 'admins_only' : 'all',
@@ -829,6 +961,7 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
       ),
       created_at: createdAt,
       updated_at: updatedAt,
+      migrated_to: normalizeRoomMigrationTombstone(record['migrated_to'], id),
     }
   } catch {
     return null
@@ -1108,6 +1241,8 @@ export class RoomManager implements RoomDirectory {
   private readonly hostNodeId: string | null
   private readonly analytics: AnalyticsStore | null
   private readonly attachments: RoomAttachmentStore | null
+  private readonly onRoomMigrated:
+    ((room: RoomRecord, tombstone: RoomMigrationTombstone) => void | Promise<void>) | null
   private rooms = new Map<string, RoomRecord>()
 
   constructor(options: RoomManagerOptions) {
@@ -1124,6 +1259,7 @@ export class RoomManager implements RoomDirectory {
     this.hostNodeId = options.hostNodeId?.trim() || null
     this.analytics = options.analytics ?? null
     this.attachments = options.attachments ?? null
+    this.onRoomMigrated = options.onRoomMigrated ?? null
     mkdirSync(path.dirname(this.roomsPath), { recursive: true })
     this.load()
     this.reconcileSpaces()
@@ -1208,6 +1344,25 @@ export class RoomManager implements RoomDirectory {
     const room = this.rooms.get(id)
     if (!room) throw new Error(tr('room.missing', { id }))
     return room
+  }
+
+  /**
+   * Migration tombstone guard. The old host keeps the whole transcript for
+   * late/offline readers but must reject every write, so a mutation can never
+   * fork the room after ownership has moved.
+   */
+  private assertRoomNotMigrated(room: RoomRecord): void {
+    if (!room.migrated_to) return
+    throw new RoomMigratedError(room.id, deepClone(room.migrated_to))
+  }
+
+  /** Owner-only migration action; throws the localized owner error otherwise. */
+  private requireOwner(room: RoomRecord, callerId: string): RoomMember {
+    const actor = this.resolveCaller(room, callerId)
+    if (actor.role !== 'owner') {
+      throw new Error(tr('room.owner_required', { room: room.name }))
+    }
+    return actor
   }
 
   /**
@@ -1353,6 +1508,7 @@ export class RoomManager implements RoomDirectory {
     const id = roomId.trim()
     const existing = this.rooms.get(id)
     if (!existing) throw new Error(tr('room.missing', { id }))
+    this.assertRoomNotMigrated(existing)
     const name = patch.name === undefined ? existing.name : patch.name.trim()
     if (!name) throw new Error(tr('room.name_required'))
     const kind = patch.kind === undefined ? existing.kind : normalizeRoomKind(patch.kind)
@@ -1487,8 +1643,258 @@ export class RoomManager implements RoomDirectory {
     return true
   }
 
+  // -------------------------------------------------------------------------
+  // Room host migration: snapshot export/import and old-host tombstone
+  // -------------------------------------------------------------------------
+
+  /**
+   * Portable, complete export of one room. Reads only: a migrated tombstone is
+   * still exportable so a recovery or a second redirect can read it.
+   */
+  exportRoomSnapshot(roomId: string, callerId?: string): RoomSnapshot {
+    const room = this.requireRoom(roomId)
+    if (callerId?.trim()) this.requireOwner(room, callerId.trim())
+    const channel = roomChannelKey(room.id)
+    return {
+      snapshot_version: ROOM_SNAPSHOT_VERSION,
+      exported_at: nowIso(this.now),
+      source_host_node_id: this.hostNodeId ?? room.host_node_id ?? null,
+      room: structuredClone(room),
+      messages: this.mailbox.exportChannelMessages(channel),
+      cursors: this.mailbox.listCursorsForChannel(channel),
+      attachments: this.attachments?.listRoomAttachments(room.id) ?? [],
+    }
+  }
+
+  /**
+   * Remap members so room governance survives a host move:
+   * - the old host's local `main`/`sprite` actors become `peer` members that
+   *   point back at the source node;
+   * - the new host's former `peer` actors become ordinary local actors;
+   * - humans, local agents, and third-party peers are preserved as-is.
+   */
+  private remapSnapshotMembers(
+    rawMembers: readonly RoomMember[],
+    sourceHostNodeId: string,
+    targetHostNodeId: string,
+  ): RoomMember[] {
+    const members = normalizeMembers(rawMembers)
+    const out: RoomMember[] = []
+    const seen = new Set<string>()
+    for (const member of members) {
+      let next: RoomMember = { ...member }
+      if (member.kind === 'main' || member.kind === 'sprite') {
+        const remoteActor =
+          member.kind === 'main'
+            ? 'main'
+            : member.id.startsWith('sprite:')
+              ? member.id
+              : `sprite:${member.id}`
+        next = {
+          ...member,
+          id: `${remoteActor}@${sourceHostNodeId}`,
+          kind: 'peer',
+          node_id: sourceHostNodeId,
+          remote_actor: remoteActor,
+        }
+        if (
+          next.participant_id &&
+          (next.participant_id === remoteActor || next.participant_id.startsWith('sprite:'))
+        ) {
+          delete next.participant_id
+        }
+      } else if (member.kind === 'peer') {
+        const peerNodeId = member.node_id?.trim() || memberNodeIdFromId(member.id)
+        if (peerNodeId === targetHostNodeId) {
+          const remoteActor =
+            member.remote_actor?.trim() ||
+            (member.id.includes('@') ? member.id.slice(0, member.id.lastIndexOf('@')) : 'main') ||
+            'main'
+          const isMain = remoteActor === 'main'
+          const localId = isMain
+            ? 'main'
+            : remoteActor.startsWith('sprite:')
+              ? remoteActor
+              : `sprite:${remoteActor}`
+          next = {
+            ...member,
+            id: localId,
+            kind: isMain ? 'main' : 'sprite',
+            ...(isMain ? {} : { participant_id: localId }),
+          }
+          delete next.node_id
+          delete next.remote_actor
+        }
+      }
+      if (seen.has(next.id)) continue
+      seen.add(next.id)
+      out.push(next)
+    }
+    return out
+  }
+
+  /**
+   * Import a snapshot exported by `exportRoomSnapshot`. Re-importing the same
+   * room is idempotent: duplicate messages/cursors are skipped, existing local
+   * attachment blobs are kept, and the returned `pending_attachments` lists
+   * exactly the blobs the caller still has to stream to this host.
+   */
+  importRoomSnapshot(
+    snapshot: RoomSnapshot,
+    options: {
+      newRoomId?: string
+      newHostNodeId?: string
+      addressMappings?: readonly EndpointAddressMapping[]
+      remapMembers?: boolean
+    } = {},
+  ): {
+    room: RoomRecord
+    imported_messages: number
+    skipped_messages: number
+    imported_cursors: number
+    pending_attachments: RoomAttachmentRecord[]
+  } {
+    const parsedSnapshot = snapshot as unknown as Record<string, unknown> | null
+    if (
+      !parsedSnapshot ||
+      typeof parsedSnapshot !== 'object' ||
+      Number(parsedSnapshot['snapshot_version']) !== ROOM_SNAPSHOT_VERSION ||
+      !asRecord(parsedSnapshot['room'])
+    ) {
+      throw new Error(tr('room.import_invalid'))
+    }
+    const snapshotRecord = snapshot
+    const targetRoomId = (options.newRoomId?.trim() || snapshotRecord.room.id || '').trim()
+    if (!ROOM_ID_PATTERN.test(targetRoomId)) {
+      throw new Error(tr('room.invalid_id', { id: targetRoomId }))
+    }
+    const existing = this.rooms.get(targetRoomId)
+    if (existing?.migrated_to) {
+      throw new Error(tr('room.import_conflict_migrated', { id: targetRoomId }))
+    }
+    const rawSourceHost =
+      snapshotRecord.source_host_node_id || snapshotRecord.room.host_node_id || null
+    const sourceHostNodeId = typeof rawSourceHost === 'string' ? rawSourceHost.trim() : ''
+    const targetHostNodeId = options.newHostNodeId?.trim() || this.hostNodeId?.trim() || ''
+    let members = normalizeMembers(snapshotRecord.room.members)
+    if (
+      options.remapMembers !== false &&
+      sourceHostNodeId &&
+      targetHostNodeId &&
+      sourceHostNodeId !== targetHostNodeId
+    ) {
+      members = this.remapSnapshotMembers(members, sourceHostNodeId, targetHostNodeId)
+    }
+    const now = nowIso(this.now)
+    const imported = normalizePersistedRoom({
+      ...snapshotRecord.room,
+      id: targetRoomId,
+      ...(targetHostNodeId ? { host_node_id: targetHostNodeId } : { host_node_id: undefined }),
+      members,
+      migrated_to: null,
+      updated_at: now,
+    })
+    if (!imported) throw new Error(tr('room.import_invalid'))
+    this.rooms.set(imported.id, imported)
+    this.persist()
+    const importResult = this.mailbox.importChannelSnapshot(
+      roomChannelKey(imported.id),
+      Array.isArray(snapshotRecord.messages) ? snapshotRecord.messages : [],
+      Array.isArray(snapshotRecord.cursors) ? snapshotRecord.cursors : [],
+    )
+    const pendingAttachments: RoomAttachmentRecord[] = []
+    for (const attachment of Array.isArray(snapshotRecord.attachments)
+      ? snapshotRecord.attachments
+      : []) {
+      const attachmentId =
+        attachment && typeof attachment.attachment_id === 'string'
+          ? attachment.attachment_id.trim()
+          : ''
+      if (!attachmentId) continue
+      if (this.attachments?.hasAttachment(imported.id, attachmentId)) continue
+      pendingAttachments.push({ ...attachment, room_id: imported.id })
+    }
+    this.emitRoomEvent({ type: 'room.updated', room: this.copyRoom(imported) })
+    return {
+      room: this.copyRoom(imported),
+      imported_messages: importResult.imported_messages,
+      skipped_messages: importResult.skipped_messages,
+      imported_cursors: importResult.imported_cursors,
+      pending_attachments: pendingAttachments,
+    }
+  }
+
+  /**
+   * Turn the old host into a read-only tombstone that redirects every client to
+   * the new host. All mutations then throw `RoomMigratedError`, while reads and
+   * exports keep working for late/offline clients.
+   */
+  async markRoomMigrated(
+    roomId: string,
+    input: {
+      new_host_node_id: string
+      new_host_name?: string
+      new_host_endpoints: readonly string[]
+      new_room_id?: string
+      address_mappings?: readonly EndpointAddressMapping[]
+      reason?: string
+      migrated_by?: string
+    },
+    callerId?: string,
+  ): Promise<{ room: RoomRecord; tombstone: RoomMigrationTombstone }> {
+    const room = this.requireRoom(roomId)
+    if (callerId?.trim()) this.requireOwner(room, callerId.trim())
+    const newHostNodeId = String(input.new_host_node_id ?? '').trim()
+    if (!newHostNodeId) throw new Error(tr('room.migration_target_required'))
+    const endpoints = [
+      ...new Set(
+        (Array.isArray(input.new_host_endpoints) ? input.new_host_endpoints : [])
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+    ]
+    if (endpoints.length === 0) throw new Error(tr('room.migration_endpoints_required'))
+    const newRoomId = input.new_room_id?.trim() || room.id
+    if (!ROOM_ID_PATTERN.test(newRoomId)) {
+      throw new Error(tr('room.invalid_id', { id: newRoomId }))
+    }
+    const addressMappings = normalizeEndpointAddressMappings(input.address_mappings)
+    const newHostName = input.new_host_name?.trim() ?? ''
+    const reason = input.reason?.trim() ?? ''
+    const tombstone: RoomMigrationTombstone = {
+      new_host_node_id: newHostNodeId,
+      ...(newHostName ? { new_host_name: newHostName } : {}),
+      new_host_endpoints: endpoints,
+      new_room_id: newRoomId,
+      ...(addressMappings.length > 0 ? { address_mappings: addressMappings } : {}),
+      migrated_at: nowIso(this.now),
+      migrated_by: input.migrated_by?.trim() || callerId?.trim() || 'admin',
+      ...(reason ? { reason } : {}),
+    }
+    room.migrated_to = tombstone
+    room.updated_at = tombstone.migrated_at
+    this.rooms.set(room.id, room)
+    this.persist()
+    const visibleRoom = this.copyRoom(room)
+    this.emitRoomEvent({
+      type: 'room.migrated',
+      room: visibleRoom,
+      tombstone: deepClone(tombstone),
+    })
+    if (this.onRoomMigrated) {
+      try {
+        await this.onRoomMigrated(this.copyRoom(room), deepClone(tombstone))
+      } catch (err) {
+        log.warn(`room ${room.id}: migration notification failed:`, err)
+      }
+    }
+    return { room: visibleRoom, tombstone: deepClone(tombstone) }
+  }
+
   inviteMember(roomId: string, caller: RoomCallerInput, input: RoomInviteInput): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner', 'admin'])
     const invite = normalizeMember(input.member)
@@ -1534,6 +1940,7 @@ export class RoomManager implements RoomDirectory {
 
   kickMember(roomId: string, caller: RoomCallerInput, targetMemberId: string): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner', 'admin'])
     const targetId = targetMemberId.trim()
@@ -1563,6 +1970,7 @@ export class RoomManager implements RoomDirectory {
 
   leaveRoom(roomId: string, caller: RoomCallerInput): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     if (actor.role === 'owner' && room.members.length > 1) {
       throw new Error(tr('room.owner_must_transfer_before_leave', { room: room.name }))
@@ -1588,6 +1996,7 @@ export class RoomManager implements RoomDirectory {
     role: 'admin' | 'member',
   ): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner'])
     if (role !== 'admin' && role !== 'member') {
@@ -1616,6 +2025,7 @@ export class RoomManager implements RoomDirectory {
 
   transferOwner(roomId: string, caller: RoomCallerInput, targetMemberId: string): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner'])
     const target = room.members.find((member) => member.id === targetMemberId.trim())
@@ -1645,6 +2055,7 @@ export class RoomManager implements RoomDirectory {
     input: { content: string; mention_all?: boolean },
   ): Promise<RoomRecord> {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner', 'admin'])
     const content = String(input.content ?? '').trim()
@@ -1681,6 +2092,7 @@ export class RoomManager implements RoomDirectory {
 
   clearAnnouncement(roomId: string, caller: RoomCallerInput): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     this.requireRole(room, actor, ['owner', 'admin'])
     room.announcement = null
@@ -1708,6 +2120,7 @@ export class RoomManager implements RoomDirectory {
     },
   ): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     const title = String(input.title ?? '').trim()
     if (!title) throw new Error(tr('room.board_title_required'))
@@ -1767,6 +2180,7 @@ export class RoomManager implements RoomDirectory {
 
   deleteBoardItem(roomId: string, caller: RoomCallerInput, itemId: string): RoomRecord {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     const id = itemId.trim()
     const item = room.board.find((candidate) => candidate.id === id)
@@ -2036,6 +2450,7 @@ export class RoomManager implements RoomDirectory {
     const id = roomId.trim()
     const existing = this.rooms.get(id)
     if (!existing) throw new Error(tr('room.missing', { id }))
+    this.assertRoomNotMigrated(existing)
     const room = this.copyRoom(existing)
     const sender = this.findSender(room, input)
     const speakerName = input.speaker_name?.trim() || sender.display_name
@@ -2288,6 +2703,7 @@ export class RoomManager implements RoomDirectory {
     content: string,
   ): Promise<RoomMemberDmResult> {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     if (!room.allow_member_dm) {
       throw new Error(tr('room.member_dm_disabled', { room: room.name }))
@@ -2382,6 +2798,7 @@ export class RoomManager implements RoomDirectory {
     content: string,
   ): Promise<RoomMessageActionResult> {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     const message = this.requireRoomMessage(room, messageId)
     if (!this.messageBelongsToMember(message, actor)) {
@@ -2419,6 +2836,7 @@ export class RoomManager implements RoomDirectory {
     messageId: string,
   ): RoomMessageActionResult {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     const message = this.requireRoomMessage(room, messageId)
     const allowed =
@@ -2447,6 +2865,7 @@ export class RoomManager implements RoomDirectory {
     mode: 'toggle' | 'add' | 'remove' = 'toggle',
   ): RoomReactionResult {
     const room = this.requireRoom(roomId)
+    this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
     const message = this.requireRoomMessage(room, messageId)
     const result = this.mailbox.toggleReaction(message.message_id, emoji, actor.id, mode)
@@ -2483,6 +2902,7 @@ export class RoomManager implements RoomDirectory {
     input: RoomForwardInput,
   ): Promise<RoomForwardResult> {
     const targetRoom = this.requireRoom(targetRoomId)
+    this.assertRoomNotMigrated(targetRoom)
     this.resolveCaller(targetRoom, caller)
     const sourceRoom = this.requireRoom(input.sourceRoomId)
     const sourceMember = this.resolveCaller(sourceRoom, caller)
@@ -2636,6 +3056,17 @@ export class RoomManager implements RoomDirectory {
   describeOperations(roomId: string, caller: RoomCallerInput): RoomOperationsSnapshot {
     const room = this.requireRoom(roomId)
     const actor = this.resolveCaller(room, caller)
+    if (room.migrated_to) {
+      return {
+        protocol_version: 1,
+        room_id: room.id,
+        room_kind: room.kind,
+        caller_id: actor.id,
+        caller_role: actor.role,
+        operations: [],
+        migrated_to: deepClone(room.migrated_to),
+      }
+    }
     const rank = ROLE_RANK[actor.role]
     const operations: RoomOperationDescriptor[] = []
     for (const definition of ROOM_OPERATIONS) {
@@ -2947,6 +3378,7 @@ export class RoomManager implements RoomDirectory {
         return lines.join('\n')
       }
       case 'dm': {
+        this.assertRoomNotMigrated(room)
         if (!room.allow_member_dm) {
           throw new Error(tr('room.dm_disabled', { room: room.name }))
         }

@@ -117,6 +117,12 @@ export interface ReadUnreadResult {
   has_more: boolean
 }
 
+export interface MailboxImportResult {
+  imported_messages: number
+  skipped_messages: number
+  imported_cursors: number
+}
+
 export interface MailboxStoreOptions {
   /** Explicit database file (`:memory:` for tests). */
   filePath?: string
@@ -707,6 +713,181 @@ export class MailboxStore {
       )
       .all(...params, limit) as Array<Record<string, unknown>>
     return this.hydrate(rows, options.includeHistory !== false)
+  }
+
+  /**
+   * Full, untruncated transcript export for one channel, ordered by sequence.
+   *
+   * `hydrate` is used so the snapshot carries edit history, reactions, and
+   * thread roll-ups instead of only the raw `mailbox_messages` row.
+   */
+  exportChannelMessages(channelKey: string): MailboxMessage[] {
+    this.assertOpen()
+    const channel = channelKey.trim()
+    if (!channel) return []
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM mailbox_messages
+         WHERE channel_key = ?
+         ORDER BY seq ASC`,
+      )
+      .all(channel) as Array<Record<string, unknown>>
+    return this.hydrate(rows)
+  }
+
+  /**
+   * Import another host's channel snapshot.
+   *
+   * The import is transactional and idempotent: a message already present with
+   * the same `event_id`, `message_id`, or `(channel_key, seq)` is skipped. The
+   * `AFTER INSERT` FTS trigger keeps `mailbox_messages_fts` in sync, so the
+   * insert below is enough to make imported text searchable. Read cursors only
+   * move forward (`MAX`) and never regress.
+   */
+  importChannelSnapshot(
+    channelKey: string,
+    messages: readonly MailboxMessage[],
+    cursors: readonly MailboxCursor[],
+  ): MailboxImportResult {
+    this.assertOpen()
+    const channel = channelKey.trim()
+    if (!channel) throw new Error('mailbox snapshot requires channel_key')
+    const result: MailboxImportResult = {
+      imported_messages: 0,
+      skipped_messages: 0,
+      imported_cursors: 0,
+    }
+    const existsEvent = this.db.prepare(
+      `SELECT 1 AS present FROM mailbox_messages WHERE event_id = ? AND event_id <> ''`,
+    )
+    const existsMessage = this.db.prepare(
+      'SELECT 1 AS present FROM mailbox_messages WHERE message_id = ?',
+    )
+    const existsSeq = this.db.prepare(
+      'SELECT 1 AS present FROM mailbox_messages WHERE channel_key = ? AND seq = ?',
+    )
+    const insertMessage = this.db.prepare(
+      `INSERT INTO mailbox_messages (
+        channel_key, seq, message_id, channel_label, speaker_kind, speaker_id,
+        speaker_name, content, attachments_json, mentions_json, extra_json, created_at,
+        event_id, reply_to_id, thread_root_id, edited_at, edit_version,
+        recalled_at, recalled_by, forwarded_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    const insertEdit = this.db.prepare(
+      `INSERT OR IGNORE INTO mailbox_message_edits
+        (message_id, version, content, edited_at, edited_by)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    const insertReaction = this.db.prepare(
+      `INSERT OR IGNORE INTO mailbox_reactions (message_id, emoji, actor_id, created_at)
+       VALUES (?, ?, ?, ?)`,
+    )
+    const upsertCursor = this.db.prepare(
+      `INSERT INTO mailbox_cursors
+        (owner_id, channel_key, last_read_seq, attention_mode, locked, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(owner_id, channel_key) DO UPDATE SET
+         last_read_seq = MAX(mailbox_cursors.last_read_seq, excluded.last_read_seq),
+         attention_mode = excluded.attention_mode,
+         locked = excluded.locked,
+         updated_at = excluded.updated_at`,
+    )
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const message of messages ?? []) {
+        if (!message || typeof message !== 'object') {
+          result.skipped_messages += 1
+          continue
+        }
+        const messageId = String(message.message_id ?? '').trim()
+        const eventId = String(message.event_id ?? '').trim()
+        const seq = Math.max(0, Math.trunc(Number(message.seq) || 0))
+        if (!messageId || seq <= 0) {
+          result.skipped_messages += 1
+          continue
+        }
+        const duplicate =
+          (eventId !== '' && Boolean(existsEvent.get(eventId))) ||
+          Boolean(existsMessage.get(messageId)) ||
+          Boolean(existsSeq.get(channel, seq))
+        if (duplicate) {
+          result.skipped_messages += 1
+          continue
+        }
+        insertMessage.run(
+          channel,
+          seq,
+          messageId,
+          String(message.channel_label ?? '').trim() || channel,
+          String(message.speaker_kind ?? 'system'),
+          String(message.speaker_id ?? ''),
+          String(message.speaker_name ?? ''),
+          String(message.content ?? ''),
+          JSON.stringify(Array.isArray(message.attachments) ? message.attachments : []),
+          JSON.stringify(Array.isArray(message.mentions) ? message.mentions : []),
+          JSON.stringify(message.extra && typeof message.extra === 'object' ? message.extra : {}),
+          String(message.created_at ?? '') || nowIso(),
+          eventId || messageId,
+          message.reply_to_id ?? null,
+          message.thread_root_id ?? null,
+          message.edited_at ?? null,
+          Math.max(0, Math.trunc(Number(message.edit_version) || 0)),
+          message.recalled_at ?? null,
+          message.recalled_by ?? null,
+          JSON.stringify(Array.isArray(message.forwarded_items) ? message.forwarded_items : []),
+        )
+        const editVersion = Math.max(0, Math.trunc(Number(message.edit_version) || 0))
+        if (editVersion > 0 && Array.isArray(message.edit_history)) {
+          for (const edit of message.edit_history) {
+            if (!edit || typeof edit !== 'object') continue
+            insertEdit.run(
+              messageId,
+              Math.max(0, Math.trunc(Number(edit.version) || 0)),
+              String(edit.content ?? ''),
+              String(edit.edited_at ?? '') || String(message.created_at ?? ''),
+              String(edit.edited_by ?? ''),
+            )
+          }
+        }
+        if (message.reactions && typeof message.reactions === 'object') {
+          for (const [emoji, actors] of Object.entries(message.reactions)) {
+            if (!emoji || !Array.isArray(actors)) continue
+            for (const actor of actors) {
+              const actorId = String(actor ?? '').trim()
+              if (!actorId) continue
+              insertReaction.run(
+                messageId,
+                emoji,
+                actorId,
+                String(message.created_at ?? '') || nowIso(),
+              )
+            }
+          }
+        }
+        result.imported_messages += 1
+      }
+      for (const cursor of cursors ?? []) {
+        if (!cursor || typeof cursor !== 'object') continue
+        const ownerId = String(cursor.owner_id ?? '').trim()
+        if (!ownerId) continue
+        const lastReadSeq = Math.max(0, Math.trunc(Number(cursor.last_read_seq) || 0))
+        upsertCursor.run(
+          ownerId,
+          channel,
+          lastReadSeq,
+          normalizeMode(cursor.attention_mode),
+          cursor.locked ? 1 : 0,
+          String(cursor.updated_at ?? '') || nowIso(),
+        )
+        result.imported_cursors += 1
+      }
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+    return result
   }
 
   latestSeq(channelKey: string): number {

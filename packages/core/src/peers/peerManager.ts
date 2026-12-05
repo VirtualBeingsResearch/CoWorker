@@ -11,10 +11,13 @@ import type { AttentionRouter } from '../attention/router.js'
 import type { AnalyticsStore } from '../analytics/analyticsStore.js'
 import {
   isMentionAll,
+  normalizeEndpointAddressMappings,
   ROOM_ID_PATTERN,
+  type EndpointAddressMapping,
   type RoomManager,
   type RoomMember,
   type RoomMessageEvent,
+  type RoomMigrationTombstone,
   type RoomPostResult,
   type RoomRecord,
 } from '../rooms/roomManager.js'
@@ -112,6 +115,80 @@ export interface PeerSendResult {
   response?: string
 }
 
+export type MigrationMemberStatus = 'reachable' | 'missing_trust' | 'unreachable'
+
+/** One room participant evaluated for a host migration. */
+export interface MigrationMemberPreflight {
+  member_id: string
+  /** Alias of `member_id`. */
+  id: string
+  member_name: string
+  /** Alias of `member_name`. */
+  display_name: string
+  member_kind: RoomMember['kind']
+  /** Alias of `member_kind`. */
+  kind: RoomMember['kind']
+  node_id: string | null
+  remote_actor?: string
+  status: MigrationMemberStatus
+  reason_code: string
+  suggested_action: string
+  target_trusts_member: boolean
+  member_trusts_target: boolean
+  member_endpoints: string[]
+  resolved_endpoints: string[]
+}
+
+export interface RoomMigrationPreflightInput {
+  room: RoomRecord
+  target_host_node_id: string
+  target_endpoints?: readonly string[]
+  /** Known trusted peer node_ids already configured on the target host. */
+  target_peer_node_ids?: readonly string[]
+  /** Known node_ids owned by the same user (eligible for one-click mutual pairing). */
+  owned_node_ids?: readonly string[]
+  /** Node_ids that are known to already trust the target host (e.g. checked by DSH across owned coworkers). */
+  nodes_trusting_target?: readonly string[]
+  address_mappings?: readonly EndpointAddressMapping[]
+  /** Optional live reachability probe function (for tests or server-side probe). */
+  probeEndpoint?: (url: string) => Promise<boolean>
+  attachment_count?: number
+  attachment_bytes?: number
+  message_count?: number
+}
+
+export interface RoomMigrationPreflightReport {
+  room_id: string
+  target_host_node_id: string
+  target_endpoints: string[]
+  resolved_endpoints: string[]
+  status: 'green' | 'yellow' | 'red'
+  counts: { reachable: number; missing_trust: number; unreachable: number }
+  participants: MigrationMemberPreflight[]
+  /** Alias of `participants`, kept for clients that model the room member list. */
+  members: MigrationMemberPreflight[]
+  attachment_count?: number
+  attachment_bytes?: number
+  message_count?: number
+}
+
+/** A third-party peer's explicit consent to trust a room's new host. */
+export interface PendingMigrationRequest {
+  request_id: string
+  room_id: string
+  room_name: string
+  old_host_node_id: string
+  new_host_node_id: string
+  new_host_name: string
+  new_host_card_bundle: string
+  new_host_endpoints: string[]
+  address_mappings?: EndpointAddressMapping[]
+  requester_name: string
+  status: 'pending' | 'accepted' | 'declined'
+  created_at: string
+  updated_at: string
+}
+
 export interface PeerManagerOptions {
   dataDir: string
   identity: NodeIdentity
@@ -179,6 +256,10 @@ interface PersistedJoinedRooms {
   rooms: JoinedRemoteRoom[]
 }
 
+interface PersistedMigrationRequests {
+  requests: PendingMigrationRequest[]
+}
+
 interface OutboxRow {
   event_id: string
   target_node_id: string
@@ -222,6 +303,159 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null
+}
+
+/** Normalize scheme and host case while preserving the path for prefix matching. */
+function normalizeEndpointForMatch(raw: string): string {
+  const trimmed = cleanString(raw).replace(/\/+$/g, '')
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname.replace(
+      /\/+$/g,
+      '',
+    )}`
+  } catch {
+    return trimmed.toLowerCase()
+  }
+}
+
+/**
+ * Apply a source→target address rewrite table to a host's advertised
+ * endpoints. Matching is prefix-based on the normalized scheme+host and is
+ * case-insensitive there; paths keep their original case. The result is
+ * deduplicated while preserving input order.
+ */
+export function applyEndpointMappings(
+  endpoints: readonly string[],
+  mappings: readonly EndpointAddressMapping[],
+): string[] {
+  const prepared: Array<{ from: string; to: string }> = []
+  for (const mapping of mappings ?? []) {
+    const from = normalizeEndpointForMatch(mapping?.from ?? '')
+    const to = normalizeEndpointForMatch(mapping?.to ?? '')
+    if (!from || !to) continue
+    if (prepared.some((item) => item.from === from && item.to === to)) continue
+    prepared.push({ from, to })
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of endpoints ?? []) {
+    const original = cleanString(raw).replace(/\/+$/g, '')
+    if (!original) continue
+    const normalized = normalizeEndpointForMatch(original)
+    let mapped = original
+    for (const mapping of prepared) {
+      if (normalized !== mapping.from && !normalized.startsWith(`${mapping.from}/`)) continue
+      mapped = `${mapping.to}${normalized.slice(mapping.from.length)}`
+      break
+    }
+    if (seen.has(mapped)) continue
+    seen.add(mapped)
+    out.push(mapped)
+  }
+  return out
+}
+
+/**
+ * Whether an endpoint is only meaningful on the local machine/LAN. A migration
+ * target that advertises only these addresses is not reachable by a remote
+ * third-party peer unless an explicit mapping or relay proves otherwise.
+ */
+export function isLoopbackOrPrivateEndpoint(url: string): boolean {
+  const trimmed = cleanString(url)
+  if (!trimmed) return true
+  let hostname: string
+  try {
+    hostname = new URL(trimmed).hostname
+  } catch {
+    const withoutScheme = trimmed.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, '')
+    const authority = withoutScheme.split(/[/?#]/, 1)[0] ?? ''
+    hostname = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority
+    hostname = hostname.replace(/:\d+$/, '')
+  }
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+  if (!host) return true
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === '::1' || host === '0.0.0.0' || host === '::') return true
+  if (host.endsWith('.local')) return true
+  if (/^127\./.test(host)) return true
+  if (/^10\./.test(host)) return true
+  if (/^192\.168\./.test(host)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
+  return false
+}
+
+/** Whether a URL looks like an E2EE Relay path (`/r/cw_...`). */
+function isRelayEndpoint(url: string): boolean {
+  const trimmed = cleanString(url)
+  if (!trimmed) return false
+  try {
+    return /\/r\/cw_[A-Za-z0-9_-]+/.test(new URL(trimmed).pathname)
+  } catch {
+    return /\/r\/cw_[A-Za-z0-9_-]+/.test(trimmed)
+  }
+}
+
+function mergePeerEndpoints(
+  endpoints: PeerRecord['endpoints'],
+  incoming: readonly string[],
+): PeerRecord['endpoints'] {
+  const direct = [...endpoints.direct_urls]
+  let relay = endpoints.relay_url
+  for (const raw of incoming) {
+    const url = cleanString(raw)
+    if (!url) continue
+    if (isRelayEndpoint(url)) {
+      if (!relay) relay = url
+      continue
+    }
+    if (!direct.includes(url)) direct.push(url)
+  }
+  return { direct_urls: direct, ...(relay ? { relay_url: relay } : {}) }
+}
+
+function normalizeMigrationRequest(raw: unknown): PendingMigrationRequest | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  const requestId = cleanString(record['request_id'])
+  const roomId = cleanString(record['room_id'])
+  const oldHostNodeId = cleanString(record['old_host_node_id'])
+  const newHostNodeId = cleanString(record['new_host_node_id'])
+  const cardBundle =
+    typeof record['new_host_card_bundle'] === 'string' ? record['new_host_card_bundle'].trim() : ''
+  const status = cleanString(record['status'])
+  if (!requestId || !roomId || !oldHostNodeId || !newHostNodeId || !cardBundle) return null
+  if (status !== 'pending' && status !== 'accepted' && status !== 'declined') return null
+  const mappings = Array.isArray(record['address_mappings'])
+    ? (record['address_mappings'] as EndpointAddressMapping[])
+        .map((item) => {
+          const value = asRecord(item)
+          const from = cleanString(value?.['from'])
+          const to = cleanString(value?.['to'])
+          return from && to ? { from, to } : null
+        })
+        .filter((item): item is EndpointAddressMapping => Boolean(item))
+    : []
+  const createdAt = cleanString(record['created_at']) || new Date().toISOString()
+  return {
+    request_id: requestId,
+    room_id: roomId,
+    room_name: cleanString(record['room_name']) || roomId,
+    old_host_node_id: oldHostNodeId,
+    new_host_node_id: newHostNodeId,
+    new_host_name: cleanString(record['new_host_name']) || newHostNodeId,
+    new_host_card_bundle: cardBundle,
+    new_host_endpoints: stringArray(record['new_host_endpoints']),
+    ...(mappings.length > 0 ? { address_mappings: mappings } : {}),
+    requester_name: cleanString(record['requester_name']) || oldHostNodeId,
+    status,
+    created_at: createdAt,
+    updated_at: cleanString(record['updated_at']) || createdAt,
+  }
 }
 
 /** Normalize the per-peer (or node-default) sprite exposure policy. */
@@ -462,11 +696,13 @@ export class PeerManager {
   private readonly peersPath: string
   private readonly invitesPath: string
   private readonly joinedRoomsPath: string
+  private readonly migrationRequestsPath: string
   private readonly db: DatabaseSync
   private settings: PeerSettings = defaultPeerSettings()
   private peers = new Map<string, PeerRecord>()
   private invites = new Map<string, PendingRoomInvite>()
   private joinedRooms = new Map<string, JoinedRemoteRoom>()
+  private migrationRequests = new Map<string, PendingMigrationRequest>()
   private streamListeners = new Map<string, Set<(event: PeerStreamEvent) => void>>()
 
   constructor(options: PeerManagerOptions) {
@@ -488,6 +724,7 @@ export class PeerManager {
     this.peersPath = path.join(peersDir, 'peers.json')
     this.invitesPath = path.join(peersDir, 'invites.json')
     this.joinedRoomsPath = path.join(peersDir, 'joined-rooms.json')
+    this.migrationRequestsPath = path.join(peersDir, 'migration-requests.json')
     this.db = new DatabaseSync(path.join(peersDir, 'outbox.sqlite'))
     this.db.exec('PRAGMA journal_mode = WAL')
     this.db.exec('PRAGMA synchronous = NORMAL')
@@ -544,6 +781,11 @@ export class PeerManager {
       const room = normalizeJoinedRoom(item)
       if (room) this.joinedRooms.set(`${room.host_node_id}\u0000${room.room_id}`, room)
     }
+    const rawRequests = readJsonFileSync<PersistedMigrationRequests>(this.migrationRequestsPath)
+    for (const item of Array.isArray(rawRequests?.requests) ? rawRequests!.requests : []) {
+      const request = normalizeMigrationRequest(item)
+      if (request) this.migrationRequests.set(request.request_id, request)
+    }
   }
 
   private persistPeers(): void {
@@ -563,6 +805,14 @@ export class PeerManager {
     atomicWriteJsonSync(this.joinedRoomsPath, {
       rooms: [...this.joinedRooms.values()].sort((a, b) =>
         `${a.host_node_id}:${a.room_id}`.localeCompare(`${b.host_node_id}:${b.room_id}`),
+      ),
+    })
+  }
+
+  private persistMigrationRequests(): void {
+    atomicWriteJsonSync(this.migrationRequestsPath, {
+      requests: [...this.migrationRequests.values()].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at),
       ),
     })
   }
@@ -917,6 +1167,12 @@ export class PeerManager {
         break
       case 'peer.room.invite':
         await this.processPeerInvite(envelope, verified.peer)
+        break
+      case 'peer.room.migrated':
+        await this.processPeerRoomMigrated(envelope, verified.peer)
+        break
+      case 'peer.migration.request':
+        await this.processPeerMigrationRequest(envelope, verified.peer)
         break
       default:
         throw new Error(tr('peer.event_type_unsupported', { type: envelope.type }))
@@ -1620,6 +1876,525 @@ export class PeerManager {
 
   isJoinedRemoteRoom(roomId: string, hostNodeId: string): boolean {
     return this.joinedRooms.has(`${cleanString(hostNodeId)}\u0000${cleanString(roomId)}`)
+  }
+
+  // -------------------------------------------------------------------------
+  // Room host migration: reachability/trust preflight, tombstones, and consent
+  // -------------------------------------------------------------------------
+
+  /**
+   * Evaluate every non-human participant of a room for a host move.
+   *
+   * Reachability is judged first (a target with only loopback/private
+   * endpoints is unreachable for a remote peer), then mutual trust. A
+   * third-party peer that does not yet trust the target is only ever reported
+   * as `missing_trust`; it must explicitly accept `peer.migration.request`.
+   */
+  async preflightRoomMigration(
+    input: RoomMigrationPreflightInput,
+  ): Promise<RoomMigrationPreflightReport> {
+    const targetHostNodeId = cleanString(input.target_host_node_id)
+    if (!targetHostNodeId) throw new Error(tr('room.migration_target_required'))
+    const resolvedEndpoints = applyEndpointMappings(
+      stringArray(input.target_endpoints),
+      input.address_mappings ?? [],
+    )
+    const targetPeerNodeIds = new Set(stringArray(input.target_peer_node_ids))
+    const ownedNodeIds = new Set(stringArray(input.owned_node_ids))
+    const nodesTrustingTarget = new Set(stringArray(input.nodes_trusting_target))
+    const hasRelayOnly =
+      resolvedEndpoints.length > 0 && resolvedEndpoints.every((url) => isRelayEndpoint(url))
+    const selfEndpoints = (): string[] => {
+      const endpoints = this.getLocalEndpoints()
+      return [
+        ...stringArray(endpoints.direct_urls),
+        ...(cleanString(endpoints.relay_url) ? [cleanString(endpoints.relay_url)] : []),
+      ]
+    }
+    const endpointsForNode = (nodeId: string): string[] => {
+      if (nodeId === this.identity.node_id) return selfEndpoints()
+      const peer = nodeId ? this.peers.get(nodeId) : null
+      if (!peer) return []
+      return [
+        ...peer.endpoints.direct_urls,
+        ...(cleanString(peer.endpoints.relay_url) ? [cleanString(peer.endpoints.relay_url)] : []),
+      ]
+    }
+
+    const participants: MigrationMemberPreflight[] = []
+    const seen = new Set<string>()
+    const members = Array.isArray(input.room?.members) ? input.room.members : []
+    for (const member of members) {
+      if (!member || typeof member !== 'object' || member.kind === 'user') continue
+      const nodeId =
+        member.kind === 'peer'
+          ? cleanString(member.node_id) || memberNodeId(member)
+          : this.identity.node_id
+      const dedupKey = `${member.id}\u0000${nodeId}`
+      if (seen.has(dedupKey)) continue
+      seen.add(dedupKey)
+      const memberEndpoints = endpointsForNode(nodeId)
+      let targetTrustsMember = false
+      let memberTrustsTarget = false
+      let status: MigrationMemberStatus
+      let reasonCode: string
+      let suggestedAction: string
+      if (nodeId && nodeId === targetHostNodeId) {
+        status = 'reachable'
+        reasonCode = 'local_on_target'
+        suggestedAction = 'ready'
+        targetTrustsMember = true
+        memberTrustsTarget = true
+      } else {
+        let reachable = true
+        reasonCode = ''
+        if (resolvedEndpoints.length === 0) {
+          reachable = false
+          reasonCode = 'target_no_reachable_endpoint'
+        } else {
+          const targetHasPublicEndpoint = resolvedEndpoints.some(
+            (url) => !isLoopbackOrPrivateEndpoint(url),
+          )
+          const memberHasPublicEndpoint = memberEndpoints.some(
+            (url) => !isLoopbackOrPrivateEndpoint(url),
+          )
+          // A remote peer that only advertises public addresses cannot reach a
+          // target bound to loopback/private addresses without a mapping/relay.
+          if (!targetHasPublicEndpoint && memberHasPublicEndpoint) {
+            reachable = false
+            reasonCode = 'target_no_reachable_endpoint'
+          }
+        }
+        if (reachable && input.probeEndpoint && resolvedEndpoints.length > 0) {
+          let probed = false
+          for (const endpoint of resolvedEndpoints) {
+            try {
+              if (await input.probeEndpoint(endpoint)) {
+                probed = true
+                break
+              }
+            } catch {
+              // A throwing probe is a failed probe.
+            }
+          }
+          if (!probed) {
+            reachable = false
+            reasonCode = 'endpoint_probe_failed'
+          }
+        }
+        if (!reachable) {
+          status = 'unreachable'
+          suggestedAction = 'configure_relay_or_mapping'
+        } else {
+          targetTrustsMember = targetPeerNodeIds.has(nodeId)
+          if (nodeId === this.identity.node_id) {
+            memberTrustsTarget = this.getPeer(targetHostNodeId)?.enabled === true
+          } else if (nodesTrustingTarget.has(nodeId)) {
+            memberTrustsTarget = true
+          } else if (nodeId && this.peers.get(nodeId)?.kind === 'external_a2a') {
+            // External A2A peers rely on a token/URL rather than a mutual roster.
+            memberTrustsTarget = targetTrustsMember
+          } else {
+            memberTrustsTarget = false
+          }
+          if (targetTrustsMember && memberTrustsTarget) {
+            status = 'reachable'
+            reasonCode = hasRelayOnly ? 'relay_and_trusted' : 'direct_and_trusted'
+            suggestedAction = 'ready'
+          } else {
+            status = 'missing_trust'
+            reasonCode = targetTrustsMember ? 'peer_missing_target_trust' : 'target_missing_peer'
+            suggestedAction =
+              ownedNodeIds.has(nodeId) || nodeId === this.identity.node_id
+                ? 'pair_owned_coworkers'
+                : 'send_migration_confirm'
+          }
+        }
+      }
+      participants.push({
+        member_id: member.id,
+        id: member.id,
+        member_name: member.display_name || member.id,
+        display_name: member.display_name || member.id,
+        member_kind: member.kind,
+        kind: member.kind,
+        node_id: nodeId || null,
+        ...(cleanString(member.remote_actor)
+          ? { remote_actor: cleanString(member.remote_actor) }
+          : {}),
+        status,
+        reason_code: reasonCode,
+        suggested_action: suggestedAction,
+        target_trusts_member: targetTrustsMember,
+        member_trusts_target: memberTrustsTarget,
+        member_endpoints: memberEndpoints,
+        resolved_endpoints: resolvedEndpoints,
+      })
+    }
+    const unreachable = participants.filter((item) => item.status === 'unreachable').length
+    const missingTrust = participants.filter((item) => item.status === 'missing_trust').length
+    return {
+      room_id: input.room.id,
+      target_host_node_id: targetHostNodeId,
+      target_endpoints: stringArray(input.target_endpoints),
+      resolved_endpoints: resolvedEndpoints,
+      status: unreachable > 0 ? 'red' : missingTrust > 0 ? 'yellow' : 'green',
+      counts: {
+        reachable: participants.length - unreachable - missingTrust,
+        missing_trust: missingTrust,
+        unreachable,
+      },
+      participants,
+      members: participants,
+      ...(input.attachment_count !== undefined ? { attachment_count: input.attachment_count } : {}),
+      ...(input.attachment_bytes !== undefined ? { attachment_bytes: input.attachment_bytes } : {}),
+      ...(input.message_count !== undefined ? { message_count: input.message_count } : {}),
+    }
+  }
+
+  /**
+   * Broadcast a signed `peer.room.migrated` tombstone to every third-party peer
+   * that participates in the room. Delivery goes through the SQLite outbox, so
+   * an offline peer receives it as soon as it reconnects.
+   */
+  async broadcastRoomMigrated(
+    room: RoomRecord,
+    tombstone: RoomMigrationTombstone,
+  ): Promise<{ notified_peers: string[]; skipped_peers: string[] }> {
+    const targets = new Set<string>()
+    for (const member of Array.isArray(room.members) ? room.members : []) {
+      if (!member || member.kind !== 'peer' || member.status !== 'active') continue
+      const nodeId = cleanString(member.node_id) || memberNodeId(member)
+      if (!nodeId || nodeId === this.identity.node_id) continue
+      targets.add(nodeId)
+    }
+    const notified: string[] = []
+    const skipped: string[] = []
+    for (const nodeId of targets) {
+      const peer = this.peers.get(nodeId)
+      if (!peer || !peer.enabled || peer.kind !== 'coworker') {
+        skipped.push(nodeId)
+        continue
+      }
+      const envelope = this.signEnvelope('peer.room.migrated', {
+        room_id: room.id,
+        room_name: room.name,
+        old_host_node_id: this.identity.node_id,
+        new_host_node_id: tombstone.new_host_node_id,
+        ...(cleanString(tombstone.new_host_name)
+          ? { new_host_name: cleanString(tombstone.new_host_name) }
+          : {}),
+        new_host_endpoints: stringArray(tombstone.new_host_endpoints),
+        new_room_id: tombstone.new_room_id,
+        address_mappings: tombstone.address_mappings ?? [],
+        migrated_at: tombstone.migrated_at,
+      })
+      try {
+        const result = await this.sendOrQueue(peer, envelope, `room:${room.id}`)
+        if (result.delivered || result.queued) notified.push(nodeId)
+        else skipped.push(nodeId)
+      } catch (err) {
+        log.warn(`room ${room.id}: migration notice to ${nodeId} failed:`, err)
+        skipped.push(nodeId)
+      }
+    }
+    return { notified_peers: notified, skipped_peers: skipped }
+  }
+
+  private async processPeerRoomMigrated(
+    envelope: SignedPeerEnvelope,
+    peer: PeerRecord,
+  ): Promise<void> {
+    if (envelope.type !== 'peer.room.migrated') {
+      throw new Error(tr('peer.event_type_unsupported', { type: envelope.type }))
+    }
+    const payload = asRecord(envelope.payload)
+    if (!payload) throw new Error(tr('peer.envelope_invalid'))
+    const oldHostNodeId = cleanString(payload['old_host_node_id']) || peer.node_id
+    if (oldHostNodeId !== peer.node_id) throw new Error(tr('peer.host_mismatch'))
+    const roomId = cleanString(payload['room_id'])
+    const newHostNodeId = cleanString(payload['new_host_node_id'])
+    const newRoomId = cleanString(payload['new_room_id']) || roomId
+    if (
+      !roomId ||
+      !ROOM_ID_PATTERN.test(roomId) ||
+      !newRoomId ||
+      !ROOM_ID_PATTERN.test(newRoomId) ||
+      !newHostNodeId
+    ) {
+      throw new Error(tr('peer.migration_invalid', { detail: 'missing room or host' }))
+    }
+    const mappings = normalizeEndpointAddressMappings(payload['address_mappings'])
+    const mappedEndpoints = applyEndpointMappings(
+      stringArray(payload['new_host_endpoints']),
+      mappings,
+    )
+    const oldKey = `${peer.node_id}\u0000${roomId}`
+    const newKey = `${newHostNodeId}\u0000${newRoomId}`
+    const previous = this.joinedRooms.get(oldKey)
+    if (previous) {
+      this.joinedRooms.delete(oldKey)
+      this.joinedRooms.set(newKey, {
+        room_id: newRoomId,
+        room_name: previous.room_name,
+        room_kind: previous.room_kind,
+        host_node_id: newHostNodeId,
+        host_endpoints: mappedEndpoints,
+        history_visible_from_seq: previous.history_visible_from_seq,
+        joined_at: previous.joined_at,
+      })
+      this.persistJoinedRooms()
+    } else {
+      const existing = this.joinedRooms.get(newKey)
+      if (existing && mappedEndpoints.length > 0) {
+        existing.host_endpoints = mappedEndpoints
+        this.persistJoinedRooms()
+      }
+    }
+    const hostPeer = this.peers.get(newHostNodeId)
+    if (hostPeer && mappedEndpoints.length > 0) {
+      this.peers.set(hostPeer.node_id, {
+        ...hostPeer,
+        endpoints: mergePeerEndpoints(hostPeer.endpoints, mappedEndpoints),
+        updated_at: nowIso(this.now),
+      })
+      this.persistPeers()
+    }
+    await this.emitPeerEvent({
+      type: 'peer.room.migrated',
+      room_id: roomId,
+      new_room_id: newRoomId,
+      old_host_node_id: peer.node_id,
+      new_host_node_id: newHostNodeId,
+      new_host_endpoints: mappedEndpoints,
+    })
+    this.emitStream(peer.node_id, {
+      type: 'peer.room.migrated',
+      data: {
+        room_id: roomId,
+        new_room_id: newRoomId,
+        old_host_node_id: peer.node_id,
+        new_host_node_id: newHostNodeId,
+        new_host_endpoints: mappedEndpoints,
+      },
+    })
+  }
+
+  /**
+   * Ask a third-party peer to explicitly trust the new host. The recipient
+   * stores a pending request and must call `acceptMigrationRequest`; this node
+   * never adds anyone to another node's roster on its behalf.
+   */
+  async sendMigrationTrustRequest(
+    targetPeerNodeId: string,
+    input: {
+      room_id: string
+      room_name: string
+      new_host_node_id: string
+      new_host_name?: string
+      new_host_card_bundle: string
+      new_host_endpoints: readonly string[]
+      address_mappings?: readonly EndpointAddressMapping[]
+      requester_name?: string
+    },
+  ): Promise<PeerSendResult> {
+    const peer = this.peers.get(cleanString(targetPeerNodeId))
+    if (!peer) throw new Error(tr('peer.peer_missing', { node_id: targetPeerNodeId }))
+    if (peer.kind !== 'coworker') throw new Error(tr('peer.migration_request_peer_invalid'))
+    if (!peer.enabled) throw new Error(tr('peer.envelope_disabled', { node_id: peer.node_id }))
+    const roomId = cleanString(input.room_id)
+    if (!roomId || !ROOM_ID_PATTERN.test(roomId)) {
+      throw new Error(tr('room.invalid_id', { id: roomId }))
+    }
+    const newHostNodeId = cleanString(input.new_host_node_id)
+    const bundle =
+      typeof input.new_host_card_bundle === 'string' ? input.new_host_card_bundle.trim() : ''
+    if (!newHostNodeId || !bundle) {
+      throw new Error(tr('peer.migration_request_invalid', { detail: 'missing new host' }))
+    }
+    const decoded = decodePairingBundle(bundle)
+    const extension = decoded.peerExtension
+    if (!extension || extension.node_id !== newHostNodeId) {
+      throw new Error(tr('peer.migration_request_invalid', { detail: 'host card mismatch' }))
+    }
+    const mappings = normalizeEndpointAddressMappings(input.address_mappings)
+    const timestamp = nowIso(this.now)
+    const envelope = this.signEnvelope('peer.migration.request', {
+      request_id: `mreq_${randomBytes(9).toString('base64url')}`,
+      room_id: roomId,
+      room_name: cleanString(input.room_name) || roomId,
+      old_host_node_id: this.identity.node_id,
+      new_host_node_id: newHostNodeId,
+      new_host_name:
+        cleanString(input.new_host_name) || cleanString(decoded.card.name) || newHostNodeId,
+      new_host_card_bundle: bundle,
+      new_host_endpoints: stringArray(input.new_host_endpoints),
+      ...(mappings.length > 0 ? { address_mappings: mappings } : {}),
+      requester_name: cleanString(input.requester_name) || this.getMainDisplayName() || 'main',
+      created_at: timestamp,
+      updated_at: timestamp,
+    })
+    return await this.sendOrQueue(peer, envelope, `room:${roomId}`)
+  }
+
+  private async processPeerMigrationRequest(
+    envelope: SignedPeerEnvelope,
+    peer: PeerRecord,
+  ): Promise<PendingMigrationRequest> {
+    if (envelope.type !== 'peer.migration.request') {
+      throw new Error(tr('peer.event_type_unsupported', { type: envelope.type }))
+    }
+    const payload = asRecord(envelope.payload)
+    if (!payload) throw new Error(tr('peer.envelope_invalid'))
+    const oldHostNodeId = cleanString(payload['old_host_node_id']) || peer.node_id
+    if (oldHostNodeId !== peer.node_id) throw new Error(tr('peer.host_mismatch'))
+    const roomId = cleanString(payload['room_id'])
+    if (!roomId || !ROOM_ID_PATTERN.test(roomId)) {
+      throw new Error(tr('room.invalid_id', { id: roomId }))
+    }
+    const requestId = cleanString(payload['request_id']) || `mreq_${envelope.event_id}`
+    const newHostNodeId = cleanString(payload['new_host_node_id'])
+    const bundle =
+      typeof payload['new_host_card_bundle'] === 'string'
+        ? payload['new_host_card_bundle'].trim()
+        : ''
+    if (!newHostNodeId || !bundle) {
+      throw new Error(tr('peer.migration_request_invalid', { detail: 'missing new host' }))
+    }
+    let cardName: string
+    try {
+      const decoded = decodePairingBundle(bundle)
+      const extension = decoded.peerExtension
+      if (!extension || extension.node_id !== newHostNodeId) {
+        throw new Error(tr('peer.migration_request_invalid', { detail: 'host card mismatch' }))
+      }
+      cardName = cleanString(decoded.card.name)
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message === tr('peer.migration_request_invalid', { detail: 'host card mismatch' })
+      ) {
+        throw err
+      }
+      throw new Error(
+        tr('peer.migration_request_invalid', {
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+        { cause: err },
+      )
+    }
+    const existing = this.migrationRequests.get(requestId)
+    if (existing) {
+      await this.emitPeerEvent({ type: 'peer.migration.request', request: deepClone(existing) })
+      return deepClone(existing)
+    }
+    const timestamp = nowIso(this.now)
+    const mappings = normalizeEndpointAddressMappings(payload['address_mappings'])
+    const request: PendingMigrationRequest = {
+      request_id: requestId,
+      room_id: roomId,
+      room_name: cleanString(payload['room_name']) || roomId,
+      old_host_node_id: peer.node_id,
+      new_host_node_id: newHostNodeId,
+      new_host_name: cleanString(payload['new_host_name']) || cardName || newHostNodeId,
+      new_host_card_bundle: bundle,
+      new_host_endpoints: stringArray(payload['new_host_endpoints']),
+      ...(mappings.length > 0 ? { address_mappings: mappings } : {}),
+      requester_name: cleanString(payload['requester_name']) || peer.display_name || peer.node_id,
+      status: 'pending',
+      created_at: cleanString(payload['created_at']) || timestamp,
+      updated_at: timestamp,
+    }
+    this.migrationRequests.set(request.request_id, request)
+    this.persistMigrationRequests()
+    await this.emitPeerEvent({
+      type: 'peer.migration.request',
+      request: deepClone(request),
+    })
+    return deepClone(request)
+  }
+
+  listMigrationRequests(): PendingMigrationRequest[] {
+    return [...this.migrationRequests.values()]
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((request) => deepClone(request))
+  }
+
+  /**
+   * Explicitly accept a pending migration request: only now may the new host be
+   * added to this node's roster and any joined-room redirect be applied.
+   */
+  acceptMigrationRequest(requestId: string): {
+    request: PendingMigrationRequest
+    peer: PeerRecord
+  } {
+    const id = cleanString(requestId)
+    const request = this.migrationRequests.get(id)
+    if (!request) throw new Error(tr('peer.migration_request_missing', { id }))
+    if (request.status === 'declined') {
+      throw new Error(tr('peer.migration_request_not_pending', { id }))
+    }
+    const updated: PendingMigrationRequest = {
+      ...request,
+      status: 'accepted',
+      updated_at: nowIso(this.now),
+    }
+    this.migrationRequests.set(id, updated)
+    this.persistMigrationRequests()
+    this.upsertPeerFromCard({
+      cardOrBundle: updated.new_host_card_bundle,
+      displayName: updated.new_host_name,
+      allowAutoJoinRooms: true,
+    })
+    const mappedEndpoints = applyEndpointMappings(
+      updated.new_host_endpoints,
+      updated.address_mappings ?? [],
+    )
+    const stored = this.peers.get(updated.new_host_node_id)
+    if (stored) {
+      this.peers.set(stored.node_id, {
+        ...stored,
+        endpoints: mergePeerEndpoints(stored.endpoints, mappedEndpoints),
+        updated_at: nowIso(this.now),
+      })
+      this.persistPeers()
+    }
+    const oldKey = `${updated.old_host_node_id}\u0000${updated.room_id}`
+    const oldRoom = this.joinedRooms.get(oldKey)
+    if (oldRoom) {
+      this.joinedRooms.delete(oldKey)
+      this.joinedRooms.set(`${updated.new_host_node_id}\u0000${oldRoom.room_id}`, {
+        ...oldRoom,
+        host_node_id: updated.new_host_node_id,
+        host_endpoints: mappedEndpoints.length > 0 ? mappedEndpoints : oldRoom.host_endpoints,
+      })
+      this.persistJoinedRooms()
+    }
+    const peer = this.peers.get(updated.new_host_node_id)
+    if (!peer) throw new Error(tr('peer.peer_missing', { node_id: updated.new_host_node_id }))
+    void this.emitPeerEvent({
+      type: 'peer.migration.request',
+      request: deepClone(updated),
+    })
+    return { request: deepClone(updated), peer: deepClone(peer) }
+  }
+
+  declineMigrationRequest(requestId: string): PendingMigrationRequest {
+    const id = cleanString(requestId)
+    const request = this.migrationRequests.get(id)
+    if (!request) throw new Error(tr('peer.migration_request_missing', { id }))
+    const updated: PendingMigrationRequest = {
+      ...request,
+      status: 'declined',
+      updated_at: nowIso(this.now),
+    }
+    this.migrationRequests.set(id, updated)
+    this.persistMigrationRequests()
+    void this.emitPeerEvent({
+      type: 'peer.migration.request',
+      request: deepClone(updated),
+    })
+    return deepClone(updated)
   }
 
   // -------------------------------------------------------------------------

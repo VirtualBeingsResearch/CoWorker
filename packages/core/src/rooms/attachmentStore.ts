@@ -49,6 +49,12 @@ export interface RoomUploadRecord {
   uploader_id: string
   uploaded_bytes: number
   created_at: string
+  /** Preserved attachment id for migration; `null` means generate a new one. */
+  attachment_id: string | null
+  /** Preserved message sequence for migration. */
+  message_seq: number | null
+  /** Preserved original creation timestamp for migration. */
+  target_created_at: string | null
 }
 
 export interface InitRoomUploadInput {
@@ -61,6 +67,15 @@ export interface InitRoomUploadInput {
   uploaderId: string
   maxFileBytes?: number
   maxRoomBytes?: number
+  /**
+   * Migration hook: reuse the exact attachment id from the source host so
+   * migrated messages keep a valid `attachment_id` reference.
+   */
+  attachmentId?: string
+  /** Migration hook: preserved `room_attachments.message_seq`. */
+  messageSeq?: number | null
+  /** Migration hook: preserved `room_attachments.created_at`. */
+  createdAt?: string
 }
 
 export interface RoomAttachmentStoreOptions {
@@ -92,6 +107,43 @@ function toPositiveInt(raw: unknown): number | null {
 function normalizeKind(raw: unknown): string {
   const kind = typeof raw === 'string' ? raw.trim() : ''
   return kind || 'file'
+}
+
+/**
+ * Validate a client-supplied attachment id before it is persisted. Only a
+ * conservative identifier shape is accepted, so a path traversal or an
+ * encoded separator can never become part of a room/blob path.
+ */
+function normalizeAttachmentId(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null
+  const id = typeof raw === 'string' ? raw.trim() : ''
+  if (!id) return null
+  if (id.length > 200 || id.includes('..') || id.includes('/') || id.includes('\\')) {
+    throw new Error(tr('room.attachment.invalid_attachment_id', { id }))
+  }
+  if (id.includes('%') || id.includes('\u0000') || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
+    throw new Error(tr('room.attachment.invalid_attachment_id', { id }))
+  }
+  return id
+}
+
+function normalizeMessageSeq(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') return null
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value)) {
+    throw new Error(tr('room.attachment.invalid_message_seq', { seq: String(raw) }))
+  }
+  return value
+}
+
+function normalizeCreatedAt(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  if (!value) return null
+  if (!Number.isFinite(Date.parse(value))) {
+    throw new Error(tr('room.attachment.invalid_created_at', { value }))
+  }
+  return value
 }
 
 function rowToAttachment(row: Record<string, unknown>): RoomAttachmentRecord {
@@ -201,10 +253,34 @@ export class RoomAttachmentStore {
         kind TEXT NOT NULL,
         uploader_id TEXT NOT NULL,
         uploaded_bytes INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        target_attachment_id TEXT,
+        target_message_seq INTEGER,
+        target_created_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_room_uploads_room ON room_uploads(room_id, created_at);
     `)
+    this.migrateUploadColumns()
+  }
+
+  /**
+   * Migration hook columns are added incrementally so an attachment index
+   * created by an earlier release keeps opening without a manual reset.
+   */
+  private migrateUploadColumns(): void {
+    const columns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(room_uploads)').all() as Array<Record<string, unknown>>
+      ).map((row) => String(row['name'] ?? '')),
+    )
+    for (const addition of [
+      { name: 'target_attachment_id', ddl: 'target_attachment_id TEXT' },
+      { name: 'target_message_seq', ddl: 'target_message_seq INTEGER' },
+      { name: 'target_created_at', ddl: 'target_created_at TEXT' },
+    ]) {
+      if (columns.has(addition.name)) continue
+      this.db.exec(`ALTER TABLE room_uploads ADD COLUMN ${addition.ddl}`)
+    }
   }
 
   get databasePath(): string {
@@ -251,6 +327,18 @@ export class RoomAttachmentStore {
       uploader_id: String(row['uploader_id'] ?? ''),
       uploaded_bytes: Number(row['uploaded_bytes'] ?? 0),
       created_at: String(row['created_at'] ?? ''),
+      attachment_id:
+        typeof row['target_attachment_id'] === 'string' && row['target_attachment_id']
+          ? String(row['target_attachment_id'])
+          : null,
+      message_seq:
+        row['target_message_seq'] === null || row['target_message_seq'] === undefined
+          ? null
+          : Number(row['target_message_seq']),
+      target_created_at:
+        typeof row['target_created_at'] === 'string' && row['target_created_at']
+          ? String(row['target_created_at'])
+          : null,
     }
   }
 
@@ -292,19 +380,34 @@ export class RoomAttachmentStore {
         tr('room.attachment.file_too_large', { size: expectedSize, limit: maxFileBytes }),
       )
     }
-    const usage = this.getRoomUsageBytes(roomId)
-    if (usage + expectedSize > maxRoomBytes) {
-      throw new Error(
-        tr('room.attachment.quota_exceeded', {
-          requested: expectedSize,
-          used: usage,
-          limit: maxRoomBytes,
-        }),
-      )
-    }
     const mediaType = String(input.mediaType ?? '').trim() || 'application/octet-stream'
     const uploaderId = String(input.uploaderId ?? '').trim()
     if (!uploaderId) throw new Error(tr('room.attachment.uploader_required'))
+    const attachmentId = normalizeAttachmentId(input.attachmentId)
+    const messageSeq = normalizeMessageSeq(input.messageSeq)
+    const targetCreatedAt = normalizeCreatedAt(input.createdAt)
+    // Re-uploading an attachment that already exists in this room is a no-op
+    // that still creates a staged upload so the streaming caller can complete
+    // its chunk sequence idempotently (and without double-counting quota).
+    const existing = attachmentId
+      ? this.db
+          .prepare(
+            'SELECT 1 AS present FROM room_attachments WHERE room_id = ? AND attachment_id = ?',
+          )
+          .get(roomId, attachmentId)
+      : undefined
+    if (!existing) {
+      const usage = this.getRoomUsageBytes(roomId)
+      if (usage + expectedSize > maxRoomBytes) {
+        throw new Error(
+          tr('room.attachment.quota_exceeded', {
+            requested: expectedSize,
+            used: usage,
+            limit: maxRoomBytes,
+          }),
+        )
+      }
+    }
     const uploadId = `upl_${randomBytes(10).toString('hex')}`
     const createdAt = nowIso(this.now)
     mkdirSync(this.uploadDir(roomId), { recursive: true })
@@ -314,8 +417,9 @@ export class RoomAttachmentStore {
       .prepare(
         `INSERT INTO room_uploads
           (upload_id, room_id, filename, media_type, expected_size, sha256, kind,
-           uploader_id, uploaded_bytes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+           uploader_id, uploaded_bytes, created_at, target_attachment_id,
+           target_message_seq, target_created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
       )
       .run(
         uploadId,
@@ -327,6 +431,9 @@ export class RoomAttachmentStore {
         normalizeKind(input.kind),
         uploaderId,
         createdAt,
+        attachmentId,
+        messageSeq,
+        targetCreatedAt,
       )
     return { upload_id: uploadId, chunk_size: ROOM_ATTACHMENT_CHUNK_SIZE, uploaded_bytes: 0 }
   }
@@ -407,14 +514,35 @@ export class RoomAttachmentStore {
     } else {
       renameSync(partPath, blobPath)
     }
-    const attachmentId = `att_${randomBytes(10).toString('hex')}`
-    const createdAt = nowIso(this.now)
+    // Idempotent migration re-upload: the exact preserved id already exists on
+    // this host, so keep the existing row (including its pinned message_seq).
+    if (upload.attachment_id) {
+      const existing = this.getAttachment(upload.room_id, upload.attachment_id)
+      if (existing) {
+        this.db.prepare('DELETE FROM room_uploads WHERE upload_id = ?').run(upload.upload_id)
+        return {
+          attachment_id: existing.attachment_id,
+          room_id: existing.room_id,
+          sha256: existing.sha256,
+          filename: existing.filename,
+          media_type: existing.media_type,
+          size: existing.size,
+          kind: existing.kind,
+          uploader_id: existing.uploader_id,
+          message_seq: existing.message_seq,
+          created_at: existing.created_at,
+          last_access_at: existing.last_access_at,
+        }
+      }
+    }
+    const attachmentId = upload.attachment_id ?? `att_${randomBytes(10).toString('hex')}`
+    const createdAt = upload.target_created_at ?? nowIso(this.now)
     this.db
       .prepare(
         `INSERT INTO room_attachments
           (attachment_id, room_id, sha256, filename, media_type, size, kind,
            uploader_id, message_seq, created_at, last_access_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         attachmentId,
@@ -425,6 +553,7 @@ export class RoomAttachmentStore {
         upload.uploaded_bytes,
         upload.kind,
         upload.uploader_id,
+        upload.message_seq,
         createdAt,
         createdAt,
       )
@@ -438,10 +567,36 @@ export class RoomAttachmentStore {
       size: upload.uploaded_bytes,
       kind: upload.kind,
       uploader_id: upload.uploader_id,
-      message_seq: null,
+      message_seq: upload.message_seq,
       created_at: createdAt,
       last_access_at: createdAt,
     }
+  }
+
+  /** Every attachment row owned by a room, ordered for deterministic migration. */
+  listRoomAttachments(roomId: string): RoomAttachmentRecord[] {
+    this.assertOpen()
+    const room = this.fileSafeRoomId(roomId)
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM room_attachments
+         WHERE room_id = ?
+         ORDER BY created_at ASC, attachment_id ASC`,
+      )
+      .all(room) as Array<Record<string, unknown>>
+    return rows.map(rowToAttachment)
+  }
+
+  /** Whether a room already owns this exact attachment id. */
+  hasAttachment(roomId: string, attachmentId: string): boolean {
+    this.assertOpen()
+    const room = this.fileSafeRoomId(roomId)
+    const id = String(attachmentId ?? '').trim()
+    if (!id) return false
+    const row = this.db
+      .prepare('SELECT 1 AS present FROM room_attachments WHERE room_id = ? AND attachment_id = ?')
+      .get(room, id) as Record<string, unknown> | undefined
+    return Boolean(row)
   }
 
   getAttachment(roomId: string, attachmentId: string): RoomAttachmentWithPath | null {
