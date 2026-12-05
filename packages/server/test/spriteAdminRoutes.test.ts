@@ -9,7 +9,7 @@ import {
   SpriteManager,
   UsageStatsStore,
 } from '@coworker/core'
-import { createHarness, mountApp } from './helpers/runtimeHarness.js'
+import { createHarness, mountApp, waitFor } from './helpers/runtimeHarness.js'
 
 const ADMIN = { authorization: 'Bearer adm-tok', 'content-type': 'application/json' }
 
@@ -21,7 +21,7 @@ describe('admin sprite API', () => {
     }
   })
 
-  async function boot(options: { hostName?: string } = {}) {
+  async function boot(options: { hostName?: string; startLoops?: boolean } = {}) {
     const harness = await createHarness({ adminToken: 'adm-tok' })
     cleanups.push(() => harness.close())
     const bubbles = new BubbleManager()
@@ -32,7 +32,7 @@ describe('admin sprite API', () => {
       workspaceRoot: harness.tmp,
       hostName: options.hostName ?? 'Main',
       maxActiveSprites: 10,
-      startLoops: false,
+      startLoops: options.startLoops ?? false,
       messaging: {
         mainInbox: harness.runtime.inboxWatcher,
         external: {
@@ -324,6 +324,45 @@ describe('admin sprite API', () => {
     expect(unarchived.status).toBe(200)
     const unarchiveAgain = await post('/api/admin/sprites/spr_courier/unarchive')
     expect(unarchiveAgain.status).toBe(409)
+  })
+
+  it('wakes a passively sleeping sprite for one more round without a message', async () => {
+    const { post, sprites } = await boot({ startLoops: true })
+    const created = await post('/api/admin/sprites', {
+      name: 'Night Owl',
+      role: 'Watches the queue overnight',
+      sprite_id: 'spr_owl',
+    })
+    expect(created.status).toBe(201)
+    const handle = sprites.get('spr_owl')
+    expect(handle).not.toBeNull()
+    // Passive sprites park in a rest that costs no model calls.
+    expect(await waitFor(() => handle!.runtime.state.is_sleeping, 5_000)).toBe(true)
+    expect(handle!.runtime.state.cycle_count).toBe(0)
+    expect(handle!.runtime.shortTerm.all()).toHaveLength(0)
+
+    const resumed = await post('/api/admin/sprites/spr_owl/resume')
+    expect(resumed.status).toBe(200)
+    expect(await resumed.json()).toMatchObject({ resumed: true })
+    // The click arrives as an external event, so a context-free sprite still has a prompt.
+    expect(
+      await waitFor(
+        () =>
+          handle!.runtime.shortTerm
+            .all()
+            .some((message) => message.role === 'user' && message.source === 'system'),
+        5_000,
+      ),
+    ).toBe(true)
+    expect(await waitFor(() => handle!.runtime.state.cycle_count > 0, 5_000)).toBe(true)
+
+    const unknown = await post('/api/admin/sprites/spr_missing/resume')
+    expect(unknown.status).toBe(404)
+
+    expect((await post('/api/admin/sprites/spr_owl/archive')).status).toBe(200)
+    const archived = await post('/api/admin/sprites/spr_owl/resume')
+    expect(archived.status).toBe(409)
+    expect(await archived.json()).toMatchObject({ code: 'api.admin.sprite_archived' })
   })
 
   it('refuses a name that collides with a sibling or with the main line, with a stable code', async () => {
