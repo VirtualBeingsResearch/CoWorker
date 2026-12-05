@@ -2,7 +2,20 @@ const REGISTRATION_PATH = /^\/api\/communicate\/register\/[^/%\\]+$/
 const SSE_PATH = /^\/sse\/[^/%\\]+$/
 const ROOM_PATH = /^\/api\/rooms\/([^/]+)(\/messages)?$/
 const ROOM_SUBPATH =
-  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
+  /^\/api\/rooms\/([^/]+)\/(messages|members|leave|transfer-owner|announcement|board|forward|search|read-receipts|read|typing|operations|attachments|analytics|member-dm)(?:\/([^/%\\]+))?(?:\/([^/%\\]+))?$/
+const PEER_INVITE_ACTION = /^\/api\/peer\/invites\/([^/%\\]+)\/(accept|decline)$/
+
+/** Paths that carry F2F peer traffic (and stay token protected). */
+function peerRouteAllowed(method: string, pathname: string): boolean {
+  if (pathname === '/a2a') return method === 'POST'
+  if (pathname === '/api/peer/card' || pathname === '/api/peer/stream') return method === 'GET'
+  if (pathname === '/api/peer/invites') return method === 'GET'
+  const invite = PEER_INVITE_ACTION.exec(pathname)
+  if (!invite) return false
+  const inviteId = invite[1]!
+  if (!inviteId || inviteId === '.' || inviteId === '..') return false
+  return method === 'POST'
+}
 
 /**
  * A single room identifier. Percent-encoded characters are rejected so an
@@ -62,6 +75,8 @@ function roomRouteAllowed(method: string, pathname: string): boolean {
     case 'operations':
     case 'analytics':
       return method === 'GET'
+    case 'member-dm':
+      return !second && method === 'POST'
     case 'attachments':
       if (second === 'init' || second === 'prune') return method === 'POST'
       if (third === 'chunk') return method === 'PUT'
@@ -95,5 +110,6 @@ export function relayRouteAllowed(method: string, pathname: string): boolean {
   if (m === 'GET' && pathname === '/api/mailbox/unread') return true
   if (m === 'GET' && pathname === '/api/attention/snapshot') return true
   if (roomRouteAllowed(m, pathname)) return true
+  if (peerRouteAllowed(m, pathname)) return true
   return false
 }

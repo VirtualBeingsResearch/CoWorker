@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   createReadStream,
   existsSync,
@@ -52,6 +52,11 @@ import type {
   RoomMemberKind,
   RoomPostInput,
   RoomRecord,
+  A2aAgentCard,
+  NodeIdentity,
+  PeerManager,
+  PendingRoomInvite,
+  SignedPeerEnvelope,
 } from '@coworker/core'
 import {
   isAttentionMode,
@@ -78,6 +83,8 @@ import {
   type TunnelManager,
   type WebhookTriggerSource,
   type WebSearchProviderConfig,
+  verifyPeerRequestSignature,
+  COWORKER_A2A_PEER_EXTENSION_URI,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
@@ -202,6 +209,8 @@ export interface ServerAppOptions {
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
+  nodeIdentity?: NodeIdentity
+  peers?: PeerManager
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -356,6 +365,9 @@ export function createApp(options: ServerAppOptions): Hono {
           'Content-Type',
           'X-Coworker-Conversation-Id',
           'X-Coworker-Trigger-Token',
+          'X-Coworker-Node-Id',
+          'X-Coworker-Timestamp',
+          'X-Coworker-Signature',
         ],
       }),
     )
@@ -423,6 +435,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (!authenticated) {
         return c.json({
           status: lifecycle,
+          node_id: options.nodeIdentity?.node_id,
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
@@ -439,6 +452,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
+        node_id: options.nodeIdentity?.node_id,
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -459,6 +473,7 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
+      node_id: options.nodeIdentity?.node_id,
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
@@ -467,6 +482,22 @@ export function createApp(options: ServerAppOptions): Hono {
       ...(usageSnap ? { usage_stats: usageSnap } : {}),
     })
   })
+
+  /**
+   * Public Agent Card discovery is opt-in. It is 404 by default and, when
+   * enabled, exposes only the privacy-minimal card: `skills: []`, no private
+   * sprites, and no internal configuration.
+   */
+  const publicAgentCard = (c: Context) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.peers || !options.peers.getSettings().public_card_enabled) {
+      return c.json({ detail: 'Not found' }, 404)
+    }
+    const origin = new URL(c.req.url).origin
+    return c.json(options.peers.buildCard({ includeActors: false, baseUrl: origin }))
+  }
+  app.get('/.well-known/agent-card.json', publicAgentCard)
+  app.get('/.well-known/agent.json', publicAgentCard)
 
   app.get('/profile', (c) => {
     if (tokens.isExplicit) {
@@ -1349,6 +1380,56 @@ export function createApp(options: ServerAppOptions): Hono {
     return raw && typeof raw === 'object' && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : null
+  }
+
+  /**
+   * Accept either a communication bearer token or a signed F2F peer request.
+   * The peer headers are verified against the roster's Ed25519 key; a node
+   * that is not explicitly paired can never reach a peer route.
+   */
+  function peerOrCommunicationAuth(
+    c: Context,
+    rawBody = '',
+  ): { response: Response | null; nodeId: string | null } {
+    const communication = requireCommunicationAuth(c.req.header('authorization'))
+    if (communication.ok) return { response: null, nodeId: null }
+
+    const nodeId = c.req.header('x-coworker-node-id')?.trim() || ''
+    const timestamp = c.req.header('x-coworker-timestamp')?.trim() || ''
+    const signature = c.req.header('x-coworker-signature')?.trim() || ''
+    if (nodeId && timestamp && signature) {
+      const peer = options.peers?.getPeer(nodeId) ?? null
+      if (!peer || !peer.enabled || peer.kind !== 'coworker' || !peer.public_key) {
+        return {
+          response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 403),
+          nodeId: null,
+        }
+      }
+      const verified = verifyPeerRequestSignature({
+        nodeId,
+        timestamp,
+        signature,
+        body: rawBody,
+        publicKeyB64: peer.public_key,
+      })
+      if (!verified) {
+        return {
+          response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 401),
+          nodeId: null,
+        }
+      }
+      return { response: null, nodeId }
+    }
+
+    // A local instance without an explicit communication token keeps its
+    // historical open REST surface (Relay requests are always token-gated).
+    if (!tokens.isExplicit && !isRelayRequest(c)) {
+      return { response: null, nodeId: null }
+    }
+    return {
+      response: c.json({ detail: communication.detail }, communication.status),
+      nodeId: null,
+    }
   }
 
   /** Room configuration fields shared by create and patch payloads. */
@@ -2608,6 +2689,402 @@ export function createApp(options: ServerAppOptions): Hono {
 
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
+
+  // ---------------------------------------------------------------------------
+  // F2F peer surface: private card, standard A2A JSON-RPC, SSE, and invites.
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/peer/card', (c) => {
+    const auth = peerOrCommunicationAuth(c)
+    if (auth.response) return auth.response
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    c.header('Cache-Control', 'no-store')
+    const origin = new URL(c.req.url).origin
+    return c.json(
+      options.peers.buildCard({
+        includeActors: true,
+        baseUrl: origin,
+        ...(auth.nodeId ? { peerNodeId: auth.nodeId } : {}),
+      }),
+    )
+  })
+
+  app.post('/a2a', async (c) => {
+    const raw = await c.req.text().catch(() => '')
+    const auth = peerOrCommunicationAuth(c, raw)
+    if (auth.response) return auth.response
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    let body: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return c.json({ detail: tr('peer.api.a2a_invalid') }, 400)
+      }
+      body = parsed as Record<string, unknown>
+    } catch {
+      return c.json({ detail: tr('peer.api.a2a_invalid') }, 400)
+    }
+    const rpcId = body['id'] ?? null
+    if (body['jsonrpc'] !== '2.0' || typeof body['method'] !== 'string') {
+      return c.json(
+        {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32600, message: tr('peer.api.a2a_invalid') },
+        },
+        400,
+      )
+    }
+    const method = body['method']
+    if (method !== 'message/send') {
+      return c.json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        error: {
+          code: -32601,
+          message: tr('peer.a2a_method_unsupported', { method }),
+        },
+      })
+    }
+    const params = body['params']
+    const message =
+      params && typeof params === 'object' && !Array.isArray(params)
+        ? (params as Record<string, unknown>)['message']
+        : undefined
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      return c.json(
+        {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32602, message: tr('peer.api.a2a_message_required') },
+        },
+        400,
+      )
+    }
+    const messageRecord = message as Record<string, unknown>
+    const contextId =
+      typeof messageRecord['contextId'] === 'string' ? messageRecord['contextId'].trim() : ''
+    const messageId =
+      typeof messageRecord['messageId'] === 'string'
+        ? messageRecord['messageId'].trim()
+        : `a2a_${randomBytes(8).toString('hex')}`
+    const metadata =
+      messageRecord['metadata'] &&
+      typeof messageRecord['metadata'] === 'object' &&
+      !Array.isArray(messageRecord['metadata'])
+        ? (messageRecord['metadata'] as Record<string, unknown>)
+        : {}
+    const rawEnvelope = metadata[COWORKER_A2A_PEER_EXTENSION_URI]
+    if (rawEnvelope !== undefined) {
+      try {
+        const envelope = rawEnvelope as SignedPeerEnvelope
+        await options.peers.handleInboundEnvelope(envelope)
+        return c.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            kind: 'task',
+            id: envelope.event_id,
+            contextId: contextId || `peer:${envelope.from_node_id}`,
+            status: { state: 'completed' },
+          },
+        })
+      } catch (err) {
+        return c.json({ detail: err instanceof Error ? err.message : String(err) }, 403)
+      }
+    }
+    const parts = Array.isArray(messageRecord['parts']) ? messageRecord['parts'] : []
+    const text = parts
+      .map((part) =>
+        part && typeof part === 'object' && !Array.isArray(part)
+          ? typeof (part as Record<string, unknown>)['text'] === 'string'
+            ? String((part as Record<string, unknown>)['text'])
+            : ''
+          : '',
+      )
+      .filter(Boolean)
+      .join('\n')
+    if (!hasInboundContent(text)) {
+      return c.json(
+        {
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32602, message: tr('peer.api.a2a_message_required') },
+        },
+        400,
+      )
+    }
+    runtime.inboxWatcher.push(
+      {
+        participant_id: auth.nodeId ? `a2a:${auth.nodeId}` : 'a2a:external',
+        content: text,
+        conversation_id: contextId || null,
+        source: 'a2a',
+        raw: { jsonrpc_id: rpcId, message_id: messageId },
+      },
+      { wake: true },
+    )
+    return c.json({
+      jsonrpc: '2.0',
+      id: rpcId,
+      result: {
+        kind: 'task',
+        id: messageId,
+        contextId: contextId || `a2a:${messageId}`,
+        status: { state: 'submitted' },
+      },
+    })
+  })
+
+  app.get('/api/peer/stream', (c) => {
+    const auth = peerOrCommunicationAuth(c)
+    if (auth.response) return auth.response
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const peers = options.peers
+    const encoder = new TextEncoder()
+    let cleanup = () => {}
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false
+        let pingTimer: NodeJS.Timeout | null = null
+        let unsubscribe = () => {}
+        const safeEnqueue = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            cleanup()
+          }
+        }
+        cleanup = () => {
+          if (closed) return
+          closed = true
+          if (pingTimer) {
+            clearInterval(pingTimer)
+            pingTimer = null
+          }
+          unsubscribe()
+          c.req.raw.signal?.removeEventListener('abort', cleanup)
+          try {
+            controller.close()
+          } catch {
+            // Already closed.
+          }
+        }
+        unsubscribe = peers.subscribePeerStream(auth.nodeId, (event) => {
+          safeEnqueue(formatSseData(JSON.stringify(event)))
+        })
+        c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
+        safeEnqueue(': connected\n\n')
+        pingTimer = setInterval(() => {
+          safeEnqueue(': ping\n\n')
+        }, 25_000)
+        pingTimer.unref?.()
+      },
+      cancel() {
+        cleanup()
+      },
+    })
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    })
+  })
+
+  app.get('/api/peer/invites', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    return c.json({ invites: options.peers.listInvites() })
+  })
+
+  const inviteAction = (action: 'accept' | 'decline') => (c: Context) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const inviteId = c.req.param('invite_id') ?? ''
+    try {
+      const invite: PendingRoomInvite =
+        action === 'accept'
+          ? options.peers.acceptInvite(inviteId)
+          : options.peers.declineInvite(inviteId)
+      return c.json({ invite })
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 404)
+    }
+  }
+  app.post('/api/peer/invites/:invite_id/accept', inviteAction('accept'))
+  app.post('/api/peer/invites/:invite_id/decline', inviteAction('decline'))
+
+  app.post('/api/rooms/:room_id/member-dm', async (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
+    const roomId = c.req.param('room_id') ?? ''
+    const room = options.rooms.getRoom(roomId)
+    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const targetId =
+      (typeof body['member_id'] === 'string' ? body['member_id'] : '') ||
+      (typeof body['target_member_id'] === 'string' ? body['target_member_id'] : '') ||
+      (typeof body['to'] === 'string' ? body['to'] : '')
+    if (!targetId.trim()) {
+      return c.json({ detail: tr('peer.api.member_dm_target_required') }, 422)
+    }
+    const senderId =
+      (typeof body['sender_id'] === 'string' ? body['sender_id'] : '') ||
+      (typeof body['caller_id'] === 'string' ? body['caller_id'] : '')
+    const caller = senderId.trim() || roomCallerFromBody(room, body)
+    const content =
+      typeof body['content'] === 'string'
+        ? body['content']
+        : typeof body['message'] === 'string'
+          ? body['message']
+          : ''
+    try {
+      return c.json(await options.rooms.relayMemberDm(room.id, caller, targetId, content), 201)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  // ---------------------------------------------------------------------------
+  // Admin peer management. These routes stay unreachable through Relay E2EE.
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/admin/peers', (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    return c.json({
+      node_id: options.nodeIdentity?.node_id ?? options.peers.identity.node_id,
+      settings: options.peers.getSettings(),
+      peers: options.peers.listPeers(),
+      invites: options.peers.listInvites(),
+    })
+  })
+
+  app.get('/api/admin/peers/card', (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const origin = new URL(c.req.url).origin
+    return c.json(options.peers.encodeCardBundle({ includeActors: true, baseUrl: origin }))
+  })
+
+  app.patch('/api/admin/peers/settings', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const patch: Partial<{
+      public_card_enabled: boolean
+      default_exposed_sprites: 'all' | 'none' | string[]
+    }> = {}
+    if (body['public_card_enabled'] !== undefined) {
+      patch.public_card_enabled = Boolean(body['public_card_enabled'])
+    }
+    if (body['default_exposed_sprites'] !== undefined) {
+      const raw = body['default_exposed_sprites']
+      if (raw !== 'all' && raw !== 'none' && !Array.isArray(raw)) {
+        return c.json({ detail: tr('peer.api.peer_settings_invalid') }, 422)
+      }
+      patch.default_exposed_sprites = raw as 'all' | 'none' | string[]
+    }
+    try {
+      const settings = options.peers.updateSettings(patch)
+      return c.json({ ...settings, settings })
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.post('/api/admin/peers', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const card = body['card']
+    const bundle =
+      typeof body['pairing_bundle'] === 'string'
+        ? body['pairing_bundle']
+        : typeof body['bundle'] === 'string'
+          ? body['bundle']
+          : typeof card === 'string'
+            ? card
+            : ''
+    if (!bundle && (!card || typeof card !== 'object' || Array.isArray(card))) {
+      return c.json({ detail: tr('peer.api.peer_card_required') }, 422)
+    }
+    try {
+      const peer = options.peers.upsertPeerFromCard({
+        cardOrBundle:
+          typeof card === 'object' && card && !Array.isArray(card)
+            ? (card as A2aAgentCard)
+            : bundle,
+        ...(typeof body['display_name'] === 'string' ? { displayName: body['display_name'] } : {}),
+        ...(typeof body['auth_token'] === 'string' ? { authToken: body['auth_token'] } : {}),
+        ...(body['exposed_sprites'] !== undefined
+          ? { exposedSprites: body['exposed_sprites'] as 'all' | 'none' | string[] }
+          : {}),
+        ...(body['allow_auto_join_rooms'] !== undefined
+          ? { allowAutoJoinRooms: Boolean(body['allow_auto_join_rooms']) }
+          : {}),
+      })
+      return c.json(peer, 201)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.patch('/api/admin/peers/:node_id', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const nodeId = c.req.param('node_id') ?? ''
+    if (!options.peers.getPeer(nodeId)) {
+      return c.json({ detail: tr('peer.api.peer_missing', { node_id: nodeId }) }, 404)
+    }
+    try {
+      const peer = options.peers.updatePeer(nodeId, {
+        ...(body['enabled'] !== undefined ? { enabled: Boolean(body['enabled']) } : {}),
+        ...(typeof body['display_name'] === 'string' ? { display_name: body['display_name'] } : {}),
+        ...(body['exposed_sprites'] !== undefined
+          ? { exposed_sprites: body['exposed_sprites'] as 'all' | 'none' | string[] }
+          : {}),
+        ...(body['allow_auto_join_rooms'] !== undefined
+          ? { allow_auto_join_rooms: Boolean(body['allow_auto_join_rooms']) }
+          : {}),
+        ...(typeof body['auth_token'] === 'string' || body['auth_token'] === null
+          ? { auth_token: body['auth_token'] as string | null }
+          : {}),
+      })
+      return c.json(peer)
+    } catch (err) {
+      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.delete('/api/admin/peers/:node_id', (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
+    const nodeId = c.req.param('node_id') ?? ''
+    if (!options.peers.removePeer(nodeId)) {
+      return c.json({ detail: tr('peer.api.peer_missing', { node_id: nodeId }) }, 404)
+    }
+    return c.json({ deleted: true, node_id: nodeId })
+  })
 
   app.route(
     '/v1',

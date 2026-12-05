@@ -75,6 +75,9 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  loadOrCreateNodeIdentity,
+  PeerManager,
+  type NodeIdentity,
   defaultModelForType,
   MailboxStore,
   MarkdownAssetLoader,
@@ -593,6 +596,8 @@ export async function createRuntimeFromConfig(
   roomManager: RoomManager
   roomAttachments: RoomAttachmentStore
   analytics: AnalyticsStore
+  nodeIdentity: NodeIdentity
+  peerManager: PeerManager
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -1271,10 +1276,22 @@ export async function createRuntimeFromConfig(
     roomAttachments.close()
     nodeAnalytics.close()
   })
+  const nodeIdentity = loadOrCreateNodeIdentity(config.dataDir)
+  let peerManagerRef: PeerManager | null = null
+  let peerEndpointSnapshot: () => { direct_urls: string[]; relay_url?: string } = () => ({
+    direct_urls: [],
+  })
+  let peerSpriteSnapshot: () => Array<{
+    id: string
+    name: string
+    role?: string
+    status?: string
+  }> = () => []
   const roomManager = new RoomManager({
     dataDir: config.dataDir,
     mailbox,
     router: attentionRouter,
+    hostNodeId: nodeIdentity.node_id,
     analytics: nodeAnalytics,
     attachments: roomAttachments,
     onRoomMessage: (event) => {
@@ -1293,6 +1310,33 @@ export async function createRuntimeFromConfig(
         data: event,
       })
     },
+    forwardPeerRoomMessage: async (targetNodeId, event) => {
+      await peerManagerRef?.forwardRoomMessageToPeer(targetNodeId, event)
+    },
+    forwardPeerMemberDm: async (request) => {
+      const peers = peerManagerRef
+      if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
+      const callerActor =
+        request.caller.remote_actor?.trim() ||
+        (request.caller.kind === 'sprite'
+          ? request.caller.id.startsWith('sprite:')
+            ? request.caller.id
+            : `sprite:${request.caller.id}`
+          : request.caller.id)
+      await peers.sendPeerDm({
+        fromActor: callerActor,
+        fromName: request.caller.display_name,
+        targetNodeId: request.targetNodeId,
+        targetActor: request.targetActor,
+        content: request.content,
+        extra: {
+          room_id: request.room.id,
+          room_name: request.room.name,
+          room_channel_key: request.channel_key,
+          target_member_id: request.targetMemberId,
+        },
+      })
+    },
     forwardLocalAgent: async (request) => {
       await channels.dispatch({
         participant_id: request.participant_id,
@@ -1303,6 +1347,25 @@ export async function createRuntimeFromConfig(
     },
   })
   roomManagerRef = roomManager
+  const peerManager = new PeerManager({
+    dataDir: config.dataDir,
+    identity: nodeIdentity,
+    mailbox,
+    router: attentionRouter,
+    rooms: () => roomManager,
+    analytics: nodeAnalytics,
+    getMainDisplayName: () => identity.name,
+    listSprites: () => peerSpriteSnapshot(),
+    getLocalEndpoints: () => peerEndpointSnapshot(),
+    onPeerEvent: (event) => {
+      streamHub.broadcast({
+        type: typeof event['type'] === 'string' ? event['type'] : 'peer.event',
+        data: event,
+      })
+    },
+  })
+  peerManagerRef = peerManager
+  runtime.addCloseHook(() => peerManager.close())
 
   // Folded Workbench prompts and command results live under
   // `<dataDir>/workbench/detail`; no registry directory/config knob remains.
@@ -1399,6 +1462,7 @@ export async function createRuntimeFromConfig(
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
     getRooms: () => roomManager,
+    getPeers: () => peerManager,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1578,6 +1642,7 @@ export async function createRuntimeFromConfig(
     handoffMatcher,
     getAttentionControl: () => attentionControl,
     getRooms: () => roomManager,
+    getPeers: () => peerManager,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1634,6 +1699,13 @@ export async function createRuntimeFromConfig(
     interactionLogRotationBytes: rotationBytes,
   })
   spriteManager = spriteHost
+  peerSpriteSnapshot = () =>
+    spriteHost.listActive().map((manifest) => ({
+      id: manifest.id,
+      name: manifest.name,
+      ...(manifest.role ? { role: manifest.role } : {}),
+      ...(manifest.status ? { status: manifest.status } : {}),
+    }))
   trafficStore.setDefaultOutboundActor(() => ({
     actor: 'main',
     ...(identity.name ? { actor_name: identity.name } : {}),
@@ -1741,6 +1813,14 @@ export async function createRuntimeFromConfig(
     port: effectivePort,
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
+  peerEndpointSnapshot = () => {
+    const host = effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+    const direct = [
+      ...(tunnelManager.url ? [tunnelManager.url] : []),
+      `http://${host}:${effectivePort}`,
+    ]
+    return { direct_urls: direct }
+  }
 
   const relayClient = new RelayClient({
     config,
@@ -1781,6 +1861,8 @@ export async function createRuntimeFromConfig(
     roomManager,
     roomAttachments,
     analytics: nodeAnalytics,
+    nodeIdentity,
+    peerManager,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -2223,6 +2305,8 @@ async function main(): Promise<void> {
     roomManager,
     roomAttachments,
     analytics: nodeAnalytics,
+    nodeIdentity,
+    peerManager,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2273,6 +2357,8 @@ async function main(): Promise<void> {
     rooms: roomManager,
     roomAttachments,
     analytics: nodeAnalytics,
+    nodeIdentity,
+    peers: peerManager,
     relayClient,
     tunnelManager,
     auditStore,

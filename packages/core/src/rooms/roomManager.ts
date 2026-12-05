@@ -13,10 +13,10 @@ import type { RoomAttachmentStore } from './attachmentStore.js'
 const log = getLogger('core.rooms')
 
 export const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
-const MEMBER_ID_PATTERN = /^[^\s@]{1,64}$/
+const MEMBER_ID_PATTERN = /^[^\s@]{1,64}(?:@[A-Za-z0-9._-]{1,64})?$/
 const BOARD_ITEM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
-export type RoomMemberKind = 'user' | 'main' | 'sprite' | 'local_agent'
+export type RoomMemberKind = 'user' | 'main' | 'sprite' | 'local_agent' | 'peer'
 export type RoomDefaultUnmentionedPolicy = 'main_only' | 'member_modes'
 export type RoomMemberAttentionMode = AttentionMode | 'mention_only'
 export type RoomMemberRole = 'owner' | 'admin' | 'member'
@@ -72,6 +72,10 @@ export interface RoomMember {
   display_name: string
   attention_mode: RoomMemberAttentionMode
   participant_id?: string
+  /** Owning node of a remote participant; absent for local members. */
+  node_id?: string
+  /** The actor address on that node, e.g. `main` or `sprite:<id>`. */
+  remote_actor?: string
   /** Room-scoped authority; loaded rooms without a role default to `member`. */
   role: RoomMemberRole
   /** Only active members remain in `RoomRecord.members`. */
@@ -84,6 +88,8 @@ export interface RoomRecord {
   id: string
   name: string
   description: string
+  /** Authoritative host node; local rooms populate it from `options.hostNodeId`. */
+  host_node_id?: string
   members: RoomMember[]
   default_unmentioned_policy: RoomDefaultUnmentionedPolicy
   max_auto_hops: number
@@ -131,6 +137,8 @@ export interface RoomMemberInput {
   display_name?: string
   attention_mode?: RoomMemberAttentionMode
   participant_id?: string
+  node_id?: string
+  remote_actor?: string
   role?: RoomMemberRole
   status?: RoomMemberStatus
   joined_at_seq?: number
@@ -167,6 +175,10 @@ export interface RoomPostInput {
   created_at?: string
   reply_to_id?: string | null
   thread_root_id?: string | null
+  /** Exact origin node of a forwarded peer post; recorded in `message.extra`. */
+  speaker_node_id?: string
+  /** Exact remote actor of a forwarded peer post (`main` / `sprite:<id>`). */
+  speaker_actor?: string
   forwarded_items?: Array<{
     source_channel?: string
     source_message_id?: string
@@ -324,16 +336,42 @@ export interface RoomManagerOptions {
   mailbox: MailboxStore
   router: AttentionRouter
   now?: () => Date
+  /** F2F node that hosts locally created rooms. */
+  hostNodeId?: string
   /** Broadcast callback used to fan `room.message` out to DSH/Stream clients. */
   onRoomMessage?: (event: RoomMessageEvent) => void | Promise<void>
   /** Broadcast callback for governance, edit, reaction, and receipt events. */
   onRoomEvent?: (event: RoomBroadcastEvent) => void | Promise<void>
   /** Bridges an explicitly mentioned local agent; room chatter never reaches it. */
   forwardLocalAgent?: (request: LocalAgentForwardRequest) => void | Promise<void>
+  /** Sends one standard `{ room, message, mentions }` broadcast per remote node. */
+  forwardPeerRoomMessage?: (targetNodeId: string, event: RoomMessageEvent) => void | Promise<void>
+  /** Relays one room-scoped member DM to a remote peer member. */
+  forwardPeerMemberDm?: (request: PeerMemberDmForwardRequest) => void | Promise<void>
   /** Metadata-only room/member analytics. Never receives message text. */
   analytics?: AnalyticsStore
   /** Content-addressed room attachment storage used for cascade deletion. */
   attachments?: RoomAttachmentStore
+}
+
+export interface PeerMemberDmForwardRequest {
+  targetNodeId: string
+  targetMemberId: string
+  targetActor: string
+  room: RoomRecord
+  message: MailboxMessage
+  channel_key: string
+  caller: RoomMember
+  target: RoomMember
+  content: string
+}
+
+export interface RoomMemberDmResult {
+  room: RoomRecord
+  message: MailboxMessage
+  target_member_id: string
+  channel_key: string
+  delivered: 'local' | 'peer'
 }
 
 export interface RoomDirectory {
@@ -345,7 +383,7 @@ interface PersistedRooms {
   rooms: RoomRecord[]
 }
 
-const MEMBER_KINDS: ReadonlySet<string> = new Set(['user', 'main', 'sprite', 'local_agent'])
+const MEMBER_KINDS: ReadonlySet<string> = new Set(['user', 'main', 'sprite', 'local_agent', 'peer'])
 const MEMBER_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'member'])
 const MEMBER_STATUSES: ReadonlySet<string> = new Set(['active', 'left', 'kicked'])
 const ROOM_KINDS: ReadonlySet<string> = new Set(['group', 'channel', 'space'])
@@ -374,7 +412,7 @@ function deepClone<T>(value: T): T {
 
 function defaultMemberMode(kind: RoomMemberKind): RoomMemberAttentionMode {
   if (kind === 'local_agent') return 'mention_only'
-  if (kind === 'sprite') return 'mention_or_badge'
+  if (kind === 'sprite' || kind === 'peer') return 'mention_or_badge'
   return 'immediate'
 }
 
@@ -483,6 +521,9 @@ function normalizeMember(raw: unknown): RoomMember {
   }
   const participant =
     typeof record['participant_id'] === 'string' ? record['participant_id'].trim() : ''
+  const nodeId = typeof record['node_id'] === 'string' ? record['node_id'].trim() : ''
+  const remoteActor =
+    typeof record['remote_actor'] === 'string' ? record['remote_actor'].trim() : ''
   const role = record['role']
   return {
     id,
@@ -491,6 +532,8 @@ function normalizeMember(raw: unknown): RoomMember {
     attention_mode:
       (attentionMode as RoomMemberAttentionMode | undefined) ?? defaultMemberMode(kind),
     ...(participant ? { participant_id: participant } : {}),
+    ...(nodeId ? { node_id: nodeId } : {}),
+    ...(remoteActor ? { remote_actor: remoteActor } : {}),
     role: isMemberRole(role) ? role : 'member',
     status: normalizeMemberStatus(record['status']),
     joined_at_seq: normalizeSeq(record['joined_at_seq'] ?? record['joinedAtSeq']),
@@ -547,6 +590,12 @@ function normalizeMembersForUpdate(
       source['historyVisibleFromSeq'] === undefined
     ) {
       member.history_visible_from_seq = previous.history_visible_from_seq
+    }
+    // Remote routing metadata is not visible in a member checklist; keep it
+    // when the caller saved the form without re-sending these fields.
+    if (source['node_id'] === undefined && previous.node_id) member.node_id = previous.node_id
+    if (source['remote_actor'] === undefined && previous.remote_actor) {
+      member.remote_actor = previous.remote_actor
     }
   }
   return normalized
@@ -739,10 +788,15 @@ function normalizePersistedRoom(raw: unknown): RoomRecord | null {
       typeof record['space_id'] === 'string' && record['space_id'].trim()
         ? record['space_id'].trim()
         : null
+    const hostNodeId =
+      typeof record['host_node_id'] === 'string' && record['host_node_id'].trim()
+        ? record['host_node_id'].trim()
+        : undefined
     return {
       id,
       name,
       description: typeof record['description'] === 'string' ? record['description'] : '',
+      ...(hostNodeId ? { host_node_id: hostNodeId } : {}),
       members,
       default_unmentioned_policy: normalizePolicy(record['default_unmentioned_policy']),
       max_auto_hops: normalizeMaxHops(record['max_auto_hops']),
@@ -1047,6 +1101,11 @@ export class RoomManager implements RoomDirectory {
   private readonly onRoomEvent: ((event: RoomBroadcastEvent) => void | Promise<void>) | null
   private readonly forwardLocalAgent:
     ((request: LocalAgentForwardRequest) => void | Promise<void>) | null
+  private readonly forwardPeerRoomMessage:
+    ((targetNodeId: string, event: RoomMessageEvent) => void | Promise<void>) | null
+  private readonly forwardPeerMemberDm:
+    ((request: PeerMemberDmForwardRequest) => void | Promise<void>) | null
+  private readonly hostNodeId: string | null
   private readonly analytics: AnalyticsStore | null
   private readonly attachments: RoomAttachmentStore | null
   private rooms = new Map<string, RoomRecord>()
@@ -1060,6 +1119,9 @@ export class RoomManager implements RoomDirectory {
     this.onRoomMessage = options.onRoomMessage ?? null
     this.onRoomEvent = options.onRoomEvent ?? null
     this.forwardLocalAgent = options.forwardLocalAgent ?? null
+    this.forwardPeerRoomMessage = options.forwardPeerRoomMessage ?? null
+    this.forwardPeerMemberDm = options.forwardPeerMemberDm ?? null
+    this.hostNodeId = options.hostNodeId?.trim() || null
     this.analytics = options.analytics ?? null
     this.attachments = options.attachments ?? null
     mkdirSync(path.dirname(this.roomsPath), { recursive: true })
@@ -1251,6 +1313,7 @@ export class RoomManager implements RoomDirectory {
       id,
       name,
       description: input.description?.trim() ?? '',
+      ...(this.hostNodeId ? { host_node_id: this.hostNodeId } : {}),
       members,
       default_unmentioned_policy: normalizePolicy(input.default_unmentioned_policy),
       max_auto_hops: normalizeMaxHops(input.max_auto_hops),
@@ -1729,6 +1792,20 @@ export class RoomManager implements RoomDirectory {
     if (room.revoked_member_ids?.includes(speakerId)) {
       throw new Error(tr('room.member_missing', { speaker: speakerId, room: room.name }))
     }
+    // A forwarded peer post carries its exact origin. Match that pair before
+    // the ordinary kind lookup so a remote sprite can never be confused with a
+    // local sprite that happens to share an id.
+    const speakerNodeId = input.speaker_node_id?.trim() ?? ''
+    const speakerActor = input.speaker_actor?.trim() ?? ''
+    if (speakerNodeId && speakerActor) {
+      const remote = room.members.find(
+        (candidate) =>
+          candidate.status === 'active' &&
+          candidate.node_id === speakerNodeId &&
+          (candidate.remote_actor?.trim() || candidate.id) === speakerActor,
+      )
+      if (remote) return remote
+    }
     if (input.speaker_kind === 'user') {
       const exact = room.members.find(
         (candidate) =>
@@ -2016,6 +2093,8 @@ export class RoomManager implements RoomDirectory {
         ...(mentionAll ? { mention_all: true } : {}),
         ...(replyToId ? { reply_to_id: replyToId } : {}),
         ...(threadRootId ? { thread_root_id: threadRootId } : {}),
+        ...(input.speaker_node_id ? { speaker_node_id: input.speaker_node_id } : {}),
+        ...(input.speaker_actor ? { speaker_actor: input.speaker_actor } : {}),
       },
     })
     // Pin uploaded files to the posted sequence so LRU pruning keeps them.
@@ -2147,6 +2226,44 @@ export class RoomManager implements RoomDirectory {
         log.warn(`room ${id}: member ${member.id} (${ownerId}) was not delivered:`, err)
       }
     }
+    // One standard broadcast per remote node, never one per remote sprite. The
+    // payload deliberately carries only `{ room, message, mentions }`; the
+    // receiver inspects room.members for its own node id and fans out locally.
+    if (this.forwardPeerRoomMessage) {
+      const peersByNode = new Map<string, RoomMember[]>()
+      for (const member of updatedRoom.members) {
+        if (member.kind !== 'peer' || member.status !== 'active') continue
+        const nodeId = member.node_id?.trim()
+        if (!nodeId) continue
+        const list = peersByNode.get(nodeId) ?? []
+        list.push(member)
+        peersByNode.set(nodeId, list)
+      }
+      const speakerNodeId = input.speaker_node_id?.trim() ?? ''
+      const speakerActor = input.speaker_actor?.trim() ?? ''
+      for (const [targetNodeId, members] of peersByNode) {
+        // On an echo round-trip the target node may have no participant in this
+        // room other than the exact actor that just spoke. In every other
+        // case the post is forwarded once so that node can deliver it to its
+        // main line and every other local sprite.
+        if (speakerNodeId === targetNodeId && speakerActor) {
+          const hasAnotherMember = members.some(
+            (member) => (member.remote_actor?.trim() || member.id) !== speakerActor,
+          )
+          if (!hasAnotherMember) continue
+        }
+        try {
+          await this.forwardPeerRoomMessage(targetNodeId, {
+            type: 'room.message',
+            room: this.copyRoom(updatedRoom),
+            message,
+            mentions: mentionIds,
+          })
+        } catch (err) {
+          log.warn(`room ${id}: forwarding to peer ${targetNodeId} failed:`, err)
+        }
+      }
+    }
     return {
       room: visibleRoom,
       message,
@@ -2154,6 +2271,107 @@ export class RoomManager implements RoomDirectory {
       deliveries,
       auto_hops_count: nextHops,
       loop_breaker: loopBreaker,
+    }
+  }
+
+  /**
+   * Room-scoped member DM. `room.allow_member_dm` is enforced here regardless
+   * of who calls, then the message is either routed to a local owner or
+   * forwarded over the peer link to the target's host node. The channel key is
+   * scoped to the sorted member pair so two member conversations can never
+   * collide.
+   */
+  async relayMemberDm(
+    roomId: string,
+    caller: RoomCallerInput,
+    targetMemberId: string,
+    content: string,
+  ): Promise<RoomMemberDmResult> {
+    const room = this.requireRoom(roomId)
+    const actor = this.resolveCaller(room, caller)
+    if (!room.allow_member_dm) {
+      throw new Error(tr('room.member_dm_disabled', { room: room.name }))
+    }
+    const targetId = targetMemberId.trim()
+    const target =
+      room.members.find(
+        (member) =>
+          member.status === 'active' &&
+          (member.id === targetId ||
+            member.participant_id === targetId ||
+            (member.node_id && member.node_id === targetId && member.kind === 'peer')),
+      ) ?? null
+    if (!target) {
+      throw new Error(tr('room.member_not_active', { member: targetId, room: room.name }))
+    }
+    const trimmed = String(content ?? '').trim()
+    if (!trimmed) throw new Error(tr('room.message_content_required'))
+    const channelKey = `room_dm:${room.id}:${[actor.id, target.id].sort().join(':')}`
+    const message = this.mailbox.appendMessage({
+      channel_key: channelKey,
+      channel_label: room.name,
+      speaker_kind: actor.kind,
+      speaker_id: actor.participant_id?.trim() || actor.id,
+      speaker_name: actor.display_name,
+      content: trimmed,
+      extra: {
+        room_id: room.id,
+        member_id: actor.id,
+        target_member_id: target.id,
+        direct_message: true,
+        room_dm: true,
+      },
+    })
+    if (target.kind === 'peer') {
+      const targetNodeId = target.node_id?.trim()
+      if (!targetNodeId) {
+        throw new Error(tr('room.dm_target_unavailable', { member: target.id }))
+      }
+      if (!this.forwardPeerMemberDm) {
+        throw new Error(tr('room.dm_target_unavailable', { member: target.id }))
+      }
+      await this.forwardPeerMemberDm({
+        targetNodeId,
+        targetMemberId: target.id,
+        targetActor: target.remote_actor?.trim() || target.id,
+        room: this.copyRoom(room),
+        message,
+        channel_key: channelKey,
+        caller: { ...actor },
+        target: { ...target },
+        content: trimmed,
+      })
+      return {
+        room: this.copyRoom(room),
+        message,
+        target_member_id: target.id,
+        channel_key: channelKey,
+        delivered: 'peer',
+      }
+    }
+    const ownerId = memberOwnerId(target)
+    if (!ownerId || (target.kind !== 'main' && target.kind !== 'sprite')) {
+      throw new Error(tr('room.dm_target_unavailable', { member: target.id }))
+    }
+    await this.router.routeInbound(ownerId, message, {
+      is_mention: true,
+      is_direct: true,
+      is_system_alert: false,
+      attention_mode: 'immediate',
+      render_content: tr('room.member_dm_inbound', {
+        room: room.name,
+        speaker: actor.display_name,
+        content: trimmed,
+      }),
+      source: 'room',
+      room_id: room.id,
+    })
+    return {
+      room: this.copyRoom(room),
+      message,
+      target_member_id: target.id,
+      channel_key: channelKey,
+      delivered: 'local',
     }
   }
 

@@ -57,6 +57,18 @@ export interface NodeAttentionAttribution {
   count: number
 }
 
+/** Node-private, metadata-only peer transport statistics. */
+export interface NodePeerStats {
+  peer_node_id: string
+  transport: string
+  requests: number
+  latency_ms_sum: number
+  bytes_sent: number
+  bytes_received: number
+  dedup_hits: number
+  outbox_retries: number
+}
+
 export interface NodeAnalyticsSummary {
   days: number
   since_day: string
@@ -70,6 +82,7 @@ export interface NodeAnalyticsSummary {
   by_channel: NodeChannelAttribution[]
   attention_routes: NodeAttentionAttribution[]
   room_activity: RoomAnalyticsTotals
+  peers: NodePeerStats[]
 }
 
 export interface AnalyticsStoreOptions {
@@ -183,6 +196,18 @@ export class AnalyticsStore {
         route TEXT NOT NULL,
         count INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, owner_id, route)
+      );
+      CREATE TABLE IF NOT EXISTS node_peer_stats (
+        day TEXT NOT NULL,
+        peer_node_id TEXT NOT NULL,
+        transport TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        latency_ms_sum INTEGER NOT NULL DEFAULT 0,
+        bytes_sent INTEGER NOT NULL DEFAULT 0,
+        bytes_received INTEGER NOT NULL DEFAULT 0,
+        dedup_hits INTEGER NOT NULL DEFAULT 0,
+        outbox_retries INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, peer_node_id, transport)
       );
     `)
   }
@@ -314,6 +339,50 @@ export class AnalyticsStore {
            count = node_attention_stats.count + 1`,
       )
       .run(day, ownerId, route)
+  }
+
+  /**
+   * Record one peer transport interaction. This table is node-private: it is
+   * exposed only through the administrator summary and never carries message
+   * text, peer names, or anything derived from content.
+   */
+  recordPeerMetric(input: {
+    peerNodeId: string
+    transport?: string
+    requests?: number
+    latencyMs?: number
+    bytesSent?: number
+    bytesReceived?: number
+    dedupHits?: number
+    outboxRetries?: number
+    createdAt?: string
+  }): void {
+    this.assertOpen()
+    const peerNodeId = input.peerNodeId.trim()
+    const transport = input.transport?.trim() || 'direct'
+    if (!peerNodeId) return
+    const day = this.dayOf(input.createdAt)
+    const requests = Math.max(0, Math.trunc(Number(input.requests) || 0))
+    const latency = Math.max(0, Math.trunc(Number(input.latencyMs) || 0))
+    const sent = Math.max(0, Math.trunc(Number(input.bytesSent) || 0))
+    const received = Math.max(0, Math.trunc(Number(input.bytesReceived) || 0))
+    const dedup = Math.max(0, Math.trunc(Number(input.dedupHits) || 0))
+    const retries = Math.max(0, Math.trunc(Number(input.outboxRetries) || 0))
+    this.db
+      .prepare(
+        `INSERT INTO node_peer_stats
+           (day, peer_node_id, transport, requests, latency_ms_sum, bytes_sent,
+            bytes_received, dedup_hits, outbox_retries)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day, peer_node_id, transport) DO UPDATE SET
+           requests = node_peer_stats.requests + excluded.requests,
+           latency_ms_sum = node_peer_stats.latency_ms_sum + excluded.latency_ms_sum,
+           bytes_sent = node_peer_stats.bytes_sent + excluded.bytes_sent,
+           bytes_received = node_peer_stats.bytes_received + excluded.bytes_received,
+           dedup_hits = node_peer_stats.dedup_hits + excluded.dedup_hits,
+           outbox_retries = node_peer_stats.outbox_retries + excluded.outbox_retries`,
+      )
+      .run(day, peerNodeId, transport, requests, latency, sent, received, dedup, retries)
   }
 
   getRoomAnalytics(
@@ -454,6 +523,21 @@ export class AnalyticsStore {
     for (const key of Object.keys(roomActivity) as Array<keyof RoomAnalyticsTotals>) {
       roomActivity[key] = Number(activityRow?.[key] ?? 0)
     }
+    const peerRows = this.db
+      .prepare(
+        `SELECT peer_node_id, transport,
+                SUM(requests) AS requests,
+                SUM(latency_ms_sum) AS latency_ms_sum,
+                SUM(bytes_sent) AS bytes_sent,
+                SUM(bytes_received) AS bytes_received,
+                SUM(dedup_hits) AS dedup_hits,
+                SUM(outbox_retries) AS outbox_retries
+         FROM node_peer_stats
+         WHERE day >= ?
+         GROUP BY peer_node_id, transport
+         ORDER BY peer_node_id ASC, transport ASC`,
+      )
+      .all(sinceDay) as Array<Record<string, unknown>>
     return {
       days,
       since_day: sinceDay,
@@ -474,6 +558,16 @@ export class AnalyticsStore {
         count: Number(row['total'] ?? 0),
       })),
       room_activity: roomActivity,
+      peers: peerRows.map((row) => ({
+        peer_node_id: String(row['peer_node_id'] ?? ''),
+        transport: String(row['transport'] ?? ''),
+        requests: Number(row['requests'] ?? 0),
+        latency_ms_sum: Number(row['latency_ms_sum'] ?? 0),
+        bytes_sent: Number(row['bytes_sent'] ?? 0),
+        bytes_received: Number(row['bytes_received'] ?? 0),
+        dedup_hits: Number(row['dedup_hits'] ?? 0),
+        outbox_retries: Number(row['outbox_retries'] ?? 0),
+      })),
     }
   }
 

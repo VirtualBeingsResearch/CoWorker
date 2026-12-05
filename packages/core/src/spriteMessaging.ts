@@ -5,6 +5,7 @@ import type { AttentionControl } from './attention/control.js'
 import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
+import type { PeerManager } from './peers/peerManager.js'
 import type { RoomManager } from './rooms/roomManager.js'
 import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
@@ -59,6 +60,51 @@ export function parseRoomParticipantId(raw: string): string | null {
   return ROOM_ID_PATTERN.test(id) ? id : null
 }
 
+export interface RemoteRoomAddress {
+  roomId: string
+  hostNodeId: string
+}
+
+const HOST_NODE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+const PEER_PARTICIPANT_PATTERN =
+  /^peer:([A-Za-z0-9._-]{1,64})(?::(main|user|sprite:[A-Za-z0-9_-]{1,64}))?$/
+
+/** Canonical address of a room hosted on another node: `room:<id>@<node>`. */
+export function remoteRoomParticipantId(roomId: string, hostNodeId: string): string {
+  return `${ROOM_PARTICIPANT_PREFIX}${roomId.trim()}@${hostNodeId.trim()}`
+}
+
+/** Parse `room:<room_id>@<host_node_id>`, or `null` for a local/other address. */
+export function parseRemoteRoomParticipantId(raw: string): RemoteRoomAddress | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text.startsWith(ROOM_PARTICIPANT_PREFIX)) return null
+  const rest = text.slice(ROOM_PARTICIPANT_PREFIX.length)
+  const at = rest.indexOf('@')
+  if (at <= 0 || at === rest.length - 1) return null
+  const roomId = rest.slice(0, at)
+  const hostNodeId = rest.slice(at + 1)
+  if (!ROOM_ID_PATTERN.test(roomId) || !HOST_NODE_ID_PATTERN.test(hostNodeId)) return null
+  return { roomId, hostNodeId }
+}
+
+export interface PeerParticipantAddress {
+  nodeId: string
+  actor: string
+}
+
+/** Canonical F2F direct address: `peer:<node_id>:<actor>` (default `main`). */
+export function peerParticipantId(nodeId: string, actor = 'main'): string {
+  return `peer:${nodeId.trim()}:${actor.trim() || 'main'}`
+}
+
+/** Parse `peer:<node_id>` / `peer:<node_id>:<main|sprite:<id>>`. */
+export function parsePeerParticipantId(raw: string): PeerParticipantAddress | null {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  const match = PEER_PARTICIPANT_PATTERN.exec(text)
+  if (!match) return null
+  return { nodeId: match[1]!, actor: match[2] || 'main' }
+}
+
 /**
  * Returns the bubble id encoded in `bubble:<id>`, or in a bare `bbl_...` id,
  * or `null` for another address.
@@ -77,9 +123,11 @@ export type InternalAddress =
   | { kind: 'sprite'; id: string }
   | { kind: 'bubble'; id: string }
   | { kind: 'room'; id: string }
+  | { kind: 'remote_room'; id: string; hostNodeId: string }
+  | { kind: 'peer'; nodeId: string; actor: string }
   | { kind: 'attention_control' }
 
-/** Parses `main`, `sprite:<id>`, `bubble:<id>`, `room:<id>`, or `attention:control`. */
+/** Parses `main`, `sprite:<id>`, `bubble:<id>`, `room:<id>[@host]`, `peer:<node>[:actor]`, or `attention:control`. */
 export function parseInternalAddress(raw: string): InternalAddress | null {
   const text = typeof raw === 'string' ? raw.trim() : ''
   if (text === MAIN_PARTICIPANT_ID) return { kind: 'main' }
@@ -90,6 +138,12 @@ export function parseInternalAddress(raw: string): InternalAddress | null {
   if (bubbleId) return { kind: 'bubble', id: bubbleId }
   const roomId = parseRoomParticipantId(text)
   if (roomId) return { kind: 'room', id: roomId }
+  const remoteRoom = parseRemoteRoomParticipantId(text)
+  if (remoteRoom) {
+    return { kind: 'remote_room', id: remoteRoom.roomId, hostNodeId: remoteRoom.hostNodeId }
+  }
+  const peer = parsePeerParticipantId(text)
+  if (peer) return { kind: 'peer', nodeId: peer.nodeId, actor: peer.actor }
   return null
 }
 
@@ -502,6 +556,26 @@ function mergeConnections(
   return out
 }
 
+/** Room post metadata shared by local and remote room delivery. */
+function roomPostFields(request: CommunicateDispatchRequest): {
+  mentions?: string[]
+  replyToId?: string
+  threadRootId?: string
+} {
+  const extra = request.extra ?? {}
+  const mentions = Array.isArray(extra['mentions'])
+    ? extra['mentions'].map((item) => String(item))
+    : undefined
+  const replyToId = typeof extra['reply_to_id'] === 'string' ? extra['reply_to_id'].trim() : ''
+  const threadRootId =
+    typeof extra['thread_root_id'] === 'string' ? extra['thread_root_id'].trim() : ''
+  return {
+    ...(mentions ? { mentions } : {}),
+    ...(replyToId ? { replyToId } : {}),
+    ...(threadRootId ? { threadRootId } : {}),
+  }
+}
+
 /**
  * Delivers an in-process `communicate("room:<id>")` call. The room parses
  * mentions from the text and routes each AI member through its own attention
@@ -568,6 +642,8 @@ export function createMainCommunicateAdapter(options: {
   getAttentionControl?: () => AttentionControl | null
   /** Server-native rooms, resolved per send. */
   getRooms?: () => RoomManager | null
+  /** F2F peer manager, resolved per send. */
+  getPeers?: () => PeerManager | null
   getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
   recordTraffic?: (entry: SpriteTrafficRecord) => void
@@ -601,6 +677,58 @@ export function createMainCommunicateAdapter(options: {
           actor: MAIN_PARTICIPANT_ID,
         })
         return reply
+      }
+      const remoteRoom = parseRemoteRoomParticipantId(request.participant_id)
+      if (remoteRoom) {
+        const peers = options.getPeers?.() ?? null
+        if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
+        const fields = roomPostFields(request)
+        const result = await peers.sendRemoteRoomMessage({
+          hostNodeId: remoteRoom.hostNodeId,
+          roomId: remoteRoom.roomId,
+          speakerActor: MAIN_PARTICIPANT_ID,
+          speakerName: options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID,
+          content: request.message,
+          ...fields,
+          extra: request.extra,
+        })
+        options.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'room',
+          participant_id: remoteRoomParticipantId(remoteRoom.roomId, remoteRoom.hostNodeId),
+          status: 'sent',
+          source: 'main',
+          actor: MAIN_PARTICIPANT_ID,
+        })
+        return tr(result.queued ? 'peer.remote_room_queued' : 'peer.remote_room_sent', {
+          room: remoteRoom.roomId,
+          host: remoteRoom.hostNodeId,
+        })
+      }
+      const peerAddress = parsePeerParticipantId(request.participant_id)
+      if (peerAddress) {
+        const peers = options.getPeers?.() ?? null
+        if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
+        const result = await peers.sendPeerDm({
+          fromActor: MAIN_PARTICIPANT_ID,
+          fromName: options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID,
+          targetNodeId: peerAddress.nodeId,
+          targetActor: peerAddress.actor,
+          content: request.message,
+          attachments: request.attachments,
+        })
+        options.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'peer',
+          participant_id: peerParticipantId(peerAddress.nodeId, peerAddress.actor),
+          status: 'sent',
+          source: 'main',
+          actor: MAIN_PARTICIPANT_ID,
+        })
+        return tr(result.queued ? 'peer.dm_queued' : 'peer.dm_sent', {
+          peer: peerAddress.nodeId,
+          actor: peerAddress.actor,
+        })
       }
       const spriteId = parseSpriteParticipantId(request.participant_id)
       if (spriteId) {
@@ -651,6 +779,7 @@ export function createMainCommunicateAdapter(options: {
           ...spriteConnectionSummaries(manifests),
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
           ...(options.getRooms?.()?.listConnectionsForOwner(MAIN_PARTICIPANT_ID) ?? []),
+          ...(options.getPeers?.()?.listConnectionSummaries() ?? []),
         ],
         options.fallback.listConnections(),
       )
@@ -674,6 +803,8 @@ export function createSpriteCommunicateAdapter(options: {
   getAttentionControl?: () => AttentionControl | null
   /** Server-native rooms, resolved per send. */
   getRooms?: () => RoomManager | null
+  /** F2F peer manager, resolved per send. */
+  getPeers?: () => PeerManager | null
   /**
    * Resolves whether this participant is a remembered direct Web Chat contact
    * of the sprite, and whether a reply may use the dedicated thread.
@@ -732,6 +863,60 @@ export function createSpriteCommunicateAdapter(options: {
           actor_name: manifest.name,
         })
         return reply
+      }
+      const remoteRoom = parseRemoteRoomParticipantId(participant)
+      if (remoteRoom) {
+        const peers = options.getPeers?.() ?? null
+        if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
+        const fields = roomPostFields(request)
+        const result = await peers.sendRemoteRoomMessage({
+          hostNodeId: remoteRoom.hostNodeId,
+          roomId: remoteRoom.roomId,
+          speakerActor: spriteParticipantId(manifest.id),
+          speakerName: manifest.name,
+          content: request.message,
+          ...fields,
+          extra: request.extra,
+        })
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'room',
+          participant_id: remoteRoomParticipantId(remoteRoom.roomId, remoteRoom.hostNodeId),
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return tr(result.queued ? 'peer.remote_room_queued' : 'peer.remote_room_sent', {
+          room: remoteRoom.roomId,
+          host: remoteRoom.hostNodeId,
+        })
+      }
+      const peerAddress = parsePeerParticipantId(participant)
+      if (peerAddress) {
+        const peers = options.getPeers?.() ?? null
+        if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
+        const result = await peers.sendPeerDm({
+          fromActor: spriteParticipantId(manifest.id),
+          fromName: manifest.name,
+          targetNodeId: peerAddress.nodeId,
+          targetActor: peerAddress.actor,
+          content: request.message,
+          attachments: request.attachments,
+        })
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'peer',
+          participant_id: peerParticipantId(peerAddress.nodeId, peerAddress.actor),
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return tr(result.queued ? 'peer.dm_queued' : 'peer.dm_sent', {
+          peer: peerAddress.nodeId,
+          actor: peerAddress.actor,
+        })
       }
       if (isHostControlParticipant(participant)) {
         throw new Error(tr('sprite.messaging.control_forbidden', { participant }))
@@ -800,6 +985,7 @@ export function createSpriteCommunicateAdapter(options: {
           ...(options
             .getRooms?.()
             ?.listConnectionsForOwner(spriteParticipantId(options.spriteId)) ?? []),
+          ...(options.getPeers?.()?.listConnectionSummaries() ?? []),
         ],
         options.host.external.listConnections?.() ?? [],
       )

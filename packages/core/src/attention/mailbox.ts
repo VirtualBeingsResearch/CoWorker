@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { tr } from '@coworker/i18n'
 import { isAttentionMode, type AttentionMode } from './types.js'
 
-export type MailboxSpeakerKind = 'user' | 'main' | 'sprite' | 'bubble' | 'local_agent' | 'system'
+export type MailboxSpeakerKind =
+  'user' | 'main' | 'sprite' | 'bubble' | 'local_agent' | 'peer' | 'system'
 
 export interface MessageEditRecord {
   version: number
@@ -572,6 +573,20 @@ export class MailboxStore {
   getMessage(messageId: string): MailboxMessage | null {
     this.assertOpen()
     const row = this.findMessageRow(messageId.trim())
+    if (!row) return null
+    return this.hydrate([row])[0] ?? null
+  }
+
+  /**
+   * Look up a message by its stable `event_id`. Used to deduplicate an event
+   * that may already have arrived through a different transport (for example
+   * the DSH bridge and a direct F2F peer link).
+   */
+  getMessageByEventId(eventId: string): MailboxMessage | null {
+    this.assertOpen()
+    const id = eventId.trim()
+    if (!id) return null
+    const row = this.findMessageByEventId(id)
     if (!row) return null
     return this.hydrate([row])[0] ?? null
   }

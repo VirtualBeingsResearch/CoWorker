@@ -20,6 +20,7 @@ import { Identity } from './identity.js'
 import type { IncomingAttachment } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
+import type { PeerManager } from './peers/peerManager.js'
 import type { RoomManager } from './rooms/roomManager.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
@@ -169,6 +170,8 @@ export interface SpriteManagerOptions {
   getAttentionControl?: () => AttentionControl | null
   /** Server-native rooms, resolved when a sprite posts or lists connections. */
   getRooms?: () => RoomManager | null
+  /** F2F peers, resolved when a sprite sends a peer DM or remote room post. */
+  getPeers?: () => PeerManager | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -1387,6 +1390,7 @@ export class SpriteManager {
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
         getRooms: this.options.getRooms,
+        getPeers: this.options.getPeers,
         resolveWebChatReply: (participantId, conversationId) =>
           this.webChatReplyFor(manifest.id, participantId, conversationId),
       })
