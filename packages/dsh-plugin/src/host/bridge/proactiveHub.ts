@@ -62,6 +62,8 @@ export interface ProactiveRoom {
   readonly maxAttachmentBytes?: number
   readonly maxRoomStorageBytes?: number
   readonly archivedReason?: RoomArchivedReason | null
+  /** Redirect installed on the old host after a room host migration. */
+  readonly migratedTo?: Record<string, unknown> | null
 }
 
 export type HubEvent =
@@ -236,6 +238,29 @@ export type HubEvent =
         readonly coworkerIds?: readonly string[]
       }
     }
+  | {
+      /** One room was moved to another host and is now a read-only tombstone. */
+      readonly type: 'coworker.room.migrated'
+      readonly data: {
+        readonly coworkerId: string
+        readonly roomId: string
+        readonly room: ProactiveRoom
+        readonly tombstone: Record<string, unknown>
+      }
+    }
+  | {
+      /** A third-party peer asks this node to trust a room's new host. */
+      readonly type: 'coworker.migration.request'
+      readonly data: {
+        readonly coworkerId: string
+        readonly request: Record<string, unknown>
+      }
+    }
+  | {
+      /** Live batch-migration progress emitted by the Host orchestrator. */
+      readonly type: 'coworker.migration.progress'
+      readonly data: Record<string, unknown>
+    }
 
 export interface ProactiveHubOptions {
   readonly broadcast?: (event: HubEvent) => void
@@ -329,6 +354,7 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
       )
     : []
   const spaceId = text(room['space_id'] ?? room['spaceId'])
+  const migratedRaw = record(room['migrated_to'] ?? room['migratedTo'])
   return {
     id,
     name: text(room['name']) || id,
@@ -358,6 +384,7 @@ function normalizeRoom(value: unknown): ProactiveRoom | null {
       Number(room['max_room_storage_bytes'] ?? room['maxRoomStorageBytes']) ||
       10 * 1024 * 1024 * 1024,
     archivedReason: archivedRaw === 'left' || archivedRaw === 'kicked' ? archivedRaw : null,
+    migratedTo: Object.keys(migratedRaw).length > 0 ? migratedRaw : null,
   }
 }
 
@@ -565,6 +592,7 @@ export class ProactiveHub {
       max_attachment_bytes: room.maxAttachmentBytes ?? 5 * 1024 * 1024 * 1024,
       max_room_storage_bytes: room.maxRoomStorageBytes ?? 10 * 1024 * 1024 * 1024,
       archived_reason: room.archivedReason ?? null,
+      migrated_to: room.migratedTo ?? null,
     }
   }
 
@@ -737,6 +765,10 @@ export class ProactiveHub {
             'archived_reason' in raw || 'archivedReason' in raw
               ? room.archivedReason
               : (cached.archivedReason ?? null),
+          migratedTo:
+            'migrated_to' in raw || 'migratedTo' in raw
+              ? room.migratedTo
+              : (cached.migratedTo ?? null),
         }
       : room
     state.rooms.set(room.id, merged)
@@ -763,6 +795,60 @@ export class ProactiveHub {
   /** Forward a peer-room invite received on a teammate's SSE stream. */
   emitPeerInvite(coworkerId: string, invite: Record<string, unknown>): void {
     this.emit({ type: 'coworker.peer.invite', data: { coworkerId, invite } })
+  }
+
+  /** Forward a signed third-party migration-consent request to every open tab. */
+  emitMigrationRequest(coworkerId: string, request: Record<string, unknown>): void {
+    this.emit({ type: 'coworker.migration.request', data: { coworkerId, request } })
+  }
+
+  /** Stream one batch-migration progress frame to the Client. */
+  emitMigrationProgress(data: Record<string, unknown>): void {
+    this.emit({ type: 'coworker.migration.progress', data })
+  }
+
+  /** Broadcast one migrated room and its tombstone. */
+  emitRoomMigrated(
+    coworkerId: string,
+    room: ProactiveRoom,
+    tombstone: Record<string, unknown>,
+  ): void {
+    this.emit({
+      type: 'coworker.room.migrated',
+      data: { coworkerId, roomId: room.id, room, tombstone },
+    })
+  }
+
+  /**
+   * Install a migration tombstone on one cached room and broadcast it.
+   *
+   * The tombstone event from the teammate may omit unrelated room fields, so
+   * missing values are merged from the cached copy before it is persisted.
+   */
+  applyRoomMigrated(
+    coworkerId: string,
+    rawRoom: unknown,
+    tombstoneValue: unknown,
+  ): ProactiveRoom | null {
+    const raw = record(rawRoom)
+    const room = normalizeRoom(rawRoom)
+    if (!room) return null
+    const tombstone = record(tombstoneValue)
+    const state = this.state(coworkerId)
+    const cached = state.rooms.get(room.id)
+    const migrated: ProactiveRoom = {
+      ...(cached ?? {}),
+      ...room,
+      id: room.id,
+      name: 'name' in raw ? room.name : (cached?.name ?? room.name),
+      description: 'description' in raw ? room.description : (cached?.description ?? ''),
+      members: 'members' in raw ? room.members : (cached?.members ?? []),
+      migratedTo: Object.keys(tombstone).length > 0 ? tombstone : (cached?.migratedTo ?? null),
+    }
+    state.rooms.set(migrated.id, migrated)
+    this.persistRoom(coworkerId, migrated)
+    this.emitRoomMigrated(coworkerId, migrated, tombstone)
+    return migrated
   }
 
   /** Announce a peer roster change so the Client can refresh its overview. */

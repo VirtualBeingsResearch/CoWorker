@@ -27,6 +27,7 @@ import {
   colors,
   copyText,
 } from './ui.js'
+import { RoomMigrationWizard } from './migrationWizard.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -766,6 +767,15 @@ export function PeerNetworkSettings(props: {
           </>
         )}
       </section>
+
+      <CollapsibleSection
+        title={t('migration.batchSectionTitle')}
+        description={t('migration.batchSectionHint')}
+        icon={<LinkIcon size={16} />}
+        defaultOpen={false}
+      >
+        <RoomMigrationWizard t={t} state={state} actions={actions} />
+      </CollapsibleSection>
 
       {networkError ? (
         <div role="alert" style={{ color: colors.danger, fontSize: 11 }}>

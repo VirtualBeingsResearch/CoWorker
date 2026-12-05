@@ -1515,3 +1515,380 @@ describe('CoworkerStore cross-node federation', () => {
     })
   })
 })
+
+function migrationTombstone(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    new_host_node_id: 'cw_bbbbbbbbbbbbbbbb',
+    new_host_name: 'Beta host',
+    new_host_endpoints: ['https://beta.example.com'],
+    new_room_id: 'beta',
+    migrated_at: '2026-01-03T00:00:00.000Z',
+    migrated_by: 'user',
+    ...overrides,
+  }
+}
+
+function migrationRequest(
+  requestId: string,
+  status: 'pending' | 'accepted' | 'declined' = 'pending',
+): Record<string, unknown> {
+  return {
+    request_id: requestId,
+    room_id: 'lobby',
+    room_name: 'Lobby',
+    old_host_node_id: 'cw_cccccccccccccccc',
+    new_host_node_id: 'cw_bbbbbbbbbbbbbbbb',
+    new_host_name: 'Beta host',
+    new_host_card_bundle: 'coworker-card:v1:beta',
+    new_host_endpoints: ['https://beta.example.com'],
+    requester_name: 'Gamma',
+    status,
+    created_at: '2026-01-03T00:00:00.000Z',
+    updated_at: '2026-01-03T00:00:00.000Z',
+  }
+}
+
+describe('CoworkerStore room migration state', () => {
+  it('applies tombstoned rooms, dedupes migration requests, and stores live progress', async () => {
+    const base = baseline({
+      coworkers: [
+        { ...coworker('a', 'Alpha'), nodeId: 'cw_aaaaaaaaaaaaaaaa' },
+        { ...coworker('b', 'Beta'), nodeId: 'cw_bbbbbbbbbbbbbbbb' },
+      ],
+    })
+    const harness = fakeStore(
+      {
+        'peers.overview': () =>
+          ok({
+            coworkers: [],
+            roomFederation: {},
+            pendingInvites: [],
+            pendingMigrationRequests: [
+              { coworkerId: 'b', coworkerName: 'Beta', request: migrationRequest('mreq_seed') },
+            ],
+          }),
+      },
+      base,
+    )
+    await harness.store.loadBaseline()
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().pendingMigrationRequests).toHaveLength(1)
+    })
+
+    harness.store.applyEvent('coworker.room.migrated', {
+      coworkerId: 'a',
+      room: room('lobby', 'Lobby'),
+      tombstone: migrationTombstone({ new_room_id: 'lobby-new' }),
+    })
+    const migrated = harness.store
+      .getSnapshot()
+      .details['a']?.rooms.find((entry) => entry.id === 'lobby')
+    expect(migrated?.migrated_to).toMatchObject({
+      new_host_node_id: 'cw_bbbbbbbbbbbbbbbb',
+      new_room_id: 'lobby-new',
+    })
+    expect(
+      harness.store.getSnapshot().details['a']?.channels.find((entry) => entry.id === 'room:lobby'),
+    ).toBeDefined()
+
+    const requestEvent = {
+      coworkerId: 'a',
+      request: migrationRequest('mreq_sse'),
+    }
+    harness.store.applyEvent('coworker.migration.request', requestEvent)
+    harness.store.applyEvent('coworker.migration.request', requestEvent)
+    expect(
+      harness.store
+        .getSnapshot()
+        .pendingMigrationRequests.filter((entry) => entry.request.request_id === 'mreq_sse'),
+    ).toHaveLength(1)
+
+    harness.store.applyEvent('coworker.migration.request', {
+      coworkerId: 'a',
+      request: migrationRequest('mreq_sse', 'accepted'),
+    })
+    expect(
+      harness.store
+        .getSnapshot()
+        .pendingMigrationRequests.some((entry) => entry.request.request_id === 'mreq_sse'),
+    ).toBe(false)
+
+    harness.store.applyEvent('coworker.migration.progress', {
+      stage: 'attachments',
+      roomId: 'lobby',
+      roomName: 'Lobby',
+      roomIndex: 0,
+      totalRooms: 2,
+      transferredAttachments: 1,
+      totalAttachments: 3,
+    })
+    expect(harness.store.getSnapshot().migrationProgress).toMatchObject({
+      stage: 'attachments',
+      roomName: 'Lobby',
+      roomIndex: 0,
+      totalRooms: 2,
+      transferredAttachments: 1,
+      totalAttachments: 3,
+    })
+  })
+
+  it('jumps to the new host only when that node is connected in this DSH', async () => {
+    const base = baseline({
+      coworkers: [
+        { ...coworker('a', 'Alpha'), nodeId: 'cw_aaaaaaaaaaaaaaaa' },
+        { ...coworker('b', 'Beta'), nodeId: 'cw_bbbbbbbbbbbbbbbb' },
+      ],
+    })
+    const harness = fakeStore(
+      {
+        'coworkers.status': () => ok(coworker('b', 'Beta')),
+        'rooms.list': () => ok({ rooms: [room('gamma', 'Gamma')] }),
+      },
+      base,
+    )
+    await harness.store.loadBaseline()
+    expect(
+      await harness.store.jumpToMigratedRoom({
+        new_host_node_id: 'cw_bbbbbbbbbbbbbbbb',
+        new_host_endpoints: ['https://beta.example.com'],
+        new_room_id: 'beta',
+      }),
+    ).toBe(true)
+    expect(harness.store.getSnapshot().activeCoworkerId).toBe('b')
+    expect(harness.store.getSnapshot().activeChannelId).toBe('room:beta')
+
+    // An unloaded room is fetched before selection.
+    expect(
+      await harness.store.jumpToMigratedRoom({
+        new_host_node_id: 'cw_bbbbbbbbbbbbbbbb',
+        new_host_endpoints: [],
+        new_room_id: 'gamma',
+      }),
+    ).toBe(true)
+    expect(harness.store.getSnapshot().activeChannelId).toBe('room:gamma')
+    expect(
+      harness.calls.some(
+        (call) => call.endpoint === 'rooms.list' && call.payload['coworkerId'] === 'b',
+      ),
+    ).toBe(true)
+
+    expect(
+      await harness.store.jumpToMigratedRoom({
+        new_host_node_id: 'cw_unknown0000000000',
+        new_host_endpoints: [],
+        new_room_id: 'beta',
+      }),
+    ).toBe(false)
+  })
+
+  it('forwards every migration action and refreshes peers, rooms, and progress', async () => {
+    const base = baseline({
+      coworkers: [
+        { ...coworker('a', 'Alpha'), nodeId: 'cw_aaaaaaaaaaaaaaaa' },
+        { ...coworker('b', 'Beta'), nodeId: 'cw_bbbbbbbbbbbbbbbb' },
+      ],
+    })
+    const resultPayload = {
+      batchId: 'batch-1',
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      targetNodeId: 'cw_bbbbbbbbbbbbbbbb',
+      targetEndpoints: ['https://beta.example.com'],
+      receipts: [
+        {
+          roomId: 'lobby',
+          roomName: 'Lobby',
+          newRoomId: 'lobby-new',
+          ok: true,
+          importedMessages: 4,
+          importedCursors: 2,
+          totalAttachments: 1,
+          transferredAttachments: 1,
+          failedAttachments: [],
+          tombstone: migrationTombstone({ new_room_id: 'lobby-new' }),
+        },
+      ],
+    }
+    let accepted = false
+    let declined = false
+    const harness = fakeStore(
+      {
+        'peers.overview': () =>
+          ok({
+            coworkers: [],
+            roomFederation: {},
+            pendingInvites: [],
+            pendingMigrationRequests: [
+              ...(accepted
+                ? []
+                : [
+                    {
+                      coworkerId: 'a',
+                      coworkerName: 'Alpha',
+                      request: migrationRequest('mreq_1'),
+                    },
+                  ]),
+              ...(declined
+                ? []
+                : [
+                    {
+                      coworkerId: 'a',
+                      coworkerName: 'Alpha',
+                      request: migrationRequest('mreq_2'),
+                    },
+                  ]),
+            ],
+          }),
+        'rooms.list': () => ok({ rooms: [] }),
+        'coworkers.status': () => ok(coworker('a', 'Alpha')),
+        'migration.preflight': () =>
+          ok({
+            sourceCoworkerId: 'a',
+            targetCoworkerId: 'b',
+            targetNodeId: 'cw_bbbbbbbbbbbbbbbb',
+            targetEndpoints: ['https://beta.example.com'],
+            resolvedEndpoints: ['https://beta.example.com'],
+            overallStatus: 'yellow',
+            rooms: [
+              {
+                roomId: 'lobby',
+                roomName: 'Lobby',
+                status: 'yellow',
+                counts: { reachable: 1, missing_trust: 1, unreachable: 0 },
+                targetEndpoints: ['https://beta.example.com'],
+                resolvedEndpoints: ['https://beta.example.com'],
+                participants: [
+                  {
+                    member_id: 'main',
+                    display_name: 'Beta main',
+                    node_id: 'cw_bbbbbbbbbbbbbbbb',
+                    status: 'missing_trust',
+                    reason_code: 'peer_missing_target_trust',
+                    suggested_action: 'pair_owned_coworkers',
+                  },
+                ],
+              },
+            ],
+            totalMessages: 4,
+            totalAttachments: 1,
+            totalAttachmentBytes: 512,
+            ownedPairsToTrust: [
+              {
+                coworkerAId: 'a',
+                coworkerBId: 'b',
+                labelA: 'Alpha',
+                labelB: 'Beta',
+              },
+            ],
+            thirdPartyPeersToRequest: [],
+          }),
+        'migration.execute': () => ok(resultPayload),
+        'migration.pairOwned': () => ok({ paired: ['a'], targetCoworkerId: 'b' }),
+        'migration.requestPeerTrust': () => ok({ requests: [] }),
+        'migration.requests.accept': () => {
+          accepted = true
+          return ok({ request: migrationRequest('mreq_1', 'accepted') })
+        },
+        'migration.requests.decline': () => {
+          declined = true
+          return ok({ request: migrationRequest('mreq_2', 'declined') })
+        },
+      },
+      base,
+    )
+    await harness.store.loadBaseline()
+    await vi.waitFor(() => {
+      expect(harness.store.getSnapshot().pendingMigrationRequests).toHaveLength(2)
+    })
+
+    const preflight = await harness.store.preflightRoomMigration({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomIds: ['lobby'],
+      addressMappings: [{ from: 'https://old', to: 'https://new' }],
+      probeReachability: false,
+    })
+    expect(preflight.overallStatus).toBe('yellow')
+    expect(preflight.rooms[0]?.roomName).toBe('Lobby')
+    expect(preflight.rooms[0]?.participants[0]).toMatchObject({
+      display_name: 'Beta main',
+      status: 'missing_trust',
+      suggested_action: 'pair_owned_coworkers',
+    })
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.preflight').at(-1)?.payload,
+    ).toMatchObject({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomIds: ['lobby'],
+      addressMappings: [{ from: 'https://old', to: 'https://new' }],
+      probeReachability: false,
+    })
+
+    harness.store.applyEvent('coworker.migration.progress', {
+      stage: 'exporting',
+      roomId: 'lobby',
+    })
+    const running = harness.store.executeRoomMigration({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomIds: ['lobby'],
+      addressMappings: [{ from: 'https://old', to: 'https://new' }],
+    })
+    expect(harness.store.getSnapshot().migrationProgress).toBeNull()
+    const result = await running
+    expect(result.receipts[0]).toMatchObject({
+      roomId: 'lobby',
+      ok: true,
+      newRoomId: 'lobby-new',
+      importedMessages: 4,
+    })
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.execute').at(-1)?.payload,
+    ).toMatchObject({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomIds: ['lobby'],
+      addressMappings: [{ from: 'https://old', to: 'https://new' }],
+    })
+
+    await harness.store.pairOwnedForMigration('b', ['a'])
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.pairOwned').at(-1)?.payload,
+    ).toMatchObject({ targetCoworkerId: 'b', coworkerIds: ['a'] })
+
+    await harness.store.requestPeerMigrationTrust({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomId: 'lobby',
+      peerNodeIds: ['cw_ext'],
+      requesterName: 'Alice',
+    })
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.requestPeerTrust').at(-1)
+        ?.payload,
+    ).toMatchObject({
+      sourceCoworkerId: 'a',
+      targetCoworkerId: 'b',
+      roomId: 'lobby',
+      peerNodeIds: ['cw_ext'],
+      requesterName: 'Alice',
+    })
+
+    await harness.store.acceptMigrationRequest('a', 'mreq_1')
+    expect(
+      harness.store
+        .getSnapshot()
+        .pendingMigrationRequests.some((entry) => entry.request.request_id === 'mreq_1'),
+    ).toBe(false)
+    await harness.store.declineMigrationRequest('a', 'mreq_2')
+    expect(harness.store.getSnapshot().pendingMigrationRequests).toHaveLength(0)
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.requests.accept').at(-1)?.payload,
+    ).toMatchObject({ coworkerId: 'a', requestId: 'mreq_1' })
+    expect(
+      harness.calls.filter((call) => call.endpoint === 'migration.requests.decline').at(-1)
+        ?.payload,
+    ).toMatchObject({ coworkerId: 'a', requestId: 'mreq_2' })
+  })
+})

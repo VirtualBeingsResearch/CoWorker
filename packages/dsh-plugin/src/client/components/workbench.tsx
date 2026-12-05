@@ -22,6 +22,7 @@ import { RoomSettingsPanel } from './chat/RoomSettingsPanel.js'
 import { SearchPanel } from './chat/SearchPanel.js'
 import { Sidebar } from './chat/Sidebar.js'
 import { ThreadPanel } from './chat/ThreadPanel.js'
+import { TombstoneBanner } from './chat/TombstoneBanner.js'
 import { channelKey, formatTime, memberRole, type Translate } from './chat/shared.js'
 
 export interface WorkbenchProps {
@@ -290,6 +291,9 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 setDrawerMode((current) => (current === mode ? null : mode)),
             })
           : null,
+        room?.migrated_to
+          ? React.createElement(TombstoneBanner, { t, state, actions, room })
+          : null,
         room && federation && state.activeCoworkerId
           ? React.createElement(FederationBanner, {
               t,
@@ -314,6 +318,13 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               room.archivedReason === 'kicked'
                 ? t('room.archivedSummary.kicked')
                 : t('room.archivedSummary.left'),
+            )
+          : null,
+        room?.migrated_to
+          ? React.createElement(
+              'div',
+              { className: 'cw-archive-banner', role: 'status' },
+              t('room.migration.readOnlyHint'),
             )
           : null,
         React.createElement(MessageList, {
@@ -368,7 +379,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               }),
             )
           : null,
-        room?.archivedReason
+        room?.archivedReason || room?.migrated_to
           ? null
           : React.createElement(Composer, {
               t,

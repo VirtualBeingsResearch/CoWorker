@@ -657,3 +657,114 @@ describe('forbidden native controls and locale parity', () => {
     expect(zhUi['roles.main']).toBe('搭档')
   })
 })
+
+describe('Phase 3-2 migration UI', () => {
+  const tombstone = sourceOf('components/chat/TombstoneBanner.tsx')
+  const wizard = sourceOf('components/migrationWizard.tsx')
+  const sidebar = sourceOf('components/chat/Sidebar.tsx')
+  const header = sourceOf('components/chat/ChatHeader.tsx')
+  const roomSettings = sourceOf('components/chat/RoomSettingsPanel.tsx')
+  const peerSettings = sourceOf('components/peerSettings.tsx')
+  const workbench = sourceOf('components/workbench.tsx')
+
+  it('renders the tombstone banner with DSH buttons and a copyable fallback', () => {
+    expect(tombstone).toContain('TombstoneBanner')
+    expect(tombstone).toContain('jumpToMigratedRoom')
+    expect(tombstone).toContain('migration.tombstone.description')
+    expect(tombstone).toContain('migration.tombstone.copyNodeId')
+    expect(tombstone).toContain('migration.tombstone.copyEndpoint')
+    expect(tombstone).toContain('copyText')
+    expect(tombstone).toContain('Button')
+  })
+
+  it('builds the wizard around native Select, CheckboxControl, SwitchRow, and TextInput', () => {
+    expect(wizard).toContain('RoomMigrationWizard')
+    expect(wizard).toContain('Select')
+    expect(wizard).toContain('CheckboxControl')
+    expect(wizard).toContain('SwitchRow')
+    expect(wizard).toContain('TextInput')
+    expect(wizard).toContain('IconButton')
+    expect(wizard).toContain('Badge')
+    expect(wizard).toContain('migration.preflight')
+    expect(wizard).toContain('migration.pairOwned')
+    expect(wizard).toContain('migration.requestThirdParty')
+    expect(wizard).toContain('migration.acknowledgeRisk')
+    expect(wizard).toContain('migration.start')
+    expect(wizard).toContain('migration.openNewHost')
+    expect(wizard).toContain('state.migrationProgress')
+    expect(wizard).toContain('lockedSourceCoworkerId')
+    expect(wizard).toContain('lockedRoomIds')
+  })
+
+  it('mounts the wizard in room settings and batch peer settings', () => {
+    expect(roomSettings).toContain('RoomMigrationWizard')
+    expect(roomSettings).toContain('lockedSourceCoworkerId')
+    expect(roomSettings).toContain('lockedRoomIds')
+    expect(roomSettings).toContain('room.migration.sectionTitle')
+    expect(peerSettings).toContain('RoomMigrationWizard')
+    expect(peerSettings).toContain('migration.batchSectionTitle')
+  })
+
+  it('treats a migrated room as read-only and badges it in the sidebar and header', () => {
+    expect(workbench).toContain('TombstoneBanner')
+    expect(workbench).toContain('room?.migrated_to')
+    expect(workbench).toContain('room.migration.readOnlyHint')
+    expect(header).toContain('room.migratedBadge')
+    expect(sidebar).toContain('migratedBadge')
+    expect(sidebar).toContain('migration.pendingSection')
+    expect(sidebar).toContain('acceptMigrationRequest')
+    expect(sidebar).toContain('declineMigrationRequest')
+  })
+
+  it('keeps every migration string in both catalogs with identical placeholders', () => {
+    const en = JSON.parse(readFileSync(path.join(packageRoot, 'locale', 'en.json'), 'utf8'))
+    const zh = JSON.parse(readFileSync(path.join(packageRoot, 'locale', 'zh.json'), 'utf8'))
+    const enUi = (en as { ui: Record<string, string> }).ui
+    const zhUi = (zh as { ui: Record<string, string> }).ui
+    const keys = [
+      'room.migratedBadge',
+      'room.migration.sectionTitle',
+      'room.migration.readOnlyHint',
+      'migration.batchSectionTitle',
+      'migration.pendingSection',
+      'migration.accept',
+      'migration.decline',
+      'migration.sourceHost',
+      'migration.targetHost',
+      'migration.rooms',
+      'migration.preflight',
+      'migration.preflightTitle',
+      'migration.pairOwned',
+      'migration.requestThirdParty',
+      'migration.redWarning',
+      'migration.acknowledgeRisk',
+      'migration.start',
+      'migration.running',
+      'migration.progress.stage.exporting',
+      'migration.progress.stage.importing',
+      'migration.progress.stage.attachments',
+      'migration.progress.stage.marking',
+      'migration.progress.stage.done',
+      'migration.progress.stage.failed',
+      'migration.receipt.title',
+      'migration.openNewHost',
+      'migration.targetNotConnected',
+      'migration.status.green',
+      'migration.status.yellow',
+      'migration.status.red',
+      'migration.member.reachable',
+      'migration.member.missing_trust',
+      'migration.member.unreachable',
+      'migration.tombstone.title',
+      'migration.tombstone.description',
+      'migration.tombstone.copyNodeId',
+      'migration.tombstone.copyEndpoint',
+      'migration.tombstone.jumpFailed',
+    ]
+    for (const key of keys) {
+      expect(enUi[key], `en ${key}`).toBeTruthy()
+      expect(zhUi[key], `zh ${key}`).toBeTruthy()
+      expect(placeholders(enUi[key] ?? '')).toEqual(placeholders(zhUi[key] ?? ''))
+    }
+  })
+})

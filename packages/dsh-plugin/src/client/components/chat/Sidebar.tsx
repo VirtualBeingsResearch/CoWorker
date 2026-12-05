@@ -136,6 +136,15 @@ function archivedBadge(t: Translate, room: RoomView): React.ReactElement | null 
   )
 }
 
+function migratedBadge(t: Translate, room: RoomView): React.ReactElement | null {
+  if (!room.migrated_to) return null
+  return React.createElement(Badge, { tone: 'warning' }, t('room.migratedBadge'))
+}
+
+function roomBadges(t: Translate, room: RoomView): React.ReactElement {
+  return React.createElement(React.Fragment, null, migratedBadge(t, room), archivedBadge(t, room))
+}
+
 /** Aggregated navigation across every teammate, DM, sprite, and room. */
 export function Sidebar(props: {
   t: Translate
@@ -158,6 +167,8 @@ export function Sidebar(props: {
   const [expandedSpaces, setExpandedSpaces] = React.useState<Record<string, boolean>>({})
   const [inviteBusy, setInviteBusy] = React.useState<string | null>(null)
   const [inviteError, setInviteError] = React.useState<string | null>(null)
+  const [migrationBusy, setMigrationBusy] = React.useState<string | null>(null)
+  const [migrationError, setMigrationError] = React.useState<string | null>(null)
 
   const defaultHostId = (): string => {
     const onlineRemote = state.coworkers.find(
@@ -336,7 +347,7 @@ export function Sidebar(props: {
       icon,
       state.coworkers.length > 1 ? entry.coworkerName : null,
       undefined,
-      entry.room ? archivedBadge(t, entry.room) : null,
+      entry.room ? roomBadges(t, entry.room) : null,
       indent,
     )
   }
@@ -443,6 +454,25 @@ export function Sidebar(props: {
     }
   }
 
+  const respondMigration = async (
+    coworkerId: string,
+    requestId: string,
+    action: 'accept' | 'decline',
+  ): Promise<void> => {
+    const key = `${coworkerId}::${requestId}`
+    if (migrationBusy) return
+    setMigrationBusy(key)
+    setMigrationError(null)
+    try {
+      if (action === 'accept') await actions.acceptMigrationRequest(coworkerId, requestId)
+      else await actions.declineMigrationRequest(coworkerId, requestId)
+    } catch (error) {
+      setMigrationError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setMigrationBusy(null)
+    }
+  }
+
   const memberGroups = (() => {
     const order: string[] = []
     const groups = new Map<
@@ -528,6 +558,7 @@ export function Sidebar(props: {
             roomNameOf(entry),
           ),
           archivedBadge(t, entry.room ?? { id: roomId, name: '', description: '', members: [] }),
+          migratedBadge(t, entry.room ?? { id: roomId, name: '', description: '', members: [] }),
           open
             ? React.createElement(IconChevronDownOutlineRegular, { size: 13 })
             : React.createElement(IconChevronRightOutlineRegular, { size: 13 }),
@@ -734,6 +765,88 @@ export function Sidebar(props: {
                     style: { color: colors.danger, fontSize: 11, padding: '0 2px' },
                   },
                   inviteError,
+                )
+              : null,
+          )
+        : null,
+      state.pendingMigrationRequests.length > 0
+        ? React.createElement(
+            React.Fragment,
+            null,
+            sectionLabel(t('migration.pendingSection')),
+            state.pendingMigrationRequests.map((entry) => {
+              const requestKey = `${entry.coworkerId}::${entry.request.request_id}`
+              const busy = migrationBusy === requestKey
+              const newHost =
+                entry.request.new_host_name || entry.request.new_host_node_id
+              return React.createElement(
+                'div',
+                { key: requestKey, className: 'cw-invite-card' },
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-title' },
+                  entry.request.room_name || entry.request.room_id,
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-meta' },
+                  t('migration.request.route', {
+                    oldHost: entry.request.old_host_node_id,
+                    newHost,
+                    newNode: entry.request.new_host_node_id,
+                  }),
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-meta' },
+                  t('migration.request.from', {
+                    name: entry.request.requester_name || entry.coworkerName,
+                  }),
+                ),
+                React.createElement(
+                  'div',
+                  { className: 'cw-invite-card-actions' },
+                  React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      primary: true,
+                      disabled: busy,
+                      onClick: () =>
+                        void respondMigration(
+                          entry.coworkerId,
+                          entry.request.request_id,
+                          'accept',
+                        ),
+                    },
+                    t('migration.accept'),
+                  ),
+                  React.createElement(
+                    Button,
+                    {
+                      small: true,
+                      variant: 'ghost',
+                      disabled: busy,
+                      onClick: () =>
+                        void respondMigration(
+                          entry.coworkerId,
+                          entry.request.request_id,
+                          'decline',
+                        ),
+                    },
+                    t('migration.decline'),
+                  ),
+                ),
+              )
+            }),
+            migrationError
+              ? React.createElement(
+                  'div',
+                  {
+                    role: 'alert',
+                    style: { color: colors.danger, fontSize: 11, padding: '0 2px' },
+                  },
+                  migrationError,
                 )
               : null,
           )

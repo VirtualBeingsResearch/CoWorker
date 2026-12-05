@@ -1,5 +1,7 @@
 import type {
   ActiveView,
+  BatchMigrationPreflightView,
+  BatchMigrationResultView,
   ChannelNotificationLevel,
   ChannelView,
   ClientContext,
@@ -11,18 +13,28 @@ import type {
   DshConversationSummary,
   DshModelProvider,
   DshModelsCatalog,
+  EndpointAddressMappingView,
   ExposedSpritesPolicy,
   ForwardedItemView,
   HumanIdentityView,
   MessageEditView,
+  MigrationMemberPreflightView,
+  MigrationOwnedPairView,
+  MigrationProgressStageView,
+  MigrationProgressView,
+  MigrationThirdPartyPeerView,
   NodeAnalyticsView,
   PeerRecordView,
   PeerSettingsView,
   PendingInviteView,
+  PendingMigrationRequestView,
   RoomAnalyticsView,
   RoomBoardItemView,
   RoomFederationStatusView,
   RoomMemberInput,
+  RoomMigrationPreflightView,
+  RoomMigrationReceiptView,
+  RoomMigrationTombstoneView,
   RoomOperationsView,
   RoomPeerLinkStatusView,
   RoomReadReceiptsView,
@@ -71,6 +83,8 @@ const EMPTY_STATE: CoworkerUiState = {
   peersByCoworker: {},
   roomFederation: {},
   pendingInvites: [],
+  pendingMigrationRequests: [],
+  migrationProgress: null,
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -378,6 +392,7 @@ function asRoom(raw: unknown): RoomView | null {
         }
       : {}),
     archivedReason: archivedRaw === 'left' || archivedRaw === 'kicked' ? archivedRaw : null,
+    migrated_to: asTombstone(item['migrated_to'] ?? item['migratedTo']),
   }
 }
 
@@ -586,6 +601,279 @@ function asRoomFederation(raw: unknown): RoomFederationStatusView | null {
     unpairedCoworkerIds: array(item['unpairedCoworkerIds'] ?? item['unpaired_coworker_ids']).map(
       String,
     ),
+  }
+}
+
+function asAddressMapping(raw: unknown): EndpointAddressMappingView | null {
+  const item = record(raw)
+  const from = text(item['from']).trim()
+  const to = text(item['to']).trim()
+  return from && to ? { from, to } : null
+}
+
+function asTombstone(raw: unknown): RoomMigrationTombstoneView | null {
+  const item = record(raw)
+  const nodeId = text(item['new_host_node_id'] ?? item['newHostNodeId']).trim()
+  const roomId = text(item['new_room_id'] ?? item['newRoomId']).trim()
+  if (!nodeId || !roomId) return null
+  const mappings = array(item['address_mappings'] ?? item['addressMappings'])
+    .map(asAddressMapping)
+    .filter((mapping): mapping is EndpointAddressMappingView => mapping !== null)
+  return {
+    new_host_node_id: nodeId,
+    ...(text(item['new_host_name'] ?? item['newHostName'])
+      ? { new_host_name: text(item['new_host_name'] ?? item['newHostName']) }
+      : {}),
+    new_host_endpoints: array(item['new_host_endpoints'] ?? item['newHostEndpoints']).map(String),
+    new_room_id: roomId,
+    ...(mappings.length > 0 ? { address_mappings: mappings } : {}),
+    ...(text(item['migrated_at'] ?? item['migratedAt'])
+      ? { migrated_at: text(item['migrated_at'] ?? item['migratedAt']) }
+      : {}),
+    ...(text(item['migrated_by'] ?? item['migratedBy'])
+      ? { migrated_by: text(item['migrated_by'] ?? item['migratedBy']) }
+      : {}),
+    ...(text(item['reason']) ? { reason: text(item['reason']) } : {}),
+  }
+}
+
+function asMigrationMember(raw: unknown): MigrationMemberPreflightView | null {
+  const item = record(raw)
+  const id = text(item['member_id'] ?? item['id']).trim()
+  if (!id) return null
+  const statusRaw = text(item['status'])
+  const status: MigrationMemberPreflightView['status'] =
+    statusRaw === 'reachable' || statusRaw === 'unreachable' ? statusRaw : 'missing_trust'
+  return {
+    member_id: text(item['member_id'], id),
+    id: text(item['id'], id),
+    member_name: text(item['member_name'] ?? item['display_name'], id),
+    display_name: text(item['display_name'] ?? item['member_name'], id),
+    member_kind: text(item['member_kind'] ?? item['kind']),
+    kind: text(item['kind'] ?? item['member_kind']),
+    node_id: text(item['node_id']) || null,
+    ...(text(item['remote_actor']) ? { remote_actor: text(item['remote_actor']) } : {}),
+    status,
+    reason_code: text(item['reason_code']),
+    suggested_action: text(item['suggested_action']),
+    target_trusts_member: item['target_trusts_member'] === true,
+    member_trusts_target: item['member_trusts_target'] === true,
+    member_endpoints: array(item['member_endpoints']).map(String),
+    resolved_endpoints: array(item['resolved_endpoints']).map(String),
+  }
+}
+
+function asRoomPreflight(raw: unknown): RoomMigrationPreflightView | null {
+  const item = record(raw)
+  const roomId = text(item['roomId'] ?? item['room_id']).trim()
+  if (!roomId) return null
+  const statusRaw = text(item['status'])
+  const counts = record(item['counts'])
+  return {
+    roomId,
+    roomName: text(item['roomName'] ?? item['room_name'], roomId),
+    status: statusRaw === 'red' || statusRaw === 'yellow' ? statusRaw : 'green',
+    counts: {
+      reachable: Number(counts['reachable'] ?? 0) || 0,
+      missing_trust: Number(counts['missing_trust'] ?? 0) || 0,
+      unreachable: Number(counts['unreachable'] ?? 0) || 0,
+    },
+    targetEndpoints: array(item['targetEndpoints'] ?? item['target_endpoints']).map(String),
+    resolvedEndpoints: array(item['resolvedEndpoints'] ?? item['resolved_endpoints']).map(String),
+    participants: array(item['participants'] ?? item['members'])
+      .map(asMigrationMember)
+      .filter((member): member is MigrationMemberPreflightView => member !== null),
+    messageCount: Number(item['messageCount'] ?? item['message_count'] ?? 0) || 0,
+    attachmentCount: Number(item['attachmentCount'] ?? item['attachment_count'] ?? 0) || 0,
+    attachmentBytes: Number(item['attachmentBytes'] ?? item['attachment_bytes'] ?? 0) || 0,
+  }
+}
+
+function asMigrationPreflight(raw: unknown): BatchMigrationPreflightView | null {
+  const item = record(raw)
+  const sourceCoworkerId = text(item['sourceCoworkerId'] ?? item['source_coworker_id']).trim()
+  const targetCoworkerId = text(item['targetCoworkerId'] ?? item['target_coworker_id']).trim()
+  if (!sourceCoworkerId || !targetCoworkerId) return null
+  const statusRaw = text(item['overallStatus'] ?? item['overall_status'])
+  return {
+    sourceCoworkerId,
+    targetCoworkerId,
+    targetNodeId: text(item['targetNodeId'] ?? item['target_node_id']),
+    targetEndpoints: array(item['targetEndpoints'] ?? item['target_endpoints']).map(String),
+    resolvedEndpoints: array(item['resolvedEndpoints'] ?? item['resolved_endpoints']).map(String),
+    overallStatus: statusRaw === 'red' || statusRaw === 'yellow' ? statusRaw : 'green',
+    rooms: array(item['rooms'])
+      .map(asRoomPreflight)
+      .filter((room): room is RoomMigrationPreflightView => room !== null),
+    totalMessages: Number(item['totalMessages'] ?? item['total_messages'] ?? 0) || 0,
+    totalAttachments: Number(item['totalAttachments'] ?? item['total_attachments'] ?? 0) || 0,
+    totalAttachmentBytes:
+      Number(item['totalAttachmentBytes'] ?? item['total_attachment_bytes'] ?? 0) || 0,
+    ownedPairsToTrust: array(item['ownedPairsToTrust'] ?? item['owned_pairs_to_trust'])
+      .map((entry) => {
+        const pair = record(entry)
+        const coworkerAId = text(pair['coworkerAId'] ?? pair['coworker_a_id']).trim()
+        const coworkerBId = text(pair['coworkerBId'] ?? pair['coworker_b_id']).trim()
+        if (!coworkerAId || !coworkerBId) return null
+        return {
+          coworkerAId,
+          coworkerBId,
+          labelA: text(pair['labelA'] ?? pair['label_a'], coworkerAId),
+          labelB: text(pair['labelB'] ?? pair['label_b'], coworkerBId),
+        }
+      })
+      .filter((pair): pair is MigrationOwnedPairView => pair !== null),
+    thirdPartyPeersToRequest: array(
+      item['thirdPartyPeersToRequest'] ?? item['third_party_peers_to_request'],
+    )
+      .map((entry) => {
+        const peer = record(entry)
+        const peerNodeId = text(peer['peerNodeId'] ?? peer['peer_node_id']).trim()
+        if (!peerNodeId) return null
+        return {
+          peerNodeId,
+          displayName: text(peer['displayName'] ?? peer['display_name'], peerNodeId),
+          roomIds: array(peer['roomIds'] ?? peer['room_ids']).map(String),
+        }
+      })
+      .filter((peer): peer is MigrationThirdPartyPeerView => peer !== null),
+  }
+}
+
+function asMigrationReceipt(raw: unknown): RoomMigrationReceiptView | null {
+  const item = record(raw)
+  const roomId = text(item['roomId'] ?? item['room_id']).trim()
+  if (!roomId) return null
+  return {
+    roomId,
+    roomName: text(item['roomName'] ?? item['room_name'], roomId),
+    newRoomId: text(item['newRoomId'] ?? item['new_room_id'], roomId),
+    ok: item['ok'] === true,
+    ...(text(item['error']) ? { error: text(item['error']) } : {}),
+    importedMessages: Number(item['importedMessages'] ?? item['imported_messages'] ?? 0) || 0,
+    importedCursors: Number(item['importedCursors'] ?? item['imported_cursors'] ?? 0) || 0,
+    totalAttachments: Number(item['totalAttachments'] ?? item['total_attachments'] ?? 0) || 0,
+    transferredAttachments:
+      Number(item['transferredAttachments'] ?? item['transferred_attachments'] ?? 0) || 0,
+    failedAttachments: array(item['failedAttachments'] ?? item['failed_attachments']).map(
+      (entry) => {
+        const failure = record(entry)
+        return {
+          attachmentId: text(failure['attachmentId'] ?? failure['attachment_id']),
+          filename: text(failure['filename']),
+          error: text(failure['error']),
+        }
+      },
+    ),
+    tombstone: asTombstone(item['tombstone']),
+  }
+}
+
+function asMigrationResult(raw: unknown): BatchMigrationResultView | null {
+  const item = record(raw)
+  const batchId = text(item['batchId'] ?? item['batch_id']).trim()
+  const sourceCoworkerId = text(item['sourceCoworkerId'] ?? item['source_coworker_id']).trim()
+  const targetCoworkerId = text(item['targetCoworkerId'] ?? item['target_coworker_id']).trim()
+  if (!batchId || !sourceCoworkerId || !targetCoworkerId) return null
+  return {
+    batchId,
+    sourceCoworkerId,
+    targetCoworkerId,
+    targetNodeId: text(item['targetNodeId'] ?? item['target_node_id']),
+    targetEndpoints: array(item['targetEndpoints'] ?? item['target_endpoints']).map(String),
+    receipts: array(item['receipts'])
+      .map(asMigrationReceipt)
+      .filter((receipt): receipt is RoomMigrationReceiptView => receipt !== null),
+  }
+}
+
+function asMigrationProgress(raw: unknown): MigrationProgressView | null {
+  const item = record(raw)
+  const stageRaw = text(item['stage'])
+  const stages: readonly MigrationProgressStageView[] = [
+    'exporting',
+    'importing',
+    'attachments',
+    'marking',
+    'done',
+    'failed',
+  ]
+  if (!stages.includes(stageRaw as MigrationProgressStageView)) return null
+  const stage = stageRaw as MigrationProgressStageView
+  const numeric = (value: unknown): number | undefined => {
+    if (value === undefined || value === null || value === '') return undefined
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return {
+    stage,
+    ...(text(item['batchId'] ?? item['batch_id'])
+      ? { batchId: text(item['batchId'] ?? item['batch_id']) }
+      : {}),
+    ...(text(item['sourceCoworkerId'] ?? item['source_coworker_id'])
+      ? { sourceCoworkerId: text(item['sourceCoworkerId'] ?? item['source_coworker_id']) }
+      : {}),
+    ...(text(item['targetCoworkerId'] ?? item['target_coworker_id'])
+      ? { targetCoworkerId: text(item['targetCoworkerId'] ?? item['target_coworker_id']) }
+      : {}),
+    ...(text(item['targetNodeId'] ?? item['target_node_id'])
+      ? { targetNodeId: text(item['targetNodeId'] ?? item['target_node_id']) }
+      : {}),
+    ...(text(item['roomId'] ?? item['room_id'])
+      ? { roomId: text(item['roomId'] ?? item['room_id']) }
+      : {}),
+    ...(text(item['roomName'] ?? item['room_name'])
+      ? { roomName: text(item['roomName'] ?? item['room_name']) }
+      : {}),
+    ...(numeric(item['roomIndex'] ?? item['room_index']) !== undefined
+      ? { roomIndex: numeric(item['roomIndex'] ?? item['room_index']) }
+      : {}),
+    ...(numeric(item['totalRooms'] ?? item['total_rooms']) !== undefined
+      ? { totalRooms: numeric(item['totalRooms'] ?? item['total_rooms']) }
+      : {}),
+    ...(text(item['targetRoomId'] ?? item['target_room_id'])
+      ? { targetRoomId: text(item['targetRoomId'] ?? item['target_room_id']) }
+      : {}),
+    ...(numeric(item['transferredAttachments'] ?? item['transferred_attachments']) !== undefined
+      ? {
+          transferredAttachments: numeric(
+            item['transferredAttachments'] ?? item['transferred_attachments'],
+          ),
+        }
+      : {}),
+    ...(numeric(item['totalAttachments'] ?? item['total_attachments']) !== undefined
+      ? { totalAttachments: numeric(item['totalAttachments'] ?? item['total_attachments']) }
+      : {}),
+    ...(text(item['error']) ? { error: text(item['error']) } : {}),
+  }
+}
+
+function asPendingMigrationRequest(raw: unknown): PendingMigrationRequestView | null {
+  const item = record(raw)
+  const requestId = text(item['request_id'] ?? item['requestId']).trim()
+  const roomId = text(item['room_id'] ?? item['roomId']).trim()
+  if (!requestId || !roomId) return null
+  const statusRaw = text(item['status'])
+  return {
+    request_id: requestId,
+    room_id: roomId,
+    room_name: text(item['room_name'] ?? item['roomName'], roomId),
+    old_host_node_id: text(item['old_host_node_id'] ?? item['oldHostNodeId']),
+    new_host_node_id: text(item['new_host_node_id'] ?? item['newHostNodeId']),
+    new_host_name: text(item['new_host_name'] ?? item['newHostName']),
+    new_host_card_bundle: text(item['new_host_card_bundle'] ?? item['newHostCardBundle']),
+    new_host_endpoints: array(item['new_host_endpoints'] ?? item['newHostEndpoints']).map(String),
+    ...(array(item['address_mappings'] ?? item['addressMappings']).length > 0
+      ? {
+          address_mappings: array(item['address_mappings'] ?? item['addressMappings'])
+            .map(asAddressMapping)
+            .filter((mapping): mapping is EndpointAddressMappingView => mapping !== null),
+        }
+      : {}),
+    requester_name: text(item['requester_name'] ?? item['requesterName']),
+    status: statusRaw === 'accepted' || statusRaw === 'declined' ? statusRaw : 'pending',
+    created_at: text(item['created_at'] ?? item['createdAt']),
+    updated_at: text(item['updated_at'] ?? item['updatedAt']),
   }
 }
 
@@ -935,7 +1223,29 @@ export class CoworkerStore {
         invite,
       })
     }
-    this.set({ peersByCoworker, roomFederation, pendingInvites })
+    const pendingMigrationRequests: CoworkerUiState['pendingMigrationRequests'] = []
+    for (const raw of array(
+      value['pendingMigrationRequests'] ?? value['pending_migration_requests'],
+    )) {
+      const item = record(raw)
+      const coworkerId = text(item['coworkerId'] ?? item['coworker_id']).trim()
+      const request = asPendingMigrationRequest(item['request'])
+      if (!coworkerId || !request || request.status !== 'pending') continue
+      pendingMigrationRequests.push({
+        coworkerId,
+        coworkerName: text(
+          item['coworkerName'] ?? item['coworker_name'],
+          peersByCoworker[coworkerId]?.displayName ?? coworkerId,
+        ),
+        request,
+      })
+    }
+    this.set({
+      peersByCoworker,
+      roomFederation,
+      pendingInvites,
+      pendingMigrationRequests,
+    })
   }
 
   /**
@@ -1153,6 +1463,188 @@ export class CoworkerStore {
     } catch (error) {
       throw this.failure(error)
     }
+  }
+
+  /** Run the Host's reachability/trust preflight for a room batch. */
+  async preflightRoomMigration(input: {
+    sourceCoworkerId: string
+    targetCoworkerId: string
+    roomIds: readonly string[]
+    addressMappings?: readonly EndpointAddressMappingView[]
+    probeReachability?: boolean
+  }): Promise<BatchMigrationPreflightView> {
+    try {
+      const value = await this.call<Record<string, unknown>>('migration.preflight', {
+        sourceCoworkerId: input.sourceCoworkerId,
+        targetCoworkerId: input.targetCoworkerId,
+        roomIds: [...input.roomIds],
+        ...(input.addressMappings && input.addressMappings.length > 0
+          ? { addressMappings: input.addressMappings.map((mapping) => ({ ...mapping })) }
+          : {}),
+        ...(input.probeReachability !== undefined
+          ? { probeReachability: input.probeReachability }
+          : {}),
+      })
+      const preflight = asMigrationPreflight(value)
+      if (!preflight) throw new Error('invalid migration preflight response')
+      return preflight
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Execute a batch migration, then refresh the affected rooms and peer state. */
+  async executeRoomMigration(input: {
+    sourceCoworkerId: string
+    targetCoworkerId: string
+    roomIds: readonly string[]
+    addressMappings?: readonly EndpointAddressMappingView[]
+    newRoomIds?: Readonly<Record<string, string>>
+    reason?: string
+  }): Promise<BatchMigrationResultView> {
+    this.set({ migrationProgress: null })
+    try {
+      const value = await this.call<Record<string, unknown>>('migration.execute', {
+        sourceCoworkerId: input.sourceCoworkerId,
+        targetCoworkerId: input.targetCoworkerId,
+        roomIds: [...input.roomIds],
+        ...(input.addressMappings && input.addressMappings.length > 0
+          ? { addressMappings: input.addressMappings.map((mapping) => ({ ...mapping })) }
+          : {}),
+        ...(input.newRoomIds ? { newRoomIds: { ...input.newRoomIds } } : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
+      })
+      const result = asMigrationResult(value)
+      if (!result) throw new Error('invalid migration result response')
+      return result
+    } catch (error) {
+      throw this.failure(error)
+    } finally {
+      await Promise.allSettled([
+        this.refreshCoworker(input.sourceCoworkerId),
+        this.refreshCoworker(input.targetCoworkerId),
+      ])
+      await this.refreshPeersOverview()
+      this.set({ migrationProgress: null })
+    }
+  }
+
+  /** One-click mutual pairing for owned CoWorkers missing target trust. */
+  async pairOwnedForMigration(
+    targetCoworkerId: string,
+    coworkerIds: readonly string[],
+  ): Promise<Record<string, unknown>> {
+    try {
+      const value = await this.call<Record<string, unknown>>('migration.pairOwned', {
+        targetCoworkerId,
+        coworkerIds: [...coworkerIds],
+      })
+      await this.refreshPeersOverview()
+      return value
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /** Ask third-party peers to explicitly consent to the new room host. */
+  async requestPeerMigrationTrust(input: {
+    sourceCoworkerId: string
+    targetCoworkerId: string
+    roomId: string
+    peerNodeIds: readonly string[]
+    addressMappings?: readonly EndpointAddressMappingView[]
+    requesterName?: string
+  }): Promise<Record<string, unknown>> {
+    try {
+      return await this.call<Record<string, unknown>>('migration.requestPeerTrust', {
+        sourceCoworkerId: input.sourceCoworkerId,
+        targetCoworkerId: input.targetCoworkerId,
+        roomId: input.roomId,
+        peerNodeIds: [...input.peerNodeIds],
+        ...(input.addressMappings && input.addressMappings.length > 0
+          ? { addressMappings: input.addressMappings.map((mapping) => ({ ...mapping })) }
+          : {}),
+        ...(input.requesterName ? { requesterName: input.requesterName } : {}),
+      })
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  private dropPendingMigrationRequest(coworkerId: string, requestId: string): void {
+    this.set({
+      pendingMigrationRequests: this.state.pendingMigrationRequests.filter(
+        (entry) => !(entry.coworkerId === coworkerId && entry.request.request_id === requestId),
+      ),
+    })
+  }
+
+  /** Accept a third-party migration request only after explicit human consent. */
+  async acceptMigrationRequest(
+    coworkerId: string,
+    requestId: string,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const value = await this.call<Record<string, unknown>>('migration.requests.accept', {
+        coworkerId,
+        requestId,
+      })
+      this.dropPendingMigrationRequest(coworkerId, requestId)
+      await this.refreshCoworker(coworkerId).catch(() => undefined)
+      await this.refreshPeersOverview()
+      return value
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  async declineMigrationRequest(
+    coworkerId: string,
+    requestId: string,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const value = await this.call<Record<string, unknown>>('migration.requests.decline', {
+        coworkerId,
+        requestId,
+      })
+      this.dropPendingMigrationRequest(coworkerId, requestId)
+      await this.refreshPeersOverview()
+      return value
+    } catch (error) {
+      throw this.failure(error)
+    }
+  }
+
+  /**
+   * Open the migrated room on the coworker that now hosts it.
+   *
+   * Returns `false` when the new host is not connected to this DSH, so the
+   * tombstone banner can explain how to add it instead of navigating nowhere.
+   */
+  async jumpToMigratedRoom(tombstone: RoomMigrationTombstoneView): Promise<boolean> {
+    const targetNodeId = text(tombstone.new_host_node_id).trim()
+    const roomId = text(tombstone.new_room_id).trim()
+    if (!targetNodeId || !roomId) return false
+    const coworker = this.state.coworkers.find(
+      (entry) =>
+        entry.online &&
+        (entry.nodeId === targetNodeId ||
+          this.state.peersByCoworker[entry.id]?.nodeId === targetNodeId),
+    )
+    if (!coworker) return false
+    const loaded =
+      this.state.details[coworker.id]?.rooms.some((room) => room.id === roomId) === true
+    if (!loaded) {
+      await this.refreshCoworker(coworker.id)
+    }
+    let room = this.state.details[coworker.id]?.rooms.find((entry) => entry.id === roomId)
+    if (!room) {
+      await this.loadBaseline()
+      room = this.state.details[coworker.id]?.rooms.find((entry) => entry.id === roomId)
+    }
+    if (!room) return false
+    this.selectConversation(coworker.id, `room:${roomId}`)
+    return true
   }
 
   async sendRoomMemberDm(
@@ -3067,6 +3559,55 @@ export class CoworkerStore {
         this.state.coworkers.find((item) => item.id === coworkerId)?.displayName ||
         coworkerId
       this.set({ pendingInvites: [{ coworkerId, coworkerName, invite }, ...existing] })
+      return
+    }
+    if (type === 'coworker.migration.request') {
+      const coworkerId = text(data['coworkerId'])
+      const request = asPendingMigrationRequest(data['request'])
+      if (!coworkerId || !request) return
+      const key = `${coworkerId}::${request.request_id}`
+      const existing = this.state.pendingMigrationRequests.filter(
+        (entry) => `${entry.coworkerId}::${entry.request.request_id}` !== key,
+      )
+      if (request.status !== 'pending') {
+        this.set({ pendingMigrationRequests: existing })
+        return
+      }
+      const coworkerName =
+        this.state.peersByCoworker[coworkerId]?.displayName ||
+        this.state.coworkers.find((item) => item.id === coworkerId)?.displayName ||
+        coworkerId
+      this.set({
+        pendingMigrationRequests: [{ coworkerId, coworkerName, request }, ...existing],
+      })
+      return
+    }
+    if (type === 'coworker.migration.progress') {
+      const progress = asMigrationProgress(data)
+      if (progress) this.set({ migrationProgress: progress })
+      return
+    }
+    if (type === 'coworker.room.migrated') {
+      const coworkerId = text(data['coworkerId'])
+      const rawRoom = record(data['room'])
+      const tombstone = asTombstone(data['tombstone']) ?? asTombstone(rawRoom['migrated_to'])
+      if (!coworkerId || !tombstone) return
+      const room = asRoom({ ...rawRoom, migrated_to: tombstone })
+      if (!room) return
+      const existing = this.roomOf(coworkerId, room.id)
+      this.upsertRoom(
+        coworkerId,
+        existing
+          ? {
+              ...existing,
+              ...room,
+              migrated_to: tombstone,
+              name: 'name' in rawRoom ? room.name : existing.name,
+              description: 'description' in rawRoom ? room.description : existing.description,
+              members: 'members' in rawRoom ? room.members : existing.members,
+            }
+          : { ...room, migrated_to: tombstone },
+      )
       return
     }
     if (type === 'coworker.message') {

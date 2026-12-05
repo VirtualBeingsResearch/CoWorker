@@ -5,6 +5,7 @@ import type { ConnectionPool, CoworkerAttachment } from '../bridge/connectionPoo
 import type { ProactiveHub } from '../bridge/proactiveHub.js'
 import type { CoworkerAgentOrchestrator } from '../bridge/agentOrchestrator.js'
 import type { CrossNodeBridge, RoomFederationStatus } from '../bridge/crossNodeBridge.js'
+import type { RoomMigrationOrchestrator } from '../bridge/roomMigration.js'
 import type { HumanIdentityStore } from '../storage/humanIdentity.js'
 import type { ClientMessageStore, StoredClientMessage } from '../storage/clientStore.js'
 import type { MediaCache } from '../storage/mediaCache.js'
@@ -28,6 +29,8 @@ export interface RpcDependencies {
   readonly humanIdentity?: HumanIdentityStore
   /** Online cross-node bridge and peer-roster cache. */
   readonly crossNodeBridge?: CrossNodeBridge
+  /** Host ↔ host room migration orchestration. */
+  readonly roomMigration?: RoomMigrationOrchestrator
   readonly tokenConfigured: (id: string) => boolean
   readonly adminTokenConfigured: (id: string) => boolean
   readonly saveConfig: (
@@ -623,7 +626,30 @@ async function peersOverview(deps: RpcDependencies): Promise<Record<string, unkn
       })
     }
   }
-  return { coworkers, roomFederation, pendingInvites }
+  // Third-party peers await explicit human consent; this surface never
+  // auto-trusts anyone. A legacy teammate reports `supported: false` quietly.
+  const pendingMigrationRequests: Array<Record<string, unknown>> = []
+  for (const row of coworkers) {
+    if (!row.online) continue
+    // A partial pool mock (or an older composition) may not expose the method;
+    // the overview must still answer with everything else.
+    const listRequests =
+      typeof deps.pool.listMigrationRequests === 'function'
+        ? deps.pool.listMigrationRequests.bind(deps.pool)
+        : null
+    const result = listRequests
+      ? await listRequests(row.coworkerId).catch(() => ({ supported: false, requests: [] }))
+      : { supported: false, requests: [] as Record<string, unknown>[] }
+    for (const request of result.requests) {
+      if (str(request['status']) !== 'pending') continue
+      pendingMigrationRequests.push({
+        coworkerId: row.coworkerId,
+        coworkerName: row.displayName,
+        request,
+      })
+    }
+  }
+  return { coworkers, roomFederation, pendingInvites, pendingMigrationRequests }
 }
 
 interface MessageSearchQuery {
@@ -644,6 +670,43 @@ function messageSearchQuery(payload: Record<string, unknown>): MessageSearchQuer
   }
   if (Number.isFinite(Number(payload['limit']))) query.limit = Number(payload['limit'])
   return query
+}
+
+/** Unique, non-empty migration room ids from either spelling. */
+function migrationRoomIds(payload: Record<string, unknown>, key: string): string[] {
+  const raw = payload[key] ?? payload[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)]
+  if (!Array.isArray(raw)) return []
+  return [
+    ...new Set(
+      raw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ]
+}
+
+/** Parse the Client's before/after endpoint table. */
+function migrationMappings(payload: Record<string, unknown>): Array<{ from: string; to: string }> {
+  const raw = payload['addressMappings'] ?? payload['address_mappings']
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((item) => {
+      const entry = record(item)
+      return { from: str(entry['from']).trim(), to: str(entry['to']).trim() }
+    })
+    .filter((mapping) => mapping.from && mapping.to)
+}
+
+/** Optional `{ roomId: newRoomId }` override table. */
+function migrationNewRoomIds(payload: Record<string, unknown>): Record<string, string> | undefined {
+  const raw = record(payload['newRoomIds'] ?? payload['new_room_ids'])
+  const out: Record<string, string> = {}
+  for (const [roomId, value] of Object.entries(raw)) {
+    const next = str(value).trim()
+    if (roomId.trim() && next) out[roomId.trim()] = next
+  }
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /**
@@ -1007,6 +1070,183 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
           await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
           deps.hub.emitPeersUpdated('settings', [id])
           return ok({ settings: result.settings })
+        }
+        case 'migration.preflight': {
+          const migration = deps.roomMigration
+          if (!migration) {
+            return fail('coworker/migration_unavailable', 'room migration is unavailable')
+          }
+          const sourceCoworkerId = str(
+            payload['sourceCoworkerId'] ?? payload['source_coworker_id'],
+          ).trim()
+          const targetCoworkerId = str(
+            payload['targetCoworkerId'] ?? payload['target_coworker_id'],
+          ).trim()
+          const roomIds = migrationRoomIds(payload, 'roomIds')
+          if (!sourceCoworkerId || !targetCoworkerId) {
+            return fail(
+              'coworker/migration_target_required',
+              'sourceCoworkerId and targetCoworkerId are required',
+            )
+          }
+          if (roomIds.length === 0) {
+            return fail('coworker/migration_room_required', 'at least one room is required')
+          }
+          return ok(
+            await migration.preflightBatch({
+              sourceCoworkerId,
+              targetCoworkerId,
+              roomIds,
+              addressMappings: migrationMappings(payload),
+              probeReachability:
+                payload['probeReachability'] !== false && payload['probe_reachability'] !== false,
+            }),
+          )
+        }
+        case 'migration.execute': {
+          const migration = deps.roomMigration
+          if (!migration) {
+            return fail('coworker/migration_unavailable', 'room migration is unavailable')
+          }
+          const sourceCoworkerId = str(
+            payload['sourceCoworkerId'] ?? payload['source_coworker_id'],
+          ).trim()
+          const targetCoworkerId = str(
+            payload['targetCoworkerId'] ?? payload['target_coworker_id'],
+          ).trim()
+          const roomIds = migrationRoomIds(payload, 'roomIds')
+          if (!sourceCoworkerId || !targetCoworkerId) {
+            return fail(
+              'coworker/migration_target_required',
+              'sourceCoworkerId and targetCoworkerId are required',
+            )
+          }
+          if (roomIds.length === 0) {
+            return fail('coworker/migration_room_required', 'at least one room is required')
+          }
+          const newRoomIds = migrationNewRoomIds(payload)
+          return ok(
+            await migration.executeBatch({
+              sourceCoworkerId,
+              targetCoworkerId,
+              roomIds,
+              addressMappings: migrationMappings(payload),
+              ...(newRoomIds ? { newRoomIds } : {}),
+              ...(str(payload['reason']).trim() ? { reason: str(payload['reason']).trim() } : {}),
+            }),
+          )
+        }
+        case 'migration.pairOwned': {
+          const migration = deps.roomMigration
+          if (!migration) {
+            return fail('coworker/migration_unavailable', 'room migration is unavailable')
+          }
+          const targetCoworkerId = str(
+            payload['targetCoworkerId'] ?? payload['target_coworker_id'],
+          ).trim()
+          if (!targetCoworkerId) {
+            return fail('coworker/migration_target_required', 'targetCoworkerId is required')
+          }
+          const coworkerIds = migrationRoomIds(payload, 'coworkerIds')
+          const result = await migration.pairMissingOwnedNodes(targetCoworkerId, coworkerIds)
+          await deps.crossNodeBridge?.refreshPeersCache().catch(() => undefined)
+          deps.hub.emitPeersUpdated('paired', result.paired)
+          return ok(result)
+        }
+        case 'migration.requestPeerTrust': {
+          const migration = deps.roomMigration
+          if (!migration) {
+            return fail('coworker/migration_unavailable', 'room migration is unavailable')
+          }
+          const sourceCoworkerId = str(
+            payload['sourceCoworkerId'] ?? payload['source_coworker_id'],
+          ).trim()
+          const targetCoworkerId = str(
+            payload['targetCoworkerId'] ?? payload['target_coworker_id'],
+          ).trim()
+          const roomId = str(payload['roomId'] ?? payload['room_id']).trim()
+          const peerNodeIds = migrationRoomIds(payload, 'peerNodeIds')
+          if (!sourceCoworkerId || !targetCoworkerId) {
+            return fail(
+              'coworker/migration_target_required',
+              'sourceCoworkerId and targetCoworkerId are required',
+            )
+          }
+          if (!roomId) return fail('coworker/room_required', 'roomId is required')
+          if (peerNodeIds.length === 0) {
+            return fail('coworker/peer_required', 'at least one peerNodeId is required')
+          }
+          return ok(
+            await migration.sendThirdPartyTrustRequests({
+              sourceCoworkerId,
+              targetCoworkerId,
+              roomId,
+              peerNodeIds,
+              addressMappings: migrationMappings(payload),
+              ...(str(payload['requesterName'] ?? payload['requester_name']).trim()
+                ? {
+                    requesterName: str(
+                      payload['requesterName'] ?? payload['requester_name'],
+                    ).trim(),
+                  }
+                : {}),
+            }),
+          )
+        }
+        case 'migration.requests.list': {
+          const requested = str(payload['coworkerId'] ?? payload['coworker_id']).trim()
+          const targets = requested
+            ? [requested]
+            : deps.pool
+                .list()
+                .filter((coworker) => coworker.online)
+                .map((coworker) => coworker.id)
+          const requests: Array<Record<string, unknown>> = []
+          for (const id of targets) {
+            const status = deps.pool.statusOf(id)
+            if (!status) {
+              return fail('coworker/not_found', `unknown coworker ${id}`, { coworkerId: id })
+            }
+            const result = await deps.pool.listMigrationRequests(id).catch(() => ({
+              supported: false,
+              requests: [],
+            }))
+            for (const request of result.requests) {
+              requests.push({
+                coworkerId: id,
+                coworkerName: status.displayName,
+                request,
+                supported: result.supported,
+              })
+            }
+          }
+          return ok({ requests })
+        }
+        case 'migration.requests.accept': {
+          const id = connectionFor(deps, payload)
+          const requestId = str(payload['requestId'] ?? payload['request_id']).trim()
+          if (!requestId) {
+            return fail('coworker/migration_request_required', 'requestId is required')
+          }
+          const result = await deps.pool.acceptMigrationRequest(id, requestId)
+          await deps.pool
+            .listRooms(id)
+            .then((rooms) => deps.hub.ingestRooms(id, rooms))
+            .catch(() => undefined)
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('migration_request_accepted', [id])
+          return ok(result)
+        }
+        case 'migration.requests.decline': {
+          const id = connectionFor(deps, payload)
+          const requestId = str(payload['requestId'] ?? payload['request_id']).trim()
+          if (!requestId) {
+            return fail('coworker/migration_request_required', 'requestId is required')
+          }
+          const result = await deps.pool.declineMigrationRequest(id, requestId)
+          await deps.crossNodeBridge?.refreshPeersCache([id]).catch(() => undefined)
+          deps.hub.emitPeersUpdated('migration_request_declined', [id])
+          return ok(result)
         }
         case 'invites.list': {
           const requested = str(payload['coworkerId'] ?? payload['coworker_id']).trim()

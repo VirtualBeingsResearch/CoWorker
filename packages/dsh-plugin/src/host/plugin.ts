@@ -29,6 +29,7 @@ import { ProactiveHub, type HubEvent } from './bridge/proactiveHub.js'
 import { ConnectionPool, type ConnectionPoolOptions } from './bridge/connectionPool.js'
 import { CoworkerAgentOrchestrator } from './bridge/agentOrchestrator.js'
 import { CrossNodeBridge } from './bridge/crossNodeBridge.js'
+import { RoomMigrationOrchestrator } from './bridge/roomMigration.js'
 import { createRpcHandler } from './rpc/endpoints.js'
 import { ClientMessageStore } from './storage/clientStore.js'
 import { MediaCache } from './storage/mediaCache.js'
@@ -151,6 +152,7 @@ export class CoworkerHost {
   private readonly orchestrator: CoworkerAgentOrchestrator
   private readonly humanIdentity: HumanIdentityStore
   private readonly crossNodeBridge: CrossNodeBridge
+  private readonly roomMigration: RoomMigrationOrchestrator
   private readonly clientStore: ClientMessageStore
   private readonly mediaCache: MediaCache
   private readonly stickerStore: StickerStore
@@ -219,6 +221,12 @@ export class CoworkerHost {
       runtime.humanIdentity ?? new HumanIdentityStore({ ctx, dshHome: this.configValue.dshHome })
     this.crossNodeBridge = new CrossNodeBridge({
       pool: this.pool,
+      hub: this.hub,
+      logger: this.logger,
+    })
+    this.roomMigration = new RoomMigrationOrchestrator({
+      pool: this.pool,
+      bridge: this.crossNodeBridge,
       hub: this.hub,
       logger: this.logger,
     })
@@ -581,6 +589,7 @@ export class CoworkerHost {
       stickerStore: this.stickerStore,
       humanIdentity: this.humanIdentity,
       crossNodeBridge: this.crossNodeBridge,
+      roomMigration: this.roomMigration,
       tokenConfigured: (id) => Boolean(this.secrets.tokens[id]),
       adminTokenConfigured: (id) => Boolean(this.secrets.adminTokens[id]),
       saveConfig: (next) => this.saveConfig(next),

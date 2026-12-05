@@ -253,6 +253,9 @@ export function ChatHeader(props: {
                   : t('room.archived.left'),
               )
             : null,
+          room?.migrated_to
+            ? React.createElement(Badge, { tone: 'warning' }, t('room.migratedBadge'))
+            : null,
           room && muted ? React.createElement(Badge, { tone: 'warning' }, t('room.muted')) : null,
           federationLabel
             ? React.createElement(Tooltip, {

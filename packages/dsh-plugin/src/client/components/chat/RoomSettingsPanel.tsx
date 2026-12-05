@@ -18,12 +18,14 @@ import {
   Badge,
   Button,
   CheckboxControl,
+  CollapsibleSection,
   Field,
   Select,
   SwitchControl,
   TextInput,
   colors,
 } from '../ui.js'
+import { RoomMigrationWizard } from '../migrationWizard.js'
 import {
   availableAiMembers,
   memberId,
@@ -789,10 +791,28 @@ export function RoomSettingsPanel(props: {
           ),
         )
       : null,
+    isOwner && !room.migrated_to && state.coworkers.length >= 2
+      ? React.createElement(
+          CollapsibleSection,
+          {
+            title: t('room.migration.sectionTitle'),
+            description: t('room.migration.sectionHint'),
+            defaultOpen: false,
+          },
+          coworker
+            ? React.createElement(RoomMigrationWizard, {
+                t,
+                state,
+                actions,
+                lockedSourceCoworkerId: coworker.id,
+                lockedRoomIds: [room.id],
+              })
+            : null,
+        )
+      : null,
     React.createElement(
       Field,
-      { label: t('chat.notifications'), hint: t('chat.notificationsHint') },
-      React.createElement(Select, {
+      { label: t('chat.notifications'), hint: t('chat.notificationsHint') },      React.createElement(Select, {
         value: level,
         ariaLabel: t('chat.notifications'),
         disabled: !coworker,

@@ -378,6 +378,31 @@ export class ConnectionPool {
     this.hub.emitPeerInvite(coworkerId, invite)
   }
 
+  /**
+   * Route host-migration stream frames into the hub.
+   *
+   * `room.migrated` carries the full room plus its tombstone; a third-party
+   * `peer.migration.request` must surface as a pending request that requires
+   * explicit human acceptance. Returns `true` when the frame was consumed.
+   */
+  private forwardMigrationEvent(coworkerId: string, payload: unknown): boolean {
+    if (!isRecord(payload)) return false
+    const type = stringField(payload['type'])
+    const data = isRecord(payload['data']) ? payload['data'] : {}
+    if (type === 'room.migrated') {
+      const room = isRecord(data['room']) ? data['room'] : null
+      const tombstone = isRecord(data['tombstone']) ? data['tombstone'] : null
+      if (room && tombstone) this.hub.applyRoomMigrated(coworkerId, room, tombstone)
+      return true
+    }
+    if (type === 'peer.migration.request') {
+      const request = isRecord(data['request']) ? data['request'] : null
+      if (request) this.hub.emitMigrationRequest(coworkerId, request)
+      return true
+    }
+    return false
+  }
+
   list(): CoworkerConnectionStatus[] {
     return this.config.coworkers
       .map((config) => this.statusOf(config.id) ?? this.statusFor(config))
@@ -839,7 +864,9 @@ export class ConnectionPool {
             return
           }
           this.forwardPeerEvent(conn.config.id, payload)
-          void this.hub.ingest(conn.config.id, payload)
+          if (!this.forwardMigrationEvent(conn.config.id, payload)) {
+            void this.hub.ingest(conn.config.id, payload)
+          }
         }
       },
       abort.signal,
@@ -907,7 +934,9 @@ export class ConnectionPool {
           return
         }
         this.forwardPeerEvent(conn.config.id, payload)
-        void this.hub.ingest(conn.config.id, payload)
+        if (!this.forwardMigrationEvent(conn.config.id, payload)) {
+          void this.hub.ingest(conn.config.id, payload)
+        }
       },
       abort.signal,
       (status) => {
@@ -2273,6 +2302,387 @@ export class ConnectionPool {
       )
     }
     return { supported: true, response }
+  }
+
+  /**
+   * `GET /api/rooms/:room_id/snapshot` with admin auth when available, and the
+   * transport's communication auth otherwise.
+   */
+  async exportRoomSnapshot(coworkerId: string, roomId: string): Promise<Record<string, unknown>> {
+    await this.ensureOnline(coworkerId)
+    const adminToken = this.adminTokenOf(coworkerId)
+    const response = await this.transportOf(coworkerId).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/snapshot`,
+      adminToken ? { headers: { authorization: `Bearer ${adminToken}` } } : {},
+    )
+    if (response.status === 404 || response.status === 405) {
+      throw new TransportError(
+        'room snapshots are not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'export room snapshot failed')
+    }
+    return response.json<Record<string, unknown>>()
+  }
+
+  /** `POST /api/rooms/import` onto another teammate. */
+  async importRoomSnapshot(
+    coworkerId: string,
+    input: {
+      snapshot: Record<string, unknown>
+      newRoomId?: string
+      newHostNodeId?: string
+      addressMappings?: ReadonlyArray<{ from: string; to: string }>
+      remapMembers?: boolean
+    },
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(coworkerId)
+    const currentConn = this.conn(coworkerId)
+    const response = await this.transportOf(coworkerId).fetch('/api/rooms/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        snapshot: input.snapshot,
+        ...(input.newRoomId ? { new_room_id: input.newRoomId } : {}),
+        ...(input.newHostNodeId ? { new_host_node_id: input.newHostNodeId } : {}),
+        ...(input.addressMappings ? { address_mappings: [...input.addressMappings] } : {}),
+        ...(input.remapMembers !== undefined ? { remap_members: input.remapMembers } : {}),
+      }),
+    })
+    if (response.status === 404 || response.status === 405) {
+      throw new TransportError('room import is not supported by this teammate', 'unsupported', 404)
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'import room snapshot failed')
+    }
+    const result = response.json<Record<string, unknown>>()
+    if (currentConn && isRecord(result['room'])) this.hub.ingestRooms(coworkerId, [result['room']])
+    return result
+  }
+
+  /**
+   * Stream one room attachment from a source host into the target's CAS.
+   *
+   * Binary chunks are 4 MiB so a Relay E2EE frame stays bounded. The original
+   * `attachment_id` (and optional sequencing metadata) is preserved through the
+   * target's init payload, which is what makes migrated messages resolve.
+   */
+  async transferRoomAttachment(
+    sourceCoworkerId: string,
+    sourceRoomId: string,
+    targetCoworkerId: string,
+    targetRoomId: string,
+    meta: {
+      attachment_id: string
+      filename: string
+      media_type: string
+      size: number
+      sha256?: string
+      kind?: string
+      message_seq?: number | null
+      created_at?: string
+    },
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(sourceCoworkerId)
+    await this.ensureOnline(targetCoworkerId)
+    const targetTransport = this.transportOf(targetCoworkerId)
+    const base = `/api/rooms/${encodeURIComponent(targetRoomId)}/attachments`
+    const init = await targetTransport.fetch(`${base}/init`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        filename: meta.filename,
+        media_type: meta.media_type,
+        expected_size: meta.size,
+        ...(meta.sha256 ? { sha256: meta.sha256 } : {}),
+        ...(meta.kind ? { kind: meta.kind } : {}),
+        attachment_id: meta.attachment_id,
+        ...(meta.message_seq !== undefined ? { message_seq: meta.message_seq } : {}),
+        ...(meta.created_at ? { created_at: meta.created_at } : {}),
+      }),
+    })
+    if (init.status === 404 || init.status === 405) {
+      throw new TransportError(
+        'attachment transfer is not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (init.status < 200 || init.status > 299) {
+      throw new TransportHttpError(init.status, init.text(), 'start attachment transfer failed')
+    }
+    const upload = init.json<Record<string, unknown>>()
+    const uploadId = stringField(upload['upload_id'])
+    if (!uploadId)
+      throw new TransportError('transfer init returned no upload id', 'invalid_response')
+    const putChunk = async (bytes: Buffer, offset: number): Promise<void> => {
+      const response = await targetTransport.fetch(
+        `${base}/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: bytes,
+        },
+      )
+      if (response.status === 404 || response.status === 405) {
+        throw new TransportError(
+          'attachment chunks are not supported by this teammate',
+          'unsupported',
+        )
+      }
+      if (response.status < 200 || response.status > 299) {
+        throw new TransportHttpError(
+          response.status,
+          response.text(),
+          `attachment transfer chunk at offset ${offset} failed`,
+        )
+      }
+    }
+
+    if (meta.size <= UPLOAD_CHUNK_BYTES) {
+      const source = await this.fetchRoomAttachment(
+        sourceCoworkerId,
+        sourceRoomId,
+        meta.attachment_id,
+      )
+      if (!source.supported || !source.response) {
+        throw new TransportError('the source attachment is unavailable', 'attachment_missing', 404)
+      }
+      await putChunk(source.response.body, 0)
+    } else {
+      for (let offset = 0; offset < meta.size; offset += UPLOAD_CHUNK_BYTES) {
+        const end = Math.min(meta.size - 1, offset + UPLOAD_CHUNK_BYTES - 1)
+        const source = await this.fetchRoomAttachment(
+          sourceCoworkerId,
+          sourceRoomId,
+          meta.attachment_id,
+          `bytes=${offset}-${end}`,
+        )
+        if (!source.supported || !source.response) {
+          throw new TransportError(
+            'the source attachment is unavailable',
+            'attachment_missing',
+            404,
+          )
+        }
+        // A server without range support answers 200 with the whole body; slice
+        // it locally. A 206 already holds exactly the requested bytes.
+        const body =
+          source.response.status === 206
+            ? source.response.body
+            : source.response.body.subarray(offset, end + 1)
+        const expected = end - offset + 1
+        if (body.byteLength < expected) {
+          throw new TransportError(
+            `source attachment ended early at offset ${offset}`,
+            'attachment_incomplete',
+            502,
+          )
+        }
+        await putChunk(body.byteLength === expected ? body : body.subarray(0, expected), offset)
+      }
+    }
+
+    const complete = await targetTransport.fetch(
+      `${base}/${encodeURIComponent(uploadId)}/complete`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      },
+    )
+    if (complete.status === 404 || complete.status === 405) {
+      throw new TransportError(
+        'attachment completion is not supported by this teammate',
+        'unsupported',
+      )
+    }
+    if (complete.status < 200 || complete.status > 299) {
+      throw new TransportHttpError(
+        complete.status,
+        complete.text(),
+        'complete attachment transfer failed',
+      )
+    }
+    return complete.json<Record<string, unknown>>()
+  }
+
+  /** `POST /api/rooms/:room_id/migrate/preflight` with communication auth. */
+  async preflightRoomMigration(
+    sourceCoworkerId: string,
+    roomId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(sourceCoworkerId)
+    const response = await this.transportOf(sourceCoworkerId).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/migrate/preflight`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    )
+    if (response.status === 404 || response.status === 405 || response.status === 503) {
+      throw new TransportError(
+        'room migration preflight is not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(
+        response.status,
+        response.text(),
+        'room migration preflight failed',
+      )
+    }
+    return response.json<Record<string, unknown>>()
+  }
+
+  /**
+   * `POST /api/rooms/:room_id/migrate/mark-migrated`.
+   *
+   * On success the host cache adopts the returned tombstone immediately so the
+   * UI does not have to wait for the SSE echo.
+   */
+  async markRoomMigrated(
+    sourceCoworkerId: string,
+    roomId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(sourceCoworkerId)
+    const adminToken = this.adminTokenOf(sourceCoworkerId)
+    const response = await this.transportOf(sourceCoworkerId).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/migrate/mark-migrated`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}),
+        },
+        body: JSON.stringify(body),
+      },
+    )
+    if (response.status === 404 || response.status === 405 || response.status === 503) {
+      throw new TransportError(
+        'room migration is not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(response.status, response.text(), 'mark room migrated failed')
+    }
+    const result = response.json<Record<string, unknown>>()
+    if (isRecord(result['room']) && isRecord(result['tombstone'])) {
+      this.hub.applyRoomMigrated(sourceCoworkerId, result['room'], result['tombstone'])
+    }
+    return result
+  }
+
+  /** Ask a third-party peer to explicitly consent to a new room host. */
+  async requestPeerMigrationTrust(
+    sourceCoworkerId: string,
+    roomId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(sourceCoworkerId)
+    const response = await this.transportOf(sourceCoworkerId).fetch(
+      `/api/rooms/${encodeURIComponent(roomId)}/migrate/request-peer-trust`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    )
+    if (response.status === 404 || response.status === 405 || response.status === 503) {
+      throw new TransportError(
+        'peer migration requests are not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(
+        response.status,
+        response.text(),
+        'request peer migration trust failed',
+      )
+    }
+    return response.json<Record<string, unknown>>()
+  }
+
+  /**
+   * `GET /api/peer/migration-requests`; an older server reports unsupported
+   * instead of failing the peer overview.
+   */
+  async listMigrationRequests(
+    coworkerId: string,
+  ): Promise<{ supported: boolean; requests: Record<string, unknown>[] }> {
+    await this.ensureOnline(coworkerId)
+    try {
+      const response = await this.transportOf(coworkerId).fetch('/api/peer/migration-requests')
+      if (isUnsupportedStatus(response.status)) return { supported: false, requests: [] }
+      if (response.status < 200 || response.status > 299) {
+        throw new TransportHttpError(
+          response.status,
+          response.text(),
+          'list migration requests failed',
+        )
+      }
+      const body = response.json<Record<string, unknown>>()
+      return {
+        supported: true,
+        requests: Array.isArray(body['requests']) ? body['requests'].filter(isRecord) : [],
+      }
+    } catch (error) {
+      if (error instanceof TransportHttpError) throw error
+      return { supported: false, requests: [] }
+    }
+  }
+
+  private async migrationRequestAction(
+    coworkerId: string,
+    requestId: string,
+    action: 'accept' | 'decline',
+  ): Promise<Record<string, unknown>> {
+    await this.ensureOnline(coworkerId)
+    const response = await this.transportOf(coworkerId).fetch(
+      `/api/peer/migration-requests/${encodeURIComponent(requestId)}/${action}`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+    )
+    if (isUnsupportedStatus(response.status)) {
+      throw new TransportError(
+        'migration requests are not supported by this teammate',
+        'unsupported',
+        404,
+      )
+    }
+    if (response.status < 200 || response.status > 299) {
+      throw new TransportHttpError(
+        response.status,
+        response.text(),
+        `${action} migration request failed`,
+      )
+    }
+    return response.json<Record<string, unknown>>()
+  }
+
+  async acceptMigrationRequest(
+    coworkerId: string,
+    requestId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.migrationRequestAction(coworkerId, requestId, 'accept')
+  }
+
+  async declineMigrationRequest(
+    coworkerId: string,
+    requestId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.migrationRequestAction(coworkerId, requestId, 'decline')
   }
 
   async pruneRoomAttachments(

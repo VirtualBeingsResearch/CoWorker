@@ -118,6 +118,160 @@ export interface RoomView {
   max_attachment_bytes?: number
   max_room_storage_bytes?: number
   archivedReason?: 'left' | 'kicked' | null
+  /** Present only after the room host moved to another node. */
+  migrated_to?: RoomMigrationTombstoneView | null
+}
+
+/** One source→target endpoint rewrite used when a room host moves. */
+export interface EndpointAddressMappingView {
+  from: string
+  to: string
+}
+
+/** Read-only redirect installed on the old host after a host migration. */
+export interface RoomMigrationTombstoneView {
+  new_host_node_id: string
+  new_host_name?: string
+  new_host_endpoints: string[]
+  new_room_id: string
+  address_mappings?: EndpointAddressMappingView[]
+  migrated_at?: string
+  migrated_by?: string
+  reason?: string
+}
+
+export type MigrationMemberStatusView = 'reachable' | 'missing_trust' | 'unreachable'
+
+/** One participant evaluated for reachability and mutual trust. */
+export interface MigrationMemberPreflightView {
+  member_id: string
+  id: string
+  member_name: string
+  display_name: string
+  member_kind: string
+  kind: string
+  node_id: string | null
+  remote_actor?: string
+  status: MigrationMemberStatusView
+  reason_code: string
+  suggested_action: string
+  target_trusts_member: boolean
+  member_trusts_target: boolean
+  member_endpoints: string[]
+  resolved_endpoints: string[]
+}
+
+/** One room's preflight report inside a batch. */
+export interface RoomMigrationPreflightView {
+  roomId: string
+  roomName: string
+  status: 'green' | 'yellow' | 'red'
+  counts: { reachable: number; missing_trust: number; unreachable: number }
+  targetEndpoints: string[]
+  resolvedEndpoints: string[]
+  participants: MigrationMemberPreflightView[]
+  messageCount: number
+  attachmentCount: number
+  attachmentBytes: number
+}
+
+/** One owned CoWorker pair resolvable with a single trust action. */
+export interface MigrationOwnedPairView {
+  coworkerAId: string
+  coworkerBId: string
+  labelA: string
+  labelB: string
+}
+
+/** One third-party peer that must explicitly accept the new host. */
+export interface MigrationThirdPartyPeerView {
+  peerNodeId: string
+  displayName: string
+  roomIds: string[]
+}
+
+/** Aggregated preflight status of a batch migration. */
+export interface BatchMigrationPreflightView {
+  sourceCoworkerId: string
+  targetCoworkerId: string
+  targetNodeId: string
+  targetEndpoints: string[]
+  resolvedEndpoints: string[]
+  overallStatus: 'green' | 'yellow' | 'red'
+  rooms: RoomMigrationPreflightView[]
+  totalMessages: number
+  totalAttachments: number
+  totalAttachmentBytes: number
+  ownedPairsToTrust: MigrationOwnedPairView[]
+  thirdPartyPeersToRequest: MigrationThirdPartyPeerView[]
+}
+
+export interface MigrationFailedAttachmentView {
+  attachmentId: string
+  filename: string
+  error: string
+}
+
+/** One room's outcome after an executed migration. */
+export interface RoomMigrationReceiptView {
+  roomId: string
+  roomName: string
+  newRoomId: string
+  ok: boolean
+  error?: string
+  importedMessages: number
+  importedCursors: number
+  totalAttachments: number
+  transferredAttachments: number
+  failedAttachments: MigrationFailedAttachmentView[]
+  tombstone?: RoomMigrationTombstoneView | null
+}
+
+/** Completed batch migration returned to the wizard. */
+export interface BatchMigrationResultView {
+  batchId: string
+  sourceCoworkerId: string
+  targetCoworkerId: string
+  targetNodeId: string
+  targetEndpoints: string[]
+  receipts: RoomMigrationReceiptView[]
+}
+
+export type MigrationProgressStageView =
+  'exporting' | 'importing' | 'attachments' | 'marking' | 'done' | 'failed'
+
+/** Live progress of the batch currently running on the Host. */
+export interface MigrationProgressView {
+  stage: MigrationProgressStageView
+  batchId?: string
+  sourceCoworkerId?: string
+  targetCoworkerId?: string
+  targetNodeId?: string
+  roomId?: string
+  roomName?: string
+  roomIndex?: number
+  totalRooms?: number
+  targetRoomId?: string
+  transferredAttachments?: number
+  totalAttachments?: number
+  error?: string
+}
+
+/** A third-party peer's migration-consent request awaiting a human answer. */
+export interface PendingMigrationRequestView {
+  request_id: string
+  room_id: string
+  room_name: string
+  old_host_node_id: string
+  new_host_node_id: string
+  new_host_name: string
+  new_host_card_bundle: string
+  new_host_endpoints: string[]
+  address_mappings?: EndpointAddressMappingView[]
+  requester_name: string
+  status: 'pending' | 'accepted' | 'declined'
+  created_at: string
+  updated_at: string
 }
 
 export interface UiAttachment {
@@ -506,4 +660,12 @@ export interface CoworkerUiState {
     coworkerName: string
     invite: PendingInviteView
   }>
+  /** Pending third-party migration-consent requests across online teammates. */
+  pendingMigrationRequests: Array<{
+    coworkerId: string
+    coworkerName: string
+    request: PendingMigrationRequestView
+  }>
+  /** Live batch migration progress emitted by the Host. */
+  migrationProgress: MigrationProgressView | null
 }
