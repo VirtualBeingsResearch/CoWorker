@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-
 import type {
   ActiveView,
   ClientContext,

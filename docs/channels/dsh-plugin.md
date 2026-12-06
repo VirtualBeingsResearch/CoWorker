@@ -12,7 +12,7 @@
 - **本地搭档子进程 + DSH 模型桥接**：可在插件设置中一键启用本机独立子进程托管的 `@coworker/server`（数据隔离在 `$DSH_HOME/coworker/<id>`），并通过仅监听 `127.0.0.1`、带随机 32 字节一次性 Token 的回环代理复用 DSH 已配置的 `ctx.llm` 模型与账号，无需重复填写 API Key；也保留 CoWorker 独立覆盖 Provider 的能力。
 - **主动发起对话与非阻塞交互**：Host 侧维持到各搭档的常驻 SSE 长连接；当搭档因闹钟、任务完成、潜意识反思或泡泡回复而主动发起消息时，插件立即更新侧边栏未读角标并通过 `shell.overlay` Toast 与可选桌面通知提醒，点击直达会话。思考或泡泡接管期间输入框保持可随时追发。
 - **本地多智能体与 Subagent 协同**：自动发现 DSH 已注册的 Agent Presets（如 `standard`、`ptc`、`minimal`、`cordis`）及按需安装的 Subagent Providers（如 Codex、Claude Code 插件），作为动态 `coworker-dsh:` Actor 出现在搭档的 `list_connections()` 中；按需响应 `communicate(..., extra={"operation": ...})` 的工作台命令（项目/会话查询、能力与状态、本地会话创建/续跑/取消），并支持 `conversation_id=<session_id>` 的双向本地会话对话。向本地智能体注入 `list_coworkers` / `send_to_coworker` 工具，并桥接 `approval/request` 与 `user-questions/request`（支持按 `permissions_mode` × `approvals_reviewer` 控制本机审批或搭档代审，超时 fail-closed）。
-- **精灵群聊（Rooms）与自进化注意力**：在 DSH 中创建包含用户、主线搭档、多个精灵及按需挂载本地智能体的群聊，支持 `@成员` 补全、多角色气泡、已读游标回执与 `max_auto_hops` 防循环保护；配套统一有序 `Mailbox`、4 级注意力投递（`immediate` / `digest` / `badge` / `mention_or_badge`）、`[未读消息托盘]` Pin、压缩感知的 `attention:control` 负反馈闭环与注意力可视化面板。
+- **平等节点多跳 E2EE IM 网络（`@virtualbeings/im-proto`）与自进化注意力**：DSH Host 内置独立的人类 IM 节点（`HumanImNode`，独立 Ed25519 + X25519 `im_<12>` 身份），与所有 CoWorker 节点平等通信并自动与本地/自有搭档建立配对。原生支持 `group` 群聊、`channel` 频道、`voice` 实时音视频房（含角落淡出弹幕）、`space` 多房间空间（Tag 字典、子房间 `access_tags` 与 E2EE 密钥隔离）、10 MB 分块加密附件、Owner 与 Host 解耦迁移、7 天限时邀请收件箱与视口已读回执；CoWorker 侧配套统一有序 `Mailbox`、`max_auto_hops`（默认 `0` 无限制）、4 级注意力投递（`immediate` / `digest` / `badge` / `mention_or_badge`）、`[未读消息托盘]` Pin 及压缩感知的 `attention:control` 负反馈闭环。
 
 ## 安装方式
 
@@ -59,8 +59,8 @@ dsh plugin --profile web add link:/absolute/path/to/CoWorker/packages/dsh-plugin
 
 ## 安全与凭据边界
 
-- 搭档通信 Token 统一存储在 DSH `ctx.credentials`（键 `coworker/dsh-tokens`），不会明文写入 `cordis.patch.yml`。
-- `packages/core/src/relay/policy.ts` 仅通过 Relay E2EE 放行通信令牌鉴权的必要端点（`/status`、`/profile`、`/messages`、`/sse/*`、`/api/communicate/register*`、`/api/chat/sprites`、`/api/rooms*`、`/api/mailbox/unread`、`/api/attention/snapshot` 等），管理面 `/api/admin/*` 仍禁止经 Relay 暴露。
+- 搭档通信 Token 与人类 IM 节点双密钥分别存储在 DSH `ctx.credentials`（键 `coworker/dsh-tokens` 与人类 IM 身份凭据），不会明文写入 `cordis.patch.yml`。
+- `packages/core/src/relay/policy.ts` 仅通过 Relay E2EE 放行通信令牌鉴权的必要端点与平等节点 IM 端点（`/status`、`/profile`、`/messages`、`/sse/*`、`/api/communicate/register*`、`/api/chat/sprites`、`/api/mailbox/unread`、`/api/attention/snapshot`、`/.well-known/agent-card.json`、`/a2a` 等），管理面 `/api/admin/*` 仍禁止经 Relay 暴露。
 - 本地搭档模型桥接服务仅绑定 `127.0.0.1` 随机端口并校验随机一次性 Bearer Token；`packages/core` 中的 `playwright` 与 `sharp` 已拆为 `optionalDependencies`，缺失时优雅降级。
 
 更多开发、构建和验证细节见 [`packages/dsh-plugin/README.md`](../../packages/dsh-plugin/README.md) 与 [Desktop/Workbench 协议](../development/desktop.md)。

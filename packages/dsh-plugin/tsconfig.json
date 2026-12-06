@@ -12,5 +12,5 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "locale/*.json"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "locale/*.json"]
 }

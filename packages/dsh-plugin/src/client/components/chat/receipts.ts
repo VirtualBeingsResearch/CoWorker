@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-
 import type { HumanRoomView, ImCall } from '../../imViews.js'
 
 export const scope = (room: Pick<HumanRoomView, 'room_id' | 'host_node_id' | 'actor'>) => ({

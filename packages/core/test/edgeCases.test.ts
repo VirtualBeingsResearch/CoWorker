@@ -107,18 +107,21 @@ describe('@coworker/core edge cases', () => {
     expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(false)
 
-    // Desktop/Workbench read and room routes.
+    // Desktop/Workbench read and equal-node im-proto routes.
     expect(relayRouteAllowed('GET', '/profile')).toBe(true)
     expect(relayRouteAllowed('GET', '/api/chat/sprites')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/rooms')).toBe(true)
-    expect(relayRouteAllowed('POST', '/api/rooms')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/rooms/room-1')).toBe(true)
-    expect(relayRouteAllowed('PATCH', '/api/rooms/room-1')).toBe(true)
-    expect(relayRouteAllowed('DELETE', '/api/rooms/room-1')).toBe(true)
-    expect(relayRouteAllowed('GET', '/api/rooms/room-1/messages')).toBe(true)
-    expect(relayRouteAllowed('POST', '/api/rooms/room-1/messages')).toBe(true)
     expect(relayRouteAllowed('GET', '/api/mailbox/unread')).toBe(true)
     expect(relayRouteAllowed('GET', '/api/attention/snapshot')).toBe(true)
+    expect(relayRouteAllowed('GET', '/.well-known/agent-card.json')).toBe(true)
+    expect(relayRouteAllowed('POST', '/a2a')).toBe(true)
+
+    // Removed legacy room/peer proxy routes are blocked over Relay.
+    expect(relayRouteAllowed('GET', '/api/rooms')).toBe(false)
+    expect(relayRouteAllowed('POST', '/api/rooms')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/peer/card')).toBe(false)
+    expect(relayRouteAllowed('GET', '/a2a')).toBe(false)
+    expect(relayRouteAllowed('POST', '/.well-known/agent-card.json')).toBe(false)
 
     expect(relayRouteAllowed('GET', '/api/admin/config')).toBe(false)
     expect(relayRouteAllowed('POST', '/api/admin/restart')).toBe(false)
@@ -127,21 +130,11 @@ describe('@coworker/core edge cases', () => {
     // Attention policy is a configuration write and stays local.
     expect(relayRouteAllowed('POST', '/api/attention/policy')).toBe(false)
     expect(relayRouteAllowed('PUT', '/api/attention/policy')).toBe(false)
-    // Room methods are constrained per route.
-    expect(relayRouteAllowed('POST', '/api/rooms/room-1')).toBe(false)
-    expect(relayRouteAllowed('PUT', '/api/rooms/room-1')).toBe(false)
-    expect(relayRouteAllowed('DELETE', '/api/rooms/room-1/messages')).toBe(false)
-    // Path traversal is rejected on every room route.
-    expect(relayRouteAllowed('GET', '/api/rooms/..')).toBe(false)
-    expect(relayRouteAllowed('GET', '/api/rooms/../messages')).toBe(false)
-    expect(relayRouteAllowed('GET', '/api/rooms/room-1/../../messages')).toBe(false)
-    expect(relayRouteAllowed('GET', '/api/rooms/%2e%2e')).toBe(false)
-    expect(relayRouteAllowed('GET', '/api/rooms/room-1/messages/extra')).toBe(false)
   })
 
   it('binds the claimed Relay path to the exact dispatch URL, preserving its query', () => {
-    const path = '/api/rooms/room-1/search'
-    const target = `${path}?q=a%2Fb&tag=one&tag=two`
+    const path = '/api/mailbox/unread'
+    const target = `${path}?actor=main&limit=20`
     const url = resolveRelayRequestUrl('GET', path, target)
     expect(url?.href).toBe(`http://127.0.0.1${target}`)
     expect(resolveRelayRequestUrl('GET', path)?.pathname).toBe(path)
@@ -159,59 +152,10 @@ describe('@coworker/core edge cases', () => {
     expect(resolveRelayRequestUrl('GET', '/api/admin/config')).toBeNull()
   })
 
-  it('exposes only the exact methods and shapes of Relay room subroutes', () => {
-    const room = '/api/rooms/room-1/'
-    const methods = ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE']
-    const routes: Record<string, string[]> = {
-      announcement: ['PUT', 'DELETE'],
-      board: ['GET', 'POST'],
-      'board/item-1': ['DELETE'],
-      forward: ['POST'],
-      read: ['POST'],
-      typing: ['POST'],
-      search: ['GET'],
-      'read-receipts': ['GET'],
-      operations: ['GET'],
-      analytics: ['GET'],
-      'messages/msg-1': ['PATCH'],
-      'messages/msg-1/recall': ['POST'],
-      'messages/msg-1/reactions': ['POST'],
-      'members/invite': ['POST'],
-      'members/member-1/kick': ['POST'],
-      'members/member-1/role': ['PATCH'],
-      attachments: [],
-      'attachments/init': ['POST'],
-      'attachments/prune': ['POST'],
-      'attachments/upload-1/chunk': ['PUT'],
-      'attachments/upload-1/complete': ['POST'],
-      'attachments/file-1': ['GET', 'HEAD'],
-    }
-    for (const [resource, allowed] of Object.entries(routes)) {
-      for (const method of methods) {
-        expect(relayRouteAllowed(method, room + resource), `${method} ${resource}`).toBe(
-          allowed.includes(method),
-        )
-        if (resource !== 'board' && resource !== 'attachments') {
-          expect(
-            relayRouteAllowed(method, room + resource + '/extra'),
-            `${method} ${resource}/extra`,
-          ).toBe(false)
-        }
-      }
-    }
-  })
-
   it('accepts actor ID colons but rejects ambiguous segments in Relay parameters', () => {
     for (const [method, pattern] of [
       ['GET', '/sse/{id}'],
       ['DELETE', '/api/communicate/register/{id}'],
-      ['POST', '/api/peer/invites/{id}/accept'],
-      ['GET', '/api/rooms/{id}/analytics'],
-      ['DELETE', '/api/rooms/room-1/board/{id}'],
-      ['POST', '/api/rooms/room-1/messages/{id}/recall'],
-      ['PATCH', '/api/rooms/room-1/members/{id}/role'],
-      ['HEAD', '/api/rooms/room-1/attachments/{id}'],
-      ['PUT', '/api/rooms/room-1/attachments/{id}/chunk'],
     ] as const) {
       for (const id of [
         '',
@@ -233,9 +177,8 @@ describe('@coworker/core edge cases', () => {
     }
     for (const id of ['actor:main', 'actor%3Amain']) {
       expect(resolveRelayRequestUrl('GET', `/sse/${id}`)?.pathname).toBe(`/sse/${id}`)
-      expect(relayRouteAllowed('PATCH', `/api/rooms/room-1/members/${id}/role`)).toBe(true)
     }
-    expect(relayRouteAllowed('GET', '/api/rooms/room%3A1')).toBe(false)
+    expect(relayRouteAllowed('DELETE', '/api/communicate/register/reg%3A1')).toBe(false)
   })
 
   it('creates, binds, merges, and persists PersonStore records cleanly', () => {
