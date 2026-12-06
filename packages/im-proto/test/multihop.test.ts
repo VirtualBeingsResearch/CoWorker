@@ -156,6 +156,44 @@ describe('multi-hop relay safeguards', () => {
     })
     expect(forwarded).toHaveLength(1)
 
+    const firstRecipient = encrypted.recipients[0]!
+    const duplicateEpochWithoutLastTarget: PeerRelayFrame = {
+      ...frame,
+      event_id: nextEventId(),
+      encrypted: {
+        ...encrypted,
+        recipients: [
+          firstRecipient,
+          { ...firstRecipient, enc_key_epoch: firstRecipient.enc_key_epoch + 1 },
+          encrypted.recipients[1]!,
+        ],
+      },
+    }
+    expect(isPeerRelayFrame(duplicateEpochWithoutLastTarget)).toBe(false)
+    await expect(relay.receiveFrame(duplicateEpochWithoutLastTarget)).resolves.toMatchObject({
+      status: 'rejected',
+      reason: 'wrapped DEK recipients must match frame targets',
+    })
+
+    const multipleEpochsPerTarget: PeerRelayFrame = {
+      ...frame,
+      event_id: nextEventId(),
+      encrypted: {
+        ...encrypted,
+        recipients: [
+          firstRecipient,
+          { ...firstRecipient, enc_key_epoch: firstRecipient.enc_key_epoch + 1 },
+          ...encrypted.recipients.slice(1),
+        ],
+      },
+    }
+    expect(isPeerRelayFrame(multipleEpochsPerTarget)).toBe(true)
+    await expect(relay.receiveFrame(multipleEpochsPerTarget)).resolves.toMatchObject({
+      status: 'delivered-and-forwarded',
+    })
+    expect(forwarded).toHaveLength(2)
+    expect(forwarded[1]?.encrypted.recipients).toEqual([encrypted.recipients[2]])
+
     const collision: PeerRelayFrame = {
       ...frame,
       event_id: nextEventId(),

@@ -52,8 +52,11 @@ export interface ImNodeIdentityPublic {
   enc_key_epoch: number
   /** Ed25519 signature binding the encryption key and epoch to this node identity. */
   enc_key_binding: string
+  /** Self-reported role claims; not covered by `enc_key_binding`. Treat remote values as advisory. */
   capabilities: NodeCapabilities
+  /** Self-reported discovery endpoints; not covered by `enc_key_binding` and advisory remotely. */
   endpoints?: string[]
+  /** Self-reported actor labels; not covered by `enc_key_binding` and advisory remotely. */
   actors?: string[]
 }
 
@@ -638,6 +641,7 @@ function validPublicIdentity(value: unknown): value is ImNodeIdentityPublic {
 export function isImNodeIdentityPublic(value: unknown): value is ImNodeIdentityPublic {
   return validPublicIdentity(value)
 }
+/** Validates the node ID and encryption-key binding; role/discovery metadata remains advisory. */
 export async function validateImNodeIdentityPublic(value: unknown): Promise<ImNodeIdentityPublic> {
   if (!validPublicIdentity(value)) throw new TypeError('invalid public node identity')
   if ((await deriveImNodeId(value.public_key)) !== value.node_id)
@@ -1329,13 +1333,26 @@ export function isNodeCapabilities(value: unknown): value is NodeCapabilities {
 export function isPeerHostEvictionNotice(value: unknown): value is PeerHostEvictionNotice {
   return record(value) !== null
 }
-function targetIdsMatchRecipients(targetNodeIds: unknown, encrypted: unknown): boolean {
-  if (!stringArray(targetNodeIds) || !isEncryptedPayload(encrypted)) return false
+function targetNodeIdsMatchRecipientIds(
+  targetNodeIds: unknown,
+  recipientNodeIds: readonly string[],
+): boolean {
+  if (!stringArray(targetNodeIds)) return false
   const targets = new Set(targetNodeIds)
+  const recipients = new Set(recipientNodeIds)
   return (
     targets.size === targetNodeIds.length &&
-    encrypted.recipients.length === targetNodeIds.length &&
-    encrypted.recipients.every((recipient) => targets.has(recipient.node_id))
+    recipients.size === targets.size &&
+    [...targets].every((nodeId) => recipients.has(nodeId))
+  )
+}
+function targetIdsMatchRecipients(targetNodeIds: unknown, encrypted: unknown): boolean {
+  return (
+    isEncryptedPayload(encrypted) &&
+    targetNodeIdsMatchRecipientIds(
+      targetNodeIds,
+      encrypted.recipients.map((recipient) => recipient.node_id),
+    )
   )
 }
 export function isPeerRelayFrame(value: unknown): value is PeerRelayFrame {
@@ -1515,13 +1532,8 @@ export async function createPeerRelayFrame(
   options: CreatePeerRelayFrameOptions,
 ): Promise<PeerRelayFrame> {
   if (!isPeerEnvelopeInternal(envelope)) throw new TypeError('a valid signed envelope is required')
-  const targetIds = [...options.target_node_ids]
-  const targetSet = new Set(targetIds)
-  if (
-    targetSet.size !== targetIds.length ||
-    targetIds.length !== recipients.length ||
-    recipients.some((recipient) => !targetSet.has(recipient.node_id))
-  ) {
+  const recipientNodeIds = recipients.map((recipient) => recipient.node_id)
+  if (!targetNodeIdsMatchRecipientIds(options.target_node_ids, recipientNodeIds)) {
     throw new TypeError('relay targets must match encrypted recipients')
   }
   const context = getEnvelopeEncryptionContext(envelope)

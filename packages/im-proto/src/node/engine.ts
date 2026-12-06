@@ -180,10 +180,13 @@ function validateFrame(frame: unknown, maxHops: number): string | undefined {
   if (!isEncryptedPayload(frame['encrypted']))
     return 'encrypted payload has an invalid recipient list'
   const targetNodeIds = frame['target_node_ids'] as string[]
+  const targetNodeIdSet = new Set(targetNodeIds)
   const recipientNodeIds = frame['encrypted'].recipients.map((recipient) => recipient.node_id)
+  const recipientNodeIdSet = new Set(recipientNodeIds)
   if (
-    targetNodeIds.length !== recipientNodeIds.length ||
-    targetNodeIds.some((id) => !recipientNodeIds.includes(id))
+    targetNodeIdSet.size !== targetNodeIds.length ||
+    recipientNodeIdSet.size !== targetNodeIdSet.size ||
+    [...targetNodeIdSet].some((nodeId) => !recipientNodeIdSet.has(nodeId))
   ) {
     return 'wrapped DEK recipients must match frame targets'
   }

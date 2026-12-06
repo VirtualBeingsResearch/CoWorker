@@ -269,6 +269,26 @@ describe('envelope encryption and relay frames', () => {
     expect(isPeerRelayFrame({ ...frame, target_node_ids: [alice.node_id, carol.node_id] })).toBe(
       false,
     )
+    const bobRecipient = encrypted.recipients[0]!
+    const bobAtAnotherEpoch = {
+      ...bobRecipient,
+      enc_key_epoch: bobRecipient.enc_key_epoch + 1,
+    }
+    expect(
+      isPeerRelayFrame({
+        ...frame,
+        encrypted: { ...encrypted, recipients: [bobRecipient, bobAtAnotherEpoch] },
+      }),
+    ).toBe(false)
+    expect(
+      isPeerRelayFrame({
+        ...frame,
+        encrypted: {
+          ...encrypted,
+          recipients: [bobRecipient, bobAtAnotherEpoch, encrypted.recipients[1]!],
+        },
+      }),
+    ).toBe(true)
     expect(isPeerRelayFrame({ ...frame, event_id: alice.node_id })).toBe(false)
   })
 
