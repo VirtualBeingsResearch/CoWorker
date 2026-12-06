@@ -25,6 +25,7 @@
     "@coworker/memory": "workspace:*",
     "@coworker/migrate": "workspace:*",
     "@hono/node-server": "^2.1.11",
+    "@virtualbeings/im-proto": "workspace:*",
     "hono": "^4.7.10",
     "ws": "^8.18.0",
     "zod": "^4.6.7"

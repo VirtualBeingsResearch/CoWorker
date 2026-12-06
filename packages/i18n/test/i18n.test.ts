@@ -57,6 +57,51 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
     expect(Object.keys(bundled['en'] ?? {}).sort()).toEqual(catalogKeys('en'))
   })
 
+  it.each(['zh-CN', 'en'] as const)('renders IM messages and receipts in %s', (locale) => {
+    configureLocale(locale, catalogsDir)
+    const chinese = locale === 'zh-CN'
+    const room = '接口讨论'
+    const content = 'Keep {{node_id}} and #24 verbatim.'
+    const message = tr('im.room_inbound', {
+      kind: 'group',
+      room,
+      time: '12-06 15:20',
+      speaker: 'Ana',
+      content,
+    })
+    expect(message).toBe(`[group ${room} | 12-06 15:20] Ana${chinese ? '：' : ': '}${content}`)
+    expect(tr('im.room_quote_recalled', { target_seq: 142 })).toBe(
+      chinese ? '[引用 #142：[被撤回消息]]' : '[Quote #142: [recalled message]]',
+    )
+    expect(tr('im.help_room')).toBe(chinese ? '房间操作' : 'Room actions')
+    expect(tr('im.help_space')).toBe(chinese ? '空间操作' : 'Space actions')
+    expect(tr('im.help_control')).toBe(chinese ? 'IM 节点操作' : 'IM node actions')
+    expect(tr('im.online')).toBe(chinese ? '在线' : 'online')
+    expect(tr('im.offline')).toBe(chinese ? '离线' : 'offline')
+    expect(tr('im.post_ack', { channel_id: 'room:core@im_ab', seq: 14 })).toBe(
+      chinese ? '已送达 room:core@im_ab (seq=14)。' : 'Delivered to room:core@im_ab (seq=14).',
+    )
+    for (const receipt of [
+      'post_queued',
+      'action_queued',
+      'invite_queued',
+      'query_timeout',
+      'dm_queued',
+    ]) {
+      const result = tr(`im.${receipt}`, {
+        timeout: '125ms',
+        id: 'request-42',
+        expires_local: '12-13 15:20',
+      })
+      expect(result).toMatch(
+        chinese ? /^等待 125ms 上游未响应/ : /^No upstream response after 125ms/,
+      )
+      expect(result).not.toContain('{{')
+      if (receipt === 'query_timeout') expect(result).toContain('error=upstream_unreachable')
+      else expect(result).toContain('request-42')
+    }
+  })
+
   it('switches locale cleanly via AsyncLocalStorage without leaking', () => {
     configureLocale('zh-CN')
     const zh = tr('api.auth.communication_token_invalid')

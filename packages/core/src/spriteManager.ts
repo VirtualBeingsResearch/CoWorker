@@ -20,8 +20,7 @@ import { Identity } from './identity.js'
 import type { IncomingAttachment } from './incomingContent.js'
 import { InteractionLogger } from './interactionLog.js'
 import { getLogger } from './logger.js'
-import type { PeerManager } from './peers/peerManager.js'
-import type { RoomManager } from './rooms/roomManager.js'
+import type { ImToolService } from './im/tools.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   assertValidSpriteId,
@@ -168,10 +167,7 @@ export interface SpriteManagerOptions {
   messaging?: SpriteMessagingHost | null
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
-  /** Server-native rooms, resolved when a sprite posts or lists connections. */
-  getRooms?: () => RoomManager | null
-  /** F2F peers, resolved when a sprite sends a peer DM or remote room post. */
-  getPeers?: () => PeerManager | null
+  getIm?: () => ImToolService | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
   /** Releases attention delivery when a sprite is archived or the host stops. */
@@ -1387,10 +1383,10 @@ export class SpriteManager {
         registry: this.messagingRegistry(),
         host: this.options.messaging,
         dataDir: this.dataDir,
+        workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
-        getRooms: this.options.getRooms,
-        getPeers: this.options.getPeers,
+        getIm: this.options.getIm,
         resolveWebChatReply: (participantId, conversationId) =>
           this.webChatReplyFor(manifest.id, participantId, conversationId),
       })

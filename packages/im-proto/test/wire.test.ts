@@ -8,6 +8,7 @@ import {
   buildImA2aAgentCard,
   createImNodeIdentity,
   createPeerEventId,
+  formatImAddress,
   createPeerRelayFrame,
   decodePairingBundle,
   decryptAttachmentChunks,
@@ -27,6 +28,10 @@ import {
   isPeerRelayFrame,
   parseImAddress,
   signEnvelope,
+  signInviteTicket,
+  signMigrationNotice,
+  verifyInviteTicket,
+  verifyMigrationNotice,
   signHopRequest,
   stripRecipientsForBranch,
   verifyEnvelope,
@@ -310,6 +315,55 @@ describe('envelope encryption and relay frames', () => {
   })
 })
 
+describe('host signatures', () => {
+  it('binds an invite to the target actor, host and expiration', async () => {
+    const issued = Date.parse(timestamp)
+    const ticket = await signInviteTicket(
+      {
+        invite_id: 'inv_test',
+        room_id: roomId,
+        room_name: 'Design',
+        room_kind: 'group',
+        host: alice,
+        inviter_node_id: alice.node_id,
+        target_node_id: bob.node_id,
+        target_actor: 'main',
+        mode: 'opt_in',
+        history_mode: 'all',
+        issued_at: timestamp,
+        expires_at: new Date(issued + 1000).toISOString(),
+      },
+      alice,
+    )
+    expect(ticket.host).not.toHaveProperty('private_key')
+    expect(await verifyInviteTicket(ticket, issued)).toBe(true)
+    expect(await verifyInviteTicket(ticket, issued + 1000)).toBe(false)
+    expect(await verifyInviteTicket({ ...ticket, target_actor: 'sprite:a' }, issued)).toBe(false)
+    expect(await verifyInviteTicket({ ...ticket, host: carol }, issued)).toBe(false)
+  })
+
+  it('authenticates an archived migration against the previously trusted host', async () => {
+    const notice = await signMigrationNotice(
+      {
+        migration_version: 3,
+        old_room_id: roomId,
+        new_room_id: 'new-room',
+        old_host_node_id: alice.node_id,
+        new_host: bob,
+        new_host_endpoints: [],
+        migrated_at_seq: 500,
+        migrated_at: timestamp,
+        relay_available_via_old_host: true,
+      },
+      alice,
+    )
+    expect(notice.new_host).not.toHaveProperty('enc_private_key')
+    expect(await verifyMigrationNotice(notice, alice)).toBe(true)
+    expect(await verifyMigrationNotice(notice, carol)).toBe(false)
+    expect(await verifyMigrationNotice({ ...notice, migration_version: 1 }, alice)).toBe(false)
+  })
+})
+
 describe('identity export and attachments', () => {
   it('matches an independent scrypt test vector', async () => {
     const salt = Uint8Array.from({ length: 16 }, (_, index) => index)
@@ -356,6 +410,18 @@ describe('address and A2A pairing', () => {
       actor: 'alice',
     })
     expect(() => parseImAddress(`peer:${alice.node_id}`)).toThrow()
+    const spriteAddress = {
+      kind: 'peer' as const,
+      node_id: alice.node_id,
+      actor: 'sprite:spr_1234567890',
+    }
+    expect(parseImAddress(formatImAddress(spriteAddress))).toEqual(spriteAddress)
+    expect(parseImAddress(`peer:${alice.node_id}:alice:sprite:spr_123`)).toEqual({
+      kind: 'peer',
+      node_id: alice.node_id,
+      actor: 'alice:sprite:spr_123',
+    })
+    expect(() => formatImAddress({ ...spriteAddress, actor: 'bad actor' })).toThrow()
     expect(parseImAddress(`node:${alice.node_id}`)).toEqual({
       kind: 'node',
       node_id: alice.node_id,
@@ -366,6 +432,8 @@ describe('address and A2A pairing', () => {
   it('encodes the canonical A2A extension and pairing prefix', async () => {
     const card = await buildImA2aAgentCard({ identity: alice, name: 'Alice' })
     expect(card.capabilities.extensions?.[0]?.uri).toBe(IM_A2A_PEER_EXTENSION_URI)
+    expect(JSON.stringify(card)).not.toContain(alice.private_key)
+    expect(JSON.stringify(card)).not.toContain(alice.enc_private_key)
     const bundle = await encodePairingBundle(card, { note: 'paired' })
     expect(bundle.startsWith(IM_PAIRING_BUNDLE_PREFIX)).toBe(true)
     const decoded = await decodePairingBundle(bundle)

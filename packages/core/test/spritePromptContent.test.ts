@@ -6,7 +6,11 @@ import { withLocale } from '@coworker/i18n'
 import { FileMemoryStore, MemoryEngine, NoopEmbedder } from '@coworker/memory'
 import {
   Brain,
+  Identity,
+  makeSpriteManifest,
   MockLLMProvider,
+  SpriteSystemPromptBuilder,
+  SystemPromptBuilder,
   SpriteManager,
   type SpriteManifest,
   spriteDirectory,
@@ -73,6 +77,35 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void
 }
 
 describe('the sprite prompt', () => {
+  it.each(['en', 'zh-CN'] as const)(
+    'includes enabled IM instructions once for both actors in %s',
+    (locale) => {
+      const dir = tempDir('im')
+      const im = withLocale(locale, () => tr('prompt.channel.im'))
+      expect(im.split('\n')[0]).toBe(
+        locale === 'en' ? 'IM network (im-proto):' : 'IM 网络（im-proto）：',
+      )
+      for (const channelInstructions of [[], [im]]) {
+        const options = {
+          identity: new Identity(dir),
+          locale,
+          channelInstructions,
+          thinkingPath: path.join(dir, 'thinking.md'),
+        }
+        const main = new SystemPromptBuilder(options)
+        const sprite = new SpriteSystemPromptBuilder({
+          ...options,
+          identityDirectory: dir,
+          workspacePath: dir,
+          manifest: makeSpriteManifest({ id: 'scout', name: 'Scout' }),
+        })
+        for (const builder of [main, sprite]) {
+          expect(builder.build().split(im)).toHaveLength(1 + channelInstructions.length)
+        }
+      }
+    },
+  )
+
   it('tells the sprite its own files, who it is, and the channel rules', async () => {
     const dataDir = tempDir('prompt')
     const manager = await createManager({

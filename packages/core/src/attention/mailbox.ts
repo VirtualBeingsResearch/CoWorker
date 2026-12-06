@@ -61,6 +61,8 @@ export interface MailboxMessageInput {
   content: string
   attachments?: unknown[]
   mentions?: string[]
+  /** Canonical host sequence for a verified room event; other sources allocate a local sequence. */
+  canonical_seq?: number
   /** Trusted delivery recipients, computed locally rather than copied from payload.extra. */
   recipient_owner_ids?: readonly string[]
   extra?: Record<string, unknown>
@@ -72,7 +74,15 @@ export interface MailboxMessageInput {
   forwarded_items?: ForwardedMessageSnapshot[]
 }
 
+// Stamped messages are visible only to their delivery recipients, even when
+// two private conversations interleave in the same peer channel. Legacy public
+// channels have no stamp; an IM address never treats an absent stamp as public.
+const OWNER_VISIBLE = `((recipient_owner_ids_json IS NULL AND channel_key NOT LIKE 'peer:%'
+  AND channel_key NOT LIKE 'room:%@%' AND channel_key NOT LIKE 'room_dm:%') OR EXISTS
+  (SELECT 1 FROM json_each(recipient_owner_ids_json) WHERE value = ?))`
+
 export interface MailboxListOptions {
+  ownerId?: string
   tail?: number
   afterSeq?: number
   limit?: number
@@ -636,7 +646,8 @@ export class MailboxStore {
           'SELECT COALESCE(MAX(seq), 0) AS max_seq FROM mailbox_messages WHERE channel_key = ?',
         )
         .get(channelKey) as Record<string, unknown>
-      const seq = Number(maxRow['max_seq'] ?? 0) + 1
+      const seq = input.canonical_seq ?? Number(maxRow['max_seq'] ?? 0) + 1
+      if (!Number.isSafeInteger(seq) || seq < 1) throw new Error('invalid canonical sequence')
       const result = this.db
         .prepare(
           `INSERT INTO mailbox_messages (
@@ -695,6 +706,21 @@ export class MailboxStore {
     }
   }
 
+  /** Record durable actor delivery once. Never trust hints inside the envelope payload. */
+  addRecipient(messageId: string, ownerId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE mailbox_messages
+      SET recipient_owner_ids_json = json_insert(recipient_owner_ids_json, '$[#]', ?)
+      WHERE message_id = ? AND recipient_owner_ids_json IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM json_each(recipient_owner_ids_json) WHERE value = ?
+      )`,
+        )
+        .run(ownerId, messageId, ownerId).changes === 1
+    )
+  }
+
   listMessages(channelKey: string, options: MailboxListOptions = {}): MailboxMessage[] {
     this.assertOpen()
     const afterSeq = Number.isFinite(options.afterSeq) ? Math.max(0, Number(options.afterSeq)) : 0
@@ -704,6 +730,10 @@ export class MailboxStore {
     const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100
     const where: string[] = ['channel_key = ?', 'seq > ?', 'seq >= ?']
     const params: Array<string | number> = [channelKey.trim(), afterSeq, minSeq]
+    if (options.ownerId !== undefined) {
+      where.push(OWNER_VISIBLE)
+      params.push(options.ownerId)
+    }
     if (typeof options.threadRootId === 'string' && options.threadRootId.trim()) {
       where.push('thread_root_id = ?')
       params.push(options.threadRootId.trim())
@@ -983,21 +1013,19 @@ export class MailboxStore {
     return rows.map(rowToCursor)
   }
 
-  /** First readable sequence in the newest uninterrupted membership interval. */
+  /** First stamped sequence. Individual rows remain recipient-filtered. */
   getRecipientVisibilityFloor(ownerId: string, channelKey: string): number | null {
     this.assertOpen()
     const row = this.db
       .prepare(
         `
-      SELECT MAX(seq) AS latest, MAX(CASE WHEN NOT EXISTS (
+      SELECT MIN(seq) AS floor FROM mailbox_messages WHERE EXISTS (
         SELECT 1 FROM json_each(recipient_owner_ids_json) WHERE value = ?
-      ) THEN seq END) AS denied
-      FROM mailbox_messages WHERE channel_key = ?
+      ) AND channel_key = ?
     `,
       )
       .get(ownerId.trim(), channelKey.trim())
-    if (!row?.['latest'] || row['latest'] === row['denied']) return null
-    return Number(row['denied'] ?? 0) + 1
+    return row?.['floor'] == null ? null : Number(row['floor'])
   }
 
   getUnreadSummaries(
@@ -1025,16 +1053,18 @@ export class MailboxStore {
       const lastRead = cursor?.last_read_seq ?? 0
       const unreadAfter = Math.max(lastRead, minSeq - 1)
       const countRow = this.db
-        .prepare('SELECT COUNT(*) AS total FROM mailbox_messages WHERE channel_key = ? AND seq > ?')
-        .get(channelKey, unreadAfter) as Record<string, unknown>
+        .prepare(
+          `SELECT COUNT(*) AS total FROM mailbox_messages WHERE channel_key = ? AND seq > ? AND ${OWNER_VISIBLE}`,
+        )
+        .get(channelKey, unreadAfter, owner) as Record<string, unknown>
       const unread = Number(countRow['total'] ?? 0)
       if (unread <= 0 && !cursor) continue
       const latestRows = this.db
         .prepare(
           `SELECT channel_label, speaker_name, seq, created_at FROM mailbox_messages
-           WHERE channel_key = ? AND seq >= ? ORDER BY seq DESC LIMIT 50`,
+           WHERE channel_key = ? AND seq >= ? AND ${OWNER_VISIBLE} ORDER BY seq DESC LIMIT 50`,
         )
-        .all(channelKey, minSeq) as Array<Record<string, unknown>>
+        .all(channelKey, minSeq, owner) as Array<Record<string, unknown>>
       const latest = latestRows[0]
       const latestSpeakers: string[] = []
       for (const latest of latestRows) {
@@ -1045,9 +1075,9 @@ export class MailboxStore {
       const unreadRows = this.db
         .prepare(
           `SELECT mentions_json FROM mailbox_messages
-           WHERE channel_key = ? AND seq > ? ORDER BY seq DESC LIMIT 5000`,
+           WHERE channel_key = ? AND seq > ? AND ${OWNER_VISIBLE} ORDER BY seq DESC LIMIT 5000`,
         )
-        .all(channelKey, unreadAfter) as Array<Record<string, unknown>>
+        .all(channelKey, unreadAfter, owner) as Array<Record<string, unknown>>
       let mentionCount = 0
       for (const unreadRow of unreadRows) {
         if (mentionsOwner(parseStringArray(unreadRow['mentions_json']), owner)) mentionCount += 1
@@ -1090,6 +1120,7 @@ export class MailboxStore {
     const afterSeq = Math.max(before.last_read_seq, floor)
     const messages = this.listMessages(channel, {
       afterSeq,
+      ownerId: owner,
       ...(Number.isFinite(options.minSeq) ? { minSeq: Number(options.minSeq) } : {}),
       limit: limit + 1,
     })
@@ -1109,15 +1140,15 @@ export class MailboxStore {
   ): MailboxMessage {
     this.assertOpen()
     const id = messageId.trim()
-    if (!id) throw new Error(tr('room.message_missing', { id: messageId }))
+    if (!id) throw new Error(tr('attention.mailbox.message_missing', { id: messageId }))
     const editedBy = input.editedBy?.trim()
-    if (!editedBy) throw new Error(tr('room.editor_required'))
+    if (!editedBy) throw new Error(tr('attention.mailbox.editor_required'))
     const content = String(input.content ?? '')
     const editedAt = input.editedAt?.trim() || nowIso()
     const row = this.findMessageRow(id)
-    if (!row) throw new Error(tr('room.message_missing', { id }))
+    if (!row) throw new Error(tr('attention.mailbox.message_missing', { id }))
     const original = rowToMessage(row)
-    if (original.recalled_at) throw new Error(tr('room.message_recalled', { id }))
+    if (original.recalled_at) throw new Error(tr('attention.mailbox.message_recalled', { id }))
     const nextVersion = original.edit_version + 1
 
     this.db.exec('BEGIN IMMEDIATE')
@@ -1160,11 +1191,11 @@ export class MailboxStore {
   ): MailboxMessage {
     this.assertOpen()
     const id = messageId.trim()
-    if (!id) throw new Error(tr('room.message_missing', { id: messageId }))
+    if (!id) throw new Error(tr('attention.mailbox.message_missing', { id: messageId }))
     const recalledBy = input.recalledBy?.trim()
-    if (!recalledBy) throw new Error(tr('room.recaller_required'))
+    if (!recalledBy) throw new Error(tr('attention.mailbox.recaller_required'))
     const row = this.findMessageRow(id)
-    if (!row) throw new Error(tr('room.message_missing', { id }))
+    if (!row) throw new Error(tr('attention.mailbox.message_missing', { id }))
     const existing = rowToMessage(row)
     if (existing.recalled_at) return this.getMessage(id)!
     const recalledAt = input.recalledAt?.trim() || nowIso()
@@ -1197,14 +1228,15 @@ export class MailboxStore {
     const normalizedEmoji = String(emoji ?? '').trim()
     const actor = actorId.trim()
     if (!normalizedEmoji || normalizedEmoji.length > 32) {
-      throw new Error(tr('room.reaction_invalid'))
+      throw new Error(tr('attention.mailbox.reaction_invalid'))
     }
-    if (!actor) throw new Error(tr('room.reaction_actor_required'))
+    if (!actor) throw new Error(tr('attention.mailbox.reaction_actor_required'))
     const row = this.findMessageRow(id)
-    if (!row) throw new Error(tr('room.message_missing', { id }))
-    if (rowToMessage(row).recalled_at) throw new Error(tr('room.message_recalled', { id }))
+    if (!row) throw new Error(tr('attention.mailbox.message_missing', { id }))
+    if (rowToMessage(row).recalled_at)
+      throw new Error(tr('attention.mailbox.message_recalled', { id }))
     if (mode !== 'toggle' && mode !== 'add' && mode !== 'remove') {
-      throw new Error(tr('room.reaction_mode_invalid', { mode: String(mode) }))
+      throw new Error(tr('attention.mailbox.reaction_mode_invalid', { mode: String(mode) }))
     }
     const current = this.db
       .prepare(

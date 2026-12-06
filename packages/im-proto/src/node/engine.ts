@@ -251,13 +251,16 @@ export class ImNode {
   private readonly newEventId: () => string
   private readonly maxHops: number
   private readonly allowRelay: boolean
+  private readonly canRelay?: ImNodeOptions['canRelay']
   private readonly relayTargets: ReadonlySet<string>
   private readonly retryBaseMs: number
   private readonly pendingJoinTtlMs: number
   private readonly maxInviteTtlMs: number
   private readonly dedupTtlMs: number
   private readonly outboxTtl: OutboxTtlPolicy
-  private readonly inFlight = new Set<string>()
+  private readonly canRoute?: ImNodeOptions['canRoute']
+  private readonly deliver?: ImNodeOptions['deliver']
+  private readonly inFlight = new Map<string, Promise<ReceiveFrameResult>>()
 
   constructor(options: ImNodeOptions) {
     assertValidNodeCapabilities(options.identity.capabilities)
@@ -290,6 +293,9 @@ export class ImNode {
     this.newEventId = options.newEventId ?? randomEventId
     this.maxHops = options.maxHops ?? 4
     this.allowRelay = options.allowRelay ?? true
+    this.canRelay = options.canRelay
+    this.canRoute = options.canRoute
+    this.deliver = options.deliver
     this.relayTargets = new Set(options.relayTargets ?? [])
     if ([...this.relayTargets].some((nodeId) => !nodeId.trim() || nodeId === this.nodeId)) {
       throw new TypeError('relayTargets must be non-empty remote node IDs')
@@ -356,6 +362,44 @@ export class ImNode {
     return this.transmit(frame)
   }
 
+  async sendTransient(draft: RelayFrameDraft): Promise<SendResult> {
+    const now = this.now()
+    const ttl =
+      draft.expires_at === undefined ? this.ttlFor(draft.priority) : draft.expires_at - now
+    const expiresAt = draft.expires_at ?? (ttl === undefined ? undefined : now + ttl)
+    const frame: PeerRelayFrame = {
+      ...draft,
+      type: 'peer.relay',
+      event_id: draft.event_id ?? this.newEventId(),
+      origin_node_id: this.nodeId,
+      target_node_ids: [...new Set(draft.target_node_ids)],
+      hop_limit: draft.hop_limit ?? this.maxHops,
+      route_trace: draft.route_trace ? [...draft.route_trace] : [this.nodeId],
+      created_at: draft.created_at ?? now,
+      ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+    }
+    const invalid = validateFrame(frame, this.maxHops)
+    if (invalid) throw new TypeError(`Invalid relay frame: ${invalid}`)
+    if (frame.origin_node_id !== this.nodeId)
+      throw new TypeError('Outgoing frame origin must match this node')
+    if (frame.expires_at !== undefined && frame.expires_at <= now)
+      throw new TypeError('Cannot send an expired frame')
+    if (!this.capabilities.participant && !this.capabilities.host)
+      throw new Error('Only participant-capable nodes can originate encrypted messages')
+    await this.authorize({
+      action: 'frame.send',
+      details: { priority: frame.priority, targets: frame.target_node_ids },
+    })
+    await this.transport.sendFrame(frame)
+    await this.emit({
+      type: 'frame.sent',
+      at: this.now(),
+      node_id: this.nodeId,
+      event_id: frame.event_id,
+    })
+    return { status: 'sent', frame }
+  }
+
   async receiveFrame(frame: PeerRelayFrame): Promise<ReceiveFrameResult> {
     const invalid = validateFrame(frame, this.maxHops)
     if (invalid)
@@ -375,7 +419,23 @@ export class ImNode {
       return { status: 'rejected', event_id: frame.event_id, reason: 'frame has expired' }
     }
     const dedupKey = `${DEDUP_PREFIX}${JSON.stringify([frame.origin_node_id, frame.event_id])}`
-    if (this.inFlight.has(dedupKey)) return { status: 'duplicate', event_id: frame.event_id }
+    const active = this.inFlight.get(dedupKey)
+    if (active) {
+      const result = await active
+      return result.status === 'rejected' || result.status === 'ignored'
+        ? result
+        : { status: 'duplicate', event_id: frame.event_id }
+    }
+    const delivery = this.processFrame(frame, dedupKey)
+    this.inFlight.set(dedupKey, delivery)
+    try {
+      return await delivery
+    } finally {
+      this.inFlight.delete(dedupKey)
+    }
+  }
+
+  private async processFrame(frame: PeerRelayFrame, dedupKey: string): Promise<ReceiveFrameResult> {
     if (await this.storage.get(dedupKey)) {
       return { status: 'duplicate', event_id: frame.event_id }
     }
@@ -396,9 +456,11 @@ export class ImNode {
       frame.encrypted.recipients.map((recipient) => recipient.node_id),
     )
     const relayTargets =
-      this.allowRelay && this.capabilities.relay
+      (this.canRelay?.() ?? this.allowRelay) && this.capabilities.relay
         ? otherTargets.filter(
-            (target) => this.relayTargets.has(target) && wrappedKeyRecipients.has(target),
+            (target) =>
+              (this.canRoute?.(target, frame) ?? this.relayTargets.has(target)) &&
+              wrappedKeyRecipients.has(target),
           )
         : []
     const shouldForward = relayTargets.length > 0
@@ -406,9 +468,10 @@ export class ImNode {
       return {
         status: 'rejected',
         event_id: frame.event_id,
-        reason: this.allowRelay
-          ? 'no configured relay route with a wrapped DEK for target nodes'
-          : 'relay forwarding is disabled',
+        reason:
+          (this.canRelay?.() ?? this.allowRelay)
+            ? 'no configured relay route with a wrapped DEK for target nodes'
+            : 'relay forwarding is disabled',
       }
     }
     if (shouldForward && frame.hop_limit <= 0) {
@@ -470,46 +533,38 @@ export class ImNode {
       }
     }
 
-    if (this.inFlight.has(dedupKey) || (await this.storage.get(dedupKey))) {
-      return { status: 'duplicate', event_id: frame.event_id }
-    }
-    this.inFlight.add(dedupKey)
-    try {
-      await this.storage.set(dedupKey, { received_at: this.now() }, this.now() + this.dedupTtlMs)
-
-      if (isTarget) {
-        const localFrame: PeerRelayFrame = {
-          ...frame,
-          target_node_ids: [this.nodeId],
-          encrypted: {
-            ...frame.encrypted,
-            recipients: frame.encrypted.recipients.filter(
-              (recipient) => recipient.node_id === this.nodeId,
-            ),
-          },
-        }
-        await this.emit({
-          type: 'frame.received',
-          at: this.now(),
-          node_id: this.nodeId,
-          event_id: frame.event_id,
-          ...(frame.room_id ? { room_id: frame.room_id } : {}),
-          details: { frame: localFrame },
-        })
+    if (isTarget) {
+      const localFrame: PeerRelayFrame = {
+        ...frame,
+        target_node_ids: [this.nodeId],
+        encrypted: {
+          ...frame.encrypted,
+          recipients: frame.encrypted.recipients.filter(
+            (recipient) => recipient.node_id === this.nodeId,
+          ),
+        },
       }
-
-      if (forwardedFrame) {
-        await this.transmit(forwardedFrame)
-      }
-
-      if (isTarget && shouldForward)
-        return { status: 'delivered-and-forwarded', event_id: frame.event_id }
-      if (isTarget) return { status: 'delivered', event_id: frame.event_id }
-      if (shouldForward) return { status: 'forwarded', event_id: frame.event_id }
-      return { status: 'ignored', event_id: frame.event_id }
-    } finally {
-      this.inFlight.delete(dedupKey)
+      await this.deliver?.(localFrame)
+      await this.emit({
+        type: 'frame.received',
+        at: this.now(),
+        node_id: this.nodeId,
+        event_id: frame.event_id,
+        ...(frame.room_id ? { room_id: frame.room_id } : {}),
+        details: { frame: localFrame },
+      })
     }
+
+    if (forwardedFrame) {
+      await this.transmit(forwardedFrame)
+    }
+
+    await this.storage.set(dedupKey, { received_at: this.now() }, this.now() + this.dedupTtlMs)
+    if (isTarget && shouldForward)
+      return { status: 'delivered-and-forwarded', event_id: frame.event_id }
+    if (isTarget) return { status: 'delivered', event_id: frame.event_id }
+    if (shouldForward) return { status: 'forwarded', event_id: frame.event_id }
+    return { status: 'ignored', event_id: frame.event_id }
   }
 
   async flushOutbox(): Promise<{ sent: number; expired: number; remaining: number }> {
@@ -523,7 +578,8 @@ export class ImNode {
     let expired = 0
     const now = this.now()
     for (const { key, value } of records) {
-      if (value.state !== 'queued') continue
+      if (value.state === 'acked') continue
+      if (value.next_retry_at !== undefined && value.next_retry_at > now) continue
       if (value.expires_at !== undefined && value.expires_at <= now) {
         await this.storage.delete(key)
         expired += 1
@@ -535,13 +591,15 @@ export class ImNode {
         })
         continue
       }
+      const attempts = value.attempts + 1
+      const next_retry_at =
+        this.now() + Math.min(60_000, this.retryBaseMs * 2 ** Math.min(attempts - 1, 6))
+      const attempt = { ...value, state: 'sent' as const, attempts, next_retry_at }
+      await this.storage.set(key, attempt, value.expires_at)
       try {
         await this.transport.sendFrame(value.frame)
-        await this.storage.set(
-          key,
-          { ...value, state: 'sent', attempts: value.attempts + 1 },
-          value.expires_at,
-        )
+        const latest = await this.storage.get<OutboxRecord>(key)
+        if (latest?.state !== 'acked') await this.storage.set(key, attempt, value.expires_at)
         sent += 1
         await this.emit({
           type: 'frame.sent',
@@ -550,25 +608,67 @@ export class ImNode {
           event_id: value.frame.event_id,
         })
       } catch {
-        await this.storage.set(key, { ...value, attempts: value.attempts + 1 }, value.expires_at)
+        const latest = await this.storage.get<OutboxRecord>(key)
+        if (latest?.state === 'acked') {
+          sent += 1
+          continue
+        }
+        await this.storage.set(
+          key,
+          { ...(latest ?? attempt), state: 'queued', attempts, next_retry_at },
+          value.expires_at,
+        )
       }
     }
     const remaining = (await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)).filter(
-      ({ value }) => value.state === 'queued',
+      ({ value }) => value.state !== 'acked',
     ).length
     return { sent, expired, remaining }
   }
 
-  async acknowledge(eventId: string): Promise<boolean> {
+  async dropExpiredChat(): Promise<number> {
+    const now = this.now()
+    const records = await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)
+    let dropped = 0
+    for (const { key, value } of records) {
+      if (
+        value.frame.priority !== 'chat' ||
+        value.expires_at === undefined ||
+        value.expires_at > now
+      )
+        continue
+      await this.storage.delete(key)
+      dropped += 1
+      await this.emit({
+        type: 'outbox.expired',
+        at: now,
+        node_id: this.nodeId,
+        event_id: value.frame.event_id,
+      })
+    }
+    return dropped
+  }
+
+  async acknowledge(eventId: string, peerNodeId: string): Promise<boolean> {
     const key = this.outboxKey(eventId)
     const record = await this.storage.get<OutboxRecord>(key)
-    if (!record || record.state === 'acked') return false
-    await this.storage.set(key, { ...record, state: 'acked' }, record.expires_at)
+    if (
+      !record ||
+      (record.state !== 'sent' && !(record.state === 'queued' && record.attempts > 0)) ||
+      !record.frame.target_node_ids.includes(peerNodeId)
+    )
+      return false
+    await this.storage.set(
+      key,
+      { ...record, state: 'acked', acked_by: [peerNodeId] },
+      record.expires_at,
+    )
     await this.emit({
       type: 'frame.acked',
       at: this.now(),
       node_id: this.nodeId,
       event_id: eventId,
+      details: { peer_node_id: peerNodeId },
     })
     return true
   }
@@ -1493,13 +1593,15 @@ export class ImNode {
     if (record.expires_at !== undefined && record.expires_at <= now)
       throw new TypeError('Cannot queue an expired frame')
     await this.storage.set(key, { ...record, frame }, record.expires_at)
+    const attempts = record.attempts + 1
+    const next_retry_at =
+      this.now() + Math.min(60_000, this.retryBaseMs * 2 ** Math.min(attempts - 1, 6))
+    const attempt = { ...record, frame, state: 'sent' as const, attempts, next_retry_at }
+    await this.storage.set(key, attempt, record.expires_at)
     try {
       await this.transport.sendFrame(frame)
-      await this.storage.set(
-        key,
-        { ...record, frame, state: 'sent', attempts: record.attempts + 1 },
-        record.expires_at,
-      )
+      const latest = await this.storage.get<OutboxRecord>(key)
+      if (latest?.state !== 'acked') await this.storage.set(key, attempt, record.expires_at)
       await this.emit({
         type: 'frame.sent',
         at: this.now(),
@@ -1508,9 +1610,11 @@ export class ImNode {
       })
       return { status: 'sent', frame }
     } catch (error) {
+      const latest = await this.storage.get<OutboxRecord>(key)
+      if (latest?.state === 'acked') return { status: 'sent', frame }
       await this.storage.set(
         key,
-        { ...record, frame, attempts: record.attempts + 1 },
+        { ...(latest ?? attempt), frame, state: 'queued', attempts, next_retry_at },
         record.expires_at,
       )
       await this.emit({

@@ -1,0 +1,505 @@
+import { tr } from '@coworker/i18n'
+import type { ImRuntime } from './runtime.js'
+import type { ImAddress, PeerEnvelope, PeerDmPayload } from '@virtualbeings/im-proto/wire'
+import type { NodeEvent, RoomInvite, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
+import { shortLocalTime } from '../localTime.js'
+import type { AttentionMode } from '../attention/types.js'
+import type { AttentionChannelAccess, AttentionRouter } from '../attention/router.js'
+import type { MailboxMessage, MailboxStore } from '../attention/mailbox.js'
+
+export interface ImAttentionBridgeOptions {
+  runtime: ImRuntime
+  router: AttentionRouter
+  mailbox: MailboxStore
+  now?: () => Date
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function roomChannel(roomId: string, hostNodeId: string): string {
+  return `room:${roomId}@${hostNodeId}`
+}
+
+function roomDmChannel(roomId: string, hostNodeId: string, actors: readonly string[]): string {
+  return `room_dm:${roomId}@${hostNodeId}:${[...actors].sort().map(encodeURIComponent).join(':')}`
+}
+
+function peerChannel(nodeId: string, actor: string): string {
+  return `peer:${nodeId}:${actor}`
+}
+
+type ParsedRoomAddress =
+  | { kind: 'room'; roomId: string; hostNodeId: string }
+  | { kind: 'room_dm'; roomId: string; hostNodeId: string; actors: string[] }
+
+function parseRoomAddress(channel: string): ParsedRoomAddress | null {
+  const room = roomAddress(channel)
+  if (room) return { kind: 'room', ...room }
+  const roomDm = roomDmAddress(channel)
+  return roomDm ? { kind: 'room_dm', ...roomDm } : null
+}
+
+function roomAddress(channel: string): { roomId: string; hostNodeId: string } | null {
+  const match = /^room:([^@]+)@([^@]+)$/.exec(channel)
+  return match ? { roomId: match[1]!, hostNodeId: match[2]! } : null
+}
+
+function roomDmAddress(
+  channel: string,
+): { roomId: string; hostNodeId: string; actors: string[] } | null {
+  const match = /^room_dm:([^@]+)@([^@:]+):([^:]+):([^:]+)$/.exec(channel)
+  if (!match) return null
+  try {
+    return {
+      roomId: match[1]!,
+      hostNodeId: match[2]!,
+      actors: [decodeURIComponent(match[3]!), decodeURIComponent(match[4]!)],
+    }
+  } catch {
+    return null
+  }
+}
+
+function speakerKind(actor: string): MailboxMessage['speaker_kind'] {
+  if (actor === 'main') return 'main'
+  if (actor.startsWith('sprite:')) return 'sprite'
+  return 'peer'
+}
+
+function isMentioned(message: RoomMessage, owner: string): boolean {
+  if (message.mention_all) return true
+  const names = new Set([owner.toLowerCase()])
+  if (owner.startsWith('sprite:')) names.add(owner.slice('sprite:'.length).toLowerCase())
+  return message.mentions.some((value) => names.has(value.trim().replace(/^@/, '').toLowerCase()))
+}
+
+function roomInfo(room: RoomView): Record<string, unknown> {
+  return {
+    announcement: room.announcement ?? null,
+    migrated_to: (room as RoomView & { migration?: unknown }).migration ?? null,
+    read_receipts_enabled: room.read_receipts_enabled,
+  }
+}
+
+/** Bridges authenticated IM traffic into the per-actor attention mailbox. */
+export class ImAttentionBridge {
+  private readonly runtime: ImRuntime
+  private readonly router: AttentionRouter
+  private readonly mailbox: MailboxStore
+  private readonly now: () => Date
+  private readonly noticeLines = new Map<string, string[]>()
+  private readonly autoHopCounts = new Map<string, number>()
+  private readonly unsubscribe: Array<() => void> = []
+  private readonly unbind: () => void
+  private closed = false
+
+  constructor(options: ImAttentionBridgeOptions) {
+    this.runtime = options.runtime
+    this.router = options.router
+    this.mailbox = options.mailbox
+    this.now = options.now ?? (() => new Date())
+    this.unbind = this.router.bindIm(
+      this.getChannelAccess,
+      (owner) => this.trayLines(owner),
+      (owner, message) => this.renderInbound(owner, message),
+    )
+    this.unsubscribe.push(this.runtime.onEvent((event) => this.onEvent(event)))
+    this.unsubscribe.push(this.runtime.onEnvelope((envelope) => this.onEnvelope(envelope)))
+    for (const owner of this.runtime.actors()) this.router.refreshTray(owner)
+  }
+
+  private readonly getChannelAccess: AttentionChannelAccess = (owner, channel, publicSummary) => {
+    if (channel.startsWith('peer:')) {
+      const suffix = channel.slice('peer:'.length)
+      const colon = suffix.indexOf(':')
+      if (colon < 1 || suffix.slice(colon + 1) !== owner) return null
+      const floor = this.mailbox.getRecipientVisibilityFloor(owner, channel)
+      return { minSeq: floor ?? 1 }
+    }
+    const address = parseRoomAddress(channel)
+    if (!address) return null
+    if (address.kind === 'room_dm' && !address.actors.includes(owner)) return null
+    const room = this.runtime.rooms.peek(address.roomId, address.hostNodeId, owner)
+    if (!room) return null
+    if (address.kind === 'room_dm' && !room.allow_member_dm) return null
+    if (publicSummary && !channel.startsWith('room:') && !channel.startsWith('room_dm:'))
+      return null
+    return {
+      minSeq: room.history_visible_from_seq,
+      room: roomInfo(room),
+    }
+  }
+
+  private trayLines(owner: string): string[] {
+    const invites = this.runtime.rooms.peekInvites(owner)
+    const lines: string[] = []
+    if (invites.length) {
+      lines.push(tr('im.tray_invites'))
+      for (const invite of invites) lines.push(this.inviteLine(invite))
+      lines.push(tr('im.tray_invite_hint'))
+    }
+    lines.push(...(this.noticeLines.get(owner) ?? []))
+    return lines
+  }
+
+  private roomAttentionMode(owner: string, channel: string): AttentionMode {
+    let cursor = this.mailbox.getCursor(owner, channel)
+    if (cursor.updated_at === '') {
+      cursor = this.mailbox.setChannelMode(owner, channel, 'mention_or_badge')
+    }
+    return cursor.attention_mode
+  }
+
+  private inviteLine(invite: RoomInvite): string {
+    const ticket = invite.ticket
+    return tr('im.tray_invite_line', {
+      invite_id: ticket.invite_id,
+      room: ticket.room_name,
+      kind: ticket.room_kind,
+      host: ticket.host.node_id,
+      inviter: ticket.inviter_actor ?? ticket.inviter_node_id,
+      note: invite.inviter_note ?? '',
+      expires_local: shortLocalTime(ticket.expires_at),
+    })
+  }
+
+  private pushNotice(owner: string, line: string): void {
+    const lines = this.noticeLines.get(owner) ?? []
+    lines.push(line)
+    this.noticeLines.set(owner, lines.slice(-20))
+    this.router.refreshTray(owner)
+  }
+
+  private async onEnvelope(envelope: PeerEnvelope): Promise<void> {
+    if (this.closed || envelope.type !== 'peer.dm') return
+    const payload = envelope.payload as PeerDmPayload
+    if (!payload || typeof payload.content !== 'string' || !payload.from_actor || !payload.to_actor)
+      return
+    const owner = payload.to_actor
+    if (!this.runtime.actors().includes(owner)) return
+    const direct = !payload.room_id
+    let channel: string
+    let label: string
+    if (payload.room_id) {
+      const room = this.runtime.rooms
+        .list(owner)
+        .find((candidate) => candidate.room_id === payload.room_id)
+      if (
+        !room ||
+        !room.allow_member_dm ||
+        !room.members.some(
+          (member) =>
+            member.node_id === envelope.from_node_id && member.actor === payload.from_actor,
+        )
+      )
+        return
+      channel = roomDmChannel(room.room_id, room.host_node_id, [
+        payload.from_actor,
+        payload.to_actor,
+      ])
+      label = tr('im.room_dm_label', { room: room.name })
+    } else {
+      channel = peerChannel(envelope.from_node_id, owner)
+      label = tr('im.peer_summary', { name: payload.from_name, state: tr('im.online') })
+    }
+    const createdAt =
+      typeof envelope.timestamp === 'string' ? envelope.timestamp : this.now().toISOString()
+    const message = this.mailbox.appendMessage({
+      channel_key: channel,
+      channel_label: label,
+      speaker_kind: 'peer',
+      speaker_id: `${envelope.from_node_id}:${payload.from_actor}`,
+      speaker_name: payload.from_name || payload.from_actor,
+      content: payload.content,
+      attachments: payload.attachments ?? [],
+      recipient_owner_ids: [owner],
+      message_id: payload.dm_id,
+      event_id: envelope.event_id,
+      created_at: createdAt,
+      extra: {
+        ...(payload.extra ?? {}),
+        im: true,
+        ...(direct ? {} : { room_dm: true, room_id: payload.room_id }),
+      },
+    })
+    if (message.event_id !== envelope.event_id) return
+    await this.router.routeInbound(owner, message, {
+      is_mention: true,
+      is_direct: true,
+      attention_mode: this.roomAttentionMode(owner, channel),
+      source: 'im',
+      ...(payload.room_id ? { room_id: payload.room_id } : {}),
+    })
+  }
+
+  private async onEvent(event: NodeEvent): Promise<void> {
+    if (this.closed) return
+    const details = record(event.details)
+    if (event.type === 'room.message' && event.room_id) {
+      await this.onRoomMessage(event.room_id, details)
+      return
+    }
+    if (event.type === 'room.invite' || event.type === 'room.invite.result') {
+      const owner = typeof details['actor'] === 'string' ? details['actor'] : ''
+      if (!owner) return
+      const status = String(details['status'] ?? '')
+      if (status === 'expired' || status === 'rejected' || status === 'revoked') {
+        const ticket = record(details['ticket'])
+        this.pushNotice(
+          owner,
+          tr('im.invite_failed', {
+            invite_id: String(ticket['invite_id'] ?? details['invite_id'] ?? ''),
+            room: String(ticket['room_name'] ?? ''),
+            reason: tr(`im.invite_status_${status}`),
+          }),
+        )
+      } else {
+        this.router.refreshTray(owner)
+        if (status === 'joined' && details['autoJoined'] === true) {
+          const ticket = record(details['ticket'])
+          this.pushNotice(
+            owner,
+            tr('im.joined_silently', {
+              kind: String(ticket['room_kind'] ?? ''),
+              room: String(ticket['room_name'] ?? ''),
+              inviter: String(ticket['inviter_actor'] ?? ticket['inviter_node_id'] ?? ''),
+              channel_id: roomChannel(
+                event.room_id ?? String(ticket['room_id'] ?? ''),
+                String(record(ticket['host'])['node_id'] ?? ''),
+              ),
+            }),
+          )
+        }
+      }
+      return
+    }
+    if (event.type === 'room.result') this.onRoomResult(event, details)
+  }
+
+  private async onRoomMessage(roomId: string, details: Record<string, unknown>): Promise<void> {
+    const message = details['message'] as RoomMessage | undefined
+    if (!message || typeof message.message_id !== 'string' || !Number.isSafeInteger(message.seq))
+      return
+    const actorHint = typeof details['actor'] === 'string' ? details['actor'] : ''
+    const rooms = actorHint
+      ? [this.runtime.rooms.peek(roomId, this.roomHost(roomId, actorHint), actorHint)].filter(
+          (x): x is RoomView => !!x,
+        )
+      : []
+    const candidates = actorHint
+      ? rooms.flatMap((room) =>
+          message.speaker_node_id === this.runtime.identity.node_id
+            ? this.runtime.actors().flatMap((owner) => {
+                const ownRoom = this.runtime.rooms.peek(roomId, room.host_node_id, owner)
+                return ownRoom ? [{ owner, room: ownRoom }] : []
+              })
+            : [{ owner: actorHint, room: rooms[0]! }],
+        )
+      : this.runtime.actors().flatMap((owner) => {
+          const room = this.runtime.rooms
+            .list(owner)
+            .find((candidate) => candidate.room_id === roomId)
+          return room ? [{ owner, room }] : []
+        })
+    const handled = new Set<string>()
+    for (const { owner, room } of candidates) {
+      if (!owner || handled.has(owner)) continue
+      handled.add(owner)
+      if (!this.runtime.actors().includes(owner) || room.history_visible_from_seq > message.seq)
+        continue
+      // Suppress only the exact local speaker echo; other local actors still receive it.
+      if (
+        message.speaker_node_id === this.runtime.identity.node_id &&
+        message.speaker_actor === owner
+      )
+        continue
+      const channel = roomChannel(room.room_id, room.host_node_id)
+      const existing = this.mailbox.getMessage(message.message_id)
+      if (existing) {
+        if (!this.mailbox.addRecipient(message.message_id, owner)) continue
+      } else {
+        this.mailbox.appendMessage({
+          channel_key: channel,
+          channel_label: room.name,
+          speaker_kind: speakerKind(message.speaker_actor),
+          speaker_id: `${message.speaker_node_id}:${message.speaker_actor}`,
+          speaker_name: message.speaker_name || message.speaker_actor,
+          content: message.content,
+          attachments: message.attachments ?? [],
+          mentions: message.mentions ?? [],
+          recipient_owner_ids: [owner],
+          canonical_seq: message.seq,
+          message_id: message.message_id,
+          event_id: `im:${room.host_node_id}:${room.room_id}:${message.message_id}`,
+          created_at: message.created_at,
+          reply_to_id: message.reply_to_id ?? null,
+          thread_root_id: message.thread_root_id ?? null,
+          extra: { ...(message.extra ?? {}), im: true, mention_all: message.mention_all },
+        })
+      }
+      const stored = this.mailbox.getMessage(message.message_id)
+      if (!stored) continue
+      const hopKey = `${owner}\u0000${room.room_id}`
+      let forceBadge = message.mention_all
+      if (message.extra?.['auto_generated'] === true) {
+        const hops = (this.autoHopCounts.get(hopKey) ?? 0) + 1
+        this.autoHopCounts.set(hopKey, hops)
+        const limit = this.runtime.settings().max_auto_hops
+        if (limit > 0 && hops >= limit) forceBadge = true
+      } else {
+        this.autoHopCounts.delete(hopKey)
+      }
+      await this.router.routeInbound(owner, stored, {
+        is_mention: isMentioned(message, owner),
+        is_direct: false,
+        force_badge: forceBadge,
+        attention_mode: this.roomAttentionMode(owner, channel),
+        source: 'im',
+        room_id: room.room_id,
+      })
+      void this.renderRoomMessage(owner, room, message)
+    }
+  }
+
+  private roomHost(roomId: string, actor: string): string {
+    return (
+      this.runtime.rooms.list(actor).find((room) => room.room_id === roomId)?.host_node_id ??
+      this.runtime.identity.node_id
+    )
+  }
+
+  private renderRoomMessage(owner: string, room: RoomView, message: RoomMessage): string {
+    const pieces: string[] = []
+    if (message.thread_root_id) {
+      const root = room.messages.find(
+        (candidate) => candidate.message_id === message.thread_root_id,
+      )
+      if (root)
+        pieces.push(
+          tr('im.room_thread', {
+            root_seq: root.seq,
+            root_speaker: root.speaker_name,
+            root_excerpt: root.recalled_at
+              ? tr('im.room_recalled_message')
+              : root.content.slice(0, 160),
+          }),
+        )
+    }
+    if (message.reply_to_id) {
+      const target = room.messages.find((candidate) => candidate.message_id === message.reply_to_id)
+      if (target) {
+        pieces.push(
+          target.recalled_at
+            ? tr('im.room_quote_recalled', { target_seq: target.seq })
+            : tr('im.room_quote', {
+                target_seq: target.seq,
+                target_speaker: target.speaker_name,
+                target_excerpt: target.content.slice(0, 160),
+              }),
+        )
+      }
+    }
+    if (message.edit_version > 0) {
+      pieces.push(tr('im.edit_notice', { seq: message.seq, version: message.edit_version }))
+    }
+    if (message.recalled_at) {
+      pieces.push(tr('im.recall_notice', { seq: message.seq }))
+    }
+    pieces.push(
+      tr('im.room_inbound', {
+        kind: room.kind,
+        room: room.name,
+        time: shortLocalTime(message.created_at),
+        speaker: message.speaker_name || message.speaker_actor,
+        content: message.recalled_at ? tr('im.room_recalled_message') : message.content,
+      }),
+    )
+    return pieces.join('\n')
+  }
+
+  private renderInbound(owner: string, message: MailboxMessage): string | undefined {
+    if (message.channel_key.startsWith('room:')) {
+      const address = roomAddress(message.channel_key)
+      if (!address) return undefined
+      const room = this.runtime.rooms.peek(address.roomId, address.hostNodeId, owner)
+      const source = room?.messages.find((item) => item.message_id === message.message_id)
+      return room && source ? this.renderRoomMessage(owner, room, source) : undefined
+    }
+    if (message.channel_key.startsWith('room_dm:')) {
+      return tr('im.room_dm_inbound', {
+        room: message.channel_label,
+        time: shortLocalTime(message.created_at),
+        speaker: message.speaker_name,
+        content: message.content,
+      })
+    }
+    if (message.channel_key.startsWith('peer:')) {
+      const nodeId = message.speaker_id.split(':', 1)[0] ?? ''
+      return tr('im.dm_inbound', {
+        time: shortLocalTime(message.created_at),
+        speaker: message.speaker_name,
+        node_id: nodeId,
+        content: message.content,
+      })
+    }
+    return undefined
+  }
+
+  private onRoomResult(event: NodeEvent, details: Record<string, unknown>): void {
+    if (details['async'] !== true || details['status'] !== 'rejected') return
+    const owner = typeof details['actor'] === 'string' ? details['actor'] : ''
+    if (!owner) return
+    const trackingId = String(details['client_msg_id'] ?? details['action_id'] ?? '')
+    const isPost = typeof details['client_msg_id'] === 'string'
+    const line = isPost
+      ? tr('im.async_post_failed', {
+          client_msg_id: trackingId,
+          target: roomChannel(
+            event.room_id ?? '',
+            String(details['host_node_id'] ?? this.runtime.identity.node_id),
+          ),
+          reason: String(
+            details['error_code'] ?? details['error_detail'] ?? 'upstream_unreachable',
+          ),
+        })
+      : tr('im.async_action_failed', {
+          tracking_id: trackingId,
+          target: roomChannel(
+            event.room_id ?? '',
+            String(details['host_node_id'] ?? this.runtime.identity.node_id),
+          ),
+          action: String(details['action'] ?? ''),
+          reason: String(
+            details['error_code'] ?? details['error_detail'] ?? 'upstream_unreachable',
+          ),
+        })
+    if (!this.runtime.actors().includes(owner)) return
+    this.router.getOwner(owner)?.inbox.push(
+      {
+        participant_id: 'im:status',
+        content: line,
+        conversation_id: null,
+        source: 'im',
+        raw: { room_id: event.room_id, tracking_id: trackingId },
+      },
+      { wake: true },
+    )
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    for (const stop of this.unsubscribe.splice(0)) stop()
+    this.unbind()
+    this.noticeLines.clear()
+    this.autoHopCounts.clear()
+  }
+}
+
+export function createImAttentionBridge(options: ImAttentionBridgeOptions): ImAttentionBridge {
+  return new ImAttentionBridge(options)
+}
+
+export type { ImAddress }

@@ -1,15 +1,8 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import {
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { Readable } from 'node:stream'
 import { Hono, type Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -34,31 +27,13 @@ import {
 } from '@coworker/channels'
 import type {
   AgentRuntime,
-  AnalyticsStore,
   AttentionControl,
   AttentionMode,
   AttentionRouter,
   AttentionRuleInput,
   CommunicationTokenRegistry,
   MailboxStore,
-  RoomAnalyticsVisibility,
-  RoomAttachmentStore,
-  RoomBoardItemStatus,
-  RoomChannelPostPolicy,
-  RoomHistoryMode,
-  RoomKind,
-  RoomManager,
-  RoomMemberInput,
-  RoomMemberKind,
-  RoomPostInput,
-  RoomRecord,
-  RoomSnapshot,
-  EndpointAddressMapping,
-  A2aAgentCard,
-  NodeIdentity,
-  PeerManager,
-  PendingRoomInvite,
-  SignedPeerEnvelope,
+  ImRuntime,
 } from '@coworker/core'
 import {
   isAttentionMode,
@@ -77,8 +52,6 @@ import {
   readIdentitySnapshot,
   type RelayClient,
   getPublicUnreadSummaries,
-  ROOM_ATTACHMENT_CHUNK_SIZE,
-  RoomMigratedError,
   RuntimeEventCollector,
   type RuntimeConfig,
   type SpriteManager,
@@ -88,13 +61,12 @@ import {
   type TunnelManager,
   type WebhookTriggerSource,
   type WebSearchProviderConfig,
-  verifyPeerRequestSignature,
-  COWORKER_A2A_PEER_EXTENSION_URI,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import { defaultWorkbenchDetailDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
+import { receiveImFrame } from './imRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
   listAllBackupEntries,
@@ -149,45 +121,6 @@ function isRelayRequest(c: { req: { header: (name: string) => string | undefined
   return Boolean(c.req.header('x-coworker-relay'))
 }
 
-const MIGRATION_PROBE_TIMEOUT_MS = 3_000
-
-/**
- * Network-level reachability probe for a migration target. Any HTTP response
- * below 500 (including 401/404) proves the endpoint is on the network; a
- * connection error or the short timeout means it is unreachable.
- */
-async function probeMigrationEndpoint(baseUrl: string): Promise<boolean> {
-  let base: URL
-  try {
-    base = new URL(baseUrl)
-  } catch {
-    return false
-  }
-  if (
-    !['http:', 'https:'].includes(base.protocol) ||
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash
-  )
-    return false
-  const signal = AbortSignal.timeout(MIGRATION_PROBE_TIMEOUT_MS)
-  for (const probePath of ['/status', '/.well-known/agent-card.json']) {
-    try {
-      const response = await fetch(`${base.href.replace(/\/+$/, '')}${probePath}`, {
-        method: 'GET',
-        redirect: 'manual',
-        signal,
-      })
-      await response.body?.cancel()
-      if (response.status < 500) return true
-    } catch {
-      // Try the alternate well-known path before declaring the host offline.
-    }
-  }
-  return false
-}
-
 class LruIdSet {
   private readonly set = new Set<string>()
   constructor(private readonly limit: number) {}
@@ -229,9 +162,6 @@ export interface ServerAppOptions {
   mailbox?: MailboxStore
   attentionRouter?: AttentionRouter
   attentionControl?: AttentionControl
-  rooms?: RoomManager
-  roomAttachments?: RoomAttachmentStore
-  analytics?: AnalyticsStore
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -253,8 +183,7 @@ export interface ServerAppOptions {
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
-  nodeIdentity?: NodeIdentity
-  peers?: PeerManager
+  im?: ImRuntime
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -308,6 +237,7 @@ async function readWebhookBody(
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
+  if (method === 'POST' && pathname === '/a2a') return true
   if (
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
@@ -409,9 +339,9 @@ export function createApp(options: ServerAppOptions): Hono {
           'Content-Type',
           'X-Coworker-Conversation-Id',
           'X-Coworker-Trigger-Token',
-          'X-Coworker-Node-Id',
-          'X-Coworker-Timestamp',
-          'X-Coworker-Signature',
+          'X-IM-Node-Id',
+          'X-IM-Timestamp',
+          'X-IM-Signature',
         ],
       }),
     )
@@ -479,7 +409,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (!authenticated) {
         return c.json({
           status: lifecycle,
-          node_id: options.nodeIdentity?.node_id,
+          node_id: options.im?.publicIdentity.node_id,
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
@@ -496,7 +426,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
-        node_id: options.nodeIdentity?.node_id,
+        node_id: options.im?.publicIdentity.node_id,
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -517,7 +447,7 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
-      node_id: options.nodeIdentity?.node_id,
+      node_id: options.im?.publicIdentity.node_id,
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
@@ -526,22 +456,6 @@ export function createApp(options: ServerAppOptions): Hono {
       ...(usageSnap ? { usage_stats: usageSnap } : {}),
     })
   })
-
-  /**
-   * Public Agent Card discovery is opt-in. It is 404 by default and, when
-   * enabled, exposes only the privacy-minimal card: `skills: []`, no private
-   * sprites, and no internal configuration.
-   */
-  const publicAgentCard = (c: Context) => {
-    c.header('Cache-Control', 'no-store')
-    if (!options.peers || !options.peers.getSettings().public_card_enabled) {
-      return c.json({ detail: 'Not found' }, 404)
-    }
-    const origin = new URL(c.req.url).origin
-    return c.json(options.peers.buildCard({ includeActors: false, baseUrl: origin }))
-  }
-  app.get('/.well-known/agent-card.json', publicAgentCard)
-  app.get('/.well-known/agent.json', publicAgentCard)
 
   app.get('/profile', (c) => {
     if (tokens.isExplicit) {
@@ -1025,7 +939,7 @@ export function createApp(options: ServerAppOptions): Hono {
           active_changed: updated.activeChanged,
         })
       } catch (err) {
-        return roomMutationError(c, err)
+        return mutationError(c, err)
       }
     }
     if (!parsed.data.provider.trim()) {
@@ -1041,7 +955,7 @@ export function createApp(options: ServerAppOptions): Hono {
         model_id: runtime.brain.currentModel,
       })
     } catch (err) {
-      return roomMutationError(c, err)
+      return mutationError(c, err)
     }
   })
 
@@ -1426,1535 +1340,9 @@ export function createApp(options: ServerAppOptions): Hono {
       : null
   }
 
-  /**
-   * Accept either a communication bearer token or a signed F2F peer request.
-   * The peer headers are verified against the roster's Ed25519 key; a node
-   * that is not explicitly paired can never reach a peer route.
-   */
-  function peerOrCommunicationAuth(
-    c: Context,
-    rawBody = '',
-  ): { response: Response | null; nodeId: string | null } {
-    const communication = requireCommunicationAuth(c.req.header('authorization'))
-    const nodeId = c.req.header('x-coworker-node-id')?.trim() || ''
-    const timestamp = c.req.header('x-coworker-timestamp')?.trim() || ''
-    const signature = c.req.header('x-coworker-signature')?.trim() || ''
-    if (nodeId && timestamp && signature) {
-      const peer = options.peers?.getPeer(nodeId) ?? null
-      if (!peer || !peer.enabled || peer.kind !== 'coworker' || !peer.public_key) {
-        return {
-          response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 403),
-          nodeId: null,
-        }
-      }
-      const verified = verifyPeerRequestSignature({
-        nodeId,
-        timestamp,
-        signature,
-        body: rawBody,
-        publicKeyB64: peer.public_key,
-      })
-      if (!verified) {
-        return {
-          response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 401),
-          nodeId: null,
-        }
-      }
-      return { response: null, nodeId }
-    }
-
-    if (nodeId || timestamp || signature) {
-      return { response: c.json({ detail: tr('peer.api.peer_auth_failed') }, 401), nodeId: null }
-    }
-    if (communication.ok) return { response: null, nodeId: null }
-    return {
-      response: c.json({ detail: communication.detail }, communication.status),
-      nodeId: null,
-    }
-  }
-
-  /** Room configuration fields shared by create and patch payloads. */
-  const roomConfigPatch = (body: Record<string, unknown>) => {
-    const patch: {
-      kind?: RoomKind
-      space_id?: string | null
-      child_room_ids?: string[]
-      channel_post_policy?: RoomChannelPostPolicy
-      allow_comments?: boolean
-      allow_member_dm?: boolean
-      read_receipts_enabled?: boolean
-      analytics_visibility?: RoomAnalyticsVisibility
-      max_attachment_bytes?: number
-      max_room_storage_bytes?: number
-    } = {}
-    if (body['kind'] !== undefined) patch.kind = String(body['kind']) as RoomKind
-    if (body['space_id'] !== undefined) {
-      patch.space_id =
-        body['space_id'] === null || body['space_id'] === '' ? null : String(body['space_id'])
-    }
-    if (Array.isArray(body['child_room_ids'])) {
-      patch.child_room_ids = body['child_room_ids'].map((item) => String(item))
-    }
-    if (body['channel_post_policy'] !== undefined) {
-      patch.channel_post_policy = String(body['channel_post_policy']) as RoomChannelPostPolicy
-    }
-    for (const key of ['allow_comments', 'allow_member_dm', 'read_receipts_enabled'] as const) {
-      if (body[key] !== undefined) patch[key] = Boolean(body[key])
-    }
-    if (body['analytics_visibility'] !== undefined) {
-      patch.analytics_visibility = String(body['analytics_visibility']) as RoomAnalyticsVisibility
-    }
-    for (const key of ['max_attachment_bytes', 'max_room_storage_bytes'] as const) {
-      if (body[key] !== undefined) patch[key] = Number(body[key])
-    }
-    return patch
-  }
-
-  /** Human-friendly caller fallback: an explicit caller or the human seat. */
-  const roomCallerFromBody = (room: RoomRecord, body: Record<string, unknown>): string => {
-    if (body['caller_id'] !== undefined)
-      return typeof body['caller_id'] === 'string' ? body['caller_id'].trim() : ''
-    return roomCallerFromQuery(room, undefined)
-  }
-
-  const roomCallerFromQuery = (room: RoomRecord, value: string | undefined): string => {
-    if (value !== undefined) return value.trim()
-    return (
-      room.members.find((member) => member.kind === 'user' && member.status === 'active')?.id ||
-      'user'
-    )
-  }
-
-  /**
-   * A migrated room is a tombstone: every mutation answers HTTP 410 with the
-   * redirect payload so a late client can follow the new host immediately.
-   */
-  const roomMutationError = (c: Context, err: unknown): Response => {
-    if (err instanceof RoomMigratedError) {
-      return c.json({ detail: err.message, code: err.code, migrated_to: err.migratedTo }, 410)
-    }
+  function mutationError(c: Context, err: unknown): Response {
     return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
   }
-
-  const roomMutationErrorForStatus = (c: Context, err: unknown, status: 400 | 404): Response => {
-    if (err instanceof RoomMigratedError) return roomMutationError(c, err)
-    return c.json({ detail: err instanceof Error ? err.message : String(err) }, status)
-  }
-
-  function requireRoomRole(
-    c: Context,
-    room: RoomRecord,
-    caller: string,
-    roles: readonly string[],
-  ): Response | null {
-    try {
-      const actor = options.rooms!.resolveCaller(room, caller)
-      if (roles.includes(actor.role)) return null
-      return c.json(
-        {
-          detail: tr('room.role_forbidden', {
-            room: room.name,
-            role: actor.role,
-            allowed: roles.join(', '),
-          }),
-        },
-        403,
-      )
-    } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 403)
-    }
-  }
-
-  /** Communicate-token auth, but a valid admin bearer token is also accepted. */
-  const roomAdminOrCommunicationAuth = (c: Context): Response | null => {
-    const auth = communicationEndpointAuth(c)
-    if (!auth) return null
-    return requireAdminAuth(c.req.header('authorization')).ok ? null : auth
-  }
-
-  // Authenticate before disclosing a tombstone; reject transcript mutations even
-  // when their body is malformed or the requested subresource no longer exists.
-  app.on(
-    ['POST', 'PUT', 'PATCH', 'DELETE'],
-    ['/api/rooms/:room_id', '/api/rooms/:room_id/*'],
-    async (c, next) => {
-      const path = c.req.path
-      if (path === '/api/rooms/import' && c.req.method === 'POST') return next()
-      if (/\/migrate\/(preflight|request-peer-trust)$/.test(path)) return next()
-      const room = options.rooms?.getRoom(c.req.param('room_id') ?? '')
-      if (!room?.migrated_to) return next()
-      const auth = path.endsWith('/migrate/mark-migrated')
-        ? roomAdminOrCommunicationAuth(c)
-        : communicationEndpointAuth(c)
-      return auth ?? roomMutationError(c, new RoomMigratedError(room.id, room.migrated_to))
-    },
-  )
-
-  app.get('/api/rooms', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    return c.json({ rooms: options.rooms.listRooms() })
-  })
-
-  app.post('/api/rooms', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (body['members'] !== undefined && !Array.isArray(body['members'])) {
-      return c.json({ detail: tr('room.api.invalid_members') }, 422)
-    }
-    if (body['child_room_ids'] !== undefined && !Array.isArray(body['child_room_ids'])) {
-      return c.json({ detail: tr('room.child_rooms_invalid') }, 422)
-    }
-    try {
-      const room = options.rooms.createRoom({
-        name: typeof body['name'] === 'string' ? body['name'] : '',
-        ...(typeof body['id'] === 'string' ? { id: body['id'] } : {}),
-        ...(typeof body['description'] === 'string' ? { description: body['description'] } : {}),
-        ...(Array.isArray(body['members'])
-          ? { members: body['members'] as unknown as RoomMemberInput[] }
-          : {}),
-        ...(typeof body['default_unmentioned_policy'] === 'string'
-          ? {
-              default_unmentioned_policy: body['default_unmentioned_policy'] as
-                'main_only' | 'member_modes',
-            }
-          : {}),
-        ...(body['max_auto_hops'] !== undefined
-          ? { max_auto_hops: Number(body['max_auto_hops']) }
-          : {}),
-        ...roomConfigPatch(body),
-      })
-      return c.json(room, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/rooms/:room_id', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const room = options.rooms.getRoom(c.req.param('room_id') ?? '')
-    if (!room) {
-      return c.json({ detail: tr('room.missing', { id: c.req.param('room_id') ?? '' }) }, 404)
-    }
-    return c.json(room)
-  })
-
-  app.patch('/api/rooms/:room_id', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (body['members'] !== undefined && !Array.isArray(body['members'])) {
-      return c.json({ detail: tr('room.api.invalid_members') }, 422)
-    }
-    if (body['child_room_ids'] !== undefined && !Array.isArray(body['child_room_ids'])) {
-      return c.json({ detail: tr('room.child_rooms_invalid') }, 422)
-    }
-    const roomId = c.req.param('room_id') ?? ''
-    const existing = options.rooms.getRoom(roomId)
-    if (!existing) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const denied = requireRoomRole(
-      c,
-      existing,
-      roomCallerFromBody(existing, body),
-      body['members'] === undefined ? ['owner', 'admin'] : ['owner'],
-    )
-    if (denied) return denied
-    try {
-      const room = options.rooms.updateRoom(roomId, {
-        ...(typeof body['name'] === 'string' ? { name: body['name'] } : {}),
-        ...(typeof body['description'] === 'string' ? { description: body['description'] } : {}),
-        ...(Array.isArray(body['members'])
-          ? { members: body['members'] as unknown as RoomMemberInput[] }
-          : {}),
-        ...(typeof body['default_unmentioned_policy'] === 'string'
-          ? {
-              default_unmentioned_policy: body['default_unmentioned_policy'] as
-                'main_only' | 'member_modes',
-            }
-          : {}),
-        ...(body['max_auto_hops'] !== undefined
-          ? { max_auto_hops: Number(body['max_auto_hops']) }
-          : {}),
-        ...roomConfigPatch(body),
-      })
-      return c.json(room)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.delete('/api/rooms/:room_id', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const existing = options.rooms.getRoom(roomId)
-    if (!existing) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const denied = requireRoomRole(
-      c,
-      existing,
-      roomCallerFromQuery(existing, c.req.query('caller_id')),
-      ['owner'],
-    )
-    if (denied) return denied
-    options.rooms.deleteRoom(roomId)
-    return c.json({ deleted: true, id: roomId })
-  })
-
-  app.get('/api/rooms/:room_id/messages', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const parseCount = (raw: string | undefined, fallback: number): number | null => {
-      if (raw === undefined || raw === '') return fallback
-      if (!/^\d+$/.test(raw)) return null
-      return Number(raw)
-    }
-    const afterSeq = parseCount(c.req.query('after_seq'), 0)
-    const limit = parseCount(c.req.query('limit'), 100)
-    // `tail=N` selects the newest N messages, the page a chat opens with;
-    // without it the route keeps paging forward from `after_seq`.
-    const tail = parseCount(c.req.query('tail'), 0)
-    if (
-      afterSeq === null ||
-      limit === null ||
-      tail === null ||
-      limit < 1 ||
-      limit > 500 ||
-      tail > 500
-    ) {
-      return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
-    }
-    const window = tail > 0 ? { tail } : { afterSeq, limit }
-    const threadRootRaw = c.req.query('thread_root_id')
-    const includeThreadsRaw = c.req.query('include_threads')
-    const includeThreads =
-      includeThreadsRaw === undefined
-        ? undefined
-        : includeThreadsRaw !== 'false' && includeThreadsRaw !== '0'
-    const viewerId = c.req.query('viewer_id')?.trim() ?? ''
-    try {
-      return c.json({
-        room_id: room.id,
-        messages: options.rooms.listMessages(room.id, {
-          ...window,
-          ...(threadRootRaw !== undefined ? { threadRootId: threadRootRaw } : {}),
-          ...(includeThreads !== undefined ? { includeThreads } : {}),
-          ...(viewerId ? { viewerOwnerId: viewerId } : {}),
-        }),
-      })
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/messages', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (typeof body['content'] !== 'string') {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    if (body['mentions'] !== undefined && !Array.isArray(body['mentions'])) {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    if (body['attachments'] !== undefined && !Array.isArray(body['attachments'])) {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    if (body['forwarded_items'] !== undefined && !Array.isArray(body['forwarded_items'])) {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    const defaultUser = room.members.find((member) => member.kind === 'user')
-    const senderId =
-      typeof body['sender_id'] === 'string' && body['sender_id'].trim()
-        ? body['sender_id'].trim()
-        : defaultUser?.id || 'api:user'
-    const matchedMember = room.members.find(
-      (member) => member.id === senderId || member.participant_id === senderId,
-    )
-    const speakerKind: RoomMemberKind =
-      matchedMember?.kind ??
-      (senderId === 'main' ? 'main' : senderId.startsWith('sprite:') ? 'sprite' : 'user')
-    const senderName =
-      typeof body['sender_name'] === 'string' && body['sender_name'].trim()
-        ? body['sender_name'].trim()
-        : matchedMember?.display_name || defaultUser?.display_name || senderId
-    try {
-      const sender = options.rooms.resolveCaller(room, senderId)
-      if (
-        body['caller_id'] !== undefined &&
-        options.rooms.resolveCaller(room, roomCallerFromBody(room, body)).id !== sender.id
-      ) {
-        return c.json({ detail: tr('room.api.invalid_body') }, 403)
-      }
-      const result = await options.rooms.postMessage(roomId, {
-        speaker_kind: speakerKind,
-        speaker_id: senderId,
-        speaker_name: senderName,
-        content: body['content'],
-        ...(Array.isArray(body['mentions'])
-          ? { mentions: (body['mentions'] as unknown[]).map((item) => String(item)) }
-          : {}),
-        ...(Array.isArray(body['attachments'])
-          ? { attachments: body['attachments'] as unknown[] }
-          : {}),
-        ...(typeof body['reply_to_id'] === 'string' ? { reply_to_id: body['reply_to_id'] } : {}),
-        ...(typeof body['thread_root_id'] === 'string'
-          ? { thread_root_id: body['thread_root_id'] }
-          : {}),
-        ...(Array.isArray(body['forwarded_items'])
-          ? { forwarded_items: body['forwarded_items'] as RoomPostInput['forwarded_items'] }
-          : {}),
-      })
-      return c.json(result, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  // ---------------------------------------------------------------------------
-  // Room governance, threads, edits, reactions, search, receipts, and analytics.
-  // ---------------------------------------------------------------------------
-
-  app.post('/api/rooms/:room_id/members/invite', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const member = body['member']
-    if (!member || typeof member !== 'object' || Array.isArray(member)) {
-      return c.json({ detail: tr('room.api.invalid_members') }, 422)
-    }
-    try {
-      const updated = options.rooms.inviteMember(room.id, roomCallerFromBody(room, body), {
-        member: member as unknown as RoomMemberInput,
-        ...(typeof body['history_mode'] === 'string'
-          ? { history_mode: body['history_mode'] as RoomHistoryMode }
-          : {}),
-      })
-      return c.json(updated, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/members/:member_id/kick', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-    try {
-      const updated = options.rooms.kickMember(
-        room.id,
-        roomCallerFromBody(room, payload),
-        c.req.param('member_id') ?? '',
-      )
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/leave', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-    try {
-      const updated = options.rooms.leaveRoom(room.id, roomCallerFromBody(room, payload))
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.patch('/api/rooms/:room_id/members/:member_id/role', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const role = body['role']
-    if (role !== 'admin' && role !== 'member') {
-      return c.json({ detail: tr('room.api.invalid_role') }, 422)
-    }
-    try {
-      const updated = options.rooms.setMemberRole(
-        room.id,
-        roomCallerFromBody(room, body),
-        c.req.param('member_id') ?? '',
-        role as 'admin' | 'member',
-      )
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/transfer-owner', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const target = typeof body['target_member_id'] === 'string' ? body['target_member_id'] : ''
-    if (!target.trim()) return c.json({ detail: tr('room.api.target_required') }, 422)
-    try {
-      const updated = options.rooms.transferOwner(room.id, roomCallerFromBody(room, body), target)
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.put('/api/rooms/:room_id/announcement', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (body['content'] !== undefined && typeof body['content'] !== 'string') {
-      return c.json({ detail: tr('room.api.content_required') }, 422)
-    }
-    try {
-      const updated = await options.rooms.setAnnouncement(room.id, roomCallerFromBody(room, body), {
-        content: typeof body['content'] === 'string' ? body['content'] : '',
-        mention_all: body['mention_all'] === true,
-      })
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.delete('/api/rooms/:room_id/announcement', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    try {
-      const updated = options.rooms.clearAnnouncement(
-        room.id,
-        roomCallerFromQuery(room, c.req.query('caller_id')),
-      )
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/rooms/:room_id/board', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    return c.json({ room_id: room.id, board: room.board })
-  })
-
-  app.post('/api/rooms/:room_id/board', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (typeof body['title'] !== 'string') {
-      return c.json({ detail: tr('room.board_title_required') }, 422)
-    }
-    try {
-      const updated = options.rooms.upsertBoardItem(room.id, roomCallerFromBody(room, body), {
-        title: body['title'],
-        ...(typeof body['id'] === 'string' ? { id: body['id'] } : {}),
-        ...(typeof body['content'] === 'string' ? { content: body['content'] } : {}),
-        ...(body['status'] !== undefined ? { status: body['status'] as RoomBoardItemStatus } : {}),
-        ...(typeof body['assignee_id'] === 'string' ? { assignee_id: body['assignee_id'] } : {}),
-        ...(typeof body['pinned_message_id'] === 'string'
-          ? { pinned_message_id: body['pinned_message_id'] }
-          : {}),
-      })
-      return c.json(updated, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.delete('/api/rooms/:room_id/board/:item_id', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    try {
-      const updated = options.rooms.deleteBoardItem(
-        room.id,
-        roomCallerFromQuery(room, c.req.query('caller_id')),
-        c.req.param('item_id') ?? '',
-      )
-      return c.json(updated)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.patch('/api/rooms/:room_id/messages/:message_id', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (typeof body['content'] !== 'string') {
-      return c.json({ detail: tr('room.api.content_required') }, 422)
-    }
-    try {
-      const result = await options.rooms.editMessage(
-        room.id,
-        roomCallerFromBody(room, body),
-        c.req.param('message_id') ?? '',
-        body['content'],
-      )
-      return c.json(result)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/messages/:message_id/recall', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-    try {
-      const result = options.rooms.recallMessage(
-        room.id,
-        roomCallerFromBody(room, payload),
-        c.req.param('message_id') ?? '',
-      )
-      return c.json(result)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/messages/:message_id/reactions', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const emoji = typeof body['emoji'] === 'string' ? body['emoji'] : ''
-    if (!emoji.trim()) return c.json({ detail: tr('room.api.emoji_required') }, 422)
-    const mode = body['mode'] === 'add' || body['mode'] === 'remove' ? body['mode'] : 'toggle'
-    try {
-      const result = options.rooms.toggleReaction(
-        room.id,
-        roomCallerFromBody(room, body),
-        c.req.param('message_id') ?? '',
-        emoji,
-        mode,
-      )
-      return c.json(result)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/forward', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (typeof body['source_room_id'] !== 'string' || !Array.isArray(body['message_ids'])) {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    try {
-      const result = await options.rooms.forwardMessages(room.id, roomCallerFromBody(room, body), {
-        sourceRoomId: body['source_room_id'],
-        messageIds: body['message_ids'].map((item) => String(item)),
-        ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
-      })
-      return c.json(result, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/rooms/:room_id/search', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const limitRaw = c.req.query('limit')
-    const limit = limitRaw === undefined || limitRaw === '' ? 50 : Number(limitRaw)
-    if (!Number.isFinite(limit) || limit < 1 || limit > 200) {
-      return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
-    }
-    const hasAttachmentsRaw = c.req.query('has_attachments')
-    const viewerId = c.req.query('viewer_id')?.trim() ?? ''
-    try {
-      const messages = options.rooms.searchMessages(room.id, {
-        ...(c.req.query('q') !== undefined ? { q: c.req.query('q') } : {}),
-        ...(c.req.query('speaker_id') !== undefined
-          ? { speakerId: c.req.query('speaker_id') }
-          : {}),
-        ...(hasAttachmentsRaw !== undefined
-          ? { hasAttachments: hasAttachmentsRaw === 'true' || hasAttachmentsRaw === '1' }
-          : {}),
-        limit,
-        ...(viewerId ? { viewerOwnerId: viewerId } : {}),
-      })
-      return c.json({ room_id: room.id, messages })
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/rooms/:room_id/read-receipts', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    try {
-      const caller = c.req.query('caller_id')?.trim()
-      return c.json(
-        options.rooms.getReadReceipts(room.id, caller ? caller : roomCallerFromQuery(room, caller)),
-      )
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/read', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const upToSeq = body['up_to_seq'] ?? options.rooms.latestSeq(room.id)
-    if (typeof upToSeq !== 'number' || !Number.isSafeInteger(upToSeq) || upToSeq < 0) {
-      return c.json({ detail: tr('room.api.window_limit_invalid') }, 422)
-    }
-    try {
-      const receipt = options.rooms.markMemberRead(room.id, roomCallerFromBody(room, body), upToSeq)
-      return c.json(receipt.enabled ? receipt : { enabled: false, cursor: null })
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/typing', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const payload = await jsonObjectBody(c)
-    if (!payload) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    try {
-      const caller = roomCallerFromBody(room, payload)
-      const actor = options.rooms.resolveCaller(
-        room,
-        typeof payload['actor_id'] === 'string' ? payload['actor_id'] : caller,
-      )
-      if (
-        payload['caller_id'] !== undefined &&
-        options.rooms.resolveCaller(room, caller).id !== actor.id
-      ) {
-        return c.json({ detail: tr('room.api.invalid_body') }, 403)
-      }
-      const event = options.rooms.broadcastTyping(room.id, {
-        actor_id: actor.id,
-        actor_name: actor.display_name,
-        active: payload['active'] !== false,
-      })
-      return c.json(event)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/rooms/:room_id/operations', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    try {
-      return c.json(
-        options.rooms.describeOperations(
-          room.id,
-          roomCallerFromQuery(room, c.req.query('caller_id')),
-        ),
-      )
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  class AttachmentRequestError extends Error {
-    constructor(
-      readonly status: 400 | 403 | 404 | 413 | 422,
-      message: string,
-    ) {
-      super(message)
-    }
-  }
-
-  const attachmentEndpoint =
-    (
-      mutation: boolean,
-      handle: (
-        c: Context,
-        store: RoomAttachmentStore,
-        getRoom: () => RoomRecord,
-      ) => Promise<Response> | Response,
-    ) =>
-    async (c: Context) => {
-      const auth = communicationEndpointAuth(c)
-      if (auth) return auth
-      const store = options.roomAttachments
-      if (!store) return c.json({ detail: tr('room.api.attachments_unavailable') }, 503)
-      const rooms = options.rooms
-      if (!rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-      const id = c.req.param('room_id') ?? ''
-      const getRoom = () => {
-        const room = rooms.getRoom(id)
-        if (!room) throw new AttachmentRequestError(404, tr('room.missing', { id }))
-        if (mutation && room.migrated_to) throw new RoomMigratedError(id, room.migrated_to)
-        return room
-      }
-      try {
-        getRoom()
-        return await handle(c, store, getRoom)
-      } catch (err) {
-        if (err instanceof AttachmentRequestError)
-          return c.json({ detail: err.message }, err.status)
-        return roomMutationError(c, err)
-      }
-    }
-
-  // Bound actual bytes, including requests without Content-Length. A growing buffer
-  // also bounds allocation count for streams that deliver many tiny fragments.
-  const readAttachmentBody = async (c: Context, limit: number): Promise<Buffer> => {
-    const length = c.req.header('content-length')
-    const oversized = () => new AttachmentRequestError(413, tr('room.api.invalid_upload'))
-    if (length !== undefined && !/^\d+$/.test(length)) {
-      throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
-    }
-    if (length !== undefined && Number(length) > limit) throw oversized()
-    const reader = c.req.raw.body?.getReader()
-    let buffer = Buffer.alloc(0)
-    let used = 0
-    if (reader) {
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          const next = used + value.byteLength
-          if (next > limit) {
-            void reader.cancel().catch(() => {})
-            throw oversized()
-          }
-          if (next > buffer.length) {
-            const grown = Buffer.allocUnsafe(
-              Math.min(limit, Math.max(next, buffer.length * 2, 1024)),
-            )
-            buffer.copy(grown, 0, 0, used)
-            buffer = grown
-          }
-          buffer.set(value, used)
-          used = next
-        }
-      } finally {
-        reader.releaseLock()
-      }
-    }
-    if (length !== undefined && used !== Number(length)) {
-      throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
-    }
-    return buffer.subarray(0, used)
-  }
-
-  const attachmentJson = async (c: Context, optional = false): Promise<Record<string, unknown>> => {
-    const data = await readAttachmentBody(c, 64 * 1024)
-    if (optional && !data.length) return {}
-    try {
-      const body: unknown = JSON.parse(data.toString('utf8'))
-      if (body && typeof body === 'object' && !Array.isArray(body))
-        return body as Record<string, unknown>
-    } catch {
-      /* Invalid metadata is never interpreted as an implicit caller. */
-    }
-    throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
-  }
-
-  const attachmentMember = (room: RoomRecord, caller: unknown) => {
-    if (typeof caller !== 'string' || !caller.trim()) {
-      throw new AttachmentRequestError(422, tr('room.api.caller_required'))
-    }
-    try {
-      return options.rooms!.resolveCaller(room, caller)
-    } catch {
-      throw new AttachmentRequestError(403, tr('room.caller_missing', { caller, room: room.name }))
-    }
-  }
-
-  const attachmentCaller = (c: Context, room: RoomRecord, body: Record<string, unknown>) => {
-    const query = c.req.query('caller_id')
-    const member = attachmentMember(
-      room,
-      body['caller_id'] !== undefined
-        ? body['caller_id']
-        : (query ?? roomCallerFromBody(room, body)),
-    )
-    if (query !== undefined && attachmentMember(room, query).id !== member.id) {
-      throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
-    }
-    return member
-  }
-
-  const requireAttachmentAdmin = (room: RoomRecord, member: RoomRecord['members'][number]) => {
-    if (member.role !== 'owner' && member.role !== 'admin') {
-      throw new AttachmentRequestError(
-        403,
-        tr('room.role_forbidden', { role: member.role, room: room.name, allowed: 'owner, admin' }),
-      )
-    }
-  }
-
-  const authorizeUpload = (
-    room: RoomRecord,
-    upload: NonNullable<ReturnType<RoomAttachmentStore['getUpload']>>,
-    ...callers: unknown[]
-  ) => {
-    const uploader = upload.uploader_id
-    const owner = attachmentMember(room, uploader)
-    if (
-      upload.attachment_id !== null ||
-      upload.message_seq !== null ||
-      upload.target_created_at !== null
-    ) {
-      requireAttachmentAdmin(room, owner)
-    }
-    for (const caller of callers) {
-      if (caller !== undefined && attachmentMember(room, caller).id !== owner.id) {
-        throw new AttachmentRequestError(403, tr('room.api.upload_forbidden'))
-      }
-    }
-    if (owner.id !== uploader)
-      throw new AttachmentRequestError(403, tr('room.api.upload_forbidden'))
-  }
-
-  app.post(
-    '/api/rooms/:room_id/attachments/init',
-    attachmentEndpoint(true, async (c, store, getRoom) => {
-      const body = await attachmentJson(c)
-      const room = getRoom()
-      const filename = body['filename']
-      const size = body['expected_size']
-      const seq = body['message_seq']
-      if (
-        typeof filename !== 'string' ||
-        !filename.trim() ||
-        !filename.isWellFormed() ||
-        typeof size !== 'number' ||
-        !Number.isSafeInteger(size) ||
-        size <= 0 ||
-        (seq != null && (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)) ||
-        ['media_type', 'sha256', 'kind', 'attachment_id', 'created_at'].some(
-          (key) => body[key] !== undefined && (typeof body[key] !== 'string' || !body[key].trim()),
-        ) ||
-        (typeof body['media_type'] === 'string' && !/^[\x20-\x7e]+$/.test(body['media_type']))
-      ) {
-        throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
-      }
-      const member = attachmentCaller(c, room, body)
-      if (['attachment_id', 'message_seq', 'created_at'].some((key) => body[key] !== undefined)) {
-        requireAttachmentAdmin(room, member)
-      }
-      const upload = store.initUpload({
-        roomId: room.id,
-        filename,
-        expectedSize: size,
-        uploaderId: member.id,
-        maxFileBytes: room.max_attachment_bytes,
-        maxRoomBytes: room.max_room_storage_bytes,
-        ...(typeof body['media_type'] === 'string' ? { mediaType: body['media_type'] } : {}),
-        ...(typeof body['sha256'] === 'string' ? { sha256: body['sha256'] } : {}),
-        ...(typeof body['kind'] === 'string' ? { kind: body['kind'] } : {}),
-        ...(typeof body['attachment_id'] === 'string'
-          ? { attachmentId: body['attachment_id'] }
-          : {}),
-        ...(seq !== undefined ? { messageSeq: seq } : {}),
-        ...(typeof body['created_at'] === 'string' ? { createdAt: body['created_at'] } : {}),
-      })
-      return c.json({ room_id: room.id, ...upload }, 201)
-    }),
-  )
-
-  const roomUpload = (c: Context, store: RoomAttachmentStore, room: RoomRecord) => {
-    const upload = store.getUpload(c.req.param('upload_id') ?? '')
-    if (!upload || upload.room_id !== room.id) {
-      throw new AttachmentRequestError(404, tr('room.api.attachment_missing'))
-    }
-    authorizeUpload(room, upload, c.req.query('caller_id'))
-    return upload
-  }
-
-  app.put(
-    '/api/rooms/:room_id/attachments/:upload_id/chunk',
-    attachmentEndpoint(true, async (c, store, getRoom) => {
-      const upload = roomUpload(c, store, getRoom())
-      const header = c.req.header('x-upload-offset')
-      const query = c.req.query('offset')
-      const raw = header ?? query
-      const offset = Number(raw)
-      if (
-        raw === undefined ||
-        !/^\d+$/.test(raw) ||
-        !Number.isSafeInteger(offset) ||
-        (header !== undefined && query !== undefined && header !== query)
-      ) {
-        throw new AttachmentRequestError(422, tr('room.api.upload_offset_invalid'))
-      }
-      if (offset !== upload.uploaded_bytes) {
-        throw new AttachmentRequestError(
-          400,
-          tr('room.attachment.offset_invalid', { offset, expected: upload.uploaded_bytes }),
-        )
-      }
-      const data = await readAttachmentBody(
-        c,
-        Math.min(ROOM_ATTACHMENT_CHUNK_SIZE, upload.expected_size - offset),
-      )
-      roomUpload(c, store, getRoom())
-      if (!data.byteLength) throw new AttachmentRequestError(422, tr('room.api.invalid_upload'))
-      return c.json(store.appendChunk(upload.upload_id, offset, data))
-    }),
-  )
-
-  app.post(
-    '/api/rooms/:room_id/attachments/:upload_id/complete',
-    attachmentEndpoint(true, async (c, store, getRoom) => {
-      const upload = roomUpload(c, store, getRoom())
-      const body = await attachmentJson(c, true)
-      const beforeCommit = () =>
-        authorizeUpload(getRoom(), upload, c.req.query('caller_id'), body['caller_id'])
-      beforeCommit()
-      return c.json(await store.completeUpload(upload.upload_id, beforeCommit), 201)
-    }),
-  )
-
-  app.get(
-    '/api/rooms/:room_id/attachments/:attachment_id',
-    attachmentEndpoint(false, (c, store, getRoom) => {
-      const room = getRoom()
-      const viewer = c.req.query('viewer_id')
-      const member = viewer === undefined ? undefined : attachmentMember(room, viewer)
-      const id = c.req.param('attachment_id') ?? ''
-      const record = store.getAttachment(room.id, id, false)
-      if (!record)
-        throw new AttachmentRequestError(
-          404,
-          tr('room.attachment.not_found', { id, room: room.name }),
-        )
-      if (
-        member &&
-        (record.message_seq === null
-          ? record.uploader_id !== member.id
-          : record.message_seq < member.history_visible_from_seq)
-      ) {
-        throw new AttachmentRequestError(403, tr('room.api.attachment_hidden'))
-      }
-      if (!existsSync(record.blobPath))
-        throw new AttachmentRequestError(404, tr('room.api.attachment_file_missing'))
-      const headers: Record<string, string> = {
-        'Content-Type': /^[\x20-\x7e]+$/.test(record.media_type)
-          ? record.media_type
-          : 'application/octet-stream',
-        'Accept-Ranges': 'bytes',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "sandbox; default-src 'none'",
-        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(record.filename.toWellFormed()).replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16))}`,
-      }
-      const range = c.req.header('range')
-      let start = 0
-      let end = record.size - 1
-      if (range !== undefined) {
-        const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim())
-        if (match) {
-          start = match[1] ? Number(match[1]) : Math.max(0, record.size - Number(match[2]))
-          if (match[1] && match[2]) end = Math.min(end, Number(match[2]))
-        }
-        if (!match || start > end) {
-          return c.json({ detail: tr('room.api.invalid_range') }, 416, {
-            'Content-Range': `bytes */${record.size}`,
-          })
-        }
-        headers['Content-Range'] = `bytes ${start}-${end}/${record.size}`
-      }
-      headers['Content-Length'] = String(end - start + 1)
-      const status = range === undefined ? 200 : 206
-      if (c.req.method === 'HEAD') return c.body(null, status, headers)
-      if (!room.migrated_to) store.getAttachment(room.id, id)
-      const stream = createReadStream(record.blobPath, { start, end })
-      return c.body(Readable.toWeb(stream) as unknown as ReadableStream, status, headers)
-    }),
-  )
-
-  app.post(
-    '/api/rooms/:room_id/attachments/prune',
-    attachmentEndpoint(true, async (c, store, getRoom) => {
-      const body = await attachmentJson(c)
-      const room = getRoom()
-      requireAttachmentAdmin(room, attachmentCaller(c, room, body))
-      const maxBytes = body['max_bytes']
-      const olderThan = body['older_than_iso']
-      const excludeIds = body['exclude_ids']
-      if (
-        (maxBytes !== undefined &&
-          (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 0)) ||
-        (olderThan !== undefined &&
-          (typeof olderThan !== 'string' || !Number.isFinite(Date.parse(olderThan)))) ||
-        (excludeIds !== undefined &&
-          (!Array.isArray(excludeIds) ||
-            !excludeIds.every((id) => typeof id === 'string' && id.trim())))
-      ) {
-        throw new AttachmentRequestError(422, tr('room.api.invalid_body'))
-      }
-      const result = store.pruneRoomAttachments(room.id, {
-        ...(maxBytes !== undefined ? { maxBytes } : {}),
-        ...(olderThan !== undefined ? { olderThanIso: new Date(olderThan).toISOString() } : {}),
-        ...(excludeIds !== undefined ? { excludeIds: new Set<string>(excludeIds) } : {}),
-      })
-      return c.json({ room_id: room.id, ...result, storage: store.getRoomStorageStats(room.id) })
-    }),
-  )
-
-  app.get('/api/rooms/:room_id/analytics', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.analytics) {
-      return c.json({ detail: tr('room.api.analytics_unavailable') }, 503)
-    }
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const rawDays = c.req.query('days')
-    const days = rawDays === undefined || rawDays === '' ? 14 : Number(rawDays)
-    if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
-      return c.json({ detail: tr('room.api.invalid_days') }, 422)
-    }
-    let member: ReturnType<typeof options.rooms.resolveCaller>
-    try {
-      member = options.rooms.resolveCaller(
-        room,
-        roomCallerFromQuery(room, c.req.query('caller_id')),
-      )
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-    const allowed =
-      room.analytics_visibility === 'owner_only'
-        ? member.role === 'owner'
-        : member.role === 'owner' || member.role === 'admin'
-    if (!allowed) return c.json({ detail: tr('room.api.analytics_forbidden') }, 403)
-    const storageStats = options.roomAttachments?.getRoomStorageStats(room.id)
-    return c.json(
-      options.analytics.getRoomAnalytics(room.id, {
-        days,
-        ...(storageStats ? { storageStats } : {}),
-      }),
-    )
-  })
-
-  // ---------------------------------------------------------------------------
-  // Room host migration: snapshot, preflight, tombstone, and peer consent.
-  // ---------------------------------------------------------------------------
-
-  app.get('/api/rooms/:room_id/snapshot', (c) => {
-    const auth = roomAdminOrCommunicationAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const admin = requireAdminAuth(c.req.header('authorization')).ok
-    const callerId = admin ? undefined : roomCallerFromQuery(room, c.req.query('caller_id'))
-    try {
-      return c.json(options.rooms.exportRoomSnapshot(room.id, callerId))
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/import', async (c) => {
-    const auth = roomAdminOrCommunicationAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const rawSnapshot =
-      body['snapshot'] && typeof body['snapshot'] === 'object' && !Array.isArray(body['snapshot'])
-        ? body['snapshot']
-        : body
-    const rawOptions =
-      body['options'] && typeof body['options'] === 'object' && !Array.isArray(body['options'])
-        ? (body['options'] as Record<string, unknown>)
-        : body
-    const newRoomId =
-      typeof rawOptions['new_room_id'] === 'string' ? rawOptions['new_room_id'] : undefined
-    const newHostNodeId =
-      typeof rawOptions['new_host_node_id'] === 'string'
-        ? rawOptions['new_host_node_id']
-        : undefined
-    const addressMappings: EndpointAddressMapping[] | undefined = Array.isArray(
-      rawOptions['address_mappings'],
-    )
-      ? (rawOptions['address_mappings'] as unknown[]).map((item) => {
-          const record =
-            item && typeof item === 'object' && !Array.isArray(item)
-              ? (item as Record<string, unknown>)
-              : {}
-          return {
-            from: typeof record['from'] === 'string' ? record['from'] : '',
-            to: typeof record['to'] === 'string' ? record['to'] : '',
-          }
-        })
-      : undefined
-    try {
-      const result = options.rooms.importRoomSnapshot(rawSnapshot as unknown as RoomSnapshot, {
-        ...(newRoomId ? { newRoomId } : {}),
-        ...(newHostNodeId ? { newHostNodeId } : {}),
-        ...(addressMappings ? { addressMappings } : {}),
-        ...(rawOptions['remap_members'] !== undefined
-          ? { remapMembers: Boolean(rawOptions['remap_members']) }
-          : {}),
-      })
-      return c.json(result, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/migrate/preflight', async (c) => {
-    const auth = roomAdminOrCommunicationAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (!requireAdminAuth(c.req.header('authorization')).ok) {
-      const denied = requireRoomRole(c, room, roomCallerFromBody(room, body), ['owner'])
-      if (denied) return denied
-    }
-    const targetHostNodeId =
-      typeof body['target_host_node_id'] === 'string' ? body['target_host_node_id'].trim() : ''
-    if (!targetHostNodeId) {
-      return c.json({ detail: tr('room.migration_target_required') }, 422)
-    }
-    const stringList = (key: string): string[] =>
-      Array.isArray(body[key])
-        ? (body[key] as unknown[])
-            .filter((item): item is string => typeof item === 'string')
-            .map((item) => item.trim())
-            .filter(Boolean)
-        : []
-    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
-      ? (body['address_mappings'] as unknown[]).map((item) => {
-          const record =
-            item && typeof item === 'object' && !Array.isArray(item)
-              ? (item as Record<string, unknown>)
-              : {}
-          return {
-            from: typeof record['from'] === 'string' ? record['from'] : '',
-            to: typeof record['to'] === 'string' ? record['to'] : '',
-          }
-        })
-      : []
-    const probeReachability = body['probe_reachability'] === true
-    try {
-      const report = await options.peers.preflightRoomMigration({
-        room,
-        target_host_node_id: targetHostNodeId,
-        target_endpoints: stringList('target_endpoints'),
-        target_peer_node_ids: stringList('target_peer_node_ids'),
-        owned_node_ids: stringList('owned_node_ids'),
-        nodes_trusting_target: stringList('nodes_trusting_target'),
-        address_mappings: addressMappings,
-        ...(probeReachability ? { probeEndpoint: probeMigrationEndpoint } : {}),
-        ...(body['attachment_count'] !== undefined
-          ? { attachment_count: Number(body['attachment_count']) }
-          : {}),
-        ...(body['attachment_bytes'] !== undefined
-          ? { attachment_bytes: Number(body['attachment_bytes']) }
-          : {}),
-        ...(body['message_count'] !== undefined
-          ? { message_count: Number(body['message_count']) }
-          : {}),
-      })
-      return c.json(report)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/migrate/mark-migrated', async (c) => {
-    const auth = roomAdminOrCommunicationAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const newHostNodeId =
-      typeof body['new_host_node_id'] === 'string' ? body['new_host_node_id'].trim() : ''
-    if (!newHostNodeId) {
-      return c.json({ detail: tr('room.migration_target_required') }, 422)
-    }
-    const endpoints = Array.isArray(body['new_host_endpoints'])
-      ? (body['new_host_endpoints'] as unknown[])
-          .filter((item): item is string => typeof item === 'string')
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : []
-    if (endpoints.length === 0) {
-      return c.json({ detail: tr('room.migration_endpoints_required') }, 422)
-    }
-    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
-      ? (body['address_mappings'] as unknown[]).map((item) => {
-          const record =
-            item && typeof item === 'object' && !Array.isArray(item)
-              ? (item as Record<string, unknown>)
-              : {}
-          return {
-            from: typeof record['from'] === 'string' ? record['from'] : '',
-            to: typeof record['to'] === 'string' ? record['to'] : '',
-          }
-        })
-      : []
-    const admin = requireAdminAuth(c.req.header('authorization')).ok
-    const callerId = admin
-      ? undefined
-      : roomCallerFromQuery(
-          room,
-          typeof body['caller_id'] === 'string' ? body['caller_id'] : undefined,
-        )
-    try {
-      const result = await options.rooms.markRoomMigrated(
-        room.id,
-        {
-          new_host_node_id: newHostNodeId,
-          ...(typeof body['new_host_name'] === 'string'
-            ? { new_host_name: body['new_host_name'] }
-            : {}),
-          new_host_endpoints: endpoints,
-          ...(typeof body['new_room_id'] === 'string' ? { new_room_id: body['new_room_id'] } : {}),
-          ...(addressMappings.length > 0 ? { address_mappings: addressMappings } : {}),
-          ...(typeof body['reason'] === 'string' ? { reason: body['reason'] } : {}),
-          ...(typeof body['migrated_by'] === 'string' ? { migrated_by: body['migrated_by'] } : {}),
-        },
-        callerId,
-      )
-      return c.json(result)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/rooms/:room_id/migrate/request-peer-trust', async (c) => {
-    const auth = roomAdminOrCommunicationAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    if (!requireAdminAuth(c.req.header('authorization')).ok) {
-      const denied = requireRoomRole(c, room, roomCallerFromBody(room, body), ['owner'])
-      if (denied) return denied
-    }
-    const targetPeerNodeId =
-      typeof body['target_peer_node_id'] === 'string' ? body['target_peer_node_id'].trim() : ''
-    const newHostNodeId =
-      typeof body['new_host_node_id'] === 'string' ? body['new_host_node_id'].trim() : ''
-    const newHostCardBundle =
-      (typeof body['new_host_card_bundle'] === 'string'
-        ? body['new_host_card_bundle']
-        : typeof body['card_bundle'] === 'string'
-          ? body['card_bundle']
-          : '') || ''
-    if (!targetPeerNodeId || !newHostNodeId || !newHostCardBundle.trim()) {
-      return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    }
-    const addressMappings: EndpointAddressMapping[] = Array.isArray(body['address_mappings'])
-      ? (body['address_mappings'] as unknown[]).map((item) => {
-          const record =
-            item && typeof item === 'object' && !Array.isArray(item)
-              ? (item as Record<string, unknown>)
-              : {}
-          return {
-            from: typeof record['from'] === 'string' ? record['from'] : '',
-            to: typeof record['to'] === 'string' ? record['to'] : '',
-          }
-        })
-      : []
-    try {
-      const result = await options.peers.sendMigrationTrustRequest(targetPeerNodeId, {
-        room_id: room.id,
-        room_name: room.name,
-        new_host_node_id: newHostNodeId,
-        ...(typeof body['new_host_name'] === 'string'
-          ? { new_host_name: body['new_host_name'] }
-          : {}),
-        new_host_card_bundle: newHostCardBundle,
-        new_host_endpoints: Array.isArray(body['new_host_endpoints'])
-          ? (body['new_host_endpoints'] as unknown[])
-              .filter((item): item is string => typeof item === 'string')
-              .map((item) => item.trim())
-              .filter(Boolean)
-          : [],
-        ...(addressMappings.length > 0 ? { address_mappings: addressMappings } : {}),
-        ...(typeof body['requester_name'] === 'string'
-          ? { requester_name: body['requester_name'] }
-          : {}),
-      })
-      return c.json(result, 202)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.get('/api/peer/migration-requests', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    return c.json({ requests: options.peers.listMigrationRequests() })
-  })
-
-  const migrationRequestAction = (action: 'accept' | 'decline') => (c: Context) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const requestId = c.req.param('request_id') ?? ''
-    try {
-      if (action === 'accept') {
-        return c.json(options.peers.acceptMigrationRequest(requestId))
-      }
-      return c.json({ request: options.peers.declineMigrationRequest(requestId) })
-    } catch (err) {
-      const missing =
-        err instanceof Error &&
-        err.message === tr('peer.migration_request_missing', { id: requestId })
-      return roomMutationErrorForStatus(c, err, missing ? 404 : 400)
-    }
-  }
-  app.post('/api/peer/migration-requests/:request_id/accept', migrationRequestAction('accept'))
-  app.post('/api/peer/migration-requests/:request_id/decline', migrationRequestAction('decline'))
-
-  app.get('/api/admin/analytics/summary', (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.analytics) {
-      return c.json({ detail: tr('room.api.analytics_unavailable') }, 503)
-    }
-    const rawDays = c.req.query('days')
-    const days = rawDays === undefined || rawDays === '' ? 14 : Number(rawDays)
-    if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
-      return c.json({ detail: tr('room.api.invalid_days') }, 422)
-    }
-    const summary = options.analytics.getNodeAnalyticsSummary({ days })
-    const storage = {
-      total_bytes: 0,
-      file_count: 0,
-      rooms: [] as Array<{ room_id: string; total_bytes: number; file_count: number }>,
-    }
-    for (const room of options.rooms?.listRooms() ?? []) {
-      const stats = options.roomAttachments?.getRoomStorageStats(room.id)
-      if (!stats) continue
-      storage.total_bytes += stats.total_bytes
-      storage.file_count += stats.file_count
-      storage.rooms.push({
-        room_id: room.id,
-        total_bytes: stats.total_bytes,
-        file_count: stats.file_count,
-      })
-    }
-    return c.json({ ...summary, storage })
-  })
 
   app.get('/api/mailbox/unread', (c) => {
     const auth = communicationEndpointAuth(c)
@@ -2966,13 +1354,13 @@ export function createApp(options: ServerAppOptions): Hono {
     }
     return c.json({
       owner_id: owner,
-      channels: getPublicUnreadSummaries(options.mailbox, owner, options.rooms),
+      channels: getPublicUnreadSummaries(options.mailbox, owner),
     })
   })
 
   app.get('/api/attention/snapshot', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
     if (!options.attentionControl) {
       if (!options.attentionRouter) {
         return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
@@ -3018,7 +1406,7 @@ export function createApp(options: ServerAppOptions): Hono {
       )
       return c.json(inspection)
     } catch (err) {
-      return roomMutationError(c, err)
+      return mutationError(c, err)
     }
   })
 
@@ -3109,8 +1497,371 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(options.attentionControl.updatePolicy(owner, patch))
     } catch (err) {
-      return roomMutationError(c, err)
+      return mutationError(c, err)
     }
+  })
+
+  const adminImAuth = (c: Context): Response | null => {
+    const adminToken = options.adminToken ?? config.admin.token
+    if (!adminToken.trim()) return c.json({ detail: tr('api.auth.admin_token_unconfigured') }, 503)
+    const authorization = c.req.header('authorization')
+    if (!authorization?.startsWith('Bearer '))
+      return c.json({ detail: tr('api.auth.admin_token_missing') }, 401)
+    if (!tokensMatchConstantTime(authorization.slice('Bearer '.length), adminToken)) {
+      return c.json({ detail: tr('api.auth.admin_token_invalid') }, 403)
+    }
+    return null
+  }
+  const imUnavailable = (c: Context) =>
+    c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
+  const imError = (c: Context, error: unknown) => {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: unknown }).status)
+        : 400
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : 'invalid_request'
+    const codeStatus: Record<string, number> = {
+      not_room_member: 403,
+      unknown_target_actor: 404,
+      room_not_found: 404,
+      invite_not_found: 404,
+      invalid_quota: 422,
+      room_upload_limit_exceeded: 422,
+    }
+    const mappedStatus = codeStatus[code.toLowerCase()] ?? status
+    const responseStatus = mappedStatus >= 400 && mappedStatus <= 599 ? mappedStatus : 400
+    const message =
+      responseStatus === 403
+        ? tr('api.im.forbidden')
+        : responseStatus >= 500
+          ? tr('api.im.internal_error')
+          : tr('api.im.invalid_request')
+    return c.json({ error: { code, message } }, responseStatus as ContentfulStatusCode)
+  }
+  const imBody = async (c: Context) => jsonObjectBody(c)
+
+  const validImEndpoint = (value: string): boolean => {
+    try {
+      const url = new URL(value)
+      if (url.username || url.password || url.hash) return false
+      return (
+        url.protocol === 'https:' ||
+        (url.protocol === 'http:' &&
+          ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase()))
+      )
+    } catch {
+      return false
+    }
+  }
+  const validImSettingsPatch = (body: Record<string, unknown>): boolean => {
+    const boolKeys = ['allow_auto_join_rooms', 'allow_relay', 'relay_locked']
+    if (boolKeys.some((key) => body[key] !== undefined && typeof body[key] !== 'boolean'))
+      return false
+    if (
+      body['max_auto_hops'] !== undefined &&
+      (!Number.isInteger(body['max_auto_hops']) ||
+        Number(body['max_auto_hops']) < 1 ||
+        Number(body['max_auto_hops']) > 4)
+    )
+      return false
+    if (
+      body['wait_timeout_ms'] !== undefined &&
+      (typeof body['wait_timeout_ms'] !== 'number' ||
+        !Number.isFinite(body['wait_timeout_ms']) ||
+        Number(body['wait_timeout_ms']) < 0 ||
+        Number(body['wait_timeout_ms']) > 60_000)
+    )
+      return false
+    const sprites = body['exposed_sprites']
+    if (
+      sprites !== undefined &&
+      sprites !== 'all' &&
+      sprites !== 'none' &&
+      (!Array.isArray(sprites) || sprites.some((item) => typeof item !== 'string' || !item.trim()))
+    )
+      return false
+    const capabilities = body['capabilities']
+    if (capabilities !== undefined) {
+      if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))
+        return false
+      const record = capabilities as Record<string, unknown>
+      if (Object.keys(record).some((key) => !['participant', 'relay', 'host'].includes(key)))
+        return false
+      if (Object.values(record).some((value) => typeof value !== 'boolean')) return false
+    }
+    return true
+  }
+
+  app.get('/api/admin/im/node', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      identity: options.im.publicIdentity,
+      name: options.im.name,
+      settings: options.im.settings(),
+      card: await options.im.card(),
+    })
+  })
+  app.get('/api/admin/im/pairing', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      return c.json({ pairing_code: await options.im.pairingCode(), card: await options.im.card() })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/settings', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    const allowed = new Set([
+      'capabilities',
+      'exposed_sprites',
+      'allow_auto_join_rooms',
+      'allow_relay',
+      'relay_locked',
+      'max_auto_hops',
+      'wait_timeout_ms',
+    ])
+    if (Object.keys(body).some((key) => !allowed.has(key)) || !validImSettingsPatch(body))
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.configure(body as Parameters<ImRuntime['configure']>[0]))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  const redactPeerRelayToken = (peer: unknown): unknown => {
+    if (!peer || typeof peer !== 'object' || Array.isArray(peer)) return peer
+    const record = { ...(peer as Record<string, unknown>) }
+    const hadToken = typeof record['relay_token'] === 'string' && Boolean(record['relay_token'])
+    delete record['relay_token']
+    record['relay_token_configured'] =
+      typeof record['relay_token_configured'] === 'boolean'
+        ? record['relay_token_configured']
+        : hadToken
+    return record
+  }
+  app.get('/api/admin/im/peers', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ peers: (await options.im.peers.list()).map(redactPeerRelayToken) })
+  })
+  app.post('/api/admin/im/peers', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body || typeof body['pairing_code'] !== 'string')
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json({ peer: await options.im.peers.addCode(body['pairing_code']) }, 201)
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/peers/:node_id', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    const patch: Record<string, unknown> = {}
+    for (const key of ['enabled', 'allow_relay']) {
+      if (body[key] !== undefined) {
+        if (typeof body[key] !== 'boolean')
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        patch[key] = body[key]
+      }
+    }
+    for (const key of ['endpoint', 'via_node_id', 'relay_url']) {
+      if (body[key] !== undefined) {
+        if (typeof body[key] !== 'string' || !(body[key] as string).trim())
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        if (
+          (key === 'endpoint' || key === 'relay_url') &&
+          !validImEndpoint((body[key] as string).trim())
+        )
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        patch[key] = (body[key] as string).trim()
+      }
+    }
+    if (body['relay_token'] !== undefined) {
+      if (
+        body['relay_token'] !== null &&
+        (typeof body['relay_token'] !== 'string' || !body['relay_token'].trim())
+      )
+        return c.json(
+          { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+          400,
+        )
+      patch['relay_token'] =
+        body['relay_token'] === null ? null : (body['relay_token'] as string).trim()
+    }
+    try {
+      const peer = await options.im.peers.update(
+        c.req.param('node_id') ?? '',
+        patch as Parameters<ImRuntime['peers']['update']>[1],
+      )
+      return c.json(redactPeerRelayToken(peer))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.delete('/api/admin/im/peers/:node_id', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.peers.remove(c.req.param('node_id') ?? '')
+      return c.json({ deleted: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.get('/api/admin/im/rooms', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const rooms = await options.im.rooms.listHosted()
+    return c.json({
+      rooms: rooms.map((room) => ({
+        ...room,
+        attachment_bytes: options.im!.attachments.usageBytes(room.room_id),
+      })),
+    })
+  })
+  app.get('/api/admin/im/rooms/:room_id/audit', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const actor = c.req.query('actor')
+    if (!actor)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.rooms.audit(c.req.param('room_id') ?? '', actor))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/rooms/:room_id/quota', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    const bytes = body?.['quota_bytes']
+    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.rooms.setQuota(c.req.param('room_id') ?? '', bytes))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/rooms/:room_id/retire', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      return c.json({ eviction_at: await options.im.rooms.retire(c.req.param('room_id') ?? '') })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/rooms/:room_id/purge', (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      removed_chunks: options.im.attachments.purgeExpired(c.req.param('room_id') ?? ''),
+    })
+  })
+  app.get('/api/admin/im/relay', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      health: await options.im.health(),
+      attachment_bytes: options.im.attachments.usageBytes(),
+    })
+  })
+  app.post('/api/admin/im/relay/flush', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.flush()
+      return c.json({ flushed: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/relay/drop-expired-chat', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.dropExpiredChat()
+      return c.json({ dropped: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.get('/api/admin/im/attention/:actor', (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    const actor = c.req.param('actor') ?? ''
+    if (!isValidAttentionOwner(actor) || !attentionOwnerExists(actor))
+      return c.json({ error: { code: 'not_found', message: tr('api.im.invalid_request') } }, 404)
+    if (!options.im || !options.attentionControl) return imUnavailable(c)
+    return c.json({
+      policy: options.attentionControl.inspectOwner(actor),
+      rooms: options.im.rooms.list(actor),
+    })
+  })
+  app.get('/api/admin/im/attention/:actor/invites', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ invites: await options.im.rooms.listInvites(c.req.param('actor') ?? '') })
   })
 
   app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
@@ -3132,7 +1883,7 @@ export function createApp(options: ServerAppOptions): Hono {
     try {
       return c.json(options.attentionControl.adminRollback(owner, version))
     } catch (err) {
-      return roomMutationError(c, err)
+      return mutationError(c, err)
     }
   })
 
@@ -3190,7 +1941,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (err instanceof RegistrationActiveError) {
         return c.json({ detail: err.message }, 409)
       }
-      return roomMutationError(c, err)
+      return mutationError(c, err)
     }
   })
 
@@ -3253,411 +2004,7 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
 
-  // ---------------------------------------------------------------------------
-  // F2F peer surface: private card, standard A2A JSON-RPC, SSE, and invites.
-  // ---------------------------------------------------------------------------
-
-  app.get('/api/peer/card', (c) => {
-    const auth = peerOrCommunicationAuth(c)
-    if (auth.response) return auth.response
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    c.header('Cache-Control', 'no-store')
-    const origin = new URL(c.req.url).origin
-    return c.json(
-      options.peers.buildCard({
-        includeActors: true,
-        baseUrl: origin,
-        ...(auth.nodeId ? { peerNodeId: auth.nodeId } : {}),
-      }),
-    )
-  })
-
-  app.post('/a2a', async (c) => {
-    const raw = await c.req.text().catch(() => '')
-    const auth = peerOrCommunicationAuth(c, raw)
-    if (auth.response) return auth.response
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    let body: Record<string, unknown>
-    try {
-      const parsed = JSON.parse(raw) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return c.json({ detail: tr('peer.api.a2a_invalid') }, 400)
-      }
-      body = parsed as Record<string, unknown>
-    } catch {
-      return c.json({ detail: tr('peer.api.a2a_invalid') }, 400)
-    }
-    const rpcId = body['id'] ?? null
-    if (body['jsonrpc'] !== '2.0' || typeof body['method'] !== 'string') {
-      return c.json(
-        {
-          jsonrpc: '2.0',
-          id: rpcId,
-          error: { code: -32600, message: tr('peer.api.a2a_invalid') },
-        },
-        400,
-      )
-    }
-    const method = body['method']
-    if (method !== 'message/send') {
-      return c.json({
-        jsonrpc: '2.0',
-        id: rpcId,
-        error: {
-          code: -32601,
-          message: tr('peer.a2a_method_unsupported', { method }),
-        },
-      })
-    }
-    const params = body['params']
-    const message =
-      params && typeof params === 'object' && !Array.isArray(params)
-        ? (params as Record<string, unknown>)['message']
-        : undefined
-    if (!message || typeof message !== 'object' || Array.isArray(message)) {
-      return c.json(
-        {
-          jsonrpc: '2.0',
-          id: rpcId,
-          error: { code: -32602, message: tr('peer.api.a2a_message_required') },
-        },
-        400,
-      )
-    }
-    const messageRecord = message as Record<string, unknown>
-    const contextId =
-      typeof messageRecord['contextId'] === 'string' ? messageRecord['contextId'].trim() : ''
-    const messageId =
-      typeof messageRecord['messageId'] === 'string'
-        ? messageRecord['messageId'].trim()
-        : `a2a_${randomBytes(8).toString('hex')}`
-    const metadata =
-      messageRecord['metadata'] &&
-      typeof messageRecord['metadata'] === 'object' &&
-      !Array.isArray(messageRecord['metadata'])
-        ? (messageRecord['metadata'] as Record<string, unknown>)
-        : {}
-    const rawEnvelope = metadata[COWORKER_A2A_PEER_EXTENSION_URI]
-    if (rawEnvelope !== undefined) {
-      try {
-        const envelope = rawEnvelope as SignedPeerEnvelope
-        if (auth.nodeId && auth.nodeId !== envelope?.from_node_id) {
-          return c.json({ detail: tr('peer.api.peer_auth_failed') }, 403)
-        }
-        await options.peers.handleInboundEnvelope(envelope)
-        return c.json({
-          jsonrpc: '2.0',
-          id: rpcId,
-          result: {
-            kind: 'task',
-            id: envelope.event_id,
-            contextId: contextId || `peer:${envelope.from_node_id}`,
-            status: { state: 'completed' },
-          },
-        })
-      } catch (err) {
-        return c.json({ detail: err instanceof Error ? err.message : String(err) }, 403)
-      }
-    }
-    const parts = Array.isArray(messageRecord['parts']) ? messageRecord['parts'] : []
-    const text = parts
-      .map((part) =>
-        part && typeof part === 'object' && !Array.isArray(part)
-          ? typeof (part as Record<string, unknown>)['text'] === 'string'
-            ? String((part as Record<string, unknown>)['text'])
-            : ''
-          : '',
-      )
-      .filter(Boolean)
-      .join('\n')
-    if (!hasInboundContent(text)) {
-      return c.json(
-        {
-          jsonrpc: '2.0',
-          id: rpcId,
-          error: { code: -32602, message: tr('peer.api.a2a_message_required') },
-        },
-        400,
-      )
-    }
-    runtime.inboxWatcher.push(
-      {
-        participant_id: auth.nodeId ? `a2a:${auth.nodeId}` : 'a2a:external',
-        content: text,
-        conversation_id: contextId || null,
-        source: 'a2a',
-        raw: { jsonrpc_id: rpcId, message_id: messageId },
-      },
-      { wake: true },
-    )
-    return c.json({
-      jsonrpc: '2.0',
-      id: rpcId,
-      result: {
-        kind: 'task',
-        id: messageId,
-        contextId: contextId || `a2a:${messageId}`,
-        status: { state: 'submitted' },
-      },
-    })
-  })
-
-  app.get('/api/peer/stream', (c) => {
-    const auth = peerOrCommunicationAuth(c)
-    if (auth.response) return auth.response
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const peers = options.peers
-    const encoder = new TextEncoder()
-    let cleanup = () => {}
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        let closed = false
-        let pingTimer: NodeJS.Timeout | null = null
-        let unsubscribe = () => {}
-        const safeEnqueue = (chunk: string) => {
-          if (closed) return
-          try {
-            controller.enqueue(encoder.encode(chunk))
-          } catch {
-            cleanup()
-          }
-        }
-        cleanup = () => {
-          if (closed) return
-          closed = true
-          if (pingTimer) {
-            clearInterval(pingTimer)
-            pingTimer = null
-          }
-          unsubscribe()
-          c.req.raw.signal?.removeEventListener('abort', cleanup)
-          try {
-            controller.close()
-          } catch {
-            // Already closed.
-          }
-        }
-        unsubscribe = peers.subscribePeerStream(auth.nodeId, (event) => {
-          safeEnqueue(formatSseData(JSON.stringify(event)))
-        })
-        c.req.raw.signal?.addEventListener('abort', cleanup, { once: true })
-        safeEnqueue(': connected\n\n')
-        pingTimer = setInterval(() => {
-          safeEnqueue(': ping\n\n')
-        }, 25_000)
-        pingTimer.unref?.()
-      },
-      cancel() {
-        cleanup()
-      },
-    })
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-        'x-accel-buffering': 'no',
-      },
-    })
-  })
-
-  app.get('/api/peer/invites', (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    return c.json({ invites: options.peers.listInvites() })
-  })
-
-  const inviteAction = (action: 'accept' | 'decline') => (c: Context) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const inviteId = c.req.param('invite_id') ?? ''
-    try {
-      const invite: PendingRoomInvite =
-        action === 'accept'
-          ? options.peers.acceptInvite(inviteId)
-          : options.peers.declineInvite(inviteId)
-      return c.json({ invite })
-    } catch (err) {
-      return c.json({ detail: err instanceof Error ? err.message : String(err) }, 404)
-    }
-  }
-  app.post('/api/peer/invites/:invite_id/accept', inviteAction('accept'))
-  app.post('/api/peer/invites/:invite_id/decline', inviteAction('decline'))
-
-  app.post('/api/rooms/:room_id/member-dm', async (c) => {
-    const auth = communicationEndpointAuth(c)
-    if (auth) return auth
-    if (!options.rooms) return c.json({ detail: tr('room.api.rooms_unavailable') }, 503)
-    const roomId = c.req.param('room_id') ?? ''
-    const room = options.rooms.getRoom(roomId)
-    if (!room) return c.json({ detail: tr('room.missing', { id: roomId }) }, 404)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const targetId =
-      (typeof body['member_id'] === 'string' ? body['member_id'] : '') ||
-      (typeof body['target_member_id'] === 'string' ? body['target_member_id'] : '') ||
-      (typeof body['to'] === 'string' ? body['to'] : '')
-    if (!targetId.trim()) {
-      return c.json({ detail: tr('peer.api.member_dm_target_required') }, 422)
-    }
-    const senderId =
-      (typeof body['sender_id'] === 'string' ? body['sender_id'] : '') ||
-      (typeof body['caller_id'] === 'string' ? body['caller_id'] : '')
-    const caller = senderId.trim() || roomCallerFromBody(room, body)
-    const content =
-      typeof body['content'] === 'string'
-        ? body['content']
-        : typeof body['message'] === 'string'
-          ? body['message']
-          : ''
-    try {
-      if (
-        body['caller_id'] !== undefined &&
-        options.rooms.resolveCaller(room, roomCallerFromBody(room, body)).id !==
-          options.rooms.resolveCaller(room, caller).id
-      ) {
-        return c.json({ detail: tr('room.api.invalid_body') }, 403)
-      }
-      return c.json(await options.rooms.relayMemberDm(room.id, caller, targetId, content), 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  // ---------------------------------------------------------------------------
-  // Admin peer management. These routes stay unreachable through Relay E2EE.
-  // ---------------------------------------------------------------------------
-
-  app.get('/api/admin/peers', (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    return c.json({
-      node_id: options.nodeIdentity?.node_id ?? options.peers.identity.node_id,
-      settings: options.peers.getSettings(),
-      peers: options.peers.listPeers(),
-      invites: options.peers.listInvites(),
-    })
-  })
-
-  app.get('/api/admin/peers/card', (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const origin = new URL(c.req.url).origin
-    return c.json(options.peers.encodeCardBundle({ includeActors: true, baseUrl: origin }))
-  })
-
-  app.patch('/api/admin/peers/settings', async (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const patch: Partial<{
-      public_card_enabled: boolean
-      default_exposed_sprites: 'all' | 'none' | string[]
-    }> = {}
-    if (body['public_card_enabled'] !== undefined) {
-      patch.public_card_enabled = Boolean(body['public_card_enabled'])
-    }
-    if (body['default_exposed_sprites'] !== undefined) {
-      const raw = body['default_exposed_sprites']
-      if (raw !== 'all' && raw !== 'none' && !Array.isArray(raw)) {
-        return c.json({ detail: tr('peer.api.peer_settings_invalid') }, 422)
-      }
-      patch.default_exposed_sprites = raw as 'all' | 'none' | string[]
-    }
-    try {
-      const settings = options.peers.updateSettings(patch)
-      return c.json({ ...settings, settings })
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.post('/api/admin/peers', async (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const card = body['card']
-    const bundle =
-      typeof body['pairing_bundle'] === 'string'
-        ? body['pairing_bundle']
-        : typeof body['bundle'] === 'string'
-          ? body['bundle']
-          : typeof card === 'string'
-            ? card
-            : ''
-    if (!bundle && (!card || typeof card !== 'object' || Array.isArray(card))) {
-      return c.json({ detail: tr('peer.api.peer_card_required') }, 422)
-    }
-    try {
-      const peer = options.peers.upsertPeerFromCard({
-        cardOrBundle:
-          typeof card === 'object' && card && !Array.isArray(card)
-            ? (card as A2aAgentCard)
-            : bundle,
-        ...(typeof body['display_name'] === 'string' ? { displayName: body['display_name'] } : {}),
-        ...(typeof body['auth_token'] === 'string' ? { authToken: body['auth_token'] } : {}),
-        ...(body['exposed_sprites'] !== undefined
-          ? { exposedSprites: body['exposed_sprites'] as 'all' | 'none' | string[] }
-          : {}),
-        ...(body['allow_auto_join_rooms'] !== undefined
-          ? { allowAutoJoinRooms: Boolean(body['allow_auto_join_rooms']) }
-          : {}),
-      })
-      return c.json(peer, 201)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.patch('/api/admin/peers/:node_id', async (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const body = await jsonObjectBody(c)
-    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
-    const nodeId = c.req.param('node_id') ?? ''
-    if (!options.peers.getPeer(nodeId)) {
-      return c.json({ detail: tr('peer.api.peer_missing', { node_id: nodeId }) }, 404)
-    }
-    try {
-      const peer = options.peers.updatePeer(nodeId, {
-        ...(body['enabled'] !== undefined ? { enabled: Boolean(body['enabled']) } : {}),
-        ...(typeof body['display_name'] === 'string' ? { display_name: body['display_name'] } : {}),
-        ...(body['exposed_sprites'] !== undefined
-          ? { exposed_sprites: body['exposed_sprites'] as 'all' | 'none' | string[] }
-          : {}),
-        ...(body['allow_auto_join_rooms'] !== undefined
-          ? { allow_auto_join_rooms: Boolean(body['allow_auto_join_rooms']) }
-          : {}),
-        ...(typeof body['auth_token'] === 'string' || body['auth_token'] === null
-          ? { auth_token: body['auth_token'] as string | null }
-          : {}),
-      })
-      return c.json(peer)
-    } catch (err) {
-      return roomMutationError(c, err)
-    }
-  })
-
-  app.delete('/api/admin/peers/:node_id', (c) => {
-    const auth = requireAdminAuth(c.req.header('authorization'))
-    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
-    if (!options.peers) return c.json({ detail: tr('peer.api.peers_unavailable') }, 503)
-    const nodeId = c.req.param('node_id') ?? ''
-    if (!options.peers.removePeer(nodeId)) {
-      return c.json({ detail: tr('peer.api.peer_missing', { node_id: nodeId }) }, 404)
-    }
-    return c.json({ deleted: true, node_id: nodeId })
-  })
+  app.post('/a2a', (c) => receiveImFrame(c, options.im))
 
   app.route(
     '/v1',

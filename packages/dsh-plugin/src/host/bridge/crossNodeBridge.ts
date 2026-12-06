@@ -1,4 +1,4 @@
-import type { PeerRecord } from '@coworker/core'
+import type { PeerRecordView } from '../../client/types.js'
 import type {
   ConnectionPool,
   CoworkerConnectionStatus,
@@ -206,7 +206,7 @@ export class CrossNodeBridge {
   }
 
   /** Cached paired peers of one teammate (enabled entries only). */
-  enabledPeersOf(coworkerId: string): readonly PeerRecord[] {
+  enabledPeersOf(coworkerId: string): readonly PeerRecordView[] {
     return (this.cache.get(coworkerId)?.peers ?? []).filter((peer) => peer.enabled !== false)
   }
 

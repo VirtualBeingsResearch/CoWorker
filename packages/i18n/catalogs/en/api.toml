@@ -1,3 +1,10 @@
+[api.im]
+unavailable = "The IM runtime is unavailable."
+invalid_request = "Invalid IM request."
+payload_too_large = "The IM frame exceeds the size limit."
+forbidden = "This IM operation is forbidden."
+internal_error = "The IM request failed."
+
 [api.state]
 agent_not_ready = "Agent is not ready"
 brain_not_ready = "Brain is not ready"

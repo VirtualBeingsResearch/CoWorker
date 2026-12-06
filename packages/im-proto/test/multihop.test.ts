@@ -312,6 +312,7 @@ describe('multi-hop relay safeguards', () => {
       storage,
       now: () => now,
       newEventId: nextEventId,
+      retryBaseMs: 1,
       outboxTtl: { controlMs: 5, chatMs: 20, blobMs: 30 },
       transport: {
         sendFrame: async (frame) => {
@@ -330,8 +331,53 @@ describe('multi-hop relay safeguards', () => {
     ])
     fail = false
     now = 16
-    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 2, expired: 0, remaining: 0 })
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 2, expired: 0, remaining: 2 })
     expect(sent.map((frame) => frame.priority)).toEqual(['chat', 'blob'])
+  })
+
+  it('retries sent frames until a matching target ACK arrives', async () => {
+    let now = 1
+    const sent: PeerRelayFrame[] = []
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => now,
+      retryBaseMs: 10,
+      outboxTtl: { controlMs: 1_000 },
+      transport: { sendFrame: async (frame) => void sent.push(frame) },
+    })
+    const result = await node.send({
+      target_node_ids: ['im_nodez0000001'],
+      priority: 'control',
+      encrypted: encryptedFor(['im_nodez0000001']),
+    })
+    expect((await node.getOutbox())[0]).toMatchObject({
+      state: 'sent',
+      attempts: 1,
+      next_retry_at: 11,
+    })
+    now = 10
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 0, remaining: 1 })
+    now = 11
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 1, remaining: 1 })
+    expect(sent).toHaveLength(2)
+    expect(await node.acknowledge(result.frame.event_id, 'im_nodex0000001')).toBe(false)
+    expect(await node.acknowledge(result.frame.event_id, 'im_nodez0000001')).toBe(true)
+    expect(await node.acknowledge(result.frame.event_id, 'im_nodez0000001')).toBe(false)
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 0, remaining: 0 })
+  })
+
+  it('sends transient frames without persisting them to the outbox', async () => {
+    const sent: PeerRelayFrame[] = []
+    const node = createNode('im_nodea0000001', roles[0], {
+      transport: { sendFrame: async (frame) => void sent.push(frame) },
+    })
+    const result = await node.sendTransient({
+      target_node_ids: ['im_nodez0000001'],
+      priority: 'control',
+      encrypted: encryptedFor(['im_nodez0000001']),
+    })
+    expect(result.status).toBe('sent')
+    expect(sent).toHaveLength(1)
+    expect(await node.getOutbox()).toEqual([])
   })
 
   it('lets policy veto send operations', async () => {

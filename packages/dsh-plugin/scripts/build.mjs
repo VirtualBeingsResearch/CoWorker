@@ -40,7 +40,11 @@ const externalPackages = {
     buildApi.onResolve({ filter: /^[^./]/ }, (args) => {
       if (args.kind === 'entry-point') return undefined
       if (/^[A-Za-z]:[\\/]/.test(args.path)) return undefined
-      if (args.path.startsWith('@coworker/')) return undefined
+      if (
+        args.path.startsWith('@coworker/') ||
+        args.path === '@virtualbeings/im-proto' ||
+        args.path.startsWith('@virtualbeings/im-proto/')
+      ) return undefined
       return { external: true }
     })
   },

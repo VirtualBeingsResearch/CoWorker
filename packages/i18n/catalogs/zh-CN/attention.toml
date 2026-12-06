@@ -1,3 +1,12 @@
+[attention.mailbox]
+message_missing = "未找到消息 {{id}}。"
+editor_required = "需要编辑者的 ID。"
+message_recalled = "消息 {{id}} 已被撤回。"
+recaller_required = "需要撤回者的 ID。"
+reaction_invalid = "回应表情必须为 1 到 32 个字符。"
+reaction_actor_required = "需要回应者的 ID。"
+reaction_mode_invalid = "无效的回应模式：{{mode}}"
+
 [attention.tray]
 pin_label = "未读消息托盘"
 header = "{{count}} 个信道正在等待关注"

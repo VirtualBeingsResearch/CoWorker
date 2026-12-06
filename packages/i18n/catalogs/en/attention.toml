@@ -1,3 +1,12 @@
+[attention.mailbox]
+message_missing = "Message {{id}} was not found."
+editor_required = "An editor id is required."
+message_recalled = "Message {{id}} has been recalled."
+recaller_required = "A recall actor id is required."
+reaction_invalid = "A reaction emoji must be between 1 and 32 characters."
+reaction_actor_required = "A reaction actor id is required."
+reaction_mode_invalid = "Invalid reaction mode: {{mode}}"
+
 [attention.tray]
 pin_label = "Unread message tray"
 header = "{{count}} channel(s) waiting for attention"

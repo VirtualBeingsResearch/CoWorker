@@ -20,11 +20,12 @@ export * from './attention/heuristicScorer.js'
 export * from './attention/feedbackScheduler.js'
 export * from './attention/router.js'
 export * from './attention/control.js'
-export * from './rooms/roomManager.js'
-export * from './rooms/attachmentStore.js'
-export * from './peers/nodeIdentity.js'
-export * from './peers/a2aCard.js'
-export * from './peers/peerManager.js'
+export * from './im/runtime.js'
+export * from './im/tools.js'
+export {
+  ImAttentionBridge as ImProtoAttentionBridge,
+  createImAttentionBridge,
+} from './im/attentionBridge.js'
 export * from './analytics/analyticsStore.js'
 export * from './incomingContent.js'
 export * from './inboxWatcher.js'

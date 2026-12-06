@@ -239,7 +239,11 @@ export interface ImNodeOptions {
   newEventId?: () => string
   maxHops?: number
   allowRelay?: boolean
+  canRelay?: () => boolean
   relayTargets?: readonly string[]
+  canRoute?: (target: string, frame: PeerRelayFrame) => boolean
+  /** Authenticated local dispatch. Failure leaves the frame eligible for retry. */
+  deliver?: (frame: PeerRelayFrame) => Promise<void>
   retryBaseMs?: number
   pendingJoinTtlMs?: number
   dedupTtlMs?: number
@@ -261,4 +265,6 @@ export interface OutboxRecord {
   expires_at?: number
   state: 'queued' | 'sent' | 'acked'
   attempts: number
+  next_retry_at?: number
+  acked_by?: string[]
 }

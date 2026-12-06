@@ -29,28 +29,24 @@ import type {
   CommunicationTokenRegistry,
   ConnectionSummary,
   IncomingAttachment,
-  MailboxStoreOptions,
-  RoomManager,
 } from '@coworker/core'
 
-export function roomCursorPublisher(
-  hub: StreamHub,
-  getRooms: () => RoomManager | null,
-): NonNullable<MailboxStoreOptions['onCursorChange']> {
-  return (cursor, reason) => {
-    if (!cursor.channel_key.startsWith('room:')) return
-    const rooms = getRooms()
-    const id = cursor.channel_key.slice('room:'.length)
-    if (
-      !rooms?.getRoom(id)?.read_receipts_enabled ||
-      !rooms.resolveOwnerMember(id, cursor.owner_id)
-    )
-      return
-    hub.broadcast({ type: 'room.read_cursor', data: { owner_id: cursor.owner_id, cursor, reason } })
+const log = getLogger('server.streamHub')
+
+export function attentionUpdateMetadata(inspection: {
+  owner_id: string
+  version: number
+  updated_at: string
+}): { type: 'attention.updated'; data: { owner_id: string; version: number; updated_at: string } } {
+  return {
+    type: 'attention.updated',
+    data: {
+      owner_id: inspection.owner_id,
+      version: inspection.version,
+      updated_at: inspection.updated_at,
+    },
   }
 }
-
-const log = getLogger('server.streamHub')
 
 const DUPLICATE_CLOSE_CODE = 1008
 const ACCESS_DENIED_CLOSE_CODE = 1008

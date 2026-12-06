@@ -224,6 +224,7 @@ export class ShortTermMemory {
   private _compressGeneration = 0
   private _compressing = false
   private beforeCompressHook: ((info: BeforeCompressInfo) => void | Promise<void>) | null = null
+  private readonly contextResetHooks = new Set<() => void>()
   private treeLock: Promise<unknown> = Promise.resolve()
   private readonly logStore: InteractionLogStore | null
   contextBudget: ContextBudgetSnapshotLike | null = null
@@ -435,6 +436,21 @@ export class ShortTermMemory {
     return this._compressGeneration
   }
 
+  onContextReset(listener: () => void): () => void {
+    this.contextResetHooks.add(listener)
+    return () => this.contextResetHooks.delete(listener)
+  }
+
+  private notifyContextReset(): void {
+    for (const listener of this.contextResetHooks) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn(`Context reset listener failed: ${String(err)}`)
+      }
+    }
+  }
+
   /**
    * Installs (or clears) the last-moment hook run immediately before a real
    * compression pass starts. The attention follow-up scheduler uses it to settle
@@ -490,6 +506,7 @@ export class ShortTermMemory {
 
   setMessages(messages: WireMessage[]): void {
     this.messages = [...messages]
+    this.notifyContextReset()
     this.persist()
   }
 
@@ -851,6 +868,7 @@ export class ShortTermMemory {
         : []
     const removed = this.messages.length - keepTail.length
     this.messages = keepTail
+    this.notifyContextReset()
     this.persist()
     return removed
   }
@@ -1071,6 +1089,7 @@ export class ShortTermMemory {
       })
       this.persist()
       this._compressGeneration += 1
+      this.notifyContextReset()
       log.info(
         fullPass
           ? `Compressed all ${slice.length} live messages to summary anchor`
@@ -1140,6 +1159,7 @@ export class ShortTermMemory {
     this.messages.splice(0, cutoff)
     this.persist()
     this._compressGeneration += 1
+    this.notifyContextReset()
     log.info(
       fullPass
         ? `Promoted all ${slice.length} live messages; tree now ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`
@@ -1330,6 +1350,7 @@ export class ShortTermMemory {
 
   resetForRecovery(): void {
     this.messages = []
+    this.notifyContextReset()
     this.persist()
   }
 

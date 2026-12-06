@@ -10,7 +10,6 @@ import {
   HeuristicAttentionScorer,
   InboxWatcher,
   MailboxStore,
-  RoomManager,
   ShortTermMemory,
   tr,
   withLocale,
@@ -332,7 +331,23 @@ describe('AttentionRouter', () => {
     expect(withLocale('zh-CN', () => tr('attention.tray.pin_label'))).toBe('未读消息托盘')
   })
 
-  function setup(options: { digestBatchSize?: number } = {}) {
+  function setup(
+    options: {
+      digestBatchSize?: number
+      getChannelAccess?: (
+        ownerId: string,
+        channelKey: string,
+        publicSummary?: boolean,
+      ) => {
+        minSeq: number
+        room?: {
+          announcement?: { version: number; content: string } | null
+          migrated_to?: unknown
+          read_receipts_enabled?: boolean
+        }
+      } | null
+    } = {},
+  ) {
     const mailbox = new MailboxStore(':memory:')
     const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir('router') })
     const shortTerm = new ShortTermMemory(':memory:')
@@ -343,6 +358,7 @@ describe('AttentionRouter', () => {
       feedbackScheduler: scheduler,
       digestWindowMs: 60_000,
       digestBatchSize: options.digestBatchSize ?? 5,
+      ...(options.getChannelAccess ? { getChannelAccess: options.getChannelAccess } : {}),
     })
     router.registerOwner({
       ownerId: 'main',
@@ -432,9 +448,9 @@ describe('AttentionRouter', () => {
   })
 
   it('does not wake a passive owner or write a cursor for room badges and unaddressed threads', async () => {
-    const { mailbox, scorer, shortTerm, inbox, router, message } = setup()
-    const rooms = new RoomManager({ dataDir: tempDir('room-badge'), router, mailbox })
-    rooms.createRoom({ id: 'quiet', name: 'Quiet', members: [{ id: 'main', kind: 'main' }] })
+    const { mailbox, scorer, shortTerm, inbox, router, message } = setup({
+      getChannelAccess: () => ({ minSeq: 0 }),
+    })
     router.registerOwner({
       ownerId: 'main',
       scorer,
@@ -462,15 +478,12 @@ describe('AttentionRouter', () => {
   })
 
   it('rejects kicked owners and drops queued digests; a subsequent join only sees new speakers and counts', async () => {
-    const { mailbox, scheduler, shortTerm, inbox, router, message } = setup()
-    const rooms = new RoomManager({ dataDir: tempDir('membership'), router, mailbox })
-    rooms.createRoom({
-      id: 'private',
-      name: 'Secret room',
-      members: [
-        { id: 'alice', kind: 'user', role: 'owner' },
-        { id: 'main', kind: 'main' },
-      ],
+    let roomAccess: { minSeq: number; public: boolean } | null = { minSeq: 0, public: false }
+    const { mailbox, scheduler, shortTerm, inbox, router, message } = setup({
+      getChannelAccess: (_ownerId, _channelKey, publicSummary) =>
+        roomAccess && (!publicSummary || roomAccess.public)
+          ? { minSeq: roomAccess.minSeq, room: { read_receipts_enabled: roomAccess.public } }
+          : null,
     })
     const control = new AttentionControl({ router, mailbox })
     const channel_key = 'room:private'
@@ -486,7 +499,7 @@ describe('AttentionRouter', () => {
       { attention_mode: 'digest' },
     )
     expect(first.delivery).toBe('digest')
-    rooms.kickMember('private', 'alice', 'main')
+    roomAccess = null
     await expect(read()).rejects.toThrow()
     expect(router.flushAll()).toBe(0)
     expect(control.listUnread('main')).toEqual([])
@@ -495,19 +508,24 @@ describe('AttentionRouter', () => {
     expect(inbox.size).toBe(0)
     expect(mailbox.listCursorsForChannel(channel_key)).toEqual([])
     expect(scheduler.listPending('main')).toEqual([])
-    rooms.inviteMember('private', 'alice', {
-      member: { id: 'main', kind: 'main' },
-      history_mode: 'since_joined',
-    })
+    roomAccess = { minSeq: 2, public: false }
     mailbox.appendMessage(
       message({ channel_key, content: 'visible', speaker_name: 'Visible speaker' }),
     )
     expect(control.listUnread('main')).toMatchObject([
       { unread_count: 1, latest_speakers: ['Visible speaker'] },
     ])
-    expect(getPublicUnreadSummaries(mailbox, 'main', rooms)).toEqual([])
-    rooms.updateRoom('private', { read_receipts_enabled: true })
-    expect(getPublicUnreadSummaries(mailbox, 'main', rooms)).toMatchObject([{ unread_count: 1 }])
+    expect(
+      getPublicUnreadSummaries(mailbox, 'main', (_owner, _channel, publicSummary) =>
+        roomAccess && (!publicSummary || roomAccess.public) ? { minSeq: roomAccess.minSeq } : null,
+      ),
+    ).toEqual([])
+    roomAccess.public = true
+    expect(
+      getPublicUnreadSummaries(mailbox, 'main', (_owner, _channel, publicSummary) =>
+        roomAccess && (!publicSummary || roomAccess.public) ? { minSeq: roomAccess.minSeq } : null,
+      ),
+    ).toMatchObject([{ unread_count: 1 }])
     expect(await read()).not.toContain('Hidden speaker')
     expect(mailbox.getCursor('main', channel_key).last_read_seq).toBe(2)
   })

@@ -14,11 +14,23 @@ import {
   exportEncryptedIdentity,
   importEncryptedIdentity,
   localKeyCredentialProvider,
-  type CredentialProvider,
-  type NodeIdentity,
-} from '@coworker/core'
+} from './humanIdentityCrypto.js'
 import { serviceOf } from '../dsh/service.js'
 import type { DshContext, DshCredentials } from '../dsh/types.js'
+
+interface NodeIdentity {
+  node_id: string
+  public_key: string
+  private_key_pem: string
+  created_at: string
+  directory: string
+}
+
+interface CredentialProvider {
+  readonly kind: 'local_key'
+  getIdentityId(): Promise<string>
+  signChallenge(challenge: Uint8Array): Promise<string>
+}
 
 /** DSH Credentials key that owns the human's encrypted-at-rest Ed25519 key. */
 export const HUMAN_IDENTITY_CREDENTIAL_KEY = 'coworker/human-identity'

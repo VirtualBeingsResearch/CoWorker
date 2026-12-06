@@ -86,6 +86,9 @@ importers:
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
+      '@virtualbeings/im-proto':
+        specifier: workspace:*
+        version: link:../im-proto
       croner:
         specifier: ^11.0.1
         version: 11.0.1
@@ -133,6 +136,9 @@ importers:
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
+      '@virtualbeings/im-proto':
+        specifier: workspace:*
+        version: link:../im-proto
       croner:
         specifier: ^11.0.1
         version: 11.0.1
@@ -233,6 +239,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.22)
+      '@virtualbeings/im-proto':
+        specifier: workspace:*
+        version: link:../im-proto
       hono:
         specifier: ^4.7.10
         version: 4.13.22

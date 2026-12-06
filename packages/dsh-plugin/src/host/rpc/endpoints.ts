@@ -786,7 +786,7 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
             return fail('coworker/identity_invalid', 'passphrase is required')
           }
           try {
-            return ok(store.exportEncrypted(passphrase))
+            return ok(await store.exportEncrypted(passphrase))
           } catch (error) {
             return fail(
               'coworker/identity_invalid',

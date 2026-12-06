@@ -8,7 +8,6 @@ import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
 import type { MailboxMessage, MailboxStore, UnreadChannelSummary } from './mailbox.js'
 import type { AttentionRouter } from './router.js'
 import type { AttentionRuleInput } from './heuristicScorer.js'
-import type { RoomManager } from '../rooms/roomManager.js'
 import {
   isAttentionFeedbackVerdict,
   isAttentionMode,
@@ -37,8 +36,6 @@ export interface AttentionControlOptions {
   scheduler?: AttentionFeedbackScheduler | null
   /** Directory that receives oversized `read_unread` dumps; inline only without it. */
   dumpDir?: string | null
-  /** Resolved per read so a room created after startup is still enforced. */
-  getRooms?: () => RoomManager | null
   now?: () => Date
 }
 
@@ -76,7 +73,6 @@ export class AttentionControl {
     this.scheduler = options.scheduler ?? null
     const dumpDir = options.dumpDir?.trim()
     this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
-    if (options.getRooms) this.router.setRoomResolver(options.getRooms)
     this.now = options.now ?? (() => new Date())
   }
 
@@ -158,7 +154,7 @@ export class AttentionControl {
       const empty = tr('attention.control.read_empty', { channel })
       if (!announcement?.content) return empty
       return [
-        tr('room.inbound_announcement', {
+        tr('im.room_announcement', {
           version: announcement.version,
           content: announcement.content,
         }),
@@ -168,7 +164,7 @@ export class AttentionControl {
     const lines = [tr('attention.control.read_header', { count: result.messages.length, channel })]
     if (announcement?.content) {
       lines.push(
-        tr('room.inbound_announcement', {
+        tr('im.room_announcement', {
           version: announcement.version,
           content: announcement.content,
         }),
@@ -176,12 +172,13 @@ export class AttentionControl {
     }
     for (const message of result.messages) {
       lines.push(
-        tr('attention.control.read_line', {
-          seq: message.seq,
-          time: shortLocalTime(message.created_at),
-          speaker: this.speakerLabel(ownerId, message),
-          content: message.content,
-        }),
+        this.router.renderInbound(ownerId, message) ??
+          tr('attention.control.read_line', {
+            seq: message.seq,
+            time: shortLocalTime(message.created_at),
+            speaker: this.speakerLabel(ownerId, message),
+            content: message.content,
+          }),
       )
     }
     const summary = this.router.listUnread(ownerId).find((item) => item.channel_key === channel)

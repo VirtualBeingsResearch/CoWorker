@@ -36,6 +36,8 @@ export const PEER_EVENT_TYPES = [
   'peer.room.event',
   'peer.room.read_cursor',
   'peer.room.typing',
+  'peer.blob.chunk',
+  'peer.blob.request',
 ] as const
 export type PeerEventType = (typeof PEER_EVENT_TYPES)[number]
 export const ATTACHMENT_CHUNK_BYTES = 10 * 1024 * 1024
@@ -149,7 +151,9 @@ export interface SignedInviteTicket {
   room_kind: 'group' | 'channel' | 'voice' | 'space'
   host: ImNodeIdentityPublic
   inviter_node_id: string
+  inviter_actor?: string
   target_node_id?: string
+  target_actor?: string
   mode: 'direct' | 'opt_in'
   history_mode: 'since_joined' | 'recent_20' | 'all'
   issued_at: string
@@ -297,6 +301,20 @@ export type PeerRoomTypingPayload = Record<string, unknown>
 export type PeerRoomPingPayload = Record<string, unknown>
 /** Local extension record; no canonical host-eviction payload fields are specified. */
 export type PeerHostEvictionNotice = Record<string, unknown>
+export interface PeerBlobChunkPayload extends Record<string, unknown> {
+  attachment_id: string
+  blob_token: string
+  chunk_index: number
+  nonce: string
+  ciphertext: string
+  chunk_sha256: string
+}
+export interface PeerBlobRequestPayload extends Record<string, unknown> {
+  attachment_id: string
+  blob_token: string
+  chunk_indexes: number[]
+  requester_node_id: string
+}
 export interface PeerEventPayloadMap {
   'peer.room.post': PeerRoomPostPayload
   'peer.room.post_ack': PeerRoomPostAckPayload
@@ -319,6 +337,8 @@ export interface PeerEventPayloadMap {
   'peer.room.event': PeerRoomEventPayload
   'peer.room.read_cursor': PeerRoomReadCursorPayload
   'peer.room.typing': PeerRoomTypingPayload
+  'peer.blob.chunk': PeerBlobChunkPayload
+  'peer.blob.request': PeerBlobRequestPayload
 }
 export type PeerEnvelope = {
   [K in PeerEventType]: SignedEnvelope<PeerEventPayloadMap[K]> & { type: K }
@@ -638,6 +658,24 @@ function validPublicIdentity(value: unknown): value is ImNodeIdentityPublic {
     return false
   }
 }
+export function publicImIdentity(identity: ImNodeIdentityPublic): ImNodeIdentityPublic {
+  const { node_id, public_key, enc_public_key, enc_key_epoch, enc_key_binding, capabilities } =
+    identity
+  return {
+    node_id,
+    public_key,
+    enc_public_key,
+    enc_key_epoch,
+    enc_key_binding,
+    capabilities: {
+      participant: capabilities.participant,
+      relay: capabilities.relay,
+      host: capabilities.host,
+    },
+    ...(identity.endpoints ? { endpoints: [...identity.endpoints] } : {}),
+    ...(identity.actors ? { actors: [...identity.actors] } : {}),
+  }
+}
 export function isImNodeIdentityPublic(value: unknown): value is ImNodeIdentityPublic {
   return validPublicIdentity(value)
 }
@@ -653,7 +691,7 @@ export async function validateImNodeIdentityPublic(value: unknown): Promise<ImNo
     ab(getEncryptionKeyBindingMessage(value)),
   )
   if (!validBinding) throw new TypeError('encryption key binding is invalid')
-  return value
+  return publicImIdentity(value)
 }
 async function importEdPublic(value: string): Promise<WebCryptoKey> {
   const raw = decodeBase64Url(value)
@@ -699,7 +737,7 @@ async function rawPublicFromPrivate(
   return encodeBase64Url(decodeBase64Url(jwk.x))
 }
 
-async function validatePrivateIdentity(value: unknown): Promise<ImNodeIdentity> {
+export async function validatePrivateIdentity(value: unknown): Promise<ImNodeIdentity> {
   const item = record(value)
   if (!item || !string(item['private_key']) || !string(item['enc_private_key'])) {
     throw new TypeError('invalid private node identity')
@@ -1062,6 +1100,9 @@ function validateInviteTicket(value: unknown): value is SignedInviteTicket {
     !['group', 'channel', 'voice', 'space'].includes(String(item['room_kind'])) ||
     !isImNodeIdentityPublic(item['host']) ||
     !validNodeId(item['inviter_node_id']) ||
+    (item['inviter_actor'] !== undefined && !nonEmpty(item['inviter_actor'])) ||
+    (item['target_actor'] !== undefined &&
+      (!nonEmpty(item['target_actor']) || !validNodeId(item['target_node_id']))) ||
     (item['target_node_id'] !== undefined && !validNodeId(item['target_node_id'])) ||
     !['direct', 'opt_in'].includes(String(item['mode'])) ||
     !['since_joined', 'recent_20', 'all'].includes(String(item['history_mode'])) ||
@@ -1315,6 +1356,38 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
       )
     case 'peer.room.event':
       return validatePeerRoomEvent(item)
+    case 'peer.blob.chunk': {
+      if (
+        !nonEmpty(item['attachment_id']) ||
+        !/^[A-Za-z0-9_-]{43}$/.test(String(item['blob_token'])) ||
+        !validInteger(item['chunk_index']) ||
+        !nonEmpty(item['nonce']) ||
+        !nonEmpty(item['ciphertext']) ||
+        !/^[a-f0-9]{64}$/.test(String(item['chunk_sha256']))
+      )
+        return false
+      try {
+        const nonce = decodeBase64Url(String(item['nonce']))
+        const ciphertext = decodeBase64Url(String(item['ciphertext']))
+        return (
+          nonce.length === 12 &&
+          ciphertext.length >= 16 &&
+          ciphertext.length <= ATTACHMENT_CHUNK_BYTES
+        )
+      } catch {
+        return false
+      }
+    }
+    case 'peer.blob.request':
+      return (
+        nonEmpty(item['attachment_id']) &&
+        /^[A-Za-z0-9_-]{43}$/.test(String(item['blob_token'])) &&
+        validNodeId(item['requester_node_id']) &&
+        Array.isArray(item['chunk_indexes']) &&
+        item['chunk_indexes'].length > 0 &&
+        item['chunk_indexes'].length <= 1024 &&
+        item['chunk_indexes'].every((index) => validInteger(index))
+      )
     case 'peer.room.read_cursor':
     case 'peer.room.typing':
     case 'peer.room.ping':
@@ -2072,13 +2145,14 @@ export function isEncryptedAttachmentTransfer(
     return false
   }
 }
+const PEER_ADDRESS_ACTOR = /^[A-Za-z0-9][A-Za-z0-9_.@/:-]{0,127}$/
 const ADDRESS_ACTOR = /^[A-Za-z0-9][A-Za-z0-9_.@/-]{0,127}$/
 function validateAddress(address: ImAddress): void {
   switch (address.kind) {
     case 'node':
     case 'peer':
       if (!validNodeId(address.node_id)) throw new TypeError('invalid im node id')
-      if (address.kind === 'peer' && !ADDRESS_ACTOR.test(address.actor))
+      if (address.kind === 'peer' && !PEER_ADDRESS_ACTOR.test(address.actor))
         throw new TypeError('invalid peer actor')
       break
     case 'room':
@@ -2135,9 +2209,15 @@ export function parseImAddress(value: string): ImAddress {
   if (!string(value)) throw new TypeError('invalid im address')
   if (value === 'im:control') return { kind: 'control' }
   if (value.startsWith('peer:')) {
-    const match = /^peer:(im_[A-Za-z0-9_-]{12}):([A-Za-z0-9][A-Za-z0-9_.@/-]{0,127})$/.exec(value)
-    if (!match) throw new TypeError('invalid peer address')
-    return { kind: 'peer', node_id: match[1]!, actor: match[2]! }
+    const actorStart = value.indexOf(':', 'peer:'.length)
+    if (actorStart < 0) throw new TypeError('invalid peer address')
+    const address: ImAddress = {
+      kind: 'peer',
+      node_id: value.slice('peer:'.length, actorStart),
+      actor: value.slice(actorStart + 1),
+    }
+    validateAddress(address)
+    return address
   }
   if (value.startsWith('node:')) {
     const node_id = value.slice('node:'.length)
@@ -2273,6 +2353,93 @@ export async function decodePairingBundle(value: string): Promise<DecodedPairing
 }
 export const encodeImPairingBundle = encodePairingBundle
 export const decodeImPairingBundle = decodePairingBundle
+async function signHostDocument(
+  domain: string,
+  fields: unknown,
+  host: ImNodeIdentity,
+): Promise<string> {
+  await validatePrivateIdentity(host)
+  const signed = await cryptoApi().subtle.sign(
+    { name: 'Ed25519' },
+    await importEdPrivate(host.private_key),
+    ab(encoder.encode(`${domain}\n${canonicalJson(fields)}`)),
+  )
+  return encodeBase64Url(fromAb(signed))
+}
+
+async function verifyHostDocument(
+  domain: string,
+  fields: unknown,
+  signature: string,
+  host: ImNodeIdentityPublic,
+): Promise<boolean> {
+  const trusted = await validateImNodeIdentityPublic(host)
+  return cryptoApi().subtle.verify(
+    { name: 'Ed25519' },
+    await importEdPublic(trusted.public_key),
+    ab(decodeBase64Url(signature)),
+    ab(encoder.encode(`${domain}\n${canonicalJson(fields)}`)),
+  )
+}
+
+const INVITE_DOMAIN = 'im-proto-invite-v1'
+const MIGRATION_DOMAIN = 'im-proto-migration-v1'
+
+export async function signInviteTicket(
+  draft: Omit<SignedInviteTicket, 'host_signature'>,
+  host: ImNodeIdentity,
+): Promise<SignedInviteTicket> {
+  if (draft.host.node_id !== host.node_id) throw new TypeError('invite host identity mismatch')
+  const fields = { ...draft, host: await validateImNodeIdentityPublic(draft.host) }
+  const ticket = { ...fields, host_signature: await signHostDocument(INVITE_DOMAIN, fields, host) }
+  if (!validateInviteTicket(ticket)) throw new TypeError('invalid invite ticket')
+  return ticket
+}
+
+export async function verifyInviteTicket(value: unknown, nowMs = Date.now()): Promise<boolean> {
+  try {
+    if (!validateInviteTicket(value) || !Number.isFinite(nowMs)) return false
+    if (
+      Date.parse(value.expires_at) <= nowMs ||
+      Date.parse(value.issued_at) > nowMs + MAX_HOP_SKEW_MS
+    )
+      return false
+    const { host_signature, ...fields } = value
+    return await verifyHostDocument(INVITE_DOMAIN, fields, host_signature, fields.host)
+  } catch {
+    return false
+  }
+}
+
+export async function signMigrationNotice(
+  draft: Omit<PeerMigrationNotice, 'old_host_signature'>,
+  oldHost: ImNodeIdentity,
+): Promise<PeerMigrationNotice> {
+  if (draft.old_host_node_id !== oldHost.node_id) throw new TypeError('migration signer mismatch')
+  const fields = { ...draft, new_host: await validateImNodeIdentityPublic(draft.new_host) }
+  const notice = {
+    ...fields,
+    old_host_signature: await signHostDocument(MIGRATION_DOMAIN, fields, oldHost),
+  }
+  if (!validateMigrationNotice(notice)) throw new TypeError('invalid migration notice')
+  return notice
+}
+
+export async function verifyMigrationNotice(
+  value: unknown,
+  trustedOldHost: ImNodeIdentityPublic,
+): Promise<boolean> {
+  try {
+    if (!validateMigrationNotice(value) || value.old_host_node_id !== trustedOldHost.node_id)
+      return false
+    await validateImNodeIdentityPublic(value.new_host)
+    const { old_host_signature, ...fields } = value
+    return await verifyHostDocument(MIGRATION_DOMAIN, fields, old_host_signature, trustedOldHost)
+  } catch {
+    return false
+  }
+}
+
 export function isSignedInviteTicket(value: unknown): value is SignedInviteTicket {
   return validateInviteTicket(value)
 }

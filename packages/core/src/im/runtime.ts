@@ -1,0 +1,481 @@
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
+import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
+import {
+  ImNode,
+  type NodeEvent,
+  type ReceiveFrameResult,
+  type RelayPriority,
+  type PeerRelayFrame as NodePeerRelayFrame,
+} from '@virtualbeings/im-proto/node'
+import { ImAttachmentService } from '@virtualbeings/im-proto/node'
+import { RoomService } from '@virtualbeings/im-proto/node'
+import {
+  buildImA2aAgentCard,
+  createPeerEventId,
+  createPeerRelayFrame,
+  decryptEnvelopeForRecipient,
+  publicImIdentity,
+  signEnvelope,
+  verifyEnvelope,
+  type A2aAgentCard,
+  type ImNodeIdentity,
+  type ImNodeIdentityPublic,
+  type PeerEnvelope,
+  type PeerEventType,
+  type PeerRelayFrame,
+} from '@virtualbeings/im-proto/wire'
+import { loadOrCreateIdentity } from './identity.js'
+import { PeerRegistry, type ImPeer } from './peers.js'
+import { authenticateFrame, sendSignedFrame } from './transport.js'
+
+export interface ImSettings {
+  capabilities: { participant: boolean; relay: boolean; host: boolean }
+  exposed_sprites: 'all' | 'none' | string[]
+  allow_auto_join_rooms: boolean
+  allow_relay: boolean
+  relay_locked: boolean
+  max_auto_hops: number
+  wait_timeout_ms: number
+}
+export interface ImRuntimeOptions {
+  dataDir: string
+  endpoints?: string[] | (() => string[])
+  name?: string
+  description?: string
+  actors?: () => string[]
+  listSpriteIds?: () => string[]
+  capabilities?: ImSettings['capabilities']
+  transport?: (peer: ImPeer, frame: PeerRelayFrame) => Promise<void>
+  now?: () => number
+}
+export class ImTransportError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+    readonly code = 'IM_TRANSPORT_ERROR',
+  ) {
+    super(message)
+    this.name = 'ImTransportError'
+  }
+}
+export type ImEnvelopeListener = (envelope: PeerEnvelope) => void | Promise<void>
+export interface ImRuntime {
+  readonly identity: ImNodeIdentity
+  readonly publicIdentity: ImNodeIdentityPublic
+  readonly name: string
+  readonly peers: PeerRegistry
+  readonly node: ImNode
+  readonly rooms: RoomService
+  readonly attachments: ImAttachmentService
+  actors(): string[]
+  settings(): ImSettings
+  configure(patch: Partial<ImSettings>): Promise<ImSettings>
+  card(): Promise<A2aAgentCard>
+  pairingCode(): Promise<string>
+  sendEvent(
+    targets: string[],
+    type: PeerEventType,
+    payload: unknown,
+    priority?: RelayPriority,
+    waitMs?: number,
+  ): Promise<{ event_id: string; status: 'sent' | 'queued' }>
+  sendTransient(targets: string[], type: PeerEventType, payload: unknown): Promise<unknown>
+  receive(rawBody: Uint8Array, headers: Headers): Promise<ReceiveFrameResult>
+  onEnvelope(listener: ImEnvelopeListener): () => void
+  onEvent(listener: (event: NodeEvent) => void | Promise<void>): () => void
+  close(): Promise<void>
+  health(): Promise<{ outbox: Awaited<ReturnType<ImNode['getOutbox']>> }>
+  flush(): Promise<unknown>
+  dropExpiredChat(): Promise<number>
+  purgeExpiredChunks(roomId?: string): number
+  setAgentRelay(enabled: boolean, actor?: string): Promise<void>
+}
+const DEFAULTS: ImSettings = {
+  capabilities: { participant: true, relay: true, host: true },
+  exposed_sprites: 'none',
+  allow_auto_join_rooms: true,
+  allow_relay: true,
+  relay_locked: false,
+  max_auto_hops: 4,
+  wait_timeout_ms: 2000,
+}
+class Runtime implements ImRuntime {
+  readonly publicIdentity: ImNodeIdentityPublic
+  readonly peers: PeerRegistry
+  readonly node: ImNode
+  readonly rooms: RoomService
+  readonly attachments: ImAttachmentService
+  readonly name: string
+  private readonly storage: SqliteStorage
+  private readonly envelopeListeners = new Set<ImEnvelopeListener>()
+  private readonly eventListeners = new Set<(e: NodeEvent) => void | Promise<void>>()
+  private config: ImSettings
+  private timer?: NodeJS.Timeout
+  private closed = false
+  constructor(
+    readonly identity: ImNodeIdentity,
+    private readonly opts: ImRuntimeOptions,
+    storage: SqliteStorage,
+    settings: ImSettings,
+  ) {
+    this.storage = storage
+    this.name = opts.name?.trim() || identity.node_id
+    this.publicIdentity = publicImIdentity(identity)
+    this.config = settings
+    Object.assign(this.identity.capabilities, settings.capabilities)
+    Object.assign(this.publicIdentity.capabilities, settings.capabilities)
+    this.peers = new PeerRegistry(storage, identity.node_id, () => this.config.allow_relay)
+    this.node = new ImNode({
+      identity: this.publicIdentity,
+      storage,
+      transport: { sendFrame: (frame) => this.dispatchFrame(frame) },
+      events: { publish: (e) => this.publish(e) },
+      policy: {
+        authorize: async (c) => {
+          await this.authorizeFrame(c.action, c.actor_node_id, c.room_id)
+          return true
+        },
+      },
+      canRoute: (target, frame) => this.routeAllowed(target, frame as NodePeerRelayFrame),
+      canRelay: () => this.config.allow_relay,
+      deliver: (frame) => this.deliverFrame(frame as NodePeerRelayFrame),
+      maxHops: settings.max_auto_hops === 0 ? 4 : settings.max_auto_hops,
+      allowRelay: settings.allow_relay,
+    })
+    this.rooms = new RoomService({
+      identity,
+      storage,
+      sendEvent: (t, ty, p, priority) => this.sendEvent(t, ty, p, priority),
+      sendTransient: (t, ty, p) => this.sendTransient(t, ty, p),
+      events: { publish: (e) => this.publish(e) },
+      actors: () => this.actors(),
+      canAutoJoin: async (node, actor) =>
+        this.config.allow_auto_join_rooms &&
+        !!(await this.peers.get(node)) &&
+        this.actors().includes(actor),
+      resolvePeer: (id) => this.peers.resolve(id),
+      rememberPeer: async (i, via) => {
+        await this.peers.add(i, '', undefined, via)
+      },
+      routeViaOldHost: async (_new, old) => !!(await this.peers.get(old)),
+    })
+    this.attachments = new ImAttachmentService({
+      dataDir: opts.dataDir,
+      nodeId: identity.node_id,
+      sendEvent: (target, type, payload) => this.sendEvent([target], type, payload, 'blob'),
+      roomUploadLimit: (room, from, actor) =>
+        this.rooms.roomUploadLimit(room, from, actor ?? 'main'),
+    })
+  }
+  private endpoints() {
+    return typeof this.opts.endpoints === 'function'
+      ? this.opts.endpoints()
+      : (this.opts.endpoints ?? this.identity.endpoints ?? [])
+  }
+  actors(): string[] {
+    const base = ['main', ...(this.opts.actors?.() ?? [])]
+    const sprites = this.opts.listSpriteIds?.() ?? []
+    const exposed =
+      this.config.exposed_sprites === 'all'
+        ? sprites
+        : this.config.exposed_sprites === 'none'
+          ? []
+          : sprites.filter((id) => this.config.exposed_sprites.includes(id))
+    return [...new Set([...base, ...exposed.map((id) => `sprite:${id}`)])]
+  }
+  settings(): ImSettings {
+    return structuredClone(this.config)
+  }
+  async configure(patch: Partial<ImSettings>): Promise<ImSettings> {
+    const next = {
+      ...this.config,
+      ...patch,
+      capabilities: { ...this.config.capabilities, ...patch.capabilities },
+    }
+    if (!Object.values(next.capabilities).some(Boolean))
+      throw new ImTransportError(
+        'at least one capability is required',
+        400,
+        'IM_CAPABILITIES_INVALID',
+      )
+    if (next.capabilities.host) next.capabilities.participant = true
+    if (!Number.isInteger(next.max_auto_hops) || next.max_auto_hops < 0 || next.max_auto_hops > 4)
+      throw new ImTransportError('invalid max_auto_hops', 400, 'IM_SETTINGS_INVALID')
+    if (
+      !Number.isFinite(next.wait_timeout_ms) ||
+      next.wait_timeout_ms < 0 ||
+      next.wait_timeout_ms > 60000
+    )
+      throw new ImTransportError('invalid wait_timeout_ms', 400, 'IM_SETTINGS_INVALID')
+    this.config = next
+    Object.assign(this.identity.capabilities, next.capabilities)
+    Object.assign(this.publicIdentity.capabilities, next.capabilities)
+    await this.storage.set('im:settings', next)
+    return this.settings()
+  }
+  async card() {
+    return buildImA2aAgentCard({
+      identity: { ...this.publicIdentity, endpoints: this.endpoints(), actors: this.actors() },
+      name: this.name,
+      url: this.endpoints()[0] ?? '',
+    })
+  }
+  async pairingCode() {
+    const { encodePairingBundle } = await import('@virtualbeings/im-proto/wire')
+    return encodePairingBundle(await this.card())
+  }
+  private postAckKey(host: string, room: string, clientMsgId: string) {
+    return `im:post-ack:${JSON.stringify([host, room, clientMsgId])}`
+  }
+  private async acknowledgeRoomPost(host: string, payload: unknown) {
+    if (!payload || typeof payload !== 'object') return
+    const p = payload as { room_id?: unknown; client_msg_id?: unknown; host_node_id?: unknown }
+    if (
+      p.host_node_id !== host ||
+      typeof p.room_id !== 'string' ||
+      typeof p.client_msg_id !== 'string'
+    )
+      return
+    const key = this.postAckKey(host, p.room_id, p.client_msg_id),
+      eventId = await this.storage.get<string>(key)
+    if (eventId && (await this.node.acknowledge(eventId, host))) await this.storage.delete(key)
+  }
+  async sendEvent(
+    targets: string[],
+    type: PeerEventType,
+    payload: unknown,
+    priority: RelayPriority = 'control',
+    _waitMs = this.config.wait_timeout_ms,
+    transient = false,
+  ) {
+    if (!this.identity.capabilities.participant && !this.identity.capabilities.host)
+      throw new ImTransportError('participant capability disabled', 403, 'IM_CAPABILITY_DENIED')
+    const recipients = []
+    for (const id of [...new Set(targets)]) {
+      const p = await this.peers.resolve(id)
+      if (!p) throw new ImTransportError('unknown or disabled peer', 404, 'IM_PEER_UNKNOWN')
+      recipients.push(p)
+    }
+    const envelope = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: this.identity.node_id,
+        timestamp: new Date().toISOString(),
+        type,
+        payload,
+      } as never,
+      this.identity,
+    )
+    const frame = await createPeerRelayFrame(envelope, recipients, {
+      target_node_ids: recipients.map((x) => x.node_id),
+      priority,
+      hop_limit: this.config.max_auto_hops === 0 ? 4 : this.config.max_auto_hops,
+    })
+    let postCorrelationKey: string | undefined
+    if (!transient && type === 'peer.room.post' && payload && typeof payload === 'object') {
+      const post = payload as { host_node_id?: unknown; room_id?: unknown; client_msg_id?: unknown }
+      if (
+        typeof post.host_node_id === 'string' &&
+        typeof post.room_id === 'string' &&
+        typeof post.client_msg_id === 'string' &&
+        recipients.some((peer) => peer.node_id === post.host_node_id)
+      ) {
+        postCorrelationKey = this.postAckKey(post.host_node_id, post.room_id, post.client_msg_id)
+        await this.storage.set(postCorrelationKey, frame.event_id, frame.expires_at)
+      }
+    }
+    let sent
+    try {
+      sent = transient ? await this.node.sendTransient(frame) : await this.node.send(frame)
+    } catch (error) {
+      if (postCorrelationKey) await this.storage.delete(postCorrelationKey)
+      throw error
+    }
+    return { event_id: frame.event_id, status: sent.status }
+  }
+  async sendTransient(targets: string[], type: PeerEventType, payload: unknown) {
+    return this.sendEvent(targets, type, payload, 'control', 0, true)
+  }
+  private async dispatchFrame(frame: NodePeerRelayFrame) {
+    if (this.opts.transport) {
+      for (const id of frame.target_node_ids) {
+        const p = await this.peers.get(id)
+        if (!p) throw new Error('IM_PEER_UNKNOWN')
+        await this.opts.transport(p, frame as unknown as PeerRelayFrame)
+      }
+      return
+    }
+    await sendSignedFrame(this.identity, this.peers, frame as unknown as PeerRelayFrame)
+  }
+  private routeAllowed(target: string, _frame: NodePeerRelayFrame) {
+    return this.peers.canRelay(target)
+  }
+  private async authorizeFrame(action: string, actor?: string, room?: string) {
+    if (action === 'frame.forward' && !this.config.allow_relay) throw new Error('relay_disabled')
+    if (action === 'frame.receive' && actor && !(await this.peers.get(actor)))
+      throw new Error('unknown_origin_peer')
+    void room
+  }
+  private async handleHostAck(envelope: PeerEnvelope) {
+    if (envelope.type === 'peer.room.post_ack') {
+      if (!envelope.payload || typeof envelope.payload !== 'object') return
+      const p = envelope.payload as { status?: unknown }
+      if (!['accepted', 'duplicate', 'rejected'].includes(String(p.status))) return
+      await this.acknowledgeRoomPost(envelope.from_node_id, envelope.payload)
+      return
+    }
+    if (
+      envelope.type !== 'peer.room.message' ||
+      !envelope.payload ||
+      typeof envelope.payload !== 'object'
+    )
+      return
+    const p = envelope.payload as {
+      room_id?: unknown
+      host_node_id?: unknown
+      piggyback_ack?: { client_msg_id?: unknown; speaker_node_id?: unknown; seq?: unknown }
+    }
+    const ack = p.piggyback_ack
+    if (
+      p.host_node_id !== envelope.from_node_id ||
+      typeof p.room_id !== 'string' ||
+      !ack ||
+      ack.speaker_node_id !== this.identity.node_id ||
+      typeof ack.client_msg_id !== 'string' ||
+      !Number.isSafeInteger(ack.seq) ||
+      Number(ack.seq) < 1
+    )
+      return
+    await this.acknowledgeRoomPost(envelope.from_node_id, {
+      room_id: p.room_id,
+      host_node_id: p.host_node_id,
+      client_msg_id: ack.client_msg_id,
+    })
+  }
+  private async deliverFrame(frame: NodePeerRelayFrame) {
+    const wireFrame = frame as unknown as PeerRelayFrame
+    const envelope = await decryptEnvelopeForRecipient(wireFrame.encrypted, this.identity, {
+      event_id: wireFrame.event_id,
+      origin_node_id: wireFrame.origin_node_id,
+      ...(wireFrame.room_id ? { room_id: wireFrame.room_id } : {}),
+    })
+    const origin = await this.peers.resolve(envelope.from_node_id)
+    if (!origin || !(await verifyEnvelope(envelope, origin)))
+      throw new Error('IM_SIGNATURE_INVALID')
+    if (envelope.from_node_id !== wireFrame.origin_node_id) throw new Error('IM_ORIGIN_MISMATCH')
+    await this.handleHostAck(envelope)
+    if (envelope.type === 'peer.dm') {
+      const p = envelope.payload as { from_actor?: string; to_actor?: string; room_id?: string }
+      if (!p.to_actor || !this.actors().includes(p.to_actor) || !p.from_actor)
+        throw new Error('IM_ACTOR_DENIED')
+      if (
+        p.room_id &&
+        !(await this.rooms.authorizeMemberDm(
+          p.room_id,
+          envelope.from_node_id,
+          this.identity.node_id,
+          p.from_actor,
+          p.to_actor,
+        ))
+      )
+        throw new Error('IM_ROOM_DM_DENIED')
+    }
+    if (envelope.type === 'peer.blob.chunk' || envelope.type === 'peer.blob.request')
+      await this.attachments.receive(envelope.from_node_id, envelope.type, envelope.payload)
+    await this.rooms.receive(envelope)
+    for (const listener of this.envelopeListeners) await listener(envelope)
+  }
+  async receive(rawBody: Uint8Array, headers: Headers) {
+    let authenticated
+    try {
+      authenticated = await authenticateFrame(
+        rawBody,
+        headers,
+        this.peers,
+        this.opts.now?.() ?? Date.now(),
+      )
+    } catch (e) {
+      const x = e as Error & { status?: number; code?: string }
+      throw new ImTransportError(x.message, x.status ?? 401, x.code ?? 'IM_AUTH_FAILED')
+    }
+    const frame = authenticated.frame
+    await this.peers.markVerified(authenticated.peer.node_id)
+    if (frame.origin_node_id !== authenticated.peer.node_id)
+      throw new ImTransportError(
+        'origin does not match authenticated sender',
+        401,
+        'IM_ORIGIN_MISMATCH',
+      )
+    return this.node.receiveFrame(frame)
+  }
+  onEnvelope(listener: ImEnvelopeListener) {
+    this.envelopeListeners.add(listener)
+    return () => this.envelopeListeners.delete(listener)
+  }
+  onEvent(listener: (e: NodeEvent) => void | Promise<void>) {
+    this.eventListeners.add(listener)
+    return () => this.eventListeners.delete(listener)
+  }
+  private async publish(event: NodeEvent) {
+    for (const listener of this.eventListeners)
+      try {
+        await listener(event)
+      } catch {
+        /* Event listeners are isolated from the runtime. */
+      }
+  }
+  async health() {
+    return { outbox: await this.node.getOutbox() }
+  }
+  async flush() {
+    return this.node.flushOutbox()
+  }
+  async dropExpiredChat() {
+    return this.node.dropExpiredChat()
+  }
+  purgeExpiredChunks(roomId?: string) {
+    return this.attachments.purgeExpired(roomId)
+  }
+  async setAgentRelay(enabled: boolean, actor = 'main') {
+    if (actor !== 'main')
+      throw new ImTransportError('only main can change relay setting', 403, 'IM_POLICY_DENIED')
+    if (this.config.relay_locked)
+      throw new ImTransportError('relay setting is locked', 403, 'IM_RELAY_LOCKED')
+    await this.configure({ allow_relay: enabled })
+  }
+  async close() {
+    if (this.closed) return
+    this.closed = true
+    if (this.timer) clearInterval(this.timer)
+    await this.attachments.close()
+    this.storage.close()
+  }
+  async start() {
+    await this.peers.list()
+    await this.rooms.hydrate()
+    this.timer = setInterval(() => {
+      void this.flush()
+      void this.rooms.retryPendingJoins()
+    }, 5000)
+    this.timer.unref?.()
+  }
+}
+export async function createImRuntime(options: ImRuntimeOptions): Promise<ImRuntime> {
+  await mkdir(path.join(options.dataDir, 'im'), { recursive: true })
+  const storage = new SqliteStorage(path.join(options.dataDir, 'im', 'im.sqlite'))
+  const saved = await storage.get<ImSettings>('im:settings')
+  const settings: ImSettings = saved ?? {
+    ...DEFAULTS,
+    capabilities: options.capabilities ?? DEFAULTS.capabilities,
+  }
+  const identity = await loadOrCreateIdentity(options.dataDir, {
+    capabilities: settings.capabilities,
+    endpoints: typeof options.endpoints === 'function' ? options.endpoints() : options.endpoints,
+    actors: ['main', ...(options.actors?.() ?? [])],
+  })
+  const runtime = new Runtime(identity, options, storage, settings)
+  await runtime.start()
+  return runtime
+}

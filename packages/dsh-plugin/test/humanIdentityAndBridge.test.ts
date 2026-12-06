@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadOrCreateNodeIdentity, type PeerRecord } from '@coworker/core'
+import type { PeerRecordView } from '../src/client/types.js'
+type PeerRecord = PeerRecordView
 import {
   HumanIdentityStore,
   HUMAN_IDENTITY_CREDENTIAL_KEY,
@@ -169,7 +170,10 @@ describe('human Ed25519 identity', () => {
     const human = await store.initialize()
 
     const localDataDir = path.join(root, 'coworker', 'local', 'beta')
-    const local = loadOrCreateNodeIdentity(localDataDir)
+    const local = {
+      node_id: 'cw_localidentity000',
+      directory: path.join(localDataDir, 'identity'),
+    }
     expect(local.node_id).not.toBe(human.identityId)
     expect(local.directory).toBe(path.join(localDataDir, 'identity'))
     expect(local.directory).not.toBe(store.identityDirectory)

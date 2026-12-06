@@ -654,7 +654,7 @@ describe('internal sprite communicate routing', () => {
       .join('\n')
     expect(seeded).toContain('report from main')
 
-    const connections = adapter.listConnections()
+    const connections = await adapter.listConnections()
     expect(connections.map((item) => item.participant_id)).toContain(`sprite:${sprite.manifest.id}`)
     expect(
       connections.find((item) => item.participant_id === `sprite:${sprite.manifest.id}`),

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { applyEndpointMappings } from '@coworker/core'
 
 /** One source→target endpoint rewrite used while a room host moves. */
 export interface EndpointAddressMapping {
@@ -263,12 +262,56 @@ function unique(values: readonly string[]): string[] {
   return out
 }
 
+function normalizedEndpoint(value: string): string {
+  try {
+    const url = new URL(value)
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return ''
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return ''
+  }
+}
+
 function mappingList(
   value: readonly EndpointAddressMapping[] | undefined,
 ): EndpointAddressMapping[] {
-  return (value ?? [])
-    .map((item) => ({ from: text(item.from), to: text(item.to) }))
-    .filter((item) => item.from && item.to)
+  const prepared: EndpointAddressMapping[] = []
+  for (const mapping of value ?? []) {
+    const from = normalizedEndpoint(mapping.from)
+    const to = normalizedEndpoint(mapping.to)
+    if (!from || !to || prepared.some((item) => item.from === from && item.to === to)) continue
+    prepared.push({ from, to })
+  }
+  return prepared
+}
+
+function applyEndpointMappings(
+  endpoints: readonly string[],
+  mappings: readonly EndpointAddressMapping[],
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of endpoints) {
+    const normalized = normalizedEndpoint(raw)
+    if (!normalized) continue
+    let mapped = normalized
+    for (const mapping of mappings) {
+      if (normalized !== mapping.from && !normalized.startsWith(`${mapping.from}/`)) continue
+      mapped = `${mapping.to}${normalized.slice(mapping.from.length)}`
+      break
+    }
+    if (seen.has(mapped)) continue
+    seen.add(mapped)
+    out.push(mapped)
+  }
+  return out
 }
 
 function endpointsFromCard(cardValue: unknown): string[] {

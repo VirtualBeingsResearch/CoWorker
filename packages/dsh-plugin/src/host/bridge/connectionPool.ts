@@ -1,14 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import {
-  decodePairingBundle,
-  encodePairingBundle,
-  extractPeerExtension,
-  type A2aAgentCard,
-  type PeerRecord,
-  type PeerSettings,
-  type PendingRoomInvite,
-} from '@coworker/core'
+import type { A2aAgentCard } from '@virtualbeings/im-proto/wire'
+import type { PeerRecordView, PeerSettingsView, PendingInviteView } from '../../client/types.js'
+import { deriveNodeIdFromPublicKey } from '../storage/humanIdentityCrypto.js'
 import { createTransport } from '../transport/index.js'
 import {
   TransportError,
@@ -93,9 +87,6 @@ export interface SendTextInput {
   readonly quote?: string
 }
 
-/** One trusted peer as returned by `GET /api/admin/peers`. */
-export type PeerRecordValue = PeerRecord
-
 export interface PeerCardResult {
   readonly supported: boolean
   readonly card: A2aAgentCard | null
@@ -106,9 +97,9 @@ export interface PeerAdminOverview {
   readonly supported: boolean
   readonly adminAuthorized: boolean
   readonly node_id: string | null
-  readonly settings: PeerSettings | null
-  readonly peers: readonly PeerRecordValue[]
-  readonly invites: readonly PendingRoomInvite[]
+  readonly settings: PeerSettingsView | null
+  readonly peers: readonly PeerRecordView[]
+  readonly invites: readonly PendingInviteView[]
 }
 
 export interface PairingBundleResult {
@@ -119,7 +110,7 @@ export interface PairingBundleResult {
 
 export interface PeerInvitesResult {
   readonly supported: boolean
-  readonly invites: readonly PendingRoomInvite[]
+  readonly invites: readonly PendingInviteView[]
 }
 
 export interface PeerMutationResult {
@@ -186,27 +177,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-/**
- * Best-effort node id from a card.
- *
- * `extractPeerExtension` validates the key/node binding, so a malformed card
- * throws; the raw extension scan is only a tolerant fallback used for identity
- * caching, never for trust decisions.
- */
 function peerNodeIdFromCard(card: A2aAgentCard | null): string | null {
-  if (!card) return null
-  try {
-    const parsed = extractPeerExtension(card)
-    if (parsed?.node_id) return parsed.node_id
-  } catch {
-    // Fall through to the tolerant scan below.
-  }
-  for (const extension of card.capabilities?.extensions ?? []) {
-    const params = isRecord(extension.params) ? extension.params : {}
-    const nodeId = typeof params['node_id'] === 'string' ? params['node_id'].trim() : ''
-    if (nodeId) return nodeId
+  for (const extension of card?.capabilities?.extensions ?? []) {
+    if (extension.uri !== 'urn:coworker:a2a:peer:v1' || !isRecord(extension.params)) continue
+    const nodeId = stringField(extension.params['node_id'])
+    const publicKey = stringField(extension.params['public_key'])
+    try {
+      if (nodeId && publicKey && deriveNodeIdFromPublicKey(publicKey) === nodeId) return nodeId
+    } catch {
+      // Invalid key encodings are ignored for this best-effort identity cache.
+    }
   }
   return null
+}
+
+const COWORKER_PAIRING_PREFIX = 'coworker-card:v1:'
+
+function decodeCoworkerPairingBundle(value: string): A2aAgentCard {
+  const text = value.trim()
+  const parsed: unknown = text.startsWith(COWORKER_PAIRING_PREFIX)
+    ? JSON.parse(
+        Buffer.from(text.slice(COWORKER_PAIRING_PREFIX.length), 'base64url').toString('utf8'),
+      )
+    : JSON.parse(text)
+  if (!isRecord(parsed)) throw new TypeError('invalid pairing bundle')
+  const card = isRecord(parsed['card']) ? parsed['card'] : parsed
+  if (typeof card['name'] !== 'string' || !card['name'].trim())
+    throw new TypeError('invalid A2A card')
+  return card as unknown as A2aAgentCard
+}
+
+function encodeCoworkerPairingBundle(card: A2aAgentCard): string {
+  return (
+    COWORKER_PAIRING_PREFIX + Buffer.from(JSON.stringify({ card }), 'utf8').toString('base64url')
+  )
 }
 
 function stringField(value: unknown): string {
@@ -1163,13 +1167,13 @@ export class ConnectionPool {
             adminAuthorized: true,
             node_id: nodeId,
             settings: isRecord(body['settings'])
-              ? (body['settings'] as unknown as PeerSettings)
+              ? (body['settings'] as unknown as PeerSettingsView)
               : null,
             peers: Array.isArray(body['peers'])
-              ? (body['peers'].filter(isRecord) as unknown as PeerRecord[])
+              ? (body['peers'].filter(isRecord) as unknown as PeerRecordView[])
               : [],
             invites: Array.isArray(body['invites'])
-              ? (body['invites'].filter(isRecord) as unknown as PendingRoomInvite[])
+              ? (body['invites'].filter(isRecord) as unknown as PendingInviteView[])
               : [],
           }
         }
@@ -1196,10 +1200,10 @@ export class ConnectionPool {
   }
 
   /**
-   * Out-of-band `coworker-card:v1:` bundle for pairing.
+   * Out-of-band `pairing` bundle for pairing.
    *
    * Admin tokens produce the node's canonical bundle; without one, the private
-   * communication card is encoded locally with the same core helper.
+   * communication card is encoded locally with the shared IM codec.
    */
   async getPairingBundle(id: string): Promise<PairingBundleResult> {
     await this.ensureOnline(id)
@@ -1213,7 +1217,7 @@ export class ConnectionPool {
           let card = isRecord(body['card']) ? (body['card'] as unknown as A2aAgentCard) : null
           if (!card && bundle) {
             try {
-              card = decodePairingBundle(bundle).card
+              card = decodeCoworkerPairingBundle(bundle)
             } catch {
               card = null
             }
@@ -1231,7 +1235,7 @@ export class ConnectionPool {
       return { bundle: '', card: null, nodeId: cardResult.nodeId }
     }
     return {
-      bundle: encodePairingBundle(cardResult.card),
+      bundle: encodeCoworkerPairingBundle(cardResult.card),
       card: cardResult.card,
       nodeId: cardResult.nodeId,
     }
@@ -1241,7 +1245,7 @@ export class ConnectionPool {
   async updatePeerSettings(
     id: string,
     patch: { public_card_enabled?: boolean; default_exposed_sprites?: 'all' | 'none' | string[] },
-  ): Promise<{ settings: PeerSettings | null }> {
+  ): Promise<{ settings: PeerSettingsView | null }> {
     await this.ensureOnline(id)
     const response = await this.adminFetch(id, '/api/admin/peers/settings', {
       method: 'PATCH',
@@ -1263,9 +1267,9 @@ export class ConnectionPool {
     }
     const body = response.json<Record<string, unknown>>()
     const settings = isRecord(body['settings'])
-      ? (body['settings'] as unknown as PeerSettings)
+      ? (body['settings'] as unknown as PeerSettingsView)
       : isRecord(body)
-        ? (body as unknown as PeerSettings)
+        ? (body as unknown as PeerSettingsView)
         : null
     return { settings }
   }
@@ -1401,7 +1405,7 @@ export class ConnectionPool {
       return {
         supported: true,
         invites: Array.isArray(body['invites'])
-          ? (body['invites'].filter(isRecord) as unknown as PendingRoomInvite[])
+          ? (body['invites'].filter(isRecord) as unknown as PendingInviteView[])
           : [],
       }
     } catch (error) {

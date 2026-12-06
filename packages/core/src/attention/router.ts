@@ -1,6 +1,5 @@
 import { tr } from '@coworker/i18n'
 import type { InboxWatcher } from '../inboxWatcher.js'
-import type { RoomManager, RoomRecord } from '../rooms/roomManager.js'
 import type { ShortTermMemory } from '../shortTerm.js'
 import type { TaskStore } from '../taskStore.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
@@ -64,6 +63,10 @@ export interface AttentionRouterOptions {
   digestBatchSize?: number
   /** Convenience: register these owners immediately after construction. */
   owners?: AttentionOwnerTarget[]
+  /** Current actor scoped membership and history floor for private channels. */
+  getChannelAccess?: AttentionChannelAccess
+  /** Optional actor scoped lines for the unread tray (e.g. pending IM invites). */
+  getTrayLines?: (ownerId: string) => string[]
   now?: () => number
 }
 
@@ -106,48 +109,31 @@ function modePolicyRoute(mode: AttentionMode | 'mention_only', isMention: boolea
   return routeForMode(mode, isMention)
 }
 
-interface ChannelAccess {
+export interface AttentionRoomAccess {
   minSeq: number
-  room?: RoomRecord
-}
-
-/** Resolve from current room state, not the cursor (which survives a kick or rejoin). */
-function channelAccess(
-  mailbox: MailboxStore,
-  rooms: RoomManager | null | undefined,
-  ownerId: string,
-  channel: string,
-  publicSummary = false,
-): ChannelAccess | null {
-  const dm = channel.startsWith('room_dm:')
-  if (!dm && !channel.startsWith('room:') && !channel.startsWith('peer:')) return { minSeq: 0 }
-  // Peer copies and member DMs have their own sequence space. Only locally
-  // stamped recipients are authoritative there; a room transcript floor isn't.
-  const roomId = dm ? channel.slice(8).split(':', 1)[0]! : channel.slice(5)
-  const remote = channel.startsWith('peer:') || roomId.includes('@')
-  if (publicSummary && (dm || remote)) return null
-  if (remote || dm) {
-    const minSeq = mailbox.getRecipientVisibilityFloor(ownerId, channel)
-    if (minSeq === null) return null
-    if (remote) return { minSeq }
-    const room = rooms?.getRoom(roomId)
-    return room && rooms?.resolveOwnerMember(roomId, ownerId) ? { minSeq, room } : null
+  room?: {
+    announcement?: { version: number; content: string } | null
+    migrated_to?: unknown
+    read_receipts_enabled?: boolean
   }
-  const room = rooms?.getRoom(roomId)
-  if (!room || (publicSummary && !room.read_receipts_enabled)) return null
-  const member = rooms?.resolveOwnerMember(roomId, ownerId)
-  return member ? { minSeq: member.history_visible_from_seq, room } : null
 }
 
-/** Communication-token callers may query any owner. Even counts reveal a disabled read receipt. */
+export type AttentionChannelAccess = (
+  ownerId: string,
+  channelKey: string,
+  publicSummary?: boolean,
+) => AttentionRoomAccess | null
+
+/** Communication-token callers may query only channels permitted by this resolver. */
 export function getPublicUnreadSummaries(
   mailbox: MailboxStore,
   ownerId: string,
-  rooms?: RoomManager | null,
+  getAccess?: AttentionChannelAccess,
 ) {
-  return mailbox.getUnreadSummaries(
-    ownerId,
-    (channel) => channelAccess(mailbox, rooms, ownerId, channel, true)?.minSeq ?? null,
+  return mailbox.getUnreadSummaries(ownerId, (channel) =>
+    /^(room|room_dm|peer|space|im):/.test(channel)
+      ? (getAccess?.(ownerId, channel, true)?.minSeq ?? null)
+      : 0,
   )
 }
 
@@ -167,20 +153,70 @@ export class AttentionRouter {
   private readonly now: () => number
   private readonly targets = new Map<string, AttentionOwnerTarget>()
   private readonly digests = new Map<string, DigestBatch>()
-  private getRooms: () => RoomManager | null = () => null
+  private getChannelAccess: AttentionChannelAccess | undefined
+  private getTrayLines: ((ownerId: string) => string[]) | undefined
+  private renderImMessage?: (owner: string, message: MailboxMessage) => string | undefined
+  private readonly announcements = new Map<string, Map<string, number>>()
+  private readonly resetSubscriptions = new Map<string, () => void>()
 
-  setRoomResolver(getRooms: () => RoomManager | null): void {
-    this.getRooms = getRooms
+  bindIm(
+    access: AttentionChannelAccess,
+    tray: (owner: string) => string[],
+    render: (owner: string, message: MailboxMessage) => string | undefined,
+  ): () => void {
+    this.getChannelAccess = access
+    this.getTrayLines = tray
+    this.renderImMessage = render
+    for (const target of this.targets.values()) this.refreshTray(target.ownerId)
+    return () => {
+      if (this.getChannelAccess !== access) return
+      this.getChannelAccess = undefined
+      this.getTrayLines = undefined
+      this.renderImMessage = undefined
+      this.announcements.clear()
+    }
   }
 
-  private access(ownerId: string, channel: string): ChannelAccess | null {
-    return channelAccess(this.mailbox, this.getRooms(), ownerId.trim(), channel.trim())
+  private takeAnnouncement(owner: string, channel: string, access: AttentionRoomAccess) {
+    const announcement = access.room?.announcement
+    if (!announcement?.content) return undefined
+    const seen = this.announcements.get(owner) ?? new Map<string, number>()
+    if (seen.get(channel) === announcement.version) return undefined
+    seen.set(channel, announcement.version)
+    this.announcements.set(owner, seen)
+    return announcement
   }
 
-  private requireAccess(ownerId: string, channel: string, seq?: number): ChannelAccess {
+  private announcementLines(owner: string, channel: string, access: AttentionRoomAccess): string[] {
+    const announcement = this.takeAnnouncement(owner, channel, access)
+    return announcement ? [tr('im.room_announcement', announcement)] : []
+  }
+
+  renderInbound(owner: string, message: MailboxMessage): string | undefined {
+    return this.renderImMessage?.(owner, message)
+  }
+
+  private access(ownerId: string, channel: string): AttentionRoomAccess | null {
+    const key = channel.trim()
+    const privateChannel =
+      key.startsWith('room:') || key.startsWith('room_dm:') || key.startsWith('peer:')
+    if (!privateChannel) return { minSeq: 0 }
+    if (this.getChannelAccess) return this.getChannelAccess(ownerId.trim(), key)
+    if (
+      key.startsWith('peer:') ||
+      key.startsWith('room_dm:') ||
+      (key.startsWith('room:') && key.includes('@'))
+    ) {
+      const minSeq = this.mailbox.getRecipientVisibilityFloor(ownerId.trim(), key)
+      return minSeq === null ? null : { minSeq }
+    }
+    return null
+  }
+
+  private requireAccess(ownerId: string, channel: string, seq?: number): AttentionRoomAccess {
     const access = this.access(ownerId, channel)
     if (!access || (seq !== undefined && seq < access.minSeq)) {
-      throw new Error(tr('room.caller_missing', { caller: ownerId, room: channel }))
+      throw new Error(tr('im.channel_denied', { channel }))
     }
     return access
   }
@@ -195,6 +231,8 @@ export class AttentionRouter {
   constructor(options: AttentionRouterOptions) {
     this.mailbox = options.mailbox
     this.feedbackScheduler = options.feedbackScheduler ?? null
+    this.getChannelAccess = options.getChannelAccess
+    this.getTrayLines = options.getTrayLines
     this.digestWindowMs = Math.max(1, Math.trunc(options.digestWindowMs ?? 30_000))
     this.digestBatchSize = Math.max(1, Math.trunc(options.digestBatchSize ?? 5))
     this.now = options.now ?? (() => Date.now())
@@ -206,6 +244,11 @@ export class AttentionRouter {
     if (!ownerId) throw new Error('attention owner_id is required')
     this.unregisterOwner(ownerId)
     this.targets.set(ownerId, { ...target, ownerId })
+    this.resetSubscriptions.set(
+      ownerId,
+      target.shortTerm.onContextReset(() => this.announcements.delete(ownerId)),
+    )
+    if (this.getTrayLines) this.refreshTray(ownerId)
     this.feedbackScheduler?.registerTarget(ownerId, {
       inbox: target.inbox,
       shortTerm: target.shortTerm,
@@ -216,6 +259,9 @@ export class AttentionRouter {
   unregisterOwner(ownerId: string): void {
     const owner = ownerId.trim()
     this.targets.delete(owner)
+    this.resetSubscriptions.get(owner)?.()
+    this.resetSubscriptions.delete(owner)
+    this.announcements.delete(owner)
     this.feedbackScheduler?.unregisterTarget(owner)
     for (const [key, batch] of [...this.digests]) {
       if (batch.owner_id !== owner) continue
@@ -359,7 +405,10 @@ export class AttentionRouter {
       target.inbox.push(
         {
           participant_id: message.speaker_id,
-          content: inboxContent,
+          content: [
+            ...this.announcementLines(target.ownerId, message.channel_key, access),
+            this.renderInbound(target.ownerId, message) ?? inboxContent,
+          ].join('\n'),
           conversation_id: null,
           source,
           attachments:
@@ -475,15 +524,18 @@ export class AttentionRouter {
     if (!entries.length) return false
     const last = entries[entries.length - 1]!.message
     const lines = [
+      ...this.announcementLines(owner, channel, access),
       tr('attention.digest.header', {
         channel: last.channel_label,
         count: entries.length,
       }),
-      ...entries.map((entry) =>
-        tr('attention.digest.line', {
-          speaker: entry.message.speaker_name,
-          content: truncate(entry.message.content, 300),
-        }),
+      ...entries.map(
+        (entry) =>
+          this.renderInbound(owner, entry.message) ??
+          tr('attention.digest.line', {
+            speaker: entry.message.speaker_name,
+            content: truncate(entry.message.content, 300),
+          }),
       ),
       tr('attention.digest.footer', { channel_key: channel }),
     ]
@@ -535,7 +587,7 @@ export class AttentionRouter {
     ownerId: string,
     channelKey: string,
     options: { limit?: number; markRead?: boolean; minSeq?: number } = {},
-  ): ReadUnreadResult & { announcement?: RoomRecord['announcement'] } {
+  ): ReadUnreadResult & { announcement?: { version: number; content: string } | null } {
     const target = this.targets.get(ownerId.trim())
     const access = this.requireAccess(ownerId, channelKey)
     const markRead = options.markRead !== false && !access.room?.migrated_to
@@ -558,9 +610,8 @@ export class AttentionRouter {
         })
       }
     }
-    return access.room?.announcement && channelKey.trim().startsWith('room:')
-      ? { ...result, announcement: access.room.announcement }
-      : result
+    const announcement = this.takeAnnouncement(ownerId, channelKey, access)
+    return announcement ? { ...result, announcement } : result
   }
 
   /** Refreshes the system-managed unread tray pin; unpins when everything is read. */
@@ -568,10 +619,11 @@ export class AttentionRouter {
     const target = this.targets.get(ownerId.trim())
     if (!target) return false
     const summaries = this.listUnread(target.ownerId).filter((summary) => summary.unread_count > 0)
-    if (summaries.length === 0) {
+    const extraLines = this.getTrayLines?.(target.ownerId) ?? []
+    if (summaries.length === 0 && extraLines.length === 0) {
       return target.shortTerm.unpin(ATTENTION_UNREAD_PIN_ID)
     }
-    const lines = [tr('attention.tray.header', { count: summaries.length })]
+    const lines = [tr('attention.tray.header', { count: summaries.length }), ...extraLines]
     for (const summary of summaries) {
       const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
       const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''

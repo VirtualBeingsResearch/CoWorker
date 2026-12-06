@@ -29,7 +29,6 @@ import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
-  AnalyticsStore,
   AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
@@ -75,13 +74,13 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
-  loadOrCreateNodeIdentity,
-  PeerManager,
-  type NodeIdentity,
+  createImRuntime,
+  ImProtoAttentionBridge,
+  ImToolService,
+  type ImRuntime,
   defaultModelForType,
   MailboxStore,
   MarkdownAssetLoader,
-  RoomAttachmentStore,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
   migrateModelId,
@@ -96,7 +95,6 @@ import {
   type RunningBuildInfo,
   type RuntimeConfig,
   RuntimeEventCollector,
-  RoomManager,
   SpriteManager,
   spriteParticipantId,
   SubconsciousModeLoader,
@@ -135,7 +133,7 @@ import {
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
 } from './startupIntent.js'
-import { roomCursorPublisher, StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { attentionUpdateMetadata, StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
@@ -593,11 +591,7 @@ export async function createRuntimeFromConfig(
   attentionFeedback: AttentionFeedbackScheduler
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
-  roomManager: RoomManager
-  roomAttachments: RoomAttachmentStore
-  analytics: AnalyticsStore
-  nodeIdentity: NodeIdentity
-  peerManager: PeerManager
+  im: ImRuntime
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -1030,11 +1024,12 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
+  const channelInstructions = () => [...channels.agentInstructions(), tr('prompt.channel.im')]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
-    channelInstructions: channels.agentInstructions(),
+    channelInstructions: channelInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,
@@ -1199,16 +1194,9 @@ export async function createRuntimeFromConfig(
   runtime.scheduleTreeRebalance()
 
   const publishAttentionPolicy = (inspection: ReturnType<HeuristicAttentionScorer['inspect']>) => {
-    streamHub.broadcast({
-      type: 'attention.updated',
-      data: { owner_id: inspection.owner_id, policy: inspection },
-    })
+    streamHub.broadcast(attentionUpdateMetadata(inspection))
   }
-  let roomManagerRef: RoomManager | null = null
-  const mailbox = new MailboxStore({
-    dataDir: config.dataDir,
-    onCursorChange: roomCursorPublisher(streamHub, () => roomManagerRef),
-  })
+  const mailbox = new MailboxStore({ dataDir: config.dataDir })
   const attentionFeedback = new AttentionFeedbackScheduler()
   const attentionRouter = new AttentionRouter({
     mailbox,
@@ -1220,7 +1208,6 @@ export async function createRuntimeFromConfig(
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
-    getRooms: () => roomManagerRef,
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1263,124 +1250,6 @@ export async function createRuntimeFromConfig(
       getIsPassive: () => handle.runtime.state.passive_mode,
     })
   }
-
-  const roomAttachments = new RoomAttachmentStore({ dataDir: config.dataDir })
-  const nodeAnalytics = new AnalyticsStore({ dataDir: config.dataDir })
-  runtime.addCloseHook(() => {
-    roomAttachments.close()
-    nodeAnalytics.close()
-  })
-  const nodeIdentity = loadOrCreateNodeIdentity(config.dataDir)
-  let peerManagerRef: PeerManager | null = null
-  let peerEndpointSnapshot: () => { direct_urls: string[]; relay_url?: string } = () => ({
-    direct_urls: [],
-  })
-  let peerSpriteSnapshot: () => Array<{
-    id: string
-    name: string
-    role?: string
-    status?: string
-  }> = () => []
-  const roomManager = new RoomManager({
-    dataDir: config.dataDir,
-    mailbox,
-    router: attentionRouter,
-    hostNodeId: nodeIdentity.node_id,
-    analytics: nodeAnalytics,
-    attachments: roomAttachments,
-    onRoomMessage: (event) => {
-      streamHub.broadcast({
-        type: 'room.message',
-        data: {
-          room: event.room,
-          message: event.message,
-          mentions: event.mentions,
-        },
-      })
-    },
-    onRoomEvent: (event) => {
-      streamHub.broadcast({
-        type: event.type,
-        data: event,
-      })
-    },
-    onRoomMigrated: async (room, tombstone) => {
-      await peerManagerRef?.broadcastRoomMigrated(room, tombstone)
-    },
-    forwardPeerRoomMessage: async (targetNodeId, event) => {
-      await peerManagerRef?.forwardRoomMessageToPeer(targetNodeId, event)
-    },
-    forwardPeerMemberDm: async (request) => {
-      const peers = peerManagerRef
-      if (!peers) throw new Error(tr('peer.api.peers_unavailable'))
-      const callerActor =
-        request.caller.remote_actor?.trim() ||
-        (request.caller.kind === 'sprite'
-          ? request.caller.id.startsWith('sprite:')
-            ? request.caller.id
-            : `sprite:${request.caller.id}`
-          : request.caller.id)
-      const result = await peers.sendPeerDm({
-        fromActor: callerActor,
-        fromName: request.caller.display_name,
-        targetNodeId: request.targetNodeId,
-        targetActor: request.targetActor,
-        content: request.content,
-        extra: {
-          room_id: request.room.id,
-          room_name: request.room.name,
-          room_channel_key: request.channel_key,
-          caller_member_id: request.caller.id,
-          target_member_id: request.targetMemberId,
-        },
-      })
-      if (!result.delivered && !result.queued) {
-        throw new Error(
-          tr('peer.external_request_failed', {
-            status: result.status ?? 0,
-            detail: result.response ?? '',
-          }),
-        )
-      }
-    },
-    forwardLocalAgent: async (request) => {
-      await channels.dispatch({
-        participant_id: request.participant_id,
-        message: request.content,
-        actor: 'system',
-        actor_name: request.member.display_name,
-      })
-    },
-  })
-  roomManagerRef = roomManager
-  const peerManager = new PeerManager({
-    dataDir: config.dataDir,
-    identity: nodeIdentity,
-    mailbox,
-    router: attentionRouter,
-    rooms: () => roomManager,
-    analytics: nodeAnalytics,
-    getMainDisplayName: () => identity.name,
-    listSprites: () => peerSpriteSnapshot(),
-    getLocalEndpoints: () => peerEndpointSnapshot(),
-    onPeerEvent: (event) => {
-      streamHub.broadcast({
-        type: typeof event['type'] === 'string' ? event['type'] : 'peer.event',
-        data: event,
-      })
-    },
-  })
-  peerManagerRef = peerManager
-  const outboxTimer = setInterval(() => {
-    void peerManager
-      .flushOutbox()
-      .catch((err: unknown) => log.warn('Peer outbox flush failed', err))
-  }, 15_000)
-  outboxTimer.unref()
-  runtime.addCloseHook(() => {
-    clearInterval(outboxTimer)
-    peerManager.close()
-  })
 
   // Folded Workbench prompts and command results live under
   // `<dataDir>/workbench/detail`; no registry directory/config knob remains.
@@ -1471,13 +1340,13 @@ export async function createRuntimeFromConfig(
   })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
+    workspaceRoot,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
-    getRooms: () => roomManager,
-    getPeers: () => peerManager,
+    getIm: () => imTools,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1656,8 +1525,7 @@ export async function createRuntimeFromConfig(
     bubbleStore: bubbles.store,
     handoffMatcher,
     getAttentionControl: () => attentionControl,
-    getRooms: () => roomManager,
-    getPeers: () => peerManager,
+    getIm: () => imTools,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1671,7 +1539,7 @@ export async function createRuntimeFromConfig(
       path.join(config.dataDir, 'tasks.json'),
     ],
     // The same channel rules the main line's prompt carries.
-    channelInstructions: () => channels.agentInstructions(),
+    channelInstructions,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
@@ -1714,13 +1582,6 @@ export async function createRuntimeFromConfig(
     interactionLogRotationBytes: rotationBytes,
   })
   spriteManager = spriteHost
-  peerSpriteSnapshot = () =>
-    spriteHost.listActive().map((manifest) => ({
-      id: manifest.id,
-      name: manifest.name,
-      ...(manifest.role ? { role: manifest.role } : {}),
-      ...(manifest.status ? { status: manifest.status } : {}),
-    }))
   trafficStore.setDefaultOutboundActor(() => ({
     actor: 'main',
     ...(identity.name ? { actor_name: identity.name } : {}),
@@ -1828,14 +1689,21 @@ export async function createRuntimeFromConfig(
     port: effectivePort,
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
-  peerEndpointSnapshot = () => {
-    const host = effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-    const direct = [
-      ...(tunnelManager.url ? [tunnelManager.url] : []),
-      `http://${host}:${effectivePort}`,
-    ]
-    return { direct_urls: direct }
-  }
+
+  const im = await createImRuntime({
+    dataDir: config.dataDir,
+    name: identity.name,
+    listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+    endpoints: () => {
+      const host =
+        effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+      return [...(tunnelManager.url ? [tunnelManager.url] : []), `http://${host}:${effectivePort}`]
+    },
+  })
+  const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
+  const imTools = new ImToolService({
+    resolveContext: (actor) => (im.actors().includes(actor) ? { im } : null),
+  })
 
   const relayClient = new RelayClient({
     config,
@@ -1873,11 +1741,7 @@ export async function createRuntimeFromConfig(
     attentionFeedback,
     attentionRouter,
     attentionControl,
-    roomManager,
-    roomAttachments,
-    analytics: nodeAnalytics,
-    nodeIdentity,
-    peerManager,
+    im,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -1936,6 +1800,8 @@ export async function createRuntimeFromConfig(
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      imBridge.close()
+      await im.close()
       usageStats.close()
       runtime.close()
       log
@@ -2317,11 +2183,7 @@ async function main(): Promise<void> {
     mailbox,
     attentionRouter,
     attentionControl,
-    roomManager,
-    roomAttachments,
-    analytics: nodeAnalytics,
-    nodeIdentity,
-    peerManager,
+    im,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2369,11 +2231,7 @@ async function main(): Promise<void> {
     mailbox,
     attentionRouter,
     attentionControl,
-    rooms: roomManager,
-    roomAttachments,
-    analytics: nodeAnalytics,
-    nodeIdentity,
-    peers: peerManager,
+    im,
     relayClient,
     tunnelManager,
     auditStore,
