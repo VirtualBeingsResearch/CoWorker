@@ -97,7 +97,7 @@ const DEFAULTS: ImSettings = {
   allow_auto_join_rooms: true,
   allow_relay: true,
   relay_locked: false,
-  max_auto_hops: 4,
+  max_auto_hops: 0,
   wait_timeout_ms: 2000,
 }
 class Runtime implements ImRuntime {
@@ -140,7 +140,7 @@ class Runtime implements ImRuntime {
       canRoute: (target, frame) => this.routeAllowed(target, frame as NodePeerRelayFrame),
       canRelay: () => this.config.allow_relay,
       deliver: (frame) => this.deliverFrame(frame as NodePeerRelayFrame),
-      maxHops: settings.max_auto_hops === 0 ? 4 : settings.max_auto_hops,
+      maxHops: 4,
       allowRelay: settings.allow_relay,
     })
     this.rooms = new RoomService({
@@ -200,7 +200,7 @@ class Runtime implements ImRuntime {
         'IM_CAPABILITIES_INVALID',
       )
     if (next.capabilities.host) next.capabilities.participant = true
-    if (!Number.isInteger(next.max_auto_hops) || next.max_auto_hops < 0 || next.max_auto_hops > 4)
+    if (!Number.isInteger(next.max_auto_hops) || next.max_auto_hops < 0 || next.max_auto_hops > 1000)
       throw new ImTransportError('invalid max_auto_hops', 400, 'IM_SETTINGS_INVALID')
     if (
       !Number.isFinite(next.wait_timeout_ms) ||
@@ -271,7 +271,7 @@ class Runtime implements ImRuntime {
     const frame = await createPeerRelayFrame(envelope, recipients, {
       target_node_ids: recipients.map((x) => x.node_id),
       priority,
-      hop_limit: this.config.max_auto_hops === 0 ? 4 : this.config.max_auto_hops,
+      hop_limit: 4,
     })
     let postCorrelationKey: string | undefined
     if (!transient && type === 'peer.room.post' && payload && typeof payload === 'object') {

@@ -1563,8 +1563,8 @@ export function createApp(options: ServerAppOptions): Hono {
     if (
       body['max_auto_hops'] !== undefined &&
       (!Number.isInteger(body['max_auto_hops']) ||
-        Number(body['max_auto_hops']) < 1 ||
-        Number(body['max_auto_hops']) > 4)
+        Number(body['max_auto_hops']) < 0 ||
+        Number(body['max_auto_hops']) > 1000)
     )
       return false
     if (
